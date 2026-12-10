@@ -1,0 +1,34 @@
+# Popup: сообщения и ответы (черновик `chrome/popup/msg.rs`, Г3; часть `Chrome` после Т24б)
+
+Служба: всплывающее поверх окна - список (меню действий, меню с данными, дополнение) и модальное окошко. Одна служба, потому что у них одно правило стопки: окошко снимает открытое меню (его спрашивающему - `Dismissed`), второе окошко снимает первое (первому - `Dismissed`). Слияние `Menu` и `Modal` - plan.md "Ответ на ревью 2", компромисс C25.
+Слои (`layers()`): `Menu` (список), `Completion` (список дополнения), `Modal` (окошко).
+
+## Сообщения
+
+| Вариант | Поля | Кто шлёт | Цепочка |
+|---|---|---|---|
+| `Show` | `menu: MenuView { at: Anchor, over_window: bool, tall: bool, completing: bool, filter: Option<u8> }, items: Vec<Item>, asker: Asker<Popup>` (меню с данными: строки - у спрашивающего) | Panes (вкладка), Session (проекты, недавние), Disk (кодировки), Nav (места), Diag (исправления), Hints (дополнение) | C24, C4, C10, C12, C13 |
+| `Offer` | `menu: MenuView, acts: Vec<Act>, context: Context` (меню действий: вопроса нет, выбор - `KeymapMsg::Act`) | Texts (меню текста), Files (меню дерева, "+") | C24 |
+| `Reload` | `ticket: Ticket, items: Vec<Item>` (открыто меню этого билета - строки заменены; иначе ничего; `filter` нет: отметки вида в шапке `Popup` переключает сам, отвечая `Filter`) | Session, Nav | C24, C10 |
+| `Key` | `MenuKey { act: Option<Act>, text: Option<String>, repeat: bool, held: bool, shift: bool }` | Keymap (слой `Menu`/`Completion`) | C24 |
+| `Press` | `PopupSpot` | Mouse | C24 |
+| `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints | C24 |
+| `Wheel` | `WheelInput` | Mouse | C24 |
+| `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |
+| `Ask` | `question: Question { title: String, text: String, rows: Vec<(String, bool)>, buttons: Vec<String>, cancel: Option<usize>, paths_under: Option<PathBuf> }, focus: Focus, asker: Asker<Popup>` | Guard, Disk, FileOps, Session, Need, Setup | C25 (и C3, C4, C5, C7, C20, C22, C23) |
+| `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий | C25 |
+| `ModalKey` | `Act` (`FocusNext/Prev`, `ChoicePrev/Next`, `ButtonPress`, `CommonCancel`) | Keymap | C25 |
+| `ModalPress` | `ModalSpot` | Mouse | C25 |
+| `HeadPress` | `at: (f64, f64)` | Mouse | C25 |
+| `HeadPull` | `at: (f64, f64)` | Mouse | C25 |
+| `Release` | - | Mouse | C25, C37 |
+
+## Ответы `PopupAnswer` (по `Asker<Popup>`)
+
+`Pressed { button: usize, checks: Vec<bool> }` - последний; `Chosen { item: usize, aside: bool }` - последний; `Forget(usize)` - промежуточный (крестик строки: меню остаётся, спрашивающий шлёт `Reload`); `Filter(u8)` - промежуточный (отметка вида в шапке); `Dismissed` - последний. После последнего `Popup` забывает `Asker`, меню или окошко снято (plan.md 3.4).
+Замена дополнения дополнением: прежнему билету - `Dismissed`; спрашивающий (`Hints`) видит, что у него есть новый билет дополнения, и вопрос серверу не отменяет (поля `replaced` нет, решение - у спрашивающего).
+
+## Исходящие
+
+Ответы по `Asker<Popup>` и одно ребро ввода `Popup -> Keymap` (`KeymapMsg::Act { act, context }` - выбор в меню действий, как нажатие клавиши; замороженный список "Вход действий", plan.md 3.11). Фактов не пишет.
+Слушает: `Reset(p)` (меню и окошко `p` снимаются без ответа), `Configured`.

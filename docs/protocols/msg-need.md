@@ -1,0 +1,28 @@
+# msg.rs: Need (нехватка программ и проверка окружения), Г2
+
+Компонент выделяется из `Chrome` в Т7б (issues И10): `Needs` (`declined`, `allowed`, `install: fn(Missing) -> Installed` - состояние, не сообщение) плюс итог проверки окружения (`setup.needs` сейчас) плюс очередь ждущих вопросов `pending: Vec<(Lack, Asker<Need>)>`. `Again` исчезает: "что сделать после установки" знает спрашивающий (ответ по `Asker`). Языки открытых файлов - копия `(path, language)` из `Opened`/`Closed`/`Moved`/`Resynced` (грамматики, 3.5а, 3.10).
+
+## Сообщения `NeedMsg`
+
+| Вариант | Поля | Кто шлёт | Зачем |
+|---|---|---|---|
+| `Lacking` | `programs: Vec<&'static str>, purpose: Purpose, asker: Asker<Need>` | Vcs (git), Viewers (архив, видео), Talk (Claude) | есть ли программы; нет первой недостающей - окошко установки; ответ `Present` / `Installed` / `Dropped`. Объединяет заявленные Г3 `Lacking` и `Have` (requests.md) |
+| `Server` | `language: Language, asker: Asker<Need>` | Servers | можно ли запускать сервер языка (нынешний `server_ready`): пакет, разрешение ставить, инструменты установки |
+| `Survey` | - | Setup (раздел "Окружение" без итога, кнопка "Проверить снова") | проверить окружение заново |
+| `Surveyed` | `Vec<Requirement>` | поток "проверка окружения" (свой; `lost` - без итога) | итог проверки |
+| `Row` | `row: usize, act: Act` | Setup (клавиша, щелчок по строке раздела "Окружение") | копировать найденный путь или команду установки строки (`BoardMsg::Copy`); "Проверить снова" - `Survey`; строки раздела кадр читает из `need::view` (issues И9) |
+| `Installed` | `ticket: Ticket, installed: Installed` | поток "установка" (свой; `lost` - `Failed`) | итог установки |
+| `Answered` | `Ticket, Answer` | Popup (`Pressed { button, .. }`, `Dismissed`), Board (`Copied`, `Refused`) | кнопка окошка нехватки; итог копирования |
+
+Ответ спрашивающему (`fx.answer(&asker, ..)`): `NeedAnswer = Present | Installed | Dropped` (plan.md 3.11) (`Present` - программа есть или установка разрешена, делать сейчас; `Installed` - поставлено, делать снова; `Dropped` - отказ или окошко снято, забыть вопрос).
+
+## Адресные сообщения, которые пишет Need
+
+- `PopupMsg::Ask { question: Question (вид `Asked`), focus, asker: Need/t }` (C25);
+- `BoardMsg::Copy { text, lines: false, asker: Need/t }` - команда установки для терминала, строка "Окружения" (C33);
+- `ParseMsg::Restart` - поставлены грамматики (на `Opened` без грамматики вопрос задаёт сам `Need`, как в C1);
+- службы: `BusyMsg::{Begin, End}` (`CheckingEnvironment`, `Installing`), `NoticeMsg::{Fail, Done}`.
+
+Адресаты (К14): Parse - 1.
+
+Фактов не пишет. Слушает: `Opened`, `Closed`, `Moved`, `Resynced` (языки открытых, 3.10: без событийных реакций), `ProjectOpened` (проверка окружения), `Configured` (реестр серверов), `Reset`.
