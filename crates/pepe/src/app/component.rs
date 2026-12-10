@@ -1,0 +1,200 @@
+//! Компоненты приложения: общий трейт, очередь эффектов, планировщик сроков и граница паник
+//! одного компонента.
+
+use std::{collections::VecDeque, time::Instant};
+
+use super::{App, Effect};
+
+/// Подсистема со своим состоянием. Чужого состояния не видит: другим компонентам пишет
+/// эффектами, кадр читает её узкие методы.
+pub(crate) trait Component {
+    /// Имя для журнала.
+    fn name(&self) -> &'static str;
+
+    /// Ближайший срок компонента: к нему цикл событий проснётся и позовёт `on_deadline`.
+    fn next_deadline(&self) -> Option<Instant>;
+
+    /// Наступил срок `next_deadline` (к `now`): компонент делает своё и снимает его.
+    fn on_deadline(&mut self, now: Instant, fx: &mut Effects);
+
+    /// Обработчик компонента запаниковал: состояние - в безопасное (закрыть свои окошки,
+    /// забыть незавершённые запросы); остальные компоненты не тронуты.
+    fn reset_after_panic(&mut self, fx: &mut Effects);
+}
+
+/// Компонент, принимающий сообщения `M`.
+pub(crate) trait Handles<M>: Component {
+    fn handle(&mut self, message: M, fx: &mut Effects);
+}
+
+/// Эффекты, которые обработчик просит исполнить после себя.
+#[derive(Default)]
+pub(crate) struct Effects(VecDeque<Effect>);
+
+impl Effects {
+    pub(crate) fn push(&mut self, effect: Effect) {
+        self.0.push_back(effect);
+    }
+
+    pub(crate) fn redraw(&mut self) {
+        self.push(Effect::Redraw);
+    }
+
+    fn pop(&mut self) -> Option<Effect> {
+        self.0.pop_front()
+    }
+
+    fn append(&mut self, other: Effects) {
+        self.0.extend(other.0);
+    }
+}
+
+/// Работа `work` над одним компонентом под границей паник: при панике её эффекты
+/// отбрасываются, компонент сбрасывается `reset_after_panic`; `Err` - имя запаниковавшего и
+/// эффекты сброса.
+fn isolated<C: Component + ?Sized>(
+    component: &mut C,
+    work: impl FnOnce(&mut C, &mut Effects),
+) -> Result<Effects, (&'static str, Effects)> {
+    let mut fx = Effects::default();
+    if crate::infra::guard::catch(|| work(component, &mut fx)).is_some() {
+        return Ok(fx);
+    }
+    let mut reset = Effects::default();
+    // Паника внутри сброса не мешает остальному.
+    crate::infra::guard::catch(|| component.reset_after_panic(&mut reset));
+
+    Err((component.name(), reset))
+}
+
+impl App {
+    /// Сообщение `message` компоненту, которого выбирает `pick`, и эффекты, которые оно
+    /// вызвало, по цепочке.
+    pub(crate) fn send<C, M>(&mut self, pick: fn(&mut App) -> &mut C, message: M)
+    where
+        C: Handles<M>,
+    {
+        let fx = self.deliver(pick, message);
+        self.run_effects(fx);
+    }
+
+    /// Сообщение компоненту под его границей паник; возвращает эффекты обработчика или,
+    /// после паники, эффекты сброса.
+    pub(super) fn deliver<C, M>(&mut self, pick: fn(&mut App) -> &mut C, message: M) -> Effects
+    where
+        C: Handles<M>,
+    {
+        let done = isolated(pick(self), |component, fx| component.handle(message, fx));
+        self.settle(done)
+    }
+
+    /// Планировщик сроков: наступившие сроки всех компонентов срабатывают, каждый под своей
+    /// границей паник; возвращает ближайший оставшийся.
+    pub(super) fn deadlines(&mut self, now: Instant) -> Option<Instant> {
+        let mut outcomes = Vec::new();
+        for component in self.components() {
+            if component.next_deadline().is_some_and(|at| at <= now) {
+                outcomes.push(isolated(component, |component, fx| {
+                    component.on_deadline(now, fx)
+                }));
+            }
+        }
+        for done in outcomes {
+            let fx = self.settle(done);
+            self.run_effects(fx);
+        }
+
+        (self.components().into_iter())
+            .filter_map(|component| component.next_deadline())
+            .min()
+    }
+
+    /// Итог обработчика компонента: его эффекты либо, после паники, эффекты сброса.
+    fn settle(&mut self, done: Result<Effects, (&'static str, Effects)>) -> Effects {
+        match done {
+            Ok(fx) => fx,
+            Err((name, reset)) => {
+                self.component_panicked(name);
+                reset
+            }
+        }
+    }
+
+    /// Исполняет эффекты по порядку; эффекты, которые вызвали они, - следом.
+    pub(crate) fn run_effects(&mut self, mut fx: Effects) {
+        while let Some(effect) = fx.pop() {
+            let more = self.execute(effect);
+            fx.append(more);
+        }
+    }
+
+    /// Паника в обработчике компонента `name`: он уже сброшен. Правки - в аварийное
+    /// сохранение, в строку статуса - сообщение; череда паник - выход.
+    fn component_panicked(&mut self, name: &str) {
+        log!("компонент {name} запаниковал и сброшен");
+        crate::infra::guard::catch(|| self.rescue());
+        if self.panic_counter.register_panic(Instant::now()) {
+            log!("три паники за 10 с: выход");
+            // Ошибка завершает цикл событий на выходе из его точки входа.
+            self.error
+                .get_or_insert_with(|| crate::text::t(crate::text::Text::PanicSeries).into());
+            return;
+        }
+        self.fail(crate::infra::guard::NOTICE.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{text, with_tab};
+    use crate::chrome::status::BackgroundWork;
+
+    /// Сообщение, на котором обработчик мыши начинает тянуть картинку и падает.
+    struct Boom;
+
+    impl Handles<Boom> for crate::editor::pointer::Mouse {
+        fn handle(&mut self, _: Boom, fx: &mut Effects) {
+            self.start_panning();
+            fx.redraw();
+            panic!("сбой в обработчике");
+        }
+    }
+
+    #[test]
+    fn panic_in_one_component_resets_it_and_leaves_the_others() {
+        let (mut app, _events) = with_tab("a.rs", "fn main() {}");
+        app.begin(BackgroundWork::Saving);
+        app.send(|app| &mut app.mouse, Boom);
+        // Запаниковавший компонент сброшен: картинку никто не тянет.
+        assert!(app.mouse.pan().is_none());
+        // Остальные не тронуты.
+        assert!(app.busy.has(BackgroundWork::Saving));
+        assert_eq!(text(&app), "fn main() {}");
+        assert_eq!(app.notice.as_deref(), Some(crate::infra::guard::NOTICE));
+        assert!(app.error.is_none());
+        // Работа идёт дальше: следующее сообщение обрабатывается.
+        app.begin(BackgroundWork::Opening);
+        assert!(app.busy.has(BackgroundWork::Opening));
+    }
+
+    #[test]
+    fn third_component_panic_in_a_row_sets_the_exit_error() {
+        let (mut app, _events) = with_tab("a.rs", "");
+        for _ in 0..3 {
+            app.send(|app| &mut app.mouse, Boom);
+        }
+        assert!(app.error.is_some());
+    }
+
+    #[test]
+    fn due_deadline_fires_once_and_the_next_one_is_returned() {
+        let (mut app, _events) = with_tab("a.rs", "");
+        let now = Instant::now();
+        app.mouse.tip_due_by(Some(now));
+        app.begin(BackgroundWork::Saving);
+        let next = app.deadlines(now);
+        assert!(next.is_some_and(|at| at > now));
+        assert_eq!(app.deadlines(now), next);
+    }
+}

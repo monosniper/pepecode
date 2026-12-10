@@ -111,6 +111,19 @@ pub(crate) struct App {
     pub(crate) panic_counter: crate::infra::guard::PanicCounter,
 }
 
+/// Компоненты `App` - один раз: по этому списку планировщик спрашивает сроки у всех.
+macro_rules! components {
+    ($($field:ident),* $(,)?) => {
+        impl App {
+            pub(super) fn components(&mut self) -> Vec<&mut dyn super::Component> {
+                vec![$(&mut self.$field),*]
+            }
+        }
+    };
+}
+
+components!(busy, mouse);
+
 impl App {
     pub(super) fn new(settings: settings::Settings, proxy: Proxy) -> Self {
         let mut app = App {

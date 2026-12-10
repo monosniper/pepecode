@@ -5,6 +5,7 @@ use std::time::Instant;
 use pepe_core::Cursor;
 use winit::{dpi::PhysicalPosition, keyboard::ModifiersState, window::CursorIcon};
 
+use crate::app::{Component, Effects};
 use crate::editor::pointer::Clicks;
 use crate::paint::{self, Zone};
 
@@ -224,19 +225,9 @@ impl Mouse {
         Some(last)
     }
 
-    /// Срок кадра с подсказкой под указателем.
-    pub(crate) fn tip_due_at(&self) -> Option<Instant> {
-        self.tip_due
-    }
-
     /// Кадр с подсказкой под указателем нужен к `due`.
     pub(crate) fn tip_due_by(&mut self, due: Option<Instant>) {
         self.tip_due = due;
-    }
-
-    /// Срок кадра с подсказкой наступил к `now`: он снимается.
-    pub(crate) fn take_due_tip(&mut self, now: Instant) -> bool {
-        self.tip_due.take_if(|at| *at <= now).is_some()
     }
 
     #[cfg(test)]
@@ -263,5 +254,34 @@ impl Mouse {
     /// Стоит ли указатель на полосе прокрутки или отметке на ней.
     pub(crate) fn over_bar(&self) -> bool {
         matches!(self.hot, paint::Target::Scrollbar | paint::Target::Mark(_))
+    }
+}
+
+impl Component for Mouse {
+    fn name(&self) -> &'static str {
+        "mouse"
+    }
+
+    /// Кадр с подсказкой под указателем, ждущей своей задержки.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.tip_due
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+        self.tip_due = None;
+        fx.redraw();
+    }
+
+    /// Протяжки и нажатия подряд забываются: указатель ничего не тянет.
+    fn reset_after_panic(&mut self, fx: &mut Effects) {
+        *self = Mouse {
+            window: self.window,
+            at: self.at,
+            zone: self.zone,
+            icon: self.icon,
+            modifiers: self.modifiers,
+            ..Mouse::default()
+        };
+        fx.redraw();
     }
 }

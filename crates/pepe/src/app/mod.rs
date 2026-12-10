@@ -1,8 +1,13 @@
 //! Окно и цикл событий: разбор событий фоновых потоков и окна по модулям, граница паник,
 //! сроки пробуждения, запуск.
 
+mod component;
+mod effect;
 mod event;
 mod state;
+
+pub(crate) use component::{Component, Effects, Handles};
+pub(crate) use effect::Effect;
 
 pub(crate) use event::finished;
 pub use event::{
@@ -110,9 +115,6 @@ impl App {
         if self.talk.retext_at().is_some_and(|at| at <= now) {
             self.rehighlight_transcripts();
         }
-        if self.mouse.take_due_tip(now) {
-            self.redraw();
-        }
         self.status_due(now);
         let next_pause = self.flush_typing_pauses(now);
         let unfold = self.unfold_due(now);
@@ -125,7 +127,7 @@ impl App {
             .chain(self.find.grep().due)
             .chain(self.talk.retext_at())
             .chain(unfold)
-            .chain(self.mouse.tip_due_at())
+            .chain(self.deadlines(now))
             .chain(self.review.status_at())
             .min()
     }
@@ -169,7 +171,8 @@ impl App {
     /// контекст - в журнал, правки - в аварийное сохранение, в строку статуса - сообщение
     /// `guard::NOTICE`, работа идёт дальше; третья за 10 с - выход.
     fn handle_guarded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
-        if !self.boundary(handle) {
+        // Ошибка ставится и паникой компонента: череда паник завершает цикл.
+        if !self.boundary(handle) || self.error.is_some() {
             event_loop.exit();
         }
     }
@@ -247,15 +250,6 @@ impl App {
         // Отложенная проверка состояния будит цикл один раз, когда выйдет её срок.
         let due = self.session.keep_due();
         let due = due.into_iter().chain(self.timers()).min();
-        // Знак фоновой работы вращается, пока она идёт, что бы ни было на экране.
-        self.busy.mark_start();
-        let spin = self.busy.spinner_frame();
-        if let (Some((frame, _)), Some(surface)) = (spin, &self.surface)
-            && self.busy.drawn_spinner_frame() != Some(frame)
-        {
-            surface.window().request_redraw();
-        }
-        let spin = spin.map(|(_, next)| next);
         // Анимация картинки: кадр сменился - нужен кадр окна; проснуться к следующей смене.
         let shown = self.tabs.shown();
         let frame = shown.and_then(|editor| self.frame_now(editor.buffer().path()));
@@ -264,8 +258,7 @@ impl App {
         {
             surface.window().request_redraw();
         }
-        let animation = frame.map(|(_, left)| Instant::now() + left);
-        let spin = spin.into_iter().chain(animation).min();
+        let spin = frame.map(|(_, left)| Instant::now() + left);
         let now = Instant::now();
         // Время, с которого полоса прокрутки текста гаснет, если её не держит указатель.
         let text = self
