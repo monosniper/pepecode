@@ -1,5 +1,5 @@
-//! Хлебные крошки над редактором: путь к месту курсора по структуре файла, части - кнопки без
-//! рамки (`Target::Crumb`) через шеврон.
+//! Хлебные крошки внизу листа под редактором: путь к месту курсора по структуре файла, части -
+//! кнопки без рамки (`Target::Crumb`) через шеврон.
 
 use crate::paint::{
     Face, Painter, Rect,
@@ -16,14 +16,14 @@ const BUTTON: f32 = 20.0;
 
 impl Painter {
     /// Рисует крошки `parts` (от внешней части к внутренней) во всю область `canvas`: черта
-    /// снизу, части кнопками через шеврон; последняя - цветом текста, остальные приглушённо.
+    /// сверху, части кнопками через шеврон; последняя - цветом текста, остальные приглушённо.
     /// Не влезающие справа не рисуются.
     pub fn crumbs(&mut self, canvas: &mut Canvas, scale: f32, parts: &[String]) {
         let theme = self.theme;
         let (width, height) = (canvas.area.width as f32, canvas.area.height);
         canvas.fill(0.0, width, 0, height, theme.background);
         let hair = size(1.0, scale);
-        canvas.fill(0.0, width, (height - hair) as i32, hair, theme.hair);
+        canvas.fill(0.0, width, 0, hair, theme.hair);
         let (pad, tall) = (PAD * scale, size(BUTTON, scale));
         let top = (height as i32 - tall as i32) / 2;
         let chevron = Size::S12.width(scale).round();
