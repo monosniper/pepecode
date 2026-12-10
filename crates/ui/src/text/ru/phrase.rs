@@ -66,6 +66,28 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoSetting(key) => write!(f, "нет настройки \"{key}\""),
         Phrase::NoCheckSetting(key) => write!(f, "у проверки нет настройки \"{key}\""),
         Phrase::UnknownModule(name) => write!(f, "нет модуля языка \"{name}\""),
+        Phrase::NoAct(id) => write!(f, "нет действия \"{id}\""),
+        Phrase::BadStroke(piece) => write!(
+            f,
+            "не понял сочетание \"{piece}\": знаки - именами, буквы - латиницей"
+        ),
+        Phrase::FixedAct(name) => write!(f, "действие \"{name}\" неизменяемо"),
+        Phrase::LockedStroke { stroke, context } => {
+            write!(f, "{stroke} {context} неизменяемо")
+        }
+        Phrase::TypingStroke { stroke, context } => write!(
+            f,
+            "{stroke} набирает текст {context}: нужен Ctrl, Alt или Super"
+        ),
+        Phrase::StrokeCollision {
+            stroke,
+            context,
+            first,
+            second,
+        } => write!(
+            f,
+            "{stroke} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
+        ),
         Phrase::OnOff { what, value } => {
             write!(f, "{what} включается словом on или off, а не \"{value}\"")
         }
@@ -122,15 +144,19 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         },
         Phrase::Exists(name) => write!(f, "{name} уже есть в этой папке"),
         Phrase::NoRights(name) => write!(f, "{name}: нет прав"),
-        Phrase::Clipped { cut, count } => {
+        Phrase::Clipped { cut, count, paste } => {
             let what = if cut {
                 "вырезано"
             } else {
                 "скопировано"
             };
             match count {
-                1 => write!(f, "{what} - Ctrl+V вставит в выбранную папку"),
-                _ => write!(f, "{what}: {count} - Ctrl+V вставит в выбранную папку"),
+                1 => write!(f, "{what}")?,
+                _ => write!(f, "{what}: {count}")?,
+            }
+            match paste.to_string().as_str() {
+                "" => Ok(()),
+                paste => write!(f, " - {paste} вставит в выбранную папку"),
             }
         }
         Phrase::NoLongerText(name) => write!(
@@ -170,7 +196,68 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoProgram(program) => write!(f, "нет программы {program}"),
         Phrase::FileOverMb(megabytes) => write!(f, "файл больше {megabytes} МБ"),
         Phrase::ServerSays(reason) => write!(f, "языковой сервер: {reason}"),
-        Phrase::CtrlBRestarts(failure) => write!(f, "{failure}: Ctrl+B запустит его заново"),
+        Phrase::ServerRestartsBy { failure, key } => match key.to_string().as_str() {
+            "" => write!(f, "{failure}: переход к определению запустит его заново"),
+            key => write!(f, "{failure}: {key} запустит его заново"),
+        },
+        Phrase::OpenBy(key) => match key.to_string().as_str() {
+            "" => write!(f, "открыть"),
+            key => write!(f, "{key} - открыть"),
+        },
+        Phrase::RowNotButton { enter, tab } => {
+            write!(f, "{enter} не нажимает кнопку: {tab} - к кнопке")
+        }
+        Phrase::CodeSizeNote { wheel, reset } => {
+            write!(f, "Только текст в редакторе · {wheel}колесо")?;
+            match reset.to_string().as_str() {
+                "" => Ok(()),
+                reset => write!(f, ", {reset} - как у интерфейса"),
+            }
+        }
+        Phrase::WrapNote(key) => {
+            write!(
+                f,
+                "Длинные строки - по ширине панели во вкладках по умолчанию"
+            )?;
+            match key.to_string().as_str() {
+                "" => Ok(()),
+                key => write!(f, " · у вкладки {key}"),
+            }
+        }
+        Phrase::ServerGives {
+            definition,
+            implementation,
+            usages,
+        } => {
+            let key = |key: &dyn std::fmt::Display| match key.to_string() {
+                key if key.is_empty() => key,
+                key => format!(" ({key})"),
+            };
+            write!(
+                f,
+                "Сервер даёт переход к определению{}, к реализации{} и использования{}.",
+                key(definition),
+                key(implementation),
+                key(usages)
+            )
+        }
+        Phrase::NothingToPaste { copy, cut } => match (copy.to_string(), cut.to_string()) {
+            (copy, cut) if copy.is_empty() || cut.is_empty() => {
+                write!(
+                    f,
+                    "вставлять нечего: сначала скопируйте или вырежьте файлы в дереве"
+                )
+            }
+            (copy, cut) => write!(f, "вставлять нечего: сначала {copy} или {cut} в дереве"),
+        },
+        Phrase::SaveBeforeProject(key) => {
+            write!(f, "есть несохранённые файлы: сохраните их")?;
+            match key.to_string().as_str() {
+                "" => {}
+                key => write!(f, " ({key})")?,
+            }
+            write!(f, " перед сменой проекта")
+        }
         Phrase::ServerNotInstalled { name, why } => {
             write!(f, "языковой сервер {name} не установлен: {why}")
         }

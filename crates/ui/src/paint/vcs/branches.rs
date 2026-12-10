@@ -189,7 +189,10 @@ impl Painter {
             canvas,
             scale,
             foot,
-            &[("Enter", t(Text::SwitchTo)), ("Esc", t(Text::Close))],
+            &[
+                (crate::keys::Act::ListAccept, t(Text::SwitchTo)),
+                (crate::keys::Act::CommonCancel, t(Text::Close)),
+            ],
             view.counter,
         );
     }

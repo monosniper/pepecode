@@ -221,7 +221,12 @@ impl App {
             }
             false => {
                 self.lsp.defer_start(&command);
-                self.fail(Phrase::CtrlBRestarts(&t(Text::ServerStopped)).to_string());
+                let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);
+                let failure = Phrase::ServerRestartsBy {
+                    failure: &t(Text::ServerStopped),
+                    key: &key,
+                };
+                self.fail(failure.to_string());
             }
         }
     }
@@ -387,7 +392,12 @@ impl App {
                 // сразу после запуска.
                 self.lsp.refused(&command);
                 self.rest();
-                self.fail(Phrase::CtrlBRestarts(&failure).to_string());
+                let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);
+                let failure = Phrase::ServerRestartsBy {
+                    failure: &failure,
+                    key: &key,
+                };
+                self.fail(failure.to_string());
             }
             (PendingRequest::Target(file, revision, word), failure) => {
                 let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());

@@ -9,6 +9,7 @@ mod chat;
 mod chrome;
 mod editor;
 mod files;
+mod keymap;
 mod lang;
 mod lsp;
 #[cfg(feature = "measure")]

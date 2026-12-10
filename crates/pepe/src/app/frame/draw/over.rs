@@ -52,6 +52,7 @@ pub(super) fn modals(
             sections: &settings_dialog::SECTIONS,
             section: *section,
             rows,
+            pinned: 0,
             picked: *row,
             scroll: chrome.setup_top() as f32,
             file,

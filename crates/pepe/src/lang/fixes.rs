@@ -1,5 +1,5 @@
 //! Быстрые исправления сервера у курсора (`textDocument/codeAction`, `quickfix`) по Alt+Enter -
-//! `offer_fixes`; одно - сразу, несколько - списком выбора; правка действия (`WorkspaceEdit`,
+//! `offer_fixes`; списком выбора с лампочкой, даже одно; правка действия (`WorkspaceEdit`,
 //! без неё - `codeAction/resolve`) - тексту вкладки.
 
 use std::path::PathBuf;
@@ -105,7 +105,9 @@ pub(crate) fn params(
 mod tests {
     use super::*;
     use crate::chrome::menu::Kind as MenuKind;
+    use crate::editor::commands::ScrollAfter;
     use crate::lsp::language_servers::PendingRequest;
+    use pepe_core::Command;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {
@@ -289,5 +291,52 @@ mod tests {
         assert!(listed, "несколько вариантов - список");
         app.choose_menu(Some(1), false);
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse Y\\B;\nnew B;\n");
+    }
+
+    #[test]
+    fn single_fix_is_a_list_too_and_enter_keeps_the_cursor_on_its_text() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nnew B;\n");
+        app.split.screen = Some(crate::editor::layout::Screen {
+            width: 1000,
+            height: 700,
+            factor: 1.0,
+            maximized: false,
+        });
+        app.apply_silently(
+            Command::Place {
+                cursor: Cursor { line: 1, column: 4 },
+                select: false,
+            },
+            ScrollAfter::Stay,
+        );
+        let (file, revision) = (
+            app.tabs[0].buffer().path().to_owned(),
+            app.tabs[0].buffer().revision(),
+        );
+        let at = app.tabs[0].cursor();
+        let uri = lsp::uri(&file);
+        let answer = lsp::parse::<lsp_types::request::CodeActionRequest>(json!([{
+            "title": "X\\B", "kind": "quickfix", "diagnostics": [problem("c")],
+            "edit": {"changes": {uri.as_str(): [insert(1, "use X\\B;\n")]}}
+        }]));
+        app.answered_fixes((file, revision, at), answer.flatten().unwrap());
+        assert_eq!(
+            crate::app::tests::text(&app),
+            "<?php\nnew B;\n",
+            "само не применяется"
+        );
+        let menu = app.chrome.menu().expect("одно исправление - тоже список");
+        assert_eq!(menu.picked, 0);
+        assert!(matches!(
+            menu.all[0].sign,
+            Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb))
+        ));
+        app.choose_menu(None, false);
+        assert_eq!(crate::app::tests::text(&app), "<?php\nuse X\\B;\nnew B;\n");
+        assert_eq!(
+            app.tabs[0].cursor(),
+            Cursor { line: 2, column: 4 },
+            "курсор на своём тексте"
+        );
     }
 }

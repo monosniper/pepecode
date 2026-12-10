@@ -90,16 +90,16 @@ impl Painter {
                 files,
                 Icon::Folder,
                 Target::Rail,
-                (t(Text::Files), "· Alt+1"),
+                (t(Text::Files), Some(crate::keys::Act::PanelFiles)),
             ),
             (
                 setup,
                 Icon::Sliders,
                 Target::Footer,
-                (t(Text::Settings), "· Ctrl+,"),
+                (t(Text::Settings), Some(crate::keys::Act::SettingsOpen)),
             ),
         ];
-        for (rect, icon, target, (name, key)) in buttons {
+        for (rect, icon, target, (name, act)) in buttons {
             let ghost = Ghost {
                 rect,
                 radius: 4.0,
@@ -109,7 +109,7 @@ impl Painter {
                 disabled: false,
             };
             self.icon_button(canvas, scale, (icon, self.theme.dim), ghost, false);
-            self.tip(target, Tip::Button { name, key });
+            self.tip(target, Tip::Button { name, act });
         }
     }
 

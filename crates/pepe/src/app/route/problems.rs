@@ -193,9 +193,8 @@ impl App {
         send(service, question, Some(editor.buffer()));
     }
 
-    /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: одно
-    /// применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
-    /// отбрасывается.
+    /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: список
+    /// выбора у курсора, даже из одного. Ответ о другом месте или тексте отбрасывается.
     pub(crate) fn answered_fixes(
         &mut self,
         (file, revision, at): FixesQuery,
@@ -204,21 +203,22 @@ impl App {
         if !self.still_at(&file, revision, Some(at)) {
             return;
         }
-        let mut list = fixes(result);
-        match list.len() {
-            0 => self.nav_tip(t(Text::NothingToFix)),
-            1 => self.fix((file, revision, at), list.remove(0)),
-            _ => {
-                let Some(spot) = self.spot(at) else {
-                    return;
-                };
-                let rows = (list.iter())
-                    .map(|fix| Item::plain(fix.title.clone(), ""))
-                    .collect();
-                let kind = MenuKind::Fixes((file, revision, at), list);
-                self.show_menu(Menu::new(spot, rows, kind));
-            }
+        let list = fixes(result);
+        if list.is_empty() {
+            return self.nav_tip(t(Text::NothingToFix));
         }
+        // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
+        let Some(spot) = self.spot(at) else {
+            return;
+        };
+        let rows = (list.iter())
+            .map(|fix| Item {
+                sign: Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb)),
+                ..Item::plain(fix.title.clone(), "")
+            })
+            .collect();
+        let kind = MenuKind::Fixes((file, revision, at), list);
+        self.show_menu(Menu::new(spot, rows, kind));
     }
 
     /// Применяет исправление `fix`, спрошенное о месте `asking`; действие без правки сервер
@@ -273,7 +273,7 @@ impl App {
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| std::cmp::Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        self.apply_silently(Command::Replace(edits), ScrollAfter::Stay);
+        self.apply_silently(Command::Amend(edits), ScrollAfter::Stay);
         self.redraw();
     }
 }

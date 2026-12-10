@@ -361,8 +361,8 @@ impl Painter {
             scale,
             frame.foot,
             &[
-                ("Enter", t(Text::Open)),
-                ("Shift+Enter", t(Text::InOtherPane)),
+                (crate::keys::Act::ListAccept, t(Text::Open)),
+                (crate::keys::Act::ListOpenAside, t(Text::InOtherPane)),
             ],
             aside,
         );
@@ -420,10 +420,16 @@ impl Painter {
         self.write(canvas, scale, Face::Mono, guess, (x, mono), theme.text);
         let action = t(Text::SearchForIt);
         let width = self.measure(Face::Caption, action, scale)
-            + self.kbd_width("Enter", scale)
+            + self.kbd_width(crate::keys::Act::ListAccept, scale)
             + 6.0 * scale;
         let at = right - 12.0 * scale - width;
-        let wrote = self.kbd(canvas, scale, "Enter", (at, top, height), None);
+        let wrote = self.kbd(
+            canvas,
+            scale,
+            crate::keys::Act::ListAccept,
+            (at, top, height),
+            None,
+        );
         let at = at + wrote + 6.0 * scale;
         self.write(
             canvas,

@@ -11,7 +11,7 @@ mod word;
 
 pub use buffer::{Buffer, Change, Cursor, LARGEST, Snapshot, Spot};
 pub use cells::TAB_WIDTH;
-pub use editor::{Command, Editor, Fold, Inlay, Motion};
+pub use editor::{Command, Editor, Fold, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{Encoding, decode};
 pub use search::{BadPattern, Flags, Problem, Query};
 pub use tree::{Entry, Node, Tree, is_outside_project};

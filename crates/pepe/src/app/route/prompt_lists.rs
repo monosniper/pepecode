@@ -174,7 +174,8 @@ impl App {
 
     /// Выбор встаёт на строку `hit` и прокручивает список за ней.
     pub(crate) fn hit_to(&mut self, hit: usize) {
-        if std::mem::replace(&mut self.find.hit(), hit) != hit {
+        if self.find.hit() != hit {
+            self.find.pick_hit(hit);
             self.reveal_hit();
             self.redraw();
         }

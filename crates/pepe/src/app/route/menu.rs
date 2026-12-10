@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use pepe_core::Command;
+use pepe_ui::keys::Act;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::{
@@ -241,8 +242,8 @@ impl App {
             .collect();
         let rows = (actions.iter())
             .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
+                let (label, act) = action.label();
+                Item::plain(label, self.painter.key(act))
             })
             .collect();
         let at = (self.mouse.at().x, self.mouse.at().y);
@@ -292,7 +293,7 @@ impl App {
         rows.push(Item {
             sub: t(Text::InNewWindow).into(),
             sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-            ..Item::plain(t(Text::OpenFolderDots), "Ctrl+O")
+            ..Item::plain(t(Text::OpenFolderDots), self.painter.key(Act::ProjectOpen))
         });
 
         (rows, projects)
@@ -323,7 +324,7 @@ impl App {
         };
         let kind = Kind::Recent(root.clone());
         self.session.pick(index + 1);
-        let rows = vec![Item::plain(FORGET, "Delete")];
+        let rows = vec![Item::plain(FORGET, self.painter.key(Act::RecentForget))];
         let at = (self.mouse.window().x, self.mouse.window().y);
         self.show_menu(Menu::new(at, rows, kind).over_window());
     }
@@ -352,8 +353,8 @@ impl App {
         let right = self.tabs.panes().right(index);
         let rows = (TabAction::ALL.iter())
             .map(|action| {
-                let (label, hint) = action.label(right);
-                Item::plain(label, hint)
+                let (label, act) = action.label(right);
+                Item::plain(label, self.painter.key(act))
             })
             .collect();
         let at = (self.mouse.window().x, self.mouse.window().y);
@@ -396,8 +397,8 @@ impl App {
         .collect();
         let rows = (actions.iter())
             .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
+                let (label, act) = action.label();
+                Item::plain(label, self.painter.key(act))
             })
             .collect();
         let at = (self.mouse.window().x, self.mouse.window().y);
@@ -415,8 +416,8 @@ impl App {
         let actions = vec![TreeAction::Create, TreeAction::Folder];
         let rows = (actions.iter())
             .map(|action| {
-                let (label, hint) = action.label();
-                Item::plain(label, hint)
+                let (label, act) = action.label();
+                Item::plain(label, self.painter.key(act))
             })
             .collect();
         let at = (

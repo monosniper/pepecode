@@ -8,7 +8,7 @@ use crate::{
         session::{Resume, SaveTiming, encodings, entry, session_name, wraps},
         welcome,
     },
-    text::{Text, t},
+    text::Phrase,
 };
 
 impl App {
@@ -17,7 +17,8 @@ impl App {
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
         if self.tabs.any_dirty() {
-            return self.show_notice(t(Text::SaveBeforeProject).into());
+            let save = self.painter.key(pepe_ui::keys::Act::FileSave);
+            return self.show_notice(Phrase::SaveBeforeProject(&save).to_string());
         }
         self.keep(crate::project::session::SaveTiming::Now);
         let all: Vec<PathBuf> = (self.tabs.iter())

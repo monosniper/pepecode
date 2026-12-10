@@ -264,9 +264,10 @@ impl App {
                 self.place_peek();
             }
             None => {
-                self.find.peek_load(path.clone());
                 // Предпросмотр только читает файл: не переход, клавиши остаются у окошка.
-                self.load(path, None);
+                // Отметка чтения ставится после `load`: тот снимает её у пути.
+                self.load(path.clone(), None);
+                self.find.peek_load(path);
             }
         }
         self.redraw();

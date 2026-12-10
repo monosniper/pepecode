@@ -11,10 +11,15 @@ pub struct Inlay {
     pub label: Box<str>,
 }
 
+/// Размер подписи подсказки относительно шрифта кода.
+pub const INLAY_SIZE: f32 = 0.85;
+/// Ячеек кода на поля плашки подсказки и зазоры вокруг неё.
+const INLAY_ROOM: f32 = 1.0;
+
 impl Inlay {
-    /// Ячеек ряда под подсказкой: по одной на символ подписи и ещё одна на поля плашки.
+    /// Ячеек ряда под подсказкой: подпись мельче кода (`INLAY_SIZE`), плюс поля и зазоры.
     pub fn cells(&self) -> usize {
-        self.label.chars().count() + 1
+        (self.label.chars().count() as f32 * INLAY_SIZE + INLAY_ROOM).ceil() as usize
     }
 }
 

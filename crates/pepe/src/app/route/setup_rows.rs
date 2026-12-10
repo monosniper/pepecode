@@ -18,6 +18,7 @@ use crate::{
     theme,
     theme::Theme,
 };
+use pepe_ui::keys::Act;
 
 impl App {
     /// Строки раздела `section` с нынешними значениями.
@@ -101,7 +102,11 @@ impl App {
                     ),
                     row(
                         t(Text::CodeSize),
-                        t(Text::CodeSizeNote),
+                        &Phrase::CodeSizeNote {
+                            wheel: &crate::keymap::pressed::Gesture::CodeSize.mods(),
+                            reset: &self.painter.key(Act::CodeSizeReset),
+                        }
+                        .to_string(),
                         Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
                         RowAction::CodeSize,
                     ),
@@ -114,7 +119,7 @@ impl App {
                     group(t(Text::EditorGroup), ""),
                     row(
                         t(Text::WrapLines),
-                        t(Text::WrapNote),
+                        &Phrase::WrapNote(&self.painter.key(Act::ViewWrap)).to_string(),
                         Control::Toggle(now.wrap),
                         RowAction::Wrap,
                     ),
@@ -147,7 +152,12 @@ impl App {
                 rows.extend(served.into_iter().map(switch));
                 rows.push(group(t(Text::HighlightOnly), ""));
                 rows.extend(plain.into_iter().map(switch));
-                rows.push(note(t(Text::ServerGives)));
+                let gives = Phrase::ServerGives {
+                    definition: &self.painter.key(Act::CodeDefinition),
+                    implementation: &self.painter.key(Act::CodeImplementation),
+                    usages: &self.painter.key(Act::CodeUsages),
+                };
+                rows.push(note(&gives.to_string()));
                 rows.push(note(t(Text::ServerInstalled)));
 
                 rows
@@ -245,7 +255,7 @@ impl App {
     /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
     /// событием `SettingsWritten`.
     pub(crate) fn store(&mut self, key: String, value: String) {
-        self.store_all(vec![(key, value)]);
+        self.store_all(vec![(key, Some(value))]);
     }
 
     /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
@@ -256,8 +266,9 @@ impl App {
         }
     }
 
-    /// Записывает несколько значений в файл настроек одной записью.
-    pub(crate) fn store_all(&mut self, values: Vec<(String, String)>) {
+    /// Записывает несколько значений в файл настроек одной записью; `None` удаляет строки
+    /// ключа.
+    pub(crate) fn store_all(&mut self, values: Vec<(String, Option<String>)>) {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
         if self.busy.has(BackgroundWork::SavingSettings) || self.busy.has(BackgroundWork::Saving) {
@@ -315,6 +326,7 @@ impl App {
             self.check_scope();
         }
         self.painter.set_theme(settings.theme);
+        self.painter.set_keys(settings.keymap.labels());
         if self.chrome.setup().shown.is_some() {
             self.chrome.card_styles();
         }

@@ -3,6 +3,8 @@
 
 use std::path::Path;
 
+use pepe_ui::keys::Act;
+
 use crate::infra::util;
 use crate::text::{Text, t};
 
@@ -44,20 +46,20 @@ impl Action {
         Action::NoWrap,
     ];
 
-    /// Подпись строки и сочетание клавиш того же действия.
-    pub(crate) fn label(self) -> (&'static str, &'static str) {
+    /// Подпись строки и действие раскладки, сочетание которого подписано справа.
+    pub(crate) fn label(self) -> (&'static str, Act) {
         match self {
-            Action::Blame => ("Git Blame", "Ctrl+Alt+A"),
-            Action::Cut => (t(Text::Cut), "Ctrl+X"),
-            Action::Copy => (t(Text::Copy), "Ctrl+C"),
-            Action::Paste => (t(Text::Paste), "Ctrl+V"),
-            Action::DocsRaw => (t(Text::DocsAsText), ""),
-            Action::DocsRendered => (t(Text::DocsRendered), ""),
-            Action::SelectNext => (t(Text::SelectNextOccurrence), "Alt+J"),
-            Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
-            Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
-            Action::Wrap => (t(Text::WrapLines), "Alt+Z"),
-            Action::NoWrap => (t(Text::NoWrapLines), "Alt+Z"),
+            Action::Blame => ("Git Blame", Act::GitBlame),
+            Action::Cut => (t(Text::Cut), Act::EditCut),
+            Action::Copy => (t(Text::Copy), Act::EditCopy),
+            Action::Paste => (t(Text::Paste), Act::EditPaste),
+            Action::DocsRaw => (t(Text::DocsAsText), Act::DocsRaw),
+            Action::DocsRendered => (t(Text::DocsRendered), Act::DocsRendered),
+            Action::SelectNext => (t(Text::SelectNextOccurrence), Act::CaretSelectNext),
+            Action::SelectEvery => (t(Text::SelectEveryOccurrence), Act::CaretSelectEvery),
+            Action::SingleCaret => (t(Text::SingleCaret), Act::CommonCancel),
+            Action::Wrap => (t(Text::WrapLines), Act::ViewWrap),
+            Action::NoWrap => (t(Text::NoWrapLines), Act::ViewWrap),
         }
     }
 }
@@ -87,16 +89,16 @@ impl TabAction {
         Self::Path(PathForm::Name),
     ];
 
-    /// Подпись и сочетание; `right` - вкладка в правой панели.
-    pub(crate) fn label(self, right: bool) -> (&'static str, &'static str) {
+    /// Подпись и действие раскладки; `right` - вкладка в правой панели.
+    pub(crate) fn label(self, right: bool) -> (&'static str, Act) {
         match self {
-            Self::Close => (t(Text::CloseItem), "Ctrl+W"),
-            Self::Others => (t(Text::CloseOthers), ""),
-            Self::Right => (t(Text::CloseRight), ""),
-            Self::All => (t(Text::CloseAll), "Ctrl+Shift+W"),
-            Self::Carry if right => (t(Text::MoveToOtherPane), "Alt+Shift+←"),
-            Self::Carry => (t(Text::MoveToOtherPane), "Alt+Shift+→"),
-            Self::Path(form) => (form.label(), ""),
+            Self::Close => (t(Text::CloseItem), Act::TabsClose),
+            Self::Others => (t(Text::CloseOthers), Act::TabsCloseOthers),
+            Self::Right => (t(Text::CloseRight), Act::TabsCloseRight),
+            Self::All => (t(Text::CloseAll), Act::TabsClosePane),
+            Self::Carry if right => (t(Text::MoveToOtherPane), Act::TabsToLeftPane),
+            Self::Carry => (t(Text::MoveToOtherPane), Act::TabsToRightPane),
+            Self::Path(form) => form.label(),
         }
     }
 
@@ -144,11 +146,11 @@ pub(crate) enum PathForm {
 }
 
 impl PathForm {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> (&'static str, Act) {
         match self {
-            Self::Full => t(Text::CopyPath),
-            Self::FromRoot => t(Text::CopyPathFromRoot),
-            Self::Name => t(Text::CopyName),
+            Self::Full => (t(Text::CopyPath), Act::PathCopy),
+            Self::FromRoot => (t(Text::CopyPathFromRoot), Act::PathCopyFromRoot),
+            Self::Name => (t(Text::CopyName), Act::PathCopyName),
         }
     }
 
@@ -162,17 +164,17 @@ impl PathForm {
 }
 
 impl TreeAction {
-    pub(crate) fn label(self) -> (&'static str, &'static str) {
+    pub(crate) fn label(self) -> (&'static str, Act) {
         match self {
-            Self::Aside => (t(Text::OpenInOtherPane), "Shift+Enter"),
-            Self::Create => (t(Text::NewFile), "Insert"),
-            Self::Folder => (t(Text::NewFolder), ""),
-            Self::Rename => (t(Text::Rename), "Shift+F6"),
-            Self::Cut => (t(Text::Cut), "Ctrl+X"),
-            Self::Copy => (t(Text::Copy), "Ctrl+C"),
-            Self::Paste => (t(Text::Paste), "Ctrl+V"),
-            Self::Delete => (t(Text::Delete), "Delete"),
-            Self::Path(form) => (form.label(), ""),
+            Self::Aside => (t(Text::OpenInOtherPane), Act::ListOpenAside),
+            Self::Create => (t(Text::NewFile), Act::TreeNewFile),
+            Self::Folder => (t(Text::NewFolder), Act::TreeNewFolder),
+            Self::Rename => (t(Text::Rename), Act::TreeRename),
+            Self::Cut => (t(Text::Cut), Act::EditCut),
+            Self::Copy => (t(Text::Copy), Act::EditCopy),
+            Self::Paste => (t(Text::Paste), Act::EditPaste),
+            Self::Delete => (t(Text::Delete), Act::TreeDelete),
+            Self::Path(form) => form.label(),
         }
     }
 }

@@ -7,7 +7,8 @@ use crate::paint::*;
 
 /// Поле подписи подсказки внутри плашки.
 const INLAY_PAD: f32 = 3.0;
-
+/// Зазор между плашкой и соседним текстом с каждой стороны.
+const INLAY_MARGIN: f32 = 1.5;
 /// Подсказки строки `index` перед символами от `from` до `to`.
 pub(super) fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay] {
     let all = editor.inlays(index);
@@ -98,8 +99,11 @@ pub(super) fn draw_inlays(
         let room = inlay.cells() as f32 * at.cell;
         let laid = kit::label(labels, fonts, Face::Inlay, &*inlay.label, scale);
         let pad = INLAY_PAD * scale;
-        let width = (laid.width + 2.0 * pad).min(room);
+        // Плашка занимает всё своё место, кроме зазоров; подпись - посередине плашки.
+        let margin = INLAY_MARGIN * scale;
+        let width = (room - 2.0 * margin).max(laid.width + 2.0 * pad).min(room);
         let left = (right - room + (room - width) / 2.0).round();
+        let text = left + ((width - laid.width) / 2.0).max(0.0);
         let height = at.height - 2 * inset;
         canvas.round(
             (left, left + width),
@@ -108,7 +112,7 @@ pub(super) fn draw_inlays(
             pad,
             plate,
         );
-        draw(canvas, fonts, glyphs, laid, left + pad, top, theme.dim);
+        draw(canvas, fonts, glyphs, laid, text, top, theme.dim);
     }
 }
 

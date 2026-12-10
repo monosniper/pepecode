@@ -79,7 +79,7 @@ pub(crate) struct Setup {
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(crate) style_cards: Option<(String, Vec<paint::Card>)>,
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
-    pub(crate) pending: Vec<(String, String)>,
+    pub(crate) pending: Vec<(String, Option<String>)>,
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
     pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
@@ -190,7 +190,7 @@ mod tests {
             );
             assert_eq!(
                 app.chrome.setup.pending.pop(),
-                Some(("gitlab".into(), format!("git{number}.example"))),
+                Some(("gitlab".into(), Some(format!("git{number}.example")))),
                 "путь {number}"
             );
         }
