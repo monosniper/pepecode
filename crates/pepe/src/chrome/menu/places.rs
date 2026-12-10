@@ -195,20 +195,17 @@ impl App {
         self.redraw();
     }
 
-    /// Строки списка мест: имя файла и папка от корня с номером строки.
+    /// Строки списка мест: имя файла и путь файла от корня с номером строки.
     fn place_rows(&self, places: &[(PathBuf, Cursor)]) -> Vec<Item> {
         let root = self.files.tree().root();
 
         (places.iter())
             .map(|(file, place)| {
-                let (name, dir) = (
-                    crate::infra::util::name(file),
-                    crate::infra::util::folder(file, root),
-                );
-                let sub = match dir.is_empty() {
-                    true => format!(":{}", place.line + 1),
-                    false => format!("{dir}:{}", place.line + 1),
-                };
+                let name = crate::infra::util::name(file);
+                let path = crate::infra::util::relative(file, root)
+                    .display()
+                    .to_string();
+                let sub = format!("{path}:{}", place.line + 1);
                 Item {
                     text: name,
                     sub,
