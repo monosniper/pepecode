@@ -27,11 +27,13 @@ const TALL: f32 = 36.0;
 const ROW_GAP: f32 = 1.0;
 const FILES_ROWS: usize = 10;
 
-/// Строка списка поиска файла: имя, каталог и номера символов набранного в имени.
+/// Строка списка поиска файла: имя, каталог, номера символов набранного в имени и место
+/// перехода в файле.
 pub struct FileRow<'a> {
     pub name: &'a str,
     pub dir: &'a str,
     pub letters: &'a [usize],
+    pub place: Option<pepe_core::Cursor>,
 }
 
 /// Окно поиска файла для отрисовки.
@@ -229,7 +231,15 @@ impl Painter {
             let name = self.fit(Face::Plain, row.name, room, scale);
             let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), theme.text);
             self.underline(list, scale, Face::Plain, (&name, row.letters), (x, top));
-            let from = x + wrote + 8.0 * scale;
+            let mut from = x + wrote;
+            if let Some(place) = row.place {
+                let at = match place.column {
+                    0 => format!(":{}", place.line + 1),
+                    column => format!(":{}:{}", place.line + 1, column + 1),
+                };
+                from += self.write(list, scale, Face::Plain, &at, (from, top), faint);
+            }
+            let from = from + 8.0 * scale;
             let dir = self.fit_start(Face::Small, row.dir, sides.1 - 8.0 * scale - from, scale);
             let top = Face::Small.centered(y, tall, scale);
             self.write(list, scale, Face::Small, &*dir, (from, top), faint);
@@ -331,6 +341,7 @@ mod tests {
             name: "a.rs",
             dir: "src",
             letters: &[],
+            place: None,
         };
         let view = FilesView {
             input,

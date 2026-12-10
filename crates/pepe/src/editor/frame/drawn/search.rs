@@ -96,3 +96,31 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
     assert!(app.find.typing());
     assert!(ringed(&mut app));
 }
+
+#[test]
+fn quick_open_row_shows_the_line_it_will_jump_to_after_the_name() {
+    let (_dir, mut app, events) = project(1400, &["src/a.rs"], &[], "x\n");
+    app.ask(crate::search::prompt::PromptKind::File);
+    app.find
+        .prompt_mut()
+        .unwrap()
+        .field
+        .set("src/a.rs:158".into());
+    app.refresh();
+    loop {
+        match events.recv_timeout(Duration::from_secs(20)).unwrap() {
+            Event::Search(SearchEvent::Files(root, files, cut)) => app.files(&root, files, cut),
+            Event::Search(SearchEvent::FilesRanked(id, found)) if !found.is_empty() => {
+                app.ranked(id, found);
+                break;
+            }
+            _ => continue,
+        }
+    }
+    let (_, list) = frame(&mut app);
+    let row = hit(&app, Target::Line(0));
+    let name = drawn::text(&list, "a.rs").unwrap();
+    let line = drawn::text(&list, ":158").unwrap();
+    assert!(line.place.within(&row) && line.place.left >= name.place.right);
+    assert_ne!(line.color, name.color);
+}
