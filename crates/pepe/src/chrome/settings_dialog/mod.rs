@@ -37,6 +37,7 @@ pub(crate) const THEMES: [(&str, &str); 5] = [
 
 pub(crate) mod environment;
 pub(crate) mod rows;
+pub(crate) mod sections;
 pub(crate) mod store;
 
 /// Что делает строка настроек.
