@@ -1,9 +1,6 @@
 //! Маршрутизация команд редактору: правка, прокрутка, переходы, перенос строк, раскладка, поле ввода.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
 use softbuffer::Surface;
@@ -16,7 +13,7 @@ use winit::{
 use crate::{
     app::App,
     editor::{
-        commands::{ScrollAfter, follow_cursor, reveal, slide},
+        commands::{ScrollAfter, slide},
         jump::{JumpOptions, JumpTarget, landing_top},
         layout::{
             BLAME_MAX, BLAME_MIN, PANEL_MIN, Screen, layout, other_layout, pane, rows, scale,
@@ -87,66 +84,25 @@ impl App {
         self.mouse.stop_dragging();
         self.tabs.stop_scrolling();
         self.blink.restart();
-        let active = self.tabs.active();
-        let editor = &mut self.tabs[active];
-        let mut glide = None;
-        let (before, caret) = (editor.state(), editor.cursor());
-        let changed = editor.apply(command);
-        let moved = editor.cursor() != caret;
-        let edited = editor.state() != before;
-        let shift = |glide| {
-            follow_cursor(
-                editor.row_at(editor.cursor()) as f64,
-                editor.top(),
-                (editor.rows() - 1) as f64,
-                page as f64,
-                glide,
-            )
-        };
-        let scrolled = match (follow, window) {
-            (ScrollAfter::Stay, _) | (_, None) => false,
-            (ScrollAfter::Reveal, Some(_)) => {
-                let shift = shift(0.0);
-
-                editor.apply(Command::Scroll(shift))
-            }
-            (ScrollAfter::Glide(lines), Some(_)) => {
-                let shift = shift(lines);
-                glide = Some(shift);
-
-                shift != 0.0
-            }
-        };
-        // По горизонтали область просмотра встаёт к курсору сразу.
-        let slid = match window {
-            Some(window) if !matches!(follow, ScrollAfter::Stay) => {
-                let scale = scale(window, self.split);
-                let width = view.map_or(pane(window, self.split).width, |view| view.1);
-                let columns = self.painter.text_columns(width, scale, editor);
-                let column = paint::cursor_column(editor);
-                let shift = reveal(column, column + 1.0, editor.left(), columns);
-
-                editor.apply(Command::Shift(shift))
-            }
-            _ => false,
-        };
-        if let Some(shift) = glide {
-            self.tabs.glide_by(shift, Instant::now());
-        }
+        let room = window.map(|window| {
+            let width = view.map_or(pane(window, self.split).width, |view| view.1);
+            (scale(window, self.split), width, page)
+        });
+        let applied = self.tabs.run(command, follow, room, &mut self.painter);
         if let Some(window) = window
-            && (changed || scrolled || slid || noticed)
+            && (applied.changed || noticed)
         {
             window.request_redraw();
         }
-        if edited {
+        if applied.edited {
             self.text_changed(self.tabs.active());
             self.find_edited();
         }
-        if edited || moved {
+        if applied.edited || applied.moved {
             self.signature_moved();
         }
 
-        edited
+        applied.edited
     }
 
     /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее
@@ -155,14 +111,14 @@ impl App {
         let Some((area, scale)) = self.sheet(tab) else {
             return false;
         };
-        let Some(editor) = self.tabs.get_mut(tab) else {
+        let Some(editor) = self.tabs.get(tab) else {
             return false;
         };
         let longest = editor.buffer().longest_line();
         let visible = self.painter.text_columns(area.width, scale, editor);
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
-        editor.apply(Command::Shift(shift))
+        self.tabs.apply(tab, Command::Shift(shift))
     }
 }
 
@@ -246,11 +202,12 @@ impl App {
             None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
         }
         let active = self.tabs.active();
-        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(active)) {
+        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(active)) {
             let page = crate::editor::layout::rows(surface.window(), self.split);
             let row = editor.row_at(editor.cursor());
             if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
-                editor.apply(Command::Scroll(top - editor.top()));
+                let shift = top - editor.top();
+                self.tabs.apply(active, Command::Scroll(shift));
                 self.redraw();
             }
         }
@@ -301,7 +258,7 @@ impl App {
             false => 0,
         };
         if editor.wrap_width() != columns {
-            self.tabs[index].apply(Command::Wrap(columns));
+            self.tabs.apply(index, Command::Wrap(columns));
         }
     }
 

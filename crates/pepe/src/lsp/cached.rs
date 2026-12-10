@@ -192,7 +192,7 @@ mod tests {
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert!(app.chrome.menu().is_none());
         // Правка файла: ответы о проекте устарели.
-        app.tabs[0].apply(pepe_core::Command::Type(" ".into()));
+        app.tabs.apply(0, pepe_core::Command::Type(" ".into()));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "после правки - вопрос серверу");
     }

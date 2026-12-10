@@ -78,7 +78,7 @@ impl App {
             return self.show_notice(Phrase::NoLongerText(&name).to_string());
         }
         log!("перечитан с диска {}", buffer.path().display());
-        self.tabs[index].apply(Command::Reload(buffer));
+        self.tabs.apply(index, Command::Reload(buffer));
         self.text_changed(index);
         self.ask_blame(index);
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
@@ -259,7 +259,7 @@ impl App {
             // заново из `text_changed`.
             self.lang.forget_checked_file(&path);
             self.remap_problems(&path);
-            self.tabs[index].apply(Command::Retarget(moved));
+            self.tabs.apply(index, Command::Retarget(moved));
             self.text_changed(index);
             self.ask_blame(index);
             self.ask_diff(index);
@@ -289,7 +289,7 @@ impl App {
             let Some(index) = self.tabs.index_of(&path) else {
                 continue;
             };
-            self.tabs[index].apply(Command::Saved(state));
+            self.tabs.apply(index, Command::Saved(state));
             log!("записан {}", path.display());
             // Записанный текст и есть файл на диске: вопрос о нём снят.
             self.file_ops.forget_disk(&path);

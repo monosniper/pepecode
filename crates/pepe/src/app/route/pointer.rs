@@ -348,7 +348,7 @@ impl App {
         if self.surface.is_some() && active < self.tabs.len() {
             self.tabs.stop_glide();
         }
-        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get_mut(active)) else {
+        let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(active)) else {
             return;
         };
         let window = surface.window();
@@ -358,7 +358,7 @@ impl App {
             scale(window, self.split),
             editor,
         );
-        if editor.apply(Command::Scroll(lines)) {
+        if self.tabs.apply(active, Command::Scroll(lines)) {
             window.request_redraw();
         }
     }
@@ -377,9 +377,9 @@ impl App {
             .at()
             .y
             .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
-        if let (Some(cursor), Some(editor)) = (self.pointed(y), self.tabs.get_mut(active)) {
+        if let Some(cursor) = self.pointed(y) {
             let select = true;
-            if editor.apply(Command::Place { cursor, select }) {
+            if self.tabs.apply(active, Command::Place { cursor, select }) {
                 self.blink.restart();
                 surface.window().request_redraw();
             }
@@ -415,7 +415,7 @@ impl App {
     pub(crate) fn drag_scroll(&mut self, now: Instant) -> bool {
         let active = self.tabs.active();
         let (down, right) = self.drag_speed();
-        let (Some(editor), true) = (self.tabs.get_mut(active), (down, right) != (0.0, 0.0)) else {
+        let (true, true) = (active < self.tabs.len(), (down, right) != (0.0, 0.0)) else {
             self.mouse.drag_rest();
 
             return false;
@@ -425,7 +425,7 @@ impl App {
             return true;
         };
         let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
-        let scrolled = editor.apply(Command::Scroll(down * elapsed));
+        let scrolled = self.tabs.apply(active, Command::Scroll(down * elapsed));
 
         self.slide(self.tabs.active(), right * elapsed) | scrolled
     }

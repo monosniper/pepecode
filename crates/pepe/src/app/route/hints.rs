@@ -251,7 +251,8 @@ impl App {
         let known = (self.lang.text_facts(path)).filter(|_| self.chrome.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
-        self.tabs[index].apply(Command::Inlays(list.unwrap_or_default()))
+        self.tabs
+            .apply(index, Command::Inlays(list.unwrap_or_default()))
     }
 
     /// Подсказки включены или выключены в настройках: известные забываются, видимые строки
@@ -290,19 +291,23 @@ impl App {
             return;
         }
         let zoom = self.chrome.settings().code_zoom().to_bits();
-        let editor = &mut self.tabs[index];
+        let editor = &self.tabs[index];
         let Some((start, blocks)) = self.lang.lay_docs(editor.buffer(), (width, scale), zoom)
         else {
             return;
         };
         let cursor = editor.cursor().line;
+        let mut talls = Vec::new();
         for block in blocks.iter() {
             let open = (block.head + 1..=block.last).contains(&cursor);
             if (start && !open) || rendered(editor, block) {
                 let rows = self.painter.doc_rows(editor, block, width, scale);
                 let (head, last) = (block.head, block.last);
-                editor.apply(Command::Tall { head, last, rows });
+                talls.push(Command::Tall { head, last, rows });
             }
+        }
+        for tall in talls {
+            self.tabs.apply(index, tall);
         }
     }
 

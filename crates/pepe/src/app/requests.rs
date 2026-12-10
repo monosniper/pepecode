@@ -55,7 +55,7 @@ impl App {
     pub(crate) fn recall_placement(&mut self, index: usize) {
         let path = self.tabs[index].buffer().path();
         if let Some(placement) = self.session.placement(path) {
-            placement.put(&mut self.tabs[index]);
+            self.tabs.place(index, placement);
         }
     }
 
@@ -71,17 +71,9 @@ impl App {
         let Some(index) = self.tabs.index_of(path) else {
             return;
         };
-        let editor = &mut self.tabs[index];
-        if !editor.buffer().is_supported() {
+        if !self.tabs.replace_text(index, text) {
             return;
         }
-        editor.apply(Command::SelectAll);
-        editor.apply(Command::Insert(text));
-        let start = Cursor { line: 0, column: 0 };
-        editor.apply(Command::Place {
-            cursor: start,
-            select: false,
-        });
         self.text_changed(index);
         self.redraw();
     }
@@ -134,15 +126,11 @@ impl App {
             return;
         };
         let shown = index == self.tabs.active();
-        let editor = &mut self.tabs[index];
-        let (last, top) = ((editor.rows() - 1) as f64, editor.top());
-        editor.apply(Command::Append(text));
-        if let (Some(surface), true) = (&self.surface, shown) {
-            let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
-            if last < top + page {
-                let grown = (editor.rows() - 1) as f64;
-                editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
-            }
+        let page = (self.surface.as_ref())
+            .filter(|_| shown)
+            .map(|surface| crate::editor::layout::rows(surface.window(), self.split) as f64);
+        self.tabs.append(index, text, page);
+        if page.is_some() {
             self.redraw();
         }
     }

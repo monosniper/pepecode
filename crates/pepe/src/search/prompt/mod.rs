@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        app.tabs.apply(0, pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
         let letter = |text: &str| Key::Character(text.into());
         app.prompt_key(

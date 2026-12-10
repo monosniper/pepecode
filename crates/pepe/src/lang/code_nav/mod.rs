@@ -338,10 +338,13 @@ mod tests {
         let root = app.tabs[0].buffer().path().parent().unwrap().to_owned();
         app.files.open_project(root);
         let cursor = Cursor { line: 1, column };
-        app.tabs[0].apply(pepe_core::Command::Place {
-            cursor,
-            select: false,
-        });
+        app.tabs.apply(
+            0,
+            pepe_core::Command::Place {
+                cursor,
+                select: false,
+            },
+        );
 
         app
     }

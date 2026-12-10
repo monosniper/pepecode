@@ -167,7 +167,7 @@ mod tests {
         );
         // Вкладка, открытая на диске, не записана: правка отменяется одной записью.
         assert_eq!(fs::read_to_string(&open).unwrap(), "id1 id2\n");
-        assert!(app.tabs[0].apply(Command::Undo));
+        assert!(app.tabs.apply(0, Command::Undo));
         assert_eq!(crate::app::tests::text(&app), "id1 id2\n");
     }
 
@@ -203,7 +203,7 @@ mod tests {
             (&query, "x"),
             (&tabs, &HashSet::new()),
         );
-        app.tabs[0].apply(Command::Type("!".into()));
+        app.tabs.apply(0, Command::Type("!".into()));
         app.replaced(replaced);
         assert_eq!(crate::app::tests::text(&app), "!id\n");
     }

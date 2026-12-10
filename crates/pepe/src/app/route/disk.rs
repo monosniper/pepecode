@@ -329,12 +329,11 @@ impl App {
             only.as_ref()
                 .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
         };
-        let dirty = (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
-        let jobs: Vec<save::Job> = dirty
-            .map(|editor| save::Job {
-                known: self.file_ops.stamp(editor.buffer().path()),
-                snapshot: editor.snapshot(),
-                state: editor.state(),
+        let jobs: Vec<save::Job> = (self.tabs.dirty_snapshots(chosen).into_iter())
+            .map(|(snapshot, state)| save::Job {
+                known: self.file_ops.stamp(snapshot.path()),
+                snapshot,
+                state,
             })
             .collect();
         let now = Instant::now();
@@ -445,7 +444,7 @@ impl App {
         let Some(index) = self.tabs.index_of(&path) else {
             return;
         };
-        self.tabs[index].apply(Command::Encode(encoding));
+        self.tabs.apply(index, Command::Encode(encoding));
         self.save_files(vec![path]);
         self.redraw();
     }

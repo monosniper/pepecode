@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashMap,
-    ops::{Deref, DerefMut},
+    ops::Deref,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -93,12 +93,6 @@ impl Deref for Tabs {
 
     fn deref(&self) -> &[Editor] {
         &self.list
-    }
-}
-
-impl DerefMut for Tabs {
-    fn deref_mut(&mut self) -> &mut [Editor] {
-        &mut self.list
     }
 }
 
@@ -219,6 +213,16 @@ impl Tabs {
             .map(|at| at + crate::app::frame::BAR_HOLD)
             .filter(|&at| at > now);
     }
+    #[cfg(test)]
+    pub(crate) fn put(&mut self, index: usize, editor: Editor) {
+        self.list[index] = editor;
+    }
+
+    /// Команда `command` вкладке `index`; `true` - она что-то изменила.
+    pub(crate) fn apply(&mut self, index: usize, command: Command) -> bool {
+        (self.list.get_mut(index)).is_some_and(|editor| editor.apply(command))
+    }
+
     /// Команда `command` показанной вкладке; `true` - она что-то изменила.
     pub(crate) fn apply_shown(&mut self, command: Command) -> bool {
         (self.list.get_mut(self.active)).is_some_and(|editor| editor.apply(command))

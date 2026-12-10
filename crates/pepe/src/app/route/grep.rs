@@ -446,7 +446,7 @@ impl App {
                 continue;
             };
             let swapped = swaps.len();
-            if self.tabs[index].apply(Command::Replace(swaps)) {
+            if self.tabs.apply(index, Command::Replace(swaps)) {
                 self.text_changed(index);
                 (count, files) = (count + swapped, files + 1);
             }

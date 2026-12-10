@@ -379,7 +379,7 @@ mod tests {
             (tint, token.map(|token| token.class))
         };
         let apply = |app: &mut App, command| {
-            app.tabs[0].apply(command);
+            app.tabs.apply(0, command);
             app.text_changed(0);
         };
         let place = |line, column| pepe_core::Command::Place {
@@ -435,11 +435,14 @@ mod tests {
         app.lang.problems.served.insert(1, served);
         app.remap_problems(&path);
         app.review.set_blaming(true);
-        app.tabs[0].apply(pepe_core::Command::Place {
-            cursor: pepe_core::Cursor { line: 0, column: 5 },
-            select: false,
-        });
-        app.tabs[0].apply(pepe_core::Command::NewLine);
+        app.tabs.apply(
+            0,
+            pepe_core::Command::Place {
+                cursor: pepe_core::Cursor { line: 0, column: 5 },
+                select: false,
+            },
+        );
+        app.tabs.apply(0, pepe_core::Command::NewLine);
         app.text_changed(0);
 
         let decor = app.decor(&app.tabs[0]);
@@ -482,9 +485,9 @@ mod tests {
         });
         let tokens = |app: &App| app.decor(&app.tabs[0]).tokens.is_some();
         assert!(tokens(&app));
-        app.tabs[0].apply(pepe_core::Command::Type("b".into()));
+        app.tabs.apply(0, pepe_core::Command::Type("b".into()));
         assert!(tokens(&app));
-        app.tabs[0].apply(pepe_core::Command::Insert("\n".into()));
+        app.tabs.apply(0, pepe_core::Command::Insert("\n".into()));
         assert!(!tokens(&app));
     }
 }

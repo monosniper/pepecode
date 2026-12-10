@@ -385,7 +385,8 @@ mod tests {
         file_colored(&mut app, &events);
         assert_eq!(base(&app.find.grep.lines[1])[0], ("b\"".to_owned(), string));
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
-        app.tabs[0].apply(pepe_core::Command::Insert("$b = 1;\n".into()));
+        app.tabs
+            .apply(0, pepe_core::Command::Insert("$b = 1;\n".into()));
         app.text_changed(0);
         found(&mut app);
         assert!(app.find.grep.lines[0].colors.is_empty());

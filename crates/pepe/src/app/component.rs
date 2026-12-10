@@ -201,9 +201,10 @@ impl App {
         let Some(dir) = self.session.rescue_dir() else {
             return;
         };
-        let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
-        for editor in dirty.filter(|editor| editor.buffer().is_supported()) {
-            let snapshot = editor.snapshot();
+        let dirty = self
+            .tabs
+            .dirty_snapshots(|editor| editor.buffer().is_supported());
+        for (snapshot, _) in dirty {
             let path = snapshot.path().display();
             match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
                 Ok(()) => log!("правки сохранены для восстановления: {path}"),

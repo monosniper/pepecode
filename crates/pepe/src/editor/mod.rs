@@ -12,6 +12,7 @@ pub(crate) mod pointer;
 pub(crate) mod scroll;
 mod state;
 pub(crate) mod tab_commands;
+pub(crate) mod tab_edit;
 pub(crate) mod tabs;
 pub(crate) mod wrap;
 
