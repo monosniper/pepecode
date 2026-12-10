@@ -9,6 +9,7 @@ use crate::{
     paint::{self, Control, Field},
     theme::{self, Theme},
 };
+use pepe_ui::keys::Act;
 
 impl App {
     /// Строки раздела `section` с нынешними значениями.
@@ -92,7 +93,11 @@ impl App {
                     ),
                     row(
                         t(Text::CodeSize),
-                        t(Text::CodeSizeNote),
+                        &Phrase::CodeSizeNote {
+                            wheel: &crate::keymap::pressed::Gesture::CodeSize.mods(),
+                            reset: &self.painter.key(Act::CodeSizeReset),
+                        }
+                        .to_string(),
                         Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
                         RowAction::CodeSize,
                     ),
@@ -105,7 +110,7 @@ impl App {
                     group(t(Text::EditorGroup), ""),
                     row(
                         t(Text::WrapLines),
-                        t(Text::WrapNote),
+                        &Phrase::WrapNote(&self.painter.key(Act::ViewWrap)).to_string(),
                         Control::Toggle(now.wrap),
                         RowAction::Wrap,
                     ),
@@ -138,7 +143,12 @@ impl App {
                 rows.extend(served.into_iter().map(switch));
                 rows.push(group(t(Text::HighlightOnly), ""));
                 rows.extend(plain.into_iter().map(switch));
-                rows.push(note(t(Text::ServerGives)));
+                let gives = Phrase::ServerGives {
+                    definition: &self.painter.key(Act::CodeDefinition),
+                    implementation: &self.painter.key(Act::CodeImplementation),
+                    usages: &self.painter.key(Act::CodeUsages),
+                };
+                rows.push(note(&gives.to_string()));
                 rows.push(note(t(Text::ServerInstalled)));
 
                 rows

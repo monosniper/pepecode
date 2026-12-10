@@ -8,7 +8,6 @@ use std::{
 /// Файлы, где клавиши ещё решаются или подписываются мимо раскладки, и число находок в каждом.
 /// Список только сокращается.
 const ALLOWED: &[(&str, usize)] = &[
-    ("README.md", 27),
     ("crates/pepe/src/app/mod.rs", 3),
     ("crates/pepe/src/chrome/menu/mod.rs", 14),
     ("crates/pepe/src/chrome/modal/mod.rs", 11),
@@ -32,8 +31,8 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/pepe/src/search/prompt/find_in_file.rs", 5),
     ("crates/pepe/src/search/prompt/mod.rs", 29),
     ("crates/pepe/src/viewers/archive_viewer.rs", 2),
-    ("crates/ui/src/text/ru/mod.rs", 12),
-    ("crates/ui/src/text/ru/phrase.rs", 4),
+    ("crates/ui/src/text/ru/mod.rs", 4),
+    ("crates/ui/src/text/ru/phrase.rs", 1),
 ];
 
 /// Вне проверки: сама раскладка.
@@ -235,5 +234,38 @@ fn findings_skip_comments_and_tests_and_see_strings() {
     assert_eq!(
         readme("Ctrl+O\n<!-- keys -->\n| Ctrl+S |\n<!-- /keys -->\n"),
         1
+    );
+}
+
+/// Строки таблицы сочетаний README по умолчаниям раскладки: перенастраиваемые действия
+/// с сочетаниями.
+fn readme_rows() -> Vec<String> {
+    let rows = super::DEFAULTS
+        .iter()
+        .filter(|row| !row.fixed && !row.strokes.is_empty());
+
+    rows.map(|row| {
+        let strokes: Vec<String> = row.strokes.iter().map(ToString::to_string).collect();
+        format!("| {} | {} |", strokes.join(", "), row.act.name())
+    })
+    .collect()
+}
+
+#[test]
+fn readme_keys_match_defaults() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let text = fs::read_to_string(root.join("README.md")).unwrap();
+    let table: Vec<&str> = text
+        .lines()
+        .skip_while(|line| line.trim() != "<!-- keys -->")
+        .skip(3)
+        .take_while(|line| line.trim() != "<!-- /keys -->")
+        .collect();
+    let expected = readme_rows();
+    assert_eq!(
+        table,
+        expected,
+        "таблица сочетаний README между <!-- keys --> и <!-- /keys --> после шапки:\n{}",
+        expected.join("\n")
     );
 }

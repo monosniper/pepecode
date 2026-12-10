@@ -27,7 +27,6 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::ChangedMeanwhile => "изменён во время замены",
         Text::NoOpenFiles => "Нет открытых файлов",
         Text::RecentProjects => "Недавние проекты",
-        Text::EnterOpens => "Enter - открыть",
         Text::NoMatchesTitle => "Нет совпадений",
         Text::Open => "открыть",
         Text::InOtherPane => "в соседней панели",
@@ -80,7 +79,6 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::Usages => "Использования",
         Text::InNewWindow => "в новом окне",
         Text::OpenFolderDots => "Открыть папку…",
-        Text::EnterNotButton => "Enter не нажимает кнопку: Tab - к кнопке",
         Text::QuitWithoutSaving => "Выйти без сохранения",
         Text::CloseWithoutSaving => "Закрыть без сохранения",
         Text::SaveBeforeQuit => "Сохранить изменения перед выходом?",
@@ -178,9 +176,7 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::FontSize => "Размер шрифта",
         Text::FontSizeNote => "Весь интерфейс крупнее или мельче вместе с ним · от 8 до 40",
         Text::CodeSize => "Размер шрифта кода",
-        Text::CodeSizeNote => "Только текст в редакторе · Ctrl+колесо, Ctrl+0 - как у интерфейса",
         Text::EditorGroup => "Редактор",
-        Text::WrapNote => "Длинные строки - по ширине панели во вкладках по умолчанию · у вкладки Alt+Z",
         Text::InlayHints => "Подсказки в коде",
         Text::InlayHintsNote => "Имена параметров у аргументов вызова - от языкового сервера",
         Text::ChangedFolders => "Подсвечивать папки с изменениями",
@@ -191,7 +187,6 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::WithServer => "С языковым сервером",
         Text::WithServerNote => "переходы, использования, ошибки",
         Text::HighlightOnly => "Только подсветка",
-        Text::ServerGives => "Сервер даёт переход к определению (Ctrl+B), к реализации (Ctrl+Alt+B) и использования (Alt+F7).",
         Text::ServerInstalled => "Сервера нет - редактор ставит его сам.",
         Text::NotSet => "не задан",
         Text::GitlabHost => "Узел GitLab",
@@ -236,12 +231,13 @@ syntax = theme
 # Размер шрифта в пикселях, от 8 до 40. Вместе с ним масштабируется весь интерфейс.
 font_size = 13
 
-# Размер шрифта кода в редакторе, от 8 до 40; без него - как font_size. Его меняют Ctrl+колесо
-# и щипок над текстом, Ctrl+0 возвращает font_size; интерфейс при этом не меняется.
+# Размер шрифта кода в редакторе, от 8 до 40; без него - как font_size. Его меняют колесо
+# с зажатым Ctrl и щипок над текстом, обычный размер кода возвращает font_size; интерфейс
+# при этом не меняется.
 # code_size = 13
 
 # Перенос длинных строк по ширине панели: on или off. Так открываются вкладки, у вкладки
-# перенос переключает Alt+Z.
+# перенос переключается отдельно.
 wrap = off
 
 # Папки с изменёнными, добавленными или не отслеживаемыми git файлами внутри - в дереве цветом
@@ -270,8 +266,8 @@ language.json = on
 language.css = on
 language.sql = on
 
-# Включённый язык - это подсветка и языковой сервер (переход к определению Ctrl+B, реализации
-# Ctrl+Alt+B, использования Alt+F7). Сервер редактор находит или ставит сам и запускает, когда
+# Включённый язык - это подсветка и языковой сервер (переход к определению и реализации,
+# использования). Сервер редактор находит или ставит сам и запускает, когда
 # открыт первый файл языка. Встроенные серверы: php - PHPantom, javascript и typescript -
 # typescript-language-server, rust - rust-analyzer. Свой сервер любому языку или вместо
 # встроенного:
@@ -287,7 +283,7 @@ language.sql = on
 # Имя сервера в окошке установки и проверке окружения:
 # server.php.name = имя
 
-# Узел GitLab для отчёта о подключениях (Ctrl+Shift+запятая). Токен из переменной
+# Узел GitLab для отчёта о подключениях. Токен из переменной
 # окружения GITLAB_TOKEN отправляется только на этот узел.
 # gitlab = git.example.ru
 
@@ -333,7 +329,6 @@ done
         Text::DeletedTabCloses => "удалён с диска, вкладка закроется.",
         Text::CannotCopyIntoItself => "папку нельзя скопировать в неё саму",
         Text::CannotMoveIntoItself => "папку нельзя перенести в неё саму",
-        Text::NothingToPaste => "вставлять нечего: сначала Ctrl+C или Ctrl+X в дереве",
         Text::NeedName => "нужно имя",
         Text::ActCopying => "копирование",
         Text::ActRenaming => "переименование",
@@ -385,7 +380,6 @@ done
         Text::EmptyClaudeCommand => "команда claude пуста",
         Text::ClaudeNoPipes => "у claude нет каналов ввода и вывода",
         Text::UserDenied => "пользователь не разрешил",
-        Text::SaveBeforeProject => "есть несохранённые файлы: сохраните их (Ctrl+S) перед сменой проекта",
         Text::PathNotString => "путь не записывается строкой",
         Text::InternalError => "Внутренняя ошибка - подробности в журнале",
         Text::EmptyCommand => "команда пуста",

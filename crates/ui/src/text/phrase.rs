@@ -132,9 +132,11 @@ pub enum Phrase<'a> {
     },
     Exists(&'a dyn Display),
     NoRights(&'a dyn Display),
+    /// Файлы в буфере обмена дерева: вырезаны ли, сколько и сочетание вставки.
     Clipped {
         cut: bool,
         count: usize,
+        paste: &'a dyn Display,
     },
     NoLongerText(&'a dyn Display),
     BadName(&'a dyn Display),
@@ -178,7 +180,31 @@ pub enum Phrase<'a> {
     NoProgram(&'a dyn Display),
     FileOverMb(u64),
     ServerSays(&'a dyn Display),
-    CtrlBRestarts(&'a dyn Display),
+    /// Сервер остановлен: что случилось и сочетание, которое запустит его заново.
+    ServerRestartsBy {
+        failure: &'a dyn Display,
+        key: &'a dyn Display,
+    },
+    OpenBy(&'a dyn Display),
+    RowNotButton {
+        enter: &'a dyn Display,
+        tab: &'a dyn Display,
+    },
+    CodeSizeNote {
+        wheel: &'a dyn Display,
+        reset: &'a dyn Display,
+    },
+    WrapNote(&'a dyn Display),
+    ServerGives {
+        definition: &'a dyn Display,
+        implementation: &'a dyn Display,
+        usages: &'a dyn Display,
+    },
+    NothingToPaste {
+        copy: &'a dyn Display,
+        cut: &'a dyn Display,
+    },
+    SaveBeforeProject(&'a dyn Display),
     ServerNotInstalled {
         name: &'a dyn Display,
         why: &'a dyn Display,

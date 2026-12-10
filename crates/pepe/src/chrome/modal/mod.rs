@@ -29,9 +29,6 @@ const DISCARD: usize = 0;
 const CANCEL: usize = 1;
 const SAVE: usize = 2;
 
-/// Подпись под списком, когда клавиши у флажков.
-const LIST_NOTE: &str = t(Text::EnterNotButton);
-
 /// О чём спрашивает окошко.
 pub(crate) enum Kind {
     /// Закрытие окна (`exit`) или вкладок с несохранёнными правками: файлы и флажки "сохранить".
@@ -110,6 +107,12 @@ impl View {
         let buttons: Vec<(&str, Role)> = (self.buttons.iter())
             .map(|(label, role)| (label.as_str(), *role))
             .collect();
+        // Подпись под списком, когда клавиши у флажков.
+        let note = crate::text::Phrase::RowNotButton {
+            enter: &painter.key(pepe_ui::keys::Act::ListAccept),
+            tab: &painter.key(pepe_ui::keys::Act::FocusNext),
+        }
+        .to_string();
         let dialog = paint::Dialog {
             width: self.width,
             warning: self.warning,
@@ -119,7 +122,7 @@ impl View {
             text: self.text,
             checks: &checks,
             note: if matches!(self.focus, Focus::Row(_)) {
-                LIST_NOTE
+                &note
             } else {
                 ""
             },

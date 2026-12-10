@@ -241,7 +241,8 @@ impl Painter {
             (left, heading_top),
             theme.text,
         );
-        let hint = t(Text::EnterOpens);
+        let hint = Phrase::OpenBy(&self.keys.get(Act::ListAccept)).to_string();
+        let hint = hint.as_str();
         let right = left + (COLUMN - 2.0 * SIDE) * scale;
         let hint_left = right - self.measure(Face::Caption, hint, scale);
         let hint_top = heading_top + (2.0 * scale) as i32;
@@ -436,5 +437,14 @@ mod tests {
                 && drawn.place.bottom <= bottom(grep)
         });
         assert_eq!(texts.count(), 1);
+        // Фраза с действием без сочетания - без клавиши.
+        assert_eq!(Phrase::OpenBy(&"Enter").to_string(), "Enter - открыть");
+        assert_eq!(Phrase::OpenBy(&"").to_string(), "открыть");
+        assert!(!Phrase::WrapNote(&"").to_string().contains('·'));
+        let save = Phrase::SaveBeforeProject(&"").to_string();
+        assert_eq!(
+            save,
+            "есть несохранённые файлы: сохраните их перед сменой проекта"
+        );
     }
 }
