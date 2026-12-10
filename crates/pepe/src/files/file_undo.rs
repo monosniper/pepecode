@@ -267,7 +267,7 @@ mod tests {
     use super::*;
     use crate::app::Event;
     use crate::app::FileEvent;
-    use crate::infra::util::TempDir;
+    use crate::infra::util::{TempDir, has_program};
     use pepe_core::{Buffer, Command, Editor, Entry};
     use std::sync::mpsc::Receiver;
 
@@ -335,6 +335,9 @@ mod tests {
 
     #[test]
     fn undone_copy_goes_to_the_trash_unless_changed_and_redo_brings_it_back() {
+        if !has_program("gio") {
+            return;
+        }
         let (dir, mut app, events) = project();
         app.transfer(vec![dir.join("a.rs")], dir.join("box"), true);
         settle(&mut app, &events);
@@ -368,6 +371,9 @@ mod tests {
 
     #[test]
     fn undone_delete_returns_the_file_and_redo_deletes_it_again() {
+        if !has_program("gio") {
+            return;
+        }
         let (dir, mut app, events) = project();
         let file = dir.join("a.rs");
         app.trash_now(file.clone());
@@ -386,6 +392,9 @@ mod tests {
 
     #[test]
     fn undone_creation_removes_the_new_folders_too() {
+        if !has_program("gio") {
+            return;
+        }
         let (dir, mut app, events) = project();
         app.ask_create(false);
         app.find.prompt_mut().unwrap().field.set("new/b.rs".into());
