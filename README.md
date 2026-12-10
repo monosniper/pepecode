@@ -96,10 +96,4 @@ Linux с Wayland.
 
 ## Лицензия
 
-MIT или Apache-2.0 на выбор: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
-
-Чужое в репозитории - под своими лицензиями:
-
-- правила подсветки и стили из Helix - MPL-2.0: [crates/pepe/queries/LICENSE](crates/pepe/queries/LICENSE);
-- логотипы Simple Icons - CC0 1.0: [crates/ui/assets/icons/LICENSES.md](crates/ui/assets/icons/LICENSES.md);
-- шрифты JetBrains Mono и Onest - SIL OFL 1.1: [JetBrainsMono.LICENSE](crates/ui/assets/JetBrainsMono.LICENSE), [Onest.LICENSE](crates/ui/assets/Onest.LICENSE).
+MIT OR Apache-2.0.
