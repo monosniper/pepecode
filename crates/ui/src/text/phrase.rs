@@ -56,6 +56,23 @@ pub enum Phrase<'a> {
     NoSetting(&'a dyn Display),
     NoCheckSetting(&'a dyn Display),
     UnknownModule(&'a dyn Display),
+    NoAct(&'a dyn Display),
+    BadStroke(&'a dyn Display),
+    FixedAct(&'a dyn Display),
+    LockedStroke {
+        stroke: &'a dyn Display,
+        context: &'a dyn Display,
+    },
+    TypingStroke {
+        stroke: &'a dyn Display,
+        context: &'a dyn Display,
+    },
+    StrokeCollision {
+        stroke: &'a dyn Display,
+        context: &'a dyn Display,
+        first: &'a dyn Display,
+        second: &'a dyn Display,
+    },
     OnOff {
         what: &'a dyn Display,
         value: &'a dyn Display,

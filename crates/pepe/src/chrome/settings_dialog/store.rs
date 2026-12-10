@@ -14,7 +14,7 @@ impl App {
     /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
     /// событием `SettingsWritten`.
     pub(super) fn store(&mut self, key: String, value: String) {
-        self.store_all(vec![(key, value)]);
+        self.store_all(vec![(key, Some(value))]);
     }
 
     /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
@@ -25,8 +25,9 @@ impl App {
         }
     }
 
-    /// Записывает несколько значений в файл настроек одной записью.
-    pub(crate) fn store_all(&mut self, values: Vec<(String, String)>) {
+    /// Записывает несколько значений в файл настроек одной записью; `None` удаляет строки
+    /// ключа.
+    pub(crate) fn store_all(&mut self, values: Vec<(String, Option<String>)>) {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
         if self.busy.has(BackgroundWork::SavingSettings) || self.busy.has(BackgroundWork::Saving) {
@@ -84,6 +85,7 @@ impl App {
             self.check_scope();
         }
         self.painter.set_theme(settings.theme);
+        self.painter.set_keys(settings.keymap.labels());
         if self.chrome.setup.shown.is_some() {
             self.chrome.card_styles();
         }
@@ -113,17 +115,22 @@ impl App {
     }
 }
 
-/// Пишет значения `values` в файл настроек `path`; возвращает новый текст файла.
-pub(super) fn write_settings(path: &Path, values: &[(String, String)]) -> Result<String, String> {
+/// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
+/// новый текст файла.
+pub(super) fn write_settings(
+    path: &Path,
+    values: &[(String, Option<String>)],
+) -> Result<String, String> {
     let read = crate::infra::util::read_regular(path, crate::infra::util::STATE);
     let text = match read.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
         read => read,
     };
     let written = text.and_then(|text| {
-        let text = values
-            .iter()
-            .fold(text, |text, (key, value)| settings::set(&text, key, value));
+        let text = values.iter().fold(text, |text, (key, value)| match value {
+            Some(value) => settings::set(&text, key, value),
+            None => settings::unset(&text, key),
+        });
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
         crate::files::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
 
@@ -157,9 +164,18 @@ mod tests {
     fn settings_are_written_over_the_template() {
         let dir = crate::infra::util::TempDir::new("tune");
         let path = dir.join("settings.conf");
-        let values = [("theme".to_owned(), "forest".to_owned())];
+        let values = [
+            ("theme".to_owned(), Some("forest".to_owned())),
+            ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
+        ];
         let written = write_settings(&path, &values).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        let (read, problems) = settings::parse(&written);
+        assert_eq!((read.theme_name.as_str(), problems), ("forest", Vec::new()));
+        assert!(read.keymap.changed(pepe_ui::keys::Act::EditDuplicate));
+        let reset = [("key.edit.duplicate".to_owned(), None)];
+        let written = write_settings(&path, &reset).unwrap();
+        assert!(!written.contains("key.edit.duplicate ="));
         assert_eq!(settings::parse(&written).0.theme_name, "forest");
     }
 

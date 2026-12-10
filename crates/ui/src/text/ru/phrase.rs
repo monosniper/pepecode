@@ -66,6 +66,28 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoSetting(key) => write!(f, "нет настройки \"{key}\""),
         Phrase::NoCheckSetting(key) => write!(f, "у проверки нет настройки \"{key}\""),
         Phrase::UnknownModule(name) => write!(f, "нет модуля языка \"{name}\""),
+        Phrase::NoAct(id) => write!(f, "нет действия \"{id}\""),
+        Phrase::BadStroke(piece) => write!(
+            f,
+            "не понял сочетание \"{piece}\": знаки - именами, буквы - латиницей"
+        ),
+        Phrase::FixedAct(name) => write!(f, "действие \"{name}\" неизменяемо"),
+        Phrase::LockedStroke { stroke, context } => {
+            write!(f, "{stroke} {context} неизменяемо")
+        }
+        Phrase::TypingStroke { stroke, context } => write!(
+            f,
+            "{stroke} набирает текст {context}: нужен Ctrl, Alt или Super"
+        ),
+        Phrase::StrokeCollision {
+            stroke,
+            context,
+            first,
+            second,
+        } => write!(
+            f,
+            "{stroke} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
+        ),
         Phrase::OnOff { what, value } => {
             write!(f, "{what} включается словом on или off, а не \"{value}\"")
         }

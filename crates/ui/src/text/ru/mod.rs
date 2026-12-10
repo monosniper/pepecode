@@ -299,6 +299,14 @@ language.sql = on
 # check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
 # check.my-rule.files = расширение другое
 
+# Клавиши: key.<действие> = сочетания через запятую, none - без сочетания. Пишутся только
+# отличия от умолчаний; вкладка Клавиши экрана настроек пишет их сама. Сочетание - модификаторы
+# Ctrl, Alt, Shift, Super и клавиша через плюс; буквы латиницей, знаки именами: Comma, Period,
+# Slash, Semicolon, Quote, BracketLeft, BracketRight, Backslash, Minus, Equal, Backquote, Space;
+# стрелки Left, Right, Up, Down; PageUp, PageDown; цифровой блок Num0-Num9, NumAdd, NumSubtract,
+# NumMultiply, NumDivide, NumDecimal.
+# key.code.signature = none
+
 # Чаты Claude Code: команда запуска (в редакторе чаты пока спрятаны).
 # Режим разрешений и модель задаются её аргументами.
 # claude = claude --permission-mode acceptEdits

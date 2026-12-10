@@ -94,7 +94,7 @@ pub(crate) struct Setup {
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(crate) style_cards: Option<(String, Vec<paint::Card>)>,
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
-    pub(crate) pending: Vec<(String, String)>,
+    pub(crate) pending: Vec<(String, Option<String>)>,
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
     pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
@@ -395,8 +395,11 @@ impl App {
         let home = crate::platform::home().unwrap_or_default();
         let shown = crate::infra::dirs::shorten_home(&script, &home);
         self.store_all(vec![
-            (format!("check.{name}"), format!("sh {shown} {{files}}")),
-            (format!("check.{name}.files"), "php".into()),
+            (
+                format!("check.{name}"),
+                Some(format!("sh {shown} {{files}}")),
+            ),
+            (format!("check.{name}.files"), Some("php".into())),
         ]);
         // Каталог проверок создаёт поток, который пишет образец.
         self.close_setup();
@@ -550,7 +553,7 @@ mod tests {
             );
             assert_eq!(
                 app.chrome.setup.pending.pop(),
-                Some(("gitlab".into(), format!("git{number}.example"))),
+                Some(("gitlab".into(), Some(format!("git{number}.example")))),
                 "путь {number}"
             );
         }

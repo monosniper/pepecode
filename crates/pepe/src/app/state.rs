@@ -175,6 +175,7 @@ impl App {
             panic_counter: Default::default(),
         };
         app.painter.set_theme(app.chrome.settings().theme);
+        app.painter.set_keys(app.chrome.settings().keymap.labels());
         app.painter.set_code_zoom(app.chrome.settings().code_zoom());
 
         app
