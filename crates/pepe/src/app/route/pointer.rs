@@ -75,6 +75,8 @@ impl App {
         }
         match self.mouse.zone() {
             Zone::Edge(direction) => return self.resize_window(direction),
+            // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
+            Zone::Float if self.chrome.setup_shown() => return self.setup_click(),
             // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => return,
             Zone::AsideGrip => return self.mouse.start_sizing(Sizing::Aside),

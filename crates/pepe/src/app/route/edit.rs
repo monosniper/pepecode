@@ -409,12 +409,15 @@ impl App {
 }
 
 impl App {
-    /// Символ открытой строки ввода в поле `id` у указателя: по месту поля в карте кадра,
-    /// за краями поля - ближайший.
+    /// Символ открытой строки ввода (или поля поиска вкладки "Клавиши") в поле `id` у
+    /// указателя: по месту поля в карте кадра, за краями поля - ближайший.
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
-        let input = self.find.prompt()?.field(id).input();
+        let input = match self.keys_shown() {
+            true => self.chrome.setup().keys.field().input(),
+            false => self.find.prompt()?.field(id).input(),
+        };
         let point = (self.mouse.window().x, self.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
@@ -431,7 +434,12 @@ impl App {
         };
         let count = self.mouse.input_press(id, at);
         let extend = self.mouse.modifiers().shift_key();
-        if let Some(prompt) = self.find.prompt_mut() {
+        if self.keys_shown() {
+            // Нажатие в поле поиска - мимо поверхности записи: она закрывается.
+            let keys = &mut self.chrome.setup_mut().keys;
+            keys.close_popup();
+            keys.field_mut().press(at, count, extend);
+        } else if let Some(prompt) = self.find.prompt_mut() {
             prompt.field_mut(id).press(at, count, extend);
             prompt.on_replace = id == 1 && prompt.replace.is_some();
         }
@@ -448,9 +456,13 @@ impl App {
         let Some(id) = self.mouse.input_drag() else {
             return;
         };
-        if let Some(at) = self.field_point(id)
-            && let Some(prompt) = self.find.prompt_mut()
-        {
+        let Some(at) = self.field_point(id) else {
+            return;
+        };
+        if self.keys_shown() {
+            self.chrome.setup_mut().keys.field_mut().place(at, true);
+            self.redraw();
+        } else if let Some(prompt) = self.find.prompt_mut() {
             prompt.field_mut(id).place(at, true);
             self.redraw();
         }

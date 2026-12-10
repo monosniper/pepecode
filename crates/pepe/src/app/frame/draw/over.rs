@@ -47,11 +47,15 @@ pub(super) fn modals(
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
     let title = sheet.layout.title.height;
     let mut whole = sheet.pixels.canvas(window);
-    if let Some((section, row, rows, file)) = &scene.setup {
+    if let Some((section, row, rows, file, keys)) = &scene.setup {
+        let body = match keys {
+            Some(keys) => paint::Body::Keys(keys),
+            None => paint::Body::Rows(rows),
+        };
         let form = paint::Form {
             sections: &settings_dialog::SECTIONS,
             section: *section,
-            rows,
+            body,
             pinned: 0,
             picked: *row,
             scroll: chrome.setup_top() as f32,

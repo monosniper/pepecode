@@ -10,22 +10,24 @@ use crate::editor::layout::{Split, scale};
 use crate::paint;
 use crate::text::{Text, t};
 
-pub(crate) const SECTIONS: [&str; 5] = [
+pub(crate) const SECTIONS: [&str; 6] = [
     t(Text::SectionView),
+    t(Text::SectionKeys),
     t(Text::SectionLanguages),
     t(Text::SectionConnections),
     t(Text::SectionChecks),
     t(Text::SectionEnvironment),
 ];
 /// Номер раздела своих проверок.
-pub(crate) const CHECKS: usize = 3;
+pub(crate) const CHECKS: usize = 4;
 /// Образец своей проверки: что она получает и что печатает.
 pub(crate) const CHECK_TEMPLATE: &str = t(Text::CheckTemplate);
 /// Номера разделов, по порядку `SECTIONS`.
 pub(crate) const VIEW: usize = 0;
-pub(crate) const LANGUAGES: usize = 1;
-pub(crate) const CONNECTIONS: usize = 2;
-pub(crate) const ENVIRONMENT: usize = 4;
+pub(crate) const KEYS: usize = 1;
+pub(crate) const LANGUAGES: usize = 2;
+pub(crate) const CONNECTIONS: usize = 3;
+pub(crate) const ENVIRONMENT: usize = 5;
 /// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
 pub(crate) const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeGraphite), t(Text::ThemeDark)),
@@ -36,6 +38,8 @@ pub(crate) const THEMES: [(&str, &str); 5] = [
 ];
 
 pub(crate) mod environment;
+pub(crate) mod keys;
+pub(crate) mod keys_view;
 pub(crate) mod rows;
 pub(crate) mod store;
 
@@ -90,6 +94,8 @@ pub(crate) struct Setup {
     pub(crate) settings_writer: Option<JoinHandle<()>>,
     /// Текст файла настроек, применённый последним: тот же текст второй раз не применяется.
     pub(crate) applied: String,
+    /// Вкладка "Клавиши".
+    pub(crate) keys: keys::KeysTab,
 }
 
 /// Место модалки настроек в окне `window` и масштаб.

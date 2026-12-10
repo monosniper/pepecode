@@ -1,8 +1,8 @@
 //! Настройки модалкой посреди окна по доскам "Настройки": затемнение, поднятое окно не больше
 //! 1100x760 с полями до края окна; слева разделы и файл настроек, справа шапка раздела и
 //! группы по ширине модалки: карточки тем и стилей, короткие переключатели
-//! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами.
-//! Подписи - Onest по измеренной ширине.
+//! сеткой в 1-4 колонки, строки 32 в рамке колонкой не шире 760 с полями, кнопками и сегментами;
+//! раздел "Клавиши" - своим видом (`keys`). Подписи - Onest по измеренной ширине.
 
 use crate::paint::{
     Face, Painter, Rect,
@@ -11,11 +11,15 @@ use crate::paint::{
 };
 use crate::text::{Text, t};
 
+pub use keys::{KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView};
+pub use keys_popup::{KeyPopup, Verdict, VerdictTone};
 pub use layout::form_area;
 use layout::{frame, plan};
 
 mod card;
 mod control;
+mod keys;
+mod keys_popup;
 mod layout;
 mod row;
 
@@ -84,6 +88,8 @@ pub enum Spot {
     Outside,
     /// Шапка: за неё модалку тянут.
     Head,
+    /// Место вкладки "Клавиши".
+    Keys(KeySpot),
 }
 
 /// Часть строки раздела.
@@ -97,12 +103,18 @@ pub enum Part {
     More,
 }
 
-/// Экран настроек для отрисовки: разделы и выбранный, строки и выбранная, сдвиг колонки,
-/// путь файла настроек.
+/// Содержимое раздела: строки или вкладка "Клавиши" со своим видом.
+pub enum Body<'a, A> {
+    Rows(&'a [Field<A>]),
+    Keys(&'a KeysView),
+}
+
+/// Экран настроек для отрисовки: разделы и выбранный, содержимое раздела и выбранная строка,
+/// сдвиг колонки, путь файла настроек.
 pub struct Form<'a, A> {
     pub sections: &'a [&'a str],
     pub section: usize,
-    pub rows: &'a [Field<A>],
+    pub body: Body<'a, A>,
     /// Сколько первых строк закреплено над прокручиваемой колонкой.
     pub pinned: usize,
     pub picked: usize,
@@ -332,26 +344,31 @@ impl Painter {
         // Закреплённые строки под шапкой, под ними черта и колонка раздела, сдвинутая на
         // `scroll`.
         let body = frame.body as usize;
-        let (head, rest) = form.rows.split_at(form.pinned.min(form.rows.len()));
-        let pinned = pinned_height(head, frame.column, scale) as usize;
-        let mut column = canvas.part(
-            0,
-            body + pinned,
-            width,
-            height.saturating_sub(body + pinned),
-        );
-        let shift = form.scroll;
-        self.form_rows(
-            &mut column,
-            scale,
-            (frame, hover),
-            (form, rest, head.len(), shift),
-        );
-        let mut top = canvas.part(0, body, width, pinned);
-        self.form_rows(&mut top, scale, (frame, hover), (form, head, 0, 0.0));
-        if pinned > 0 {
-            let line = (body + pinned) as i32 - size(1.0, scale) as i32;
-            canvas.fill(frame.nav, width as f32, line, size(1.0, scale), theme.hair);
+        match form.body {
+            Body::Rows(rows) => {
+                let (head, rest) = rows.split_at(form.pinned.min(rows.len()));
+                let pinned = pinned_height(head, frame.column, scale) as usize;
+                let mut column = canvas.part(
+                    0,
+                    body + pinned,
+                    width,
+                    height.saturating_sub(body + pinned),
+                );
+                let shift = form.scroll;
+                self.form_rows(
+                    &mut column,
+                    scale,
+                    (frame, hover),
+                    (form, rest, head.len(), shift),
+                );
+                let mut top = canvas.part(0, body, width, pinned);
+                self.form_rows(&mut top, scale, (frame, hover), (form, head, 0, 0.0));
+                if pinned > 0 {
+                    let line = (body + pinned) as i32 - size(1.0, scale) as i32;
+                    canvas.fill(frame.nav, width as f32, line, size(1.0, scale), theme.hair);
+                }
+            }
+            Body::Keys(view) => self.keys(canvas, scale, frame, (view, form.scroll)),
         }
         // Шапка над колонкой: имя раздела, кнопка закрытия.
         canvas.fill(
@@ -504,7 +521,7 @@ mod tests {
         let form = Form {
             sections: &sections,
             section: 0,
-            rows: &rows,
+            body: Body::Rows(&rows),
             pinned: 0,
             picked: 1,
             scroll: 0.0,
@@ -590,7 +607,7 @@ mod tests {
         let form = Form {
             sections: &sections,
             section: 0,
-            rows: &rows,
+            body: Body::Rows(&rows),
             pinned: 0,
             picked: 1,
             scroll: 0.0,
@@ -641,7 +658,7 @@ mod tests {
         let form = Form {
             sections: &sections,
             section: 0,
-            rows: &rows,
+            body: Body::Rows(&rows),
             pinned: 0,
             picked: 0,
             scroll: 0.0,
@@ -734,7 +751,7 @@ mod tests {
         let mut form = Form {
             sections: &sections,
             section: 0,
-            rows: &rows,
+            body: Body::Rows(&rows),
             pinned: 1,
             picked: 0,
             scroll: 0.0,
