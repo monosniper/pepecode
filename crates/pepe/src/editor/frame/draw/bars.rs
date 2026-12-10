@@ -155,33 +155,41 @@ pub(super) fn panel(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene, par
     painter.status(&mut sheet.pixels.canvas(area), scale, &status);
 }
 
-/// Края частей окна, полоска у края, полосы просмотра и хлебные крошки над редакторами.
+/// Края частей окна, полоска у края, полосы над просмотрами и хлебные крошки под редакторами.
 pub(super) fn edges(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) {
     let (scale, window) = (sheet.scale, sheet.window);
     let layout = &sheet.layout;
     let other_layout = scene.other_parts.as_ref().map(|(parts, _)| parts);
+    let other = (other_layout.filter(|parts| parts.bar.height > 0)).zip(scene.other.as_ref());
+    let own = (layout.bar.height > 0).then_some(layout.bar);
+    // Крошки - до рамы: скругление нижних углов листа ложится поверх них.
+    if let Some((parts, other)) = other
+        && let Some(crumbs) = &other.crumbs
+    {
+        painter.mute(true);
+        painter.crumbs(&mut sheet.pixels.canvas(parts.bar), scale, crumbs);
+        painter.mute(false);
+    }
+    if let (Some(bar), Some(crumbs)) = (own, &scene.crumbs) {
+        painter.crumbs(&mut sheet.pixels.canvas(bar), scale, crumbs);
+    }
     let mut whole = sheet.pixels.canvas(window);
     painter.islands(&mut whole, scale, layout, other_layout);
     painter.rail(&mut whole, scale, layout.rail);
-    if let (Some(parts), Some(other)) = (
-        other_layout.filter(|parts| parts.bar.height > 0),
-        &scene.other,
-    ) {
+    if let Some((parts, other)) = other
+        && other.crumbs.is_none()
+    {
         painter.mute(true);
-        let strip = &mut sheet.pixels.canvas(parts.bar);
-        match &other.crumbs {
-            Some(crumbs) => painter.crumbs(strip, scale, crumbs),
-            None => view_bar(painter, strip, scale, &other.bar),
-        }
+        view_bar(
+            painter,
+            &mut sheet.pixels.canvas(parts.bar),
+            scale,
+            &other.bar,
+        );
         painter.mute(false);
     }
-    if layout.bar.height > 0 {
-        let strip = &mut sheet.pixels.canvas(layout.bar);
-        match (&scene.crumbs, &scene.bar_texts) {
-            (Some(crumbs), _) => painter.crumbs(strip, scale, crumbs),
-            (None, Some(texts)) => view_bar(painter, strip, scale, texts),
-            (None, None) => {}
-        }
+    if let (Some(bar), None, Some(texts)) = (own, &scene.crumbs, &scene.bar_texts) {
+        view_bar(painter, &mut sheet.pixels.canvas(bar), scale, texts);
     }
 }
 

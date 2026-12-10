@@ -44,8 +44,10 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
 }
 
 #[test]
-fn crumbs_stand_above_the_text_and_lead_to_the_start_of_their_part() {
-    let text = "<?php\nclass A\n{\n    function b()\n    {\n        x();\n    }\n}\n";
+fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
+    let body = "        x();\n".repeat(100);
+    let text = format!("<?php\nclass A\n{{\n    function b()\n    {{\n{body}    }}\n}}\n");
+    let text = text.as_str();
     let (_dir, mut app, _events) = project(1400, &["a.php"], &["a.php"], text);
     let (_, list) = frame(&mut app);
     assert!(
@@ -61,8 +63,8 @@ fn crumbs_stand_above_the_text_and_lead_to_the_start_of_their_part() {
         serde_json::json!({"start": {"line": from.0, "character": from.1},
                            "end": {"line": to.0, "character": to.1}})
     };
-    let answer = serde_json::json!([{"name": "A", "range": range((1, 0), (7, 1)), "children": [
-        {"name": "b", "range": range((3, 4), (6, 5))}]}]);
+    let answer = serde_json::json!([{"name": "A", "range": range((1, 0), (106, 1)), "children": [
+        {"name": "b", "range": range((3, 4), (105, 5))}]}]);
     let buffer = app.tabs[0].buffer();
     let (file, revision) = (buffer.path().to_owned(), buffer.revision());
     app.answered_symbols(file, revision, &answer);
@@ -75,7 +77,23 @@ fn crumbs_stand_above_the_text_and_lead_to_the_start_of_their_part() {
     let (_, list) = frame(&mut app);
     let parts = layout(screen(&app), app.split);
     let (strip, pane) = (Place::from(parts.bar), Place::from(parts.pane));
-    assert!(strip.bottom <= pane.top, "полоса над текстом");
+    assert!(pane.bottom <= strip.top, "полоса под текстом");
+    assert!(
+        strip.bottom <= Place::from(parts.status).top,
+        "полоса над строкой статуса"
+    );
+    let code = |drawn: &&Drawn| {
+        matches!(drawn.kind, Kind::Text { .. })
+            && drawn.place.left >= pane.left
+            && drawn.place.right <= pane.right
+            && drawn.place.top < strip.top
+    };
+    let lowest = (list.iter().filter(code).map(|drawn| drawn.place.bottom)).fold(0.0, f32::max);
+    let line = paint::line_height(1.0) as f32;
+    assert!(
+        lowest <= strip.top && lowest > strip.top - 2.0 * line,
+        "последняя видимая строка кода над полосой: {lowest} {strip:?}"
+    );
     let (outer, inner) = (hit(&app, Target::Crumb(0)), hit(&app, Target::Crumb(1)));
     assert!(outer.within(&strip) && inner.left > outer.right);
     assert_eq!(drawn::text_color(&list, "b"), Some(color(&app, "text")));

@@ -36,8 +36,8 @@ pub struct Layout {
     pub preview: Area,
     /// Строка статуса: снизу, во всю ширину.
     pub status: Area,
-    /// Полоса над просмотром файла не с текстом или хлебные крошки над редактором; без них
-    /// высота нулевая.
+    /// Полоса над просмотром файла не с текстом или хлебные крошки внизу листа под редактором;
+    /// без них высота нулевая.
     pub bar: Area,
     /// Предпросмотр - отдельный остров справа от острова редактора (таблица CSV).
     pub(crate) island: bool,
@@ -86,21 +86,19 @@ impl Layout {
         self
     }
 
-    /// Та же раскладка с хлебными крошками: полоса над колонкой авторов и редактором встаёт на
-    /// место отступа над текстом, они - под ней.
+    /// Та же раскладка с хлебными крошками: полоса внизу листа под колонкой авторов и
+    /// редактором, они - над ней.
     pub fn with_crumbs(mut self, scale: f32) -> Self {
-        let top = self.sheet.top;
-        let bottom = self.pane.top + self.pane.height;
+        let (top, bottom) = (self.pane.top, self.pane.top + self.pane.height);
         let height = crate::paint::size(crate::paint::CRUMBS, scale).min(bottom - top);
         self.bar = Area {
             left: self.blame.left,
-            top,
+            top: bottom - height,
             width: self.blame.width + self.pane.width,
             height,
         };
         for part in [&mut self.blame, &mut self.pane] {
-            part.top = top + height;
-            part.height = bottom - part.top;
+            part.height = bottom - height - top;
         }
 
         self
@@ -409,6 +407,22 @@ mod tests {
             (272, 74, 722, 36)
         );
         assert_eq!((pane.top, pane.height), (110, 428));
+        // Крошки 26 внизу листа под колонкой авторов и редактором: отступ над текстом остаётся,
+        // текст ниже на крошки не уходит, лист кончается крошками.
+        let Layout {
+            bar,
+            pane,
+            blame,
+            sheet,
+            ..
+        } = layout(1000, 562, 1.0, 260.0, false, 1, 40.0, 0.0, None).with_crumbs(1.0);
+        assert_eq!(
+            (bar.left, bar.top, bar.width, bar.height),
+            (272, 512, 722, 26)
+        );
+        assert_eq!((pane.top, pane.height), (80, 432));
+        assert_eq!((blame.top, blame.height), (80, 432));
+        assert_eq!(bar.top + bar.height, sheet.top + sheet.height);
         let Layout { pane, preview, .. } = layout(1000, 562, 1.0, 0.0, false, 1, 0.0, 0.5, None);
         assert_eq!((pane.width, preview.left, preview.width), (494, 500, 494));
         // Таблица - отдельный остров во всю высоту: лист и вкладки уже на остров и зазор.
