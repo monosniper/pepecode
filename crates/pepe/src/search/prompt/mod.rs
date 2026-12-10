@@ -15,6 +15,7 @@ use crate::text::{Text, t};
 pub(crate) mod branches;
 pub(crate) mod files;
 pub(crate) mod find_in_file;
+pub(crate) mod keys;
 pub(crate) mod replace;
 
 pub(crate) use files::walk;

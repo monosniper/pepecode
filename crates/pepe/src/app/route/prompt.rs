@@ -2,14 +2,16 @@
 
 use winit::{
     event::KeyEvent,
-    keyboard::{Key, NamedKey, PhysicalKey},
+    keyboard::{Key, PhysicalKey},
 };
 
 use crate::{
-    app::App,
-    editor::{input_field::KeyOutcome, keys::shortcut},
-    paint,
-    search::prompt::{Prompt, PromptKind, RowTarget, asked},
+    app::{App, command},
+    editor::keys::{CLIPBOARD_BUSY, Exchange, exchange, shortcut},
+    search::prompt::{
+        Prompt, PromptKind, RowTarget,
+        keys::{PromptKey, PromptStep},
+    },
     text::{Text, t},
     vcs::{Git, branch_review::Target, git},
 };
@@ -42,15 +44,8 @@ impl App {
             .and_then(|editor| editor.selected_text());
         // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
         // подставляется в него, без выделения искомое прежнее.
-        if ask == PromptKind::Find
-            && let Some(prompt) = self.find.prompt_mut().filter(|prompt| prompt.ask == ask)
-        {
-            if let Some(text) = selected {
-                prompt.field.set(text);
-            }
-            prompt.on_replace = false;
+        if ask == PromptKind::Find && self.find.refind(selected.clone()) {
             self.find_keys(false);
-
             return self.refresh();
         }
         // Поиск по проекту без выделения открывается с прежним искомым и его списком.
@@ -96,8 +91,6 @@ impl App {
                 return;
             }
         }
-        let modifiers = self.mouse.modifiers();
-        let letter = shortcut(key, place);
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
         let listed =
             self.find
@@ -105,113 +98,55 @@ impl App {
         if listed && self.hit_key(key, false) {
             return;
         }
-        let Some(prompt) = self.find.prompt_mut() else {
-            return;
+        let pressed = PromptKey {
+            key,
+            text,
+            letter: shortcut(key, place),
+            repeat,
+            modifiers: self.mouse.modifiers(),
+            listed,
         };
-        let searching = matches!(prompt.ask, PromptKind::Find | PromptKind::Grep);
-        // Переключатели поиска - Alt с буквой по месту клавиши.
-        let switch = match letter {
-            Some('c') => Some(paint::SearchToggle::Case),
-            Some('w') => Some(paint::SearchToggle::Word),
-            Some('r') => Some(paint::SearchToggle::Regex),
-            _ => None,
-        };
-        if let Some(switch) =
-            switch.filter(|_| searching && modifiers.alt_key() && !modifiers.control_key())
-        {
-            return self.switch(switch);
+        let step = command!(self.find, |find, _| find.prompt_key(pressed));
+        match step.unwrap_or(PromptStep::Nothing) {
+            PromptStep::Nothing => {}
+            PromptStep::Redraw => self.redraw(),
+            PromptStep::Refresh => self.refresh(),
+            PromptStep::Switch(switch) => self.switch(switch),
+            PromptStep::ToggleReplace => self.toggle_replace(),
+            PromptStep::ReplaceOne => self.replace_one(),
+            PromptStep::TypedSetting => self.typed_setting(),
+            PromptStep::Dismiss => self.dismiss(),
+            PromptStep::SelectFound => self.select_found(),
+            PromptStep::Submit(shift) => self.submit(shift),
+            PromptStep::Jump(step) => self.jump(step),
+            PromptStep::Copy(cut, text) => self.copy_typed(cut, text),
+            PromptStep::Paste(id) => self.paste_typed(id),
         }
-        // Строку замены открывает и закрывает её сочетание: Ctrl+R в файле, Ctrl+Shift+R по
-        // проекту.
-        let replacer = if modifiers.shift_key() {
-            PromptKind::Grep
-        } else {
-            PromptKind::Find
-        };
-        if modifiers.control_key() && letter == Some('r') && prompt.ask == replacer {
-            return self.toggle_replace();
-        }
-        match key {
-            Key::Named(NamedKey::Tab) if prompt.replace.is_some() => {
-                prompt.on_replace = !prompt.on_replace;
-                return self.redraw();
-            }
-            Key::Named(NamedKey::Enter) if prompt.ask == PromptKind::Find && prompt.on_replace => {
-                return self.replace_one();
-            }
-            // Набранное в поле настройки не теряется ни одним путём закрытия.
-            Key::Named(NamedKey::Escape) if prompt.ask == PromptKind::Gitlab => {
-                return self.typed_setting();
-            }
-            Key::Named(NamedKey::Escape) => return self.dismiss(),
-            Key::Named(NamedKey::Enter)
-                if prompt.ask == PromptKind::Find && modifiers.alt_key() =>
-            {
-                return self.select_found();
-            }
-            // Удержание Enter не запускает поиск по проекту раз за разом.
-            Key::Named(NamedKey::Enter) if listed || !repeat || prompt.ask == PromptKind::Find => {
-                return self.submit(modifiers.shift_key());
-            }
-            Key::Named(NamedKey::Enter) => return,
-            // По вхождениям поиска в файле ходят и стрелки, и F3.
-            Key::Named(NamedKey::ArrowDown) if prompt.ask == PromptKind::Find => {
-                return self.jump(1);
-            }
-            Key::Named(NamedKey::ArrowUp) if prompt.ask == PromptKind::Find => {
-                return self.jump(-1);
-            }
-            Key::Named(NamedKey::F3) if prompt.ask == PromptKind::Find => {
-                return self.jump(if modifiers.shift_key() { -1 } else { 1 });
-            }
-            // Сочетание, открывшее эту строку ввода, закрывает её.
-            _ if modifiers.control_key()
-                && letter
-                    .filter(|letter| !matches!(letter, 'a' | 'c' | 'x' | 'v'))
-                    .and_then(|letter| asked(letter, modifiers.shift_key()))
-                    == Some(prompt.ask) =>
-            {
-                return self.dismiss();
+    }
+
+    /// Ctrl+C или Ctrl+X (`cut`) в поле строки ввода с выделенным `text`.
+    fn copy_typed(&mut self, cut: bool, text: Option<String>) {
+        let letter = if cut { 'x' } else { 'c' };
+        match exchange(letter, self.board.busy(), text.is_some()) {
+            Exchange::Busy => return self.show_notice(CLIPBOARD_BUSY.into()),
+            Exchange::Copy { cut } if let (Some(text), true) = (text, self.board.ready()) => {
+                self.board.copy_selected(text);
+                if cut {
+                    self.find.cut_typed();
+                    self.refresh();
+                }
             }
             _ => {}
         }
-        match prompt.typing().key(key, text, letter, modifiers) {
-            KeyOutcome::Passed => return,
-            KeyOutcome::Moved => return self.redraw(),
-            KeyOutcome::Edited => {}
-            KeyOutcome::Copy(cut) => {
-                let text = prompt.typing().selected_text();
-                match crate::editor::keys::exchange(
-                    if cut { 'x' } else { 'c' },
-                    self.board.busy(),
-                    text.is_some(),
-                ) {
-                    crate::editor::keys::Exchange::Busy => {
-                        return self.show_notice(crate::editor::keys::CLIPBOARD_BUSY.into());
-                    }
-                    crate::editor::keys::Exchange::Copy { cut } => {
-                        if let (Some(text), true) = (text, self.board.ready()) {
-                            self.board.copy_selected(text);
-                            if cut {
-                                prompt.typing().erase(true, false);
-                                self.refresh();
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                return self.redraw();
-            }
-            KeyOutcome::Paste => {
-                if self.board.busy() {
-                    return self.show_notice(crate::editor::keys::CLIPBOARD_BUSY.into());
-                }
-                self.board
-                    .ask_paste(crate::app::PasteTarget::Prompt(prompt.id));
-                return;
-            }
+        self.redraw();
+    }
+
+    /// Ctrl+V в поле строки ввода `id`.
+    fn paste_typed(&mut self, id: u64) {
+        if self.board.busy() {
+            return self.show_notice(CLIPBOARD_BUSY.into());
         }
-        self.refresh();
+        self.board.ask_paste(crate::app::PasteTarget::Prompt(id));
     }
 
     /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
