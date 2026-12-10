@@ -199,6 +199,8 @@ impl Painter {
         self.hit(canvas, whole, Target::Text, kit::Role::Text);
         // Знаки у номеров строк и плашки свёрнутого: места в карте после строк.
         let mut spots = Vec::new();
+        // Левый край и верх подписи строки: рисуется после строк.
+        let mut note_at = None;
         let Self {
             fonts,
             glyphs,
@@ -355,14 +357,10 @@ impl Painter {
                 draw(canvas, fonts, glyphs, laid, left, at.top, theme.dim);
             }
             // Подпись строки стоит после её конца, если конец строки попал в разложенное окно.
-            if let Some((_, text)) = decor.note.as_ref().filter(|(line, _)| *line == index)
-                && ends
-            {
+            if decor.note.as_ref().is_some_and(|(line, _)| *line == index) && ends {
                 let folded = folded_more(editor, index);
                 let left = note_left(at.stop(usize::MAX), cell, folded.as_deref(), scale);
-                let laid = kit::label(labels, fonts, Face::Caption, text.as_str(), scale);
-                let top = Face::Caption.centered(at.top, line_height, scale);
-                draw(canvas, fonts, glyphs, laid, left, top, theme.dim);
+                note_at = Some((left, at.top));
             }
             // У ряда, за которым идёт продолжение, курсор в его конце стоит уже в следующем.
             let laid = row.from..row.from + row.text.stops.len() - usize::from(!at.last);
@@ -380,6 +378,10 @@ impl Painter {
         self.docs(canvas, scale, (editor, &docs), &shown, (gutter, shift));
         for (rect, target) in spots {
             self.hit(canvas, rect, target, kit::Role::Button);
+        }
+        if let (Some(at), Some((line, text))) = (note_at, &decor.note) {
+            let right = bar_left(width, scale) as f32;
+            self.row_note(canvas, scale, (at, right), (*line, text));
         }
     }
 
@@ -1436,6 +1438,98 @@ pub(in crate::paint) mod tests {
         assert_eq!(area(&plain, 0, 0..WIDTH), area(&noted, 0, 0..WIDTH));
         assert_eq!(area(&plain, 1, 0..90), area(&noted, 1, 0..90));
         assert_ne!(area(&plain, 1, 90..WIDTH), area(&noted, 1, 90..WIDTH));
+    }
+
+    /// Кадр редактора `editor` шириной `width` в десять рядов при масштабе `scale` с подписью
+    /// `note` у строки `line` и подпись в списке нарисованного: строка, начатая её автором.
+    fn noted(
+        painter: &mut Painter,
+        editor: &Editor,
+        (line, note): (usize, &str),
+        (width, scale): (usize, f32),
+    ) -> Option<crate::paint::drawn::Drawn> {
+        use crate::paint::drawn::Kind;
+        let decor = Decor {
+            note: Some((line, note.into())),
+            ..Decor::default()
+        };
+        painter.begin();
+        render(painter, (editor, &decor), (width, 10, scale), false);
+        let list = crate::paint::drawn::list();
+
+        list.into_iter().find(
+            |drawn| matches!(&drawn.kind, Kind::Text { text, .. } if text.starts_with("Мария")),
+        )
+    }
+
+    #[test]
+    fn long_note_is_cut_with_an_ellipsis_at_the_right_edge_and_shown_whole_as_a_tip() {
+        use crate::paint::drawn::Kind;
+        let note = format!(
+            "Мария Котова, 01.01.2024 · {}",
+            "длинное сообщение ".repeat(20)
+        );
+        let editor = editor("note-long", "раз\nдва\n");
+        for scale in [1.0, 1.5, 2.0] {
+            let mut painter = Painter::new();
+            let width = 2 * WIDTH;
+            let drawn = noted(&mut painter, &editor, (1, &note), (width, scale)).unwrap();
+            let Kind::Text { text, .. } = &drawn.kind else {
+                unreachable!()
+            };
+            assert!(text.ends_with('…') && text.chars().count() < note.chars().count());
+            assert!(
+                drawn.place.right <= bar_left(width, scale) as f32,
+                "при {scale}"
+            );
+            assert_eq!(drawn.place.top as usize / line_height(scale), 1);
+            let tip = (painter.hits().find(Target::Note(1))).and_then(|hit| hit.tip.clone());
+            assert_eq!(tip, Some(Tip::Text(note.as_str().into())));
+        }
+        // Короткая подпись - целиком, без многоточия.
+        let mut painter = Painter::new();
+        let short = "Мария Котова, 01.01.2024 · правка";
+        let drawn = noted(&mut painter, &editor, (1, short), (WIDTH, 1.0)).unwrap();
+        assert_eq!(
+            drawn.kind,
+            Kind::Text {
+                text: short.into(),
+                family: "Onest",
+                weight: 400
+            }
+        );
+    }
+
+    #[test]
+    fn note_is_not_drawn_without_room_for_twelve_signs() {
+        let mut painter = Painter::new();
+        let probe = editor("note-room", "x");
+        let columns = painter.text_columns(WIDTH, 1.0, &probe) as usize;
+        let note = "Мария Котова, 01.01.2024 · правка";
+        // Конец строки - за 14 символов до края: после отступа в 4 места меньше 12 символов.
+        let tight = editor("note-tight", &"ж".repeat(columns - 14));
+        assert!(noted(&mut painter, &tight, (0, note), (WIDTH, 1.0)).is_none());
+        assert!(painter.hits().find(Target::Note(0)).is_none());
+        let roomy = editor("note-roomy", &"ж".repeat(columns - 30));
+        assert!(noted(&mut painter, &roomy, (0, note), (WIDTH, 1.0)).is_some());
+    }
+
+    #[test]
+    fn note_of_a_wrapped_line_stands_in_its_last_row_within_the_edge() {
+        let mut painter = Painter::new();
+        // Последний ряд строки короткий: подписи хватает места.
+        let editor = wrapped(
+            &mut painter,
+            "note-wrap",
+            &format!("{}конец", "слово ".repeat(30)),
+        );
+        let rows = editor.breaks(0).len();
+        let last = editor.buffer().line_len(0) - editor.breaks(0)[rows - 1];
+        assert!(rows >= 2 && last < 20);
+        let note = format!("Мария Котова, 01.01.2024 · {}", "сообщение ".repeat(20));
+        let drawn = noted(&mut painter, &editor, (0, &note), (WIDTH, 1.0)).unwrap();
+        assert_eq!(drawn.place.top as usize / ROW, rows, "последний ряд строки");
+        assert!(drawn.place.right <= bar_left(WIDTH, 1.0) as f32);
     }
 
     /// Критерии приёмки этапов 2 и 4: `cargo test --release -- --ignored --nocapture`.

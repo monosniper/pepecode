@@ -248,6 +248,37 @@ pub(super) fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -
     end + NOTE_GAP * cell
 }
 
+impl Painter {
+    /// Подпись `text` строки `line` в конце её ряда с верхом `top`: от `left` до `right`,
+    /// длинная укорочена многоточием, при месте меньше `NOTE_MIN` символов не рисуется. Под
+    /// указателем вся подпись - подсказкой.
+    pub(super) fn row_note(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        ((left, top), right): ((f32, i32), f32),
+        (line, text): (usize, &str),
+    ) {
+        let room = right - left;
+        if room < NOTE_MIN * self.cell_width(scale) {
+            return;
+        }
+        let fitted = self.fit(Face::Caption, text, room, scale);
+        let height = line_height(scale);
+        let at = (left, Face::Caption.centered(top, height, scale));
+        let dim = self.theme.dim;
+        let width = self.write(canvas, scale, Face::Caption, &*fitted, at, dim);
+        let rect = Rect {
+            left,
+            top,
+            width,
+            height,
+        };
+        let tip = Tip::Text(text.into());
+        self.hit_tip(canvas, rect, Target::Note(line), kit::Role::Glance, tip);
+    }
+}
+
 pub(in crate::paint) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.head)
