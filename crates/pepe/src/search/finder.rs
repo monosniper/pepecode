@@ -110,3 +110,19 @@ impl Finder {
         self.prompt.take()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn answer_of_a_replaced_search_is_dropped() {
+        let mut find = Finder::default();
+        let (first, _) = find.next_search();
+        let (second, _) = find.next_search();
+        assert!(find.found_arrived(first, 1, vec![(0, 0, 1)]).is_none());
+        assert!(find.found().is_empty());
+        assert_eq!(find.found_arrived(second, 1, vec![(0, 0, 1)]), Some(false));
+        assert_eq!((find.found().len(), find.found_in()), (1, 1));
+    }
+}

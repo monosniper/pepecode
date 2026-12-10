@@ -430,3 +430,26 @@ impl FileOps {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_files_are_pasted_once_and_copied_ones_again() {
+        let mut ops = FileOps::default();
+        ops.clip(vec![PathBuf::from("/a")], true);
+        assert!(ops.take_clip().is_some());
+        assert!(ops.take_clip().is_none());
+        ops.clip(vec![PathBuf::from("/b")], false);
+        assert!(ops.take_clip().is_some());
+        assert!(ops.take_clip().is_some());
+    }
+
+    #[test]
+    fn empty_history_has_nothing_to_undo_or_redo() {
+        let mut ops = FileOps::default();
+        assert!(matches!(ops.pick_undo(true, |_| false), Undo::Empty));
+        assert!(matches!(ops.pick_undo(false, |_| false), Undo::Empty));
+    }
+}
