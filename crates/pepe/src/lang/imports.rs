@@ -116,7 +116,11 @@ impl App {
             return self.nav_tip(t(Text::NothingToImport));
         };
         service.cancel(|asked| matches!(asked, Asked::Imports(..)));
-        let question = Question::at(editor, language, Kind::Imports, editor.cursor());
+        let mut question =
+            Question::at(editor, language, Kind::Imports(Vec::new()), editor.cursor());
+        let (line, column) = question.position;
+        let problems = (self.lang.problems).served_at(&question.file, Cursor { line, column });
+        question.kind = Kind::Imports(problems);
         send(service, question, Some(editor.buffer()));
     }
 
@@ -201,14 +205,19 @@ impl App {
     }
 }
 
-/// Параметры вопроса о действиях импорта у места `position` (строка и позиция UTF-16).
-pub(crate) fn params(address: &str, (line, character): (usize, usize)) -> Value {
+/// Параметры вопроса о действиях импорта у места `position` (строка и позиция UTF-16) с
+/// замечаниями сервера `problems` у него.
+pub(crate) fn params(
+    address: &str,
+    (line, character): (usize, usize),
+    problems: &[Value],
+) -> Value {
     let at = json!({"line": line, "character": character});
 
     json!({
         "textDocument": {"uri": address},
         "range": {"start": at, "end": at},
-        "context": {"diagnostics": [], "only": ["quickfix", ALL_IMPORTS]},
+        "context": {"diagnostics": problems, "only": ["quickfix", ALL_IMPORTS]},
     })
 }
 
@@ -238,6 +247,47 @@ mod tests {
         let titles: Vec<String> = imports(&answer).into_iter().map(|it| it.title).collect();
         assert_eq!(titles, ["Import `A\\B`", "Import all missing classes"]);
         assert!(imports(&Value::Null).is_empty());
+    }
+
+    /// Ответы PHPantom 1.1.0 на `core_backend` (`user_rights.php` без `use` интерфейса): исправление
+    /// несёт только замечания из контекста вопроса, без них оно не отличимо от прочих.
+    #[test]
+    fn question_carries_the_unknown_class_problem_under_the_cursor() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
+        let uri = lsp::uri(app.tabs[0].buffer().path());
+        let range = json!({"start": {"line": 99, "character": 62},
+                           "end": {"line": 99, "character": 87}});
+        let problem = json!({"range": range, "severity": 2, "code": UNKNOWN_CLASS,
+            "source": "phpantom",
+            "message": "Class Libs\\Account\\Base\\RightsRepositoryInterface not found"});
+        let other = json!({"range": {"start": {"line": 99, "character": 30},
+            "end": {"line": 99, "character": 50}}, "severity": 1, "message": "x"});
+        app.diagnosed(1, &json!({"uri": uri, "diagnostics": [problem, other]}));
+        let file = app.tabs[0].buffer().path().to_owned();
+        let at = |column| {
+            app.lang
+                .problems
+                .served_at(&file, Cursor { line: 99, column })
+        };
+        let sent = at(67);
+        assert_eq!(at(87), sent, "курсор в конце имени");
+        assert!(at(61).is_empty() && at(40).is_empty());
+        let asked = params(&uri, (99, 67), &sent);
+        assert_eq!(
+            asked.pointer("/context/diagnostics/0/code"),
+            Some(&json!(UNKNOWN_CLASS))
+        );
+        assert_eq!(asked.pointer("/context/diagnostics/0/range"), Some(&range));
+        let fix = |diagnostics: Value| {
+            json!([{"title": "Import `CrmAuth\\Interfaces\\Repository\\RightsRepositoryInterface`",
+                "kind": "quickfix", "isPreferred": true, "diagnostics": diagnostics,
+                "edit": {"changes": {uri.clone(): [insert(36, "use X;\n")]}}}])
+        };
+        assert_eq!(
+            imports(&fix(asked["context"]["diagnostics"].clone())).len(),
+            1
+        );
+        assert!(imports(&fix(Value::Null)).is_empty());
     }
 
     #[test]

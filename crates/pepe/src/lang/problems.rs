@@ -23,6 +23,8 @@ pub struct Problem {
     end: Cursor,
     error: bool,
     message: String,
+    /// Код замечания сервера (`unknown_class` у PHPantom).
+    code: Option<String>,
 }
 
 impl Problem {
@@ -37,6 +39,7 @@ impl Problem {
             },
             error: false,
             message: format!("{check}: {message}"),
+            code: None,
         }
     }
 }
@@ -258,6 +261,29 @@ pub(crate) struct Problems {
     pub(crate) tip: Option<Tip>,
 }
 
+impl Problems {
+    /// Замечания серверов с кодом, накрывающие место `at` файла `file` (строка и позиция
+    /// UTF-16), - `Diagnostic` протокола для контекста вопроса о действиях у места: исправления
+    /// сервер привязывает только к замечаниям из этого контекста.
+    pub(crate) fn served_at(&self, file: &Path, at: Cursor) -> Vec<Value> {
+        let point = |at: Cursor| serde_json::json!({"line": at.line, "character": at.column});
+
+        (self.served.values())
+            .filter_map(|files| files.get(file))
+            .flatten()
+            .filter(|problem| problem.start <= at && at <= problem.end)
+            .filter_map(|problem| {
+                Some(serde_json::json!({
+                    "range": {"start": point(problem.start), "end": point(problem.end)},
+                    "severity": if problem.error { 1 } else { 2 },
+                    "code": problem.code.as_deref()?,
+                    "message": problem.message,
+                }))
+            })
+            .collect()
+    }
+}
+
 /// Текст замечаний под указателем.
 pub(crate) struct Tip {
     /// Точка окна, у которой он всплывает.
@@ -385,6 +411,7 @@ fn problems(params: &Value) -> Vec<Problem> {
             end: point(range, "end")?,
             error: severity == 1,
             message: brief(message.lines().next().unwrap_or_default()),
+            code: value.get("code").and_then(Value::as_str).map(str::to_owned),
         })
     };
 
@@ -413,6 +440,7 @@ mod tests {
             end: Cursor { line: 0, column: 1 },
             error: true,
             message: String::new(),
+            code: None,
         };
         let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
         app.lang
@@ -456,6 +484,7 @@ mod tests {
             end,
             error: true,
             message: String::new(),
+            code: None,
         };
         let wide = problem(at(1, 40), at(3, 2));
         assert!(covers(&wide, at(1, 40)));
@@ -480,12 +509,14 @@ mod tests {
             end: at(3, 2),
             error: true,
             message: String::new(),
+            code: None,
         };
         let empty = Problem {
             start: at(5, 7),
             end: at(5, 7),
             error: false,
             message: String::new(),
+            code: None,
         };
         let problems = [empty, problem];
         assert_eq!(
@@ -502,6 +533,7 @@ mod tests {
             end: at(FAR, FAR),
             error: true,
             message: String::new(),
+            code: None,
         };
         assert_eq!(underlines(std::slice::from_ref(&far), 2).len(), 2);
         // Отметка у полосы - одна на строку, по началу замечаний; ошибки первыми.
