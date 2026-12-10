@@ -14,7 +14,7 @@ use crate::{
     editor::commands::ScrollAfter,
     lang::{
         crumbs::{path, symbols},
-        docs::{blocks, rendered},
+        docs::rendered,
         hover::{Info, WordSpan, lines, markdown},
         inlays::{PAGE, inlay},
         signature::{Call, Tip},
@@ -218,10 +218,7 @@ impl App {
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
         let seen = editor.line_at(top)..editor.line_at((top + page).min(editor.rows() - 1)) + 1;
-        let known = self.lang.text_facts_entry(file.to_owned());
-        let covered = (known.inlays.asked.as_ref()).is_some_and(|(at, lines)| {
-            *at == revision && lines.start <= seen.start && seen.end <= lines.end
-        });
+        let covered = self.lang.inlays_covered(file, revision, &seen);
         let service = self.lsp.ready(language, false);
         let Some(service) = service.filter(|service| service.abilities.inlays && !covered) else {
             return;
@@ -230,7 +227,8 @@ impl App {
             return;
         }
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
-        known.inlays.asked = Some((revision, lines.clone()));
+        self.lang
+            .inlays_asked(file.to_owned(), revision, lines.clone());
         service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
         let edge = |line: usize| Position::new(line as u32, 0);
         let params = InlayHintParams {
@@ -258,11 +256,10 @@ impl App {
         // Отметки строк догоняют нынешний текст: новые подсказки - о нём.
         self.follow_text(index);
         let buffer = self.tabs[index].buffer();
-        let fresh = (hints.into_iter()).filter_map(|hint| inlay(buffer, hint));
-        let list = &mut self.lang.text_facts_entry(file).inlays.list;
-        list.retain(|inlay| !lines.contains(&inlay.at.line));
-        list.extend(fresh.filter(|inlay| lines.contains(&inlay.at.line)));
-        list.sort_by_key(|inlay| inlay.at);
+        let fresh = (hints.into_iter())
+            .filter_map(|hint| inlay(buffer, hint))
+            .collect();
+        self.lang.inlays_arrived(file, &lines, fresh);
         if self.show_inlays(index) {
             self.redraw();
         }
@@ -315,24 +312,12 @@ impl App {
         }
         let zoom = self.chrome.settings().code_zoom().to_bits();
         let editor = &mut self.tabs[index];
-        let revision = editor.buffer().revision();
-        let docs = &mut self
-            .lang
-            .text_facts_entry(editor.buffer().path().to_owned())
-            .docs;
-        if docs.revision != Some(revision) {
-            docs.blocks = Arc::new(blocks(editor.buffer()));
-            docs.revision = Some(revision);
-        }
-        docs.room = Some((width, scale));
-        let key = (width, scale.to_bits(), zoom, revision);
-        if docs.raw || (docs.started && docs.laid == Some(key)) {
+        let Some((start, blocks)) = self.lang.lay_docs(editor.buffer(), (width, scale), zoom)
+        else {
             return;
-        }
-        let start = !std::mem::replace(&mut docs.started, true);
-        docs.laid = Some(key);
+        };
         let cursor = editor.cursor().line;
-        for block in docs.blocks.iter() {
+        for block in blocks.iter() {
             let open = (block.head + 1..=block.last).contains(&cursor);
             if (start && !open) || rendered(editor, block) {
                 let rows = self.painter.doc_rows(editor, block, width, scale);
@@ -348,18 +333,10 @@ impl App {
         let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
-        let Some(docs) = (self.lang.known_mut(editor.buffer().path())).map(|known| &mut known.docs)
+        let Some((block, (width, scale))) = self.lang.toggle_doc(editor.buffer().path(), line)
         else {
             return;
         };
-        let Some(block) = docs.blocks.iter().find(|block| block.head == line).cloned() else {
-            return;
-        };
-        let Some((width, scale)) = docs.room else {
-            return;
-        };
-        // Один блок оформленным - файл больше не весь текстом; высоты остальных не пересчитаны.
-        (docs.raw, docs.started, docs.laid) = (false, true, None);
         let command = match rendered(editor, &block) {
             true => Command::Fold(block.head, block.last),
             false => Command::Tall {
@@ -384,13 +361,11 @@ impl App {
         let Some(editor) = self.tabs.shown_mut() else {
             return;
         };
-        let Some(docs) = (self.lang.known_mut(editor.buffer().path())).map(|known| &mut known.docs)
-        else {
+        let Some(blocks) = self.lang.docs_raw(editor.buffer().path(), raw) else {
             return;
         };
-        (docs.raw, docs.started, docs.laid) = (raw, false, None);
         if raw {
-            for block in docs.blocks.iter() {
+            for block in blocks.iter() {
                 if rendered(editor, block) {
                     editor.apply(Command::Fold(block.head, block.last));
                 }

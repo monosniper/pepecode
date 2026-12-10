@@ -1,6 +1,6 @@
 //! Маршрутизация к разбору текста: подсветка, известное о тексте, дополнение.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
 use lsp_types::CompletionResponse;
 use pepe_core::{Command, Cursor};
@@ -15,9 +15,10 @@ use crate::{
             Completing, Item, Pick, TypedPrefix, narrow, pick, place, server::items, shifted,
             trigger, word_end,
         },
+        facts::PreviewAsk,
         syntax,
         syntax::{Language, Request},
-        text_analysis::{TextFacts, Tokens, highlighter, piece_colorer},
+        text_analysis::{Tokens, highlighter, piece_colorer},
     },
     lsp,
     text::{Text, t},
@@ -64,7 +65,7 @@ impl App {
     pub(crate) fn follow_text(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let path = buffer.path().to_owned();
-        let moves = self.lang.text_facts_entry(path.clone()).follow(buffer);
+        let moves = self.lang.follow(buffer);
         self.follow_problems(&path, &moves);
         self.show_inlays(index);
     }
@@ -87,26 +88,17 @@ impl App {
         {
             return;
         }
-        let parsed = self.lang.text_facts_entry(path.to_owned());
-        if parsed.preview_asked == Some(buffer.revision()) {
-            return;
+        match self.lang.ask_preview(buffer) {
+            PreviewAsk::Asked => {}
+            PreviewAsk::TooLarge => self.redraw(),
+            PreviewAsk::Parse => self.viewers.parse_preview(&self.proxy, buffer.snapshot()),
         }
-        parsed.preview_asked = Some(buffer.revision());
-        if buffer.len_bytes() > crate::viewers::preview::LIMIT {
-            parsed.preview = Some(crate::viewers::preview::too_large());
-            return self.redraw();
-        }
-        self.viewers.parse_preview(&self.proxy, buffer.snapshot());
     }
 
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
         if self.tabs.index_of(&path).is_some() {
-            let known = self.lang.text_facts_entry(path);
-            known.preview = Some(crate::viewers::preview::keep_last(
-                known.preview.as_ref(),
-                ready,
-            ));
+            self.lang.previewed(path, ready);
         }
         self.redraw();
     }
@@ -116,7 +108,7 @@ impl App {
     pub(crate) fn highlight(&mut self, index: usize) {
         let buffer = self.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            let had = (self.lang.known_mut(buffer.path())).is_some_and(TextFacts::forget_syntax);
+            let had = self.lang.forget_syntax(buffer.path());
             if had && index == self.tabs.active() {
                 self.redraw();
             }
@@ -146,21 +138,9 @@ impl App {
             return;
         };
         match colored {
-            Ok(syntax::ParseResult {
-                colors,
-                folds,
-                contracts,
-            }) => {
-                let buffer = self.tabs[index].buffer();
-                let fresh = TextFacts {
-                    foldable: Arc::new(folds),
-                    contracts: Arc::new(contracts),
-                    ..TextFacts::default()
-                }
-                .caught_up(revision, buffer);
-                let parsed = self.lang.text_facts_entry(path.clone());
-                (parsed.foldable, parsed.contracts) = (fresh.foldable, fresh.contracts);
-                (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
+            Ok(parsed) => {
+                self.lang
+                    .colored(self.tabs[index].buffer(), revision, parsed);
                 self.follow_text(index);
                 if index == self.tabs.active() {
                     self.redraw();
@@ -183,11 +163,12 @@ impl App {
             return;
         };
         let lines = self.tabs[index].buffer().line_count();
-        self.lang.text_facts_entry(file.clone()).tokens = Some(Tokens {
+        let tokens = Tokens {
             revision,
             lines,
             tokens: tokens.into(),
-        });
+        };
+        self.lang.tokens_arrived(file, tokens);
         self.follow_text(index);
         if index == self.tabs.active() {
             self.redraw();

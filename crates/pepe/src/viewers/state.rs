@@ -160,6 +160,13 @@ impl Viewers {
         }
     }
 
+    /// Заданный масштаб картинки файла `path`; `None` - вписана целиком.
+    pub(crate) fn set_picture_zoom(&mut self, path: &Path, zoom: Option<crate::paint::Zoom>) {
+        if let Some(view) = self.views.get_mut(path).and_then(View::as_picture_mut) {
+            view.zoom = zoom;
+        }
+    }
+
     /// Вид файла `path` для правки.
     pub(crate) fn view_mut(&mut self, path: &Path) -> Option<&mut View> {
         self.views.get_mut(path)

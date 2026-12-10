@@ -217,14 +217,25 @@ impl App {
         })
     }
 
-    /// Заданный масштаб масштабируемой картинки для правки.
-    pub(crate) fn zoom_slot(&mut self) -> Option<&mut Option<Zoom>> {
-        let path = self.tabs.shown_path()?.to_owned();
-        if self.viewers.picture(&path).is_some() {
-            return (self.shown_view_mut()?.as_picture_mut()).map(|view| &mut view.zoom);
+    /// Заданный масштаб масштабируемой картинки показанной вкладки; `None` - вписана целиком.
+    fn zoom_set(&self) -> Option<Zoom> {
+        let path = self.tabs.shown_path()?;
+        match self.viewers.picture(path) {
+            Some(view) => view.zoom,
+            None => self.lang.text_facts(path)?.zoom,
         }
+    }
 
-        Some(&mut self.lang.known_mut(&path)?.zoom)
+    /// Заданный масштаб масштабируемой картинки показанной вкладки: у картинки во вкладке -
+    /// в её виде, у картинки предпросмотра - в известном о тексте.
+    pub(crate) fn set_zoom(&mut self, zoom: Option<Zoom>) {
+        let Some(path) = self.tabs.shown_path().map(Path::to_owned) else {
+            return;
+        };
+        match self.viewers.picture(&path).is_some() {
+            true => self.viewers.set_picture_zoom(&path, zoom),
+            false => self.lang.set_zoom(&path, zoom),
+        }
     }
 
     /// Масштаб масштабируемой картинки: заданный или вписанный целиком.
@@ -237,9 +248,9 @@ impl App {
         let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(zoom) = self.zoom_slot() {
-            *zoom = Some(zoomed(spot.zoom, factor, anchor, spot.room, spot.size));
-        }
+        self.set_zoom(Some(zoomed(
+            spot.zoom, factor, anchor, spot.room, spot.size,
+        )));
         self.redraw();
     }
 
@@ -255,20 +266,15 @@ impl App {
         let Some(spot) = self.zoom_spot() else {
             return;
         };
-        if let Some(zoom) = self.zoom_slot()
-            && zoom.take().is_none()
-        {
-            let center = (spot.size.0 as f64 / 2.0, spot.size.1 as f64 / 2.0);
-            *zoom = Some(Zoom { scale: 1.0, center });
-        }
+        let center = (spot.size.0 as f64 / 2.0, spot.size.1 as f64 / 2.0);
+        let fit = self.zoom_set().is_none();
+        self.set_zoom(fit.then_some(Zoom { scale: 1.0, center }));
         self.redraw();
     }
 
     /// Кнопка "Вписать": картинка вписана целиком.
     pub(crate) fn zoom_fit(&mut self) {
-        if let Some(zoom) = self.zoom_slot() {
-            *zoom = None;
-        }
+        self.set_zoom(None);
         self.redraw();
     }
 
@@ -337,12 +343,10 @@ impl App {
             zoom.center.0 - (now.0 - last.0) / shift,
             zoom.center.1 - (now.1 - last.1) / shift,
         );
-        if let Some(slot) = self.zoom_slot() {
-            *slot = Some(Zoom {
-                center: clamp(center, size),
-                ..zoom
-            });
-        }
+        self.set_zoom(Some(Zoom {
+            center: clamp(center, size),
+            ..zoom
+        }));
         self.redraw();
     }
 }
