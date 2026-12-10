@@ -538,13 +538,10 @@ pub enum Progress {
     End,
 }
 
-/// Вид уведомления `message` о ходе работы и доля сделанного в процентах, если сервер её
-/// назвал: `$/progress` протокола и свои уведомления индексации PHPantom; `None` - уведомление
-/// не о работе.
+/// Вид уведомления `message` о ходе работы (`$/progress` протокола) и доля сделанного в
+/// процентах, если сервер её назвал; `None` - уведомление не о работе.
 pub fn progress(message: &Value) -> Option<(Progress, Option<u64>)> {
     match message.get("method")?.as_str()? {
-        "indexingStarted" => Some((Progress::Begin, None)),
-        "indexingEnded" => Some((Progress::End, None)),
         lsp_types::notification::Progress::METHOD => {
             let params = message.get("params")?.clone();
             let ProgressParamsValue::WorkDone(work) =
@@ -562,7 +559,7 @@ pub fn progress(message: &Value) -> Option<(Progress, Option<u64>)> {
 }
 
 /// Метка работы уведомления `$/progress` `message`: у каждой работы сервера своя, доля
-/// сделанного считается по каждой отдельно. Свои уведомления PHPantom - одна общая работа.
+/// сделанного считается по каждой отдельно.
 pub fn progress_token(message: &Value) -> String {
     match message.pointer("/params/token") {
         Some(Value::String(token)) => token.clone(),
@@ -700,9 +697,5 @@ mod tests {
             Some((Progress::End, None))
         );
         assert_eq!(progress(&work(json!({"kind": "other"}))), None);
-        assert_eq!(
-            progress(&json!({"method": "indexingEnded"})),
-            Some((Progress::End, None))
-        );
     }
 }

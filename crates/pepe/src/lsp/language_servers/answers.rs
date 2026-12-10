@@ -267,11 +267,11 @@ mod tests {
         assert_eq!(note(&mut indexing, log), ProgressUpdate::Other);
         assert_eq!(note(&mut indexing, work("end")), ProgressUpdate::Changed);
         assert!(!indexing.busy() && indexing.scanned);
-        // Полная индексация после скана: сервер занят, но вопросы не ждут.
-        note(&mut indexing, json!({"method": "indexingStarted"}));
+        // Работа после скана: сервер занят, но вопросы не ждут.
+        note(&mut indexing, work("begin"));
         assert!(indexing.busy() && !scanning(&indexing));
-        note(&mut indexing, json!({"method": "indexingEnded"}));
-        note(&mut indexing, json!({"method": "indexingEnded"}));
+        note(&mut indexing, work("end"));
+        note(&mut indexing, work("end"));
         assert!(!indexing.busy());
     }
 
