@@ -339,6 +339,7 @@ mod tests {
             hidden: false,
             encodings: Default::default(),
             wraps: Vec::new(),
+            places: Vec::new(),
         });
         app.show(a);
         app.show(b);
@@ -365,6 +366,7 @@ mod tests {
             hidden: false,
             encodings: Default::default(),
             wraps: Vec::new(),
+            places: Vec::new(),
         });
         app.show(c);
         app.show(b);

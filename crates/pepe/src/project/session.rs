@@ -16,6 +16,7 @@ use winit::{dpi::PhysicalSize, window::WindowAttributes};
 use crate::app::{App, Event};
 use crate::infra::util::{STATE, read_regular};
 use crate::platform::Chooser;
+use crate::project::places::Placement;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(crate) const KEEP: Duration = Duration::from_secs(2);
@@ -44,24 +45,13 @@ impl App {
     /// Файл сеанса проекта и его текст: раскрытые каталоги, вкладки левой (`tab`) и правой
     /// (`side`) панели, кодировки вкладок не в UTF-8 (`encoding`), перенос строк вкладок, у которых
     /// его переключали (`wrap`), показанная вкладка, показанная
-    /// в другой панели, доля левой и спрятана ли панель файлов (`hidden`). Сеанса
+    /// в другой панели, доля левой, спрятана ли панель файлов (`hidden`), места вкладок и
+    /// закрытых файлов (`place`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
         let ready =
             self.files.has_project() && self.review.base().is_none() && self.session.session_read;
         let session = self.session().filter(|_| ready)?;
-        // Путь пишется байтами; путь с переводом строки разбил бы файл и не пишется.
-        let line = |kind: &str, path: &Path| {
-            let bytes = crate::platform::bytes(path.as_os_str());
-            let mut line = Vec::new();
-            if !bytes.contains(&b'\n') {
-                line.extend(kind.as_bytes());
-                line.push(b' ');
-                line.extend(bytes);
-                line.push(b'\n');
-            }
-            line
-        };
         let dirs = self
             .files
             .tree()
@@ -71,22 +61,22 @@ impl App {
         let dirs = dirs
             .map(|node| node.path.as_path())
             .chain(self.files.tree().kept());
-        let mut text: Vec<u8> = dirs.flat_map(|dir| line("dir", dir)).collect();
+        let mut text: Vec<u8> = dirs.flat_map(|dir| entry("dir", dir)).collect();
         let len = self.tabs.len();
         for (kind, right) in [("tab", false), ("side", true)] {
             let span = self.tabs.panes().span(right, len);
             let paths = self.tabs[span].iter().map(|editor| editor.buffer().path());
-            text.extend(paths.flat_map(|path| line(kind, path)));
+            text.extend(paths.flat_map(|path| entry(kind, path)));
         }
         let encoded = (self.tabs.iter())
             .map(|editor| (editor.buffer().encoding(), editor.buffer().path()))
             .filter(|(encoding, _)| *encoding != pepe_core::Encoding::UTF8);
         for (encoding, path) in encoded {
             let kind = format!("encoding {}", encoding.name().replace(' ', "_"));
-            text.extend(line(&kind, path));
+            text.extend(entry(&kind, path));
         }
         for (path, on) in self.tabs.wrap_states() {
-            text.extend(line(if on { "wrap on" } else { "wrap off" }, path));
+            text.extend(entry(if on { "wrap on" } else { "wrap off" }, path));
         }
         let shown = [
             ("shown", Some(self.tabs.active())),
@@ -97,7 +87,7 @@ impl App {
             text.extend(
                 editor
                     .into_iter()
-                    .flat_map(|editor| line(kind, editor.buffer().path())),
+                    .flat_map(|editor| entry(kind, editor.buffer().path())),
             );
         }
         if self.tabs.panes().cut.is_some() {
@@ -106,6 +96,7 @@ impl App {
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }
+        text.extend(self.places_text());
 
         Some((session, text))
     }
@@ -194,6 +185,7 @@ impl App {
                 .any(|line| line == b"hidden");
             let encodings = encodings(&text);
             let wraps = wraps(&text);
+            let places = crate::project::places::places(&text);
             Event::Project(ProjectEvent::Resumed(Resume {
                 dirs: of("dir"),
                 tabs: exist("tab"),
@@ -204,6 +196,7 @@ impl App {
                 hidden,
                 encodings,
                 wraps,
+                places,
             }))
         });
     }
@@ -221,8 +214,10 @@ impl App {
             hidden,
             encodings,
             wraps,
+            places,
         } = resume;
         self.session.session_read = true;
+        self.session.resume_places(places);
         if hidden && self.split.panel != 0.0 {
             self.flip_panel();
         }
@@ -250,6 +245,21 @@ impl App {
         }
         self.warn_environment();
     }
+}
+
+/// Строка сеанса `<kind> <путь>`; путь пишется байтами, путь с переводом строки разбил бы файл
+/// и не пишется.
+pub(crate) fn entry(kind: &str, path: &Path) -> Vec<u8> {
+    let bytes = crate::platform::bytes(path.as_os_str());
+    let mut line = Vec::new();
+    if !bytes.contains(&b'\n') {
+        line.extend(kind.as_bytes());
+        line.push(b' ');
+        line.extend(bytes);
+        line.push(b'\n');
+    }
+
+    line
 }
 
 /// Кодировки вкладок из текста сеанса `text`: строки `encoding <имя с _ вместо пробела> <путь>`.
@@ -315,6 +325,8 @@ pub struct Resume {
     pub(crate) encodings: HashMap<PathBuf, pepe_core::Encoding>,
     /// Перенос строк вкладок, у которых его переключали.
     pub(crate) wraps: Vec<(PathBuf, bool)>,
+    /// Места вкладок и закрытых файлов, давние - первыми.
+    pub(crate) places: Vec<(PathBuf, Placement)>,
 }
 
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
@@ -341,6 +353,8 @@ pub(crate) struct Session {
     pub(super) rescue_home: Option<PathBuf>,
     /// Восстановленный текст файлов, ждущих своей вкладки.
     pub(super) rescued: HashMap<PathBuf, String>,
+    /// Места закрытых файлов проекта, давние - первыми.
+    pub(super) places: Vec<(PathBuf, Placement)>,
 }
 
 impl Default for Session {
@@ -358,6 +372,7 @@ impl Default for Session {
             writer: None,
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             rescued: HashMap::new(),
+            places: Vec::new(),
         }
     }
 }
@@ -471,6 +486,7 @@ mod tests {
             hidden: true,
             encodings: Default::default(),
             wraps: Vec::new(),
+            places: Vec::new(),
         });
         assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
     }
