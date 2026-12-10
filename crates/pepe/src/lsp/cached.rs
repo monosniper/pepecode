@@ -30,7 +30,7 @@ const OF_PROJECT: [&str; 4] = [
 ];
 
 /// Ключ кэша вопроса `method` с параметрами `params`; `None` - ответ не кэшируется:
-/// дополнение, параметры вызова и действия импорта спрашиваются при наборе или правят текст.
+/// дополнение, параметры вызова и быстрые исправления спрашиваются при наборе или правят текст.
 pub fn key(method: &str, params: &Value) -> Option<Key> {
     let question = format!("{method} {params}");
     if OF_PROJECT.contains(&method) {

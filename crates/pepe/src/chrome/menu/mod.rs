@@ -49,11 +49,8 @@ pub(crate) enum Kind {
         reread: bool,
         list: Vec<pepe_core::Encoding>,
     },
-    /// Действия импорта на выбор и место, о котором их спросили.
-    Imports(
-        crate::lang::imports::ImportsQuery,
-        Vec<crate::lang::imports::Import>,
-    ),
+    /// Быстрые исправления на выбор и место, о котором их спросили.
+    Fixes(crate::lang::fixes::FixesQuery, Vec<crate::lang::fixes::Fix>),
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.

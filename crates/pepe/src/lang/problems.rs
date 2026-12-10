@@ -25,7 +25,7 @@ pub struct Problem {
     end: Cursor,
     error: bool,
     message: String,
-    /// Код замечания сервера (`unknown_class` у PHPantom).
+    /// Код замечания сервера.
     code: Option<NumberOrString>,
 }
 
@@ -265,9 +265,9 @@ pub(crate) struct Problems {
 }
 
 impl Problems {
-    /// Замечания серверов с кодом, накрывающие место `at` файла `file` (строка и позиция
-    /// UTF-16), - `Diagnostic` протокола для контекста вопроса о действиях у места: исправления
-    /// сервер привязывает только к замечаниям из этого контекста.
+    /// Замечания серверов, накрывающие место `at` файла `file` (строка и позиция UTF-16), -
+    /// `Diagnostic` протокола для контекста вопроса о действиях у места: исправления сервер
+    /// привязывает только к замечаниям из этого контекста.
     pub(crate) fn served_at(&self, file: &Path, at: Cursor) -> Vec<Diagnostic> {
         let point = |at: Cursor| Position::new(at.line as u32, at.column as u32);
 
@@ -275,23 +275,15 @@ impl Problems {
             .filter_map(|files| files.get(file))
             .flatten()
             .filter(|problem| problem.start <= at && at <= problem.end)
-            .filter_map(|problem| {
+            .map(|problem| {
                 let range = lsp_types::Range::new(point(problem.start), point(problem.end));
                 let severity = match problem.error {
                     true => DiagnosticSeverity::ERROR,
                     false => DiagnosticSeverity::WARNING,
                 };
-                let (code, message) = (problem.code.clone()?, problem.message.clone());
+                let (code, message) = (problem.code.clone(), problem.message.clone());
 
-                Some(Diagnostic::new(
-                    range,
-                    Some(severity),
-                    Some(code),
-                    None,
-                    message,
-                    None,
-                    None,
-                ))
+                Diagnostic::new(range, Some(severity), code, None, message, None, None)
             })
             .collect()
     }

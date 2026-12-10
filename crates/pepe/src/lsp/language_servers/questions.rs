@@ -171,11 +171,11 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
 
             (id, PendingRequest::Signature(file, revision, question.at))
         }
-        Kind::Imports(problems) => {
-            let params = crate::lang::imports::params(at, problems);
+        Kind::Fixes(problems) => {
+            let params = crate::lang::fixes::params(at, problems);
             let id = server.request::<CodeActionRequest>(params);
 
-            (id, PendingRequest::Imports(file, revision, question.at))
+            (id, PendingRequest::Fixes(file, revision, question.at))
         }
     };
     service.asked.insert(id, asked);
