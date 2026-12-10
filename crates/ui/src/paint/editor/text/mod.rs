@@ -787,7 +787,7 @@ pub(in crate::paint) mod tests {
     }
 
     #[test]
-    fn cursor_advances_one_cell_per_character_and_to_the_tab_stop() {
+    fn cursor_advances_by_the_cells_of_each_character_and_to_the_tab_stop() {
         let mut editor = editor("cells", "привет\nя🙂z\nя\tz");
         let mut painter = Painter::new();
         let plain = cursor_columns(&mut editor, &mut painter, 0, 6);
@@ -823,7 +823,8 @@ pub(in crate::paint) mod tests {
         assert_eq!(cells(plain.clone()), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
         assert_eq!(
             cells(cursor_columns(&mut editor, &mut painter, 1, 3)),
-            [0.0, 1.0, 2.0, 3.0]
+            [0.0, 1.0, 3.0, 4.0],
+            "эмодзи занимает две ячейки"
         );
         assert_eq!(
             cells(cursor_columns(&mut editor, &mut painter, 2, 3)),

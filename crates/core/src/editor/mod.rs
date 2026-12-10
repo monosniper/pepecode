@@ -330,13 +330,16 @@ impl Editor {
             return false;
         }
         let typed = matches!(command, Command::Type(_));
-        // Движение по рядам и новый курсор рядом сохраняют колонку, к которой стремится курсор.
+        // Движение по рядам, новый курсор рядом и вырезание/вставка строки целиком сохраняют
+        // колонку, к которой стремится курсор.
         let keeps_goal = matches!(
             command,
             Command::Move {
                 motion: Motion::Lines(_),
                 ..
             } | Command::CaretLine(_)
+                | Command::CutLine
+                | Command::InsertLine(_)
         );
         let mut paired = false;
         // Шаг отмены и набор правок могут править где угодно.

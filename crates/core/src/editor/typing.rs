@@ -100,6 +100,7 @@ impl Editor {
     /// См. `Command::CutLine`.
     pub(super) fn cut_line(&mut self) -> bool {
         let Cursor { line, column } = self.cursor;
+        let goal = self.row_column(self.cursor);
         let start = |line| self.buffer.index(Cursor { line, column: 0 });
         let (range, after) = match (line + 1 < self.buffer.line_count(), line) {
             (true, _) => (start(line)..start(line + 1), line),
@@ -120,7 +121,7 @@ impl Editor {
             line: after,
             column: column.min(self.len(after)),
         };
-        (self.cursor, self.anchor, self.goal) = (cursor, cursor, column);
+        (self.cursor, self.anchor, self.goal) = (cursor, cursor, goal);
 
         true
     }
