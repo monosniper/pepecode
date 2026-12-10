@@ -131,11 +131,6 @@ impl Tabs {
         self.encodings.remove(path)
     }
 
-    /// Вкладки прошлого сеанса, которые ещё открываются или открылись.
-    pub(crate) fn planned(&self) -> impl Iterator<Item = &std::path::Path> {
-        self.order.iter().map(PathBuf::as_path)
-    }
-
     /// Номер показанной вкладки, которая принимает клавиши.
     pub(crate) fn active(&self) -> usize {
         self.active

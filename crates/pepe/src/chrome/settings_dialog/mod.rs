@@ -99,8 +99,6 @@ pub(crate) struct Setup {
     pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
     pub(crate) needs: Option<Vec<crate::platform::environment::Requirement>>,
-    /// Уведомление о нехватке окружения, сказанное для открытого проекта.
-    pub(crate) environment_notice: Option<String>,
     /// Строки последнего отчёта о подключениях.
     pub(crate) report: Vec<String>,
     /// Поток, пишущий файл настроек.

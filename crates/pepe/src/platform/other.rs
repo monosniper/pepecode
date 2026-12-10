@@ -22,18 +22,6 @@ fn unsupported() -> io::Error {
 
 pub const PHPANTOM: Option<(&str, &str)> = None;
 
-/// Диалог выбора папки.
-#[derive(Clone, Default)]
-pub struct Chooser;
-
-impl Chooser {
-    pub fn ask(&self) -> Result<Option<PathBuf>, String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    pub fn close(&self) {}
-}
-
 /// Слежка за каталогами.
 pub struct Watcher;
 
@@ -73,18 +61,6 @@ pub fn data_home() -> Option<PathBuf> {
 
 pub fn data() -> Option<PathBuf> {
     None
-}
-
-pub fn open(_: &OsStr) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
-}
-
-pub fn trash(_: &Path) -> Result<Option<String>, String> {
-    Err(UNSUPPORTED.into())
-}
-
-pub fn restore(_: &str) -> Result<(), String> {
-    Err(UNSUPPORTED.into())
 }
 
 /// Приоритет не понижается: команда как есть.

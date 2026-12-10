@@ -71,6 +71,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         }
         Phrase::CheckCode(name) => write!(f, "Код проверки {name}"),
         Phrase::Missing(count) => write!(f, "Не хватает для работы: {count}"),
+        Phrase::NeedFor { purpose, what } => write!(f, "Для {purpose} нужен {what}"),
+        Phrase::GrammarOf(name) => write!(f, "файл грамматики {name}.so"),
+        Phrase::AptPackage(package) => write!(f, "пакет {package}"),
+        Phrase::ForArchives(extension) => write!(f, "архивов {extension}"),
+        Phrase::ForServer(title) => write!(f, "подсказок {title}"),
+        Phrase::ForHighlight(title) => write!(f, "подсветки {title}"),
+        Phrase::NotInstalledBecause(error) => write!(f, "не установлено: {error}"),
         Phrase::ServerFor(language) => write!(f, "языковой сервер {language}"),
         Phrase::HighlightFor(language) => write!(f, "подсветка {language}"),
         Phrase::CopiedText(text) => write!(f, "скопировано: {text}"),
@@ -156,7 +163,6 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             "pepe: второй аргумент \"{base}\" - не ревизия git: нужен хеш коммита"
         ),
         Phrase::TrashFailed { path, reason } => write!(f, "корзина: {path}: {reason}"),
-        Phrase::FolderDialogFailed(error) => write!(f, "диалог выбора папки: {error}"),
         Phrase::NotStarted { program, error } => {
             write!(f, "не удалось запустить \"{program}\": {error}")
         }

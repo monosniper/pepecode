@@ -28,7 +28,8 @@ use crate::{
 impl App {
     /// Открыт файл языка `language`: его языковой сервер готовится в фоновом потоке (находится
     /// или ставится) и запускается; команда приходит событием `CommandReady`. Языку без проекта,
-    /// выключенному и уже готовому ничего не нужно.
+    /// выключенному и уже готовому ничего не нужно. Сервер без своей команды, которого нет,
+    /// ставится только с согласия в окошке нехватки (`server_ready`).
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
         if !self.files.has_project()
@@ -41,11 +42,12 @@ impl App {
         if let Some(command) = self.lsp.provided.get(&module).cloned() {
             return self.serve(&command, module);
         }
+        let custom = self.chrome.settings().servers[module].clone();
+        if custom.is_empty() && !self.server_ready(language) {
+            return;
+        }
         self.lsp.providing.insert(module);
-        let (custom, proxy) = (
-            self.chrome.settings().servers[module].clone(),
-            self.proxy.clone(),
-        );
+        let proxy = self.proxy.clone();
         self.begin(BackgroundWork::Providing);
         proxy.spawn(move || {
             Event::Lsp(LspEvent::CommandReady(

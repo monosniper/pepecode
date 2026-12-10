@@ -22,6 +22,8 @@ mod git;
 
 mod lang;
 
+mod need;
+
 mod screenshot;
 
 const HEIGHT: u32 = 900;

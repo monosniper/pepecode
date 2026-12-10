@@ -36,6 +36,7 @@ pub(crate) enum BackgroundWork {
     Moving,
     Copying,
     CheckingEnvironment,
+    Installing,
 }
 
 impl BackgroundWork {
@@ -62,6 +63,7 @@ impl BackgroundWork {
             BackgroundWork::Moving => t(Text::WorkMoving),
             BackgroundWork::Copying => t(Text::WorkCopying),
             BackgroundWork::CheckingEnvironment => t(Text::WorkCheckingEnvironment),
+            BackgroundWork::Installing => t(Text::WorkInstalling),
         }
     }
 }
@@ -152,7 +154,7 @@ impl App {
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
             (None, None, None) => None,
         };
-        let link = (notice.as_ref()).is_some_and(|(text, _)| self.chrome.notice_links(text));
+        let link = (notice.as_ref()).is_some_and(|(text, _)| *text == crate::infra::guard::NOTICE);
         let mut line = StatusLine {
             text: self.talk.permit_line().unwrap_or_default(),
             notice,

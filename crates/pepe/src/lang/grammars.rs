@@ -7,12 +7,16 @@ use std::{collections::HashMap, path::Path, sync::Mutex};
 
 type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 
-/// Грамматика `name` и её собственные правила подсветки; грузится один раз за запуск.
+/// Грамматика `name` и её собственные правила подсветки; загруженная помнится до конца
+/// запуска, отказ - нет: поставленная после него грамматика грузится.
 pub fn load(name: &str) -> GrammarLoad {
     static LOADED: Mutex<Option<HashMap<String, GrammarLoad>>> = Mutex::new(None);
     let mut loaded = LOADED.lock().unwrap_or_else(|poison| poison.into_inner());
     let loaded = loaded.get_or_insert_with(HashMap::new);
-    let found = loaded.entry(name.to_owned()).or_insert_with(|| {
+    if let Some(found) = loaded.get(name) {
+        return found.clone();
+    }
+    let found = {
         #[cfg(not(test))]
         {
             let dir = crate::platform::data().ok_or(crate::text::t(crate::text::Text::NoHome))?;
@@ -20,9 +24,12 @@ pub fn load(name: &str) -> GrammarLoad {
         }
         #[cfg(test)]
         Ok(bundled(name))
-    });
+    };
+    if found.is_ok() {
+        loaded.insert(name.to_owned(), found.clone());
+    }
 
-    found.clone()
+    found
 }
 
 /// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.

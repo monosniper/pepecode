@@ -1,17 +1,17 @@
 //! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину,
-//! перечитать файл с правками в другой кодировке, знак вне кодировки файла при записи; клавиши
-//! и нажатия всех окошек, включая вопрос о файле на диске.
+//! перечитать файл с правками в другой кодировке, знак вне кодировки файла при записи, нехватка
+//! программы; клавиши и нажатия всех окошек, включая вопрос о файле на диске.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+mod drag;
+
+use std::path::{Path, PathBuf};
 
 use winit::{
-    dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
     keyboard::{Key, NamedKey},
 };
+
+pub(crate) use drag::ModalDrag;
 
 use crate::paint::{self, Focus, ModalSpot, Role};
 use crate::text::{Phrase, Text, t};
@@ -31,22 +31,6 @@ const SAVE: usize = 2;
 /// Подпись под списком, когда клавиши у флажков.
 const LIST_NOTE: &str = t(Text::EnterNotButton);
 
-/// Модалка, которую тянут за шапку.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ModalDrag {
-    /// Окошко окна или вопрос о файле.
-    Dialog,
-    Setup,
-}
-
-/// Сдвиг `shift` модалки после шага указателя из `from` в `to`.
-fn pulled(shift: (f32, f32), from: PhysicalPosition<f64>, to: PhysicalPosition<f64>) -> (f32, f32) {
-    (
-        shift.0 + (to.x - from.x) as f32,
-        shift.1 + (to.y - from.y) as f32,
-    )
-}
-
 /// О чём спрашивает окошко.
 pub(crate) enum Kind {
     /// Закрытие окна (`exit`) или вкладок с несохранёнными правками: файлы и флажки "сохранить".
@@ -65,6 +49,8 @@ pub(crate) enum Kind {
     Reread(PathBuf, pepe_core::Encoding),
     /// Знака нет в кодировке файла: сохранить в UTF-8 или вернуться к правке.
     Unencodable(Unencodable),
+    /// Действию не хватает программы: установить или отменить.
+    Need(super::need::Asked),
 }
 
 /// Файл, который не записан: знака `sign` нет в его кодировке `encoding`.
@@ -256,11 +242,13 @@ impl Modal {
             Kind::Taken(transfer, _) => (usize::from(transfer.left() > 1), 3, Some(ABORT)),
             Kind::Rescued(_) => (0, 2, None),
             Kind::Reread(..) | Kind::Unencodable(_) => (0, 2, Some(BACK)),
+            Kind::Need(asked) => asked.shape(),
         }
     }
 
     pub(crate) fn view(&self, root: &Path) -> View {
         match &self.kind {
+            Kind::Need(asked) => asked.view(self.focus),
             Kind::Unsaved { exit, files } => View {
                 width: 560.0,
                 warning: false,
@@ -430,6 +418,11 @@ impl App {
         self.open_modal(Kind::Rescued(found), Focus::Button(RESTORE));
     }
 
+    /// Окошко нехватки программы.
+    pub(crate) fn ask_need(&mut self, asked: super::need::Asked, focus: Focus) {
+        self.open_modal(Kind::Need(asked), focus);
+    }
+
     fn open_modal(&mut self, kind: Kind, focus: Focus) {
         self.close_menu();
         self.chrome.modal = Some(Modal { kind, focus });
@@ -471,28 +464,6 @@ impl App {
         }
     }
 
-    /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
-    pub(crate) fn head_press(&mut self, which: ModalDrag) {
-        if self.chrome.head_clicks.press(Instant::now(), which) > 1 {
-            self.chrome.head_clicks.reset();
-            *self.chrome.shift_of(which) = (0.0, 0.0);
-            return self.redraw();
-        }
-        self.chrome.moving = Some((which, self.mouse.window()));
-        self.update_cursor_icon();
-    }
-
-    /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
-    pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        let Some((which, from)) = self.chrome.moving else {
-            return;
-        };
-        self.chrome.moving = Some((which, to));
-        let shift = self.chrome.shift_of(which);
-        *shift = pulled(*shift, from, to);
-        self.redraw();
-    }
-
     /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
     pub(crate) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
         if spot == ModalSpot::Head {
@@ -507,8 +478,12 @@ impl App {
         match spot {
             ModalSpot::Button(button) => self.modal_press(button, event_loop),
             ModalSpot::Check(row) => self.modal_toggle(row),
+            // Крестик - то же, что кнопка Esc.
             ModalSpot::Close => {
-                self.close_modal();
+                match self.chrome.modal.as_ref().and_then(|modal| modal.shape().2) {
+                    Some(cancel) => self.modal_press(cancel, event_loop),
+                    None => drop(self.close_modal()),
+                }
             }
             ModalSpot::Head => {}
         }
@@ -548,6 +523,7 @@ impl App {
                 self.save_in(asked.path, pepe_core::Encoding::UTF8);
             }
             Kind::Reread(..) | Kind::Unencodable(_) => {}
+            Kind::Need(asked) => self.need_press(asked, button),
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => CollisionPolicy::Replace,
@@ -576,15 +552,6 @@ impl App {
                     self.follow(next, event_loop);
                 }
             },
-        }
-    }
-}
-
-impl crate::chrome::Chrome {
-    pub(crate) fn shift_of(&mut self, which: ModalDrag) -> &mut (f32, f32) {
-        match which {
-            ModalDrag::Dialog => &mut self.dialog_shift,
-            ModalDrag::Setup => &mut self.setup.shift,
         }
     }
 }
@@ -697,26 +664,5 @@ mod tests {
             key(Focus::Button(0), &left, false, shape),
             ModalAction::Moved(Focus::Button(1))
         );
-    }
-
-    #[test]
-    fn head_drag_moves_the_modal_and_double_press_brings_it_back() {
-        let (mut app, _events) = crate::app::tests::headless();
-        let at = |x, y| PhysicalPosition::new(x, y);
-        app.mouse.moved_to(at(100.0, 50.0));
-        app.head_press(ModalDrag::Setup);
-        app.head_pull(at(130.0, 40.0));
-        app.head_pull(at(160.0, 45.0));
-        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
-        assert_eq!(app.chrome.dialog_shift, (0.0, 0.0));
-        app.left_release();
-        assert!(app.chrome.moving.is_none());
-        // После отпускания указатель модалку не тянет.
-        app.head_pull(at(400.0, 400.0));
-        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
-        app.head_press(ModalDrag::Setup);
-        app.left_release();
-        app.head_press(ModalDrag::Setup);
-        assert_eq!(app.chrome.setup.shift, (0.0, 0.0));
     }
 }

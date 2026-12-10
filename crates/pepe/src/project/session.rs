@@ -15,7 +15,6 @@ use winit::{dpi::PhysicalSize, window::WindowAttributes};
 
 use crate::app::{App, Event};
 use crate::infra::util::{STATE, read_regular};
-use crate::platform::Chooser;
 use crate::project::places::Placement;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
@@ -243,7 +242,6 @@ impl App {
         for path in tabs {
             self.go_to(path, None, how);
         }
-        self.warn_environment();
     }
 }
 
@@ -344,7 +342,6 @@ pub(crate) struct Session {
     pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
     pub(super) picked: usize,
-    pub(super) chooser: Chooser,
     /// Показан диалог выбора папки: второй не открывается.
     pub(super) choosing: bool,
     /// Поток последней записи окна, сеанса и недавних проектов.
@@ -367,7 +364,6 @@ impl Default for Session {
             touched: false,
             recent: Vec::new(),
             picked: 0,
-            chooser: Chooser::default(),
             choosing: false,
             writer: None,
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
@@ -405,11 +401,6 @@ impl Session {
 
     pub(crate) fn pick(&mut self, row: usize) {
         self.picked = row;
-    }
-
-    /// Окно закрывается: диалог выбора папки закрывается с ним.
-    pub(crate) fn close_chooser(&mut self) {
-        self.chooser.close();
     }
 }
 

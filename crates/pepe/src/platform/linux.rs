@@ -1,6 +1,5 @@
 //! Зависимое от системы под Linux.
 
-mod folder_dialog;
 mod watch;
 
 use std::{
@@ -18,11 +17,9 @@ use std::{
     time::Duration,
 };
 
-pub use folder_dialog::Chooser;
 pub use watch::Watcher;
 
-use crate::infra::process::{self, LOCAL};
-use crate::text::Phrase;
+use crate::infra::process;
 
 /// Готовая сборка языкового сервера PHP (PHPantom) и SHA-256 её архива: версия закреплена,
 /// чтобы установка давала один и тот же сервер.
@@ -65,61 +62,6 @@ pub fn data_home() -> Option<PathBuf> {
 
 pub fn data() -> Option<PathBuf> {
     Some(data_home()?.join("pepe"))
-}
-
-/// Открывает `target` (файл или ссылку) программой по умолчанию через `xdg-open`, не ожидая её.
-pub fn open(target: &OsStr) -> Result<(), String> {
-    let mut child = Command::new("xdg-open")
-        .arg(target)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("xdg-open: {error}"))?;
-    // Завершившийся xdg-open не остаётся висеть процессом-зомби.
-    crate::infra::guard::spawn("xdg-open", move || child.wait());
-
-    Ok(())
-}
-
-/// Убирает `path` в корзину через `gio trash`; возвращает адрес в корзине, если он нашёлся.
-pub fn trash(path: &Path) -> Result<Option<String>, String> {
-    let before = trashed(path);
-    let trash = [OsStr::new("trash"), OsStr::new("--"), path.as_os_str()];
-    process::call("gio", &trash, None, None, LOCAL).map_err(|reason| {
-        Phrase::TrashFailed {
-            path: &path.display(),
-            reason: &reason,
-        }
-        .to_string()
-    })?;
-
-    Ok(trashed(path).into_iter().find(|uri| !before.contains(uri)))
-}
-
-/// Адреса в корзине того, что лежало в `path`.
-fn trashed(path: &Path) -> Vec<String> {
-    let real = (path.parent().and_then(|dir| fs::canonicalize(dir).ok()))
-        .zip(path.file_name())
-        .map(|(dir, name)| dir.join(name));
-    let list = [OsStr::new("trash"), OsStr::new("--list")];
-    let listed = process::call("gio", &list, None, None, LOCAL).unwrap_or_default();
-
-    (listed.lines())
-        .filter_map(|line| line.split_once('\t'))
-        .filter(|(_, from)| Path::new(from) == path || Some(Path::new(from)) == real.as_deref())
-        .map(|(uri, _)| uri.to_owned())
-        .collect()
-}
-
-/// Возвращает из корзины то, что лежит в ней по адресу `uri`, на прежнее место.
-pub fn restore(uri: &str) -> Result<(), String> {
-    let restore = [
-        OsStr::new("trash"),
-        OsStr::new("--restore"),
-        OsStr::new(uri),
-    ];
-
-    process::call("gio", &restore, None, None, LOCAL).map(drop)
 }
 
 /// Команда `command` (программа и аргументы) с пониженным приоритетом: через `nice -n 10`.

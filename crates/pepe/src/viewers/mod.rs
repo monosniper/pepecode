@@ -235,8 +235,16 @@ impl App {
         if self.tabs.index_of(&path).is_none() {
             return;
         }
-        let failure = self.viewers.video(path, frame, info);
+        let failed = frame.is_err();
+        let failure = self.viewers.video(path.clone(), frame, info);
         self.report(failure);
+        if failed {
+            let again = crate::chrome::need::Again::Reread(path.clone());
+            let video = crate::chrome::need::Purpose::Video;
+            if !self.lacking("ffprobe", video, again.clone()) {
+                self.lacking("ffmpeg", video, again);
+            }
+        }
     }
 
     /// Показан файл не с текстом: над ним полоса просмотра.
@@ -391,8 +399,7 @@ impl App {
                 self.redraw();
             }
             ViewEvent::ArchiveListed(path, listing, target) => {
-                self.viewers.archive_listed(&path, listing, target);
-                self.redraw();
+                self.archive_listed(path, listing, target);
             }
             ViewEvent::Unpacked(path, done, next) => self.unpacked(path, done, next),
             ViewEvent::Video(path, frame, info) => self.video(path, frame, info),

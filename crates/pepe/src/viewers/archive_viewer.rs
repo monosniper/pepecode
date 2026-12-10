@@ -8,6 +8,7 @@ use std::{
 
 use winit::keyboard::{Key, NamedKey};
 
+use crate::chrome::need::{Again, Purpose};
 use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     app::{App, Event},
@@ -111,6 +112,23 @@ impl super::Viewers {
 }
 
 impl App {
+    /// Список архива `path` пришёл; не прочитан без нужной программы - окошко нехватки.
+    pub(crate) fn archive_listed(
+        &mut self,
+        path: PathBuf,
+        listing: Result<Listing, String>,
+        target: String,
+    ) {
+        let failed = listing.is_err();
+        self.viewers.archive_listed(&path, listing, target);
+        let format = self.viewers.archive(&path).map(|view| view.format);
+        let needed = format.and_then(|format| archive::program(&path, format));
+        if let Some((program, extension)) = needed.filter(|_| failed) {
+            self.lacking(program, Purpose::Archive(extension), Again::Reread(path));
+        }
+        self.redraw();
+    }
+
     /// Архив показанной вкладки и путь к нему.
     pub(crate) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
         let path = self.tabs.shown_path()?;
@@ -197,13 +215,22 @@ impl App {
 
     /// Распаковывает показанный архив в папку рядом, в фоне.
     pub(crate) fn unpack(&mut self) {
-        let Some(path) = self
-            .tabs
-            .get(self.tabs.active())
-            .map(|editor| editor.buffer().path().to_owned())
-        else {
-            return;
-        };
+        if let Some(path) = self.tabs.shown_path().map(Path::to_owned) {
+            self.unpack_archive(path);
+        }
+    }
+
+    /// Распаковывает архив вкладки `path` в папку рядом, в фоне; без нужной программы - окошко
+    /// нехватки.
+    pub(crate) fn unpack_archive(&mut self, path: PathBuf) {
+        let format = self.viewers.archive(&path).map(|view| view.format);
+        let needed = format.and_then(|format| archive::program(&path, format));
+        if let Some((program, extension)) = needed {
+            let again = Again::Unpack(path.clone());
+            if self.lacking(program, Purpose::Archive(extension), again) {
+                return;
+            }
+        }
         let Some(view) = self
             .viewers
             .archive_mut(&path)

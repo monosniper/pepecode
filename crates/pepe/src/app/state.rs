@@ -1,6 +1,5 @@
 //! Состояние приложения: поля `App`, его создание и общие вопросы к нему.
 
-use crate::app::LangEvent;
 use std::{
     error::Error,
     path::{Path, PathBuf},
@@ -12,14 +11,13 @@ use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
-use crate::app::{Event, Proxy};
+use crate::app::Proxy;
 use crate::{
     chat::chats,
     chrome::{busy, settings},
     editor::{jump, layout, pointer},
     files::save_and_close,
     infra::clipboard::Clipboard,
-    lang::syntax,
     lsp::language_servers,
     paint::{self, Painter, Zone},
     project::session,
@@ -131,9 +129,7 @@ impl App {
             line_copy: None,
             notice: None,
             tone: paint::Tone::Plain,
-            lang: crate::lang::Lang::new(syntax::start(proxy.map(|(path, revision, colored)| {
-                Event::Lang(LangEvent::Highlighted(path, revision, colored))
-            }))),
+            lang: crate::lang::Lang::new(crate::lang::text_analysis::highlighter(&proxy)),
             chrome: crate::chrome::Chrome::new(settings.clone()),
             viewers: Default::default(),
             surface: None,

@@ -141,18 +141,16 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     })
 }
 
-/// Есть ли в PATH программа `name`, нужная тесту из среды машины. Нет - тест пропускается:
-/// причина идёт в stderr мимо перехвата вывода тестов, её видно и у прошедшего.
+/// Есть ли корзина для временных каталогов: на CI её нет, тест пропускается.
 #[cfg(test)]
-pub fn has_program(name: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    let found = std::env::split_paths(&path).any(|dir| dir.join(name).is_file());
-    if !found {
+pub fn machine_trash() -> bool {
+    let ci = std::env::var_os("CI").is_some();
+    if ci {
         use std::io::Write;
-        let _ = writeln!(io::stderr(), "тест пропущен: нет программы {name}");
+        let _ = writeln!(io::stderr(), "тест пропущен: на CI нет корзины");
     }
 
-    found
+    !ci
 }
 
 /// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.

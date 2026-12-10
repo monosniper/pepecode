@@ -224,7 +224,6 @@ impl App {
     }
 
     fn on_exiting(&mut self) {
-        self.session.close_chooser();
         if let Some(saver) = self.saver.take() {
             let _ = saver.join();
         }

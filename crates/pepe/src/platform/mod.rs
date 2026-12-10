@@ -1,11 +1,13 @@
 //! Всё, что зависит от операционной системы. Остальной код зовёт только этот модуль:
 //! `cfg(target_os)` и `std::os::*` есть лишь здесь, реализация - в `linux.rs`, на других
-//! системах каждая функция отвечает ошибкой "не поддерживается" (`other.rs`).
+//! системах функции без крейта отвечают ошибкой "не поддерживается" (`other.rs`).
 //!
 //! Поддерживается Linux. Зависит от системы:
-//! - выбор папки - диалог `zenity` отдельным процессом (`Chooser`);
-//! - открыть файл или ссылку программой по умолчанию - `xdg-open` (`open`);
-//! - корзина и возврат из неё - `gio trash`, разбор `gio trash --list` (`trash`, `restore`);
+//! - выбор папки - системный диалог крейтом `rfd`: на Linux xdg-desktop-portal, на Windows и
+//!   macOS родной (`choose_folder`, `desktop.rs`);
+//! - открыть файл или ссылку программой по умолчанию - крейт `open` (`open`);
+//! - корзина и возврат из неё - крейт `trash`: на Linux корзина freedesktop, на Windows
+//!   системная; macOS возврата не даёт (`trash`, `restore`);
 //! - слежка за каталогами - inotify (`Watcher`, `Change`);
 //! - низкий приоритет запуска - `nice` (`low_priority`); своя группа процессов и её
 //!   убийство - `process_group`, `kill` (`own_group`, `kill_group`);
@@ -25,6 +27,7 @@
 //! `wayland`). Программы `git`, `sh`, `env`, `curl`, `tar`, `ffmpeg` зовутся по имени из
 //! `PATH`.
 
+mod desktop;
 pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -37,10 +40,10 @@ use other as system;
 
 use std::path::PathBuf;
 
+pub use desktop::{choose_folder, open, restore, trash};
 pub use system::{
-    Chooser, PHPANTOM, Watcher, bytes, cache, config, data, data_home, home, kill_group,
-    low_priority, open, os_str, os_string, own_group, owner_only, restore, sha256, state, symlink,
-    trash, uuid,
+    PHPANTOM, Watcher, bytes, cache, config, data, data_home, home, kill_group, low_priority,
+    os_str, os_string, own_group, owner_only, sha256, state, symlink, uuid,
 };
 #[cfg(test)]
 pub use system::{mode, set_mode};
