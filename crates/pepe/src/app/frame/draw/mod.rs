@@ -195,8 +195,7 @@ impl App {
             buffer.present()?;
         }
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let moving =
-            self.tabs.scroller.is_animating() || self.tabs.horizontal_scroller.is_animating();
+        let moving = self.tabs.gliding();
         if moving || scene.animating || (1..255).contains(&scene.bar) {
             self.redraw();
         }

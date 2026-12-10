@@ -8,13 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Command, Editor};
+use pepe_core::Editor;
 
+use crate::paint::{self, Canvas, Painter};
 use crate::{app::App, chrome::menu, viewers, viewers::pdf_viewer};
-use crate::{
-    editor::scroll::Scroller,
-    paint::{self, Canvas, Painter},
-};
 
 mod draw;
 #[cfg(test)]
@@ -68,7 +65,7 @@ impl App {
             .map(|(_, word)| word);
         let shown = self
             .tabs
-            .get(self.tabs.active)
+            .get(self.tabs.active())
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.find.found();
@@ -104,38 +101,18 @@ impl App {
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.animate_tabs(now);
-        // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.tabs.scroll_target.is_some()
-            && self.tabs.scroll_target != self.tabs.panes.shown_other()
-        {
-            self.tabs.set_scroll_target(None);
-        }
-        let rolled = self.tabs.scroll_target.unwrap_or(self.tabs.active);
-        // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways =
-            std::mem::replace(&mut self.tabs.horizontal_scroller, Scroller::new(now));
-        sideways.animate(now, |columns| self.slide(rolled, columns));
-        self.tabs.horizontal_scroller = sideways;
-        let mut editor = self.tabs.list.get_mut(rolled);
-        (self.tabs.scroller).animate(now, |lines| {
-            (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
+        let rolled = self.tabs.rolled();
+        // Сколько колонок вкладки уходит за край: столько можно листать вбок.
+        let room = self.sheet(rolled).and_then(|(area, scale)| {
+            let editor = self.tabs.get(rolled)?;
+            let visible = self.painter.text_columns(area.width, scale, editor);
+
+            Some(editor.buffer().longest_line() as f64 - visible)
         });
-        if let Some(editor) = self.tabs.list.get(self.tabs.active)
-            && std::mem::replace(&mut self.tabs.shown, editor.top()) != editor.top()
-        {
-            self.tabs.scrolled = Some(now);
-        }
-        if self.bar(now) == 0 {
-            self.tabs.scrolled = None;
-        }
-        // Полоса начинает гаснуть через `BAR_HOLD` после прокрутки, если её не держит указатель;
-        // кадры угасания просит сам кадр.
         let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
         let text = (self.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
-        self.tabs.fade_due = (self.tabs.scrolled)
-            .filter(|_| text && !held)
-            .map(|at| at + BAR_HOLD)
-            .filter(|&at| at > now);
+        self.tabs
+            .glide(now, (rolled, room), (held, text), bar_alpha);
 
         gliding
     }
@@ -153,7 +130,7 @@ impl App {
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview = self.viewers.preview_shown() && previewed && !self.find.grepping();
         self.split.viewer = self.viewing();
-        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active);
+        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active());
         self.split.island = self
             .tabs
             .shown()
@@ -169,7 +146,7 @@ impl App {
         }
         let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
 
-        bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
+        bar_alpha(held, self.tabs.scrolled().map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.

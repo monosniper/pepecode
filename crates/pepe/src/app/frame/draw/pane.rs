@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
+    app::frame::paint_views,
     chrome::{Chrome, menu},
-    editor::frame::paint_views,
     lang::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
@@ -22,10 +22,10 @@ pub(super) fn editor(
 ) {
     let (scale, area) = (sheet.scale, sheet.layout.pane);
     let tabs = parts.tabs;
-    let editor = tabs.list.get(tabs.active);
+    let editor = tabs.get(tabs.active());
     let grepping = scene.grepping;
     let behind = match scene.from {
-        Some(index) => tabs.list.get(index),
+        Some(index) => tabs.get(index),
         None => editor.filter(|_| !grepping),
     };
     let mut pane = sheet.pixels.canvas(area);
@@ -73,7 +73,7 @@ pub(super) fn editor(
     if scene.welcome {
         let session = parts.session;
         painter.welcome(&mut pane, scale, session.recent(), session.picked());
-    } else if tabs.list.is_empty() {
+    } else if tabs.is_empty() {
         painter.empty_editor(&mut pane, scale);
     }
     // Поиск по файлу - окошком в правом верхнем углу редактора.
@@ -149,7 +149,7 @@ pub(super) fn preview(
 ) {
     let tabs = parts.tabs;
     let area = sheet.layout.preview;
-    let Some(editor) = tabs.list.get(tabs.active).filter(|_| area.width > 0) else {
+    let Some(editor) = tabs.get(tabs.active()).filter(|_| area.width > 0) else {
         return;
     };
     let scale = sheet.scale;

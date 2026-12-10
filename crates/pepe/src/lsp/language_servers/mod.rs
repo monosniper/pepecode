@@ -2,7 +2,6 @@
 //! запуск и остановка - `lifecycle`, разбор того, что сервер присылает, - `answers`. Сами
 //! вопросы о местах, словах и интерфейсах задаёт `code_nav`.
 
-use crate::app::LspEvent;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -526,17 +525,6 @@ impl crate::lsp::language_servers::Servers {
     }
 }
 
-impl App {
-    /// Событие языковых серверов: команда готова, ответ, сервер завершился.
-    pub(crate) fn on_lsp(&mut self, event: LspEvent) {
-        match event {
-            LspEvent::CommandReady(module, command) => self.provided(module, command),
-            LspEvent::Reply(id, message) => self.server_replied(id, message),
-            LspEvent::Stopped(id) => self.stopped(id),
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -546,8 +534,8 @@ pub(crate) mod tests {
     pub(crate) fn serving(app: &mut App, abilities: ServerCapabilities) -> lsp::Program {
         let dir = crate::infra::util::TempDir::new("serving");
         let proxy = (app.proxy).map(|(id, message)| match message {
-            Some(message) => crate::app::Event::Lsp(LspEvent::Reply(id, message)),
-            None => crate::app::Event::Lsp(LspEvent::Stopped(id)),
+            Some(message) => crate::app::Event::Lsp(crate::app::LspEvent::Reply(id, message)),
+            None => crate::app::Event::Lsp(crate::app::LspEvent::Stopped(id)),
         });
         let command: lsp::Program = vec!["sleep".into(), "30".into()];
         let server = Server::start(&command, &dir, proxy).unwrap();

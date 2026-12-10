@@ -75,8 +75,8 @@ pub(super) fn modals(
         menu::paint_menu(painter, &mut whole, scale, menu);
     }
     let tabs = parts.tabs;
-    if let Some((index, at)) = tabs.tab_animation.ghost
-        && let Some(editor) = tabs.list.get(index)
+    if let Some((index, at)) = tabs.tab_animation().ghost
+        && let Some(editor) = tabs.get(index)
     {
         painter.tab_ghost(&mut whole, scale, editor, at);
     }

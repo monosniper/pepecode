@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Editor, Encoding};
+use pepe_core::{Command, Editor, Encoding};
 
 use crate::editor::{
     panes::{Panes, SHARE_MIN, TabDrag, TabDragAnimation},
@@ -141,6 +141,83 @@ impl Tabs {
 
     pub(crate) fn panes(&self) -> &Panes {
         &self.panes
+    }
+
+    /// Верхний видимый ряд вкладок своей панели.
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Вкладки во время протяжки и после неё.
+    pub(crate) fn tab_animation(&self) -> &TabDragAnimation {
+        &self.tab_animation
+    }
+
+    /// Нажатая мышью вкладка.
+    pub(crate) fn tab_drag(&self) -> Option<&TabDrag> {
+        self.drag.as_ref()
+    }
+
+    /// Время последней прокрутки; `None` - полоса прокрутки погасла.
+    pub(crate) fn scrolled(&self) -> Option<Instant> {
+        self.scrolled
+    }
+
+    /// Идёт доезд прокрутки текста.
+    pub(crate) fn gliding(&self) -> bool {
+        self.scroller.is_animating() || self.horizontal_scroller.is_animating()
+    }
+
+    /// Вкладка, которую листают доезды: показанная другой панели или с клавишами.
+    pub(crate) fn rolled(&mut self) -> usize {
+        // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
+        if self.scroll_target.is_some() && self.scroll_target != self.panes.shown_other() {
+            self.set_scroll_target(None);
+        }
+
+        self.scroll_target.unwrap_or(self.active)
+    }
+
+    /// Шаг доездов прокрутки к `now`: вбок на столько колонок, сколько даёт `slide` (`room` -
+    /// сколько колонок вкладки `rolled` за краем), вниз - по строкам. Затем время прокрутки
+    /// для полосы: она видна, пока её держит указатель (`held`), и гаснет через `BAR_HOLD`;
+    /// `alpha` - непрозрачность полосы при этом времени.
+    pub(crate) fn glide(
+        &mut self,
+        now: Instant,
+        (rolled, room): (usize, Option<f64>),
+        (held, text): (bool, bool),
+        alpha: impl Fn(bool, Option<std::time::Duration>) -> u32,
+    ) {
+        let editor = &mut self.list;
+        self.horizontal_scroller.animate(now, |columns| {
+            let (Some(editor), Some(room)) = (editor.get_mut(rolled), room) else {
+                return false;
+            };
+            let shift = crate::editor::commands::slide(columns, editor.left(), room);
+
+            editor.apply(Command::Shift(shift))
+        });
+        let mut editor = self.list.get_mut(rolled);
+        self.scroller.animate(now, |lines| {
+            (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
+        });
+        if let Some(editor) = self.list.get(self.active)
+            && std::mem::replace(&mut self.shown, editor.top()) != editor.top()
+        {
+            self.scrolled = Some(now);
+        }
+        if self.list.get(self.active).is_none()
+            || alpha(held, self.scrolled.map(|at| now - at)) == 0
+        {
+            self.scrolled = None;
+        }
+        // Полоса начинает гаснуть через `BAR_HOLD` после прокрутки, если её не держит указатель;
+        // кадры угасания просит сам кадр.
+        self.fade_due = (self.scrolled)
+            .filter(|_| text && !held)
+            .map(|at| at + crate::app::frame::BAR_HOLD)
+            .filter(|&at| at > now);
     }
 
     /// Показанная вкладка для правки.

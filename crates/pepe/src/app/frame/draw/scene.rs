@@ -8,10 +8,10 @@ use pepe_core::Cursor;
 use super::{GripTip, Scene, Setup};
 use crate::text::{Phrase, Text, t};
 use crate::{
+    app::frame::OtherPane,
     app::{App, PANEL_WIDTH},
     chrome::{modal, settings_dialog},
     editor::{
-        frame::OtherPane,
         layout::{Screen, layout, other_layout, scale},
         panes,
     },
@@ -26,8 +26,8 @@ impl App {
         let scale_now = scale(screen, self.split);
         let width = layout(screen, self.split).pane.width;
         let other = (other_layout(screen, self.split).map(|parts| parts.pane.width))
-            .zip(self.tabs.panes.shown_other());
-        self.lay_docs(self.tabs.active, width, scale_now);
+            .zip(self.tabs.panes().shown_other());
+        self.lay_docs(self.tabs.active(), width, scale_now);
         if let Some((width, index)) = other {
             self.lay_docs(index, width, scale_now);
             self.lay_wrap(index, width, scale_now);
@@ -36,19 +36,19 @@ impl App {
         // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
         // по проекту показанная вкладка - в его предпросмотре.
         let peek = self.peek_view().map(|view| view.1);
-        self.lay_wrap(self.tabs.active, peek.unwrap_or(width), scale_now);
-        self.ask_inlays(self.tabs.active);
+        self.lay_wrap(self.tabs.active(), peek.unwrap_or(width), scale_now);
+        self.ask_inlays(self.tabs.active());
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
         let branch_view = self.find.branch_popup().then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.files.drop_row(), self.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
-        let len = self.tabs.list.len();
-        let right = self.tabs.panes.right(self.tabs.active);
+        let len = self.tabs.len();
+        let right = self.tabs.panes().right(self.tabs.active());
         let (own, other_span) = (
-            self.tabs.panes.span(right, len),
-            self.tabs.panes.span(!right, len),
+            self.tabs.panes().span(right, len),
+            self.tabs.panes().span(!right, len),
         );
         let (grip, grip_tip) = self.grip();
         let (status, welcome) = (self.status_line(), self.is_welcome());
@@ -84,12 +84,12 @@ impl App {
         let shown_decor =
             (self.tabs.shown()).map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
-            Some(index) if index != self.tabs.active => self.decor(&self.tabs.list[index]),
+            Some(index) if index != self.tabs.active() => self.decor(&self.tabs[index]),
             _ => shown_decor.clone(),
         };
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
-            Some(index) => self.tabs.list.get(index),
+            Some(index) => self.tabs.get(index),
             None => self.tabs.shown().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
@@ -98,7 +98,7 @@ impl App {
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
         let crumbs = (self.split.crumbs)
-            .then(|| self.crumbs(self.tabs.active))
+            .then(|| self.crumbs(self.tabs.active()))
             .flatten();
         Scene {
             animating: gliding,
@@ -144,7 +144,9 @@ impl App {
 
     /// Протягиваемая вкладка над правой половиной редактора: место новой панели.
     fn drop_zone(&self, screen: Screen) -> Option<paint::Area> {
-        let target = (self.tabs.drag)
+        let target = self
+            .tabs
+            .tab_drag()
             .filter(|drag| drag.moving)
             .and_then(|drag| drag.target);
 
@@ -165,16 +167,16 @@ impl App {
         &mut self,
         screen: Screen,
     ) -> (Option<(paint::Layout, usize)>, Option<OtherPane>) {
-        let len = self.tabs.list.len();
+        let len = self.tabs.len();
         let other_parts = other_layout(screen, self.split)
-            .zip(self.tabs.panes.shown_other())
+            .zip(self.tabs.panes().shown_other())
             .filter(|(_, index)| *index < len);
         let other_scale = scale(screen, self.split);
         let other = other_parts.as_ref().map(|(parts, index)| {
-            let path = self.tabs.list[*index].buffer().path().to_owned();
+            let path = self.tabs[*index].buffer().path().to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
             OtherPane {
-                decor: self.decor(&self.tabs.list[*index]),
+                decor: self.decor(&self.tabs[*index]),
                 notice: self.notice_of(&path),
                 pill: self.info_pill(&path),
                 bar: self.bar_texts(&path),

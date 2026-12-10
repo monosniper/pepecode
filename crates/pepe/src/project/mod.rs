@@ -278,21 +278,6 @@ impl crate::project::session::Session {
     }
 }
 
-impl App {
-    /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
-    pub(crate) fn on_project(&mut self, event: ProjectEvent) {
-        match event {
-            ProjectEvent::Recent(recent) => {
-                self.session.recent_read(recent);
-                self.redraw();
-            }
-            ProjectEvent::Chosen(chosen) => self.chosen(chosen),
-            ProjectEvent::SessionRead(resume) => self.resume(resume),
-            ProjectEvent::RescueFound(root, found) => self.rescue_found(&root, found),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

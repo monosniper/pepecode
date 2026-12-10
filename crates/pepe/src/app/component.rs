@@ -45,6 +45,11 @@ impl Effects {
         self.push(Effect::Redraw);
     }
 
+    /// Итог работы: ошибка - в строку статуса, без неё - новый кадр.
+    pub(crate) fn report(&mut self, failure: Option<String>) {
+        self.push(failure.map_or(Effect::Redraw, Effect::Fail));
+    }
+
     /// Фоновый поток `name` делает `job`; ему дана очередь событий окна.
     pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
         self.push(Effect::Spawn(name, Box::new(job)));
@@ -104,6 +109,18 @@ impl App {
     {
         let done = isolated(pick(self), |component, fx| component.handle(message, fx));
         self.settle(done)
+    }
+
+    /// Работа `work` над компонентом, которого выбирает `pick`, под его границей паник, и
+    /// эффекты, которые она вызвала.
+    pub(crate) fn within<C: Component>(
+        &mut self,
+        pick: fn(&mut App) -> &mut C,
+        work: impl FnOnce(&mut C, &mut Effects),
+    ) {
+        let done = isolated(pick(self), work);
+        let fx = self.settle(done);
+        self.run_effects(fx);
     }
 
     /// Планировщик сроков: наступившие сроки всех компонентов срабатывают, каждый под своей
