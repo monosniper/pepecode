@@ -10,7 +10,7 @@ use crate::lsp;
 
 /// Варианты из ответа языкового сервера на `textDocument/completion`: список или
 /// `CompletionList` со списком в `items`, по порядку `sortText`.
-pub(super) fn items(result: Option<CompletionResponse>) -> Vec<Item> {
+pub(crate) fn items(result: Option<CompletionResponse>) -> Vec<Item> {
     let mut list = match result {
         Some(CompletionResponse::Array(list)) => list,
         Some(CompletionResponse::List(list)) => list.items,

@@ -7,12 +7,8 @@ use std::{
     time::Instant,
 };
 
-use winit::keyboard::Key;
-
-use crate::{app::App, editor::keys::scroll_lines};
 use crate::{
-    editor::scroll::{List, WheelInput},
-    paint,
+    editor::scroll::List,
     viewers::{
         pdf::{self, Document, Job},
         picture::Picture,
@@ -20,19 +16,19 @@ use crate::{
 };
 
 /// Наибольшая ширина страницы на экране, в пикселях.
-const WIDEST: f32 = 1400.0;
+pub(crate) const WIDEST: f32 = 1400.0;
 /// Сколько страниц вокруг видимых остаются нарисованными.
 const AROUND: usize = 2;
 /// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
-const THUMB: f32 = 92.0;
-const STRIP: f32 = 172.0;
+pub(crate) const THUMB: f32 = 92.0;
+pub(crate) const STRIP: f32 = 172.0;
 /// Промежуток между страницами (`space-4`) и под номером миниатюры (`space-3`).
-const PAGE_GAP: f32 = 16.0;
-const THUMB_GAP: f32 = 16.0;
+pub(crate) const PAGE_GAP: f32 = 16.0;
+pub(crate) const THUMB_GAP: f32 = 16.0;
 /// Сколько миниатюр вокруг видимых в полосе остаются нарисованными.
 const THUMBS_AROUND: usize = 10;
 /// Строк прокрутки на нажатие стрелки.
-const ARROW: f64 = 3.0;
+pub(crate) const ARROW: f64 = 3.0;
 
 /// Открытый PDF: документ, прокрутка в строках и нарисованные страницы (ширина и картинка).
 pub(crate) struct PdfView {
@@ -55,13 +51,13 @@ pub(crate) struct PdfView {
 
 /// Раскладка страниц для ширины и промежутка `key` (`pdf::layout`).
 #[derive(Default)]
-struct PageLayout {
+pub(crate) struct PageLayout {
     key: (usize, usize),
     placed: Arc<Vec<(usize, usize)>>,
 }
 
 /// Раскладка из `laid`, если она для `key`, иначе посчитанная заново.
-fn placed(
+pub(crate) fn placed(
     laid: &PageLayout,
     pages: &[(f32, f32)],
     key: (usize, usize),
@@ -90,7 +86,7 @@ impl PdfView {
     }
 
     /// Шаг доезда страниц и страница посередине; что из страниц нужно экрану. `true` - едет.
-    fn step_pages(&mut self, frame: Frame, now: Instant) -> (bool, HashSet<Job>) {
+    pub(crate) fn step_pages(&mut self, frame: Frame, now: Instant) -> (bool, HashSet<Job>) {
         let (count, page) = pdf_size(self, frame);
         let gliding = self.scroll.step(count, page, now);
         let placed = self.pages(frame);
@@ -114,7 +110,7 @@ impl PdfView {
 
     /// Полоса миниатюр: подъезжает к текущей странице, когда та сменилась, делает шаг доезда
     /// и забывает далёкие миниатюры; что из миниатюр нужно экрану. `true` - едет.
-    fn step_strip(&mut self, frame: Frame, now: Instant) -> (bool, Vec<Job>) {
+    pub(crate) fn step_strip(&mut self, frame: Frame, now: Instant) -> (bool, Vec<Job>) {
         let (count, rows) = strip_size(self, frame);
         let thumbs = self.thumbs_placed(frame);
         let current = self.current;
@@ -155,7 +151,7 @@ impl PdfView {
 
     /// Поток рисует только нужное экрану сейчас (`wanted`); просьба о ненужном забывается и,
     /// когда страница снова понадобится, уходит заново.
-    fn request(&mut self, wanted: HashSet<Job>) {
+    pub(crate) fn request(&mut self, wanted: HashSet<Job>) {
         self.document.want(wanted.clone());
         self.asked.retain(|job| wanted.contains(job));
         for job in wanted {
@@ -188,7 +184,7 @@ impl PdfView {
     }
 
     /// Запоминает раскладки для `frame`: следующие вызовы до смены размера их не считают.
-    fn lay_out_pages(&mut self, frame: Frame) {
+    pub(crate) fn lay_out_pages(&mut self, frame: Frame) {
         let (pages, thumbs) = (self.pages(frame), self.thumbs_placed(frame));
         self.pages_laid = PageLayout {
             key: (frame.width, frame.gap),
@@ -216,7 +212,7 @@ pub(crate) enum PdfPart {
 }
 
 /// Часть PDF в точке окна с левым краем `x`.
-fn part_at(x: f64, frame: Frame) -> PdfPart {
+pub(crate) fn part_at(x: f64, frame: Frame) -> PdfPart {
     match x >= frame.strip as f64 {
         true => PdfPart::Strip,
         false => PdfPart::Pages,
@@ -285,154 +281,8 @@ impl super::Viewers {
     }
 }
 
-impl App {
-    /// PDF показанной вкладки.
-    pub(crate) fn shown_pdf(&self) -> Option<&PdfView> {
-        let editor = self.tabs.shown()?;
-
-        self.viewers.pdf(editor.buffer().path())
-    }
-
-    /// Расположение страниц в области редактора при нынешнем размере окна.
-    pub(crate) fn pdf_frame(&mut self) -> Option<Frame> {
-        self.pdf_frame_at(self.tabs.active())
-    }
-
-    /// Расположение страниц в области панели, где показана вкладка `tab`.
-    fn pdf_frame_at(&mut self, tab: usize) -> Option<Frame> {
-        let (area, scale) = self.sheet(tab)?;
-
-        Some(self.pdf_frame_of(area, scale))
-    }
-
-    /// Рамка PDF в редакторе `area` при масштабе `scale`.
-    pub(crate) fn pdf_frame_of(&mut self, area: paint::Area, scale: f32) -> Frame {
-        let (cell, line) = (self.painter.cell_width(scale), paint::line_height(scale));
-        let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
-        let pad = column.saturating_sub(thumb) / 2;
-        let strip = area.width.saturating_sub(column);
-        let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
-
-        Frame {
-            left: strip.saturating_sub(width) / 2,
-            width,
-            gap: (PAGE_GAP * scale) as usize,
-            thumb_gap: (THUMB_GAP * scale) as usize,
-            view: area.height,
-            line,
-            strip,
-            thumb,
-            pad,
-        }
-    }
-
-    /// Высота видимой части PDF в строках: шаг PgUp и PgDn.
-    pub(crate) fn pdf_page_lines(&mut self) -> f64 {
-        self.pdf_frame()
-            .map_or(1.0, |frame| (frame.view / frame.line).max(1) as f64)
-    }
-
-    /// Клавиша во вкладке PDF: стрелки, страница, начало и конец листают документ, где бы ни
-    /// стоял указатель. `false` - клавиша не его.
-    pub(crate) fn pdf_key(&mut self, key: &Key) -> bool {
-        if self.shown_pdf().is_none() {
-            return false;
-        }
-        let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
-            return false;
-        };
-        if self.pdf_scroll(self.tabs.active(), PdfPart::Pages, WheelInput::Push(lines)) {
-            self.redraw();
-        }
-
-        true
-    }
-
-    /// Часть PDF вкладки `tab` под указателем: её листает колесо.
-    pub(crate) fn pdf_part_under(&mut self, tab: usize) -> PdfPart {
-        let (Some((area, _)), Some(frame)) = (self.sheet(tab), self.pdf_frame_at(tab)) else {
-            return PdfPart::Pages;
-        };
-
-        part_at(self.mouse.window().x - area.left as f64, frame)
-    }
-
-    /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
-    pub(crate) fn pdf_scroll(&mut self, tab: usize, part: PdfPart, wheel: WheelInput) -> bool {
-        let Some(frame) = self.pdf_frame_at(tab) else {
-            return false;
-        };
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_pdf_mut)
-        else {
-            return false;
-        };
-        match part {
-            PdfPart::Strip => {
-                let (count, page) = strip_size(view, frame);
-
-                view.strip.wheel(wheel, Instant::now(), count, page)
-            }
-            PdfPart::Pages => {
-                let (count, page) = pdf_size(view, frame);
-
-                view.scroll.wheel(wheel, Instant::now(), count, page)
-            }
-        }
-    }
-
-    /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
-    pub(crate) fn thumb_click(&mut self) -> bool {
-        let crate::paint::Target::Thumb(page) = self.mouse.hovered_target() else {
-            return false;
-        };
-        let Some(frame) = self.pdf_frame() else {
-            return false;
-        };
-        let Some(view) = self.shown_pdf_mut() else {
-            return false;
-        };
-        let placed = view.pages(frame);
-        let (count, rows) = pdf_size(view, frame);
-        let top = placed[page].0.saturating_sub(frame.gap) as f64 / frame.line as f64;
-        view.scroll.jump(top, count, rows);
-        self.redraw();
-
-        true
-    }
-
-    /// Перед кадром у PDF обеих панелей: шаг доезда, просьбы нарисовать видимые страницы,
-    /// забывание далёких. `true` - прокрутка ещё едет.
-    pub(crate) fn pdf_step(&mut self, now: Instant) -> bool {
-        let other = self.tabs.panes().shown_other();
-        let other = other.is_some_and(|tab| self.pdf_step_at(tab, now));
-
-        self.pdf_step_at(self.tabs.active(), now) | other
-    }
-
-    fn pdf_step_at(&mut self, tab: usize, now: Instant) -> bool {
-        let Some(frame) = self.pdf_frame_at(tab) else {
-            return false;
-        };
-        let Some(view) = self
-            .view_mut(tab)
-            .and_then(crate::viewers::View::as_pdf_mut)
-        else {
-            return false;
-        };
-        view.lay_out_pages(frame);
-        let (gliding, mut wanted) = view.step_pages(frame, now);
-        let (strip_gliding, thumbs) = view.step_strip(frame, now);
-        wanted.extend(thumbs);
-        view.request(wanted);
-
-        gliding | strip_gliding
-    }
-}
-
 /// Высота документа и видимой части в строках при расположении `frame`.
-fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
+pub(crate) fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
     let placed = view.pages(frame);
     let bottom = placed
         .last()
@@ -445,7 +295,7 @@ fn pdf_size(view: &PdfView, frame: Frame) -> (usize, usize) {
 }
 
 /// Высота полосы миниатюр и её видимой части в строках.
-fn strip_size(view: &PdfView, frame: Frame) -> (usize, usize) {
+pub(crate) fn strip_size(view: &PdfView, frame: Frame) -> (usize, usize) {
     let placed = view.thumbs_placed(frame);
     let bottom = placed
         .last()

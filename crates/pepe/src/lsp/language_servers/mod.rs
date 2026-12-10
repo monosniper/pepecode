@@ -4,27 +4,25 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
 use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
 use pepe_core::{Cursor, Snapshot};
 
-use crate::app::App;
 use crate::text::{Text, t};
 use crate::{
     lang::syntax::Language,
     lsp::{self, Server},
 };
 
-mod answers;
-mod lifecycle;
-mod questions;
-mod sync;
+pub(crate) mod answers;
+pub(crate) mod lifecycle;
+pub(crate) mod questions;
+pub(crate) mod sync;
 
 pub(crate) use questions::{ask, send};
-use questions::{ask_symbols, ask_tokens};
 use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
@@ -160,9 +158,9 @@ impl ServerCapabilities {
 }
 
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
-const SHORT_LIFE: Duration = Duration::from_secs(60);
+pub(crate) const SHORT_LIFE: Duration = Duration::from_secs(60);
 /// Пауза набора, после которой правка уходит языковому серверу.
-const TYPING: Duration = Duration::from_millis(300);
+pub(crate) const TYPING: Duration = Duration::from_millis(300);
 
 /// Работы сервера (индексация проекта) по его уведомлениям `$/progress`.
 #[derive(Default)]
@@ -180,7 +178,7 @@ pub(crate) struct Indexing {
 
 /// Что уведомление сделало с работами сервера.
 #[derive(Debug, PartialEq)]
-enum ProgressUpdate {
+pub(crate) enum ProgressUpdate {
     /// Работа началась или закончилась.
     Changed,
     /// Ход работы: меняется только доля сделанного.
@@ -203,7 +201,12 @@ impl Indexing {
 
     /// Запоминает долю `done` работы с меткой `token` (`kind` - вид уведомления); законченная
     /// работа забывается.
-    fn note_share(&mut self, kind: Option<&lsp::Progress>, token: String, done: Option<u64>) {
+    pub(crate) fn note_share(
+        &mut self,
+        kind: Option<&lsp::Progress>,
+        token: String,
+        done: Option<u64>,
+    ) {
         match (kind, done) {
             (Some(lsp::Progress::End), _) => {
                 self.shares.remove(&token);
@@ -219,7 +222,7 @@ impl Indexing {
     }
 
     /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
-    fn note(&mut self, progress: Option<lsp::Progress>) -> ProgressUpdate {
+    pub(crate) fn note(&mut self, progress: Option<lsp::Progress>) -> ProgressUpdate {
         match progress {
             Some(lsp::Progress::Begin) => self.working += 1,
             Some(lsp::Progress::End) => {
@@ -285,72 +288,6 @@ pub(crate) enum Kind {
     Signature(crate::lang::signature::Call),
     /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
     Fixes(Vec<lsp_types::Diagnostic>),
-}
-
-impl App {
-    /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
-    /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
-    /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
-    pub(crate) fn sync_server(&mut self, index: usize) {
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        let editor = &self.tabs[index];
-        let Some(service) = self.lsp.ready(language, false) else {
-            return;
-        };
-        if !editor.buffer().is_supported() {
-            return;
-        }
-        let (file, revision) = (editor.buffer().path(), editor.buffer().revision());
-        match service.opened.get(file) {
-            Some(&(known, _)) if known == revision => {}
-            Some(_) => {
-                let file = file.to_owned();
-                self.lsp.due.insert(file, Instant::now() + TYPING);
-            }
-            None => {
-                send_text(
-                    service,
-                    file.to_owned(),
-                    language,
-                    editor.buffer().snapshot(),
-                    None,
-                );
-                ask_tokens(service, file, revision);
-                ask_symbols(service, file, revision);
-            }
-        }
-        self.ask_inlays(index);
-    }
-
-    /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
-    /// и вопросы о семантических токенах и подсказках в коде.
-    pub(crate) fn send_after_pause(&mut self, path: &Path) {
-        let Some(index) = self.tabs.index_of(path) else {
-            return;
-        };
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        let editor = &self.tabs[index];
-        let Some(service) = self.lsp.ready(language, false) else {
-            return;
-        };
-        let revision = editor.buffer().revision();
-        if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
-            send_text(
-                service,
-                path.to_owned(),
-                language,
-                editor.buffer().snapshot(),
-                Some(editor.buffer()),
-            );
-        }
-        ask_tokens(service, path, revision);
-        ask_symbols(service, path, revision);
-        self.ask_inlays(index);
-    }
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -500,6 +437,7 @@ impl crate::lsp::language_servers::Servers {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::App;
 
     /// Готовый сервер PHP-заглушка (`sleep`) с возможностями `abilities`: вопросы к нему
     /// остаются ждущими. Возвращает его команду.

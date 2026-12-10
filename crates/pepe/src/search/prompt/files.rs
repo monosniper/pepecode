@@ -1,23 +1,14 @@
 //! Быстрое открытие файла и список найденного в панели: обход проекта, ранжирование имён,
 //! выбор строки клавишами и нажатием.
 
-use crate::app::SearchEvent;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use pepe_core::Cursor;
-use winit::keyboard::Key;
 
-use super::{Hit, PromptKind, RowTarget};
-use crate::text::Phrase;
-use crate::{
-    app::{App, Event},
-    chrome::status::BackgroundWork,
-};
-use crate::{infra::process::LOCAL, paint, search::fuzzy, vcs::git};
+use crate::{infra::process::LOCAL, search::fuzzy, vcs::git};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 pub(crate) const FILES: usize = 200;
@@ -25,243 +16,6 @@ pub(crate) const FILES: usize = 200;
 const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
 /// Больше стольких файлов обход проекта без git не собирает.
 pub(crate) const WALKED: usize = 200_000;
-
-impl App {
-    /// Показывает список в панели файлов вместо дерева; список поиска файла - в
-    /// окошке посреди редактора.
-    pub(crate) fn offer(&mut self, mut hits: Vec<Hit>) {
-        let (modal, popup) = (self.find.listing_modal(), self.find.branch_popup());
-        // Окошки подсвечивают куски набранного - в имени файла, в имени ветки целиком: они
-        // ищутся раз на список, а не в кадре.
-        if let Some(prompt) = self.find.prompt.as_ref().filter(|_| modal || popup) {
-            let typed = match popup {
-                true => prompt.field.text.as_str(),
-                false => split_place(&prompt.field.text, self.files.tree().root()).0,
-            };
-            let query = fuzzy::Query::new(typed);
-            for hit in &mut hits {
-                let text = if popup { &hit.label } else { hit.parts("").0 };
-                hit.letters = query.find(text).map_or(Vec::new(), |found| found.letters());
-            }
-        }
-        (self.find.hits, self.find.hit, self.find.listing) = (hits, 0, !modal && !popup);
-        self.find.hits_scroll.reset();
-        if !modal && !popup {
-            self.show_panel();
-        }
-    }
-
-    /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
-    /// закрывает окошко. `true` - нажатие досталось окошку.
-    pub(crate) fn list_click(&mut self) -> bool {
-        if !self.find.listing_modal() {
-            return false;
-        }
-        match self.mouse.hovered_target() {
-            paint::Target::Line(row) => self.open_hit(row, self.mouse.modifiers().shift_key()),
-            _ if self.mouse.zone() == paint::Zone::Float => {}
-            _ => {
-                self.dismiss();
-
-                return false;
-            }
-        }
-
-        true
-    }
-
-    /// Читает список файлов проекта в фоновом потоке; он приходит событием `Files`.
-    pub(crate) fn index(&mut self) {
-        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
-        self.begin(BackgroundWork::Searching);
-        proxy.spawn(move || {
-            let (files, cut) = files(&root);
-            let files = (files.into_iter())
-                .map(|file| file.to_string_lossy().into_owned())
-                .collect();
-            Event::Search(SearchEvent::Files(root, files, cut))
-        });
-    }
-
-    /// Список файлов проекта `root` прочитан; список проекта, сменённого за время чтения,
-    /// отбрасывается.
-    pub(crate) fn files(&mut self, root: &Path, files: Vec<String>, cut: bool) {
-        if root != self.files.tree().root() {
-            return;
-        }
-        if cut {
-            self.show_notice(Phrase::WalkLimit(WALKED).to_string());
-        }
-        // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
-        let changed = *self.find.files != files;
-        self.find.files = Arc::new(files);
-        if changed && self.find.asking(&[PromptKind::File]) {
-            self.filter();
-            self.redraw();
-        }
-    }
-
-    /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми. Файлы
-    /// проекта ранжируются в фоновом потоке и приходят событием `FilesRanked`: на 50 тыс. путей это
-    /// десятки миллисекунд (замер в `rank_time_on_a_project`); веток - сотни, они сразу.
-    pub(super) fn filter(&mut self) {
-        let Some(prompt) = &self.find.prompt else {
-            return;
-        };
-        match prompt.ask {
-            PromptKind::Checkout => self.offer_branches(),
-            PromptKind::Branch => {
-                let names = rank(self.review.branch_names(), &prompt.field.text, false, FILES);
-                let hits = (names.into_iter())
-                    .map(|name| Hit {
-                        label: name.clone(),
-                        letters: Vec::new(),
-                        aim: RowTarget::Branch {
-                            name: name.clone(),
-                            remote: false,
-                        },
-                    })
-                    .collect();
-                self.offer(hits);
-            }
-            _ => {
-                self.find.ranked += 1;
-                let (id, files) = (self.find.ranked, self.find.files.clone());
-                let text = &prompt.field.text;
-                let absolute = text.trim_start().starts_with('/');
-                let typed = split_place(text, self.files.tree().root()).0;
-                let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
-                proxy.spawn(move || {
-                    let mut found = match absolute {
-                        true => by_tail(&files, &typed),
-                        false => Vec::new(),
-                    };
-                    for file in rank(&files, &typed, true, FILES) {
-                        if found.len() < FILES && !found.contains(&file) {
-                            found.push(file);
-                        }
-                    }
-                    let found = found.into_iter().cloned().collect();
-                    Event::Search(SearchEvent::FilesRanked(id, found))
-                });
-            }
-        }
-    }
-
-    /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
-    /// закрытия строки ввода отбрасываются.
-    pub(crate) fn ranked(&mut self, id: u64, files: Vec<String>) {
-        let asking = self.find.asking(&[PromptKind::File]);
-        if id != self.find.ranked || !asking {
-            return;
-        }
-        let root = self.files.tree().root();
-        let typed = self.find.prompt().map_or("", |prompt| &prompt.field.text);
-        let place = split_place(typed, root).1;
-        let hits = (files.into_iter())
-            .map(|file| {
-                let path = root.join(&file);
-                Hit::file(file, path, place)
-            })
-            .collect();
-        self.offer(hits);
-        self.redraw();
-    }
-
-    /// Клавиша выбора в списке найденного (`keys::pick`): заголовок группы не выбирается.
-    /// `edges` - Home и End тоже для списка, а не для строки ввода. `false` - клавиша не
-    /// для списка.
-    pub(crate) fn hit_key(&mut self, key: &Key, edges: bool) -> bool {
-        let shape = (self.find.hits.len(), self.hits_page());
-        let hits = &self.find.hits;
-        let title = |row: usize| matches!(hits[row].aim, RowTarget::Title);
-        let Some(hit) = crate::editor::keys::pick(key, self.find.hit, shape, edges, title) else {
-            return false;
-        };
-        self.hit_to(hit);
-
-        true
-    }
-
-    /// Выбор встаёт на строку `hit` и прокручивает список за ней.
-    fn hit_to(&mut self, hit: usize) {
-        if std::mem::replace(&mut self.find.hit, hit) != hit {
-            self.reveal_hit();
-            self.redraw();
-        }
-    }
-
-    /// Выбор сходит с заголовка группы на ближайшую строку под ним.
-    pub(crate) fn skip_group_header(&mut self) {
-        let hits = &self.find.hits;
-        let last = hits.len().saturating_sub(1);
-        let title =
-            |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(RowTarget::Title));
-        let hit = crate::editor::keys::nearest_selectable(self.find.hit.min(last), 1, last, title);
-        self.hit_to(hit);
-    }
-
-    /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
-    pub(crate) fn hits_page(&mut self) -> usize {
-        if self.find.listing_modal() {
-            return self.finder_page();
-        }
-        if self.find.branch_popup() {
-            return self.branches_page();
-        }
-
-        self.tree_page().floor().max(1.0) as usize
-    }
-
-    /// Прокручивает список так, чтобы выбранная строка была видна.
-    pub(crate) fn reveal_hit(&mut self) {
-        let page = self.hits_page();
-        self.find.hits_scroll.show(self.find.hit, page);
-    }
-
-    /// Список найденного прячется из панели, клавиши остаются, где были; место, открывшее
-    /// его, забывается.
-    pub(crate) fn hide_listing(&mut self) {
-        self.find.hide_listing();
-        (self.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Listing);
-    }
-
-    /// Убрать список найденного из панели (Esc в панели и в редакторе, сегмент шапки, повторное
-    /// нажатие открывшего) - единственная точка: на месте списка - дерево, клавиши - редактору.
-    pub(crate) fn close_listing(&mut self) {
-        self.hide_listing();
-        self.focus(false);
-        self.redraw();
-    }
-
-    /// Открывает строку `row` списка найденного - Enter и щелчок в окошке быстрого открытия,
-    /// окошке веток и списке в панели: файл, а в нём найденное место (`aside` - в соседней
-    /// панели), ветку переключает. Окошко быстрого открытия на этом закрывается.
-    pub(crate) fn open_hit(&mut self, row: usize, aside: bool) {
-        let Some(hit) = self.find.hits.get(row) else {
-            return;
-        };
-        let file = match &hit.aim {
-            RowTarget::File { path, place } => Some((path.clone(), *place)),
-            _ => None,
-        };
-        self.find.hit = row;
-        if self
-            .find
-            .asking(&[PromptKind::Branch, PromptKind::Checkout])
-        {
-            return self.submit(false);
-        }
-        if self.find.asking(&[PromptKind::File]) {
-            self.dismiss();
-        }
-        match file {
-            Some((path, place)) if aside => self.go_aside(path, place, false),
-            Some((path, place)) => self.go(path, place),
-            None => {}
-        }
-    }
-}
 
 /// Не больше `limit` имён из `names`, подходящих к набранному `typed`, лучшие первыми; при
 /// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
@@ -303,7 +57,7 @@ pub(crate) fn rank<'a>(
 /// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
 /// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
 /// короче и раньше по алфавиту; не больше `FILES`.
-fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
+pub(crate) fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
     let typed: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
     let tail = |file: &String| {
         let parts = file.split('/').rev().zip(typed.iter().rev());
@@ -367,7 +121,7 @@ pub(crate) fn split_place<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<C
 
 /// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
 /// иначе обходом каталогов.
-fn files(root: &Path) -> (Vec<PathBuf>, bool) {
+pub(crate) fn files(root: &Path) -> (Vec<PathBuf>, bool) {
     let listed = ["ls-files", "-co", "--exclude-standard", "-z"];
     match git::output(root, &listed, LOCAL) {
         Ok(listed) => {
@@ -414,6 +168,10 @@ pub(crate) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dy
 mod tests {
     use super::super::Prompt;
     use super::*;
+    use crate::app::App;
+    use crate::paint;
+    use crate::search::prompt::Hit;
+    use crate::search::prompt::PromptKind;
 
     #[test]
     fn shift_click_in_quick_open_opens_aside_and_closes_the_window() {

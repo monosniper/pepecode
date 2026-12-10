@@ -115,7 +115,7 @@ impl App {
     }
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
-    pub(super) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
+    pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
         if self.find.prompt().is_some() {
             return;
         }

@@ -9,15 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Command, Cursor, Query, Snapshot};
+use pepe_core::{Cursor, Query, Snapshot};
 
-use super::{BIG, Entry, Grep, Line, scan};
-use crate::text::{Phrase, Text, t};
-use crate::{
-    app::{App, Event, SearchEvent},
-    chrome::status::BackgroundWork,
-    viewers::ViewKind,
-};
+use super::{BIG, Grep, Line};
+use crate::text::Phrase;
 
 /// Правки текста одной командой `Command::Replace`: места и тексты.
 type TextEdits = Vec<(Cursor, Cursor, String)>;
@@ -26,11 +21,11 @@ type TextEdits = Vec<(Cursor, Cursor, String)>;
 #[derive(Default)]
 pub struct ReplaceResult {
     /// Правки открытых вкладок: файл, номер текста, в котором они найдены, и правки.
-    tabs: Vec<(PathBuf, u64, TextEdits)>,
+    pub(crate) tabs: Vec<(PathBuf, u64, TextEdits)>,
     /// Сколько замен в каждом записанном файле.
-    written: Vec<usize>,
+    pub(crate) written: Vec<usize>,
     /// Не записанные файлы: путь от корня и ошибка.
-    failed: Vec<String>,
+    pub(crate) failed: Vec<String>,
 }
 
 impl Grep {
@@ -77,94 +72,11 @@ impl Grep {
     }
 }
 
-impl App {
-    /// Флажок замены у строки списка `row`: файл этой строки отмечается или снимается.
-    pub(crate) fn check_file(&mut self, row: usize) {
-        let entries = self.find.grep.entries();
-        let Some(Entry::File(first, _)) = entries.get(row) else {
-            return;
-        };
-        let path = self.find.grep.lines[*first].path.clone();
-        let skipped = &mut self.find.grep.skipped;
-        if !skipped.remove(&path) {
-            skipped.insert(path);
-        }
-        self.redraw();
-    }
-
-    /// Заменяет искомое шаблоном замены во всех файлах проекта, кроме снятых флажком: в фоне,
-    /// итог приходит событием `Replaced`.
-    pub(crate) fn replace_project(&mut self) {
-        let with = (self.find.prompt.as_ref()).and_then(|prompt| prompt.with());
-        let (Some(query), Some(with)) = (self.find.grep.matcher.clone(), with) else {
-            return;
-        };
-        if self.find.grep.busy || self.find.grep.lines.is_empty() {
-            return;
-        }
-        let with = with.to_owned();
-        let root = self.files.tree().root().to_owned();
-        let skipped = self.find.grep.skipped.clone();
-        let open: HashMap<PathBuf, Snapshot> = (self.tabs.iter())
-            .map(|editor| editor.buffer())
-            .filter(|buffer| buffer.is_supported() && ViewKind::of(buffer.path()).edits_text())
-            .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
-            .collect();
-        let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Replacing);
-        crate::infra::guard::spawn("замена по проекту", move || {
-            let files = scan::project_files(&root, &|| false);
-            let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Search(SearchEvent::Replaced(replaced)));
-        });
-    }
-
-    /// Итог замены по проекту: правки открытых вкладок применяются, если их текст с тех пор
-    /// не менялся; список поиска ищется заново, итог - в строке статуса.
-    pub(crate) fn replaced(&mut self, replaced: ReplaceResult) {
-        let ReplaceResult {
-            tabs,
-            written,
-            mut failed,
-        } = replaced;
-        let (mut count, mut files) = (written.iter().sum::<usize>(), written.len());
-        for (path, revision, swaps) in tabs {
-            let index = (self.tabs.index_of(&path))
-                .filter(|&index| self.tabs[index].buffer().revision() == revision);
-            let Some(index) = index else {
-                let name = crate::infra::util::relative(&path, self.files.tree().root());
-                failed.push(format!("{}: {}", name.display(), t(Text::ChangedMeanwhile)));
-                continue;
-            };
-            let swapped = swaps.len();
-            if self.tabs[index].apply(Command::Replace(swaps)) {
-                self.text_changed(index);
-                (count, files) = (count + swapped, files + 1);
-            }
-        }
-        self.find.grep.mark_stale();
-        self.grep();
-        let done = Phrase::Replaced { count, files }.to_string();
-        if failed.is_empty() {
-            return self.done(done);
-        }
-        let failed = failed.join(", ");
-        self.fail(
-            Phrase::NotReplaced {
-                done: &done,
-                failed: &failed,
-            }
-            .to_string(),
-        );
-    }
-}
-
 /// Заменяет искомое шаблоном `with` в файлах `files` проекта `root`, кроме `skipped`: правки
 /// открытых (`open` - их тексты) возвращает, остальные файлы пишет в их кодировке
 /// (`pepe_core::decode`, как при поиске). Большой или не похожий на текст файл не трогается,
 /// файл, в кодировке которого нет знака замены, - в список ошибок.
-fn replace_files(
+pub(crate) fn replace_files(
     root: &Path,
     files: &[PathBuf],
     (query, with): (&Query, &str),
@@ -218,6 +130,7 @@ fn replace_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pepe_core::Command;
     use pepe_core::{Buffer, Editor, Flags};
     use pepe_ui::syntax::Class;
     use std::fs;

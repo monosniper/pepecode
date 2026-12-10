@@ -18,7 +18,7 @@ use std::{
 use pepe_core::Snapshot;
 
 use crate::{
-    app::{App, Event, Proxy},
+    app::{Event, Proxy},
     lang::problems::Problem,
 };
 use crate::{
@@ -62,126 +62,6 @@ pub struct CheckResults {
     pub generation: u64,
 }
 
-impl App {
-    /// Текст вкладки `index` изменился или она открыта: проверка пойдёт, когда набор затихнет.
-    pub(crate) fn check_soon(&mut self, index: usize) {
-        let Some(editor) = self.tabs.get(index) else {
-            return;
-        };
-        let path = editor.buffer().path();
-        self.lang
-            .checks
-            .soon(&self.chrome.settings().checks, path, Instant::now());
-    }
-
-    /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
-    /// текста из редактора.
-    pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
-        let targets: Vec<Target> = (paths.into_iter())
-            .filter_map(|path| {
-                let editor = &self.tabs[self.tabs.index_of(&path)?];
-                let text = editor.is_dirty().then(|| editor.buffer().snapshot());
-                Some(Target { path, text })
-            })
-            .collect();
-        if !targets.is_empty() {
-            self.run_checks(targets, false);
-        }
-    }
-
-    /// Проверяет файлы области из настроек: изменённые в git (без git - правленые вкладки) или
-    /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
-    /// области, теряют замечания.
-    pub(crate) fn check_scope(&mut self) {
-        if self.chrome.settings().checks.is_empty() || !self.files.has_project() {
-            return;
-        }
-        let dirty: Vec<Target> = (self.tabs.iter())
-            .filter(|editor| editor.is_dirty())
-            .map(|editor| Target {
-                path: editor.buffer().path().to_owned(),
-                text: Some(editor.buffer().snapshot()),
-            })
-            .collect();
-        self.run_checks(dirty, true);
-    }
-
-    /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
-    /// потока; итог приходит событием `Checked`.
-    pub(crate) fn run_checks(&mut self, targets: Vec<Target>, whole: bool) {
-        self.lang.checks.generation += 1;
-        let job = Job {
-            root: self.files.tree().root().to_owned(),
-            checks: self.chrome.settings().checks.clone(),
-            targets,
-            whole,
-            lines_only: !self.chrome.settings().whole_project,
-            generation: self.lang.checks.generation,
-        };
-        let proxy = self.proxy.clone();
-        let queue = self.lang.checks.queue.get_or_insert_with(|| worker(proxy));
-        let _ = queue.send(job);
-    }
-
-    /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние, если
-    /// этот итог не старше уже показанного для файла. Итог проверки всей области снимает
-    /// замечания с файлов, которые из неё выпали, кроме открытых во вкладках.
-    pub(crate) fn checked(&mut self, checked: CheckResults) {
-        let CheckResults {
-            found,
-            checked,
-            whole,
-            generation,
-        } = checked;
-        let mut found: HashMap<PathBuf, Vec<Problem>> = found.into_iter().collect();
-        let fresh = |known: &HashMap<PathBuf, u64>, path: &PathBuf| {
-            known.get(path).is_none_or(|&seen| seen <= generation)
-        };
-        let mut touched = Vec::new();
-        if whole {
-            let gone: Vec<PathBuf> = (self.lang.checks.checked.keys())
-                .filter(|path| !checked.contains(*path) && self.tabs.index_of(path).is_none())
-                .filter(|path| fresh(&self.lang.checks.seen, path))
-                .cloned()
-                .collect();
-            for path in gone {
-                self.lang.checks.checked.remove(&path);
-                touched.push(path);
-            }
-            // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
-            let open: HashSet<&Path> = (self.tabs.iter())
-                .map(|editor| editor.buffer().path())
-                .collect();
-            (self.lang.checks.seen).retain(|path, &mut seen| {
-                seen > generation || checked.contains(path) || open.contains(path.as_path())
-            });
-        }
-        for path in checked {
-            if !fresh(&self.lang.checks.seen, &path) {
-                continue;
-            }
-            self.lang.checks.seen.insert(path.clone(), generation);
-            let problems = found.remove(&path).unwrap_or_default();
-            if self
-                .lang
-                .checks
-                .checked
-                .get(&path)
-                .map_or(&[][..], Vec::as_slice)
-                == problems.as_slice()
-            {
-                continue;
-            }
-            match problems.is_empty() {
-                true => self.lang.checks.checked.remove(&path),
-                false => self.lang.checks.checked.insert(path.clone(), problems),
-            };
-            touched.push(path);
-        }
-        self.remerge_many(touched.iter().map(PathBuf::as_path));
-    }
-}
-
 /// Сливает задания по порядку прихода, отдельно проверки области и проверки файлов: цели
 /// объединяются по пути (текст - из свежего задания), прочее берётся из последнего задания.
 /// Итог - проверка области и проверка файлов.
@@ -219,7 +99,7 @@ fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
 }
 
 /// Рабочий поток проверок: задания, накопившиеся за прогон прошлого, сливаются (`coalesce`).
-fn worker(proxy: Proxy) -> Sender<Job> {
+pub(crate) fn worker(proxy: Proxy) -> Sender<Job> {
     crate::infra::work_queue::worker(
         "проверки",
         |jobs: Vec<Job>| {
@@ -487,6 +367,91 @@ pub(crate) struct Checks {
     pub(crate) seen: HashMap<PathBuf, u64>,
     /// Сроки проверки правленых файлов после затихшего набора.
     pub(crate) due: HashMap<PathBuf, Instant>,
+}
+
+impl crate::lang::Lang {
+    /// Текст файла `path` правят: его проверка - после затихшего набора, если её берёт хоть
+    /// одна проверка `checks`.
+    pub(crate) fn check_soon(&mut self, checks: &[Check], path: &Path, now: Instant) {
+        self.checks.soon(checks, path, now);
+    }
+
+    /// Ставит проверку `checks` файлов `targets` проекта `root` (при `whole` - ещё и всей
+    /// области) в очередь рабочего потока; итог приходит событием `Checked`.
+    pub(crate) fn run_checks(
+        &mut self,
+        (root, checks, lines_only): (PathBuf, Vec<Check>, bool),
+        (targets, whole): (Vec<Target>, bool),
+        proxy: &Proxy,
+    ) {
+        self.checks.generation += 1;
+        let job = Job {
+            root,
+            checks,
+            targets,
+            whole,
+            lines_only,
+            generation: self.checks.generation,
+        };
+        let queue = (self.checks.queue).get_or_insert_with(|| worker(proxy.clone()));
+        let _ = queue.send(job);
+    }
+
+    /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние, если
+    /// этот итог не старше уже показанного для файла. Итог проверки всей области снимает
+    /// замечания с файлов, которые из неё выпали, кроме открытых во вкладках `tabs`.
+    /// Возвращает файлы, чьи замечания сменились.
+    pub(crate) fn checked(
+        &mut self,
+        checked: CheckResults,
+        tabs: &crate::editor::Tabs,
+    ) -> Vec<PathBuf> {
+        let CheckResults {
+            found,
+            checked,
+            whole,
+            generation,
+        } = checked;
+        let mut found: HashMap<PathBuf, Vec<Problem>> = found.into_iter().collect();
+        let fresh = |known: &HashMap<PathBuf, u64>, path: &PathBuf| {
+            known.get(path).is_none_or(|&seen| seen <= generation)
+        };
+        let own = &mut self.checks;
+        let mut touched = Vec::new();
+        if whole {
+            let gone: Vec<PathBuf> = (own.checked.keys())
+                .filter(|path| !checked.contains(*path) && tabs.index_of(path).is_none())
+                .filter(|path| fresh(&own.seen, path))
+                .cloned()
+                .collect();
+            for path in gone {
+                own.checked.remove(&path);
+                touched.push(path);
+            }
+            // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
+            let open: HashSet<&Path> = tabs.iter().map(|editor| editor.buffer().path()).collect();
+            (own.seen).retain(|path, &mut seen| {
+                seen > generation || checked.contains(path) || open.contains(path.as_path())
+            });
+        }
+        for path in checked {
+            if !fresh(&own.seen, &path) {
+                continue;
+            }
+            own.seen.insert(path.clone(), generation);
+            let problems = found.remove(&path).unwrap_or_default();
+            if own.checked.get(&path).map_or(&[][..], Vec::as_slice) == problems.as_slice() {
+                continue;
+            }
+            match problems.is_empty() {
+                true => own.checked.remove(&path),
+                false => own.checked.insert(path.clone(), problems),
+            };
+            touched.push(path);
+        }
+
+        touched
+    }
 }
 
 impl Checks {

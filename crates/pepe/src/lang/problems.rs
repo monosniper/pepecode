@@ -7,16 +7,190 @@ use std::{
     sync::Arc,
 };
 
-use lsp_types::{
-    Diagnostic, DiagnosticSeverity, NumberOrString, Position, PublishDiagnosticsParams,
-};
+use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position};
 use pepe_core::Cursor;
 
-use crate::{app::App, lang::text_analysis::moved};
-use crate::{
-    lsp,
-    paint::{Start, Target},
-};
+use crate::{editor::Tabs, lang::text_analysis::moved};
+use crate::{lsp, paint::Start};
+
+impl crate::lang::Lang {
+    /// Сводит ошибки файлов `files` по тексту вкладок `tabs`; список файлов с замечаниями
+    /// пересобирается один раз, если хоть один файл в него вошёл, вышел или сменил худший
+    /// уровень.
+    pub(crate) fn remerge_many<'a>(
+        &mut self,
+        files: impl IntoIterator<Item = &'a Path>,
+        tabs: &Tabs,
+    ) {
+        let mut changed = false;
+        for file in files {
+            changed |= self.merge(file, tabs);
+        }
+        if changed {
+            self.problems.flagged = Arc::new(flagged(&self.problems.merged));
+        }
+    }
+
+    /// Сводит ошибки файла `file`: от языкового сервера и от своих проверок. Позиции сервера
+    /// хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его тексту;
+    /// закрытому нужны только строки - для отметок в дереве. `true` - файл вошёл в список файлов
+    /// с замечаниями, вышел или сменил худший уровень.
+    fn merge(&mut self, file: &Path, tabs: &Tabs) -> bool {
+        let buffer = tabs.index_of(file).map(|index| tabs[index].buffer());
+        let served = (self.problems.served.values())
+            .filter_map(|files| files.get(file))
+            .flatten()
+            .map(|problem| match buffer {
+                Some(buffer) => Problem {
+                    start: lsp::cursor(buffer, problem.start.line, problem.start.column),
+                    end: lsp::cursor(buffer, problem.end.line, problem.end.column),
+                    ..problem.clone()
+                },
+                None => problem.clone(),
+            });
+        let own = self.checks.checked.get(file).into_iter().flatten().cloned();
+        let all: Vec<Problem> = served.chain(own).collect();
+        let was = self.problems.merged.get(file).map(|list| has_error(list));
+        let now = (!all.is_empty()).then(|| has_error(&all));
+        if all.is_empty() {
+            self.problems.merged.remove(file);
+        } else {
+            self.problems.merged.insert(file.to_owned(), all);
+        }
+        self.underline(file, tabs);
+
+        was != now
+    }
+
+    /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
+    /// вкладки, по её тексту.
+    fn underline(&mut self, file: &Path, tabs: &Tabs) {
+        let index = tabs.index_of(file);
+        let lines = (index.zip(self.problems.merged.get(file))).map(|(index, problems)| {
+            let last = tabs[index].buffer().line_count().saturating_sub(1);
+
+            (underlines(problems, last), starts(problems, last))
+        });
+        match lines {
+            Some(lines) => self.problems.underlined.insert(file.to_owned(), lines),
+            None => self.problems.underlined.remove(file),
+        };
+    }
+
+    /// Замечания файла `file` едут вслед за правками `moves` до нового ответа о нём; замечание,
+    /// начало которого заменено, снимается. `true` - у файла были замечания, они сведены заново.
+    pub(crate) fn follow_problems(
+        &mut self,
+        file: &Path,
+        moves: &[pepe_core::Change],
+        tabs: &Tabs,
+    ) -> bool {
+        if moves.is_empty() {
+            return false;
+        }
+        let shift = |problems: &mut Vec<Problem>, unit: fn(&pepe_core::Spot) -> usize| {
+            problems.retain_mut(|problem| {
+                let at = |at: Cursor| {
+                    let ((line, column), kept) = moved((at.line, at.column), moves, unit);
+
+                    (Cursor { line, column }, kept)
+                };
+                let ((start, kept), (end, _)) = (at(problem.start), at(problem.end));
+                (problem.start, problem.end) = (start, end);
+
+                kept
+            });
+        };
+        let served = self.problems.served.values_mut();
+        let mut found = false;
+        for problems in served.filter_map(|files| files.get_mut(file)) {
+            shift(problems, |spot| spot.utf16);
+            found = true;
+        }
+        if let Some(problems) = self.checks.checked.get_mut(file) {
+            shift(problems, |spot| spot.chars);
+            found = true;
+        }
+        if found {
+            self.remerge_many([file], tabs);
+        }
+
+        found
+    }
+
+    /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
+    pub(crate) fn remerge_all(&mut self, tabs: &Tabs) {
+        let files: HashSet<PathBuf> = (self.problems.merged.keys())
+            .chain(self.problems.served.values().flat_map(HashMap::keys))
+            .chain(self.checks.checked.keys())
+            .cloned()
+            .collect();
+        self.remerge_many(files.iter().map(PathBuf::as_path), tabs);
+    }
+
+    /// Ошибки файла `file` от сервера с номером запуска `server` заменяют прежние ошибки этого
+    /// сервера.
+    pub(crate) fn diagnosed(
+        &mut self,
+        server: u64,
+        file: &Path,
+        problems: Vec<Problem>,
+        tabs: &Tabs,
+    ) {
+        let served = self.problems.served.entry(server).or_default();
+        if problems.is_empty() {
+            served.remove(file);
+        } else {
+            served.insert(file.to_owned(), problems);
+        }
+        self.remerge_many([file], tabs);
+    }
+
+    /// Начало первой ошибки (иначе - предупреждения) на строке `line` файла `file` с
+    /// последней строкой `last`.
+    pub(crate) fn first_problem(&self, file: &Path, line: usize, last: usize) -> Option<Cursor> {
+        (self.problems.merged.get(file).into_iter().flatten())
+            .filter(|problem| problem.start.line.min(last) == line)
+            .min_by_key(|problem| (!problem.error, problem.start.column))
+            .map(|problem| problem.start)
+    }
+
+    /// Текст замечаний файла `file`, накрывающих место `cursor`, и есть ли среди них ошибка.
+    pub(crate) fn problems_at(&self, file: &Path, cursor: Cursor) -> Option<(String, bool)> {
+        let inside = |problem: &&Problem| covers(problem, cursor);
+        let found: Vec<&Problem> = self
+            .problems
+            .merged
+            .get(file)?
+            .iter()
+            .filter(inside)
+            .collect();
+        let text: Vec<&str> = found
+            .iter()
+            .map(|problem| problem.message.as_str())
+            .collect();
+        // Цвет текста - как у подчёркивания: красный, если среди них есть ошибка.
+        let error = found.iter().any(|problem| problem.error);
+
+        (!found.is_empty()).then(|| (text.join(" · "), error))
+    }
+
+    /// Текст замечания под указателем у точки `at`; `true` - он сменился.
+    pub(crate) fn point_problem(&mut self, tip: Option<(String, bool)>, at: (f64, f64)) -> bool {
+        let same = tip.as_ref().map(|(text, _)| text.as_str())
+            == self.problems.tip.as_ref().map(|tip| tip.text.as_str());
+        if !same {
+            self.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
+        }
+
+        !same
+    }
+
+    /// Замечания серверов, накрывающие место `at` файла `file`, - для вопроса об исправлениях.
+    pub(crate) fn served_at(&self, file: &Path, at: Cursor) -> Vec<Diagnostic> {
+        self.problems.served_at(file, at)
+    }
+}
 
 /// Ошибка или предупреждение сервера или своей проверки в файле.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,206 +216,6 @@ impl Problem {
             error: false,
             message: format!("{check}: {message}"),
             code: None,
-        }
-    }
-}
-
-impl App {
-    /// Ошибки файла `file` для показа: от языкового сервера и от своих проверок. Позиции
-    /// сервера хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его
-    /// тексту; закрытому нужны только строки - для отметок в дереве.
-    pub(crate) fn remap_problems(&mut self, file: &Path) {
-        self.remerge_many([file]);
-    }
-
-    /// Сводит ошибки файлов `files`; список файлов с замечаниями пересобирается один раз, если
-    /// хоть один файл в него вошёл, вышел или сменил худший уровень.
-    pub(crate) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
-        let mut changed = false;
-        for file in files {
-            changed |= self.merge(file);
-        }
-        if changed {
-            self.lang.problems.flagged = Arc::new(flagged(&self.lang.problems.merged));
-        }
-        self.redraw();
-    }
-
-    /// Сводит ошибки файла `file`; `true` - файл вошёл в список файлов с замечаниями, вышел
-    /// или сменил худший уровень.
-    fn merge(&mut self, file: &Path) -> bool {
-        let buffer = self
-            .tabs
-            .index_of(file)
-            .map(|index| self.tabs[index].buffer());
-        let served = (self.lang.problems.served.values())
-            .filter_map(|files| files.get(file))
-            .flatten()
-            .map(|problem| match buffer {
-                Some(buffer) => Problem {
-                    start: lsp::cursor(buffer, problem.start.line, problem.start.column),
-                    end: lsp::cursor(buffer, problem.end.line, problem.end.column),
-                    ..problem.clone()
-                },
-                None => problem.clone(),
-            });
-        let own = self
-            .lang
-            .checks
-            .checked
-            .get(file)
-            .into_iter()
-            .flatten()
-            .cloned();
-        let all: Vec<Problem> = served.chain(own).collect();
-        let was = self
-            .lang
-            .problems
-            .merged
-            .get(file)
-            .map(|list| has_error(list));
-        let now = (!all.is_empty()).then(|| has_error(&all));
-        if all.is_empty() {
-            self.lang.problems.merged.remove(file);
-        } else {
-            self.lang.problems.merged.insert(file.to_owned(), all);
-        }
-        self.underline(file);
-
-        was != now
-    }
-
-    /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
-    /// вкладки, по её тексту.
-    pub(crate) fn underline(&mut self, file: &Path) {
-        let index = self.tabs.index_of(file);
-        let lines = (index.zip(self.lang.problems.merged.get(file))).map(|(index, problems)| {
-            let last = self.tabs[index].buffer().line_count().saturating_sub(1);
-
-            (underlines(problems, last), starts(problems, last))
-        });
-        match lines {
-            Some(lines) => self.lang.problems.underlined.insert(file.to_owned(), lines),
-            None => self.lang.problems.underlined.remove(file),
-        };
-    }
-
-    /// Замечания файла `file` едут вслед за правками `moves` до нового ответа о нём; замечание,
-    /// начало которого заменено, снимается.
-    pub(crate) fn follow_problems(&mut self, file: &Path, moves: &[pepe_core::Change]) {
-        if moves.is_empty() {
-            return;
-        }
-        let shift = |problems: &mut Vec<Problem>, unit: fn(&pepe_core::Spot) -> usize| {
-            problems.retain_mut(|problem| {
-                let at = |at: Cursor| {
-                    let ((line, column), kept) = moved((at.line, at.column), moves, unit);
-
-                    (Cursor { line, column }, kept)
-                };
-                let ((start, kept), (end, _)) = (at(problem.start), at(problem.end));
-                (problem.start, problem.end) = (start, end);
-
-                kept
-            });
-        };
-        let served = self.lang.problems.served.values_mut();
-        let mut found = false;
-        for problems in served.filter_map(|files| files.get_mut(file)) {
-            shift(problems, |spot| spot.utf16);
-            found = true;
-        }
-        if let Some(problems) = self.lang.checks.checked.get_mut(file) {
-            shift(problems, |spot| spot.chars);
-            found = true;
-        }
-        if found {
-            self.remap_problems(file);
-        }
-    }
-
-    /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
-    pub(crate) fn remerge_all(&mut self) {
-        let files: HashSet<PathBuf> = (self.lang.problems.merged.keys())
-            .chain(self.lang.problems.served.values().flat_map(HashMap::keys))
-            .chain(self.lang.checks.checked.keys())
-            .cloned()
-            .collect();
-        self.remerge_many(files.iter().map(PathBuf::as_path));
-    }
-
-    /// Уведомление `textDocument/publishDiagnostics` сервера с номером запуска `server`: ошибки
-    /// файла заменяют прежние ошибки этого сервера.
-    pub(crate) fn diagnosed(&mut self, server: u64, params: PublishDiagnosticsParams) {
-        let Some(file) = lsp::path(params.uri.as_str()) else {
-            return;
-        };
-        let problems = problems(params.diagnostics);
-        let served = self.lang.problems.served.entry(server).or_default();
-        if problems.is_empty() {
-            served.remove(&file);
-        } else {
-            served.insert(file.clone(), problems);
-        }
-        self.remap_problems(&file);
-    }
-
-    /// Нажатие на отметку строки с ошибкой: курсор встаёт к первой ошибке этой строки,
-    /// строка - в середину экрана. `false` - отметки под указателем нет.
-    pub(crate) fn mark_click(&mut self) -> bool {
-        let Target::Mark(line) = self.mouse.hovered_target() else {
-            return false;
-        };
-        let editor = &self.tabs[self.tabs.active()];
-        let last = editor.buffer().line_count().saturating_sub(1);
-        let file = editor.buffer().path();
-        let first = (self.lang.problems.merged.get(file).into_iter().flatten())
-            .filter(|problem| problem.start.line.min(last) == line)
-            .min_by_key(|problem| (!problem.error, problem.start.column));
-        let Some(start) = first.map(|problem| problem.start) else {
-            return false;
-        };
-        self.reach(start, None, true);
-
-        true
-    }
-
-    /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
-    pub(crate) fn point_problem(&mut self) {
-        let over = self.pane_free() && self.mouse.hovered_target() == Target::Text;
-        let marked = match self.mouse.tip() {
-            Some(crate::paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
-            _ => None,
-        };
-        let tip = self
-            .pointed(self.mouse.at().y)
-            .filter(|_| over && marked.is_none())
-            .and_then(|cursor| {
-                let editor = self.tabs.shown()?;
-                // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
-                // там рисуется волна замечания к ней.
-                if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
-                    return None;
-                }
-                let inside = |problem: &&Problem| covers(problem, cursor);
-                let file = self.lang.problems.merged.get(editor.buffer().path())?;
-                let found: Vec<&Problem> = file.iter().filter(inside).collect();
-                let text: Vec<&str> = found
-                    .iter()
-                    .map(|problem| problem.message.as_str())
-                    .collect();
-                // Цвет текста - как у подчёркивания: красный, если среди них есть ошибка.
-                let error = found.iter().any(|problem| problem.error);
-
-                (!found.is_empty()).then(|| (text.join(" · "), error))
-            })
-            .or(marked);
-        if tip.as_ref().map(|(text, _)| text.as_str())
-            != self.lang.problems.tip.as_ref().map(|tip| tip.text.as_str())
-        {
-            let at = (self.mouse.at().x, self.mouse.at().y + 4.0);
-            self.lang.problems.tip = tip.map(|(text, error)| Tip { at, text, error });
-            self.redraw();
         }
     }
 }
@@ -329,7 +303,7 @@ pub(crate) fn starts(problems: &[Problem], last: usize) -> ProblemLines {
 /// ошибка ли это; по порядку строк. Сервер может указать конец "до конца файла" огромным
 /// числом: строки берутся не дальше последней `last`.
 /// Ячейка `at` под подчёркиванием места: то же правило, что в `underlines`.
-fn covers(problem: &Problem, at: Cursor) -> bool {
+pub(crate) fn covers(problem: &Problem, at: Cursor) -> bool {
     let (start, end) = (problem.start, problem.end);
     let from = if at.line == start.line {
         start.column
@@ -363,7 +337,7 @@ pub(crate) fn underlines(problems: &[Problem], last: usize) -> Underlines {
 }
 
 /// Худший уровень замечаний: `true` - есть ошибка, иначе одни предупреждения.
-fn has_error(problems: &[Problem]) -> bool {
+pub(crate) fn has_error(problems: &[Problem]) -> bool {
     problems.iter().any(|problem| problem.error)
 }
 
@@ -387,7 +361,7 @@ pub(crate) const PROBLEMS: usize = 10_000;
 const MESSAGE: usize = 1000;
 
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
-fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
+pub(crate) fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
     let point = |at: Position| Cursor {
         line: (at.line as usize).min(FAR),
         column: (at.character as usize).min(FAR),
@@ -428,6 +402,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use lsp_types::PublishDiagnosticsParams;
 
     #[test]
     fn flagged_files_follow_merged_problems_by_the_worst_level() {

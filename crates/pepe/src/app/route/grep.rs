@@ -1,0 +1,466 @@
+//! Маршрутизация к поиску по проекту: поиск, предпросмотр, замена.
+
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::{Command, Cursor, Snapshot};
+use winit::keyboard::{Key, NamedKey};
+
+use crate::{
+    app::{App, Event, SearchEvent},
+    chrome::status::BackgroundWork,
+    editor::commands::ScrollAfter,
+    infra::answers,
+    paint::{Target, Zone},
+    search::{
+        project_search::{
+            Entry, ReplaceResult, SearchResults,
+            flow::Typed,
+            replace::replace_files,
+            scan,
+            scan::{guess, search},
+        },
+        prompt::PromptKind,
+    },
+    text::{Phrase, Text, t},
+    viewers::ViewKind,
+};
+
+impl App {
+    /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
+    /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
+    /// досталось окошку.
+    pub(crate) fn grep_click(&mut self) -> bool {
+        let entries = self.find.grep().entries();
+        let at = match self.mouse.hovered_target() {
+            Target::Line(row) => Some(Some(row)),
+            _ if self.mouse.zone() == Zone::Float => Some(None),
+            _ => None,
+        };
+        // Строка файла выбирает его первую найденную строку.
+        let at = at.map(|row| {
+            row.map(|row| match entries.get(row) {
+                Some(Entry::File(first, _) | Entry::Hit(first)) => *first,
+                None => usize::MAX,
+            })
+        });
+        match at {
+            _ if self.mouse.hovered_target() == Target::Peek => return self.peek_click(),
+            // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
+            Some(Some(_))
+                if self.find.grep().lines.is_empty() && self.find.grep().guess.is_some() =>
+            {
+                self.take_guess();
+            }
+            // Щелчок под коротким списком строку не выбирает.
+            Some(Some(index)) if index >= self.find.grep().lines.len() => {}
+            Some(Some(index)) => {
+                if self.find.grep_press(index, Instant::now()) {
+                    self.open_line(index, self.mouse.modifiers().shift_key());
+                } else {
+                    let page = self.finder_page();
+                    self.pick_line(index, page);
+                }
+            }
+            // Нажатие в строку ввода возвращает ей клавиши.
+            Some(None) => {
+                self.find.unfocus_peek();
+                self.redraw();
+            }
+            None => {
+                self.dismiss();
+
+                return false;
+            }
+        }
+
+        true
+    }
+
+    /// Текст окошка или переключатели изменились: после паузы набора ищется заново.
+    pub(crate) fn grep(&mut self) {
+        let Some(text) = self
+            .find
+            .prompt()
+            .filter(|prompt| prompt.ask == PromptKind::Grep)
+            .map(|prompt| prompt.field.text.clone())
+        else {
+            return;
+        };
+        self.start_peek();
+        match self.find.grep_typed(text, Instant::now()) {
+            Typed::Same => {
+                self.peek_line();
+                self.redraw();
+            }
+            Typed::Nothing | Typed::Soon => self.redraw(),
+        }
+    }
+
+    /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
+    pub(crate) fn grep_due(&mut self) {
+        let Some((query, (text, flags), id, searches, latest)) = self.find.grep_job() else {
+            return;
+        };
+        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
+        let encodings: scan::Encodings = (self.tabs.iter())
+            .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
+            .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
+            .map(|(path, encoding)| (path.to_owned(), encoding))
+            .collect();
+        let key = answers::Key::project(format!("grep {} {flags:?} {text}", root.display()));
+        crate::infra::guard::spawn("поиск по проекту", move || {
+            // Набрано новое искомое: этот поиск бросает работу на любом шаге.
+            let stale = || !latest.is_current(id);
+            let fetch = || {
+                let (lines, more) = search(&root, &query, &encodings, &stale);
+                // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
+                let guess = (lines.is_empty() && !stale() && !query.flags().regex)
+                    .then(|| guess(&root, &text, &stale))
+                    .flatten();
+                if stale() {
+                    return None;
+                }
+
+                Some(SearchResults {
+                    query: text.clone(),
+                    flags,
+                    lines: lines.into(),
+                    more,
+                    guess,
+                })
+            };
+            searches.answer(key, fetch, |found| {
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Search(SearchEvent::ProjectSearchDone(id, found)));
+            });
+        });
+    }
+
+    /// Ответ поиска номер `id`; устаревший отбрасывается. Обновлённый ответ на то же
+    /// искомое оставляет выбранную строку на месте.
+    pub(crate) fn search_done(&mut self, id: u64, found: SearchResults) {
+        let Some(files) = self.find.grep_done(id, found) else {
+            return;
+        };
+        self.peek_line();
+        self.redraw();
+        // Поиск читает файлы с диска.
+        self.color_pieces(files, false);
+    }
+
+    /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
+    /// `false` - клавиша не для списка, она правит текст поиска.
+    pub(crate) fn grep_key(&mut self, key: &Key, page: usize) -> bool {
+        let (count, picked) = (self.find.grep().lines.len(), self.find.grep().picked);
+        if let Some(index) = crate::editor::keys::pick(key, picked, (count, page), false, |_| false)
+        {
+            self.pick_line(index, page);
+
+            return true;
+        }
+        match key {
+            Key::Named(NamedKey::Enter)
+                if self.find.grep().lines.is_empty() && self.find.grep().guess.is_some() =>
+            {
+                self.take_guess();
+
+                true
+            }
+            Key::Named(NamedKey::Enter) => {
+                self.open_line(self.find.grep().picked, self.mouse.modifiers().shift_key());
+
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди
+    /// `page` видимых.
+    pub(crate) fn pick_line(&mut self, index: usize, page: usize) {
+        self.find.pick_line(index, page);
+        self.peek_line();
+        self.redraw();
+    }
+
+    /// Ищет подсказанное близкое имя вместо набранного.
+    pub(crate) fn take_guess(&mut self) {
+        if self.find.take_guess() {
+            self.grep();
+        }
+    }
+
+    /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым, с `aside` -
+    /// в соседней панели.
+    pub(crate) fn open_line(&mut self, index: usize, aside: bool) {
+        let Some(line) = self.find.grep().lines.get(index) else {
+            return;
+        };
+        let (path, place) = (
+            line.path.clone(),
+            Cursor {
+                line: line.line,
+                column: line.column,
+            },
+        );
+        self.leave_grep(path, place, aside);
+    }
+
+    /// Окошко поиска закрывается, файл `path` открывается насовсем с курсором на `place`;
+    /// `aside` - в соседней панели.
+    pub(crate) fn leave_grep(&mut self, path: PathBuf, place: Cursor, aside: bool) {
+        self.end_peek(true);
+        self.dismiss();
+        match aside {
+            true => self.go_aside(path, Some(place), false),
+            false => self.go(path, Some(place)),
+        }
+    }
+}
+
+impl App {
+    /// Окошко открылось: запоминается показанная вкладка.
+    pub(crate) fn start_peek(&mut self) {
+        let from = self.tabs.shown_path().map(Path::to_owned);
+        self.find.start_peek(from);
+    }
+
+    /// Окошко закрывается, показывается вкладка, бывшая до него: переход к выбранному месту,
+    /// если он есть, пойдёт уже от неё и попадёт в историю. `keep` - выбранный файл открыт
+    /// насовсем: временная вкладка остаётся обычной. Иначе временная вкладка без правок
+    /// закрывается.
+    pub(crate) fn end_peek(&mut self, keep: bool) {
+        let Some(peek) = self.find.end_peek(keep) else {
+            return;
+        };
+        if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
+            self.drop_if_clean(path);
+        }
+        match peek.from.as_ref().and_then(|path| self.tabs.index_of(path)) {
+            Some(index) => self.show_tab(index),
+            None => self.reset_for_shown_file(),
+        }
+    }
+
+    /// Показывает в предпросмотре файл выбранной строки: открытый - его вкладкой, иначе
+    /// временной вкладкой предпросмотра, прежняя временная без правок закрывается.
+    pub(crate) fn peek_line(&mut self) {
+        let Some((path, start, end)) = self.find.picked_line() else {
+            return;
+        };
+        let Some(stale) = self.find.peek_at(&path, start, end) else {
+            return;
+        };
+        if let Some(stale) = stale {
+            self.drop_if_clean(&stale);
+        }
+        match self.tabs.index_of(&path) {
+            Some(index) => {
+                self.show_tab(index);
+                self.place_peek();
+            }
+            None => {
+                self.find.peek_load(path.clone());
+                // Предпросмотр только читает файл: не переход, клавиши остаются у окошка.
+                self.load(path, None);
+            }
+        }
+        self.redraw();
+    }
+
+    /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
+    pub(crate) fn place_peek(&mut self) {
+        let shown = self.tabs.shown_path().map(Path::to_owned);
+        let Some((_, start, end)) = self.find.take_peek_at(shown.as_deref()) else {
+            return;
+        };
+        self.apply_silently(
+            Command::Place {
+                cursor: start,
+                select: false,
+            },
+            ScrollAfter::Stay,
+        );
+        self.apply_silently(
+            Command::Place {
+                cursor: end,
+                select: true,
+            },
+            ScrollAfter::Stay,
+        );
+        let rows = self.peek_rows() as f64;
+        if let Some(editor) = self.tabs.shown_mut() {
+            let row = editor.row_at(start) as f64;
+            editor.apply(Command::Scroll(row - (rows / 3.0).floor() - editor.top()));
+            editor.apply(Command::Shift(-editor.left()));
+        }
+        self.redraw();
+    }
+
+    /// Стоит ли указатель над предпросмотром.
+    pub(crate) fn over_peek(&self) -> bool {
+        self.find.grepping() && self.mouse.hovered_target() == Target::Peek
+    }
+
+    /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
+    pub(crate) fn peek_view(&mut self) -> Option<(usize, usize)> {
+        if !self.find.grepping() {
+            return None;
+        }
+        let (area, scale) = self.pane_frame()?;
+        let crate::paint::Area { width, height, .. } = self.painter.peek_area(scale, area)?;
+
+        Some(((height / crate::paint::line_height(scale)).max(1), width))
+    }
+
+    /// Сколько строк текста видно в предпросмотре.
+    pub(crate) fn peek_rows(&mut self) -> usize {
+        let Some((area, scale)) = self.pane_frame() else {
+            return 1;
+        };
+
+        let line = crate::paint::line_height(scale);
+
+        (self.painter.peek_area(scale, area)).map_or(1, |peek| (peek.height / line).max(1))
+    }
+
+    /// Сколько строк списка видно в окошке.
+    pub(crate) fn finder_page(&mut self) -> usize {
+        let Some((area, scale)) = self.pane_frame() else {
+            return 1;
+        };
+
+        let modal = self.find.listing_modal();
+        let count = self.find.hits().len();
+
+        self.painter.finder_page(scale, area, (modal, count))
+    }
+
+    /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
+    pub(crate) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
+        let mut found = || {
+            let scale = self.pane_frame()?.1;
+            let peek = self.painter.hits().find(Target::Peek)?.rect;
+            let editor = self.tabs.get(self.tabs.active())?;
+            let (x, y) = (
+                self.mouse.window().x - f64::from(peek.left),
+                self.mouse.window().y - f64::from(peek.top),
+            );
+
+            Some(self.painter.peek_locate((x, y), peek.height, scale, editor))
+        };
+
+        found().unwrap_or((None, None))
+    }
+
+    /// Нажатие в предпросмотре - как в редакторе: курсор встаёт под указатель (с Shift -
+    /// выделение до него) и начинается протяжка; второе нажатие подряд в то же место выделяет
+    /// слово, третье - строку. Клавиши переходят к предпросмотру.
+    pub(crate) fn peek_click(&mut self) -> bool {
+        let (Some(cursor), letter) = self.peek_spot() else {
+            return true;
+        };
+        let now = Instant::now();
+        let Some(clicks) = self.find.peek_press(cursor, now) else {
+            return true;
+        };
+        let dragging = self.click_text(cursor, letter, clicks);
+        self.find.peek_dragging(dragging);
+        self.redraw();
+
+        true
+    }
+
+    /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
+    pub(crate) fn peek_drag(&mut self) {
+        if !self.find.peek_dragged() {
+            return;
+        }
+        if let (Some(cursor), _) = self.peek_spot() {
+            self.apply_silently(
+                Command::Place {
+                    cursor,
+                    select: true,
+                },
+                ScrollAfter::Stay,
+            );
+        }
+    }
+}
+
+impl App {
+    /// Флажок замены у строки списка `row`: файл этой строки отмечается или снимается.
+    pub(crate) fn check_file(&mut self, row: usize) {
+        if !self.find.check_file(row) {
+            return;
+        }
+        self.redraw();
+    }
+
+    /// Заменяет искомое шаблоном замены во всех файлах проекта, кроме снятых флажком: в фоне,
+    /// итог приходит событием `Replaced`.
+    pub(crate) fn replace_project(&mut self) {
+        let with = self.find.prompt().and_then(|prompt| prompt.with());
+        let (Some((query, skipped)), Some(with)) = (self.find.replace_job(), with) else {
+            return;
+        };
+        let with = with.to_owned();
+        let root = self.files.tree().root().to_owned();
+        let open: HashMap<PathBuf, Snapshot> = (self.tabs.iter())
+            .map(|editor| editor.buffer())
+            .filter(|buffer| buffer.is_supported() && ViewKind::of(buffer.path()).edits_text())
+            .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
+            .collect();
+        let proxy = self.proxy.clone();
+        self.begin(BackgroundWork::Replacing);
+        crate::infra::guard::spawn("замена по проекту", move || {
+            let files = scan::project_files(&root, &|| false);
+            let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Search(SearchEvent::Replaced(replaced)));
+        });
+    }
+
+    /// Итог замены по проекту: правки открытых вкладок применяются, если их текст с тех пор
+    /// не менялся; список поиска ищется заново, итог - в строке статуса.
+    pub(crate) fn replaced(&mut self, replaced: ReplaceResult) {
+        let ReplaceResult {
+            tabs,
+            written,
+            mut failed,
+        } = replaced;
+        let (mut count, mut files) = (written.iter().sum::<usize>(), written.len());
+        for (path, revision, swaps) in tabs {
+            let index = (self.tabs.index_of(&path))
+                .filter(|&index| self.tabs[index].buffer().revision() == revision);
+            let Some(index) = index else {
+                let name = crate::infra::util::relative(&path, self.files.tree().root());
+                failed.push(format!("{}: {}", name.display(), t(Text::ChangedMeanwhile)));
+                continue;
+            };
+            let swapped = swaps.len();
+            if self.tabs[index].apply(Command::Replace(swaps)) {
+                self.text_changed(index);
+                (count, files) = (count + swapped, files + 1);
+            }
+        }
+        self.find.mark_stale();
+        self.grep();
+        let done = Phrase::Replaced { count, files }.to_string();
+        if failed.is_empty() {
+            return self.done(done);
+        }
+        let failed = failed.join(", ");
+        self.fail(
+            Phrase::NotReplaced {
+                done: &done,
+                failed: &failed,
+            }
+            .to_string(),
+        );
+    }
+}

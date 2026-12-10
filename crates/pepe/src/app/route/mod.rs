@@ -1,6 +1,18 @@
 //! Маршрутизация событий фоновых потоков: группа события - её компоненту. Ответ, который
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
+mod code_nav;
+mod find;
+mod grep;
+mod hints;
+mod preview;
+mod problems;
+mod prompt;
+mod prompt_lists;
+mod servers;
+mod text;
+mod viewers;
+
 use winit::event_loop::ActiveEventLoop;
 
 use super::{

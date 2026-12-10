@@ -1,16 +1,14 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
-use crate::app::LangEvent;
 use std::{
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use lsp_types::{Hover, HoverContents, MarkedString};
+use lsp_types::{HoverContents, MarkedString};
 
-use crate::app::{App, Event};
 use crate::text::Phrase;
 use crate::{
     lang::syntax::{Language, Span, snippet_colors},
@@ -18,7 +16,7 @@ use crate::{
 };
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
-const REST: Duration = Duration::from_millis(500);
+pub(crate) const REST: Duration = Duration::from_millis(500);
 
 /// Слово показанного файла: строка, начало и конец в символах.
 pub(crate) type WordSpan = (usize, usize, usize);
@@ -38,94 +36,34 @@ pub struct Info {
     pub(crate) lines: Arc<[InfoLine]>,
 }
 
-impl App {
-    /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
-    pub(crate) fn word_under(&self) -> Option<WordSpan> {
-        let editor = self.tabs.shown()?;
-        let cursor = self.pointed(self.mouse.at().y)?;
-        let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
-
-        Some((cursor.line, start, end))
-    }
-
-    /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
-    /// слове спросят, когда указатель на нём постоит.
-    pub(crate) fn pointer_moved(&mut self) {
-        // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = match self.mouse.hovered_target() {
-            paint::Target::Info => true,
-            paint::Target::Link(index) => {
-                (self.painter.link(index)).is_some_and(|link| link.doc.is_none())
-            }
-            _ => false,
-        };
-        if self.lang.hint.info.is_some() && over {
-            return;
-        }
-        let calm = self.pane_free()
-            && !self.mouse.dragging()
-            && !self.mouse.modifiers().control_key()
-            && !self.mouse.hovered();
-        let text = self
-            .tabs
-            .shown()
-            .is_some_and(|editor| editor.buffer().is_supported());
-        let word = self.word_under().filter(|_| calm && text);
-        if word == self.lang.hint.hovered_word {
-            return;
-        }
-        self.lang.hint.hovered_word = word;
-        (self.lang.hint.hover_request, self.lang.hint.hover_deadline) =
-            (self.lang.hint.hover_request + 1, None);
-        if self.lang.hint.info.take().is_some() {
-            self.redraw();
-        }
-        // Наступит срок - о слове спросит цикл событий.
-        if word.is_some() {
-            self.lang.hint.hover_deadline = Some(Instant::now() + REST);
-        }
-    }
-
-    /// Ответ сервера о слове `word` файла `file` в состоянии текста `revision`: строки
-    /// подсказки готовятся в фоновом потоке. Ответ о другом тексте отбрасывается.
-    pub(crate) fn answered_info(
-        &mut self,
-        (file, revision, word): (PathBuf, u64, WordSpan),
-        hover: Option<Hover>,
-    ) {
-        let shown = (self.tabs.get(self.tabs.active())).map(|editor| editor.buffer());
-        if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
-            return;
-        }
-        let Some(text) = hover.map(|hover| markdown(hover.contents)) else {
-            return;
-        };
-        if text.trim().is_empty() {
-            return;
-        }
-        let (proxy, id) = (self.proxy.clone(), self.lang.hint.hover_request);
-        let language = Language::of(&file);
-        proxy.spawn(move || {
-            let lines = lines(&text, language).into();
-            let info = Info { file, word, lines };
-            Event::Lang(LangEvent::HoverReady(id, info))
-        });
-    }
-
-    /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
-    pub(crate) fn hide_info(&mut self) {
-        (
-            self.lang.hint.hovered_word,
-            self.lang.hint.hover_request,
-            self.lang.hint.hover_deadline,
-        ) = (None, self.lang.hint.hover_request + 1, None);
-        if self.lang.hint.info.take().is_some() {
-            self.redraw();
-        }
-    }
-}
-
 impl crate::lang::Lang {
+    /// Указатель встал на слово `word` (`None` - не на слове) к `now`: прежняя подсказка гаснет,
+    /// о новом слове спросят по сроку. `true` - погасла видимая подсказка.
+    pub(crate) fn hover_moved(&mut self, word: Option<WordSpan>, now: Instant) -> bool {
+        if word == self.hint.hovered_word {
+            return false;
+        }
+        let hint = &mut self.hint;
+        (hint.hovered_word, hint.hover_request) = (word, hint.hover_request + 1);
+        hint.hover_deadline = word.map(|_| now + REST);
+
+        hint.info.take().is_some()
+    }
+
+    /// Номер нынешнего ожидания подсказки: ответ о прежнем отбрасывается.
+    pub(crate) fn hover_request(&self) -> u64 {
+        self.hint.hover_request
+    }
+
+    /// Гасит подсказку и забывает слово; `true` - она была видна.
+    pub(crate) fn hide_hover(&mut self) -> bool {
+        let hint = &mut self.hint;
+        (hint.hovered_word, hint.hover_request, hint.hover_deadline) =
+            (None, hint.hover_request + 1, None);
+
+        hint.info.take().is_some()
+    }
+
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     /// `true` - показывается.
     pub(crate) fn hover_ready(&mut self, id: u64, info: Info) -> bool {
@@ -140,7 +78,7 @@ impl crate::lang::Lang {
 
 /// Текст ответа на `textDocument/hover`: разметка (`MarkupContent`), строка (`MarkedString`)
 /// или список строк; у строки с языком - её текст.
-fn markdown(contents: HoverContents) -> String {
+pub(crate) fn markdown(contents: HoverContents) -> String {
     let part = |marked: MarkedString| match marked {
         MarkedString::String(text) => text,
         MarkedString::LanguageString(code) => code.value,
@@ -155,7 +93,7 @@ fn markdown(contents: HoverContents) -> String {
 
 /// Строки подсказки из разметки: код из блоков ``` раскрашен по языку файла, текст остаётся
 /// разметкой Markdown. Подряд идущие пустые строки схлопнуты.
-fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
+pub(crate) fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     let mut lines: Vec<InfoLine> = Vec::new();
     let mut code: Option<Vec<String>> = None;
     for raw in text.lines() {
@@ -342,6 +280,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use lsp_types::Hover;
 
     #[test]
     fn hover_markdown_becomes_text_and_code() {

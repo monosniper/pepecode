@@ -2,205 +2,17 @@
 //! легенда токенов.
 
 use lsp_types::{
-    GotoDefinitionResponse, InitializedParams, PublishDiagnosticsParams, SemanticTokensFullOptions,
-    SemanticTokensResult, SemanticTokensServerCapabilities,
-    notification::{Initialized, Notification, PublishDiagnostics},
-    request::{
-        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
-        GotoDefinition, HoverRequest, Initialize, InlayHintRequest, References,
-        SemanticTokensFullRequest, SignatureHelpRequest,
-    },
+    GotoDefinitionResponse, SemanticTokensFullOptions, SemanticTokensServerCapabilities,
+    request::{GotoDefinition, References},
 };
 use serde_json::Value;
 
-use super::{PendingRequest, Places, ProgressUpdate, ask};
-use crate::app::App;
+use super::Places;
 use crate::lsp;
-use crate::text::{Phrase, Text, t};
-
-impl App {
-    /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
-    pub(crate) fn server_replied(&mut self, id: u64, mut message: Value) {
-        let found = self
-            .lsp
-            .services
-            .iter_mut()
-            .find(|(_, service)| service.server.id == id);
-        let Some((command, service)) = found else {
-            return;
-        };
-        if message.get("method").and_then(Value::as_str) == Some(PublishDiagnostics::METHOD) {
-            let params = message.get_mut("params").map(Value::take);
-            return match serde_json::from_value::<PublishDiagnosticsParams>(
-                params.unwrap_or_default(),
-            ) {
-                Ok(params) => self.diagnosed(id, params),
-                Err(error) => log!("замечания не по протоколу: {error}"),
-            };
-        }
-        if message.get("method").is_some() {
-            let progress = lsp::progress(&message);
-            let token = lsp::progress_token(&message);
-            let scanning = service.scanning();
-            let update = service
-                .indexing
-                .note(progress.as_ref().map(|(kind, _)| *kind));
-            let kind = progress.as_ref().map(|(kind, _)| kind);
-            service
-                .indexing
-                .note_share(kind, token, progress.and_then(|(_, done)| done));
-            let done = service.indexing.share();
-            match update {
-                // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
-                ProgressUpdate::Report => {
-                    let busy = service.indexing.busy();
-                    let indexed = done.or(self.lsp.indexed).filter(|_| busy);
-                    if std::mem::replace(&mut self.lsp.indexed, indexed) != indexed {
-                        self.redraw();
-                    }
-                    return;
-                }
-                ProgressUpdate::Other => return,
-                ProgressUpdate::Changed => {}
-            }
-            // Доля сделанного, если сервер её сообщает, идёт в подпись индексации.
-            let busy = service.indexing.busy();
-            self.lsp.indexed = done.or(self.lsp.indexed).filter(|_| busy);
-            ask(service);
-            // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
-            // закончился.
-            let ready = scanning && !service.scanning();
-            self.rest();
-            if ready {
-                self.resolve_tabs();
-            }
-
-            return;
-        }
-        let number = message.get("id").and_then(Value::as_u64);
-        // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
-        // с показанным из кэша, не показывается снова.
-        let show = service.server.should_show(&message);
-        let asked = match message.get(lsp::cached::MARK).is_some() {
-            true => number.and_then(|number| service.asked.get(&number).cloned()),
-            false => number.and_then(|number| service.asked.remove(&number)),
-        };
-        let Some(asked) = asked else {
-            return;
-        };
-        if !show {
-            return self.rest();
-        }
-        let failure = message.get("error").map(|error| {
-            let reason = error
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or(t(Text::NoExplanation));
-
-            Phrase::ServerSays(&reason).to_string()
-        });
-        let result = message
-            .get_mut("result")
-            .map(Value::take)
-            .unwrap_or_default();
-        match (asked, failure) {
-            (PendingRequest::Start, None) => {
-                let hierarchy = offers_hierarchy(&result);
-                let answer = lsp::parse::<Initialize>(result);
-                let capabilities = answer.map(|answer| answer.capabilities).unwrap_or_default();
-                service.ready = true;
-                service.legend = legend(&capabilities);
-                service.abilities = super::ServerCapabilities {
-                    hierarchy,
-                    ..super::ServerCapabilities::of(&capabilities)
-                };
-                (service.server).notify::<Initialized>(InitializedParams {}, None);
-                ask(service);
-                // Открытые файлы уходят серверу сразу: он присылает их ошибки.
-                (0..self.tabs.len()).for_each(|index| self.sync_server(index));
-            }
-            (PendingRequest::Start, Some(failure)) => {
-                // Сервер, который не начал работу, останавливается и ждёт Ctrl+B, как упавший
-                // сразу после запуска.
-                let command = command.clone();
-                self.lsp.services.remove(&command);
-                self.lsp.defer_start(&command);
-                self.rest();
-                self.fail(Phrase::CtrlBRestarts(&failure).to_string());
-            }
-            (PendingRequest::Target(file, revision, word), failure) => {
-                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
-                self.answered_hover(
-                    file,
-                    revision,
-                    word,
-                    failure.is_none() && !places.is_empty(),
-                );
-            }
-            (PendingRequest::Complete(file, revision), None) => {
-                self.completed(file, revision, lsp::parse::<Completion>(result).flatten());
-            }
-            (PendingRequest::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
-            (PendingRequest::Info(file, revision, word), None) => {
-                let hover = lsp::parse::<HoverRequest>(result).flatten();
-                self.answered_info((file, revision, word), hover);
-            }
-            (PendingRequest::Info(..), Some(_)) => {}
-            (PendingRequest::Tokens(file, revision), None) => {
-                let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
-                    Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
-                    Some(SemanticTokensResult::Partial(part)) => part.data,
-                    None => Vec::new(),
-                };
-                let tokens = crate::lang::semantic_tokens::decode(&data, &service.legend);
-                self.tokens_arrived(file, revision, tokens);
-            }
-            (PendingRequest::Tokens(..), Some(failure)) => {
-                log!("семантическая подсветка: {failure}")
-            }
-            (PendingRequest::Symbols(file, revision), None) => {
-                let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
-                self.answered_symbols(file, revision, symbols);
-            }
-            (PendingRequest::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
-            (PendingRequest::Fixes(file, revision, at), None) => {
-                let actions = lsp::parse::<CodeActionRequest>(result).flatten();
-                self.answered_fixes((file, revision, at), actions.unwrap_or_default());
-            }
-            (PendingRequest::Resolved(file, revision), None) => {
-                let action = lsp::parse::<CodeActionResolveRequest>(result);
-                self.resolved(file, revision, action);
-            }
-            (PendingRequest::Inlays(file, revision, lines), None) => {
-                let hints = lsp::parse::<InlayHintRequest>(result).flatten();
-                self.inlays_arrived((file, revision, lines), hints.unwrap_or_default());
-            }
-            (PendingRequest::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
-            (PendingRequest::Fixes(..) | PendingRequest::Resolved(..), Some(failure)) => {
-                log!("быстрые исправления: {failure}");
-            }
-            (PendingRequest::Signature(file, revision, at), failure) => {
-                let help = failure
-                    .is_none()
-                    .then(|| lsp::parse::<SignatureHelpRequest>(result));
-                self.answered_signature((file, revision, at), help.flatten().flatten());
-            }
-            (PendingRequest::Hierarchy(step), _) => self.answered_hierarchy(step, result),
-            (PendingRequest::Places(file, revision, method, at, from), failure) => {
-                let answer = match failure {
-                    Some(failure) => Err(failure),
-                    None => Ok(lsp::locations(places(method, result))),
-                };
-                let question = number.unwrap_or_default();
-                self.answered_places((file, revision, question), (method, at, from), answer);
-            }
-        }
-    }
-}
 
 /// Ответ `result` на вопрос о местах `method`: использования - список мест, определение и
 /// реализации - одно место, список мест или связей.
-fn places(method: Places, result: Value) -> Option<GotoDefinitionResponse> {
+pub(crate) fn places(method: Places, result: Value) -> Option<GotoDefinitionResponse> {
     match method {
         Places::References => {
             (lsp::parse::<References>(result).flatten()).map(GotoDefinitionResponse::Array)
@@ -213,7 +25,7 @@ fn places(method: Places, result: Value) -> Option<GotoDefinitionResponse> {
 
 /// Объявил ли сервер в ответе `result` на `initialize` иерархию типов: `lsp-types` 0.97 этого
 /// поля не знает.
-fn offers_hierarchy(result: &Value) -> bool {
+pub(crate) fn offers_hierarchy(result: &Value) -> bool {
     match result.pointer("/capabilities/typeHierarchyProvider") {
         Some(Value::Bool(offered)) => *offered,
         Some(Value::Object(_)) => true,
@@ -250,6 +62,7 @@ pub(crate) fn legend(
 mod tests {
     use super::super::Indexing;
     use super::*;
+    use crate::lsp::language_servers::ProgressUpdate;
     use serde_json::json;
 
     #[test]

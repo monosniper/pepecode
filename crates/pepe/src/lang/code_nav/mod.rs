@@ -9,24 +9,21 @@ use std::{
 
 use pepe_core::Cursor;
 
-use crate::text::{Phrase, Text, t};
-use crate::{
-    app::App,
-    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot, send},
-};
+use crate::lsp::language_servers::Places;
+use crate::text::{Text, t};
 
 pub(crate) mod hierarchy;
-mod links;
-mod marks;
+pub(crate) mod links;
+pub(crate) mod marks;
 
 pub(crate) use hierarchy::{Step, types};
 
 /// Ответ перехода, которому некуда вести.
-const NOTHING: &str = t(Text::NothingFound);
+pub(crate) const NOTHING: &str = t(Text::NothingFound);
 /// Сколько держится подсказка о переходе.
-const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+pub(crate) const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
-const JITTER: f64 = 4.0;
+pub(crate) const JITTER: f64 = 4.0;
 
 /// Куда ведёт ссылка кадра: страница браузера, место имени кода в тексте докблока или
 /// никуда (имени в тексте блока нет).
@@ -37,248 +34,10 @@ pub(crate) enum LinkTarget {
     Lost,
 }
 
-impl App {
-    /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
-    /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
-    pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.lang.defs.nav_hint = Some(NavHint {
-            text: text.into(),
-            until: std::time::Instant::now() + TOLD,
-            from: self.mouse.window(),
-        });
-        self.redraw();
-    }
-
-    /// Подсказка о переходе гаснет.
-    pub(crate) fn hide_nav_hint(&mut self) {
-        if self.lang.defs.nav_hint.take().is_some() {
-            self.redraw();
-        }
-    }
-
-    /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
-    /// появилась, дальше дрожания руки.
-    pub(crate) fn hide_nav_hint_if_moved(&mut self) {
-        let at = self.mouse.window();
-        let moved = (self.lang.defs.nav_hint.as_ref())
-            .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
-        if moved {
-            self.hide_nav_hint();
-        }
-    }
-
-    /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
-    pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.lang.defs.nav_hint.as_ref()?.text.clone();
-        let cursor = self.tabs.shown()?.cursor();
-
-        Some((text, self.spot(cursor)?))
-    }
-
-    pub(crate) fn define(&mut self, method: Places, at: Spot) {
-        if let Some(cursor) = self
-            .tabs
-            .get(self.tabs.active())
-            .map(pepe_core::Editor::cursor)
-        {
-            self.define_at(method, at, cursor);
-        }
-    }
-
-    /// Спрашивает у языкового сервера места определения, реализации или использования того,
-    /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
-    pub(crate) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
-            return;
-        };
-        let language = self
-            .language(self.tabs.active())
-            .filter(|_| editor.buffer().is_supported());
-        let Some(language) = language else {
-            let why = t(Text::NoLanguageForFile);
-
-            return self.show_notice(Phrase::ServerNotAsked(&why).to_string());
-        };
-        self.lsp.allow_start(language.module());
-        let command = match self.lsp.server_command(language.module()) {
-            Some(command) if command.is_empty() => {
-                return self.show_notice(Phrase::NoServerFor(&language.id()).to_string());
-            }
-            Some(command) => command.clone(),
-            None => {
-                // Сервер ещё находится или ставится: вопрос запоминается и задаётся сам, когда
-                // сервер будет готов. Подпись о подготовке уже в строке статуса.
-                let buffer = editor.buffer();
-                let file = (buffer.path().to_owned(), buffer.revision());
-                self.lsp.defer_places((method, at, from, file));
-
-                return self.prepare_server(language);
-            }
-        };
-        let question = Question::at(editor, language, Kind::Places(method, at, from), from);
-        // Сервер, который остановился, запускается заново.
-        self.serve(&command, language.module());
-        // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
-        // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        self.lsp
-            .cancel(|asked| matches!(asked, PendingRequest::Places(..)));
-        self.lsp.want(&command, question);
-        self.rest();
-    }
-
-    /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
-    /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
-    /// ещё сканирует проект, не спрашивается.
-    pub(crate) fn ask_info(&mut self, word: crate::lang::hover::WordSpan) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
-            return;
-        };
-        let Some(language) = self
-            .language(self.tabs.active())
-            .filter(|_| editor.buffer().is_supported())
-        else {
-            return;
-        };
-        let Some(service) = self.lsp.ready(language, true) else {
-            return;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Info(..)));
-        let cursor = Cursor {
-            line: word.0,
-            column: word.1,
-        };
-        let question = Question::at(editor, language, Kind::Info(word), cursor);
-        send(service, question, Some(editor.buffer()));
-    }
-
-    /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
-    /// событием `Reply`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
-    /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
-    /// отвечает и во время полной индексации проекта, а она идёт минутами.
-    pub(crate) fn ask_completion(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
-            return false;
-        };
-        let Some(language) = self.language(self.tabs.active()) else {
-            return false;
-        };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return false;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Complete(..)));
-        let question = Question::at(editor, language, Kind::Complete, editor.cursor());
-        send(service, question, Some(editor.buffer()));
-
-        true
-    }
-
-    /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
-    /// становится ссылкой, если указатель с него не ушёл, а текст с тех пор не правили.
-    pub(crate) fn answered_hover(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        word: (usize, usize, usize),
-        found: bool,
-    ) {
-        let editor = self.tabs.shown();
-        let same = editor.is_some_and(|editor| {
-            editor.buffer().path() == file && editor.buffer().revision() == revision
-        });
-        // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let pointed = self.lang.defs.hovering == Some((word.0, word.1))
-            && self.mouse.modifiers().control_key();
-        self.lang.defs.link = (found && same && pointed).then_some((file, word));
-        self.update_cursor_icon();
-        self.redraw();
-    }
-
-    /// Ответ на вопрос `question` о местах определения, реализации или использования места
-    /// `from` файла `file` с номером текста `revision`, список - у точки `at`. Ответ о файле,
-    /// с которого ушли или который правили, отбрасывается; второй ответ на тот же вопрос
-    /// только обновляет открытый им список.
-    pub(crate) fn answered_places(
-        &mut self,
-        (file, revision, question): (PathBuf, u64, u64),
-        (method, at, from): (Places, Spot, Cursor),
-        answer: Result<Vec<(PathBuf, usize, usize)>, String>,
-    ) {
-        self.rest();
-        let editor = self.tabs.shown();
-        if editor.is_none_or(|editor| {
-            editor.buffer().path() != file || editor.buffer().revision() != revision
-        }) {
-            return;
-        }
-        let again = std::mem::replace(&mut self.lang.defs.answered, question) == question;
-        let mut places = match answer {
-            Ok(places) => places,
-            Err(failure) => return self.fail(failure),
-        };
-        // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
-        // к классу, он в ответе первый.
-        if self
-            .tabs
-            .shown()
-            .is_some_and(|editor| constructs(editor, from))
-        {
-            places.truncate(1);
-        }
-        let (places, hidden) = match method {
-            Places::Implementation => own_places(places, &file, self.files.tree().root()),
-            _ => (places, 0),
-        };
-        let cursor = |(file, line, column)| (file, Cursor { line, column });
-        if again {
-            return self.refresh_places(places.into_iter().map(cursor).collect(), question);
-        }
-        if places.is_empty() && hidden > 0 {
-            return self.nav_tip(Phrase::OnlyInLibraries(hidden).to_string());
-        }
-        match is_own_definition(&places, (&file, from.line), method) {
-            true => self.define_at(Places::References, at, from),
-            false => {
-                match places.as_slice() {
-                    [] => self.nav_tip(NOTHING),
-                    [(file, line, column)] => {
-                        let place = Cursor {
-                            line: *line,
-                            column: *column,
-                        };
-                        self.go_served(file.clone(), place);
-                    }
-                    _ => {
-                        let places = places.into_iter().map(cursor).collect();
-                        let name = self.word_at(from);
-                        self.choose_place(places, (method, name, question), at);
-                    }
-                }
-                self.redraw();
-            }
-        }
-    }
-}
-
-impl App {
-    /// Слово в месте `cursor` показанной вкладки: имя, о местах которого спрашивали.
-    fn word_at(&self, cursor: Cursor) -> String {
-        let Some(editor) = self.tabs.shown() else {
-            return String::new();
-        };
-        let buffer = editor.buffer();
-        let word = (buffer.word_at(cursor.line, cursor.column))
-            .or_else(|| buffer.word_at(cursor.line, cursor.column.checked_sub(1)?));
-        match word {
-            Some((from, to)) => buffer.line(cursor.line, from..to).into_owned(),
-            None => String::new(),
-        }
-    }
-}
-
 /// Ответ на вопрос об определении называет только строку `line` файла `file` под курсором:
 /// слово - само определение, переходить некуда, и спрашиваются его использования. Пустой
 /// ответ - не определение: он даёт "ничего не найдено".
-fn is_own_definition(
+pub(crate) fn is_own_definition(
     places: &[(PathBuf, usize, usize)],
     (file, line): (&Path, usize),
     method: Places,
@@ -291,7 +50,7 @@ fn is_own_definition(
 /// Реализации, найденные из файла проекта `from`: места в файлах чужих библиотек
 /// (`pepe_core::is_outside_project`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
 /// остаётся всё.
-fn own_places(
+pub(crate) fn own_places(
     places: Vec<(PathBuf, usize, usize)>,
     from: &Path,
     root: &Path,
@@ -309,7 +68,7 @@ fn own_places(
 }
 
 /// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
-fn constructs(editor: &pepe_core::Editor, cursor: Cursor) -> bool {
+pub(crate) fn constructs(editor: &pepe_core::Editor, cursor: Cursor) -> bool {
     after_new(&editor.buffer().line(cursor.line, 0..cursor.column))
 }
 
@@ -324,7 +83,7 @@ fn after_new(before: &str) -> bool {
 /// Пространство имён PHP до сегмента под символом `column` строки `line` включительно, без `\`
 /// в начале: в `namespace` - любой сегмент, в `use` и в полном имени с `\` в начале - кроме
 /// последнего, это имя класса.
-fn namespace_at(line: &str, column: usize) -> Option<String> {
+pub(crate) fn namespace_at(line: &str, column: usize) -> Option<String> {
     let chars: Vec<char> = line.chars().collect();
     let word = |at: usize| chars.get(at).is_some_and(|&sign| pepe_core::is_word(sign));
     let column = match word(column) {
@@ -360,7 +119,7 @@ fn namespace_at(line: &str, column: usize) -> Option<String> {
 /// Каталог пространства имён `namespace`: по PSR-4 из `composer.json` (`autoload`
 /// и `autoload-dev`) в каталогах от файла `file` до корня проекта `root`, с самым длинным
 /// подходящим префиксом; без него - каталоги с именами сегментов от корня.
-fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
+pub(crate) fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option<PathBuf> {
     let wanted = format!("{namespace}\\");
     let homes = (file.ancestors().skip(1)).take_while(|dir| dir.starts_with(root));
     let mut best: Option<(usize, PathBuf)> = None;
@@ -413,6 +172,72 @@ pub(crate) struct NavHint {
     pub(crate) from: winit::dpi::PhysicalPosition<f64>,
 }
 
+/// Место ссылки: файл, строка и границы слова.
+pub(crate) type LinkPlace = (PathBuf, (usize, usize, usize));
+
+impl crate::lang::Lang {
+    /// Короткая подсказка о переходе до `until`; гаснет и от движения указателя дальше от
+    /// `from`.
+    pub(crate) fn tell_nav(&mut self, hint: NavHint) {
+        self.defs.nav_hint = Some(hint);
+    }
+
+    /// Подсказка о переходе гаснет; `true` - была видна.
+    pub(crate) fn hide_nav_hint(&mut self) -> bool {
+        self.defs.nav_hint.take().is_some()
+    }
+
+    /// Видимая подсказка о переходе.
+    pub(crate) fn nav_hint(&self) -> Option<&NavHint> {
+        self.defs.nav_hint.as_ref()
+    }
+
+    /// Ответ о слове `word` файла `file` под указателем с Ctrl: оно становится ссылкой, если
+    /// `found` (определение есть, текст тот же), указатель с него не ушёл и Ctrl зажат (`held`).
+    pub(crate) fn ctrl_answered(&mut self, place: LinkPlace, found: bool, held: bool) {
+        let word = place.1;
+        let pointed = self.defs.hovering == Some((word.0, word.1)) && held;
+        self.defs.link = (found && pointed).then_some(place);
+    }
+
+    /// Ответ на вопрос о местах `question`; `true` - на этот вопрос уже отвечали.
+    pub(crate) fn places_answered(&mut self, question: u64) -> bool {
+        std::mem::replace(&mut self.defs.answered, question) == question
+    }
+
+    /// Под указателем с Ctrl ссылка `address` в тексте на месте `place`; `true` - ссылка сменилась.
+    pub(crate) fn point_url(&mut self, place: LinkPlace, address: String) -> bool {
+        self.defs.hovering = None;
+        if self.defs.link.as_ref() == Some(&place) {
+            return false;
+        }
+        (self.defs.link, self.defs.url) = (Some(place), Some(address));
+
+        true
+    }
+
+    /// Под указателем не ссылка в тексте: прежняя гаснет; `true` - она была.
+    pub(crate) fn drop_url(&mut self) -> bool {
+        if self.defs.url.take().is_none() {
+            return false;
+        }
+        self.defs.link = None;
+
+        true
+    }
+
+    /// Под указателем с Ctrl слово `word` (строка и начало); `None` - о нём уже спрашивали,
+    /// иначе погасла ли прежняя ссылка.
+    pub(crate) fn point_word(&mut self, word: Option<(usize, usize)>) -> Option<bool> {
+        if word == self.defs.hovering {
+            return None;
+        }
+        self.defs.hovering = word;
+
+        Some(self.defs.link.take().is_some())
+    }
+}
+
 /// Переходы к определениям: ссылка под указателем с Ctrl, родители и наследники классов,
 /// место списка мест.
 #[derive(Default)]
@@ -433,6 +258,7 @@ pub(crate) struct Definitions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
 
     #[test]
     fn only_a_definition_naming_its_own_line_turns_to_references() {

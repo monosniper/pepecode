@@ -7,8 +7,6 @@ use std::{path::PathBuf, sync::Arc};
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range};
 use pepe_core::{Buffer, Cursor};
 
-use crate::app::App;
-
 /// Часть структуры файла: имя и место от начала до конца (в символах).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Symbol {
@@ -35,13 +33,13 @@ pub(crate) fn symbols(result: Option<DocumentSymbolResponse>, buffer: &Buffer) -
     found
 }
 
-fn collect(value: &DocumentSymbol, buffer: &Buffer, found: &mut Vec<Symbol>) {
+pub(crate) fn collect(value: &DocumentSymbol, buffer: &Buffer, found: &mut Vec<Symbol>) {
     found.push(symbol(value.name.clone(), value.range, buffer));
     (value.children.iter().flatten()).for_each(|child| collect(child, buffer, found));
 }
 
 /// Часть с именем `name` и местом `range` в единицах UTF-16 текста `buffer`.
-fn symbol(name: String, range: Range, buffer: &Buffer) -> Symbol {
+pub(crate) fn symbol(name: String, range: Range, buffer: &Buffer) -> Symbol {
     let place = |at: lsp_types::Position| {
         crate::lsp::cursor(buffer, at.line as usize, at.character as usize)
     };
@@ -66,68 +64,15 @@ pub(crate) fn path(symbols: &[Symbol], cursor: Cursor) -> Vec<&Symbol> {
 /// Структура файлов от серверов: номер текста, о котором ответ, и части.
 pub(crate) type FileSymbols = (u64, Arc<Vec<Symbol>>);
 
-impl App {
-    /// Ответ сервера о структуре файла `file` с номером текста `revision`; ответ о тексте,
-    /// который с тех пор правили, отбрасывается: о новом спросят после паузы набора.
-    pub(crate) fn answered_symbols(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        result: Option<DocumentSymbolResponse>,
-    ) {
-        let Some(index) = self.tabs.index_of(&file) else {
-            return;
-        };
-        let buffer = self.tabs[index].buffer();
-        if buffer.revision() != revision {
-            return;
-        }
-        let types = crate::lang::code_nav::types(result.as_ref());
-        let found = symbols(result, buffer);
-        self.lang
-            .symbols
-            .insert(file.clone(), (revision, Arc::new(found)));
-        self.redraw();
-        self.tab_outlined(file, types);
+impl crate::lang::Lang {
+    /// Структура файла `file` от сервера.
+    pub(crate) fn outline(&mut self, file: PathBuf, symbols: FileSymbols) {
+        self.symbols.insert(file, symbols);
     }
 
-    /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
-    pub(crate) fn has_crumbs(&self, index: usize) -> bool {
-        let Some(editor) = self.tabs.get(index) else {
-            return false;
-        };
-        let language = self.language(index);
-
-        editor.buffer().is_supported()
-            && language.is_some_and(|language| self.lsp.provides_symbols(language))
-    }
-
-    /// Крошки вкладки `index`: имена частей у её курсора от внешней; `None` - крошек нет.
-    pub(crate) fn crumbs(&self, index: usize) -> Option<Vec<String>> {
-        if !self.has_crumbs(index) {
-            return None;
-        }
-        let editor = &self.tabs[index];
-        let known = self.lang.symbols.get(editor.buffer().path());
-        let names = known.map_or_else(Vec::new, |(_, symbols)| {
-            (path(symbols, editor.cursor()).into_iter())
-                .map(|symbol| symbol.name.clone())
-                .collect()
-        });
-
-        Some(names)
-    }
-
-    /// Щелчок по части `part` крошек показанной вкладки: курсор - в её начало.
-    pub(crate) fn crumb_clicked(&mut self, part: usize) {
-        let Some(editor) = self.tabs.shown() else {
-            return;
-        };
-        let start = (self.lang.symbols.get(editor.buffer().path()))
-            .and_then(|(_, symbols)| Some(path(symbols, editor.cursor()).get(part)?.start));
-        if let Some(start) = start {
-            self.reach(start, None, true);
-        }
+    /// Структура файла `path`, если сервер её прислал.
+    pub(crate) fn symbols(&self, path: &std::path::Path) -> Option<&FileSymbols> {
+        self.symbols.get(path)
     }
 }
 

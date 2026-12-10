@@ -20,16 +20,13 @@ use lsp_types::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use crate::{
-    app::App,
-    lsp::{
-        self,
-        language_servers::{PendingRequest, Service},
-    },
+use crate::lsp::{
+    self,
+    language_servers::{PendingRequest, Service},
 };
 
 /// Глубже стольких звеньев иерархия не проходится: защита от петли.
-pub(super) const DEPTH: usize = 32;
+pub(crate) const DEPTH: usize = 32;
 
 /// Тип в ответе сервера: файл и место имени (строка и позиция в единицах UTF-16).
 pub(crate) type TypeKey = (PathBuf, Cursor);
@@ -73,7 +70,7 @@ pub(crate) fn types(result: Option<&DocumentSymbolResponse>) -> Vec<Type> {
     found
 }
 
-fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
+pub(crate) fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
     for symbol in symbols {
         let children = symbol.children.as_deref().unwrap_or_default();
         if TYPES.contains(&symbol.kind) {
@@ -111,7 +108,7 @@ pub(crate) enum Step {
 }
 
 /// Добавляет вопрос `step` в `steps`, если его там нет.
-pub(super) fn want(steps: &mut Vec<Step>, step: Step) {
+pub(crate) fn want(steps: &mut Vec<Step>, step: Step) {
     if !steps.contains(&step) {
         steps.push(step);
     }
@@ -128,6 +125,78 @@ pub(crate) struct Hierarchy {
     pub(crate) items: BTreeMap<TypeKey, Option<TypeHierarchyItem>>,
     pub(crate) supers: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
     pub(crate) subs: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
+}
+
+impl crate::lang::Lang {
+    /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ.
+    pub(crate) fn hierarchy_answered(&mut self, step: Step, result: Value) {
+        let known = &mut self.defs.hierarchy;
+        match step {
+            Step::Outline(file) => {
+                let answer = lsp::parse::<DocumentSymbolRequest>(result).flatten();
+                known.files.insert(file, Some(types(answer.as_ref())));
+            }
+            Step::Prepare(file, at) => {
+                let answer = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
+                let key = (file, at);
+                match answer.and_then(|items| items.into_iter().next()) {
+                    Some(item) => {
+                        known.items.insert(key, Some(item));
+                    }
+                    // Для сервера здесь не тип: ни родителей, ни наследников.
+                    None => {
+                        known.supers.insert(key.clone(), Some(Vec::new()));
+                        known.subs.insert(key, Some(Vec::new()));
+                    }
+                }
+            }
+            Step::Supers(key) => {
+                let answer = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
+                let linked = known.remember(answer);
+                known.supers.insert(key, Some(linked));
+            }
+            Step::Subs(key) => {
+                let answer = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
+                let linked = known.remember(answer);
+                known.subs.insert(key, Some(linked));
+            }
+        }
+    }
+
+    /// Структура текста вкладки `file` от сервера: о родителях и наследниках её классов
+    /// спросят заново.
+    pub(crate) fn outlined(&mut self, file: PathBuf, found: Vec<Type>) {
+        let known = &mut self.defs.hierarchy;
+        known.forget_file(&file);
+        known.files.insert(file, Some(found));
+    }
+
+    /// Спрашивает сервер `service` о недостающем `steps`.
+    pub(crate) fn ask_hierarchy(&mut self, service: &mut Service, steps: Vec<Step>) {
+        self.defs.hierarchy.ask(service, steps);
+    }
+
+    /// Файлы `paths` изменились на диске: их типы (кроме открытых во вкладках `tabs`, их типы -
+    /// из текста) и вся иерархия забываются. `true` - было что забыть.
+    pub(crate) fn forget_hierarchy<'a>(
+        &mut self,
+        paths: impl IntoIterator<Item = &'a Path>,
+        tabs: &crate::editor::Tabs,
+    ) -> bool {
+        let known = &mut self.defs.hierarchy;
+        let stale = (paths.into_iter())
+            .filter(|path| tabs.index_of(path).is_none())
+            .filter(|path| known.files.remove(*path).is_some())
+            .count();
+        if stale == 0 {
+            return false;
+        }
+        known.items.clear();
+        known.supers.clear();
+        known.subs.clear();
+
+        true
+    }
 }
 
 impl Hierarchy {
@@ -259,104 +328,10 @@ fn document(file: &Path) -> TextDocumentIdentifier {
     TextDocumentIdentifier::new(lsp::uri(file))
 }
 
-impl App {
-    /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ. Знаки всех
-    /// вкладок пересчитываются, недостающее спрашивается.
-    pub(crate) fn answered_hierarchy(&mut self, step: Step, result: Value) {
-        let known = &mut self.lang.defs.hierarchy;
-        match step {
-            Step::Outline(file) => {
-                let answer = lsp::parse::<DocumentSymbolRequest>(result).flatten();
-                known.files.insert(file, Some(types(answer.as_ref())));
-            }
-            Step::Prepare(file, at) => {
-                let answer = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
-                let key = (file, at);
-                match answer.and_then(|items| items.into_iter().next()) {
-                    Some(item) => {
-                        known.items.insert(key, Some(item));
-                    }
-                    // Для сервера здесь не тип: ни родителей, ни наследников.
-                    None => {
-                        known.supers.insert(key.clone(), Some(Vec::new()));
-                        known.subs.insert(key, Some(Vec::new()));
-                    }
-                }
-            }
-            Step::Supers(key) => {
-                let answer = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
-                let linked = known.remember(answer);
-                known.supers.insert(key, Some(linked));
-            }
-            Step::Subs(key) => {
-                let answer = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
-                let linked = known.remember(answer);
-                known.subs.insert(key, Some(linked));
-            }
-        }
-        self.resolve_tabs();
-    }
-
-    /// Структура текста вкладки `file` от сервера: о родителях и наследниках её классов
-    /// спрашивается заново.
-    pub(crate) fn tab_outlined(&mut self, file: PathBuf, found: Vec<Type>) {
-        let known = &mut self.lang.defs.hierarchy;
-        known.forget_file(&file);
-        known.files.insert(file.clone(), Some(found));
-        self.resolve(&file);
-    }
-
-    /// Пересчитывает знаки у методов вкладки `path` по тому, что известно об иерархии, и
-    /// спрашивает готовый сервер о недостающем.
-    pub(crate) fn resolve(&mut self, path: &Path) {
-        let Some(index) = self.tabs.index_of(path) else {
-            return;
-        };
-        let root = self.files.tree().root().to_owned();
-        let steps = self.lang.raise(path, &root);
-        self.redraw();
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        if !self.tabs[index].buffer().is_supported() {
-            return;
-        }
-        let service = self.lsp.ready(language, true);
-        if let Some(service) = service.filter(|service| service.abilities.hierarchy) {
-            self.lang.defs.hierarchy.ask(service, steps);
-        }
-    }
-
-    /// Знаки у методов всех вкладок пересчитываются.
-    pub(crate) fn resolve_tabs(&mut self) {
-        let open: Vec<PathBuf> = (self.tabs.iter())
-            .map(|editor| editor.buffer().path().to_owned())
-            .collect();
-        open.iter().for_each(|path| self.resolve(path));
-    }
-
-    /// Файлы `paths` изменились на диске: их типы и вся иерархия забываются, вкладки
-    /// спрашивают заново. Типы вкладок - из их текста, о нём спросят после перечитывания.
-    pub(crate) fn forget_hierarchy<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        let known = &mut self.lang.defs.hierarchy;
-        let tabs = &self.tabs;
-        let stale = (paths.into_iter())
-            .filter(|path| tabs.index_of(path).is_none())
-            .filter(|path| known.files.remove(*path).is_some())
-            .count();
-        if stale == 0 {
-            return;
-        }
-        known.items.clear();
-        known.supers.clear();
-        known.subs.clear();
-        self.resolve_tabs();
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::App;
     use crate::app::{Event, LspEvent};
     use crate::lsp::language_servers::ServerCapabilities;
     use serde_json::json;

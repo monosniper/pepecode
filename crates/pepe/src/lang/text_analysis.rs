@@ -5,10 +5,8 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::lang::{
     semantic_tokens::Token,
-    syntax::{self, Colors, Contracts, Language, Request},
+    syntax::{self, Colors, Contracts, Request},
 };
-use crate::text::{Text, t};
-use crate::{app::App, viewers::ViewKind};
 
 /// Поток подсветки, отвечающий событием `Highlighted`.
 pub(crate) fn highlighter(proxy: &crate::app::Proxy) -> std::sync::mpsc::Sender<Request> {
@@ -24,192 +22,6 @@ pub(crate) fn piece_colorer(
     syntax::pieces::start(proxy.map(|(path, colors)| {
         crate::app::Event::Lang(crate::app::LangEvent::FileColored(path, colors))
     }))
-}
-
-impl App {
-    /// Поставлены грамматики: поток подсветки начинается заново (прежний помнит грамматики,
-    /// которых не было), вкладки подсвечиваются снова.
-    pub(crate) fn restart_highlighting(&mut self) {
-        self.lang.syntax = Some(highlighter(&self.proxy));
-        self.lang.pieces = piece_colorer(&self.proxy);
-        for index in 0..self.tabs.len() {
-            self.highlight(index);
-        }
-    }
-
-    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
-    /// порога.
-    pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs[index].buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.chrome.settings().languages[language.module()]);
-
-        language.filter(|language| buffer.len_bytes() <= language.limit())
-    }
-
-    /// Текст вкладки `index` новый (открыт, изменён, перечитан): он уходит в предпросмотр,
-    /// потоку подсветки (цвета приходят событием `Highlighted`; файл выключенного языка и файл
-    /// больше порога остаются без цветов), языковому серверу и на проверку.
-    pub(crate) fn text_changed(&mut self, index: usize) {
-        if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
-            return;
-        }
-        self.follow_text(index);
-        self.ask_preview();
-        self.highlight(index);
-        self.sync_server(index);
-        self.check_soon(index);
-    }
-
-    /// Всё известное о тексте вкладки `index` по номерам строк (цвета, токены, знаки у номеров,
-    /// замечания, авторы, изменённые строки, подсказки в коде) едет вслед за правками до ответов
-    /// о нём.
-    pub(super) fn follow_text(&mut self, index: usize) {
-        let buffer = self.tabs[index].buffer();
-        let path = buffer.path().to_owned();
-        let moves = self
-            .lang
-            .text_facts
-            .entry(path.clone())
-            .or_default()
-            .follow(buffer);
-        self.follow_problems(&path, &moves);
-        self.show_inlays(index);
-    }
-
-    /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
-    /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
-    /// Скрытые вкладки ждут показа.
-    pub(crate) fn ask_preview(&mut self) {
-        let Some(buffer) = self
-            .tabs
-            .get(self.tabs.active())
-            .map(pepe_core::Editor::buffer)
-        else {
-            return;
-        };
-        let path = buffer.path();
-        if !self.viewers.preview_shown()
-            || !crate::viewers::preview::has(path)
-            || !ViewKind::of(path).edits_text()
-        {
-            return;
-        }
-        let parsed = self.lang.text_facts.entry(path.to_owned()).or_default();
-        if parsed.preview_asked == Some(buffer.revision()) {
-            return;
-        }
-        parsed.preview_asked = Some(buffer.revision());
-        if buffer.len_bytes() > crate::viewers::preview::LIMIT {
-            parsed.preview = Some(crate::viewers::preview::too_large());
-            return self.redraw();
-        }
-        self.viewers.parse_preview(&self.proxy, buffer.snapshot());
-    }
-
-    /// Предпросмотр файла `path` разобран.
-    pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
-        if self.tabs.index_of(&path).is_some() {
-            let known = self.lang.text_facts.entry(path).or_default();
-            known.preview = Some(crate::viewers::preview::keep_last(
-                known.preview.as_ref(),
-                ready,
-            ));
-        }
-        self.redraw();
-    }
-
-    /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
-    /// разбором.
-    fn highlight(&mut self, index: usize) {
-        let buffer = self.tabs[index].buffer();
-        let Some(language) = self.language(index) else {
-            let had =
-                (self.lang.text_facts.get_mut(buffer.path())).is_some_and(TextFacts::forget_syntax);
-            if had && index == self.tabs.active() {
-                self.redraw();
-            }
-            return;
-        };
-        let text = buffer.snapshot();
-        let sent =
-            (self.lang.syntax.as_ref()).map(|syntax| syntax.send(Request { language, text }));
-        if sent.is_some_and(|sent| sent.is_err()) {
-            // Поток завершён паникой: она уже в логе. Новые просьбы не шлются, а прежние цвета
-            // и знаки снимаются: без него они разошлись бы с текстом.
-            self.lang.syntax = None;
-            self.lang.text_facts.values_mut().for_each(|parsed| {
-                parsed.forget_syntax();
-            });
-            self.fail(t(Text::HighlightStopped).into());
-        }
-    }
-
-    /// Цвета подсветки файла `path` для текста с номером `revision`. Ответ для текста, уже
-    /// изменённого, тоже применяется со сдвигом вслед за правками: за ним идёт ответ для
-    /// нынешнего.
-    pub(crate) fn colored(
-        &mut self,
-        path: PathBuf,
-        revision: u64,
-        colored: Result<syntax::ParseResult, String>,
-    ) {
-        // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
-        let Some(index) = self
-            .tabs
-            .index_of(&path)
-            .filter(|&index| self.language(index).is_some())
-        else {
-            return;
-        };
-        match colored {
-            Ok(syntax::ParseResult {
-                colors,
-                folds,
-                contracts,
-            }) => {
-                let buffer = self.tabs[index].buffer();
-                let fresh = TextFacts {
-                    foldable: Arc::new(folds),
-                    contracts: Arc::new(contracts),
-                    ..TextFacts::default()
-                }
-                .caught_up(revision, buffer);
-                let parsed = self.lang.text_facts.entry(path.clone()).or_default();
-                (parsed.foldable, parsed.contracts) = (fresh.foldable, fresh.contracts);
-                (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
-                self.follow_text(index);
-                if index == self.tabs.active() {
-                    self.redraw();
-                }
-            }
-            Err(error) => self.fail(error),
-        }
-    }
-
-    /// Семантические токены файла `file` с номером текста `revision` пришли от сервера.
-    pub(crate) fn tokens_arrived(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        tokens: Vec<crate::lang::semantic_tokens::Token>,
-    ) {
-        let Some(index) =
-            (self.tabs.index_of(&file)).filter(|&index| self.language(index).is_some())
-        else {
-            return;
-        };
-        let lines = self.tabs[index].buffer().line_count();
-        self.lang.text_facts.entry(file.clone()).or_default().tokens = Some(Tokens {
-            revision,
-            lines,
-            tokens: tokens.into(),
-        });
-        self.follow_text(index);
-        if index == self.tabs.active() {
-            self.redraw();
-        }
-    }
 }
 
 /// Семантические токены сервера и текст, к которому они относятся: его номер и число строк.
@@ -502,6 +314,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+    use crate::app::App;
 
     #[test]
     fn large_file_gets_a_note_instead_of_a_preview() {
