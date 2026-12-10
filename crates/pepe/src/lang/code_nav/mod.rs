@@ -73,17 +73,6 @@ impl App {
         }
     }
 
-    /// Срок подсказки о переходе: вышедший гасит её, иначе - когда проснуться ради неё.
-    pub(crate) fn told_due(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let until = self.lang.defs.nav_hint.as_ref()?.until;
-        if until > now {
-            return Some(until);
-        }
-        self.hide_nav_hint();
-
-        None
-    }
-
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
         let text = self.lang.defs.nav_hint.as_ref()?.text.clone();
@@ -560,8 +549,10 @@ mod tests {
         );
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
-        assert!(app.told_due(now).is_some() && app.lang.defs.nav_hint.is_some());
-        assert_eq!(app.told_due(now + TOLD * 2), None);
+        app.deadlines(now);
+        let due = crate::app::Component::next_deadline(&app.lang);
+        assert!(due.is_some() && app.lang.defs.nav_hint.is_some());
+        app.deadlines(now + TOLD * 2);
         assert!(app.lang.defs.nav_hint.is_none());
     }
 

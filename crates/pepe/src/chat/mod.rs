@@ -2,7 +2,6 @@
 //! текстом стенограммы: он дописывается в файл и уходит окну, которое показывает этот файл
 //! во вкладке.
 
-use crate::app::ClaudeEvent;
 pub(crate) mod chats;
 
 use std::{
@@ -402,17 +401,6 @@ fn tool_summary(value: &Value) -> String {
     match line.char_indices().nth(BRIEF) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_owned(),
-    }
-}
-
-impl crate::app::App {
-    /// Событие чатов Claude: сохранённые чаты, событие чата, запуск.
-    pub(crate) fn on_claude(&mut self, event: ClaudeEvent) {
-        match event {
-            ClaudeEvent::Chats(chats) => self.listed(chats),
-            ClaudeEvent::Chat(script, told) => self.on_chat_update(&script, told),
-            ClaudeEvent::Launched(script, launch) => self.launched(script, launch),
-        }
     }
 }
 

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
 
-use crate::app::App;
+use crate::editor::Tabs;
 use crate::project::session::{Session, entry};
 
 /// Сколько закрытых файлов проекта помнят своё место.
@@ -24,7 +24,7 @@ pub(crate) struct Placement {
 
 impl Placement {
     /// Место редактора `editor`; `None` - помнить нечего: начало файла или не текст.
-    fn of(editor: &Editor) -> Option<Self> {
+    pub(crate) fn of(editor: &Editor) -> Option<Self> {
         let placement = Self {
             carets: editor
                 .carets()
@@ -48,7 +48,7 @@ impl Placement {
     }
 
     /// Ставит место в редактор `editor`; место за концом укороченного файла прижимается к нему.
-    fn put(&self, editor: &mut Editor) {
+    pub(crate) fn put(&self, editor: &mut Editor) {
         editor.apply(Command::Carets(self.carets.clone()));
         for &(head, last) in &self.folds {
             editor.apply(Command::Fold(head, last));
@@ -176,34 +176,26 @@ impl Session {
     }
 }
 
-impl App {
-    /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как были.
-    pub(crate) fn recall_placement(&mut self, index: usize) {
-        let path = self.tabs[index].buffer().path();
-        let Some((_, placement)) = (self.session.places.iter()).find(|(kept, _)| kept == path)
-        else {
-            return;
-        };
-        placement.put(&mut self.tabs[index]);
-    }
+/// Строки мест для сеанса: закрытые файлы, затем вкладки.
+pub(crate) fn places_text(session: &Session, tabs: &Tabs) -> Vec<u8> {
+    let open = |path: &Path| tabs.index_of(path).is_some();
+    let closed = (session.places.iter())
+        .filter(|(path, _)| !open(path))
+        .map(|(path, placement)| (path.as_path(), placement.clone()));
+    let tabs =
+        (tabs.iter()).filter_map(|editor| Some((editor.buffer().path(), Placement::of(editor)?)));
 
-    /// Вкладка `editor` закрывается: её место помнится.
-    pub(crate) fn remember_placement(&mut self, editor: &Editor) {
-        (self.session).remember(editor.buffer().path(), Placement::of(editor));
-    }
+    (closed.chain(tabs))
+        .flat_map(|(path, placement)| entry(&format!("place {}", placement.word()), path))
+        .collect()
+}
 
-    /// Строки мест для сеанса: закрытые файлы, затем вкладки.
-    pub(crate) fn places_text(&self) -> Vec<u8> {
-        let open = |path: &Path| self.tabs.index_of(path).is_some();
-        let closed = (self.session.places.iter())
-            .filter(|(path, _)| !open(path))
-            .map(|(path, placement)| (path.as_path(), placement.clone()));
-        let tabs = (self.tabs.iter())
-            .filter_map(|editor| Some((editor.buffer().path(), Placement::of(editor)?)));
+impl Session {
+    /// Место файла `path`, каким оно было при закрытии его вкладки.
+    pub(crate) fn placement(&self, path: &Path) -> Option<&Placement> {
+        let found = self.places.iter().find(|(kept, _)| kept == path);
 
-        (closed.chain(tabs))
-            .flat_map(|(path, placement)| entry(&format!("place {}", placement.word()), path))
-            .collect()
+        found.map(|(_, placement)| placement)
     }
 }
 
@@ -214,6 +206,7 @@ mod tests {
     use pepe_core::Buffer;
 
     use super::*;
+    use crate::app::App;
     use crate::project::session::Resume;
 
     fn at(line: usize, column: usize) -> Cursor {

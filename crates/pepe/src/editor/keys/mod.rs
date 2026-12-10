@@ -159,7 +159,7 @@ impl App {
             KeyOwner::Permit(allowed) => {
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
-                    self.talk.answer_permit(allowed);
+                    self.claude(crate::chat::chats::Claude::Permit(allowed));
                     self.redraw();
                 }
 
@@ -212,8 +212,8 @@ impl App {
         if self.chrome.setup_shown() {
             return self.setup_key(&event.logical_key);
         }
-        if self.is_welcome() {
-            return self.welcome_key(&event.logical_key, event.repeat);
+        if crate::project::welcome::is_welcome(&self.files, &self.tabs) {
+            return self.welcome_key(event.logical_key.clone(), event.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.busy.opening() {
@@ -338,7 +338,7 @@ impl App {
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
-            'a' if self.mouse.modifiers().alt_key() => self.toggle_blame(),
+            'a' if self.mouse.modifiers().alt_key() => self.git(crate::vcs::Git::ToggleBlame),
             'a' if self.files.browsing() && !self.find.listing() => {
                 self.files.mark_all();
                 self.redraw();
@@ -363,7 +363,7 @@ impl App {
             'y' => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
             'a' => self.apply_silently(Command::SelectAll, ScrollAfter::Stay),
             'c' | 'x' | 'v' => self.exchange(letter),
-            'o' if !repeat => self.choose(),
+            'o' if !repeat => self.project(crate::project::welcome::Project::Choose),
             'f' if shift => self.ask(PromptKind::Grep),
             'f' => self.ask(PromptKind::Find),
             'r' if shift => self.ask_replace(PromptKind::Grep),
@@ -372,7 +372,7 @@ impl App {
             'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
                 if self.files.has_project() {
-                    self.list_chats();
+                    self.claude(crate::chat::chats::Claude::List);
                 }
             }
             'l' if CHATS => self.ask_chat(),
@@ -383,7 +383,9 @@ impl App {
             'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
-            'm' if shift && self.review.base().is_some() => self.review(true),
+            'm' if shift && self.review.base().is_some() => {
+                self.git(crate::vcs::Git::Review { list: true })
+            }
             'm' if shift => self.ask(PromptKind::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.

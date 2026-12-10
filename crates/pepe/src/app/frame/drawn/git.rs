@@ -25,11 +25,19 @@ fn committed(dir: &Path, files: &[&str]) {
     git(dir, &[&author[..], &["commit", "-q", "-m", "a"]].concat());
 }
 
+/// Спрашивает у git ветки и состояния файлов открытого проекта сейчас, без задержки.
+fn ask_statuses(app: &mut App) {
+    let root = app.files.tree().root().to_owned();
+    app.git(crate::vcs::Git::Project(root));
+}
+
 /// Ждёт ответа git о состояниях файлов и отдаёт его окну.
 fn take_statuses(app: &mut App, events: &Receiver<Event>) {
     loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Vcs(statuses @ VcsEvent::Statuses(..)) => return app.on_vcs(statuses),
+            Event::Vcs(statuses @ VcsEvent::Statuses(..)) => {
+                return app.git(crate::vcs::Git::Done(statuses));
+            }
             _ => continue,
         }
     }
@@ -70,7 +78,7 @@ fn names_in_tabs_and_tree_take_the_git_status_color_and_folders_with_changes_are
     fs::write(dir.join("edited.rs"), "y\n").unwrap();
     fs::write(dir.join("src/inner.rs"), "y\n").unwrap();
     git(&dir, &["add", "--", "added.rs"]);
-    app.git_status();
+    ask_statuses(&mut app);
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
     let (modified, added, untracked) = (
@@ -116,7 +124,7 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
     let names = ["a.rs"];
     let (dir, mut app, events) = project(1400, &names, &names, "x\n");
     committed(&dir, &names);
-    app.git_status();
+    ask_statuses(&mut app);
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
     let text = color(&app, "text");
@@ -130,8 +138,8 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
             _ => continue,
         }
     }
-    let due = app.review.status_at().expect("вопрос назначен");
-    app.status_due(due);
+    let due = crate::app::Component::next_deadline(&app.review).expect("вопрос назначен");
+    app.deadlines(due);
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
     let modified = color(&app, "modified");
@@ -139,5 +147,5 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
         drawn::text_color(&in_tabs(&app, &list), "a.rs"),
         Some(modified)
     );
-    assert!(app.review.status_at().is_none());
+    assert!(crate::app::Component::next_deadline(&app.review).is_none());
 }

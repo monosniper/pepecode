@@ -234,7 +234,7 @@ impl App {
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));
         self.invalidate(&sorted, lost);
-        self.status_soon();
+        self.git(crate::vcs::Git::StatusSoon);
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.

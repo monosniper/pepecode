@@ -673,7 +673,8 @@ mod tests {
         assert_eq!(known.method_marks[0].line, 4);
         let class = &known.classes[0];
         assert_eq!((class.at, class.methods[0].1), (at(2, 6), at(4, 13)));
-        let authors = app.authors().expect("авторы сдвинуты, а не сняты");
+        let authors = crate::lang::git_facts::authors(&app.review, &app.tabs, &app.lang)
+            .expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
         let (underlines, starts) = &app.lang.problems.underlined[&path];
         assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);

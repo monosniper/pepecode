@@ -2,11 +2,11 @@
 //! рядам и их прокрутка.
 
 use crate::app::{FileEvent, ViewEvent};
+use crate::chat::chats::Claude;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use pepe_core::{Buffer, Editor};
@@ -102,10 +102,7 @@ impl App {
         self.history.jump_target = None;
         self.tabs.panes.aside.take_if(|aside| aside == path);
         self.history.skip_history.remove(path);
-        self.talk.forget_waiting(path);
-        if self.talk.has_chat(path) {
-            self.stop_chat(path);
-        }
+        self.claude(Claude::TabClosed(path.to_owned()));
         self.fail(message);
     }
 
@@ -161,8 +158,8 @@ impl App {
                 .panes
                 .opened(&mut self.tabs.active, at, right, len);
             self.text_changed(at);
-            self.blame(at);
-            self.diff(at);
+            self.ask_blame(at);
+            self.ask_diff(at);
             let path = self.tabs.list[at].buffer().path().to_owned();
             self.remap_problems(&path);
             if ViewKind::of(&path) == ViewKind::Video {
@@ -171,7 +168,10 @@ impl App {
 
             at
         });
-        self.put_rescued(index);
+        let path = self.tabs[index].buffer().path().to_owned();
+        self.project(crate::project::welcome::Project::Rescue(
+            crate::project::rescue::Rescue::Take(path),
+        ));
         // Первый открытый файл языка: нет грамматики - окошко нехватки; сервер запускается.
         if let Some(language) = self.language(index) {
             self.need_grammar(language);
@@ -190,7 +190,8 @@ impl App {
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
         let path = self.tabs.list[index].buffer().path().to_owned();
-        self.script_shown(&path);
+        let command = self.chrome.settings().claude.clone();
+        self.claude(Claude::ScriptShown(path, command));
         // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
         // была показана.
         if let Some(shown) = self
@@ -310,10 +311,12 @@ impl App {
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(crate) fn remove_tab(&mut self, index: usize) {
         let closed = self.tabs.list.remove(index);
-        self.remember_placement(&closed);
+        let placement = crate::project::places::Placement::of(&closed);
+        let path = closed.buffer().path().to_owned();
+        self.project(crate::project::welcome::Project::Remember(path, placement));
         (self.tabs.panes).closed(&mut self.tabs.active, index, self.tabs.list.len());
         let path = closed.buffer().path();
-        self.stop_chat(path);
+        self.claude(Claude::TabClosed(path.to_owned()));
         self.forget_path(path);
         if let Some(dir) = path.parent() {
             self.unwatch(&[dir.to_owned()]);
@@ -351,7 +354,7 @@ impl App {
         self.ask_preview();
 
         self.slide_tabs(0, true);
-        self.blink_start = Instant::now();
+        self.blink.restart();
         self.redraw();
     }
 

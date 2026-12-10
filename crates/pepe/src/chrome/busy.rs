@@ -1,8 +1,12 @@
 //! Фоновая работа: что идёт (подписи в строке статуса), с какого времени и кадр знака работы.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use crate::app::{Component, Effects, Handles};
 use crate::chrome::status::BackgroundWork;
+
+/// Время одного кадра вращающегося знака работы.
+const SPIN: Duration = Duration::from_millis(120);
 
 #[derive(Default)]
 pub(crate) struct Busy {
@@ -15,17 +19,14 @@ pub(crate) struct Busy {
 }
 
 impl Busy {
-    /// Работа идёт: время, с которого она идёт без перерыва, ставится при её начале.
-    pub(crate) fn mark_start(&mut self) {
-        self.since = match self.is_empty() {
-            true => None,
-            false => self.since.or(Some(Instant::now())),
-        };
-    }
-
-    /// Кадр знака работы, нарисованный последним.
-    pub(crate) fn drawn_spinner_frame(&self) -> Option<usize> {
-        self.drawn_spinner_frame
+    /// Работа идёт: время, с которого она идёт без перерыва, ставится при её начале; знак
+    /// начинает с первого кадра.
+    fn mark_start(&mut self) {
+        if self.is_empty() {
+            (self.since, self.drawn_spinner_frame) = (None, None);
+        } else if self.since.is_none() {
+            self.since = Some(Instant::now());
+        }
     }
 
     pub(crate) fn spin_drawn(&mut self, frame: Option<usize>) {
@@ -39,12 +40,16 @@ impl Busy {
 
     pub(crate) fn start(&mut self, work: BackgroundWork) {
         self.work.push((work, Instant::now()));
+        self.mark_start();
     }
 
     /// Закончилась одна работа `work`; `false` - такой не шло.
     pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
         let at = self.work.iter().position(|&(known, _)| known == work);
-        at.map(|at| self.work.remove(at)).is_some()
+        let finished = at.map(|at| self.work.remove(at)).is_some();
+        self.mark_start();
+
+        finished
     }
 
     /// Работа `work` идёт (`on`) или нет; идущая сохраняет время начала.
@@ -54,6 +59,7 @@ impl Busy {
             true => {}
             false => self.work.retain(|&(known, _)| known != work),
         }
+        self.mark_start();
     }
 
     pub(crate) fn has(&self, work: BackgroundWork) -> bool {
@@ -81,6 +87,56 @@ impl Busy {
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
     pub(crate) fn opening(&self) -> bool {
         self.has(BackgroundWork::Opening)
+    }
+
+    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
+    pub(crate) fn spinner_frame(&self) -> Option<(usize, Instant)> {
+        let since = self.since().filter(|_| !self.is_empty())?;
+        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+
+        Some((frame as usize, since + SPIN * (frame + 1)))
+    }
+}
+
+/// Сообщение о фоновой работе.
+pub(crate) enum Work {
+    /// Началась работа: её подпись стоит в строке статуса, пока не придёт её событие.
+    Start(BackgroundWork),
+    /// Работа идёт или нет.
+    Set(BackgroundWork, bool),
+}
+
+impl Handles<Work> for Busy {
+    fn handle(&mut self, message: Work, fx: &mut Effects) {
+        match message {
+            Work::Start(work) => self.start(work),
+            Work::Set(work, on) => self.set(work, on),
+        }
+        fx.redraw();
+    }
+}
+
+impl Component for Busy {
+    fn name(&self) -> &'static str {
+        "busy"
+    }
+
+    /// Смена кадра знака после нарисованного: знак вращается, пока идёт работа.
+    fn next_deadline(&self) -> Option<Instant> {
+        let since = self.since.filter(|_| !self.is_empty())?;
+        let drawn = self.drawn_spinner_frame.map_or(0, |frame| frame + 1);
+
+        Some(since + SPIN * drawn as u32)
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+        self.drawn_spinner_frame = self.spinner_frame().map(|(frame, _)| frame);
+        fx.redraw();
+    }
+
+    /// Идущая работа - чужая: её подписи снимают события фоновых потоков.
+    fn reset_after_panic(&mut self, _: &mut Effects) {
+        self.drawn_spinner_frame = None;
     }
 }
 

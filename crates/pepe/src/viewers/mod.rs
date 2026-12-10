@@ -2,7 +2,6 @@
 //! что о таком виде известно, лежит в одном месте по пути файла: закрытие и переименование
 //! вкладки трогают одну запись.
 
-use crate::app::ViewEvent;
 pub(crate) mod archive;
 pub(crate) mod archive_viewer;
 pub(crate) mod pdf;
@@ -374,36 +373,6 @@ impl App {
 
     pub(crate) fn shown_pdf_mut(&mut self) -> Option<&mut PdfView> {
         self.shown_view_mut()?.as_pdf_mut()
-    }
-}
-
-impl App {
-    /// Событие просмотрщиков: картинки, видео, PDF, архивы.
-    pub(crate) fn on_view(&mut self, event: ViewEvent) {
-        match event {
-            ViewEvent::PictureDecoded(path, pictured) => {
-                let failure = self.viewers.picture_decoded(path, pictured);
-                self.report(failure);
-            }
-            ViewEvent::PdfOpened(path, opened) => {
-                let failure = self.viewers.pdf_opened(path, opened);
-                self.report(failure);
-            }
-            ViewEvent::PdfPage(path, job, picture) => {
-                if self.viewers.pdf_page(&path, job, picture) {
-                    self.redraw();
-                }
-            }
-            ViewEvent::ArchiveOpened(path, format) => {
-                self.viewers.archive_opened(path, format);
-                self.redraw();
-            }
-            ViewEvent::ArchiveListed(path, listing, target) => {
-                self.archive_listed(path, listing, target);
-            }
-            ViewEvent::Unpacked(path, done, next) => self.unpacked(path, done, next),
-            ViewEvent::Video(path, frame, info) => self.video(path, frame, info),
-        }
     }
 }
 

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
+    app::frame::paint_views,
     chrome::{Chrome, menu},
-    editor::frame::paint_views,
     lang::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
@@ -22,23 +22,23 @@ pub(super) fn editor(
 ) {
     let (scale, area) = (sheet.scale, sheet.layout.pane);
     let tabs = parts.tabs;
-    let editor = tabs.list.get(tabs.active);
+    let editor = tabs.get(tabs.active());
     let grepping = scene.grepping;
     let behind = match scene.from {
-        Some(index) => tabs.list.get(index),
+        Some(index) => tabs.get(index),
         None => editor.filter(|_| !grepping),
     };
     let mut pane = sheet.pixels.canvas(area);
     let animation = (scene.animated.as_ref())
-        .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
-        .map(|(_, index)| *index);
+        .filter(|(path, ..)| behind.is_some_and(|editor| editor.buffer().path() == path))
+        .map(|&(_, index, due)| (index, due));
     viewers.frame_drawn(animation);
     let shown_picture = behind.and_then(|editor| viewers.picture(editor.buffer().path()));
     let room = (area.width, area.height);
     let shot = shown_picture.map(|view| paint::ImageView {
         picture: &view.picture,
         zoom: view.zoom_in(room),
-        frame: animation.unwrap_or(0),
+        frame: animation.map_or(0, |(index, _)| index),
         video: view.video.is_some(),
     });
     painter.pane(
@@ -73,7 +73,7 @@ pub(super) fn editor(
     if scene.welcome {
         let session = parts.session;
         painter.welcome(&mut pane, scale, session.recent(), session.picked());
-    } else if tabs.list.is_empty() {
+    } else if tabs.is_empty() {
         painter.empty_editor(&mut pane, scale);
     }
     // Поиск по файлу - окошком в правом верхнем углу редактора.
@@ -149,7 +149,7 @@ pub(super) fn preview(
 ) {
     let tabs = parts.tabs;
     let area = sheet.layout.preview;
-    let Some(editor) = tabs.list.get(tabs.active).filter(|_| area.width > 0) else {
+    let Some(editor) = tabs.get(tabs.active()).filter(|_| area.width > 0) else {
         return;
     };
     let scale = sheet.scale;

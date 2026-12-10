@@ -106,21 +106,6 @@ impl Lang {
             .or(self.hint.hovered_word)
     }
 
-    /// Срок подсказки о слове.
-    pub(crate) fn hover_deadline(&self) -> Option<Instant> {
-        self.hint.hover_deadline
-    }
-
-    /// Срок подсказки о слове наступил к `now`: он снимается.
-    pub(crate) fn hover_due(&mut self, now: Instant) -> bool {
-        self.hint.hover_deadline.take_if(|at| *at <= now).is_some()
-    }
-
-    /// Файлы, проверки которых созрели к `now`, и ближайший оставшийся срок.
-    pub(crate) fn take_due_checks(&mut self, now: Instant) -> (Vec<PathBuf>, Option<Instant>) {
-        self.checks.take_due(now)
-    }
-
     /// Проект сменился: замечания своих проверок и отметки проверенного забываются.
     pub(crate) fn forget_checks(&mut self) {
         self.checks.checked.clear();
@@ -178,5 +163,44 @@ impl Lang {
         self.problems.underlined.remove(path);
         self.signature.take_if(|shown| shown.file == path);
         self.symbols.remove(path);
+    }
+}
+
+impl crate::app::Component for Lang {
+    fn name(&self) -> &'static str {
+        "lang"
+    }
+
+    /// Подсказка о слове, проверка после набора, конец подсказки о переходе.
+    fn next_deadline(&self) -> Option<Instant> {
+        let told = self.defs.nav_hint.as_ref().map(|told| told.until);
+
+        (self.hint.hover_deadline.into_iter())
+            .chain(self.checks.due.values().copied())
+            .chain(told)
+            .min()
+    }
+
+    fn on_deadline(&mut self, now: Instant, fx: &mut crate::app::Effects) {
+        if self.hint.hover_deadline.take_if(|at| *at <= now).is_some()
+            && let Some(word) = self.hint.hovered_word
+        {
+            fx.push(crate::app::Effect::AskHover(word));
+        }
+        let (due, _) = self.checks.take_due(now);
+        if !due.is_empty() {
+            fx.push(crate::app::Effect::CheckFiles(due));
+        }
+        if (self.defs.nav_hint.as_ref()).is_some_and(|told| told.until <= now) {
+            self.defs.nav_hint = None;
+            fx.redraw();
+        }
+    }
+
+    /// Подсказки у слова, о переходе и параметров гаснут; известное о тексте остаётся.
+    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+        self.hint = Default::default();
+        (self.defs.nav_hint, self.signature) = (None, None);
+        fx.redraw();
     }
 }

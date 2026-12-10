@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
-    editor::{frame::paint_views, pointer::Mouse},
+    app::frame::paint_views,
+    editor::pointer::Mouse,
     files::panel_view::paint_panel,
     paint::{self, Painter},
     viewers::{BarTexts, Viewers},
@@ -30,26 +31,30 @@ pub(super) fn tabs(
     painter.title(&mut title, scale, heading, sheet.maximized);
     let own = &scene.own;
     let mut strip = sheet.pixels.canvas(tabs_area);
-    let places = (tabs.active.saturating_sub(own.start), tabs.top, own.start);
-    let ghost = tabs.tab_animation.ghost.map(|(index, _)| index);
+    let places = (
+        tabs.active().saturating_sub(own.start),
+        tabs.top(),
+        own.start,
+    );
+    let ghost = tabs.tab_animation().ghost.map(|(index, _)| index);
     let moved = |span: &Range<usize>| {
-        let shifts = tabs.tab_animation.shifts.get(span.clone()).unwrap_or(&[]);
+        let shifts = tabs.tab_animation().shifts.get(span.clone()).unwrap_or(&[]);
         let hidden = ghost.filter(|index| span.contains(index));
         (shifts, hidden.map(|index| index - span.start))
     };
     let focused = !files.browsing();
     // Подсказка вкладки под указателем - путь файла; на протяжке её нет.
     let tab_tip = match mouse.hovered_target() {
-        paint::Target::Tab(index, false) if tabs.drag.is_none() => {
+        paint::Target::Tab(index, false) if tabs.tab_drag().is_none() => {
             let home = crate::platform::home().unwrap_or_default();
-            (tabs.list.get(index)).map(|tab| {
+            (tabs.get(index)).map(|tab| {
                 crate::infra::util::located(tab.buffer().path(), files.tree().root(), &home)
             })
         }
         _ => None,
     };
     let tab_tip = tab_tip.as_deref();
-    let shown_tabs = &tabs.list[own.clone()];
+    let shown_tabs = &tabs[own.clone()];
     painter.tabs(
         &mut strip,
         scale,
@@ -60,7 +65,7 @@ pub(super) fn tabs(
         tab_tip,
     );
     if let (Some((layout, index)), Some(other)) = (&scene.other_parts, &scene.other) {
-        let editor = &tabs.list[*index];
+        let editor = &tabs[*index];
         let path = editor.buffer().path();
         let mut pane = sheet.pixels.canvas(layout.pane);
         let room = (layout.pane.width, layout.pane.height);
@@ -79,8 +84,8 @@ pub(super) fn tabs(
         }
         let span = &scene.other_span;
         let mut strip = sheet.pixels.canvas(layout.tabs);
-        let places = (index - span.start, tabs.panes.other_top, span.start);
-        let others = &tabs.list[span.clone()];
+        let places = (index - span.start, tabs.panes().other_top, span.start);
+        let others = &tabs[span.clone()];
         painter.tabs(
             &mut strip,
             scale,
@@ -96,7 +101,7 @@ pub(super) fn tabs(
     }
     let blame = sheet.layout.blame;
     if let (Some(editor), Some(blames), true) =
-        (tabs.list.get(tabs.active), &scene.authors, blame.width > 0)
+        (tabs.get(tabs.active()), &scene.authors, blame.width > 0)
     {
         painter.authors(&mut sheet.pixels.canvas(blame), scale, blames, editor);
     }
@@ -110,7 +115,7 @@ pub(super) fn panel(
     parts: &ReadOnlyOwners,
 ) {
     let (scale, files) = (sheet.scale, parts.files);
-    let editor = parts.tabs.list.get(parts.tabs.active);
+    let editor = parts.tabs.get(parts.tabs.active());
     paint_panel(
         painter,
         (&mut *sheet.pixels.frame, sheet.pixels.stride, &sheet.layout),

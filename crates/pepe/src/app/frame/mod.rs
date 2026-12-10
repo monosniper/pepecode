@@ -8,18 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Command, Editor};
+use pepe_core::Editor;
 
-use crate::{
-    app::{App, BLINK},
-    chrome::menu,
-    viewers,
-    viewers::pdf_viewer,
-};
-use crate::{
-    editor::scroll::Scroller,
-    paint::{self, Canvas, Painter},
-};
+use crate::paint::{self, Canvas, Painter};
+use crate::{app::App, chrome::menu, viewers, viewers::pdf_viewer};
 
 mod draw;
 #[cfg(test)]
@@ -73,12 +65,12 @@ impl App {
             .map(|(_, word)| word);
         let shown = self
             .tabs
-            .get(self.tabs.active)
+            .get(self.tabs.active())
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.find.found();
-            decor.note = self.note();
-            decor.changed = self.changed();
+            decor.note = crate::lang::git_facts::note(&self.tabs, &self.lang);
+            decor.changed = crate::lang::git_facts::changed(&self.tabs, &self.lang);
         }
 
         decor
@@ -100,7 +92,8 @@ impl App {
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        self.caret = self.caret_drawn() && caret(self.focused, now - self.blink_start);
+        let drawn = self.caret_drawn();
+        self.blink.frame(drawn, now);
         let spun = self.busy.spinner_frame().map(|(frame, _)| frame);
         self.busy.spin_drawn(spun);
         self.derive();
@@ -108,30 +101,18 @@ impl App {
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.animate_tabs(now);
-        // Доезды листают вкладку, которую начали листать; её панель закрылась - доезды стоят.
-        if self.tabs.scroll_target.is_some()
-            && self.tabs.scroll_target != self.tabs.panes.shown_other()
-        {
-            self.tabs.set_scroll_target(None);
-        }
-        let rolled = self.tabs.scroll_target.unwrap_or(self.tabs.active);
-        // `slide` берёт всё приложение: доезд вбок на время шага вынут из него.
-        let mut sideways =
-            std::mem::replace(&mut self.tabs.horizontal_scroller, Scroller::new(now));
-        sideways.animate(now, |columns| self.slide(rolled, columns));
-        self.tabs.horizontal_scroller = sideways;
-        let mut editor = self.tabs.list.get_mut(rolled);
-        (self.tabs.scroller).animate(now, |lines| {
-            (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
+        let rolled = self.tabs.rolled();
+        // Сколько колонок вкладки уходит за край: столько можно листать вбок.
+        let room = self.sheet(rolled).and_then(|(area, scale)| {
+            let editor = self.tabs.get(rolled)?;
+            let visible = self.painter.text_columns(area.width, scale, editor);
+
+            Some(editor.buffer().longest_line() as f64 - visible)
         });
-        if let Some(editor) = self.tabs.list.get(self.tabs.active)
-            && std::mem::replace(&mut self.tabs.shown, editor.top()) != editor.top()
-        {
-            self.tabs.scrolled = Some(now);
-        }
-        if self.bar(now) == 0 {
-            self.tabs.scrolled = None;
-        }
+        let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
+        let text = (self.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
+        self.tabs
+            .glide(now, (rolled, room), (held, text), bar_alpha);
 
         gliding
     }
@@ -139,7 +120,8 @@ impl App {
     /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
     /// ряды вкладок.
     pub(crate) fn derive(&mut self) {
-        let blamed = self.authors().is_some();
+        let blamed =
+            crate::lang::git_facts::authors(&self.review, &self.tabs, &self.lang).is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self
@@ -148,7 +130,7 @@ impl App {
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview = self.viewers.preview_shown() && previewed && !self.find.grepping();
         self.split.viewer = self.viewing();
-        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active);
+        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active());
         self.split.island = self
             .tabs
             .shown()
@@ -164,7 +146,7 @@ impl App {
         }
         let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
 
-        bar_alpha(held, self.tabs.scrolled.map(|at| now - at))
+        bar_alpha(held, self.tabs.scrolled().map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
@@ -249,12 +231,6 @@ pub(crate) fn paint_views(
     }
 }
 
-/// Виден ли курсор спустя `elapsed` после последнего действия с ним:
-/// в окне без фокуса он не мигает.
-pub(crate) fn caret(focused: bool, elapsed: Duration) -> bool {
-    !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
-}
-
 /// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
 /// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
 pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
@@ -272,10 +248,7 @@ pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 mod tests {
     use super::*;
     use crate::search::prompt::PromptKind;
-    use crate::{
-        app::{next_wake, tests::with_tab},
-        search::prompt::Prompt,
-    };
+    use crate::{app::tests::with_tab, search::prompt::Prompt};
 
     #[test]
     fn caret_blinks_only_where_it_is_drawn() {
@@ -286,23 +259,6 @@ mod tests {
         app.chrome.set_setup(None);
         app.open_prompt(Prompt::new(PromptKind::Grep, String::new()));
         assert!(app.find.grepping() && !app.caret_drawn());
-        let now = Instant::now();
-        let later = now + Duration::from_secs(5);
-        assert_eq!(next_wake(now, None, None, Some(later)), Some(later));
-        assert_eq!(next_wake(now, None, Some(now), None), None);
-        assert_eq!(
-            next_wake(now, Some(now), None, Some(later)),
-            Some(now + BLINK)
-        );
-    }
-
-    #[test]
-    fn caret_blinks_only_in_a_focused_window() {
-        assert!(caret(true, Duration::ZERO));
-        assert!(caret(true, BLINK - Duration::from_millis(1)));
-        assert!(!caret(true, BLINK));
-        assert!(caret(true, BLINK * 2));
-        assert!(caret(false, BLINK));
     }
 
     #[test]

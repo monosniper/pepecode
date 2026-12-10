@@ -18,7 +18,7 @@ use winit::{
 
 use crate::paint;
 use crate::text::{Text, t};
-use crate::vcs::{branch_review::Target, git};
+use crate::vcs::{Git, branch_review::Target, git};
 use crate::{
     app::App,
     editor::{
@@ -235,10 +235,10 @@ impl App {
         self.open_prompt(Prompt::new(ask, selected));
         match ask {
             PromptKind::File => self.index(),
-            PromptKind::Branch => self.branches(),
+            PromptKind::Branch => self.git(Git::Branches),
             PromptKind::Checkout => {
-                self.branches();
-                self.heads();
+                self.git(Git::Branches);
+                self.git(Git::Heads);
             }
             _ => {}
         }
@@ -418,7 +418,7 @@ impl App {
                 let name = picked.or(typed);
                 self.dismiss();
                 name.into_iter()
-                    .for_each(|name| self.view(Target::Branch(name)));
+                    .for_each(|name| self.git(Git::View(Target::Branch(name))));
             }
             Some(PromptKind::Review) => {
                 let link = (self.find.prompt.as_ref())
@@ -426,7 +426,7 @@ impl App {
                     .unwrap_or_default();
                 self.dismiss();
                 match git::review(&link) {
-                    Some(review) => self.view(Target::Review(review)),
+                    Some(review) => self.git(Git::View(Target::Review(review))),
                     None => self.show_notice(t(Text::NotReviewLink).into()),
                 }
             }
@@ -441,7 +441,12 @@ impl App {
                     });
                 self.dismiss();
                 if let Some((name, remote)) = picked {
-                    self.checkout(name, remote);
+                    let dirty = self.tabs.any_dirty();
+                    self.git(Git::Checkout {
+                        name,
+                        remote,
+                        dirty,
+                    });
                 }
             }
             Some(PromptKind::Chat) => self.tell(),

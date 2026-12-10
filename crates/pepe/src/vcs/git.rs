@@ -2,7 +2,6 @@
 //! (blame), ссылки на merge request и pull request, изменённые строки и переход между ними,
 //! сброс ответов git в общем кэше. Команды запускают фоновые потоки окна.
 
-use crate::app::VcsEvent;
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 use crate::infra::process;
@@ -275,35 +274,6 @@ impl super::Vcs {
         match files {
             Some(files) => files.iter().for_each(|file| answers.changed(file)),
             None => answers.clear(),
-        }
-    }
-}
-
-impl crate::app::App {
-    /// Событие git: ветки, просмотр ветки, авторы строк, изменённые строки и файлы.
-    pub(crate) fn on_vcs(&mut self, event: VcsEvent) {
-        match event {
-            VcsEvent::Branches(names) => self.branched(names),
-            VcsEvent::Heads(head, locals, repo) => self.headed(head, locals, repo),
-            VcsEvent::Switched(switched) => self.switched(switched),
-            VcsEvent::ReviewReady(viewed) => {
-                self.review.viewed();
-                match viewed {
-                    Ok((root, base, label)) => {
-                        self.redraw();
-                        self.launch(root, base, Some(label));
-                    }
-                    Err(error) => self.fail(error),
-                }
-            }
-            VcsEvent::ReviewStep(step) => {
-                self.review.step(step);
-                self.redraw();
-            }
-            VcsEvent::BlameReady(path, asked, lines) => self.blame_ready(path, asked, lines),
-            VcsEvent::ReviewChangedLines(path, lines) => self.marked(path, lines),
-            VcsEvent::ReviewFiles(hits, statuses) => self.reviewed(hits, statuses),
-            VcsEvent::Statuses(asked, statuses) => self.statuses_ready(asked, statuses),
         }
     }
 }

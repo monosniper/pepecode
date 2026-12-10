@@ -1,10 +1,7 @@
 //! Тексты строки статуса и шапок: фоновая работа, выделение, шапка панели файлов, шаги
 //! просмотра ветки, итоги записи.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
 use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
@@ -70,7 +67,6 @@ impl BackgroundWork {
 
 /// Кадры знака фоновой работы и время одного кадра.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
-const SPIN: Duration = Duration::from_millis(120);
 
 impl App {
     /// Высота шапки панели файлов: без проекта шапки нет.
@@ -324,8 +320,7 @@ pub(crate) fn tally(saved: Vec<(PathBuf, Result<u64, SaveError>)>) -> SaveSummar
 impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     pub(crate) fn begin(&mut self, work: BackgroundWork) {
-        self.busy.start(work);
-        self.redraw();
+        self.send(|app| &mut app.busy, crate::chrome::busy::Work::Start(work));
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
@@ -359,13 +354,6 @@ impl App {
 }
 
 impl crate::chrome::busy::Busy {
-    /// Кадр вращающегося знака фоновой работы и время следующего кадра.
-    pub(crate) fn spinner_frame(&self) -> Option<(usize, Instant)> {
-        let since = self.since().filter(|_| !self.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
-
-        Some((frame as usize, since + SPIN * (frame + 1)))
-    }
     /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
     pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
         let spent = self.spent(BackgroundWork::Viewing);

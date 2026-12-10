@@ -1,0 +1,243 @@
+//! Маршрутизация просьб к компонентам: из представлений других компонентов собираются
+//! сообщения, которые компоненту нужны целиком.
+
+use std::path::PathBuf;
+
+use pepe_core::{Command, Cursor};
+
+use super::{App, component::isolated};
+use crate::{
+    chat::chats::Claude, editor::commands::ScrollAfter, lang::git_facts,
+    search::prompt::PromptKind, vcs::Git,
+};
+
+impl App {
+    /// Сообщение компоненту git.
+    pub(crate) fn git(&mut self, message: Git) {
+        self.send(|app| &mut app.review, message);
+    }
+
+    /// Сообщение компоненту сеанса.
+    pub(crate) fn project(&mut self, message: crate::project::welcome::Project) {
+        self.send(|app| &mut app.session, message);
+    }
+
+    /// Клавиша на стартовом экране: видно столько строк недавних, сколько входит в область
+    /// редактора.
+    pub(crate) fn welcome_key(&mut self, key: winit::keyboard::Key, repeat: bool) {
+        let Some((area, scale)) = self.pane_frame() else {
+            return;
+        };
+        let fit = crate::paint::welcome_fit(area.height, scale);
+        self.project(crate::project::welcome::Project::WelcomeKey { key, repeat, fit });
+    }
+
+    /// Убирает проект `root` из списка недавних; открытый проект остаётся.
+    pub(crate) fn forget_recent(&mut self, root: PathBuf) {
+        let current = self.files.tree().root().to_owned();
+        self.project(crate::project::welcome::Project::Forget { root, current });
+    }
+
+    /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
+    pub(crate) fn empty_click(&mut self, item: crate::paint::EmptyItem) {
+        match item {
+            crate::paint::EmptyItem::File => self.ask(PromptKind::File),
+            crate::paint::EmptyItem::Grep => self.ask(PromptKind::Grep),
+        }
+    }
+
+    /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как
+    /// были при закрытии.
+    pub(crate) fn recall_placement(&mut self, index: usize) {
+        let path = self.tabs[index].buffer().path();
+        if let Some(placement) = self.session.placement(path) {
+            placement.put(&mut self.tabs[index]);
+        }
+    }
+
+    /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
+    pub(crate) fn open_log(&mut self) {
+        if let Some(state) = crate::platform::state() {
+            self.open_file(state.join("pepe.log"));
+        }
+    }
+
+    /// Восстановленный текст файла `path` встаёт во вкладку вместо прочитанного.
+    pub(super) fn put_rescued(&mut self, path: &std::path::Path, text: String) {
+        let Some(index) = self.tabs.index_of(path) else {
+            return;
+        };
+        let editor = &mut self.tabs[index];
+        if !editor.buffer().is_supported() {
+            return;
+        }
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert(text));
+        let start = Cursor { line: 0, column: 0 };
+        editor.apply(Command::Place {
+            cursor: start,
+            select: false,
+        });
+        self.text_changed(index);
+        self.redraw();
+    }
+
+    /// Сообщение компоненту чатов.
+    pub(crate) fn claude(&mut self, message: Claude) {
+        self.send(|app| &mut app.talk, message);
+    }
+
+    /// Enter в строке сообщения: текст - чату показанной стенограммы или новому чату в
+    /// каталоге проекта.
+    pub(crate) fn tell(&mut self) {
+        let text = (self.take_prompt())
+            .map(|prompt| prompt.field.text)
+            .unwrap_or_default();
+        self.redraw();
+        let shown = self.tabs.shown().map(|editor| {
+            let buffer = editor.buffer();
+            let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
+
+            (buffer.path().to_owned(), first)
+        });
+        let root = self.files.tree().root().to_owned();
+        let command = self.chrome.settings().claude.clone();
+        self.claude(Claude::Tell {
+            text,
+            shown,
+            root,
+            command,
+        });
+    }
+
+    /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
+    pub(super) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
+        if self.find.prompt().is_some() {
+            return;
+        }
+        if chats.is_empty() {
+            return self.show_notice(crate::text::t(crate::text::Text::NoSavedChats).into());
+        }
+        self.offer(chats);
+        self.focus(true);
+        self.redraw();
+    }
+
+    /// Дописывает текст во вкладку стенограммы `script`. Вид, в котором был виден её конец,
+    /// идёт за текстом; курсор и выделение остаются на местах.
+    pub(super) fn transcribe(&mut self, script: &std::path::Path, text: String) {
+        let Some(index) = self.tabs.index_of(script) else {
+            return;
+        };
+        let shown = index == self.tabs.active();
+        let editor = &mut self.tabs[index];
+        let (last, top) = ((editor.rows() - 1) as f64, editor.top());
+        editor.apply(Command::Append(text));
+        if let (Some(surface), true) = (&self.surface, shown) {
+            let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
+            if last < top + page {
+                let grown = (editor.rows() - 1) as f64;
+                editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
+            }
+            self.redraw();
+        }
+    }
+
+    /// Авторы строк файла вкладки `index`. О тексте с несохранёнными правками git не
+    /// спрашивают: он знает только записанный.
+    pub(crate) fn ask_blame(&mut self, index: usize) {
+        let editor = &self.tabs[index];
+        if !editor.buffer().is_supported() || editor.is_dirty() {
+            return;
+        }
+        let (path, revision) = (
+            editor.buffer().path().to_owned(),
+            editor.buffer().revision(),
+        );
+        let shown = index == self.tabs.active();
+        self.git(Git::Blame {
+            path,
+            revision,
+            shown,
+        });
+    }
+
+    /// Строки файла вкладки `index`, изменённые от ревизии просмотра.
+    pub(crate) fn ask_diff(&mut self, index: usize) {
+        let path = self.tabs[index].buffer().path().to_owned();
+        self.git(Git::Diff(path));
+    }
+
+    /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
+    pub(crate) fn blame_shown(&mut self) {
+        if git_facts::blame_missing(&self.tabs, &self.lang) {
+            self.ask_blame(self.tabs.active());
+        }
+    }
+
+    /// Ветки origin сменились: открытый выбор ветки пересобирает список, выбор остаётся на
+    /// той же ветке.
+    pub(super) fn branches_changed(&mut self) {
+        if !self
+            .find
+            .asking(&[PromptKind::Branch, PromptKind::Checkout])
+        {
+            return;
+        }
+        let hits = self.find.hits();
+        let picked = hits.get(self.find.hit()).map(|hit| hit.label.clone());
+        self.refresh();
+        let kept =
+            picked.and_then(|picked| (self.find.hits().iter()).position(|hit| hit.label == picked));
+        self.find.pick_hit(kept.unwrap_or(0));
+        self.skip_group_header();
+    }
+
+    /// Строки файла `path`, изменённые от ревизии просмотра; `first` - курсор только что
+    /// открытого файла встаёт на первую из них.
+    pub(super) fn changed_lines(&mut self, path: PathBuf, lines: Vec<usize>, first: bool) {
+        if self.tabs.index_of(&path).is_none() {
+            return;
+        }
+        let start = Cursor { line: 0, column: 0 };
+        let fresh = (self.tabs.shown())
+            .is_some_and(|editor| editor.buffer().path() == path && editor.cursor() == start);
+        let line = lines.first().copied().filter(|_| fresh && first);
+        let done = isolated(&mut self.lang, |lang, _| lang.changed_lines(path, lines));
+        let fx = self.settle(done);
+        self.run_effects(fx);
+        match line {
+            Some(line) => self.apply_silently(
+                Command::Place {
+                    cursor: Cursor { line, column: 0 },
+                    select: false,
+                },
+                ScrollAfter::Reveal,
+            ),
+            None => self.redraw(),
+        }
+    }
+
+    /// Список веток для строки выбора ветки по набранному.
+    pub(crate) fn offer_branches(&mut self) {
+        let typed = (self.find.prompt())
+            .map(|prompt| prompt.field.text.clone())
+            .unwrap_or_default();
+        let (hits, first) = self.review.branch_list(&typed);
+        self.offer(hits);
+        self.find.pick_hit(first);
+    }
+
+    /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
+    /// места показанного файла, по кругу.
+    pub(crate) fn jump_to_change(&mut self, step: isize) {
+        let Some(editor) = self.tabs.shown() else {
+            return;
+        };
+        let changed = git_facts::changed(&self.tabs, &self.lang);
+        match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
+            Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
+            None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),
+        }
+    }
+}

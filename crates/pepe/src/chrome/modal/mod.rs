@@ -14,6 +14,7 @@ use winit::{
 pub(crate) use drag::ModalDrag;
 
 use crate::paint::{self, Focus, ModalSpot, Role};
+use crate::project::{rescue::Rescue, welcome::Project};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
@@ -515,8 +516,12 @@ impl App {
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
             Kind::Trash(..) => {}
-            Kind::Rescued(found) if button == RESTORE => self.restore(found),
-            Kind::Rescued(_) if button == DROP_RESCUED => self.discard_rescued(),
+            Kind::Rescued(found) if button == RESTORE => {
+                self.project(Project::Rescue(Rescue::Restore(found)));
+            }
+            Kind::Rescued(_) if button == DROP_RESCUED => {
+                self.project(Project::Rescue(Rescue::Discard));
+            }
             Kind::Rescued(_) => {}
             Kind::Reread(path, encoding) if button == GO => self.reread(path, encoding),
             Kind::Unencodable(asked) if button == GO => {

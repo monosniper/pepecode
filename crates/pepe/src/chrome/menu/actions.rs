@@ -331,7 +331,7 @@ impl App {
             _ => None,
         };
         if let Some(root) = root.cloned() {
-            self.forget_recent(&root);
+            self.forget_recent(root);
         }
     }
 
@@ -440,9 +440,9 @@ impl App {
             Kind::Completion(_) => self.insert_completion(menu, row),
             Kind::Projects(projects) => match projects.get(item) {
                 Some(root) => self.switch_project(root.clone()),
-                None => self.choose(),
+                None => self.project(crate::project::welcome::Project::Choose),
             },
-            Kind::Recent(root) => self.forget_recent(&root),
+            Kind::Recent(root) => self.forget_recent(root),
             Kind::Places { mut places, .. } if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
                 match aside {
@@ -494,7 +494,7 @@ impl App {
             }
             Kind::Imports(..) => {}
             Kind::Actions(actions) => match actions.get(item) {
-                Some(Action::Blame) => self.toggle_blame(),
+                Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
                 Some(Action::Cut) => self.exchange('x'),
                 Some(Action::Copy) => self.exchange('c'),
                 Some(Action::Paste) => self.exchange('v'),

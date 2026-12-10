@@ -40,7 +40,7 @@ impl App {
 
         !self.chrome.setup_shown()
             && self.question().is_none()
-            && !Self::is_script(path)
+            && !crate::chat::chats::is_script(path)
             && viewers::ViewKind::of(path).edits_text()
     }
 
@@ -83,7 +83,7 @@ impl App {
         self.tabs.scroller.stop();
         self.tabs.horizontal_scroller.stop();
         self.tabs.scroll_target = None;
-        self.blink_start = Instant::now();
+        self.blink.restart();
         let (before, caret) = (editor.state(), editor.cursor());
         let changed = editor.apply(command);
         let moved = editor.cursor() != caret;

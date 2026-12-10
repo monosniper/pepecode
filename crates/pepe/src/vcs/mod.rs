@@ -7,55 +7,163 @@ pub(crate) mod connections;
 pub(crate) mod git;
 mod status;
 
-use crate::app::VcsEvent;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use pepe_core::{Command, Cursor};
 use pepe_ui::git_status::GitStatuses;
 
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{App, Event},
-    chrome::status::BackgroundWork,
-    editor::commands::ScrollAfter,
-    lang::text_analysis::TextFacts,
+    app::{Effect, Effects, Event, Handles, VcsEvent},
+    chrome::{busy::Work, status::BackgroundWork},
     search::prompt::{Hit, PromptKind},
 };
 use crate::{
     infra::answers::{Key, Shared},
     infra::process::{LOCAL, call},
     vcs::branch_review::{NETWORK, Target, prepare},
-    vcs::git::{about, next_change},
+    vcs::git::about,
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
 const RECENT: usize = 3;
 
-impl App {
-    /// Спрашивает у git в фоновом потоке, кто менял строки файла вкладки `index`; ответ приходит
-    /// событием `BlameReady`. Подпись строки под курсором видна всегда, колонка авторов - когда
-    /// включена. Файл вне репозитория остаётся без подписей. О тексте с несохранёнными правками
-    /// git не спрашивают: он знает только записанный.
-    pub(crate) fn blame(&mut self, index: usize) {
-        let buffer = self.tabs[index].buffer();
-        if !buffer.is_supported() || self.tabs[index].is_dirty() {
+/// Сообщение компоненту git.
+pub(crate) enum Git {
+    /// Открыт проект с этим корнем (пустой - проекта нет): спрашиваются ветки и состояния.
+    Project(PathBuf),
+    /// Состояния файлов могли смениться: git спросят через задержку.
+    StatusSoon,
+    /// Перечитать текущую ветку и локальные ветки.
+    Heads,
+    /// Перечитать ветки origin для строки выбора ветки.
+    Branches,
+    /// Переключить проект на ветку; `dirty` - в редакторе есть несохранённые правки.
+    Checkout {
+        name: String,
+        remote: bool,
+        dirty: bool,
+    },
+    /// Открыть ветку или запрос на слияние в окне просмотра.
+    View(Target),
+    /// Перечитать изменённые от ревизии просмотра файлы; `list` - показать их списком.
+    Review { list: bool },
+    /// Спросить строки файла, изменённые от ревизии просмотра.
+    Diff(PathBuf),
+    /// Спросить авторов строк файла с текстом номер `revision`; `shown` - вкладка показана.
+    Blame {
+        path: PathBuf,
+        revision: u64,
+        shown: bool,
+    },
+    /// Ctrl+Alt+A: колонка авторов строк.
+    ToggleBlame,
+    /// Итог фонового вопроса git.
+    Done(VcsEvent),
+}
+
+impl Handles<Git> for Vcs {
+    fn handle(&mut self, message: Git, fx: &mut Effects) {
+        match message {
+            Git::Project(root) => {
+                self.root = root;
+                self.heads(fx);
+                self.git_status(fx);
+            }
+            Git::StatusSoon => self.status_soon(),
+            Git::Heads => self.heads(fx),
+            Git::Branches => self.branches(fx),
+            Git::Checkout {
+                name,
+                remote,
+                dirty,
+            } => self.checkout(name, remote, dirty, fx),
+            Git::View(target) => self.view(target, fx),
+            Git::Review { list } => self.review(list, fx),
+            Git::Diff(path) => self.diff(path, fx),
+            Git::Blame {
+                path,
+                revision,
+                shown,
+            } => self.blame(path, revision, shown, fx),
+            Git::ToggleBlame => {
+                self.blaming = !self.blaming;
+                fx.push(Effect::BlameShown);
+                fx.redraw();
+            }
+            Git::Done(event) => self.done(event, fx),
+        }
+    }
+}
+
+impl Vcs {
+    /// Есть открытый проект.
+    fn has_project(&self) -> bool {
+        !self.root.as_os_str().is_empty()
+    }
+
+    /// Итог фонового вопроса git.
+    fn done(&mut self, event: VcsEvent, fx: &mut Effects) {
+        match event {
+            VcsEvent::Branches(names) => self.branched(names, fx),
+            VcsEvent::Heads(head, locals, repo) => {
+                (self.head, self.local_names, self.repo) = (head, locals, repo);
+                if self.repo {
+                    fx.push(Effect::NeedGit);
+                }
+                fx.push(Effect::RefreshPrompt(&[PromptKind::Checkout]));
+                fx.redraw();
+            }
+            VcsEvent::Switched(switched) => {
+                // Файлы под вкладками и деревом сменились вместе с веткой.
+                fx.push(Effect::Resync);
+                match switched {
+                    Ok(name) => fx.push(Effect::Done(Phrase::BranchIs(&name).to_string())),
+                    Err(error) => fx.push(Effect::Fail(error)),
+                }
+            }
+            VcsEvent::ReviewReady(viewed) => {
+                self.viewing = None;
+                match viewed {
+                    Ok((root, base, label)) => {
+                        fx.redraw();
+                        fx.push(Effect::Launch(root, base, Some(label)));
+                    }
+                    Err(error) => fx.push(Effect::Fail(error)),
+                }
+            }
+            VcsEvent::ReviewStep(step) => {
+                self.viewing = self.viewing.map(|_| step);
+                fx.redraw();
+            }
+            VcsEvent::BlameReady(path, asked, lines) => {
+                fx.push(Effect::Blamed(path, asked, lines));
+            }
+            VcsEvent::ReviewChangedLines(path, lines) => {
+                let first = self.base.is_some();
+                fx.push(Effect::ChangedLines(path, lines, first));
+            }
+            VcsEvent::ReviewFiles(hits, statuses) => self.reviewed(hits, statuses, fx),
+            VcsEvent::Statuses(asked, statuses) => {
+                if asked == self.status_question && self.statuses != statuses {
+                    self.statuses = statuses;
+                    fx.redraw();
+                }
+            }
+        }
+    }
+
+    /// Спрашивает у git в фоновом потоке, кто менял строки файла `path`; ответ приходит
+    /// событием `BlameReady`. Скрытой вкладке авторы не нужны: их спросят, когда она покажется.
+    fn blame(&mut self, path: PathBuf, revision: u64, shown: bool, fx: &mut Effects) {
+        self.blame_question += 1;
+        let asked = self.blame_question;
+        fx.push(Effect::BlameAsked(path.clone(), asked, revision, shown));
+        if !shown {
             return;
         }
-        let path = buffer.path().to_owned();
-        self.review.blame_question += 1;
-        let (asked, proxy) = (self.review.blame_question, self.proxy.clone());
-        let parsed = self.lang.text_facts_entry(path.clone());
-        (parsed.blame_asked, parsed.blame_text) = (asked, buffer.revision());
-        // Скрытой вкладке авторы строк не нужны: их спросят, когда она покажется.
-        if index != self.tabs.active() {
-            parsed.blame = None;
-            return;
-        }
-        let (answers, key) = (
-            self.review.answers.clone(),
-            Key::file(path.clone(), "blame".into()),
-        );
-        crate::infra::guard::spawn("авторы строк", move || {
+        let key = Key::file(path.clone(), "blame".into());
+        let answers = self.answers.clone();
+        fx.spawn("авторы строк", move |proxy| {
             // Файл вне репозитория - пустой ответ: авторов у его строк нет.
             let fetch = || about(&path, &["blame", "--porcelain", "--"], LOCAL);
             answers.answer(
@@ -70,122 +178,19 @@ impl App {
         });
     }
 
-    /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
-    pub(crate) fn blame_shown(&mut self) {
-        let shown = self
-            .tabs
-            .get(self.tabs.active())
-            .map(|editor| editor.buffer().path());
-        let known = shown
-            .and_then(|path| self.lang.text_facts(path))
-            .is_some_and(|parsed| parsed.blame.is_some());
-        if shown.is_some() && !known {
-            self.blame(self.tabs.active());
-        }
-    }
-
-    /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
-    /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними.
-    pub(crate) fn blame_ready(&mut self, path: PathBuf, asked: u64, lines: git::Blames) {
-        let Some(index) = self.tabs.index_of(&path) else {
-            return;
-        };
-        let parsed = self.lang.text_facts_entry(path);
-        if parsed.blame_asked == asked {
-            // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
-            // в каждом кадре без прохода по строкам.
-            let recorded = lines.iter().any(Option::is_some);
-            let fresh = TextFacts {
-                blame: Some(Arc::new(if recorded { lines } else { Vec::new() })),
-                ..TextFacts::default()
-            };
-            parsed.blame = (fresh.caught_up(parsed.blame_text, self.tabs[index].buffer())).blame;
-            self.redraw();
-        }
-    }
-
-    /// Ctrl+Alt+A и строка меню: показывает или прячет колонку авторов строк.
-    pub(crate) fn toggle_blame(&mut self) {
-        self.review.blaming = !self.review.blaming;
-        self.blame_shown();
-        self.redraw();
-    }
-
-    /// Авторы строк показанного файла для колонки авторов: она включена и показан текст файла
-    /// из репозитория. Строки, вставленные после записи, без автора.
-    pub(crate) fn authors(&self) -> Option<Arc<git::Blames>> {
-        if !self.review.blaming {
-            return None;
-        }
-        let editor = self.tabs.shown()?;
-
-        // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self
-            .lang
-            .text_facts(editor.buffer().path())?
-            .blame
-            .as_ref()?;
-
-        (!blames.is_empty()).then(|| blames.clone())
-    }
-
-    /// Подпись строки под курсором: кто и когда менял её последним.
-    pub(crate) fn note(&self) -> Option<(usize, String)> {
-        let editor = self.tabs.shown()?;
-        let line = editor.cursor().line;
-        let blames = self
-            .lang
-            .text_facts(editor.buffer().path())?
-            .blame
-            .as_ref()?;
-        let blame = blames.get(line)?.as_ref()?;
-        let date = git::date(blame.time);
-
-        Some((
-            line,
-            format!("{}, {date} · {}", blame.author, blame.summary),
-        ))
-    }
-
-    /// Строки показанного файла, изменённые от ревизии просмотра.
-    pub(crate) fn changed(&self) -> Arc<Vec<usize>> {
-        let editor = self.tabs.shown();
-        let parsed = editor.and_then(|editor| self.lang.text_facts(editor.buffer().path()));
-
-        parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
-    }
-
-    /// Пришли текущая ветка, локальные ветки и есть ли у проекта git (`repo`); открытый выбор
-    /// ветки показывает их, нет программы git - окошко нехватки.
-    pub(crate) fn headed(&mut self, head: String, locals: Vec<String>, repo: bool) {
-        (self.review.head, self.review.local_names, self.review.repo) = (head, locals, repo);
-        self.need_git();
-        let asking = self.find.asking(&[PromptKind::Checkout]);
-        if asking {
-            self.refresh();
-        }
-        self.redraw();
-    }
-
-    /// Ветка переключена или нет: файлы под вкладками и деревом сменились вместе с ней.
-    pub(crate) fn switched(&mut self, switched: Result<String, String>) {
-        self.outdate_all();
-        self.sync();
-        self.heads();
-        match switched {
-            Ok(name) => self.done(Phrase::BranchIs(&name).to_string()),
-            Err(error) => self.fail(error),
-        }
+    /// Колонка авторов строк включена.
+    pub(crate) fn blaming(&self) -> bool {
+        self.blaming
     }
 
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
-    pub(crate) fn heads(&self) {
-        if !self.files.has_project() || self.review.base.is_some() {
+    fn heads(&self, fx: &mut Effects) {
+        if !self.has_project() || self.base.is_some() {
             return;
         }
-        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
-        proxy.spawn(move || {
+        let root = self.root.clone();
+        fx.background(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
             let locals = git::run(
@@ -208,30 +213,18 @@ impl App {
         });
     }
 
-    /// Список окошка веток: недавние (последние по коммиту локальные), локальные по алфавиту,
-    /// затем ветки origin, которых локально нет; набранный текст отбирает подходящие.
-    /// Строка-заголовок группы веткой не является.
-    pub(crate) fn offer_branches(&mut self) {
-        let typed = self
-            .find
-            .prompt()
-            .map(|prompt| prompt.field.text.clone())
-            .unwrap_or_default();
-        let fits = |name: &&String| crate::search::fuzzy::find(&typed, name).is_some();
-        let recent: Vec<&String> = self
-            .review
-            .local_names
-            .iter()
+    /// Список окошка веток для набранного `typed`: недавние (последние по коммиту локальные),
+    /// локальные по алфавиту, затем ветки origin, которых локально нет; строка-заголовок
+    /// группы веткой не является. Второе - строка, на которую встаёт выбор: первая ветка.
+    pub(crate) fn branch_list(&self, typed: &str) -> (Vec<Hit>, usize) {
+        let fits = |name: &&String| crate::search::fuzzy::find(typed, name).is_some();
+        let recent: Vec<&String> = (self.local_names.iter())
             .take(RECENT)
             .filter(fits)
             .collect();
-        let mut locals: Vec<&String> = self.review.local_names.iter().filter(fits).collect();
+        let mut locals: Vec<&String> = self.local_names.iter().filter(fits).collect();
         locals.sort();
-        let remote = self
-            .review
-            .branch_names
-            .iter()
-            .filter(|name| !self.review.local_names.contains(name));
+        let remote = (self.branch_names.iter()).filter(|name| !self.local_names.contains(name));
         let remote: Vec<&String> = remote.filter(fits).collect();
         let mut hits: Vec<Hit> = Vec::new();
         let counts = (locals.len(), remote.len());
@@ -257,25 +250,24 @@ impl App {
                 letters: Vec::new(),
             }));
         }
-        // Выбор встаёт на первую ветку, а не на заголовок группы.
         let first = (hits.iter())
             .position(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title));
-        self.offer(hits);
-        self.find.pick_hit(first.unwrap_or(0));
+
+        (hits, first.unwrap_or(0))
     }
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
     /// с сервера и заводится локально. Итог приходит событием `Switched`.
-    pub(crate) fn checkout(&mut self, name: String, remote: bool) {
+    fn checkout(&mut self, name: String, remote: bool, dirty: bool, fx: &mut Effects) {
         if !git::is_branch(&name) {
-            return self.show_notice(Phrase::BadBranchName(&name).to_string());
+            return fx.push(Effect::Notice(Phrase::BadBranchName(&name).to_string()));
         }
-        if self.tabs.any_dirty() {
-            return self.show_notice(t(Text::SaveBeforeBranch).into());
+        if dirty {
+            return fx.push(Effect::Notice(t(Text::SaveBeforeBranch).into()));
         }
-        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
-        self.begin(BackgroundWork::Switching);
-        proxy.spawn(move || {
+        let root = self.root.clone();
+        fx.push(Effect::Busy(Work::Start(BackgroundWork::Switching)));
+        fx.background(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
             let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
             let tracked = format!("origin/{name}");
@@ -299,16 +291,17 @@ impl App {
     /// Сервер только читается: в репозитории проекта ничего не меняется. Списки приходят
     /// событием `Branches`. Пока идёт прежнее чтение, новое не начинается: строка выбора
     /// показывает уже известные ветки, а список с сервера придёт от прежнего.
-    pub(crate) fn branches(&mut self) {
-        if self.busy.has(BackgroundWork::Branching) {
+    fn branches(&mut self, fx: &mut Effects) {
+        if self.branching {
             return;
         }
-        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
+        self.branching = true;
+        let root = self.root.clone();
         // Ветки сервера - о каталоге проекта: правки файлов их не трогают.
         let key = Key::file(root.clone(), "ls-remote".into());
-        let answers = self.review.answers.clone();
-        self.begin(BackgroundWork::Branching);
-        crate::infra::guard::spawn("ветки", move || {
+        let answers = self.answers.clone();
+        fx.push(Effect::Busy(Work::Start(BackgroundWork::Branching)));
+        fx.spawn("ветки", move |proxy| {
             let known = [
                 "for-each-ref",
                 "--format=%(refname:short)",
@@ -338,47 +331,31 @@ impl App {
         });
     }
 
-    /// Список веток origin; `None` - чтение закончено. Выбор в показанном списке остаётся
-    /// на той же ветке.
-    pub(crate) fn branched(&mut self, names: Option<Vec<String>>) {
+    /// Список веток origin; `None` - чтение закончено. Показанный список веток обновляется.
+    fn branched(&mut self, names: Option<Vec<String>>, fx: &mut Effects) {
         let Some(names) = names else {
-            self.busy.set(BackgroundWork::Branching, false);
-            return self.redraw();
+            self.branching = false;
+            fx.push(Effect::Busy(Work::Set(BackgroundWork::Branching, false)));
+            return;
         };
-        let asking = self
-            .find
-            .asking(&[PromptKind::Branch, PromptKind::Checkout]);
-        if std::mem::replace(&mut self.review.branch_names, names.clone()) != names && asking {
-            let picked = self
-                .find
-                .hits()
-                .get(self.find.hit())
-                .map(|hit| hit.label.clone());
-            self.refresh();
-            let kept = picked
-                .and_then(|picked| self.find.hits().iter().position(|hit| hit.label == picked));
-            self.find.pick_hit(kept.unwrap_or(0));
-            self.skip_group_header();
+        if std::mem::replace(&mut self.branch_names, names.clone()) != names {
+            fx.push(Effect::BranchesChanged);
         }
-        self.redraw();
+        fx.redraw();
     }
 
     /// Готовит в фоновом потоке отдельный рабочий каталог с веткой или запросом на слияние
     /// и открывает его в новом окне; итог приходит событием `ReviewReady`.
-    pub(crate) fn view(&mut self, target: Target) {
+    fn view(&mut self, target: Target, fx: &mut Effects) {
         if let Target::Branch(name) = &target
             && !git::is_branch(name)
         {
-            return self.show_notice(Phrase::BadBranchName(&name).to_string());
+            return fx.push(Effect::Notice(Phrase::BadBranchName(&name).to_string()));
         }
-        let root = self
-            .files
-            .has_project()
-            .then(|| self.files.tree().root().to_owned());
-        let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Viewing);
-        self.review.viewing = Some(0);
-        crate::infra::guard::spawn("просмотр ветки", move || {
+        let root = self.has_project().then(|| self.root.clone());
+        fx.push(Effect::Busy(Work::Start(BackgroundWork::Viewing)));
+        self.viewing = Some(0);
+        fx.spawn("просмотр ветки", move |proxy| {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let step = |step| drop(proxy.send_event(Event::Vcs(VcsEvent::ReviewStep(step))));
             let prepared = prepare(root.as_deref(), &target, &step);
@@ -387,13 +364,13 @@ impl App {
     }
 
     /// Окно показывает изменения от ревизии `base`: список изменённых файлов встаёт в панель.
-    pub(crate) fn review(&mut self, list: bool) {
-        let Some(base) = self.review.base.clone() else {
+    fn review(&mut self, list: bool, fx: &mut Effects) {
+        let Some(base) = self.base.clone() else {
             return;
         };
-        self.review.listing_review = list;
-        let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
-        proxy.spawn(move || {
+        self.listing_review = list;
+        let root = self.root.clone();
+        fx.background(move || {
             let range = [
                 "diff",
                 "--relative",
@@ -417,72 +394,25 @@ impl App {
 
     /// Файлы, изменённые от ревизии просмотра, и их состояния: имена окрашиваются по ним, а
     /// список встаёт в панель, если его просили.
-    pub(crate) fn reviewed(&mut self, hits: Vec<Hit>, statuses: Arc<GitStatuses>) {
-        self.review.statuses = statuses;
-        self.review.reviewed_files = hits.len();
-        match (
-            std::mem::take(&mut self.review.listing_review),
-            hits.is_empty(),
-        ) {
-            (true, true) => self.show_notice(t(Text::NoChangesFromBase).into()),
-            (true, false) => {
-                self.offer(hits);
-                self.focus(true);
-                self.redraw();
-            }
-            (false, _) => self.redraw(),
+    fn reviewed(&mut self, hits: Vec<Hit>, statuses: Arc<GitStatuses>, fx: &mut Effects) {
+        self.statuses = statuses;
+        self.reviewed_files = hits.len();
+        match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
+            (true, true) => fx.push(Effect::Notice(t(Text::NoChangesFromBase).into())),
+            (true, false) => fx.push(Effect::Listed(hits)),
+            (false, _) => fx.redraw(),
         }
     }
 
-    /// Изменённые строки файла `path`. В окне просмотра курсор только что открытого файла
-    /// встаёт на первую из них.
-    pub(crate) fn marked(&mut self, path: PathBuf, lines: Vec<usize>) {
-        if self.tabs.index_of(&path).is_none() {
-            return;
-        }
-        let first = lines.first().copied();
-        let fresh = self.tabs.shown().is_some_and(|editor| {
-            editor.buffer().path() == path && editor.cursor() == Cursor { line: 0, column: 0 }
-        });
-        self.lang.text_facts_entry(path.clone()).changes = Arc::new(lines);
-        match first.filter(|_| fresh && self.review.base.is_some()) {
-            Some(line) => self.apply_silently(
-                Command::Place {
-                    cursor: Cursor { line, column: 0 },
-                    select: false,
-                },
-                ScrollAfter::Reveal,
-            ),
-            None => self.redraw(),
-        }
-    }
-
-    /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
-    /// места показанного файла, по кругу.
-    pub(crate) fn jump_to_change(&mut self, step: isize) {
-        let (Some(editor), changed) = (self.tabs.shown(), self.changed()) else {
-            return;
-        };
-        let next = next_change(&changed, editor.cursor().line, step);
-        match next {
-            Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
-            None => self.show_notice(t(Text::NoChangedLines).into()),
-        }
-    }
-
-    /// Спрашивает у git строки файла вкладки `index`, изменённые от ревизии просмотра; ответ
+    /// Спрашивает у git строки файла `path`, изменённые от ревизии просмотра; ответ
     /// приходит событием `ReviewChangedLines`.
-    pub(crate) fn diff(&self, index: usize) {
-        let Some(base) = self.review.base.clone() else {
+    fn diff(&self, path: PathBuf, fx: &mut Effects) {
+        let Some(base) = self.base.clone() else {
             return;
         };
-        let (path, proxy) = (
-            self.tabs[index].buffer().path().to_owned(),
-            self.proxy.clone(),
-        );
         let key = Key::file(path.clone(), format!("diff {base}"));
-        let answers = self.review.answers.clone();
-        crate::infra::guard::spawn("изменённые строки", move || {
+        let answers = self.answers.clone();
+        fx.spawn("изменённые строки", move |proxy| {
             // Рабочий каталог просмотра - частичный клон: содержимое файлов git дочитывает с
             // сервера.
             let fetch = || about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
@@ -532,6 +462,10 @@ pub(crate) struct Vcs {
     answers: Shared<String>,
     /// У проекта есть каталог `.git`.
     repo: bool,
+    /// Корень открытого проекта; пустой - проекта нет.
+    root: PathBuf,
+    /// Идёт чтение веток origin.
+    branching: bool,
 }
 
 impl Vcs {
@@ -568,16 +502,6 @@ impl Vcs {
         self.viewing
     }
 
-    /// Подготовка просмотра дошла до шага `step`.
-    pub(crate) fn step(&mut self, step: usize) {
-        self.viewing = self.viewing.map(|_| step);
-    }
-
-    /// Подготовка просмотра кончилась.
-    pub(crate) fn viewed(&mut self) {
-        self.viewing = None;
-    }
-
     /// Ветки origin для строки выбора ветки.
     pub(crate) fn branch_names(&self) -> &[String] {
         &self.branch_names
@@ -597,6 +521,7 @@ impl Vcs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vcs::git::next_change;
 
     #[test]
     fn branches_arriving_later_select_the_first_branch_not_the_title() {
@@ -607,7 +532,10 @@ mod tests {
         ));
         app.refresh();
         assert!(app.find.hits().is_empty());
-        app.branched(Some(vec!["main".into(), "dev".into()]));
+        app.git(Git::Done(VcsEvent::Branches(Some(vec![
+            "main".into(),
+            "dev".into(),
+        ]))));
         assert!(matches!(
             app.find.hits()[0].aim,
             crate::search::prompt::RowTarget::Title
@@ -622,7 +550,10 @@ mod tests {
             PromptKind::Checkout,
             "8".into(),
         ));
-        app.branched(Some(vec!["feature/DP-5820".into(), "main".into()]));
+        app.git(Git::Done(VcsEvent::Branches(Some(vec![
+            "feature/DP-5820".into(),
+            "main".into(),
+        ]))));
         let names: Vec<_> = (app.find.hits().iter())
             .filter(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))

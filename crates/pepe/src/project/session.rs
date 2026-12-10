@@ -95,7 +95,10 @@ impl App {
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }
-        text.extend(self.places_text());
+        text.extend(crate::project::places::places_text(
+            &self.session,
+            &self.tabs,
+        ));
 
         Some((session, text))
     }
@@ -352,6 +355,8 @@ pub(crate) struct Session {
     pub(super) rescued: HashMap<PathBuf, String>,
     /// Места закрытых файлов проекта, давние - первыми.
     pub(super) places: Vec<(PathBuf, Placement)>,
+    /// Корень открытого проекта; пустой - проекта нет.
+    pub(super) root: PathBuf,
 }
 
 impl Default for Session {
@@ -369,6 +374,7 @@ impl Default for Session {
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             rescued: HashMap::new(),
             places: Vec::new(),
+            root: PathBuf::new(),
         }
     }
 }
@@ -382,11 +388,6 @@ impl Session {
     /// Срок отложенной проверки состояния окна и сеанса.
     pub(crate) fn keep_due(&self) -> Option<Instant> {
         self.keep_due.then(|| self.checked_at + KEEP)
-    }
-
-    /// Прочитан список недавних проектов.
-    pub(crate) fn recent_read(&mut self, recent: Vec<(PathBuf, String)>) {
-        self.recent = recent;
     }
 
     /// Недавние проекты: каталог и его подпись.
@@ -421,6 +422,26 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
         (Some("maximized"), _) => attributes.with_maximized(true),
         (_, Some(size)) => attributes.with_inner_size(size),
         _ => attributes,
+    }
+}
+
+impl crate::app::Component for Session {
+    fn name(&self) -> &'static str {
+        "session"
+    }
+
+    /// Отложенная проверка состояния окна и сеанса.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.keep_due()
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        self.keep_due = false;
+        fx.push(crate::app::Effect::Keep);
+    }
+
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.keep_due = false;
     }
 }
 

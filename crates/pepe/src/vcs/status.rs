@@ -12,7 +12,7 @@ use pepe_ui::git_status::{GitStatus, GitStatuses};
 
 use super::git;
 use crate::{
-    app::{App, Event, VcsEvent},
+    app::{Effects, Event, VcsEvent},
     infra::{answers::Key, process::LOCAL},
 };
 
@@ -30,35 +30,28 @@ const STATUS: [&str; 6] = [
     ".",
 ];
 
-impl App {
+impl super::Vcs {
     /// Состояния файлов могли смениться: git спросят через `DELAY`, если вопрос ещё не
     /// назначен. Окно просмотра ветки берёт состояния от ревизии просмотра.
-    pub(crate) fn status_soon(&mut self) {
-        if self.files.has_project() && self.review.base.is_none() {
-            (self.review.status_due).get_or_insert(Instant::now() + DELAY);
-        }
-    }
-
-    /// Срок вопроса о состояниях наступил к `now`: вопрос уходит.
-    pub(crate) fn status_due(&mut self, now: Instant) {
-        if self.review.status_due.is_some_and(|at| at <= now) {
-            self.git_status();
+    pub(super) fn status_soon(&mut self) {
+        if self.has_project() && self.base.is_none() {
+            (self.status_due).get_or_insert(Instant::now() + DELAY);
         }
     }
 
     /// Спрашивает у git в фоновом потоке состояния файлов проекта; ответ приходит событием
     /// `Statuses`: известный - сразу, свежий - следом, если другой.
-    pub(crate) fn git_status(&mut self) {
-        self.review.status_due = None;
-        if !self.files.has_project() || self.review.base.is_some() {
+    pub(super) fn git_status(&mut self, fx: &mut Effects) {
+        self.status_due = None;
+        if !self.has_project() || self.base.is_some() {
             return;
         }
-        self.review.status_question += 1;
-        let (asked, proxy) = (self.review.status_question, self.proxy.clone());
-        let root = self.files.tree().root().to_owned();
+        self.status_question += 1;
+        let asked = self.status_question;
+        let root = self.root.clone();
         let key = Key::project(format!("status {}", root.display()));
-        let answers = self.review.answers.clone();
-        crate::infra::guard::spawn("состояния файлов", move || {
+        let answers = self.answers.clone();
+        fx.spawn("состояния файлов", move |proxy| {
             let fetch = || {
                 let top = git::run(&root, &["rev-parse", "--show-toplevel"], LOCAL).ok()?;
                 let listed = git::run(&root, &STATUS, LOCAL).ok()?;
@@ -76,21 +69,6 @@ impl App {
                 },
             );
         });
-    }
-
-    /// Состояния файлов на вопрос номер `asked`; ответ на прежний вопрос отбрасывается.
-    pub(crate) fn statuses_ready(&mut self, asked: u64, statuses: Arc<GitStatuses>) {
-        if asked == self.review.status_question && self.review.statuses != statuses {
-            self.review.statuses = statuses;
-            self.redraw();
-        }
-    }
-}
-
-impl super::Vcs {
-    /// Срок вопроса о состояниях файлов: к нему цикл событий проснётся.
-    pub(crate) fn status_at(&self) -> Option<Instant> {
-        self.status_due
     }
 }
 
@@ -139,6 +117,26 @@ pub(super) fn of_letter(letter: &str) -> GitStatus {
         Some(b'R' | b'C') => GitStatus::Renamed,
         Some(b'U') => GitStatus::Conflict,
         _ => GitStatus::Modified,
+    }
+}
+
+impl crate::app::Component for super::Vcs {
+    fn name(&self) -> &'static str {
+        "vcs"
+    }
+
+    /// Вопрос о состояниях файлов: изменения подряд сливаются в один.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.status_due
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+        self.git_status(fx);
+    }
+
+    /// Ожидание списка изменённых файлов, отложенный вопрос и чтение веток забываются.
+    fn reset_after_panic(&mut self, _: &mut Effects) {
+        (self.listing_review, self.status_due, self.branching) = (false, None, false);
     }
 }
 
