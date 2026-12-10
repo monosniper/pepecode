@@ -1,10 +1,10 @@
 //! Что известно о коде по дереву разбора: начала строк, свёртки, интерфейсы и их методы,
-//! наследники, объявленные имена, части текста вложенных языков.
+//! классы, их родители и методы, объявленные имена, части текста вложенных языков.
 
 use pepe_ui::syntax::{Contracts, Place};
 use tree_sitter::{Parser, Range, Tree, TreeCursor};
 
-use super::{ImplementedMethod, ImplementedMethods, Language, lines};
+use super::{Language, lines};
 
 /// Начала строк текста в байтах. Строки делятся, как в `lines`: номера строк из дерева разбора
 /// считают только `\n` и не годятся.
@@ -41,8 +41,9 @@ pub type Folds = Vec<(usize, usize)>;
 /// Виды узлов, объявляющих то, что реализуют в другом месте: интерфейс PHP и TypeScript,
 /// трейт Rust, и виды узлов их методов.
 const CONTRACTS: [&str; 2] = ["interface_declaration", "trait_item"];
-const METHODS: [&str; 4] = [
+const METHODS: [&str; 5] = [
     "method_declaration",
+    "method_definition",
     "method_signature",
     "function_signature_item",
     "function_item",
@@ -77,76 +78,143 @@ pub(super) fn contracts(tree: &Tree, text: &[u8], starts: &LineStarts) -> Contra
     found
 }
 
-/// Виды узлов классов, списков их интерфейсов и их методов.
-const CLASSES: [&str; 2] = ["class_declaration", "impl_item"];
+/// Метод класса, у которого есть родитель - интерфейс (трейт) или класс из `extends`: место
+/// и имя метода, место и имя родителя. Какой метод родителя он реализует или переопределяет,
+/// выясняет окно: по одной записи на каждую пару метода и родителя класса.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImplementedMethod {
+    pub method: Place,
+    pub method_name: String,
+    pub interface: Place,
+    pub interface_name: String,
+    /// Родитель - класс из `extends`, а не интерфейс.
+    pub extends: bool,
+}
+
+pub type ImplementedMethods = Vec<ImplementedMethod>;
+
+/// Класс файла: имя, место имени и его методы с местами имён. У методов, которые
+/// переопределяют наследники, окно ставит знак.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassMethods {
+    pub name: String,
+    pub at: Place,
+    pub methods: Vec<(String, Place)>,
+}
+
+pub type Classes = Vec<ClassMethods>;
+
+/// Что объявлено в файле родителя или наследника: методы (имя, строка, символ имени) и
+/// родитель первого класса из `extends` с местом имени.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outline {
+    pub methods: Vec<(String, usize, usize)>,
+    pub base: Option<(String, Place)>,
+}
+
+/// Виды узлов классов, списков их интерфейсов, их родителя из `extends` и их методов.
+const CLASSES: [&str; 3] = [
+    "class_declaration",
+    "abstract_class_declaration",
+    "impl_item",
+];
 const CLAUSES: [&str; 2] = ["class_interface_clause", "implements_clause"];
+const BASES: [&str; 2] = ["base_clause", "extends_clause"];
 const DEFINED: [&str; 3] = ["method_declaration", "method_definition", "function_item"];
+
+/// Имя узла `node` без пространства имён и параметров типа и место его начала.
+fn short_name(node: tree_sitter::Node, text: &[u8], starts: &LineStarts) -> (Place, String) {
+    let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
+    let plain = whole.split('<').next().unwrap_or_default().trim_end();
+    let last = plain
+        .rsplit(['\\', ':', '.'])
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let shift = plain.len() - last.len();
+
+    (starts.place(text, node.start_byte() + shift), last)
+}
+
+/// Узлы-списки класса `node` видов `kinds`: прямо в классе либо на уровень глубже, как
+/// в TypeScript; что в них названо.
+fn listed<'a>(node: tree_sitter::Node<'a>, kinds: &[&str]) -> Vec<tree_sitter::Node<'a>> {
+    let mut walk = node.walk();
+    let children: Vec<_> = node.children(&mut walk).collect();
+    let deeper = children.iter().flat_map(|child| {
+        let mut walk = child.walk();
+
+        child.children(&mut walk).collect::<Vec<_>>()
+    });
+    let clauses =
+        (children.iter().copied().chain(deeper)).filter(|child| kinds.contains(&child.kind()));
+
+    clauses
+        .flat_map(|clause| {
+            let mut walk = clause.walk();
+
+            clause.named_children(&mut walk).collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Родитель класса `node` из `extends`: первое названное, без параметров типа.
+fn base(node: tree_sitter::Node, text: &[u8], starts: &LineStarts) -> Option<(Place, String)> {
+    let first = listed(node, &BASES).into_iter().next()?;
+
+    Some(short_name(first, text, starts))
+}
+
+/// Методы тела класса `node`: имя и место имени.
+fn class_methods(
+    node: tree_sitter::Node,
+    text: &[u8],
+    starts: &LineStarts,
+) -> Vec<(String, Place)> {
+    let body = node.child_by_field_name("body");
+    let mut walk = node.walk();
+    let methods = body
+        .into_iter()
+        .flat_map(|body| body.children(&mut walk).collect::<Vec<_>>());
+
+    methods
+        .filter(|method| DEFINED.contains(&method.kind()))
+        .filter_map(|method| method.child_by_field_name("name"))
+        .map(|name| {
+            let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
+
+            (word, starts.place(text, name.start_byte()))
+        })
+        .collect()
+}
 
 pub(super) fn implemented_methods(
     tree: &Tree,
     text: &[u8],
     starts: &LineStarts,
 ) -> ImplementedMethods {
-    // Имя без пространства имён и параметров типа и место его начала.
-    let named = |node: tree_sitter::Node| {
-        let whole = String::from_utf8_lossy(&text[node.byte_range()]).into_owned();
-        let plain = whole.split('<').next().unwrap_or_default().trim_end();
-        let last = plain
-            .rsplit(['\\', ':'])
-            .next()
-            .unwrap_or_default()
-            .to_owned();
-        let shift = plain.len() - last.len();
-
-        (starts.place(text, node.start_byte() + shift), last)
-    };
     let mut found = Vec::new();
     walk(tree, |cursor| {
         let node = cursor.node();
-        if CLASSES.contains(&node.kind()) {
-            let mut walk = node.walk();
-            let children: Vec<_> = node.children(&mut walk).collect();
-            // Список интерфейсов - прямо в классе либо на уровень глубже, как в TypeScript.
-            let deeper = children.iter().flat_map(|child| {
-                let mut walk = child.walk();
-
-                child.children(&mut walk).collect::<Vec<_>>()
-            });
-            let clauses = children
-                .iter()
-                .copied()
-                .chain(deeper)
-                .filter(|child| CLAUSES.contains(&child.kind()));
-            let listed = clauses.flat_map(|clause| {
-                let mut walk = clause.walk();
-
-                clause.named_children(&mut walk).collect::<Vec<_>>()
-            });
-            let interfaces: Vec<_> = node
-                .child_by_field_name("trait")
-                .into_iter()
-                .chain(listed)
-                .map(named)
-                .collect();
-            let body = node.child_by_field_name("body");
-            let mut walk = node.walk();
-            let methods = body
-                .into_iter()
-                .flat_map(|body| body.children(&mut walk).collect::<Vec<_>>());
-            for method in methods.filter(|method| DEFINED.contains(&method.kind())) {
-                let Some(name) = method.child_by_field_name("name") else {
-                    continue;
-                };
-                let method = starts.place(text, name.start_byte());
-                let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
-                for (interface, interface_name) in &interfaces {
-                    found.push(ImplementedMethod {
-                        method,
-                        method_name: word.clone(),
-                        interface: *interface,
-                        interface_name: interface_name.clone(),
-                    });
-                }
+        if !CLASSES.contains(&node.kind()) {
+            return;
+        }
+        let interfaces = (node.child_by_field_name("trait").into_iter())
+            .chain(listed(node, &CLAUSES))
+            .map(|named| (short_name(named, text, starts), false));
+        let parents: Vec<_> = (base(node, text, starts).map(|named| (named, true)))
+            .into_iter()
+            .chain(interfaces)
+            .collect();
+        for (word, method) in class_methods(node, text, starts) {
+            for ((interface, interface_name), extends) in &parents {
+                found.push(ImplementedMethod {
+                    method,
+                    method_name: word.clone(),
+                    interface: *interface,
+                    interface_name: interface_name.clone(),
+                    extends: *extends,
+                });
             }
         }
     });
@@ -154,9 +222,30 @@ pub(super) fn implemented_methods(
     found
 }
 
-/// Объявления методов в тексте файла интерфейса на языке `language`: имя, строка и символ
-/// имени. По ним метод класса находит свой метод в файле интерфейса.
-pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> {
+/// Классы файла, которые можно наследовать, с их методами.
+pub(super) fn declared_classes(tree: &Tree, text: &[u8], starts: &LineStarts) -> Classes {
+    let mut found = Vec::new();
+    walk(tree, |cursor| {
+        let node = cursor.node();
+        let inheritable = ["class_declaration", "abstract_class_declaration"];
+        let name = Some(node)
+            .filter(|node| inheritable.contains(&node.kind()))
+            .and_then(|node| node.child_by_field_name("name"));
+        if let Some(name) = name {
+            found.push(ClassMethods {
+                name: String::from_utf8_lossy(&text[name.byte_range()]).into_owned(),
+                at: starts.place(text, name.start_byte()),
+                methods: class_methods(node, text, starts),
+            });
+        }
+    });
+
+    found
+}
+
+/// Что объявлено в тексте файла родителя или наследника на языке `language`: методы
+/// (по ним метод класса находит свой метод в файле родителя) и родитель первого класса.
+pub fn declared(language: Language, text: &[u8]) -> Outline {
     let mut parser = Parser::new();
     let tree = language
         .grammar()
@@ -164,18 +253,22 @@ pub fn declared(language: Language, text: &[u8]) -> Vec<(String, usize, usize)> 
         .filter(|(grammar, _)| parser.set_language(grammar).is_ok())
         .and_then(|_| parser.parse(text, None));
     let Some(tree) = tree else {
-        return Vec::new();
+        return Outline::default();
     };
     let starts = LineStarts::new(text);
-    let mut found = Vec::new();
+    let mut found = Outline::default();
     walk(&tree, |cursor| {
-        let name = Some(cursor.node())
+        let node = cursor.node();
+        if found.base.is_none() && CLASSES.contains(&node.kind()) {
+            found.base = base(node, text, &starts).map(|(place, name)| (name, place));
+        }
+        let name = Some(node)
             .filter(|node| METHODS.contains(&node.kind()))
             .and_then(|node| node.child_by_field_name("name"));
         if let Some(name) = name {
             let place = starts.place(text, name.start_byte());
             let word = String::from_utf8_lossy(&text[name.byte_range()]).into_owned();
-            found.push((word, place.line, place.column));
+            found.methods.push((word, place.line, place.column));
         }
     });
 

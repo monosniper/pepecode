@@ -8,6 +8,7 @@ mod gutter;
 mod inlay;
 mod row;
 
+pub use gutter::MethodSign;
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
 use inlay::draw_inlays;
 pub(in crate::paint) use row::{
@@ -308,7 +309,7 @@ impl Painter {
                 .contracts
                 .binary_search_by_key(&index, |mark| mark.line))
             .is_ok();
-            if (contract || decor.interface_mark_lines.binary_search(&index).is_ok()) && at.first {
+            if (contract || decor.method_sign(index).is_some()) && at.first {
                 let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
                 spots.push((line(left, left + MARK * scale), Target::Sign(index)));
             }
@@ -377,7 +378,17 @@ impl Painter {
         let docs = Arc::clone(&decor.docs);
         self.docs(canvas, scale, (editor, &docs), &shown, (gutter, shift));
         for (rect, target) in spots {
-            self.hit(canvas, rect, target, kit::Role::Button);
+            let method = match target {
+                Target::Sign(line) => decor.method_sign(line),
+                _ => None,
+            };
+            match method {
+                Some(method) => {
+                    let tip = kit::Tip::Text(std::sync::Arc::clone(&method.tip));
+                    self.hit_tip(canvas, rect, target, kit::Role::Button, tip);
+                }
+                None => self.hit(canvas, rect, target, kit::Role::Button),
+            }
         }
         if let (Some(at), Some((line, text))) = (note_at, &decor.note) {
             let right = bar_left(width, scale) as f32;
@@ -1251,7 +1262,12 @@ pub(in crate::paint) mod tests {
         let editor = editor("signs", "a {\nb\n}");
         let decor = TextDecorations {
             foldable: Arc::new(vec![(0, 2)]),
-            interface_mark_lines: Arc::new(vec![1]),
+            method_signs: Arc::new(vec![MethodSign {
+                line: 1,
+                up: true,
+                inherited: false,
+                tip: "".into(),
+            }]),
             ..TextDecorations::default()
         };
         let mut painter = Painter::new();

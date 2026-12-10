@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::lang::{
     semantic_tokens::Token,
-    syntax::{self, Colors, Contracts, ImplementedMethods, Language, Request},
+    syntax::{self, Classes, Colors, Contracts, ImplementedMethods, Language, Request},
 };
 use crate::text::{Text, t};
 use crate::{app::App, viewers::ViewKind};
@@ -142,10 +142,12 @@ impl App {
                 folds,
                 contracts,
                 implemented_methods: heirs,
+                classes,
             }) => {
                 let buffer = self.tabs[index].buffer();
                 let fresh = TextFacts {
                     implemented_methods: heirs,
+                    classes,
                     foldable: Arc::new(folds),
                     contracts: Arc::new(contracts),
                     ..TextFacts::default()
@@ -154,7 +156,7 @@ impl App {
                 let parsed = self.lang.text_facts.entry(path.clone()).or_default();
                 (parsed.implemented_methods, parsed.foldable) =
                     (fresh.implemented_methods, fresh.foldable);
-                parsed.contracts = fresh.contracts;
+                (parsed.contracts, parsed.classes) = (fresh.contracts, fresh.classes);
                 (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
                 self.follow_text(index);
                 self.resolve(&path);
@@ -206,13 +208,14 @@ impl Tokens {
     }
 }
 
-/// Знак у метода, реализующего метод интерфейса: строка метода, файл и место метода
-/// интерфейса.
-#[derive(Clone)]
-pub(crate) struct InterfaceMark {
+/// Знак у метода с родителем или наследниками: строка и имя метода, куда ведёт щелчок -
+/// методы родителей (`up`) или наследников.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MethodMark {
     pub(crate) line: usize,
-    pub(crate) file: PathBuf,
-    pub(crate) at: pepe_core::Cursor,
+    pub(crate) name: String,
+    pub(crate) up: bool,
+    pub(crate) targets: Vec<(PathBuf, pepe_core::Cursor)>,
 }
 
 /// Что известно о тексте файла вкладки из подсветки, сервера и git.
@@ -227,12 +230,14 @@ pub(crate) struct TextFacts {
     pub(crate) foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у них знак реализаций.
     pub(crate) contracts: Arc<Contracts>,
-    /// Методы классов, реализующих интерфейс.
+    /// Методы классов с родителем: интерфейсом или классом из `extends`.
     pub(crate) implemented_methods: ImplementedMethods,
-    /// Знаки перехода к методу интерфейса.
-    pub(crate) interface_marks: Vec<InterfaceMark>,
-    /// Строки этих знаков для отрисовки: считаются вместе с ними, а не на каждом кадре.
-    pub(crate) interface_mark_lines: Arc<Vec<usize>>,
+    /// Классы файла с их методами: у переопределённых наследниками - знак.
+    pub(crate) classes: Classes,
+    /// Знаки у методов с родителем или наследниками, по порядку строк.
+    pub(crate) method_marks: Vec<MethodMark>,
+    /// Вид этих знаков для отрисовки: считается вместе с ними, а не на каждом кадре.
+    pub(crate) method_signs: Arc<Vec<crate::paint::MethodSign>>,
     /// Готовое для предпросмотра справа (Markdown, таблица, SVG), разобранное в фоне.
     pub(crate) preview: Option<crate::viewers::preview::Preview>,
     /// Номер текста, разбор которого для предпросмотра уже спрошен.
@@ -263,14 +268,11 @@ impl TextFacts {
         let had = self.plain.is_some()
             || !self.foldable.is_empty()
             || !self.contracts.is_empty()
-            || !self.interface_mark_lines.is_empty();
+            || !self.method_signs.is_empty();
         (self.plain, self.tokens) = (None, None);
         (self.foldable, self.contracts) = Default::default();
-        (
-            self.implemented_methods,
-            self.interface_marks,
-            self.interface_mark_lines,
-        ) = Default::default();
+        (self.implemented_methods, self.classes) = Default::default();
+        (self.method_marks, self.method_signs) = Default::default();
 
         had
     }
@@ -348,8 +350,24 @@ impl TextFacts {
                 _ => false,
             }
         });
-        self.interface_marks
-            .retain_mut(|up| line(up.line).map(|at| up.line = at).is_some());
+        self.classes.retain_mut(|class| {
+            (class.methods).retain_mut(|(_, at)| place(*at).map(|moved| *at = moved).is_some());
+
+            place(class.at).map(|moved| class.at = moved).is_some()
+        });
+        self.method_marks
+            .retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());
+        let signs = self.method_signs.iter().filter_map(|sign| {
+            let line = line(sign.line)?;
+
+            Some(crate::paint::MethodSign {
+                line,
+                ..sign.clone()
+            })
+        });
+        let mut signs: Vec<_> = signs.collect();
+        signs.dedup_by_key(|sign| sign.line);
+        self.method_signs = Arc::new(signs);
         self.inlays.list.retain_mut(|inlay| {
             let ((line, column), kept) =
                 moved((inlay.at.line, inlay.at.column), moves, |at| at.chars);
@@ -357,14 +375,9 @@ impl TextFacts {
 
             kept
         });
-        let lines_of = |found: &[usize]| {
-            let mut found: Vec<usize> = found.iter().filter_map(|&at| line(at)).collect();
-            found.dedup();
-
-            Arc::new(found)
-        };
-        self.interface_mark_lines = lines_of(&self.interface_mark_lines);
-        self.changes = lines_of(&self.changes);
+        let mut changes: Vec<usize> = (self.changes.iter()).filter_map(|&at| line(at)).collect();
+        changes.dedup();
+        self.changes = Arc::new(changes);
         if let Some(blame) = self.blame.as_mut().filter(|blame| !blame.is_empty()) {
             let mut moved = vec![None; lines];
             for (at, author) in blame.iter().enumerate() {
@@ -507,14 +520,19 @@ mod tests {
         let known = app.lang.text_facts.entry(path.clone()).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([])]));
         known.foldable = Arc::new(vec![(0, 1)]);
-        known.interface_mark_lines = Arc::new(vec![0]);
+        known.method_signs = Arc::new(vec![crate::paint::MethodSign {
+            line: 0,
+            up: true,
+            inherited: true,
+            tip: "".into(),
+        }]);
         known.changes = Arc::new(vec![1]);
         assert!(known.forget_syntax() && !known.forget_syntax());
         let decor = app.decor(&app.tabs[0]);
         assert!(
             decor.foldable.is_empty()
                 && decor.contracts.is_empty()
-                && decor.interface_mark_lines.is_empty()
+                && decor.method_signs.is_empty()
         );
         assert!(decor.tints.is_none() && !app.lang.text_facts[&path].changes.is_empty());
     }
@@ -589,13 +607,25 @@ mod tests {
             method_name: "a".into(),
             interface: at(1, 10),
             interface_name: "A".into(),
+            extends: false,
         }];
-        known.interface_marks = vec![InterfaceMark {
+        known.classes = vec![syntax::ClassMethods {
+            name: "B".into(),
+            at: at(1, 6),
+            methods: vec![("a".into(), at(3, 13))],
+        }];
+        known.method_marks = vec![MethodMark {
             line: 3,
-            file: path.clone(),
-            at: pepe_core::Cursor { line: 0, column: 0 },
+            name: "a".into(),
+            up: true,
+            targets: vec![(path.clone(), pepe_core::Cursor { line: 0, column: 0 })],
         }];
-        known.interface_mark_lines = Arc::new(vec![3]);
+        known.method_signs = Arc::new(vec![crate::paint::MethodSign {
+            line: 3,
+            up: true,
+            inherited: false,
+            tip: "".into(),
+        }]);
         known.changes = Arc::new(vec![3]);
         known.blame = Some(Arc::new(vec![None, None, None, Some(blame), None]));
         let noted = || vec![crate::lang::problems::Problem::noted("x", 3, 4, "м")];
@@ -614,10 +644,8 @@ mod tests {
         let decor = app.decor(&app.tabs[0]);
         assert_eq!(*decor.foldable, [(3, 5)]);
         assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
-        assert_eq!(
-            (&*decor.interface_mark_lines, &*decor.changed),
-            (&vec![4], &vec![4])
-        );
+        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
+        assert_eq!((signs, &*decor.changed), (vec![4], &vec![4]));
         let known = &app.lang.text_facts[&path];
         assert_eq!(
             (
@@ -626,7 +654,9 @@ mod tests {
             ),
             (at(4, 13), at(2, 10))
         );
-        assert_eq!(known.interface_marks[0].line, 4);
+        assert_eq!(known.method_marks[0].line, 4);
+        let class = &known.classes[0];
+        assert_eq!((class.at, class.methods[0].1), (at(2, 6), at(4, 13)));
         let authors = app.authors().expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
         let (underlines, starts) = &app.lang.problems.underlined[&path];
@@ -638,6 +668,7 @@ mod tests {
             folds: vec![(2, 4)],
             contracts: vec![at(1, 10)],
             implemented_methods: Vec::new(),
+            classes: Vec::new(),
         };
         app.colored(path.clone(), old, Ok(parsed));
         let known = &app.lang.text_facts[&path];

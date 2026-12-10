@@ -114,3 +114,92 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
     app.crumb_clicked(0);
     assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 0 });
 }
+
+#[test]
+fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_green() {
+    use crate::lang::syntax::{ClassMethods, ImplementedMethod, Outline, Place as At};
+    let text = "<?php\nclass C extends B implements I\n{\n    function run() {}\n    function \
+                stop() {}\n    function own() {}\n}\n";
+    let (dir, mut app, _events) = project(1400, &["C.php"], &["C.php"], text);
+    let file = app.tabs[0].buffer().path().to_owned();
+    let at = |line| At { line, column: 13 };
+    let heir = |line, method: &str, parent: &str, extends| ImplementedMethod {
+        method: at(line),
+        method_name: method.into(),
+        interface: At {
+            line: 1,
+            column: 16,
+        },
+        interface_name: parent.into(),
+        extends,
+    };
+    let facts = app.lang.text_facts_entry(file.clone());
+    facts.implemented_methods = vec![
+        heir(3, "run", "B", true),
+        heir(4, "stop", "B", true),
+        heir(4, "stop", "I", false),
+        heir(5, "own", "B", true),
+    ];
+    facts.classes = vec![ClassMethods {
+        name: "C".into(),
+        at: At { line: 1, column: 6 },
+        methods: vec![
+            ("run".into(), at(3)),
+            ("stop".into(), at(4)),
+            ("own".into(), at(5)),
+        ],
+    }];
+    let outline = |methods: &[(&str, usize)]| {
+        let methods = (methods.iter())
+            .map(|&(name, line)| (name.to_owned(), line, 4))
+            .collect();
+
+        Arc::new(Outline {
+            methods,
+            base: None,
+        })
+    };
+    let parent = (dir.join("B.php"), outline(&[("run", 3)]));
+    app.parent_found(file.clone(), "B".into(), parent);
+    let interface = (dir.join("I.php"), outline(&[("stop", 2)]));
+    app.parent_found(file.clone(), "I".into(), interface);
+    let heirs = vec![(dir.join("D.php"), outline(&[("own", 3)]))];
+    app.heirs_found(file.clone(), "C".into(), heirs);
+    let (_, list) = frame(&mut app);
+    let (info, success) = (color(&app, "info"), color(&app, "success"));
+    let sign = |line: usize| {
+        let place = hit(&app, Target::Sign(line));
+        let drawn = (list.iter())
+            .find(|drawn| matches!(drawn.kind, Kind::Icon(_)) && drawn.place.within(&place));
+        let drawn = drawn.unwrap_or_else(|| panic!("знак строки {line}"));
+        let middle = (
+            f64::from(place.left + place.right) / 2.0,
+            f64::from(place.top + place.bottom) / 2.0,
+        );
+        let tip = match app.painter.hits().pointer_hit(middle).tip {
+            Some(paint::Tip::Text(tip)) => tip.to_string(),
+            other => panic!("подсказка строки {line}: {other:?}"),
+        };
+
+        (drawn.kind.clone(), drawn.color, tip)
+    };
+    let overrides = Phrase::Overrides {
+        owner: "B",
+        method: "run",
+    };
+    assert_eq!(
+        sign(3),
+        (Kind::Icon(Icon::ImplUp), info, overrides.to_string())
+    );
+    let implements = Phrase::Implements {
+        owner: "I",
+        method: "stop",
+    };
+    assert_eq!(
+        sign(4),
+        (Kind::Icon(Icon::ImplUp), success, implements.to_string())
+    );
+    let overridden = Phrase::OverriddenIn(1).to_string();
+    assert_eq!(sign(5), (Kind::Icon(Icon::ImplDown), info, overridden));
+    assert!(app.painter.hits().find(Target::Sign(1)).is_none());
+}

@@ -1,5 +1,5 @@
 //! Нажатия в тексте и колонке знаков: место под указателем, курсор, слово и строка, знаки
-//! реализаций и свёртки.
+//! реализаций, наследования и свёртки.
 
 use std::{path::Path, time::Instant};
 
@@ -80,8 +80,8 @@ impl App {
         !double
     }
 
-    /// Нажатие на знак у номера строки или на плашку свёрнутого: знак у метода, реализующего
-    /// метод интерфейса, ведёт к этому методу; знак у интерфейса или его метода показывает
+    /// Нажатие на знак у номера строки или на плашку свёрнутого: знак у метода с родителем или
+    /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     fn sign_click(&mut self) -> bool {
         let Some(editor) = self.tabs.shown() else {
@@ -102,19 +102,16 @@ impl App {
             decor.foldable.get(at).copied()
         };
         match self.mouse.hot {
-            paint::Target::Sign(line)
-                if decor.interface_mark_lines.binary_search(&line).is_ok() =>
-            {
+            paint::Target::Sign(line) if decor.method_sign(line).is_some() => {
                 let parsed = self.lang.text_facts(editor.buffer().path());
-                let target = parsed.and_then(|parsed| {
-                    parsed
-                        .interface_marks
-                        .iter()
-                        .find(|up| up.line == line)
+                let mark = parsed.and_then(|parsed| {
+                    (parsed.method_marks.iter())
+                        .find(|mark| mark.line == line)
                         .cloned()
                 });
-                if let Some(up) = target {
-                    self.go(up.file, Some(up.at));
+                if let Some(mark) = mark {
+                    let at = self.below_pointer();
+                    self.go_to_marked(mark, Some(at));
                 }
             }
             paint::Target::Sign(line) => {
@@ -133,10 +130,8 @@ impl App {
                     },
                     ScrollAfter::Stay,
                 );
-                let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
-                let at = (self.mouse.at.x, self.mouse.at.y);
-                let spot = (at.0, at.1 + paint::line_height(scale) as f64 / 2.0);
-                self.define(Places::Implementation, Some(spot));
+                let at = self.below_pointer();
+                self.define(Places::Implementation, Some(at));
             }
             paint::Target::Fold(line) => {
                 let Some((head, last)) = folded(line).or_else(|| foldable(line)) else {
@@ -155,6 +150,16 @@ impl App {
         }
 
         true
+    }
+
+    /// Точка списка мест, открытого знаком у номера строки: под указателем на полстроки ниже.
+    fn below_pointer(&self) -> (f64, f64) {
+        let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+
+        (
+            self.mouse.at.x,
+            self.mouse.at.y + paint::line_height(scale) as f64 / 2.0,
+        )
     }
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
