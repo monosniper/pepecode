@@ -312,9 +312,13 @@ mod tests {
             id: 7,
             question: 0,
         };
-        app.chrome.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
-        let files = app.chrome.menu().unwrap().files(7);
-        assert!(app.chrome.place_lines(7, vec![place_line(0, "  $a", 2, 2)]));
+        app.parts.chrome.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
+        let files = app.parts.chrome.menu().unwrap().files(7);
+        assert!(
+            app.parts
+                .chrome
+                .place_lines(7, vec![place_line(0, "  $a", 2, 2)])
+        );
         app.color_pieces(files, true);
         let wait = std::time::Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
@@ -324,7 +328,10 @@ mod tests {
             }
         }
         let comment = crate::lang::syntax::Class::of("comment").unwrap();
-        let code = app.chrome.menu().unwrap().all[0].code.as_ref().unwrap();
+        let code = app.parts.chrome.menu().unwrap().all[0]
+            .code
+            .as_ref()
+            .unwrap();
         assert_eq!(code.0, [(0, 2, comment)]);
     }
 }

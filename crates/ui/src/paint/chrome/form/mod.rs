@@ -48,7 +48,7 @@ pub enum Control {
 }
 
 /// Карточка темы или стиля подсветки.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Card {
     pub name: String,
     /// Пояснение справа от имени ("тёмная", "Helix").

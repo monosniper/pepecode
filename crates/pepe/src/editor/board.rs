@@ -2,9 +2,10 @@
 //! выделения.
 
 use crate::app::PasteTarget;
+use crate::app::ask::Never;
 use crate::infra::clipboard::Clipboard;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Board {
     /// Поток буфера обмена: есть после открытия окна.
     clipboard: Option<Clipboard>,
@@ -81,18 +82,46 @@ impl Board {
 }
 
 impl crate::app::Component for Board {
-    fn name(&self) -> &'static str {
-        "board"
+    const PART: crate::app::Part = crate::app::Part::Board;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
     /// Ответ на прерванную вставку никому не нужен.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.pasting = None;
     }
 }

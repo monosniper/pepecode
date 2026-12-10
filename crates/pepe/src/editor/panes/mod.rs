@@ -294,14 +294,14 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, name).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            app.tabs.list.push(pepe_core::Editor::new(buffer));
+            app.parts.tabs.list.push(pepe_core::Editor::new(buffer));
         }
 
         app
     }
 
     fn names(app: &App) -> Vec<String> {
-        (app.tabs.list.iter())
+        (app.parts.tabs.list.iter())
             .map(|editor| crate::infra::util::name(editor.buffer().path()))
             .collect()
     }
@@ -309,41 +309,50 @@ mod tests {
     #[test]
     fn session_tabs_return_to_their_panes_and_carried_tabs_close_their_pane() {
         let mut app = with_tabs(&["c", "a", "b"]);
-        let path = |app: &App, index: usize| app.tabs.list[index].buffer().path().to_owned();
-        app.tabs.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
+        let path = |app: &App, index: usize| app.parts.tabs.list[index].buffer().path().to_owned();
+        app.parts.tabs.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
         // Слева были a и b, справа c; показана a, в правой - c.
-        (app.tabs.order_cut, app.tabs.order_other) = (Some(2), Some(path(&app, 0)));
-        app.tabs.active = 1;
-        app.tabs.regroup();
+        (app.parts.tabs.order_cut, app.parts.tabs.order_other) = (Some(2), Some(path(&app, 0)));
+        app.parts.tabs.active = 1;
+        app.parts.tabs.regroup();
         assert_eq!(names(&app), ["a", "b", "c"]);
         assert_eq!(
-            (app.tabs.panes.cut, app.tabs.active, app.tabs.panes.other),
+            (
+                app.parts.tabs.panes.cut,
+                app.parts.tabs.active,
+                app.parts.tabs.panes.other
+            ),
             (Some(2), 0, 2)
         );
         // Показанная вкладка уходит в правую панель, слева показана соседка.
         app.move_tab_to_other_pane(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(
-            (app.tabs.panes.cut, app.tabs.active, app.tabs.panes.other),
+            (
+                app.parts.tabs.panes.cut,
+                app.parts.tabs.active,
+                app.parts.tabs.panes.other
+            ),
             (Some(1), 2, 0)
         );
         // Ctrl+Tab листает только свою панель.
         app.cycle(1);
-        assert_eq!(app.tabs.active, 1);
+        assert_eq!(app.parts.tabs.active, 1);
         // Закрыта последняя вкладка левой панели: панель одна.
         app.remove_tab(0);
         assert_eq!(
-            (app.tabs.panes.cut, names(&app)),
+            (app.parts.tabs.panes.cut, names(&app)),
             (None, vec!["c".into(), "a".into()])
         );
-        assert_eq!(app.tabs.active, 0);
+        assert_eq!(app.parts.tabs.active, 0);
     }
 
     #[test]
     fn every_tab_move_leaves_the_ghost_with_its_tab_and_the_panes_in_one_state() {
         let state = |app: &App| {
-            let ghost = app.tabs.tab_animation.ghost.map(|(index, _)| index);
+            let ghost = app.parts.tabs.tab_animation.ghost.map(|(index, _)| index);
             let shifted = app
+                .parts
                 .tabs
                 .tab_animation
                 .shifts
@@ -352,8 +361,8 @@ mod tests {
             let halves = app.split.halves.map(|halves| halves.right);
             (
                 names(app),
-                app.tabs.panes.clone(),
-                app.tabs.active,
+                app.parts.tabs.panes.clone(),
+                app.parts.tabs.active,
                 ghost,
                 shifted,
                 halves,
@@ -362,29 +371,32 @@ mod tests {
         // Бросок b на правую половину редактора и перенос b клавишами - одно состояние.
         let mut dropped = with_tabs(&["a", "b", "c"]);
         dropped.activate(1);
-        dropped.tabs.drag = Some(TabDrag {
+        dropped.parts.tabs.drag = Some(TabDrag {
             index: 1,
             from: (0.0, 0.0),
             spot: (0.0, 0.0),
             moving: true,
             target: Some(TabDrop::Split),
         });
-        dropped.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        dropped.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
         dropped.drop_dragged_tab();
         let mut carried = with_tabs(&["a", "b", "c"]);
         carried.activate(1);
-        carried.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        carried.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
         carried.move_tab_to_other_pane(1, Some(true));
         assert_eq!(state(&dropped), state(&carried));
         assert_eq!(names(&carried), ["a", "c", "b"]);
         assert_eq!(
-            (carried.tabs.active, carried.split.halves.map(|h| h.right)),
+            (
+                carried.parts.tabs.active,
+                carried.split.halves.map(|h| h.right)
+            ),
             (2, Some(true))
         );
         // Призрак брошенной b ещё едет, а a уходит в правую панель: призрак остаётся у b.
         let mut app = with_tabs(&["a", "b", "c"]);
-        app.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
-        app.tabs.tab_animation.shifts = vec![(4.0, 0.0); 3];
+        app.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        app.parts.tabs.tab_animation.shifts = vec![(4.0, 0.0); 3];
         app.move_tab_to_other_pane(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(state(&app).3, Some(0));
@@ -394,20 +406,28 @@ mod tests {
     #[test]
     fn focusing_a_pane_keeps_every_pane_its_tabs_rows_and_shown_tab() {
         let mut app = with_tabs(&["a", "b", "c", "d", "e", "f"]);
-        (app.tabs.panes.cut, app.tabs.panes.other, app.tabs.active) = (Some(3), 5, 1);
+        (
+            app.parts.tabs.panes.cut,
+            app.parts.tabs.panes.other,
+            app.parts.tabs.active,
+        ) = (Some(3), 5, 1);
         app.halve();
         // Левая панель прокручена на ряд и в ней два ряда, правая - на два ряда и их три.
-        (app.tabs.top, app.split.tab_rows) = (1, 2);
-        (app.tabs.panes.other_top, app.split.other_rows) = (2, 3);
+        (app.parts.tabs.top, app.split.tab_rows) = (1, 2);
+        (app.parts.tabs.panes.other_top, app.split.other_rows) = (2, 3);
         // Ряды левой и правой панели: верхний ряд, число рядов, показанная вкладка.
         let sides = |app: &App| {
-            let own = (app.tabs.top, app.split.tab_rows, app.tabs.active);
-            let other = (
-                app.tabs.panes.other_top,
-                app.split.other_rows,
-                app.tabs.panes.other,
+            let own = (
+                app.parts.tabs.top,
+                app.split.tab_rows,
+                app.parts.tabs.active,
             );
-            match app.tabs.panes.right(app.tabs.active) {
+            let other = (
+                app.parts.tabs.panes.other_top,
+                app.split.other_rows,
+                app.parts.tabs.panes.other,
+            );
+            match app.parts.tabs.panes.right(app.parts.tabs.active) {
                 false => (own, other),
                 true => (other, own),
             }
@@ -415,7 +435,7 @@ mod tests {
         let before = (names(&app), sides(&app));
         for right in [true, false, false, true, true] {
             app.focus_pane(Some(right));
-            assert_eq!(app.tabs.panes.right(app.tabs.active), right);
+            assert_eq!(app.parts.tabs.panes.right(app.parts.tabs.active), right);
             assert_eq!(app.split.halves.map(|halves| halves.right), Some(right));
             assert_eq!((names(&app), sides(&app)), before);
         }
@@ -498,13 +518,13 @@ mod tests {
     #[test]
     fn dropped_tabs_go_without_a_question_and_the_rest_stay_shown() {
         let mut app = with_tabs(&["a", "b", "c"]);
-        let edited = app.tabs.list[1].buffer().path().to_owned();
-        app.tabs.list[1].apply(pepe_core::Command::Insert("x".into()));
-        app.tabs.active = 2;
+        let edited = app.parts.tabs.list[1].buffer().path().to_owned();
+        app.parts.tabs.list[1].apply(pepe_core::Command::Insert("x".into()));
+        app.parts.tabs.active = 2;
         let doomed = [edited.clone(), PathBuf::from("/nowhere")];
         app.drop_tabs(&doomed);
         assert_eq!(names(&app), ["a", "c"]);
-        assert_eq!(app.tabs.active, 1);
+        assert_eq!(app.parts.tabs.active, 1);
     }
 
     #[test]
@@ -512,11 +532,17 @@ mod tests {
         let mut app = with_tabs(&["a", "b"]);
         app.focus(true);
         app.cycle(1);
-        assert_eq!((app.tabs.active, app.files.browsing()), (1, false));
+        assert_eq!(
+            (app.parts.tabs.active, app.parts.files.browsing()),
+            (1, false)
+        );
         app.focus(true);
-        app.mouse.set_hot(paint::Target::Tab(0, false));
+        app.parts.mouse.set_hot(paint::Target::Tab(0, false));
         app.tab();
-        assert_eq!((app.tabs.active, app.files.browsing()), (0, false));
+        assert_eq!(
+            (app.parts.tabs.active, app.parts.files.browsing()),
+            (0, false)
+        );
     }
 
     #[test]

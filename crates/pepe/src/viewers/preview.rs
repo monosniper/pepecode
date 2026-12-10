@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// Готовое для предпросмотра.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub enum Preview {
     Markdown(Arc<Vec<Block>>),
     Table(Arc<Shape>),
@@ -26,6 +26,7 @@ pub enum Preview {
 }
 
 /// Растр SVG: последняя удачная картинка и ошибка разбора нынешнего текста.
+#[derive(Debug)]
 pub struct Svg {
     pub picture: Option<Arc<Picture>>,
     pub error: Option<String>,

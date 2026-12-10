@@ -44,6 +44,12 @@ pub(crate) struct PhraseCache {
     pub(super) words: Option<(NearKey, Arc<Vec<String>>)>,
 }
 
+impl std::fmt::Debug for PhraseCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("PhraseCache")
+    }
+}
+
 /// Фразы кода, которые сокращает набранное `prefix` (`pf` - `public function`, `prf` -
 /// `private function` и `protected function`): каждое слово фразы начинается со своего куска
 /// сокращения. Фразы - подряд идущие слова из строчных букв в начале строк открытых файлов;

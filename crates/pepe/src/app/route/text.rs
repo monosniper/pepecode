@@ -31,8 +31,8 @@ impl App {
     /// Поставлены грамматики: поток подсветки начинается заново (прежний помнит грамматики,
     /// которых не было), вкладки подсвечиваются снова.
     pub(crate) fn restart_highlighting(&mut self) {
-        (self.lang).restart_parsing(highlighter(&self.proxy), piece_colorer(&self.proxy));
-        for index in 0..self.tabs.len() {
+        (self.parts.lang).restart_parsing(highlighter(&self.proxy), piece_colorer(&self.proxy));
+        for index in 0..self.parts.tabs.len() {
             self.highlight(index);
         }
     }
@@ -40,9 +40,9 @@ impl App {
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.tabs[index].buffer();
+        let buffer = self.parts.tabs[index].buffer();
         let language = Language::of(buffer.path())
-            .filter(|language| self.chrome.settings().languages[language.module()]);
+            .filter(|language| self.parts.chrome.settings().languages[language.module()]);
 
         language.filter(|language| buffer.len_bytes() <= language.limit())
     }
@@ -51,7 +51,7 @@ impl App {
     /// потоку подсветки (цвета приходят событием `Highlighted`; файл выключенного языка и файл
     /// больше порога остаются без цветов), языковому серверу и на проверку.
     pub(crate) fn text_changed(&mut self, index: usize) {
-        if !ViewKind::of(self.tabs[index].buffer().path()).edits_text() {
+        if !ViewKind::of(self.parts.tabs[index].buffer().path()).edits_text() {
             return;
         }
         self.follow_text(index);
@@ -65,9 +65,9 @@ impl App {
     /// замечания, авторы, изменённые строки, подсказки в коде) едет вслед за правками до ответов
     /// о нём.
     pub(crate) fn follow_text(&mut self, index: usize) {
-        let buffer = self.tabs[index].buffer();
+        let buffer = self.parts.tabs[index].buffer();
         let path = buffer.path().to_owned();
-        let moves = self.lang.follow(buffer);
+        let moves = self.parts.lang.follow(buffer);
         self.follow_problems(&path, &moves);
         self.show_inlays(index);
     }
@@ -77,30 +77,34 @@ impl App {
     /// Скрытые вкладки ждут показа.
     pub(crate) fn ask_preview(&mut self) {
         let Some(buffer) = self
+            .parts
             .tabs
-            .get(self.tabs.active())
+            .get(self.parts.tabs.active())
             .map(pepe_core::Editor::buffer)
         else {
             return;
         };
         let path = buffer.path();
-        if !self.viewers.preview_shown()
+        if !self.parts.viewers.preview_shown()
             || !crate::viewers::preview::has(path)
             || !ViewKind::of(path).edits_text()
         {
             return;
         }
-        match self.lang.ask_preview(buffer) {
+        match self.parts.lang.ask_preview(buffer) {
             PreviewAsk::Asked => {}
             PreviewAsk::TooLarge => self.redraw(),
-            PreviewAsk::Parse => self.viewers.parse_preview(&self.proxy, buffer.snapshot()),
+            PreviewAsk::Parse => self
+                .parts
+                .viewers
+                .parse_preview(&self.proxy, buffer.snapshot()),
         }
     }
 
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
-        if self.tabs.index_of(&path).is_some() {
-            self.lang.previewed(path, ready);
+        if self.parts.tabs.index_of(&path).is_some() {
+            self.parts.lang.previewed(path, ready);
         }
         self.redraw();
     }
@@ -108,16 +112,16 @@ impl App {
     /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
     /// разбором.
     pub(crate) fn highlight(&mut self, index: usize) {
-        let buffer = self.tabs[index].buffer();
+        let buffer = self.parts.tabs[index].buffer();
         let Some(language) = self.language(index) else {
-            let had = self.lang.forget_syntax(buffer.path());
-            if had && index == self.tabs.active() {
+            let had = self.parts.lang.forget_syntax(buffer.path());
+            if had && index == self.parts.tabs.active() {
                 self.redraw();
             }
             return;
         };
         let text = buffer.snapshot();
-        if !self.lang.parse(Request { language, text }) {
+        if !self.parts.lang.parse(Request { language, text }) {
             self.fail(t(Text::HighlightStopped).into());
         }
     }
@@ -133,6 +137,7 @@ impl App {
     ) {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
+            .parts
             .tabs
             .index_of(&path)
             .filter(|&index| self.language(index).is_some())
@@ -141,10 +146,11 @@ impl App {
         };
         match colored {
             Ok(parsed) => {
-                self.lang
-                    .colored(self.tabs[index].buffer(), revision, parsed);
+                self.parts
+                    .lang
+                    .colored(self.parts.tabs[index].buffer(), revision, parsed);
                 self.follow_text(index);
-                if index == self.tabs.active() {
+                if index == self.parts.tabs.active() {
                     self.redraw();
                 }
             }
@@ -160,19 +166,19 @@ impl App {
         tokens: Vec<crate::lang::semantic_tokens::Token>,
     ) {
         let Some(index) =
-            (self.tabs.index_of(&file)).filter(|&index| self.language(index).is_some())
+            (self.parts.tabs.index_of(&file)).filter(|&index| self.language(index).is_some())
         else {
             return;
         };
-        let lines = self.tabs[index].buffer().line_count();
+        let lines = self.parts.tabs[index].buffer().line_count();
         let tokens = Tokens {
             revision,
             lines,
             tokens: tokens.into(),
         };
-        self.lang.tokens_arrived(file, tokens);
+        self.parts.lang.tokens_arrived(file, tokens);
         self.follow_text(index);
-        if index == self.tabs.active() {
+        if index == self.parts.tabs.active() {
             self.redraw();
         }
     }
@@ -183,13 +189,18 @@ impl App {
     /// а языковому серверу уходит вопрос о вариантах. `typed` - набранный текст.
     pub(crate) fn complete(&mut self, typed: Option<&str>) {
         // В предпросмотре поиска по проекту список встал бы у курсора основного редактора.
-        if self.find.grepping() {
+        if self.parts.find.grepping() {
             return self.close_completion();
         }
-        let open = self.chrome.menu().is_some_and(|menu| menu.completing());
+        let open = self
+            .parts
+            .chrome
+            .menu()
+            .is_some_and(|menu| menu.completing());
         let Some(editor) = self
+            .parts
             .tabs
-            .get(self.tabs.active())
+            .get(self.parts.tabs.active())
             .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
         else {
             return self.close_completion();
@@ -197,7 +208,8 @@ impl App {
         let cursor = editor.cursor();
         let typing = TypedPrefix::of(editor);
         let (before, prefix) = (&typing.before, &typing.prefix);
-        let dot = self.language(self.tabs.active()) != Some(crate::lang::syntax::Language::Php);
+        let dot =
+            self.language(self.parts.tabs.active()) != Some(crate::lang::syntax::Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
         // Ввод без слова перед курсором и без знака обращения к члену список закрывает.
         if prefix.is_empty() && !triggered || typed.is_none() && !open {
@@ -207,9 +219,10 @@ impl App {
         let asked = self.ask_completion();
         // Пока ответа нет, открытый список сужается по набранному; без сервера варианты -
         // слова файла.
-        let mut items = self.chrome.take_completion_items(&file, cursor.line);
+        let mut items = self.parts.chrome.take_completion_items(&file, cursor.line);
         if !asked {
-            items = (self.lang).near_words(&self.tabs[self.tabs.active()], prefix);
+            items =
+                (self.parts.lang).near_words(&self.parts.tabs[self.parts.tabs.active()], prefix);
         }
         self.show_completion(file, items, typing);
     }
@@ -221,7 +234,7 @@ impl App {
         revision: u64,
         result: Option<CompletionResponse>,
     ) {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -229,7 +242,12 @@ impl App {
             return;
         }
         // Открытое за это время меню другого вида ответ не затирает.
-        if self.chrome.menu().is_some_and(|menu| !menu.completing()) {
+        if self
+            .parts
+            .chrome
+            .menu()
+            .is_some_and(|menu| !menu.completing())
+        {
             return;
         }
         let typing = TypedPrefix::of(editor);
@@ -244,7 +262,7 @@ impl App {
         mut items: Vec<Item>,
         typing: TypedPrefix,
     ) {
-        let editor = &self.tabs[self.tabs.active()];
+        let editor = &self.parts.tabs[self.parts.tabs.active()];
         let cursor = editor.cursor();
         let TypedPrefix {
             before,
@@ -260,7 +278,10 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = self.lang.phrases(&self.tabs, key, &before, &prefix);
+        let found = self
+            .parts
+            .lang
+            .phrases(&self.parts.tabs, key, &before, &prefix);
         let items: Vec<Item> = found.into_iter().chain(items).collect();
         let line = cursor.line;
         let at = self.spot(Cursor {
@@ -277,12 +298,12 @@ impl App {
             items,
             typed: prefix,
         };
-        let menu = Menu::completion(at, completing, &self.chrome.settings().theme);
+        let menu = Menu::completion(at, completing, &self.parts.chrome.settings().theme);
         self.show_menu(menu);
     }
 
     pub(crate) fn close_completion(&mut self) {
-        if self.chrome.menu().is_some_and(Menu::completing) {
+        if self.parts.chrome.menu().is_some_and(Menu::completing) {
             self.close_menu();
         }
     }
@@ -310,7 +331,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
         let Some(insertion) = insertion(editor, &completing, item) else {

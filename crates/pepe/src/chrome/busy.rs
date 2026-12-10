@@ -1,14 +1,15 @@
 //! Фоновая работа: что идёт (подписи в строке статуса), с какого времени и кадр знака работы.
 
+use crate::app::ask::Never;
 use std::time::{Duration, Instant};
 
-use crate::app::{Component, Effects, Handles};
+use crate::app::Fx;
 use crate::chrome::status::BackgroundWork;
 
 /// Время одного кадра вращающегося знака работы.
 const SPIN: Duration = Duration::from_millis(120);
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Busy {
     /// Работа, которая идёт сейчас, и время её начала: первая показана в строке статуса.
     work: Vec<(BackgroundWork, Instant)>,
@@ -99,6 +100,7 @@ impl Busy {
 }
 
 /// Сообщение о фоновой работе.
+#[derive(Debug, PartialEq)]
 pub(crate) enum Work {
     /// Началась работа: её подпись стоит в строке статуса, пока не придёт её событие.
     Start(BackgroundWork),
@@ -106,8 +108,14 @@ pub(crate) enum Work {
     Set(BackgroundWork, bool),
 }
 
-impl Handles<Work> for Busy {
-    fn handle(&mut self, message: Work, fx: &mut Effects) {
+impl crate::app::ask::Message for Work {
+    fn answered(_: crate::app::ask::Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+impl Busy {
+    fn receive(&mut self, message: Work, fx: &mut Fx<Busy>) {
         match message {
             Work::Start(work) => self.start(work),
             Work::Set(work, on) => self.set(work, on),
@@ -116,26 +124,51 @@ impl Handles<Work> for Busy {
     }
 }
 
-impl Component for Busy {
-    fn name(&self) -> &'static str {
-        "busy"
+/// Имя срока в трассе.
+const SPIN_DEADLINE: &str = "кадр знака работы";
+
+impl crate::app::Component for Busy {
+    const PART: crate::app::Part = crate::app::Part::Busy;
+    type Msg = Work;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, fx);
     }
 
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
     /// Смена кадра знака после нарисованного: знак вращается, пока идёт работа.
-    fn next_deadline(&self) -> Option<Instant> {
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         let since = self.since.filter(|_| !self.is_empty())?;
         let drawn = self.drawn_spinner_frame.map_or(0, |frame| frame + 1);
 
-        Some(since + SPIN * drawn as u32)
+        Some((since + SPIN * drawn as u32, SPIN_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.drawn_spinner_frame = self.spinner_frame().map(|(frame, _)| frame);
         fx.redraw();
     }
 
     /// Идущая работа - чужая: её подписи снимают события фоновых потоков.
-    fn reset_after_panic(&mut self, _: &mut Effects) {
+    fn reset_after_panic(&mut self) {
         self.drawn_spinner_frame = None;
     }
 }

@@ -41,6 +41,7 @@ pub(crate) struct Item {
 }
 
 /// Открытый список дополнения.
+#[derive(Debug)]
 pub(crate) struct Completing {
     pub(crate) file: PathBuf,
     pub(crate) line: usize,
@@ -289,7 +290,7 @@ mod tests {
         });
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
-        let file = app.tabs[0].buffer().path().to_owned();
+        let file = app.parts.tabs[0].buffer().path().to_owned();
         let service = crate::lsp::language_servers::Service {
             server,
             ready: true,
@@ -304,8 +305,8 @@ mod tests {
             abilities: Default::default(),
             started: std::time::Instant::now(),
         };
-        app.lsp.add_service(command, service);
-        let menu = Menu::completion((0.0, 0.0), every(), &app.chrome.settings().theme);
+        app.parts.lsp.add_service(command, service);
+        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.chrome.settings().theme);
         app.show_menu(menu);
 
         app
@@ -323,27 +324,27 @@ mod tests {
     }
 
     fn asking(app: &App) -> bool {
-        app.lsp.asking()
+        app.parts.lsp.asking()
     }
 
     #[test]
     fn every_way_of_closing_completion_cancels_the_question() {
         let mut app = completing();
         app.close_menu();
-        assert!(app.chrome.menu().is_none() && !asking(&app));
+        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
         // Повторное нажатие на место, открывшее список.
         let mut app = completing();
-        app.mouse.set_hot(crate::paint::Target::Footer);
-        app.chrome.set_opener(
+        app.parts.mouse.set_hot(crate::paint::Target::Footer);
+        app.parts.chrome.set_opener(
             crate::chrome::toggle_buttons::Source::Footer,
             crate::chrome::toggle_buttons::OpenOverlay::Completion,
         );
         app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(app.chrome.menu().is_none() && !asking(&app));
+        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
         // Окошко поверх списка.
         let mut app = completing();
         app.ask_trash(PathBuf::from("/x"), false);
-        assert!(app.chrome.menu().is_none() && !asking(&app));
+        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
         // Другое меню вместо списка.
         let mut app = completing();
         app.open_menu();
@@ -365,25 +366,31 @@ mod tests {
         ];
         for close in ways {
             let mut app = completing();
-            app.chrome
+            app.parts
+                .chrome
                 .set_opener(Source::Footer, OpenOverlay::Completion);
             close(&mut app);
-            assert!(app.chrome.menu().is_none() && app.chrome.opener().is_none());
+            assert!(app.parts.chrome.menu().is_none() && app.parts.chrome.opener().is_none());
         }
         // Дополнение встаёт вместо меню, открытого вкладкой: вкладка снова открывает своё меню,
         // и повторное нажатие его закрывает.
         let mut app = completing();
-        app.mouse.set_zone(Zone::Tabs);
-        app.mouse.set_hot(Target::Tab(0, false));
+        app.parts.mouse.set_zone(Zone::Tabs);
+        app.parts.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
-        assert!(app.chrome.opener() == Some((Source::Tab(0), OpenOverlay::Menu)));
-        let menu = Menu::completion((0.0, 0.0), every(), &app.chrome.settings().theme);
+        assert!(app.parts.chrome.opener() == Some((Source::Tab(0), OpenOverlay::Menu)));
+        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.chrome.settings().theme);
         app.show_menu(menu);
-        assert!(app.chrome.opener().is_none());
+        assert!(app.parts.chrome.opener().is_none());
         app.right_press();
-        assert!(app.chrome.menu().is_some_and(|menu| !menu.completing()));
+        assert!(
+            app.parts
+                .chrome
+                .menu()
+                .is_some_and(|menu| !menu.completing())
+        );
         app.right_press();
-        assert!(app.chrome.menu().is_none() && app.chrome.opener().is_none());
+        assert!(app.parts.chrome.menu().is_none() && app.parts.chrome.opener().is_none());
     }
 
     #[test]

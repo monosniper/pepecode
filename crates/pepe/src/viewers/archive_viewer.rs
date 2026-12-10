@@ -11,6 +11,7 @@ use crate::{
 
 /// Открытый архив: формат, содержимое (`None` - ещё читается), прокрутка списка и идёт ли
 /// распаковка.
+#[derive(Debug)]
 pub(crate) struct ArchiveView {
     pub(crate) format: Format,
     pub(crate) listing: Option<Result<Listing, String>>,

@@ -28,6 +28,7 @@ pub const NETWORK: Duration = Duration::from_secs(120);
 const STALE_VIEW: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
+#[derive(Debug)]
 pub enum Target {
     /// Ветка из origin.
     Branch(String),

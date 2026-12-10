@@ -54,7 +54,7 @@ pub fn newest_first<T>(asks: Vec<T>, same: impl Fn(&T, &T) -> bool) -> Vec<T> {
 
 /// Номер последнего запроса: новый запрос делает прежние устаревшими - их работа бросается,
 /// ответы отбрасываются. Клон смотрит на тот же номер: его берёт поток запроса.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct Latest(Arc<AtomicU64>);
 
 impl Latest {

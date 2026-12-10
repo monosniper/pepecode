@@ -16,12 +16,14 @@ use crate::{
 impl App {
     /// Вид вкладки "Клавиши", если она показана.
     pub(crate) fn keys_view(&self) -> Option<KeysView> {
-        self.chrome.keys_view(mods(self.mouse.modifiers()))
+        self.parts
+            .chrome
+            .keys_view(mods(self.parts.mouse.modifiers()))
     }
 
     /// Нажатие `pressed` во вкладке "Клавиши"; `true` - взято, не взятое идёт обычным путём.
     pub(crate) fn keys_pressed(&mut self, pressed: &Pressed) -> bool {
-        if !self.chrome.keys_shown() {
+        if !self.parts.chrome.keys_shown() {
             return false;
         }
         let page = self.keys_page();
@@ -59,17 +61,17 @@ impl App {
             KeysStep::Section(section) => self.open_setup(section),
             KeysStep::Close => self.close_setup(),
             KeysStep::Copy(cut, text) => self.keys_copy(cut, text),
-            KeysStep::Paste if self.board.busy() => self.show_notice(CLIPBOARD_BUSY.into()),
-            KeysStep::Paste => drop(self.board.ask_paste(PasteTarget::Keys)),
+            KeysStep::Paste if self.parts.board.busy() => self.show_notice(CLIPBOARD_BUSY.into()),
+            KeysStep::Paste => drop(self.parts.board.ask_paste(PasteTarget::Keys)),
         }
     }
 
     /// Ctrl+C или Ctrl+X (`cut`) в поле поиска вкладки с выделенным `text`.
     fn keys_copy(&mut self, cut: bool, text: Option<String>) {
-        if let (Some(text), true) = (text, self.board.ready()) {
-            self.board.copy_selected(text);
+        if let (Some(text), true) = (text, self.parts.board.ready()) {
+            self.parts.board.copy_selected(text);
             if cut {
-                self.chrome.keys_cut();
+                self.parts.chrome.keys_cut();
             }
         }
         self.redraw();
@@ -78,7 +80,7 @@ impl App {
     /// Ответ буфера обмена на вставку в поле поиска вкладки.
     pub(crate) fn keys_pasted(&mut self, text: Option<String>) {
         if let Some(text) = text
-            && self.chrome.keys_paste(&text)
+            && self.parts.chrome.keys_paste(&text)
         {
             self.redraw();
         }
@@ -98,21 +100,21 @@ impl App {
     /// Кнопка `button` окошка "Сбросить все сочетания?": "Сбросить" удаляет строки `key.*`.
     pub(crate) fn keys_reset_all(&mut self, button: usize) {
         if button == RESET_KEYS {
-            let values = self.chrome.keys_reset_all();
+            let values = self.parts.chrome.keys_reset_all();
             self.store_all(values);
         }
     }
 
     /// Окно потеряло фокус: запись прерывается.
     pub(crate) fn keys_unfocused(&mut self) {
-        if self.chrome.keys_unfocused() {
+        if self.parts.chrome.keys_unfocused() {
             self.redraw();
         }
     }
 
     /// Модификаторы сменились: идущая запись показывает зажатые.
     pub(crate) fn keys_held(&mut self) {
-        if self.chrome.keys_capturing() {
+        if self.parts.chrome.keys_capturing() {
             self.redraw();
         }
     }
@@ -159,7 +161,7 @@ mod tests {
 
     /// Строка действия `act` в списке вкладки.
     fn line(app: &App, act: Act) -> usize {
-        let lines = app.chrome.key_lines();
+        let lines = app.parts.chrome.key_lines();
 
         lines
             .iter()
@@ -191,14 +193,14 @@ mod tests {
                 Some(typed)
             ));
         }
-        assert_eq!(app.chrome.key_lines().len(), 2);
+        assert_eq!(app.parts.chrome.key_lines().len(), 2);
         // Enter - поверхность выбранной строки без записи, ещё Enter - запись на первой плашке.
         assert!(press(&mut app, enter(), Mods::NONE, None));
-        let popup = app.chrome.setup().keys.popup().copied().unwrap();
+        let popup = app.parts.chrome.setup().keys.popup().copied().unwrap();
         assert_eq!(popup.act, Act::EditDuplicate);
-        assert!(!app.chrome.setup().keys.recording());
+        assert!(!app.parts.chrome.setup().keys.recording());
         press(&mut app, enter(), Mods::NONE, None);
-        assert!(app.chrome.setup().keys.recording());
+        assert!(app.parts.chrome.setup().keys.recording());
         // Ctrl+W во время записи записывается, а не закрывает вкладку.
         assert!(press(
             &mut app,
@@ -206,23 +208,25 @@ mod tests {
             Mods::CTRL,
             None
         ));
-        assert_eq!(app.tabs.len(), 1);
-        assert!(app.chrome.keys_shown());
+        assert_eq!(app.parts.tabs.len(), 1);
+        assert!(app.parts.chrome.keys_shown());
         let view = app.keys_view().unwrap();
         let shown = view.popup.unwrap();
         assert_eq!(shown.main, Some(("Назначить".to_owned(), false)));
         // Повторный Enter назначает: строка `key.*` уходит в запись файла настроек.
         press(&mut app, enter(), Mods::NONE, None);
         assert_eq!(
-            app.chrome.setup().pending.last(),
+            app.parts.chrome.setup().pending.last(),
             Some(&("key.edit.duplicate".to_owned(), Some("Ctrl+W".to_owned())))
         );
-        assert!(app.chrome.setup().keys.popup().is_none());
+        assert!(app.parts.chrome.setup().keys.popup().is_none());
         // Пустой поиск: Esc очищает, затем закрывает настройки.
         press(&mut app, escape(), Mods::NONE, None);
-        assert!(app.chrome.setup().keys.field().text.is_empty() && app.chrome.keys_shown());
+        assert!(
+            app.parts.chrome.setup().keys.field().text.is_empty() && app.parts.chrome.keys_shown()
+        );
         press(&mut app, escape(), Mods::NONE, None);
-        assert!(app.chrome.setup_place().is_none());
+        assert!(app.parts.chrome.setup_place().is_none());
     }
 
     #[test]
@@ -230,7 +234,7 @@ mod tests {
         let (mut app, _events) = keys_tab();
         let at = line(&app, Act::CodeSignature);
         app.keys_click(KeySpot::Add(at));
-        assert!(app.chrome.setup().keys.recording());
+        assert!(app.parts.chrome.setup().keys.recording());
         press(&mut app, letter("b", KeyCode::KeyB), Mods::CTRL, None);
         let popup = app.keys_view().unwrap().popup.unwrap();
         assert_eq!(popup.main, Some(("Заменить".to_owned(), false)));
@@ -240,11 +244,11 @@ mod tests {
         );
         // Esc отменяет запись, второй - закрывает поверхность; запись в файл не идёт.
         press(&mut app, escape(), Mods::NONE, None);
-        assert!(!app.chrome.setup().keys.recording());
-        assert!(app.chrome.setup().keys.popup().is_some());
+        assert!(!app.parts.chrome.setup().keys.recording());
+        assert!(app.parts.chrome.setup().keys.popup().is_some());
         press(&mut app, escape(), Mods::NONE, None);
-        assert!(app.chrome.setup().keys.popup().is_none());
-        assert!(app.chrome.setup().pending.is_empty());
+        assert!(app.parts.chrome.setup().keys.popup().is_none());
+        assert!(app.parts.chrome.setup().pending.is_empty());
         // То же сочетание тому же действию - "Уже назначено", без основной кнопки.
         app.keys_click(KeySpot::Add(at));
         press(&mut app, letter("p", KeyCode::KeyP), Mods::CTRL, None);
@@ -253,21 +257,21 @@ mod tests {
         assert_eq!(popup.main, None);
         // Потеря фокуса прерывает запись.
         app.keys_unfocused();
-        assert!(!app.chrome.setup().keys.recording());
+        assert!(!app.parts.chrome.setup().keys.recording());
         // "+", открывший поверхность, закрывает её повторным щелчком.
         app.keys_click(KeySpot::Add(at));
-        assert!(app.chrome.setup().keys.popup().is_none());
+        assert!(app.parts.chrome.setup().keys.popup().is_none());
         app.keys_click(KeySpot::Add(at));
         press(&mut app, letter("b", KeyCode::KeyB), Mods::CTRL, None);
         app.keys_click(KeySpot::Confirm);
-        let pending = &app.chrome.setup().pending;
+        let pending = &app.parts.chrome.setup().pending;
         assert!(pending.contains(&("key.code.definition".to_owned(), Some("none".to_owned()))));
         assert!(pending.contains(&(
             "key.code.signature".to_owned(),
             Some("Ctrl+P, Ctrl+B".to_owned())
         )));
         assert_eq!(
-            app.notice.text(),
+            app.parts.notice.text(),
             Some("Ctrl+B снято с \"Перейти к определению\"")
         );
     }
@@ -276,12 +280,13 @@ mod tests {
     fn search_by_press_finds_the_act_and_toggles_off() {
         let (mut app, _events) = keys_tab();
         app.keys_click(KeySpot::ByPress);
-        assert!(app.chrome.setup().keys.capturing());
+        assert!(app.parts.chrome.setup().keys.capturing());
         // Нажатие не выполняется: Ctrl+W не закрывает вкладку.
         press(&mut app, letter("w", KeyCode::KeyW), Mods::CTRL, None);
-        assert_eq!(app.tabs.len(), 1);
+        assert_eq!(app.parts.tabs.len(), 1);
         press(&mut app, letter("d", KeyCode::KeyD), Mods::CTRL, None);
         let acts: Vec<Act> = app
+            .parts
             .chrome
             .key_lines()
             .iter()
@@ -289,11 +294,11 @@ mod tests {
             .collect();
         assert_eq!(acts, [Act::EditDuplicate]);
         app.keys_click(KeySpot::ByPress);
-        assert_eq!(app.chrome.setup().keys.by_press(), None);
+        assert_eq!(app.parts.chrome.setup().keys.by_press(), None);
         app.keys_click(KeySpot::ByPress);
         press(&mut app, escape(), Mods::NONE, None);
-        assert_eq!(app.chrome.setup().keys.by_press(), None);
-        assert!(app.chrome.keys_shown());
+        assert_eq!(app.parts.chrome.setup().keys.by_press(), None);
+        assert!(app.parts.chrome.keys_shown());
     }
 
     #[test]
@@ -305,19 +310,19 @@ mod tests {
         let at = line(&app, Act::EditDuplicate);
         app.keys_click(KeySpot::Reset(at));
         assert_eq!(
-            app.chrome.setup().pending.last(),
+            app.parts.chrome.setup().pending.last(),
             Some(&("key.edit.duplicate".to_owned(), None))
         );
         app.keys_click(KeySpot::ResetAll);
-        assert!(app.chrome.modal_shown());
+        assert!(app.parts.chrome.modal_shown());
         app.keys_reset_all(RESET_KEYS);
-        let pending = &app.chrome.setup().pending;
+        let pending = &app.parts.chrome.setup().pending;
         assert!(pending.contains(&("key.find.file".to_owned(), None)));
         // Крестик плашки снимает сочетание.
         let at = line(&app, Act::EditRedo);
         app.keys_click(KeySpot::Remove(at, 1));
         assert_eq!(
-            app.chrome.setup().pending.last(),
+            app.parts.chrome.setup().pending.last(),
             Some(&("key.edit.redo".to_owned(), Some("Ctrl+Shift+Z".to_owned())))
         );
     }
@@ -332,7 +337,7 @@ mod tests {
             None
         ));
         assert_eq!(
-            app.chrome.setup_place().map(|(section, _)| section),
+            app.parts.chrome.setup_place().map(|(section, _)| section),
             Some(KEYS + 1)
         );
         app.open_setup(KEYS);
@@ -340,14 +345,24 @@ mod tests {
         let comma = letter(",", KeyCode::Comma);
         assert!(!press(&mut app, comma, Mods::CTRL, None));
         // Стрелка вниз выбирает следующую строку.
-        let first = app.chrome.setup().keys.picked(&app.chrome.key_lines());
+        let first = app
+            .parts
+            .chrome
+            .setup()
+            .keys
+            .picked(&app.parts.chrome.key_lines());
         press(
             &mut app,
             named(NamedKey::ArrowDown, KeyCode::ArrowDown),
             Mods::NONE,
             None,
         );
-        let next = app.chrome.setup().keys.picked(&app.chrome.key_lines());
+        let next = app
+            .parts
+            .chrome
+            .setup()
+            .keys
+            .picked(&app.parts.chrome.key_lines());
         assert_eq!(next, first.map(|first| first + 1));
     }
 }

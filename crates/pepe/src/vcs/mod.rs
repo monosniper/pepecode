@@ -13,7 +13,7 @@ use pepe_ui::git_status::GitStatuses;
 
 use crate::text::{Phrase, Text, t};
 use crate::{
-    app::{Effect, Effects, Event, Handles, VcsEvent},
+    app::{Effect, Event, Fx, VcsEvent, WindowOp},
     chrome::{busy::Work, status::BackgroundWork},
     search::prompt::{Hit, PromptKind},
 };
@@ -28,6 +28,7 @@ use crate::{
 const RECENT: usize = 3;
 
 /// Сообщение компоненту git.
+#[derive(Debug)]
 pub(crate) enum Git {
     /// Открыт проект с этим корнем (пустой - проекта нет): спрашиваются ветки и состояния.
     Project(PathBuf),
@@ -61,8 +62,14 @@ pub(crate) enum Git {
     Done(VcsEvent),
 }
 
-impl Handles<Git> for Vcs {
-    fn handle(&mut self, message: Git, fx: &mut Effects) {
+impl crate::app::ask::Message for Git {
+    fn answered(_: crate::app::ask::Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+impl Vcs {
+    fn receive(&mut self, message: Git, fx: &mut Fx<Vcs>) {
         match message {
             Git::Project(root) => {
                 self.root = root;
@@ -102,7 +109,7 @@ impl Vcs {
     }
 
     /// Итог фонового вопроса git.
-    fn done(&mut self, event: VcsEvent, fx: &mut Effects) {
+    fn done(&mut self, event: VcsEvent, fx: &mut Fx<Vcs>) {
         match event {
             VcsEvent::Branches(names) => self.branched(names, fx),
             VcsEvent::Heads(head, locals, repo) => {
@@ -126,7 +133,11 @@ impl Vcs {
                 match viewed {
                     Ok((root, base, label)) => {
                         fx.redraw();
-                        fx.push(Effect::Launch(root, base, Some(label)));
+                        fx.window(WindowOp::Launch {
+                            root,
+                            base,
+                            label: Some(label),
+                        });
                     }
                     Err(error) => fx.push(Effect::Fail(error)),
                 }
@@ -154,7 +165,7 @@ impl Vcs {
 
     /// Спрашивает у git в фоновом потоке, кто менял строки файла `path`; ответ приходит
     /// событием `BlameReady`. Скрытой вкладке авторы не нужны: их спросят, когда она покажется.
-    fn blame(&mut self, path: PathBuf, revision: u64, shown: bool, fx: &mut Effects) {
+    fn blame(&mut self, path: PathBuf, revision: u64, shown: bool, fx: &mut Fx<Vcs>) {
         self.blame_question += 1;
         let asked = self.blame_question;
         fx.push(Effect::BlameAsked(path.clone(), asked, revision, shown));
@@ -185,12 +196,12 @@ impl Vcs {
 
     /// Читает в фоновом потоке текущую ветку проекта и его локальные ветки; они приходят
     /// событием `Heads`. У каталога без git ветки нет.
-    fn heads(&self, fx: &mut Effects) {
+    fn heads(&self, fx: &mut Fx<Vcs>) {
         if !self.has_project() || self.base.is_some() {
             return;
         }
         let root = self.root.clone();
-        fx.background(move || {
+        fx.legacy_background(move || {
             let head = git::run(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL)
                 .unwrap_or_default();
             let locals = git::run(
@@ -258,7 +269,7 @@ impl Vcs {
 
     /// Переключает проект на ветку `name`; ветка из origin (`remote`) сначала забирается
     /// с сервера и заводится локально. Итог приходит событием `Switched`.
-    fn checkout(&mut self, name: String, remote: bool, dirty: bool, fx: &mut Effects) {
+    fn checkout(&mut self, name: String, remote: bool, dirty: bool, fx: &mut Fx<Vcs>) {
         if !git::is_branch(&name) {
             return fx.push(Effect::Notice(Phrase::BadBranchName(&name).to_string()));
         }
@@ -267,7 +278,7 @@ impl Vcs {
         }
         let root = self.root.clone();
         fx.push(Effect::Busy(Work::Start(BackgroundWork::Switching)));
-        fx.background(move || {
+        fx.legacy_background(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
             let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
             let tracked = format!("origin/{name}");
@@ -291,7 +302,7 @@ impl Vcs {
     /// Сервер только читается: в репозитории проекта ничего не меняется. Списки приходят
     /// событием `Branches`. Пока идёт прежнее чтение, новое не начинается: строка выбора
     /// показывает уже известные ветки, а список с сервера придёт от прежнего.
-    fn branches(&mut self, fx: &mut Effects) {
+    fn branches(&mut self, fx: &mut Fx<Vcs>) {
         if self.branching {
             return;
         }
@@ -332,7 +343,7 @@ impl Vcs {
     }
 
     /// Список веток origin; `None` - чтение закончено. Показанный список веток обновляется.
-    fn branched(&mut self, names: Option<Vec<String>>, fx: &mut Effects) {
+    fn branched(&mut self, names: Option<Vec<String>>, fx: &mut Fx<Vcs>) {
         let Some(names) = names else {
             self.branching = false;
             fx.push(Effect::Busy(Work::Set(BackgroundWork::Branching, false)));
@@ -346,7 +357,7 @@ impl Vcs {
 
     /// Готовит в фоновом потоке отдельный рабочий каталог с веткой или запросом на слияние
     /// и открывает его в новом окне; итог приходит событием `ReviewReady`.
-    fn view(&mut self, target: Target, fx: &mut Effects) {
+    fn view(&mut self, target: Target, fx: &mut Fx<Vcs>) {
         if let Target::Branch(name) = &target
             && !git::is_branch(name)
         {
@@ -364,13 +375,13 @@ impl Vcs {
     }
 
     /// Окно показывает изменения от ревизии `base`: список изменённых файлов встаёт в панель.
-    fn review(&mut self, list: bool, fx: &mut Effects) {
+    fn review(&mut self, list: bool, fx: &mut Fx<Vcs>) {
         let Some(base) = self.base.clone() else {
             return;
         };
         self.listing_review = list;
         let root = self.root.clone();
-        fx.background(move || {
+        fx.legacy_background(move || {
             let range = [
                 "diff",
                 "--relative",
@@ -394,7 +405,7 @@ impl Vcs {
 
     /// Файлы, изменённые от ревизии просмотра, и их состояния: имена окрашиваются по ним, а
     /// список встаёт в панель, если его просили.
-    fn reviewed(&mut self, hits: Vec<Hit>, statuses: Arc<GitStatuses>, fx: &mut Effects) {
+    fn reviewed(&mut self, hits: Vec<Hit>, statuses: Arc<GitStatuses>, fx: &mut Fx<Vcs>) {
         self.statuses = statuses;
         self.reviewed_files = hits.len();
         match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
@@ -406,7 +417,7 @@ impl Vcs {
 
     /// Спрашивает у git строки файла `path`, изменённые от ревизии просмотра; ответ
     /// приходит событием `ReviewChangedLines`.
-    fn diff(&self, path: PathBuf, fx: &mut Effects) {
+    fn diff(&self, path: PathBuf, fx: &mut Fx<Vcs>) {
         let Some(base) = self.base.clone() else {
             return;
         };
@@ -429,7 +440,7 @@ impl Vcs {
 }
 
 /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Vcs {
     /// Ревизия, от которой окно показывает изменения: просмотр ветки или запроса на слияние.
     base: Option<String>,
@@ -531,16 +542,16 @@ mod tests {
             String::new(),
         ));
         app.refresh();
-        assert!(app.find.hits().is_empty());
+        assert!(app.parts.find.hits().is_empty());
         app.git(Git::Done(VcsEvent::Branches(Some(vec![
             "main".into(),
             "dev".into(),
         ]))));
         assert!(matches!(
-            app.find.hits()[0].aim,
+            app.parts.find.hits()[0].aim,
             crate::search::prompt::RowTarget::Title
         ));
-        assert_eq!(app.find.hit(), 1);
+        assert_eq!(app.parts.find.hit(), 1);
     }
 
     #[test]
@@ -554,7 +565,7 @@ mod tests {
             "feature/DP-5820".into(),
             "main".into(),
         ]))));
-        let names: Vec<_> = (app.find.hits().iter())
+        let names: Vec<_> = (app.parts.find.hits().iter())
             .filter(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();

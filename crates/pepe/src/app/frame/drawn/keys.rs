@@ -56,13 +56,13 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
     assert!(drawn::text(&list, &ctrl_shift_n.to_string()).is_none());
     // Умолчание, отданное другому действию, - приглушённая плашка с предупреждением.
     let definition = Act::CodeDefinition.name();
-    app.chrome.keys_search(definition.into());
+    app.parts.chrome.keys_search(definition.into());
     let (_, list) = frame(&mut app);
     let taken = drawn::text(&list, &ctrl_b.to_string()).expect("плашка");
     assert_eq!(taken.color, color(&app, "dim"));
     assert_eq!(drawn::icon_at(&list, taken), Some(Icon::Warning));
     // Поиск без совпадений - надпись пустого списка.
-    app.chrome.keys_search("zzzz".into());
+    app.parts.chrome.keys_search("zzzz".into());
     let (_, list) = frame(&mut app);
     assert!(drawn::text(&list, t(Text::NothingFound)).is_some());
 }
@@ -72,11 +72,12 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let (mut app, _events) = sized(1400);
     app.open_setup(KEYS);
     let duplicate = Act::EditDuplicate.name();
-    app.chrome.keys_search(duplicate.into());
+    app.parts.chrome.keys_search(duplicate.into());
     let at = line(&app, Act::EditDuplicate);
     app.keys_click(KeySpot::Chip(at, 0));
     let ctrl_w = Stroke::new(Mods::CTRL, KeyName::Letter(b'W'));
-    app.chrome
+    app.parts
+        .chrome
         .tune_keys(|keys| keys.hear(Heard::Stroke(ctrl_w)));
     let (_, list) = frame(&mut app);
     let assign = drawn::text(&list, t(Text::Assign)).expect("основная кнопка");
@@ -118,7 +119,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let chip = hit(&app, keys(KeySpot::Chip(at, 0)));
     assert!(assign.place.top > chip.bottom);
     // Неопознанная клавиша - итог красным, запись продолжается.
-    app.chrome.tune_keys(|keys| keys.hear(Heard::Unknown));
+    app.parts.chrome.tune_keys(|keys| keys.hear(Heard::Unknown));
     let (_, list) = frame(&mut app);
     assert_eq!(
         drawn::text_color(&list, t(Text::UnknownKey)),

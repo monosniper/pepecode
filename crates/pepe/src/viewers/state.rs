@@ -2,6 +2,7 @@
 //! предпросмотр справа и очередь его разбора.
 
 use crate::app::LangEvent;
+use crate::app::ask::Never;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -9,12 +10,11 @@ use std::{
     time::Instant,
 };
 
-use crate::app::{Component, Effects};
-
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
 use crate::viewers::{View, ViewKind, archive_viewer::ArchiveView, pdf_viewer::PdfView};
 
+#[derive(Debug)]
 pub(crate) struct Viewers {
     /// Виды вкладок по пути файла.
     pub(super) views: HashMap<PathBuf, View>,
@@ -39,26 +39,50 @@ impl Default for Viewers {
     }
 }
 
-impl Component for Viewers {
-    fn name(&self) -> &'static str {
-        "viewers"
+/// Имя срока в трассе.
+const FRAME_DEADLINE: &str = "кадр анимации";
+
+impl crate::app::Component for Viewers {
+    const PART: crate::app::Part = crate::app::Part::Viewers;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Смена кадра анимации показанной картинки.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.shown_frame.map(|(_, due)| due)
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.shown_frame.map(|(_, due)| (due, FRAME_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.shown_frame = None;
         fx.redraw();
     }
 
     /// Выделение в предпросмотре снимается; виды вкладок - данные файлов, они остаются.
-    fn reset_after_panic(&mut self, fx: &mut Effects) {
+    fn reset_after_panic(&mut self) {
         self.selection = Default::default();
         self.shown_frame = None;
-        fx.redraw();
     }
 }
 

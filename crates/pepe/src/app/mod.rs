@@ -1,17 +1,21 @@
 //! Окно и цикл событий: разбор событий фоновых потоков и окна по модулям, граница паник,
 //! сроки пробуждения, запуск.
 
-mod component;
+pub(crate) mod ask;
+pub(crate) mod component;
 mod effect;
 mod event;
 pub(crate) mod frame;
+mod measure;
+mod parts;
 mod requests;
 mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Effects, Handles};
-pub(crate) use effect::Effect;
+pub(crate) use component::{Component, Cx, Fx, Layers, Silent};
+pub(crate) use effect::{Effect, Fact, WindowOp};
+pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
@@ -45,7 +49,7 @@ use status::BackgroundWork;
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
         let attributes = Window::default_attributes()
-            .with_title(self.files.title())
+            .with_title(self.parts.files.title())
             // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.
@@ -59,7 +63,7 @@ impl App {
             Err(failed) => Event::Chrome(ChromeEvent::Failed(failed)),
         });
         match crate::platform::Watcher::start(proxy) {
-            Ok(watcher) => self.files.start_watching(watcher),
+            Ok(watcher) => self.parts.files.start_watching(watcher),
             Err(error) => log!("слежка за диском не запущена: {error}"),
         }
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
@@ -100,7 +104,7 @@ impl App {
         // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
         // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
-        self.board.attach(unsafe {
+        self.parts.board.attach(unsafe {
             Clipboard::new(
                 display.display.as_ptr(),
                 self.proxy
@@ -163,12 +167,13 @@ impl App {
             return true;
         }
         let file = self
+            .parts
             .tabs
             .shown()
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
-            self.files.tree().root().display(),
+            self.parts.files.tree().root().display(),
             file.map_or("нет".into(), |file| file.display().to_string())
         );
         // Паника внутри спасения не мешает остальному.
@@ -182,9 +187,9 @@ impl App {
     }
 
     fn on_user_event(&mut self, event: Event) {
-        self.session.touch();
+        self.parts.session.touch();
         let done = finished(&event);
-        if done.is_some_and(|done| self.busy.finish(done)) {
+        if done.is_some_and(|done| self.parts.busy.finish(done)) {
             self.redraw();
         }
         if done == Some(BackgroundWork::Saving) {
@@ -200,13 +205,15 @@ impl App {
             Event::Lsp(event) => self.on_lsp(event),
             Event::Claude(event) => self.on_claude(event),
             Event::Chrome(event) => self.on_chrome(event),
+            Event::Reply(msg) => self.send(msg),
         }
     }
 
     fn on_exiting(&mut self) {
-        self.guard.join_writer();
-        self.chrome.finish_settings_write();
-        if !self.board.stop() {
+        self.fuse.join_threads();
+        self.parts.guard.join_writer();
+        self.parts.chrome.finish_settings_write();
+        if !self.parts.board.stop() {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
             if let Some(error) = self.fuse.error() {
                 eprintln!("pepe: {error}");
@@ -227,7 +234,7 @@ impl App {
 
     fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         if event != WindowEvent::RedrawRequested {
-            self.session.touch();
+            self.parts.session.touch();
         }
         // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
         let pressed = match &event {
@@ -241,7 +248,7 @@ impl App {
         }
         match event {
             WindowEvent::CloseRequested => {
-                let next = self.guard.close(self.tabs.any_dirty());
+                let next = self.parts.guard.close(self.parts.tabs.any_dirty());
                 self.follow(next);
                 self.redraw();
             }
@@ -267,15 +274,15 @@ impl App {
             WindowEvent::MouseWheel { delta, phase, .. } => self.wheel_event(delta, phase),
             WindowEvent::PinchGesture { delta, phase, .. } => self.pinch(delta, phase),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key(&Pressed::new(&event, self.mouse.modifiers()));
+                self.key(&Pressed::new(&event, self.parts.mouse.modifiers()));
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.mouse.modifiers_changed(modifiers.state());
+                self.parts.mouse.modifiers_changed(modifiers.state());
                 self.point_link();
                 self.keys_held();
             }
             WindowEvent::Focused(focused) => {
-                self.blink.focus(focused);
+                self.parts.blink.focus(focused);
                 if focused {
                     self.sync();
                 } else {
@@ -286,15 +293,16 @@ impl App {
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
                 // Указатель вне окна: после кадра под ним ничего нет.
-                self.mouse
+                self.parts
+                    .mouse
                     .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
                 self.cancel_tab_drag();
                 self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
-                if self.mouse.forget_hot() {
-                    self.painter.hover(self.mouse.hovered_target());
+                if self.parts.mouse.forget_hot() {
+                    self.painter.hover(self.parts.mouse.hovered_target());
                     self.redraw();
                 }
             }
@@ -308,9 +316,9 @@ impl App {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } if self.mouse.zone() == Zone::Other => {
+            } if self.parts.mouse.zone() == Zone::Other => {
                 self.refocus(event_loop);
-                if self.mouse.zone() != Zone::Other {
+                if self.parts.mouse.zone() != Zone::Other {
                     self.right_press();
                 }
             }
@@ -361,9 +369,9 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         settings,
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
     );
-    app.review.start(base, label);
+    app.parts.review.start(base, label);
     if let Some(problem) = problems.into_iter().next() {
-        app.notice.show(problem, crate::paint::Tone::Plain);
+        app.parts.notice.show(problem, crate::paint::Tone::Plain);
     }
     if let Some(root) = root {
         app.switch_project(root);
@@ -404,7 +412,7 @@ pub(crate) mod tests {
         fs::write(&path, text).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         let (mut app, events) = headless();
-        app.tabs.push(Editor::new(buffer));
+        app.parts.tabs.push(Editor::new(buffer));
 
         (app, events)
     }
@@ -430,7 +438,7 @@ pub(crate) mod tests {
     impl App {
         /// Файл, номер текста и курсор показанной вкладки.
         pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
-            let editor = self.tabs.shown()?;
+            let editor = self.parts.tabs.shown()?;
             let buffer = editor.buffer();
 
             Some((buffer.path().to_owned(), buffer.revision(), editor.cursor()))
@@ -438,14 +446,14 @@ pub(crate) mod tests {
 
         /// Наблюдаемое состояние окна: имя и значение по порядку.
         pub(crate) fn observed(&self) -> Vec<(&'static str, String)> {
-            let tabs = (self.tabs.iter().enumerate())
+            let tabs = (self.parts.tabs.iter().enumerate())
                 .map(|(index, editor)| {
                     let name = editor.buffer().path().file_name().unwrap_or_default();
                     let mut name = name.to_string_lossy().into_owned();
                     for (on, sign) in [
-                        (index == self.tabs.active(), '*'),
+                        (index == self.parts.tabs.active(), '*'),
                         (editor.is_dirty(), '+'),
-                        (self.tabs.panes().right(index), '>'),
+                        (self.parts.tabs.panes().right(index), '>'),
                     ] {
                         if on {
                             name.push(sign);
@@ -454,7 +462,7 @@ pub(crate) mod tests {
                     name
                 })
                 .collect::<Vec<_>>();
-            let shown = self.tabs.shown();
+            let shown = self.parts.tabs.shown();
             let text = shown.map(|editor| {
                 let buffer = editor.buffer();
                 let lines = (0..buffer.line_count())
@@ -469,25 +477,25 @@ pub(crate) mod tests {
                 });
                 carets.collect::<Vec<_>>().join(" ")
             });
-            let prompt = self.find.prompt().map(|prompt| {
+            let prompt = self.parts.find.prompt().map(|prompt| {
                 let replace = prompt.with().map(|with| format!(" -> {with:?}"));
                 format!(
                     "{} {:?}{} {:?} замена в фокусе {}",
                     prompt.ask.label(),
                     prompt.field.text,
                     replace.unwrap_or_default(),
-                    self.find.switches(),
+                    self.parts.find.switches(),
                     prompt.on_replace,
                 )
             });
-            let hits = (!self.find.hits().is_empty()).then(|| {
-                let (count, hit) = (self.find.hits().len(), self.find.hit());
+            let hits = (!self.parts.find.hits().is_empty()).then(|| {
+                let (count, hit) = (self.parts.find.hits().len(), self.parts.find.hit());
                 format!(
                     "{count} строк, выбрана {hit}, в панели {}",
-                    self.find.listing()
+                    self.parts.find.listing()
                 )
             });
-            let menu = self.chrome.menu().map(|menu| {
+            let menu = self.parts.chrome.menu().map(|menu| {
                 let first = menu.all.first().map(|item| item.text.as_str());
                 format!(
                     "{:?} из {} строк, выбрана {}, фильтр {:?}",
@@ -502,25 +510,25 @@ pub(crate) mod tests {
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });
             let question = self.question().map(|question| {
-                let focus = question.focus(self.file_ops.answer_at());
+                let focus = question.focus(self.parts.file_ops.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
-            let tree = self.files.tree();
+            let tree = self.parts.files.tree();
             let tree = format!(
                 "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
-                self.files.browsing(),
+                self.parts.files.browsing(),
                 tree.nodes().len(),
                 tree.selected(),
                 tree.marked().len()
             );
-            let busy = self.busy.shown().map(|(work, _)| format!("{work:?}"));
+            let busy = self.parts.busy.shown().map(|(work, _)| format!("{work:?}"));
             let zoom = (
                 self.split.zoom,
-                self.chrome.settings().code_size(),
+                self.parts.chrome.settings().code_size(),
                 self.picture_zoom().map(|zoom| zoom.scale),
             );
             let signature = shown.and_then(|editor| {
-                let tip = self.lang.signature_tip(editor.buffer().path())?;
+                let tip = self.parts.lang.signature_tip(editor.buffer().path())?;
                 Some(format!("{} {}", tip.0, tip.2))
             });
             let archive = self.shown_archive().map(|(_, view)| view.unpacking);
@@ -535,9 +543,15 @@ pub(crate) mod tests {
                 ("меню", some(menu)),
                 ("окошко", some(modal)),
                 ("вопрос", some(question)),
-                ("настройки", format!("{:?}", self.chrome.setup().shown)),
+                (
+                    "настройки",
+                    format!("{:?}", self.parts.chrome.setup().shown),
+                ),
                 ("дерево", tree),
-                ("статус", self.notice.text().unwrap_or_default().to_owned()),
+                (
+                    "статус",
+                    self.parts.notice.text().unwrap_or_default().to_owned(),
+                ),
                 ("работа", some(busy)),
                 ("перенос", self.shown_wraps().to_string()),
                 ("масштаб", format!("{zoom:?}")),
@@ -546,7 +560,7 @@ pub(crate) mod tests {
                     "панель",
                     format!("{} {}", self.split.panel, self.split.preview),
                 ),
-                ("авторы", self.review.blaming().to_string()),
+                ("авторы", self.parts.review.blaming().to_string()),
                 ("распаковка", format!("{archive:?}")),
                 ("выход", self.fuse.leaving().to_string()),
             ]
@@ -554,7 +568,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn text(app: &App) -> String {
-        let buffer = app.tabs[app.tabs.active()].buffer();
+        let buffer = app.parts.tabs[app.parts.tabs.active()].buffer();
         (0..buffer.line_count())
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
             .collect::<Vec<_>>()
@@ -565,12 +579,12 @@ pub(crate) mod tests {
     fn boundary_skips_a_panicking_event_and_the_third_in_a_row_exits() {
         let (mut app, _events) = headless();
         assert!(app.boundary(|app| app.show_notice("событие".into())));
-        assert_eq!(app.notice.text(), Some("событие"));
+        assert_eq!(app.parts.notice.text(), Some("событие"));
         assert!(app.boundary(|_| panic!("первая")));
-        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
         // Редактор работает дальше: следующее событие обрабатывается.
         assert!(app.boundary(|app| app.show_notice("дальше".into())));
-        assert_eq!(app.notice.text(), Some("дальше"));
+        assert_eq!(app.parts.notice.text(), Some("дальше"));
         assert!(app.boundary(|_| panic!("вторая")));
         assert!(!app.fuse.tripped());
         assert!(!app.boundary(|_| panic!("третья")));
@@ -580,19 +594,20 @@ pub(crate) mod tests {
     #[test]
     fn preview_is_parsed_only_when_shown() {
         let (mut app, _events) = with_tab("shown.md", "# a");
-        let path = app.tabs[0].buffer().path().to_owned();
-        app.viewers.set_preview(false);
+        let path = app.parts.tabs[0].buffer().path().to_owned();
+        app.parts.viewers.set_preview(false);
         app.text_changed(0);
         assert!(
-            app.lang
+            app.parts
+                .lang
                 .text_facts(&path)
                 .is_none_or(|parsed| parsed.preview_asked.is_none())
         );
-        app.viewers.set_preview(true);
+        app.parts.viewers.set_preview(true);
         app.ask_preview();
-        let revision = app.tabs[0].buffer().revision();
+        let revision = app.parts.tabs[0].buffer().revision();
         assert_eq!(
-            app.lang.text_facts(&path).unwrap().preview_asked,
+            app.parts.lang.text_facts(&path).unwrap().preview_asked,
             Some(revision)
         );
     }

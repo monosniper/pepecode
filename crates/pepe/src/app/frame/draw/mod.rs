@@ -130,17 +130,21 @@ impl App {
         let App {
             painter,
             surface,
-            tabs,
-            lang,
-            viewers,
-            file_ops,
-            session,
-            chrome,
-            find,
-            files,
-            review,
-            mouse,
-            blink,
+            parts:
+                crate::app::Parts {
+                    tabs,
+                    lang,
+                    viewers,
+                    file_ops,
+                    session,
+                    chrome,
+                    find,
+                    files,
+                    review,
+                    mouse,
+                    blink,
+                    ..
+                },
             ..
         } = self;
         let mut buffer = None;
@@ -197,7 +201,7 @@ impl App {
             buffer.present()?;
         }
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let moving = self.tabs.gliding();
+        let moving = self.parts.tabs.gliding();
         if moving || scene.animating || (1..255).contains(&scene.bar) {
             self.redraw();
         }

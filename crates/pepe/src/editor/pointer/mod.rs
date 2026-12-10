@@ -16,6 +16,7 @@ pub(crate) use state::Mouse;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 /// Нажатия подряд в одно место `T`: второе - двойное, третье - тройное.
+#[derive(Debug)]
 pub(crate) struct Clicks<T> {
     last: Option<(Instant, T)>,
     count: usize,

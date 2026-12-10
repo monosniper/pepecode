@@ -201,11 +201,11 @@ mod tests {
     fn preview_is_asked_once_per_text() {
         let (mut app, _events) = with_tab("a.md", "# a");
         assert_eq!(
-            app.lang.ask_preview(app.tabs[0].buffer()),
+            app.parts.lang.ask_preview(app.parts.tabs[0].buffer()),
             PreviewAsk::Parse
         );
         assert_eq!(
-            app.lang.ask_preview(app.tabs[0].buffer()),
+            app.parts.lang.ask_preview(app.parts.tabs[0].buffer()),
             PreviewAsk::Asked
         );
     }
@@ -213,18 +213,21 @@ mod tests {
     #[test]
     fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
         let (mut app, _events) = with_tab("a.rs", "a\nb\nc\n");
-        let path = app.tabs[0].buffer().path().to_owned();
+        let path = app.parts.tabs[0].buffer().path().to_owned();
         let at = |line| Inlay {
             at: Cursor { line, column: 0 },
             label: format!("{line}").into(),
         };
-        app.lang
+        app.parts
+            .lang
             .inlays_arrived(path.clone(), &(0..3), vec![at(2), at(0), at(5)]);
-        app.lang.inlays_asked(path.clone(), 1, 0..3);
-        assert!(app.lang.inlays_covered(&path, 1, &(1..2)));
-        assert!(!app.lang.inlays_covered(&path, 2, &(1..2)));
-        app.lang.inlays_arrived(path.clone(), &(1..3), vec![at(1)]);
-        let lines: Vec<usize> = (app.lang.text_facts(&path).unwrap().inlays.list.iter())
+        app.parts.lang.inlays_asked(path.clone(), 1, 0..3);
+        assert!(app.parts.lang.inlays_covered(&path, 1, &(1..2)));
+        assert!(!app.parts.lang.inlays_covered(&path, 2, &(1..2)));
+        app.parts
+            .lang
+            .inlays_arrived(path.clone(), &(1..3), vec![at(1)]);
+        let lines: Vec<usize> = (app.parts.lang.text_facts(&path).unwrap().inlays.list.iter())
             .map(|inlay| inlay.at.line)
             .collect();
         assert_eq!(lines, [0, 1]);

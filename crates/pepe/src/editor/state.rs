@@ -1,6 +1,7 @@
 //! Состояние вкладок: открытые файлы, показанная, раскладка по панелям, ряды полосы вкладок,
 //! прокрутка текста и раскладка вкладок прошлого сеанса.
 
+use crate::app::ask::Never;
 use std::{
     collections::HashMap,
     ops::Deref,
@@ -17,6 +18,7 @@ use crate::editor::{
 
 /// Открытые вкладки. Редакторы вкладок доступны срезом; порядок, число и показанную меняют
 /// только методы владельца.
+#[derive(Debug)]
 pub(crate) struct Tabs {
     /// Открытые файлы в порядке вкладок; вкладки левой панели - первыми.
     pub(super) list: Vec<Editor>,
@@ -301,27 +303,51 @@ impl Tabs {
     }
 }
 
+/// Имя срока в трассе.
+const FADE_DEADLINE: &str = "угасание полосы прокрутки";
+
 impl crate::app::Component for Tabs {
-    fn name(&self) -> &'static str {
-        "tabs"
+    const PART: crate::app::Part = crate::app::Part::Tabs;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Начало угасания полосы прокрутки.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.fade_due
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.fade_due.map(|at| (at, FADE_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.fade_due = None;
         fx.redraw();
     }
 
     /// Протяжка вкладки и доезды останавливаются; тексты вкладок остаются.
-    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         (self.drag, self.scroll_target, self.fade_due) = (None, None, None);
         self.tab_animation = TabDragAnimation::default();
         self.scroller.stop();
         self.horizontal_scroller.stop();
-        fx.redraw();
     }
 }

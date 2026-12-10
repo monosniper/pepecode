@@ -307,18 +307,26 @@ impl<'ast> Visit<'ast> for AppFields {
     }
 
     fn visit_expr_field(&mut self, e: &'ast syn::ExprField) {
-        let base_app = match &*e.base {
-            syn::Expr::Path(p) => p.path.is_ident("app"),
-            syn::Expr::Field(f) => {
-                matches!(&f.member, syn::Member::Named(n) if n == "app")
-                    && matches!(&*f.base, syn::Expr::Path(p) if p.path.is_ident("self"))
-            }
-            _ => false,
-        };
+        // `app.parts.<поле>` - то же обращение к компоненту, что `app.<поле>`.
+        let base_app = app(&e.base)
+            || matches!(&*e.base, syn::Expr::Field(f)
+                if matches!(&f.member, syn::Member::Named(n) if n == "parts") && app(&f.base));
         if base_app && let syn::Member::Named(name) = &e.member {
             self.fields.push((name.to_string(), line(name.span())));
         }
         visit::visit_expr_field(self, e);
+    }
+}
+
+/// `app` или `self.app`.
+fn app(e: &syn::Expr) -> bool {
+    match e {
+        syn::Expr::Path(p) => p.path.is_ident("app"),
+        syn::Expr::Field(f) => {
+            matches!(&f.member, syn::Member::Named(n) if n == "app")
+                && matches!(&*f.base, syn::Expr::Path(p) if p.path.is_ident("self"))
+        }
+        _ => false,
     }
 }
 

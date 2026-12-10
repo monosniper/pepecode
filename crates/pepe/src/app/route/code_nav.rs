@@ -29,17 +29,17 @@ impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.lang.tell_nav(NavHint {
+        self.parts.lang.tell_nav(NavHint {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
-            from: self.mouse.window(),
+            from: self.parts.mouse.window(),
         });
         self.redraw();
     }
 
     /// Подсказка о переходе гаснет.
     pub(crate) fn hide_nav_hint(&mut self) {
-        if self.lang.hide_nav_hint() {
+        if self.parts.lang.hide_nav_hint() {
             self.redraw();
         }
     }
@@ -47,8 +47,8 @@ impl App {
     /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
     /// появилась, дальше дрожания руки.
     pub(crate) fn hide_nav_hint_if_moved(&mut self) {
-        let at = self.mouse.window();
-        let moved = (self.lang.nav_hint())
+        let at = self.parts.mouse.window();
+        let moved = (self.parts.lang.nav_hint())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
             self.hide_nav_hint();
@@ -57,16 +57,17 @@ impl App {
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.lang.nav_hint()?.text.clone();
-        let cursor = self.tabs.shown()?.cursor();
+        let text = self.parts.lang.nav_hint()?.text.clone();
+        let cursor = self.parts.tabs.shown()?.cursor();
 
         Some((text, self.spot(cursor)?))
     }
 
     pub(crate) fn define(&mut self, method: Places, at: Spot) {
         if let Some(cursor) = self
+            .parts
             .tabs
-            .get(self.tabs.active())
+            .get(self.parts.tabs.active())
             .map(pepe_core::Editor::cursor)
         {
             self.define_at(method, at, cursor);
@@ -76,19 +77,19 @@ impl App {
     /// Спрашивает у языкового сервера места определения, реализации или использования того,
     /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
     pub(crate) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return;
         };
         let language = self
-            .language(self.tabs.active())
+            .language(self.parts.tabs.active())
             .filter(|_| editor.buffer().is_supported());
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
 
             return self.show_notice(Phrase::ServerNotAsked(&why).to_string());
         };
-        self.lsp.allow_start(language.module());
-        let command = match self.lsp.server_command(language.module()) {
+        self.parts.lsp.allow_start(language.module());
+        let command = match self.parts.lsp.server_command(language.module()) {
             Some(command) if command.is_empty() => {
                 return self.show_notice(Phrase::NoServerFor(&language.id()).to_string());
             }
@@ -98,7 +99,7 @@ impl App {
                 // сервер будет готов. Подпись о подготовке уже в строке статуса.
                 let buffer = editor.buffer();
                 let file = (buffer.path().to_owned(), buffer.revision());
-                self.lsp.defer_places((method, at, from, file));
+                self.parts.lsp.defer_places((method, at, from, file));
 
                 return self.prepare_server(language);
             }
@@ -108,9 +109,10 @@ impl App {
         self.serve(&command, language.module());
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, интерфейсы, подсказки) остаются.
-        self.lsp
+        self.parts
+            .lsp
             .cancel(|asked| matches!(asked, PendingRequest::Places(..)));
-        self.lsp.want(&command, question);
+        self.parts.lsp.want(&command, question);
         self.rest();
     }
 
@@ -118,11 +120,11 @@ impl App {
     /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
     pub(crate) fn ask_info(&mut self, word: crate::lang::hover::WordSpan) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return;
         };
         let Some(language) = self
-            .language(self.tabs.active())
+            .language(self.parts.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -132,7 +134,7 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Info(word), cursor);
-        self.lsp.put(question, editor.buffer(), true);
+        self.parts.lsp.put(question, editor.buffer(), true);
     }
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
@@ -140,15 +142,15 @@ impl App {
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(crate) fn ask_completion(&mut self) -> bool {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return false;
         };
-        let Some(language) = self.language(self.tabs.active()) else {
+        let Some(language) = self.language(self.parts.tabs.active()) else {
             return false;
         };
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
 
-        self.lsp.put(question, editor.buffer(), false)
+        self.parts.lsp.put(question, editor.buffer(), false)
     }
 
     /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
@@ -160,13 +162,15 @@ impl App {
         word: (usize, usize, usize),
         found: bool,
     ) {
-        let editor = self.tabs.shown();
+        let editor = self.parts.tabs.shown();
         let same = editor.is_some_and(|editor| {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let held = self.mouse.modifiers().control_key();
-        self.lang.ctrl_answered((file, word), found && same, held);
+        let held = self.parts.mouse.modifiers().control_key();
+        self.parts
+            .lang
+            .ctrl_answered((file, word), found && same, held);
         self.update_cursor_icon();
         self.redraw();
     }
@@ -182,13 +186,13 @@ impl App {
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
-        let editor = self.tabs.shown();
+        let editor = self.parts.tabs.shown();
         if editor.is_none_or(|editor| {
             editor.buffer().path() != file || editor.buffer().revision() != revision
         }) {
             return;
         }
-        let again = self.lang.places_answered(question);
+        let again = self.parts.lang.places_answered(question);
         let mut places = match answer {
             Ok(places) => places,
             Err(failure) => return self.fail(failure),
@@ -196,6 +200,7 @@ impl App {
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
         if self
+            .parts
             .tabs
             .shown()
             .is_some_and(|editor| constructs(editor, from))
@@ -203,7 +208,7 @@ impl App {
             places.truncate(1);
         }
         let (places, hidden) = match method {
-            Places::Implementation => own_places(places, &file, self.files.tree().root()),
+            Places::Implementation => own_places(places, &file, self.parts.files.tree().root()),
             _ => (places, 0),
         };
         let cursor = |(file, line, column)| (file, Cursor { line, column });
@@ -250,7 +255,7 @@ impl App {
 impl App {
     /// Слово в месте `cursor` показанной вкладки: имя, о местах которого спрашивали.
     pub(crate) fn word_at(&self, cursor: Cursor) -> String {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return String::new();
         };
         let buffer = editor.buffer();
@@ -290,7 +295,7 @@ impl App {
     /// к определению.
     /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
     pub(crate) fn follow_link(&mut self) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return;
         };
         let cursor = editor.cursor();
@@ -304,7 +309,7 @@ impl App {
         let Some(namespace) = namespace else {
             return self.define(Places::Definition, None);
         };
-        match namespace_dir(self.files.tree().root(), file, &namespace) {
+        match namespace_dir(self.parts.files.tree().root(), file, &namespace) {
             Some(dir) => self.show_in_tree(dir),
             None => self.nav_tip(NOTHING),
         }
@@ -313,11 +318,11 @@ impl App {
     /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
     /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
     pub(crate) fn point_link(&mut self) {
-        let held = self.mouse.modifiers().control_key()
-            && self.mouse.hovered_target() == crate::paint::Target::Text
-            && !self.mouse.dragging()
-            && !self.find.grepping();
-        let held = held && !self.chrome.setup_shown();
+        let held = self.parts.mouse.modifiers().control_key()
+            && self.parts.mouse.hovered_target() == crate::paint::Target::Text
+            && !self.parts.mouse.dragging()
+            && !self.parts.find.grepping();
+        let held = held && !self.parts.chrome.setup_shown();
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         if !self.point_url(held) {
             self.point_word(held);
@@ -326,9 +331,13 @@ impl App {
 
     /// Ссылка под указателем с Ctrl (`held`) подчёркивается; `true` - ссылка есть.
     fn point_url(&mut self, held: bool) -> bool {
-        let editor = self.tabs.get(self.tabs.active()).filter(|_| held);
+        let editor = self
+            .parts
+            .tabs
+            .get(self.parts.tabs.active())
+            .filter(|_| held);
         let url = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at().y)?;
+            let cursor = self.pointed(self.parts.mouse.at().y)?;
             let ((start, end), address) = link_at(editor, cursor)?;
 
             Some((
@@ -337,15 +346,16 @@ impl App {
             ))
         });
         if let Some((place, address)) = url {
-            self.lsp
+            self.parts
+                .lsp
                 .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
-            if self.lang.point_url(place, address) {
+            if self.parts.lang.point_url(place, address) {
                 self.update_cursor_icon();
                 self.redraw();
             }
             return true;
         }
-        if self.lang.drop_url() {
+        if self.parts.lang.drop_url() {
             self.update_cursor_icon();
             self.redraw();
         }
@@ -355,25 +365,29 @@ impl App {
 
     /// Слово под указателем с Ctrl (`held`) проверяется у сервера: есть определение - ссылка.
     fn point_word(&mut self, held: bool) {
-        let editor = self.tabs.shown().filter(|_| held);
+        let editor = self.parts.tabs.shown().filter(|_| held);
         let word = editor.and_then(|editor| {
-            let cursor = self.pointed(self.mouse.at().y)?;
+            let cursor = self.pointed(self.parts.mouse.at().y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
             Some((cursor.line, start, end))
         });
-        let Some(dropped) = self.lang.point_word(word.map(|word| (word.0, word.1))) else {
+        let Some(dropped) = self
+            .parts
+            .lang
+            .point_word(word.map(|word| (word.0, word.1)))
+        else {
             return;
         };
         if dropped {
             self.update_cursor_icon();
             self.redraw();
         }
-        let (Some(word), Some(editor)) = (word, self.tabs.shown()) else {
+        let (Some(word), Some(editor)) = (word, self.parts.tabs.shown()) else {
             return;
         };
         let Some(language) = self
-            .language(self.tabs.active())
+            .language(self.parts.tabs.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -383,10 +397,11 @@ impl App {
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Target(word), at);
-        self.lsp
+        self.parts
+            .lsp
             .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        self.lsp.put(question, editor.buffer(), true);
+        self.parts.lsp.put(question, editor.buffer(), true);
     }
 
     /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
@@ -398,8 +413,8 @@ impl App {
             Some(LinkTarget::Code(from)) => {
                 let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
                 let spot = (
-                    self.mouse.at().x,
-                    self.mouse.at().y + crate::paint::line_height(scale) as f64 / 2.0,
+                    self.parts.mouse.at().x,
+                    self.parts.mouse.at().y + crate::paint::line_height(scale) as f64 / 2.0,
                 );
                 self.define_at(Places::Definition, Some(spot), from);
             }
@@ -417,9 +432,9 @@ impl App {
         else {
             return Some(LinkTarget::Page(link.url.clone()));
         };
-        let from = self.tabs.shown().and_then(|editor| {
+        let from = self.parts.tabs.shown().and_then(|editor| {
             let buffer = editor.buffer();
-            let docs = &self.lang.text_facts(buffer.path())?.docs;
+            let docs = &self.parts.lang.text_facts(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;
             let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
             let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
@@ -446,41 +461,41 @@ impl App {
     /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ. Знаки всех
     /// вкладок пересчитываются, недостающее спрашивается.
     pub(crate) fn answered_hierarchy(&mut self, step: Step, result: Value) {
-        self.lang.hierarchy_answered(step, result);
+        self.parts.lang.hierarchy_answered(step, result);
         self.resolve_tabs();
     }
 
     /// Структура текста вкладки `file` от сервера: о родителях и наследниках её классов
     /// спрашивается заново.
     pub(crate) fn tab_outlined(&mut self, file: PathBuf, found: Vec<Type>) {
-        self.lang.outlined(file.clone(), found);
+        self.parts.lang.outlined(file.clone(), found);
         self.resolve(&file);
     }
 
     /// Пересчитывает знаки у методов вкладки `path` по тому, что известно об иерархии, и
     /// спрашивает готовый сервер о недостающем.
     pub(crate) fn resolve(&mut self, path: &Path) {
-        let Some(index) = self.tabs.index_of(path) else {
+        let Some(index) = self.parts.tabs.index_of(path) else {
             return;
         };
-        let root = self.files.tree().root().to_owned();
-        let steps = self.lang.raise(path, &root);
+        let root = self.parts.files.tree().root().to_owned();
+        let steps = self.parts.lang.raise(path, &root);
         self.redraw();
         let Some(language) = self.language(index) else {
             return;
         };
-        if !self.tabs[index].buffer().is_supported() {
+        if !self.parts.tabs[index].buffer().is_supported() {
             return;
         }
-        if self.lsp.hierarchy_ready(language) {
-            let asks = self.lang.ask_hierarchy(steps);
-            self.lsp.ask_hierarchy(language, asks);
+        if self.parts.lsp.hierarchy_ready(language) {
+            let asks = self.parts.lang.ask_hierarchy(steps);
+            self.parts.lsp.ask_hierarchy(language, asks);
         }
     }
 
     /// Знаки у методов всех вкладок пересчитываются.
     pub(crate) fn resolve_tabs(&mut self) {
-        let open: Vec<PathBuf> = (self.tabs.iter())
+        let open: Vec<PathBuf> = (self.parts.tabs.iter())
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
         open.iter().for_each(|path| self.resolve(path));
@@ -489,7 +504,7 @@ impl App {
     /// Файлы `paths` изменились на диске: их типы и вся иерархия забываются, вкладки
     /// спрашивают заново. Типы вкладок - из их текста, о нём спросят после перечитывания.
     pub(crate) fn forget_hierarchy<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        if self.lang.forget_hierarchy(paths, &self.tabs) {
+        if self.parts.lang.forget_hierarchy(paths, &self.parts.tabs) {
             self.resolve_tabs();
         }
     }

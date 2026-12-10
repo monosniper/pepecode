@@ -43,32 +43,34 @@ impl App {
         if lost || sorted.foreign.iter().any(git) {
             return self.outdate_all();
         }
-        self.review.stale(Some(&sorted.tabs));
+        self.parts.review.stale(Some(&sorted.tabs));
         if sorted.scope {
-            self.review.stale(None);
+            self.parts.review.stale(None);
         }
-        self.lsp.stale(Some(&sorted.foreign));
+        self.parts.lsp.stale(Some(&sorted.foreign));
     }
 
     /// Устаревают все ответы на долгие вопросы: ветка сменилась, события диска потеряны.
     pub(crate) fn outdate_all(&mut self) {
-        self.review.stale(None);
-        self.lsp.stale(None);
-        self.find.mark_stale();
+        self.parts.review.stale(None);
+        self.parts.lsp.stale(None);
+        self.parts.find.mark_stale();
     }
 
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
         let shown = |dir: &Path| {
-            dir == self.files.tree().root()
-                || *dir == self.files.tree().root().join(".git")
-                || (self.files.tree().nodes().iter()).any(|node| node.open && node.path == dir)
-                || (self.tabs.iter()).any(|editor| editor.buffer().path().parent() == Some(dir))
+            dir == self.parts.files.tree().root()
+                || *dir == self.parts.files.tree().root().join(".git")
+                || (self.parts.files.tree().nodes().iter())
+                    .any(|node| node.open && node.path == dir)
+                || (self.parts.tabs.iter())
+                    .any(|editor| editor.buffer().path().parent() == Some(dir))
         };
         let gone: Vec<&PathBuf> = dirs.iter().filter(|dir| !shown(dir)).collect();
         for dir in gone {
-            self.files.unwatch(dir);
+            self.parts.files.unwatch(dir);
         }
     }
 
@@ -76,11 +78,11 @@ impl App {
     /// сверяется заново.
     pub(crate) fn disk_changed(&mut self, changes: Vec<Change>, lost: bool) {
         let now = Instant::now();
-        let writing = self.file_ops.own_writes(now, OWN);
+        let writing = self.parts.file_ops.own_writes(now, OWN);
         let mut sorted = sort_out(changes, |path| writing.contains(path));
         sorted.scope |= lost;
         let declared: Vec<PathBuf> = match lost {
-            true => self.lang.declared_files(),
+            true => self.parts.lang.declared_files(),
             false => sorted.tabs.clone(),
         };
         self.forget_hierarchy(declared.iter().map(PathBuf::as_path));
@@ -90,7 +92,7 @@ impl App {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
             let tabs: Vec<usize> = (sorted.tabs.iter())
-                .filter_map(|path| self.tabs.index_of(path))
+                .filter_map(|path| self.parts.tabs.index_of(path))
                 .collect();
             self.recheck_all(&tabs);
         }
@@ -98,28 +100,28 @@ impl App {
             return;
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
-        self.find.mark_stale();
+        self.parts.find.mark_stale();
         self.check_changed(&sorted);
         if lost {
             return self.sync();
         }
         // Перечитывается показанный каталог, в котором путь появился или пропал.
-        let dirs = self.files.shown_parents(&sorted.moved);
+        let dirs = self.parts.files.shown_parents(&sorted.moved);
         self.list_all(dirs);
     }
 
     /// Свои проверки после перемен на диске `sorted`: изменившиеся файлы, а при появлении,
     /// пропаже файла или смене индекса git в области изменённых файлов - вся область.
     fn check_changed(&mut self, sorted: &DiskEventBatch) {
-        if self.chrome.settings().checks.is_empty() {
+        if self.parts.chrome.settings().checks.is_empty() {
             return;
         }
-        if sorted.scope && !self.chrome.settings().whole_project {
+        if sorted.scope && !self.parts.chrome.settings().whole_project {
             return self.check_scope();
         }
         // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
         let targets: Vec<_> = (sorted.foreign.iter())
-            .filter(|path| self.tabs.index_of(path).is_none())
+            .filter(|path| self.parts.tabs.index_of(path).is_none())
             .map(|path| crate::lang::checks::Target {
                 path: path.clone(),
                 text: None,
@@ -139,17 +141,17 @@ impl App {
     /// Сверяет файлы вкладок `indexes` с диском одним фоновым потоком.
     pub(crate) fn recheck_all(&self, indexes: &[usize]) {
         let asked: Vec<_> = (indexes.iter())
-            .map(|&index| &self.tabs[index])
+            .map(|&index| &self.parts.tabs[index])
             // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
             // Файл не в UTF-8 не перечитывается; картинка, PDF и архив сверяются.
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.talk.has_chat(path)
+                    && !self.parts.talk.has_chat(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
-                let known = self.file_ops.stamp(&path);
+                let known = self.parts.file_ops.stamp(&path);
 
                 let tab = (editor.is_dirty(), editor.buffer().encoding());
 
@@ -178,13 +180,13 @@ impl App {
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
     pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: DiskCheck) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        let dirty = self.tabs[index].is_dirty();
+        let dirty = self.parts.tabs[index].is_dirty();
         let (read, stamp) = match outcome {
             DiskCheck::Gone => {
-                self.file_ops.disk_changed(path, DiskChange::Deleted);
+                self.parts.file_ops.disk_changed(path, DiskChange::Deleted);
                 return self.redraw();
             }
             DiskCheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
@@ -197,14 +199,14 @@ impl App {
                 self.reloaded(buffer, state, stamp, false)
             }
             (Action::Ask, _) => {
-                self.file_ops.disk_changed(path, DiskChange::Changed);
+                self.parts.file_ops.disk_changed(path, DiskChange::Changed);
             }
             (Action::Recheck, _) => self.recheck(index),
             (Action::Fail, ReloadedText::Failed(error)) => {
                 // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не
                 // изменится.
                 if let Some(stamp) = stamp {
-                    self.file_ops.set_stamp(&path, Some(stamp));
+                    self.parts.file_ops.set_stamp(&path, Some(stamp));
                 }
                 self.fail(
                     Phrase::NotRead {
@@ -221,8 +223,8 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.tabs.shown()?;
-        let disk = self.file_ops.disk(editor.buffer().path())?;
+        let editor = self.parts.tabs.shown()?;
+        let disk = self.parts.file_ops.disk(editor.buffer().path())?;
 
         let name = editor
             .buffer()
@@ -238,11 +240,13 @@ impl App {
         let Some(question) = self.question() else {
             return;
         };
-        let focus = Focus::Button(question.focus(self.file_ops.answer_at()));
+        let focus = Focus::Button(question.focus(self.parts.file_ops.answer_at()));
         let shift = pressed.mods.has(Mods::SHIFT);
         let shape = (0, question.buttons.len(), None);
         match crate::chrome::modal::key(focus, &pressed.logical, shift, shape) {
-            ModalAction::Moved(Focus::Button(button)) => self.file_ops.answer_on(Some(button)),
+            ModalAction::Moved(Focus::Button(button)) => {
+                self.parts.file_ops.answer_on(Some(button))
+            }
             ModalAction::Press(button) => return self.answer(button),
             _ => return,
         }
@@ -251,14 +255,14 @@ impl App {
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
     pub(crate) fn answer(&mut self, button: usize) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return;
         };
         let path = editor.buffer().path().to_owned();
-        let (Some(disk), dirty) = (self.file_ops.disk(&path), editor.is_dirty()) else {
+        let (Some(disk), dirty) = (self.parts.file_ops.disk(&path), editor.is_dirty()) else {
             return;
         };
-        self.file_ops.answer_on(None);
+        self.parts.file_ops.answer_on(None);
         match reply(disk, dirty, button) {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
@@ -270,10 +274,10 @@ impl App {
                 });
             }
             Reply::Overwrite => {
-                self.file_ops.forget_disk(&path);
+                self.parts.file_ops.forget_disk(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
-                self.file_ops.set_stamp(&path, None);
-                let next = self.guard.save(Some(vec![path]));
+                self.parts.file_ops.set_stamp(&path, None);
+                let next = self.parts.guard.save(Some(vec![path]));
                 self.follow(next);
             }
             Reply::Close => self.drop_tabs(&[path]),
@@ -289,7 +293,7 @@ impl App {
         match next {
             AfterSave::Save(only) => self.write_files(only),
             AfterSave::Ask => {
-                let dirty = (self.tabs.iter())
+                let dirty = (self.parts.tabs.iter())
                     .filter(|editor| editor.is_dirty())
                     .map(|editor| editor.buffer().path().to_owned())
                     .collect();
@@ -305,7 +309,7 @@ impl App {
 
     /// Пишет файлы `paths` с несохранёнными правками, как Ctrl+S: идущая запись дожидается.
     pub(crate) fn save_files(&mut self, paths: Vec<PathBuf>) {
-        if let AfterSave::Save(only) = self.guard.save(Some(paths)) {
+        if let AfterSave::Save(only) = self.parts.guard.save(Some(paths)) {
             self.write_files(only);
         }
     }
@@ -313,17 +317,17 @@ impl App {
     /// Пишет файлы `only` с несохранёнными правками в фоновом потоке. Идущая запись настроек и
     /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут события `SettingsWritten`.
     pub(crate) fn write_files(&mut self, only: Scope) {
-        if self.busy.has(BackgroundWork::SavingSettings) {
-            return self.chrome.save_after_settings_write(only);
+        if self.parts.busy.has(BackgroundWork::SavingSettings) {
+            return self.parts.chrome.save_after_settings_write(only);
         }
         self.begin(BackgroundWork::Saving);
         let chosen = |editor: &Editor| {
             only.as_ref()
                 .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
         };
-        let jobs: Vec<save::Job> = (self.tabs.dirty_snapshots(chosen).into_iter())
+        let jobs: Vec<save::Job> = (self.parts.tabs.dirty_snapshots(chosen).into_iter())
             .map(|(snapshot, state)| save::Job {
-                known: self.file_ops.stamp(snapshot.path()),
+                known: self.parts.file_ops.stamp(snapshot.path()),
                 snapshot,
                 state,
             })
@@ -331,20 +335,20 @@ impl App {
         let now = Instant::now();
         for job in &jobs {
             let path = job.snapshot.path().to_owned();
-            self.file_ops.writing(path, now);
+            self.parts.file_ops.writing(path, now);
         }
         let proxy = self.proxy.map(|written| match written {
             save::SaveEvent::Stamped(path, stamp) => Event::File(FileEvent::StampRead(path, stamp)),
             save::SaveEvent::Saved(saved) => Event::File(FileEvent::Saved(saved)),
         });
-        self.guard.writing(save::spawn(jobs, proxy));
+        self.parts.guard.writing(save::spawn(jobs, proxy));
     }
 }
 
 impl App {
     /// Щелчок по кодировке в строке статуса: меню "перечитать" и "сохранить" над ней.
     pub(crate) fn encoding_menu(&mut self) {
-        let Some(path) = self.tabs.shown_path().map(PathBuf::from) else {
+        let Some(path) = self.parts.tabs.shown_path().map(PathBuf::from) else {
             return;
         };
         let rows = [Text::RereadInEncoding, Text::SaveInEncoding]
@@ -356,10 +360,10 @@ impl App {
     /// Строка меню кодировки: список кодировок, в которые файл `path` перечитывается
     /// (`reread`) или сохраняется; нынешняя выбрана и отмечена галочкой.
     pub(crate) fn encodings_menu(&mut self, path: PathBuf, reread: bool) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        let mut now = self.tabs[index].buffer().encoding();
+        let mut now = self.parts.tabs[index].buffer().encoding();
         let list: Vec<Encoding> = match reread {
             true => {
                 now = now.without_bom();
@@ -398,10 +402,10 @@ impl App {
 
     /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.
     pub(crate) fn reread_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        match self.tabs[index].is_dirty() {
+        match self.parts.tabs[index].is_dirty() {
             true => self.ask_reread(path, encoding),
             false => self.reread(path, encoding),
         }
@@ -410,10 +414,10 @@ impl App {
     /// Перечитывает файл `path` с диска в кодировке `encoding`: текст вкладки заменяется,
     /// правки пропадают. Байты, которые в ней не читаются, - отказ, вкладка остаётся как была.
     pub(crate) fn reread(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        let (state, proxy) = (self.tabs[index].state(), self.proxy.clone());
+        let (state, proxy) = (self.parts.tabs[index].state(), self.proxy.clone());
         proxy.spawn(move || {
             let read = crate::infra::util::regular(&path, crate::infra::util::WHOLE)
                 .and_then(|()| Buffer::open_in(&path, Some(encoding)))
@@ -433,20 +437,20 @@ impl App {
     /// Сохраняет файл `path` в кодировке `encoding`: пункт меню кодировки и ответ на вопрос
     /// о знаке, которого нет в кодировке файла.
     pub(crate) fn save_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        self.tabs.apply(index, Command::Encode(encoding));
+        self.parts.tabs.apply(index, Command::Encode(encoding));
         self.save_files(vec![path]);
         self.redraw();
     }
 
     /// Запись файла `path` отказалась: знака `sign` нет в кодировке файла.
     pub(crate) fn unencodable(&mut self, path: PathBuf, sign: char) {
-        let Some(index) = self.tabs.index_of(&path) else {
+        let Some(index) = self.parts.tabs.index_of(&path) else {
             return;
         };
-        let encoding = self.tabs[index].buffer().encoding();
+        let encoding = self.parts.tabs[index].buffer().encoding();
         self.ask_unencodable(modal::Unencodable {
             path,
             sign,

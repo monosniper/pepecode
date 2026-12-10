@@ -26,8 +26,8 @@ impl App {
         target: String,
     ) {
         let failed = listing.is_err();
-        self.viewers.archive_listed(&path, listing, target);
-        let format = self.viewers.archive(&path).map(|view| view.format);
+        self.parts.viewers.archive_listed(&path, listing, target);
+        let format = self.parts.viewers.archive(&path).map(|view| view.format);
         let needed = format.and_then(|format| archive::program(&path, format));
         if let Some((program, extension)) = needed.filter(|_| failed) {
             self.lacking(program, Purpose::Archive(extension), Again::Reread(path));
@@ -37,9 +37,9 @@ impl App {
 
     /// Архив показанной вкладки и путь к нему.
     pub(crate) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
-        let path = self.tabs.shown_path()?;
+        let path = self.parts.tabs.shown_path()?;
 
-        Some((path, self.viewers.archive(path)?))
+        Some((path, self.parts.viewers.archive(path)?))
     }
 
     /// Строк списка архива вкладки `tab` на экране.
@@ -63,11 +63,12 @@ impl App {
             }
             return true;
         }
-        let Some(lines) = scroll_lines(key, 1.0, self.archive_page(self.tabs.active()) as f64)
+        let Some(lines) =
+            scroll_lines(key, 1.0, self.archive_page(self.parts.tabs.active()) as f64)
         else {
             return false;
         };
-        if self.archive_wheel(self.tabs.active(), WheelInput::Push(lines)) {
+        if self.archive_wheel(self.parts.tabs.active(), WheelInput::Push(lines)) {
             self.redraw();
         }
 
@@ -80,15 +81,15 @@ impl App {
             return false;
         };
 
-        self.viewers.archive_wheel(&path, wheel, page)
+        self.parts.viewers.archive_wheel(&path, wheel, page)
     }
 
     /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
     pub(crate) fn archive_step(&mut self, now: Instant) -> bool {
-        let other = self.tabs.panes().shown_other();
+        let other = self.parts.tabs.panes().shown_other();
         let other = other.is_some_and(|tab| self.archive_step_at(tab, now));
 
-        self.archive_step_at(self.tabs.active(), now) | other
+        self.archive_step_at(self.parts.tabs.active(), now) | other
     }
 
     pub(crate) fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
@@ -96,12 +97,12 @@ impl App {
             return false;
         };
 
-        self.viewers.archive_step(&path, page, now)
+        self.parts.viewers.archive_step(&path, page, now)
     }
 
     /// Нажатие в вкладке архива: на кнопке - распаковка. `true` - нажатие досталось кнопке.
     pub(crate) fn archive_click(&mut self) -> bool {
-        if self.mouse.hovered_target() != paint::Target::Unpack {
+        if self.parts.mouse.hovered_target() != paint::Target::Unpack {
             return false;
         }
         self.unpack();
@@ -111,7 +112,7 @@ impl App {
 
     /// Распаковывает показанный архив в папку рядом, в фоне.
     pub(crate) fn unpack(&mut self) {
-        if let Some(path) = self.tabs.shown_path().map(Path::to_owned) {
+        if let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned) {
             self.unpack_archive(path);
         }
     }
@@ -119,7 +120,7 @@ impl App {
     /// Распаковывает архив вкладки `path` в папку рядом, в фоне; без нужной программы - окошко
     /// нехватки.
     pub(crate) fn unpack_archive(&mut self, path: PathBuf) {
-        let format = self.viewers.archive(&path).map(|view| view.format);
+        let format = self.parts.viewers.archive(&path).map(|view| view.format);
         let needed = format.and_then(|format| archive::program(&path, format));
         if let Some((program, extension)) = needed {
             let again = Again::Unpack(path.clone());
@@ -127,7 +128,7 @@ impl App {
                 return;
             }
         }
-        let Some(format) = self.viewers.start_unpacking(&path) else {
+        let Some(format) = self.parts.viewers.start_unpacking(&path) else {
             return;
         };
         let proxy = self.proxy.clone();
@@ -142,8 +143,8 @@ impl App {
 
     /// Распаковка закончилась: итог в строке статуса.
     pub(crate) fn unpacked(&mut self, path: PathBuf, done: Result<PathBuf, String>, next: String) {
-        self.viewers.unpacked(&path, next);
-        let root = self.files.tree().root().to_owned();
+        self.parts.viewers.unpacked(&path, next);
+        let root = self.parts.files.tree().root().to_owned();
         let shown = |target: &Path| {
             crate::infra::util::relative(target, &root)
                 .display()
@@ -159,17 +160,18 @@ impl App {
 impl App {
     /// Выделение в предпросмотре показанной вкладки.
     pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
-        let (path, from, to) = self.viewers.preview_range()?;
+        let (path, from, to) = self.parts.viewers.preview_range()?;
 
-        (Some(path.as_path()) == self.tabs.shown_path()).then_some((*from, *to))
+        (Some(path.as_path()) == self.parts.tabs.shown_path()).then_some((*from, *to))
     }
 
     /// Показан ли справа предпросмотр Markdown.
     pub(crate) fn markdown_shown(&self) -> bool {
         let known = self
+            .parts
             .tabs
             .shown_path()
-            .and_then(|path| self.lang.text_facts(path));
+            .and_then(|path| self.parts.lang.text_facts(path));
 
         matches!(
             known.and_then(|known| known.preview.as_ref()),
@@ -181,29 +183,31 @@ impl App {
     /// нажатие подряд) или абзац (третье); с одиночного нажатия начинается протяжка. `false` -
     /// справа не Markdown.
     pub(crate) fn preview_press(&mut self) -> bool {
-        let window = (self.mouse.window().x, self.mouse.window().y);
+        let window = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         let (true, Some(path)) = (
             self.markdown_shown(),
-            self.tabs.shown_path().map(PathBuf::from),
+            self.parts.tabs.shown_path().map(PathBuf::from),
         ) else {
             return false;
         };
         let Some(spot) = self.painter.markdown_spot(window) else {
             return false;
         };
-        let link = match self.mouse.hovered_target() {
+        let link = match self.parts.mouse.hovered_target() {
             crate::paint::Target::Link(index) => {
                 self.painter.link(index).map(|link| link.url.clone())
             }
             _ => None,
         };
-        let clicks = self.viewers.preview_clicks(spot, Instant::now());
+        let clicks = self.parts.viewers.preview_clicks(spot, Instant::now());
         let (from, to) = match clicks {
             1 => (spot, spot),
             2 => self.painter.markdown_word(spot),
             _ => self.painter.markdown_paragraph(spot),
         };
-        self.viewers.preview_select((path, from, to), clicks, link);
+        self.parts
+            .viewers
+            .preview_select((path, from, to), clicks, link);
         self.redraw();
 
         true
@@ -212,28 +216,28 @@ impl App {
     /// Указатель двинулся при протяжке в предпросмотре: конец выделения идёт за ним, ссылка под
     /// нажатием уже не откроется.
     pub(crate) fn preview_drag(&mut self) {
-        if !self.viewers.preview_dragging() {
+        if !self.parts.viewers.preview_dragging() {
             return;
         }
-        let window = (self.mouse.window().x, self.mouse.window().y);
+        let window = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         let Some(spot) = self.painter.markdown_spot(window) else {
             return;
         };
-        if self.viewers.preview_drag_to(spot) {
+        if self.parts.viewers.preview_drag_to(spot) {
             self.redraw();
         }
     }
 
     /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
     pub(crate) fn preview_release(&mut self) {
-        if let Some(url) = self.viewers.preview_released() {
+        if let Some(url) = self.parts.viewers.preview_released() {
             self.open_url(&url);
         }
     }
 
     /// Нажатие мимо предпросмотра снимает выделение в нём и забирает у него Ctrl+C.
     pub(crate) fn preview_leave(&mut self) {
-        if self.viewers.preview_leave() {
+        if self.parts.viewers.preview_leave() {
             self.redraw();
         }
     }
@@ -241,12 +245,12 @@ impl App {
     /// Ctrl+C после нажатия в предпросмотре: выделенный в нём текст - в буфер обмена. `false` -
     /// Ctrl+C не о предпросмотре.
     pub(crate) fn preview_copy(&mut self) -> bool {
-        if !self.viewers.preview_focused() {
+        if !self.parts.viewers.preview_focused() {
             return false;
         }
         let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
         if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.board.copy(text);
+            self.parts.board.copy(text);
         }
 
         true

@@ -10,7 +10,7 @@ use pepe_core::{Cursor, Inlay};
 pub(crate) const PAGE: usize = 50;
 
 /// Подсказки текста файла и о каких строках какого текста спрошено.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Inlays {
     /// Подсказки по порядку мест.
     pub(crate) list: Vec<Inlay>,
@@ -61,7 +61,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn columns(app: &App) -> Vec<usize> {
-        let inlays = app.tabs[0].inlays(1);
+        let inlays = app.parts.tabs[0].inlays(1);
 
         inlays.iter().map(|inlay| inlay.at.column).collect()
     }
@@ -69,8 +69,8 @@ mod tests {
     #[test]
     fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
         let (mut app, _events) = with_tab("inlays.php", "<?php\nf($a, '😀', $b);\n");
-        let file = app.tabs[0].buffer().path().to_owned();
-        let revision = app.tabs[0].buffer().revision();
+        let file = app.parts.tabs[0].buffer().path().to_owned();
+        let revision = app.parts.tabs[0].buffer().revision();
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         // "$b" - двенадцатая единица UTF-16: смайлик занимает две.
         // Подпись - строка или части `InlayHintLabelPart`.
@@ -91,7 +91,7 @@ mod tests {
         assert!(columns(&app).is_empty(), "ответ о прежнем тексте отброшен");
         app.inlays_arrived((file.clone(), revision, 0..3), answer());
         assert_eq!(columns(&app), [2, 6, 11]);
-        assert_eq!(&*app.tabs[0].inlays(1)[2].label, "z:");
+        assert_eq!(&*app.parts.tabs[0].inlays(1)[2].label, "z:");
         // До ответа о новом тексте подсказки едут за правкой, у удалённого символа - пропадают.
         let place = |column| Command::Place {
             cursor: Cursor { line: 1, column },
@@ -104,11 +104,11 @@ mod tests {
         app.apply_silently(Command::Delete(Motion::Right), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
-        let mut settings = app.chrome.settings().clone();
+        let mut settings = app.parts.chrome.settings().clone();
         settings.inlays = false;
         app.apply_settings(settings, Vec::new());
         assert!(columns(&app).is_empty());
-        let revision = app.tabs[0].buffer().revision();
+        let revision = app.parts.tabs[0].buffer().revision();
         app.inlays_arrived((file, revision, 0..3), answer());
         assert!(columns(&app).is_empty());
     }

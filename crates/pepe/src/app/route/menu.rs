@@ -21,8 +21,8 @@ use crate::{
 impl App {
     /// Место открытого списка под указателем.
     pub(crate) fn menu_spot(&self) -> Option<paint::PopupSpot> {
-        match self.mouse.hovered_target() {
-            paint::Target::Popup(spot) if self.chrome.menu().is_some() => Some(spot),
+        match self.parts.mouse.hovered_target() {
+            paint::Target::Popup(spot) if self.parts.chrome.menu().is_some() => Some(spot),
             _ => None,
         }
     }
@@ -39,8 +39,8 @@ impl App {
 
     /// Указатель над открытым списком.
     pub(crate) fn over_menu(&self) -> bool {
-        self.chrome.menu().is_some()
-            && (self.menu_spot().is_some() || self.mouse.zone() == paint::Zone::Float)
+        self.parts.chrome.menu().is_some()
+            && (self.menu_spot().is_some() || self.parts.mouse.zone() == paint::Zone::Float)
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
@@ -90,7 +90,7 @@ impl App {
 
             return false;
         }
-        self.choose_menu(row, self.mouse.modifiers().shift_key());
+        self.choose_menu(row, self.parts.mouse.modifiers().shift_key());
 
         true
     }
@@ -99,7 +99,7 @@ impl App {
     /// сервера на прежний вопрос о вариантах ещё нужен, только если новый список - тоже они.
     pub(crate) fn show_menu(&mut self, menu: Menu) {
         self.drop_menu(!menu.completing());
-        self.chrome.show_menu(menu);
+        self.parts.chrome.show_menu(menu);
         self.redraw();
     }
 
@@ -112,7 +112,7 @@ impl App {
 
     /// Список дополнения без вариантов закрывается; ждущий ответ сервера ещё может его открыть.
     pub(crate) fn fold_completion(&mut self) {
-        if self.chrome.menu().is_some_and(Menu::completing) {
+        if self.parts.chrome.menu().is_some_and(Menu::completing) {
             self.drop_menu(false);
             self.redraw();
         }
@@ -129,9 +129,9 @@ impl App {
     /// Убирает открытый список и отдаёт его; место, открывшее его, забывается. `cancel` - ответ
     /// сервера на прежний вопрос о вариантах список уже не откроет.
     pub(crate) fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
-        let menu = self.chrome.drop_menu()?;
+        let menu = self.parts.chrome.drop_menu()?;
         if cancel && menu.completing() {
-            self.lsp.cancel(|asked| {
+            self.parts.lsp.cancel(|asked| {
                 matches!(
                     asked,
                     crate::lsp::language_servers::PendingRequest::Complete(..)
@@ -152,11 +152,11 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.tabs.shown().filter(text) else {
+        let Some(editor) = self.parts.tabs.shown().filter(text) else {
             return;
         };
         let lone = !editor.has_selection() && editor.caret_count() == 1;
-        if let (true, Some(cursor)) = (lone, self.pointed(self.mouse.at().y)) {
+        if let (true, Some(cursor)) = (lone, self.pointed(self.parts.mouse.at().y)) {
             self.apply_silently(
                 Command::Place {
                     cursor,
@@ -168,7 +168,7 @@ impl App {
         self.focus(false);
         // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
         // и некуда вставить: этих строк в меню нет.
-        let shown = self.tabs.get(self.tabs.active());
+        let shown = self.parts.tabs.get(self.parts.tabs.active());
         let selected = shown.is_some_and(|editor| editor.has_selection());
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
@@ -192,7 +192,7 @@ impl App {
                 Item::plain(label, self.painter.key(act))
             })
             .collect();
-        let at = (self.mouse.at().x, self.mouse.at().y);
+        let at = (self.parts.mouse.at().x, self.parts.mouse.at().y);
         self.show_menu(Menu::new(at, rows, Kind::Actions(actions)));
     }
 
@@ -205,7 +205,7 @@ impl App {
             return;
         };
         let top = layout(surface.window(), self.split).title.height;
-        let at = (self.mouse.window().x, top as f64);
+        let at = (self.parts.mouse.window().x, top as f64);
         let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
         menu.tall = true;
         self.show_menu(menu);
@@ -213,44 +213,45 @@ impl App {
 
     /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
     pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let (recent, root) = (self.session.recent(), self.files.tree().root());
+        let (recent, root) = (self.parts.session.recent(), self.parts.files.tree().root());
 
         project_rows(recent, root, self.painter.key(Act::ProjectOpen))
     }
 
     /// Открытое меню проекта вслед за списком недавних.
     pub(crate) fn reload_project_menu(&mut self) {
-        if !(self.chrome.menu()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
+        if !(self.parts.chrome.menu()).is_some_and(|menu| matches!(menu.kind, Kind::Projects(_))) {
             return;
         }
         let (rows, projects) = self.project_rows();
-        self.chrome
+        self.parts
+            .chrome
             .reload_menu(rows, Kind::Projects(projects), None);
     }
 
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню
     /// у указателя.
     pub(crate) fn recent_menu(&mut self) {
-        let index = match self.mouse.hovered_target() {
+        let index = match self.parts.mouse.hovered_target() {
             paint::Target::Welcome(
                 paint::WelcomeSpot::Recent(index) | paint::WelcomeSpot::Forget(index),
             ) => index,
             _ => return,
         };
-        let Some((root, _)) = self.session.recent().get(index) else {
+        let Some((root, _)) = self.parts.session.recent().get(index) else {
             return;
         };
         let kind = Kind::Recent(root.clone());
-        self.session.pick(index + 1);
+        self.parts.session.pick(index + 1);
         let rows = vec![Item::plain(FORGET, self.painter.key(Act::RecentForget))];
-        let at = (self.mouse.window().x, self.mouse.window().y);
+        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         self.show_menu(Menu::new(at, rows, kind).over_window());
     }
 
     /// Убирает из недавних проект строки `row` видимого меню проекта; у других строк и
     /// других списков ничего не делает.
     pub(crate) fn forget_menu_row(&mut self, row: usize) {
-        let Some(menu) = self.chrome.menu() else {
+        let Some(menu) = self.parts.chrome.menu() else {
             return;
         };
         let root = match &menu.kind {
@@ -264,40 +265,41 @@ impl App {
 
     /// Правая кнопка на вкладке: меню закрытия у указателя.
     pub(crate) fn tab_menu(&mut self) {
-        let Some(index) = self.mouse.tab_under() else {
+        let Some(index) = self.parts.mouse.tab_under() else {
             return;
         };
         self.focus(false);
-        let right = self.tabs.panes().right(index);
+        let right = self.parts.tabs.panes().right(index);
         let rows = (TabAction::ALL.iter())
             .map(|action| {
                 let (label, act) = action.label(right);
                 Item::plain(label, self.painter.key(act))
             })
             .collect();
-        let at = (self.mouse.window().x, self.mouse.window().y);
+        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tab(index)).over_window());
     }
 
     /// Правая кнопка на строке дерева файлов: строка выбирается, меню у указателя.
     pub(crate) fn tree_menu(&mut self) {
-        let paint::Target::Row(row) = self.mouse.hovered_target() else {
+        let paint::Target::Row(row) = self.parts.mouse.hovered_target() else {
             return;
         };
         let Some(node) = self
+            .parts
             .files
             .tree()
             .nodes()
             .get(row)
-            .filter(|_| !self.find.listing())
+            .filter(|_| !self.parts.find.listing())
         else {
             return;
         };
         let file = !node.dir;
         // Строка среди выделенных оставляет выделение: пункты - о нём.
-        self.files.select_for_action(row);
+        self.parts.files.select_for_action(row);
         self.focus(true);
-        let clip = self.file_ops.clipped();
+        let clip = self.parts.file_ops.clipped();
         let actions: Vec<TreeAction> = [
             TreeAction::Aside,
             TreeAction::Create,
@@ -319,7 +321,7 @@ impl App {
                 Item::plain(label, self.painter.key(act))
             })
             .collect();
-        let at = (self.mouse.window().x, self.mouse.window().y);
+        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 
@@ -347,12 +349,12 @@ impl App {
 
     /// Пути `paths` в виде `form` - в буфер обмена, по строке на путь.
     pub(crate) fn copy_paths(&mut self, paths: &[PathBuf], form: PathForm) {
-        let (true, false) = (self.board.ready(), paths.is_empty()) else {
+        let (true, false) = (self.parts.board.ready(), paths.is_empty()) else {
             return;
         };
-        let root = self.files.tree().root();
+        let root = self.parts.files.tree().root();
         let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
-        self.board.copy(lines.join("\n"));
+        self.parts.board.copy(lines.join("\n"));
         self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
     }
 
@@ -399,12 +401,12 @@ impl App {
         match action {
             Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
             Some(TabAction::Path(form)) => {
-                let path = (self.tabs.get(index)).map(|tab| tab.buffer().path().to_owned());
+                let path = (self.parts.tabs.get(index)).map(|tab| tab.buffer().path().to_owned());
                 self.copy_paths(path.as_slice(), form);
             }
             // Вкладки закрываются в панели той, что под меню.
             Some(action) => {
-                let pane = self.tabs.panes().own(index, self.tabs.len());
+                let pane = self.parts.tabs.panes().own(index, self.parts.tabs.len());
                 self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
             }
             None => {}
@@ -423,7 +425,7 @@ impl App {
             Some(TreeAction::Paste) => self.paste_files(),
             Some(TreeAction::Delete) => self.trash(),
             Some(TreeAction::Path(form)) => {
-                let marked = self.files.tree().marked();
+                let marked = self.parts.files.tree().marked();
                 let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
                 self.copy_paths(&paths, form);
             }

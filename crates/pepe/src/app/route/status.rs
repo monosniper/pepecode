@@ -13,7 +13,7 @@ use crate::{
 impl App {
     /// Высота шапки панели файлов: без проекта шапки нет.
     pub(crate) fn head_height(&self, scale: f32) -> usize {
-        match self.files.has_project() {
+        match self.parts.files.has_project() {
             true => crate::paint::footer_height(scale),
             false => 0,
         }
@@ -23,36 +23,40 @@ impl App {
     /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта
     /// шапки нет.
     pub(crate) fn head(&self) -> PanelHead {
-        if !self.files.has_project() {
+        if !self.parts.files.has_project() {
             return PanelHead::default();
         }
         let files = (t(Text::Files).to_owned(), None);
-        let reviewed = self.review.label().is_some() && self.review.base().is_some();
+        let reviewed = self.parts.review.label().is_some() && self.parts.review.base().is_some();
         let second = match reviewed {
             true => (
                 t(Text::Changes).to_owned(),
-                Some(self.review.reviewed_files()),
+                Some(self.parts.review.reviewed_files()),
             ),
-            false => (t(Text::List).to_owned(), Some(self.find.hits().len())),
+            false => (t(Text::List).to_owned(), Some(self.parts.find.hits().len())),
         };
-        let segments = match reviewed || self.find.listing() {
+        let segments = match reviewed || self.parts.find.listing() {
             true => vec![files, second],
             false => vec![files],
         };
 
         PanelHead {
             segments,
-            on: usize::from(self.find.listing()),
-            add: !reviewed && !self.find.listing(),
+            on: usize::from(self.parts.find.listing()),
+            add: !reviewed && !self.parts.find.listing(),
         }
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
     pub(crate) fn job(&self) -> Option<(String, Option<u64>, usize)> {
-        let (work, _) = self.busy.shown()?;
+        let (work, _) = self.parts.busy.shown()?;
         let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
-        let percent = self.lsp.indexed().filter(|_| indexing);
-        let turn = self.busy.spinner_frame().map_or(0, |(frame, _)| frame);
+        let percent = self.parts.lsp.indexed().filter(|_| indexing);
+        let turn = self
+            .parts
+            .busy
+            .spinner_frame()
+            .map_or(0, |(frame, _)| frame);
 
         Some((work.label().to_owned(), percent, turn))
     }
@@ -61,7 +65,7 @@ impl App {
 impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     pub(crate) fn begin(&mut self, work: BackgroundWork) {
-        self.send(|app| &mut app.busy, crate::chrome::busy::Work::Start(work));
+        self.send(crate::chrome::busy::Work::Start(work));
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
@@ -88,7 +92,7 @@ impl App {
     }
 
     pub(crate) fn notify(&mut self, notice: String, tone: Tone) {
-        self.notice.show(notice, tone);
+        self.parts.notice.show(notice, tone);
         self.redraw();
     }
 }
@@ -97,13 +101,15 @@ impl App {
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
     pub(crate) fn opened_now(&self) -> Option<OpenOverlay> {
         match () {
-            _ if let Some(menu) = self.chrome.menu() => match menu.completing() {
+            _ if let Some(menu) = self.parts.chrome.menu() => match menu.completing() {
                 true => Some(OpenOverlay::Completion),
                 false => Some(OpenOverlay::Menu),
             },
-            _ if let Some(prompt) = self.find.prompt() => Some(OpenOverlay::Prompt(prompt.ask)),
-            _ if self.chrome.setup_shown() => Some(OpenOverlay::Setup),
-            _ if self.find.listing() => Some(OpenOverlay::Listing),
+            _ if let Some(prompt) = self.parts.find.prompt() => {
+                Some(OpenOverlay::Prompt(prompt.ask))
+            }
+            _ if self.parts.chrome.setup_shown() => Some(OpenOverlay::Setup),
+            _ if self.parts.find.listing() => Some(OpenOverlay::Listing),
             _ => None,
         }
     }
@@ -111,21 +117,24 @@ impl App {
     /// Нажатие `act` по месту под указателем: если это место открыло то, что открыто сейчас,
     /// оно закрывается вместо нажатия; если нажатие что-то открыло - место запоминается.
     pub(crate) fn toggling(&mut self, act: impl FnOnce(&mut Self)) {
-        self.toggling_from(source_under(self.mouse.hovered_target()), act);
+        self.toggling_from(source_under(self.parts.mouse.hovered_target()), act);
     }
 
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
     /// закрывает открытое им меню.
     pub(crate) fn right_press(&mut self) {
-        match self.mouse.zone() {
+        match self.parts.mouse.zone() {
             Zone::Tabs => self.toggling(Self::tab_menu),
             Zone::Panel => self.toggling(Self::tree_menu),
-            Zone::Pane if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+            Zone::Pane
+                if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) =>
+            {
                 self.recent_menu()
             }
-            Zone::Pane if !self.chrome.setup_shown() => {
+            Zone::Pane if !self.parts.chrome.setup_shown() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
-                let source = (self.mouse.hovered_target() == Target::Text).then_some(Source::Text);
+                let source =
+                    (self.parts.mouse.hovered_target() == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, Self::open_menu);
             }
             _ => {}
@@ -135,26 +144,26 @@ impl App {
     /// `toggling` для нажатия на место `source`.
     pub(crate) fn toggling_from(&mut self, source: Option<Source>, act: impl FnOnce(&mut Self)) {
         let before = self.opened_now();
-        if closes(self.chrome.opener(), source, before) {
-            self.chrome.put_opener(None);
+        if closes(self.parts.chrome.opener(), source, before) {
+            self.parts.chrome.put_opener(None);
             if let Some(opened) = before {
                 self.close_opened(opened);
             }
             return;
         }
-        let opener = self.chrome.opener();
+        let opener = self.parts.chrome.opener();
         act(self);
         let after = self.opened_now();
         // Открытое заменили тем же видом (другое меню): прежнее место забыто при замене.
-        let replaced = self.chrome.opener() != opener;
+        let replaced = self.parts.chrome.opener() != opener;
         let opener = match (source, after) {
             (Some(source), Some(after)) if Some(after) != before || replaced => {
                 Some((source, after))
             }
-            (_, after) if after == before => self.chrome.opener(),
+            (_, after) if after == before => self.parts.chrome.opener(),
             _ => None,
         };
-        self.chrome.put_opener(opener);
+        self.parts.chrome.put_opener(opener);
     }
 
     /// Закрывает открытое `opened`.

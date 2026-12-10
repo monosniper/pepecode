@@ -1,6 +1,7 @@
 //! Сеанс: запись размера окна и сеанса проекта, чтение прошлого сеанса и раскрытие его каталогов
 //! и вкладок.
 
+use crate::app::ask::Never;
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -111,6 +112,7 @@ pub struct Resume {
 }
 
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
+#[derive(Debug)]
 pub(crate) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
     pub(super) session_read: bool,
@@ -188,25 +190,22 @@ impl Session {
         if files != self.written {
             self.written.clone_from(&files);
             let previous = self.writer.take();
-            self.writer = Some(crate::infra::guard::spawn(
-                "запись сеанса",
-                move || {
-                    if let Some(previous) = previous {
-                        let _ = previous.join();
-                    }
-                    for (file, text) in files {
-                        // Ошибка записи работе не мешает: окно и проект откроются как впервые.
-                        let _ = file
-                            .parent()
-                            .map_or(Ok(()), std::fs::create_dir_all)
-                            .and_then(|()| {
-                                crate::files::save::replace(&file, |writer| {
-                                    std::io::Write::write_all(writer, &text)
-                                })
-                            });
-                    }
-                },
-            ));
+            self.writer = Some(crate::infra::guard::spawn(KEEP_DEADLINE, move || {
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+                for (file, text) in files {
+                    // Ошибка записи работе не мешает: окно и проект откроются как впервые.
+                    let _ = file
+                        .parent()
+                        .map_or(Ok(()), std::fs::create_dir_all)
+                        .and_then(|()| {
+                            crate::files::save::replace(&file, |writer| {
+                                std::io::Write::write_all(writer, &text)
+                            })
+                        });
+                }
+            }));
         }
         if wait && let Some(writer) = self.writer.take() {
             let _ = writer.join();
@@ -258,22 +257,47 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
+/// Имя срока в трассе.
+const KEEP_DEADLINE: &str = "запись сеанса";
+
 impl crate::app::Component for Session {
-    fn name(&self) -> &'static str {
-        "session"
+    const PART: crate::app::Part = crate::app::Part::Session;
+    type Msg = crate::project::welcome::Project;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, fx);
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Отложенная проверка состояния окна и сеанса.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.keep_due()
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.keep_due().map(|at| (at, KEEP_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.keep_due = false;
         fx.push(crate::app::Effect::Keep);
     }
 
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.keep_due = false;
     }
 }
@@ -288,23 +312,23 @@ mod tests {
     #[test]
     fn idle_window_sets_no_delayed_session_check() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.session.checked_at = Instant::now();
+        app.parts.session.checked_at = Instant::now();
         app.keep(SaveTiming::Later);
-        assert!(!app.session.keep_due);
-        app.session.touched = true;
+        assert!(!app.parts.session.keep_due);
+        app.parts.session.touched = true;
         app.keep(SaveTiming::Later);
-        assert!(app.session.keep_due && app.session.touched);
-        app.session.checked_at -= KEEP;
+        assert!(app.parts.session.keep_due && app.parts.session.touched);
+        app.parts.session.checked_at -= KEEP;
         app.keep(SaveTiming::Later);
-        assert!(!app.session.keep_due && !app.session.touched);
+        assert!(!app.parts.session.keep_due && !app.parts.session.touched);
     }
 
     #[test]
     fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.files.open_project(PathBuf::from("/p"));
+        app.parts.files.open_project(PathBuf::from("/p"));
         (app.split.panel, app.split.project) = (200.0, true);
-        app.session.session_read = true;
+        app.parts.session.session_read = true;
         let hidden = |app: &App| {
             let (_, text) = app.session_state().expect("сеанс проекта");
             text.split(|&byte| byte == b'\n')
@@ -312,15 +336,19 @@ mod tests {
         };
         assert!(!hidden(&app));
         // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
-        app.mouse
+        app.parts
+            .mouse
             .set_hot(paint::Target::Head(paint::HeadSpot::Hide));
         app.toggling(App::pick);
-        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
-        assert!(hidden(&app) && !app.files.browsing());
-        app.mouse.set_hot(paint::Target::Rail);
+        assert_eq!(
+            (app.split.panel, app.parts.files.hidden_width()),
+            (0.0, 200.0)
+        );
+        assert!(hidden(&app) && !app.parts.files.browsing());
+        app.parts.mouse.set_hot(paint::Target::Rail);
         app.toggling(App::pick);
         assert_eq!(app.split.panel, 200.0);
-        assert!(!hidden(&app) && app.files.browsing());
+        assert!(!hidden(&app) && app.parts.files.browsing());
         // Сеанс, где панель была спрятана, прячет её снова.
         app.resume(Resume {
             dirs: Vec::new(),
@@ -334,7 +362,10 @@ mod tests {
             wraps: Vec::new(),
             places: Vec::new(),
         });
-        assert_eq!((app.split.panel, app.files.hidden_width()), (0.0, 200.0));
+        assert_eq!(
+            (app.split.panel, app.parts.files.hidden_width()),
+            (0.0, 200.0)
+        );
     }
 
     #[test]
@@ -343,17 +374,17 @@ mod tests {
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
-        app.tabs.apply(0, pepe_core::Command::Encode(marked));
+        app.parts.tabs.apply(0, pepe_core::Command::Encode(marked));
         let other = crate::files::encodings::tests::encoded(text, cp1251);
         let dir = crate::infra::util::TempDir::new("session-encodings");
         std::fs::write(dir.join("d.txt"), other).unwrap();
         let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();
-        app.tabs.push(pepe_core::Editor::new(opened));
-        app.files.open_project(PathBuf::from("/p"));
+        app.parts.tabs.push(pepe_core::Editor::new(opened));
+        app.parts.files.open_project(PathBuf::from("/p"));
         app.split.project = true;
-        app.session.session_read = true;
+        app.parts.session.session_read = true;
         let (_, kept) = app.session_state().expect("сеанс проекта");
-        let paths = |index: usize| app.tabs[index].buffer().path().to_owned();
+        let paths = |index: usize| app.parts.tabs[index].buffer().path().to_owned();
         let read = encodings(&kept);
         let wanted = HashMap::from([(paths(0), marked), (paths(1), cp1251)]);
         assert_eq!(read, wanted);
@@ -362,20 +393,20 @@ mod tests {
     #[test]
     fn toggled_wrap_is_kept_in_the_session_and_comes_back_with_it() {
         let (mut app, _events) = crate::app::tests::with_tab("kept wrap.txt", "x");
-        app.files.open_project(PathBuf::from("/p"));
+        app.parts.files.open_project(PathBuf::from("/p"));
         app.split.project = true;
-        app.session.session_read = true;
+        app.parts.session.session_read = true;
         app.toggle_wrap();
         let (_, kept) = app.session_state().expect("сеанс проекта");
-        let path = app.tabs[0].buffer().path().to_owned();
+        let path = app.parts.tabs[0].buffer().path().to_owned();
         let read = wraps(&kept);
         assert_eq!(read, [(path.clone(), true)]);
         app.toggle_wrap();
-        app.tabs.resume_wraps(read);
+        app.parts.tabs.resume_wraps(read);
         assert!(app.shown_wraps());
         // Выключенный у вкладки перенос не включает и настройка.
         app.toggle_wrap();
-        app.chrome.tune(|settings| settings.wrap = true);
+        app.parts.chrome.tune(|settings| settings.wrap = true);
         assert!(!app.shown_wraps());
         let (_, kept) = app.session_state().expect("сеанс проекта");
         assert_eq!(wraps(&kept), [(path, false)]);

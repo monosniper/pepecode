@@ -166,6 +166,7 @@ pub(crate) fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option
 
 /// Подсказка о переходе у курсора: текст, до каких пор она держится, и место указателя в окне,
 /// когда она появилась.
+#[derive(Debug)]
 pub(crate) struct NavHint {
     pub(crate) text: Cow<'static, str>,
     pub(crate) until: std::time::Instant,
@@ -240,7 +241,7 @@ impl crate::lang::Lang {
 
 /// Переходы к определениям: ссылка под указателем с Ctrl, родители и наследники классов,
 /// место списка мест.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Definitions {
     /// Иерархия типов от сервера: по ней у методов встают знаки.
     pub(crate) hierarchy: hierarchy::Hierarchy,
@@ -335,10 +336,15 @@ mod tests {
     /// второй строки.
     fn php_tab(text: &str, column: usize) -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
-        let root = app.tabs[0].buffer().path().parent().unwrap().to_owned();
-        app.files.open_project(root);
+        let root = app.parts.tabs[0]
+            .buffer()
+            .path()
+            .parent()
+            .unwrap()
+            .to_owned();
+        app.parts.files.open_project(root);
         let cursor = Cursor { line: 1, column };
-        app.tabs.apply(
+        app.parts.tabs.apply(
             0,
             pepe_core::Command::Place {
                 cursor,
@@ -353,10 +359,14 @@ mod tests {
     fn missing_namespace_dir_leaves_tree_and_tells_at_cursor() {
         let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
         app.follow_link();
-        assert!(app.files.tree().nodes().is_empty() && app.files.tree().selected().is_none());
-        assert!(app.files.pending().0.is_empty() && app.files.pending().1.is_none());
+        assert!(
+            app.parts.files.tree().nodes().is_empty()
+                && app.parts.files.tree().selected().is_none()
+        );
+        assert!(app.parts.files.pending().0.is_empty() && app.parts.files.pending().1.is_none());
         assert_eq!(
-            app.lang
+            app.parts
+                .lang
                 .defs
                 .nav_hint
                 .as_ref()
@@ -366,47 +376,55 @@ mod tests {
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
         app.deadlines(now);
-        let due = crate::app::Component::next_deadline(&app.lang);
-        assert!(due.is_some() && app.lang.defs.nav_hint.is_some());
+        let due = crate::app::Component::next_deadline(&*app.parts.lang).map(|(at, _)| at);
+        assert!(due.is_some() && app.parts.lang.defs.nav_hint.is_some());
         app.deadlines(now + TOLD * 2);
-        assert!(app.lang.defs.nav_hint.is_none());
+        assert!(app.parts.lang.defs.nav_hint.is_none());
     }
 
     #[test]
     fn tip_goes_out_on_pointer_move_beyond_jitter() {
         let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
         app.follow_link();
-        let at = app.mouse.window();
-        app.mouse
+        let at = app.parts.mouse.window();
+        app.parts
+            .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
         app.hide_nav_hint_if_moved();
-        assert!(app.lang.defs.nav_hint.is_some());
-        let at = app.mouse.window();
-        app.mouse
+        assert!(app.parts.lang.defs.nav_hint.is_some());
+        let at = app.parts.mouse.window();
+        app.parts
+            .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
         app.hide_nav_hint_if_moved();
-        assert!(app.lang.defs.nav_hint.is_none());
+        assert!(app.parts.lang.defs.nav_hint.is_none());
     }
 
     #[test]
     fn found_namespace_dir_is_shown_in_tree() {
         let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
-        let root = app.files.tree().root().to_owned();
+        let root = app.parts.files.tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
         app.split.panel = 0.0;
         app.follow_link();
         let bots = root.join("Crm/Bots");
-        assert!(app.split.panel > 0.0 && app.lang.defs.nav_hint.is_none());
-        assert_eq!(app.files.pending().1, Some(bots.as_path()));
+        assert!(app.split.panel > 0.0 && app.parts.lang.defs.nav_hint.is_none());
+        assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
-        assert!(!app.files.browsing() && app.files.found() == Some(bots.as_path()));
+        assert!(!app.parts.files.browsing() && app.parts.files.found() == Some(bots.as_path()));
         app.focus(true);
-        assert!(app.files.found().is_none());
+        assert!(app.parts.files.found().is_none());
         assert!(
-            app.files.pending().0.contains(&bots)
-                && app.files.pending().0.contains(&root.join("Crm"))
+            app.parts.files.pending().0.contains(&bots)
+                && app.parts.files.pending().0.contains(&root.join("Crm"))
         );
-        assert!(!app.files.pending().0.contains(&root.join("Crm/Bots/Model")));
+        assert!(
+            !app.parts
+                .files
+                .pending()
+                .0
+                .contains(&root.join("Crm/Bots/Model"))
+        );
     }
 
     #[test]

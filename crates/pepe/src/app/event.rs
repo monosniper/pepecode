@@ -44,6 +44,8 @@ pub enum Event {
     Claude(ClaudeEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
+    /// Ответ потока породившему компоненту.
+    Reply(crate::app::Msg),
 }
 
 /// Файлы: чтение, запись, диск.
@@ -112,6 +114,7 @@ pub enum LangEvent {
 }
 
 /// Git: ветки, просмотр ветки, авторы и изменённые строки.
+#[derive(Debug)]
 pub enum VcsEvent {
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),

@@ -25,29 +25,30 @@ impl App {
     /// Нажатие строки `row` без Ctrl и Shift: строка выбирается (среди нескольких выделенных -
     /// при отпускании), выделенное можно протянуть; каталог и файл открываются при отпускании.
     pub(crate) fn press_row(&mut self, row: usize) {
-        let from = (self.mouse.window().x, self.mouse.window().y);
-        self.files.press_row(row, from);
+        let from = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+        self.parts.files.press_row(row, from);
     }
 
     /// Нажатые строки идут за указателем: дальше порога начинается протяжка, папка броска
     /// следует за указателем.
     pub(crate) fn pull_tree(&mut self) {
-        let at = self.mouse.window();
+        let at = self.parts.mouse.window();
         let far = self.surface.as_ref().map_or(1.0, |surface| {
             f64::from(scale(surface.window(), self.split)) * crate::editor::panes::TAB_DRAG_START
         });
-        let copy = self.mouse.modifiers().control_key();
+        let copy = self.parts.mouse.modifiers().control_key();
         let dir = drop_dir(
-            self.files.tree(),
-            self.mouse.hovered_target(),
-            self.mouse.zone(),
+            self.parts.files.tree(),
+            self.parts.mouse.hovered_target(),
+            self.parts.mouse.zone(),
         )
-        .filter(|_| !self.find.listing());
-        let over = match self.mouse.hovered_target() {
+        .filter(|_| !self.parts.find.listing());
+        let over = match self.parts.mouse.hovered_target() {
             Target::Row(row) => Some(row),
             _ => None,
         };
         let pulled = self
+            .parts
             .files
             .pull(((at.x, at.y), far), (dir, over, copy), Instant::now());
         let Some((moving, begun)) = pulled else {
@@ -64,12 +65,12 @@ impl App {
     /// Отпускание кнопки: без протяжки нажатая строка раскрывается или открывается, после
     /// протяжки выделенное ложится в папку под указателем; с Ctrl - копией.
     pub(crate) fn drop_tree(&mut self) {
-        match self.files.drop_rows() {
+        match self.parts.files.drop_rows() {
             None => {}
             Some(Dropped::Click { row, keep }) => {
-                if row < self.files.tree().nodes().len() {
+                if row < self.parts.files.tree().nodes().len() {
                     if keep {
-                        self.files.select(row);
+                        self.parts.files.select(row);
                     }
                     self.enter(row);
                 }
@@ -79,7 +80,7 @@ impl App {
                 self.update_cursor_icon();
                 self.redraw();
                 if let Some(dir) = target {
-                    self.transfer(paths, dir, self.mouse.modifiers().control_key());
+                    self.transfer(paths, dir, self.parts.mouse.modifiers().control_key());
                 }
             }
         }
@@ -87,7 +88,7 @@ impl App {
 
     /// Esc или уход указателя из окна: протяжка строк отменяется, ничего не переносится.
     pub(crate) fn cancel_tree_drag(&mut self) -> bool {
-        let moving = self.files.cancel_drag();
+        let moving = self.parts.files.cancel_drag();
         if moving {
             self.update_cursor_icon();
             self.redraw();
@@ -99,7 +100,11 @@ impl App {
     /// Шаг прокрутки дерева, пока при протяжке строк указатель у верхнего или нижнего края
     /// дерева. Возвращает, нужен ли следующий кадр.
     pub(crate) fn tree_drag_scroll(&mut self, now: Instant) -> bool {
-        let Some(surface) = self.surface.as_ref().filter(|_| self.files.tree_dragging()) else {
+        let Some(surface) = self
+            .surface
+            .as_ref()
+            .filter(|_| self.parts.files.tree_dragging())
+        else {
             return false;
         };
         let window = surface.window();
@@ -108,25 +113,30 @@ impl App {
         let row = f64::from(paint::row_height(scale) as u32);
         let page = self.tree_page();
         let top = (panel.top + self.head_height(scale)) as f64;
-        let (x, y) = (self.mouse.window().x, self.mouse.window().y - top);
+        let (x, y) = (
+            self.parts.mouse.window().x,
+            self.parts.mouse.window().y - top,
+        );
         let inside = (panel.left as f64..(panel.left + panel.width) as f64).contains(&x);
         let speed = match inside {
             true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
             false => 0.0,
         };
-        self.files.drag_scroll(speed, now, (SCROLL_STEP, page))
+        self.parts
+            .files
+            .drag_scroll(speed, now, (SCROLL_STEP, page))
     }
 
     /// Ctrl+C и Ctrl+X (`cut`) в дереве: выделенное запоминается до вставки.
     pub(crate) fn clip_files(&mut self, cut: bool) {
-        let paths: Vec<PathBuf> = (self.files.tree().marked().iter())
+        let paths: Vec<PathBuf> = (self.parts.files.tree().marked().iter())
             .map(|node| node.path.clone())
             .collect();
         if paths.is_empty() {
             return;
         }
         let count = paths.len();
-        self.file_ops.clip(paths, cut);
+        self.parts.file_ops.clip(paths, cut);
         let paste = self.painter.key(pepe_ui::keys::Act::EditPaste);
         let clipped = Phrase::Clipped {
             cut,
@@ -139,14 +149,14 @@ impl App {
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
     /// папку (папку выбранного файла, корень).
     pub(crate) fn paste_files(&mut self) {
-        let Some((paths, cut)) = self.file_ops.take_clip() else {
+        let Some((paths, cut)) = self.parts.file_ops.take_clip() else {
             let nothing = Phrase::NothingToPaste {
                 copy: &self.painter.key(pepe_ui::keys::Act::EditCopy),
                 cut: &self.painter.key(pepe_ui::keys::Act::EditCut),
             };
             return self.show_notice(nothing.to_string());
         };
-        let dir = self.files.base();
+        let dir = self.parts.files.base();
         self.transfer(paths, dir, !cut);
     }
 
@@ -206,12 +216,12 @@ impl App {
 impl App {
     /// Ctrl+Z (`back`) и Ctrl+Shift+Z в дереве.
     pub(crate) fn undo_files(&mut self, back: bool) {
-        let tabs = &self.tabs;
+        let tabs = &self.parts.tabs;
         let dirty = |path: &Path| {
             (tabs.iter())
                 .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(path))
         };
-        let record = match self.file_ops.pick_undo(back, dirty) {
+        let record = match self.parts.file_ops.pick_undo(back, dirty) {
             Undo::Busy => return self.show_notice(t(Text::UndoBusy).into()),
             Undo::Empty => {
                 return self.show_notice(match back {
@@ -234,7 +244,7 @@ impl App {
             self.file_op_done(effect);
         }
         let what = ran.what;
-        (self.file_ops).undone(&what, ran.back, (ran.left, ran.inverse));
+        (self.parts.file_ops).undone(&what, ran.back, (ran.left, ran.inverse));
         let back = ran.back;
         match ran.failed {
             Some(reason) => self.fail(

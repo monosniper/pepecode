@@ -2,6 +2,7 @@
 //! вставить, пунктов меню и переименования. Занятые имена проверяются и разрешаются окошком,
 //! работа с диском - в фоне.
 
+use crate::app::ask::Never;
 use crate::files::Files;
 use std::{
     fs, io,
@@ -21,6 +22,7 @@ const UNFOLD: Duration = Duration::from_millis(600);
 pub(crate) const SCROLL_STEP: f64 = 0.05;
 
 /// Строки дерева, нажатые мышью: их можно протянуть в папку.
+#[derive(Debug)]
 pub(crate) struct TreeDrag {
     /// Нажатая строка и точка окна, где её нажали.
     pub(super) row: usize,
@@ -291,19 +293,44 @@ impl Files {
     }
 }
 
+/// Имя срока в трассе.
+const UNFOLD_DEADLINE: &str = "раскрытие папки под протяжкой";
+
 impl crate::app::Component for crate::files::Files {
-    fn name(&self) -> &'static str {
-        "files"
+    const PART: crate::app::Part = crate::app::Part::Files;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
-    fn next_deadline(&self) -> Option<Instant> {
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
 
-        drag.over.as_ref().map(|(_, since)| *since + UNFOLD)
+        (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
             return;
         };
@@ -315,9 +342,8 @@ impl crate::app::Component for crate::files::Files {
     }
 
     /// Протяжка строк отменяется.
-    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         (self.drag, self.seek) = (None, None);
-        fx.redraw();
     }
 }
 
@@ -436,7 +462,7 @@ mod tests {
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.files.open_project(dir.to_path_buf());
+        app.parts.files.open_project(dir.to_path_buf());
         let entries = vec![
             Entry {
                 name: "box".into(),
@@ -447,10 +473,10 @@ mod tests {
                 dir: false,
             },
         ];
-        app.files.tree.list(&dir, entries);
+        app.parts.files.tree.list(&dir, entries);
         let mut editor = Editor::new(Buffer::open(&dir.join("a.rs")).unwrap());
         editor.apply(Command::Insert("x".into()));
-        app.tabs.push(editor);
+        app.parts.tabs.push(editor);
 
         (dir, app, events)
     }
@@ -474,37 +500,39 @@ mod tests {
     fn dragged_file_lands_in_the_folder_under_the_pointer_and_its_tab_follows() {
         let (dir, mut app, events) = project();
         app.press_row(1);
-        app.mouse
+        app.parts
+            .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
         // Над своей же строкой бросать некуда: файл уже лежит в этой папке.
-        app.mouse.set_hot(Target::Row(1));
+        app.parts.mouse.set_hot(Target::Row(1));
         app.pull_tree();
-        assert!(app.files.tree_dragging());
-        assert_eq!(app.files.drop_row(), None);
-        assert_eq!(app.files.tree_ghost(), Some(("a.rs".into(), 1)));
-        app.mouse.set_hot(Target::Row(0));
+        assert!(app.parts.files.tree_dragging());
+        assert_eq!(app.parts.files.drop_row(), None);
+        assert_eq!(app.parts.files.tree_ghost(), Some(("a.rs".into(), 1)));
+        app.parts.mouse.set_hot(Target::Row(0));
         app.pull_tree();
-        assert_eq!(app.files.drop_row(), Some(0));
+        assert_eq!(app.parts.files.drop_row(), Some(0));
         app.drop_tree();
         settle(&mut app, &events);
         let moved = dir.join("box/a.rs");
         assert!(moved.exists() && !dir.join("a.rs").exists());
         // Вкладка едет за путём с несохранённой правкой.
-        assert_eq!(app.tabs[0].buffer().path(), moved);
-        assert!(app.tabs[0].is_dirty());
+        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
+        assert!(app.parts.tabs[0].is_dirty());
     }
 
     #[test]
     fn folder_is_not_dropped_into_itself_and_esc_cancels() {
         let (dir, mut app, _events) = project();
         app.press_row(0);
-        app.mouse
+        app.parts
+            .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
-        app.mouse.set_hot(Target::Row(0));
+        app.parts.mouse.set_hot(Target::Row(0));
         app.pull_tree();
-        assert_eq!(app.files.drop_row(), None);
+        assert_eq!(app.parts.files.drop_row(), None);
         assert!(app.cancel_tree_drag());
-        assert!(!app.files.tree_dragging());
+        assert!(!app.parts.files.tree_dragging());
         app.drop_tree();
         assert!(dir.join("box").is_dir());
     }
@@ -512,26 +540,26 @@ mod tests {
     #[test]
     fn cut_and_copied_rows_paste_into_the_chosen_folder() {
         let (dir, mut app, events) = project();
-        app.files.tree.select(1);
+        app.parts.files.tree.select(1);
         app.clip_files(true);
-        assert_eq!(app.file_ops.cut(), [dir.join("a.rs")]);
-        app.files.tree.select(0);
+        assert_eq!(app.parts.file_ops.cut(), [dir.join("a.rs")]);
+        app.parts.files.tree.select(0);
         app.paste_files();
-        assert!(app.file_ops.clip.is_none());
+        assert!(app.parts.file_ops.clip.is_none());
         settle(&mut app, &events);
         assert!(dir.join("box/a.rs").exists());
-        assert_eq!(app.tabs[0].buffer().path(), dir.join("box/a.rs"));
+        assert_eq!(app.parts.tabs[0].buffer().path(), dir.join("box/a.rs"));
         // Выбранная папка - место вставки: в неё саму папку не вставить.
-        app.files.tree.choose(dir.join("box"));
+        app.parts.files.tree.choose(dir.join("box"));
         app.clip_files(false);
-        assert!(app.file_ops.cut().is_empty());
+        assert!(app.parts.file_ops.cut().is_empty());
         app.paste_files();
         assert_eq!(
-            app.notice.text(),
+            app.parts.notice.text(),
             Some("папку нельзя скопировать в неё саму")
         );
         // Без выбранной строки - в корень, где папка уже лежит: под именем копии.
-        app.files.tree.choose(dir.join("нет"));
+        app.parts.files.tree.choose(dir.join("нет"));
         app.paste_files();
         settle(&mut app, &events);
         assert!(dir.join("box копия/a.rs").exists());
@@ -549,30 +577,38 @@ mod tests {
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("b.rs"), "b").unwrap();
         fs::create_dir(dir.join("dest")).unwrap();
-        app.tabs
+        app.parts
+            .tabs
             .push(Editor::new(Buffer::open(&inner.join("b.rs")).unwrap()));
         let folder = |name: &str| Entry {
             name: name.into(),
             dir: true,
         };
-        app.files.tree.toggle(0);
-        app.files.tree.list(&dir.join("box"), vec![folder("inner")]);
-        app.files.tree.toggle(1);
+        app.parts.files.tree.toggle(0);
+        app.parts
+            .files
+            .tree
+            .list(&dir.join("box"), vec![folder("inner")]);
+        app.parts.files.tree.toggle(1);
         let found = crate::search::prompt::Hit::file("b.rs".into(), inner.join("b.rs"), None);
-        app.find.push_hit(found);
+        app.parts.find.push_hit(found);
         app.transfer(vec![dir.join("box")], dir.join("dest"), false);
         settle(&mut app, &events);
         let moved = dir.join("dest/box/inner/b.rs");
         assert!(moved.exists());
-        assert_eq!(app.tabs[1].buffer().path(), moved);
+        assert_eq!(app.parts.tabs[1].buffer().path(), moved);
         // Раскрытые папки раскроются по новому пути, выбор - на перенесённой папке.
-        assert!(app.files.unfold.contains(&dir.join("dest/box")));
-        assert!(app.files.unfold.contains(&dir.join("dest/box/inner")));
-        app.files.tree.list(&dir, vec![folder("dest")]);
-        app.files.tree.toggle(0);
-        app.files.tree.list(&dir.join("dest"), vec![folder("box")]);
-        assert_eq!(app.files.tree.marked()[0].path, dir.join("dest/box"));
-        let crate::search::prompt::RowTarget::File { path, .. } = &app.find.hits()[0].aim else {
+        assert!(app.parts.files.unfold.contains(&dir.join("dest/box")));
+        assert!(app.parts.files.unfold.contains(&dir.join("dest/box/inner")));
+        app.parts.files.tree.list(&dir, vec![folder("dest")]);
+        app.parts.files.tree.toggle(0);
+        app.parts
+            .files
+            .tree
+            .list(&dir.join("dest"), vec![folder("box")]);
+        assert_eq!(app.parts.files.tree.marked()[0].path, dir.join("dest/box"));
+        let crate::search::prompt::RowTarget::File { path, .. } = &app.parts.find.hits()[0].aim
+        else {
             panic!("строка не о файле");
         };
         assert_eq!(*path, moved);
@@ -582,15 +618,15 @@ mod tests {
     fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
         use crate::chrome::menu::{Kind, TreeAction};
         let (_dir, mut app, _events) = project();
-        app.files.tree.select(0);
-        app.files.tree.toggle_mark(1);
-        app.mouse.set_hot(Target::Row(1));
-        let actions = |app: &App| match app.chrome.menu().map(|menu| &menu.kind) {
+        app.parts.files.tree.select(0);
+        app.parts.files.tree.toggle_mark(1);
+        app.parts.mouse.set_hot(Target::Row(1));
+        let actions = |app: &App| match app.parts.chrome.menu().map(|menu| &menu.kind) {
             Some(Kind::Tree(actions)) => actions.clone(),
             _ => Vec::new(),
         };
         app.tree_menu();
-        assert_eq!(app.files.tree.marked().len(), 2);
+        assert_eq!(app.parts.files.tree.marked().len(), 2);
         let offered = actions(&app);
         assert!(offered.contains(&TreeAction::Cut) && offered.contains(&TreeAction::Copy));
         assert!(!offered.contains(&TreeAction::Paste));

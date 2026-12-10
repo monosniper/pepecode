@@ -34,15 +34,15 @@ const UNFOLDED: [&str; 5] = [
 fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
     let deadline = Instant::now() + Duration::from_secs(60);
     let tree_ready = |app: &App| {
-        let nodes = app.files.tree().nodes();
+        let nodes = app.parts.files.tree().nodes();
         (dirs.iter()).all(|dir| nodes.iter().any(|node| node.path.parent() == Some(dir)))
     };
     let colored = |app: &App| {
-        (0..app.tabs.len())
+        (0..app.parts.tabs.len())
             .filter(|&index| app.language(index).is_some())
             .all(|index| {
-                let path = app.tabs[index].buffer().path();
-                (app.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
+                let path = app.parts.tabs[index].buffer().path();
+                (app.parts.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
             })
     };
     while !tree_ready(app) || !colored(app) {
@@ -84,21 +84,22 @@ fn screenshot() {
         maximized: false,
     });
     // Проект без сеанса, недавних, git и серверов: только дерево и вкладки.
-    app.files.open_project(root.clone());
+    app.parts.files.open_project(root.clone());
     app.split.project = true;
     app.show_panel();
     let dirs: Vec<PathBuf> = UNFOLDED.iter().map(|dir| root.join(dir)).collect();
-    app.files.unfold_later(dirs.clone());
+    app.parts.files.unfold_later(dirs.clone());
     app.list(root.clone(), true);
     for name in TABS {
-        app.tabs
+        app.parts
+            .tabs
             .push(Editor::new(Buffer::open(&root.join(name)).unwrap()));
-        app.text_changed(app.tabs.len() - 1);
+        app.text_changed(app.parts.tabs.len() - 1);
     }
     app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
-    let shown = app.tabs.index_of(&root.join(TABS[0])).unwrap();
+    let shown = app.parts.tabs.index_of(&root.join(TABS[0])).unwrap();
     app.switch_tab(shown);
-    let buffer = app.tabs[shown].buffer();
+    let buffer = app.parts.tabs[shown].buffer();
     let load = (0..buffer.line_count())
         .find(|&line| {
             buffer

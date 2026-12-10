@@ -21,7 +21,7 @@ pub(crate) mod replace;
 pub(crate) use files::walk;
 
 /// О чём спрашивает строка ввода.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum PromptKind {
     /// Поиск в показанном файле.
     Find,
@@ -63,6 +63,7 @@ impl PromptKind {
 }
 
 /// Строка ввода на месте строки статуса.
+#[derive(Debug)]
 pub(crate) struct Prompt {
     pub(crate) ask: PromptKind,
     pub(crate) field: Field,
@@ -123,6 +124,7 @@ impl Prompt {
 }
 
 /// Строка списка: подпись и то, к чему она ведёт.
+#[derive(Debug)]
 pub struct Hit {
     pub(crate) label: String,
     pub(crate) aim: RowTarget,
@@ -131,6 +133,7 @@ pub struct Hit {
 }
 
 /// К чему ведёт строка списка.
+#[derive(Debug)]
 pub enum RowTarget {
     /// Файл и место в нём, на которое встаёт курсор.
     File {
@@ -191,16 +194,18 @@ mod tests {
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        app.tabs.apply(0, pepe_core::Command::Type("b".into()));
+        app.parts
+            .tabs
+            .apply(0, pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
         app.prompt_key(&pressed("X"));
         // Ctrl+Z в русской раскладке: Я на месте Z.
         app.prompt_key(&pressed_ru("Ctrl+я"));
-        assert_eq!(app.find.prompt().unwrap().field.text, "");
+        assert_eq!(app.parts.find.prompt().unwrap().field.text, "");
         app.prompt_key(&pressed("Ctrl+Z"));
         assert_eq!(crate::app::tests::text(&app), "ba");
         app.prompt_key(&pressed("Ctrl+Y"));
-        assert_eq!(app.find.prompt().unwrap().field.text, "x");
+        assert_eq!(app.parts.find.prompt().unwrap().field.text, "x");
         assert_eq!(crate::app::tests::text(&app), "ba");
     }
 
@@ -212,21 +217,21 @@ mod tests {
         app.prompt_key(&pressed("Alt+C"));
         app.prompt_key(&pressed_ru("Alt+ц"));
         app.prompt_key(&pressed("Alt+R"));
-        assert_eq!(app.find.switches(), [true, true, true]);
+        assert_eq!(app.parts.find.switches(), [true, true, true]);
         app.prompt_key(&pressed("Alt+C"));
-        assert_eq!(app.find.switches(), [false, true, true]);
-        assert_eq!(app.find.prompt().unwrap().field.text, "");
+        assert_eq!(app.parts.find.switches(), [false, true, true]);
+        assert_eq!(app.parts.find.prompt().unwrap().field.text, "");
         app.prompt_key(&pressed("Ctrl+R"));
-        assert!(app.find.prompt().unwrap().on_replace);
+        assert!(app.parts.find.prompt().unwrap().on_replace);
         app.prompt_key(&pressed("X"));
         app.prompt_key(&pressed("Tab"));
         app.prompt_key(&pressed("Y"));
-        let prompt = app.find.prompt().unwrap();
+        let prompt = app.parts.find.prompt().unwrap();
         assert_eq!(
             (prompt.field.text.as_str(), prompt.with()),
             ("y", Some("x"))
         );
         app.prompt_key(&pressed("Ctrl+R"));
-        assert!(app.find.prompt().unwrap().replace.is_none());
+        assert!(app.parts.find.prompt().unwrap().replace.is_none());
     }
 }

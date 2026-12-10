@@ -34,6 +34,12 @@ pub struct Watcher {
     watched: WatchedDirs,
 }
 
+impl std::fmt::Debug for Watcher {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Watcher")
+    }
+}
+
 impl Watcher {
     /// Запускает поток слежки; изменения приходят пачками: пути, которых они коснулись,
     /// по одному на путь, и `true`, если очередь ядра переполнилась и часть событий потеряна.

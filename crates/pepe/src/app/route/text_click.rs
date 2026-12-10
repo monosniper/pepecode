@@ -24,28 +24,28 @@ impl App {
     /// Место в тексте под указателем мыши, стоящим на высоте `y`.
     pub(crate) fn pointed(&self, y: f64) -> Option<Cursor> {
         let (area, scale) = self.pane_frame()?;
-        let at = (self.mouse.at().x, y);
+        let at = (self.parts.mouse.at().x, y);
 
-        (self.painter).locate(at.0, at.1, area.height, scale, self.tabs.shown()?)
+        (self.painter).locate(at.0, at.1, area.height, scale, self.parts.tabs.shown()?)
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
     /// в то же место выделяет слово. Клавиши переходят к тексту. Возвращает, начинается ли протяжка.
     pub(crate) fn click(&mut self) -> bool {
         if self.sign_click() {
-            self.mouse.reset_clicks();
+            self.parts.mouse.reset_clicks();
 
             return false;
         }
-        let Some(cursor) = self.pointed(self.mouse.at().y) else {
-            self.mouse.reset_clicks();
+        let Some(cursor) = self.pointed(self.parts.mouse.at().y) else {
+            self.parts.mouse.reset_clicks();
 
             return false;
         };
         // Щелчок в текст забирает клавиши у строки поиска в файле, она остаётся открытой.
         self.find_keys(true);
         // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
-        let clicks = self.mouse.text_press(cursor, Instant::now());
+        let clicks = self.parts.mouse.text_press(cursor, Instant::now());
 
         self.click_text(cursor, self.under_pointer(), clicks)
     }
@@ -62,12 +62,12 @@ impl App {
     ) -> bool {
         let double = clicks > 1;
         // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
-        if self.mouse.modifiers().alt_key() && !double {
+        if self.parts.mouse.modifiers().alt_key() && !double {
             self.apply_silently(Command::ToggleCaret(cursor), ScrollAfter::Stay);
 
             return false;
         }
-        let select = self.mouse.modifiers().shift_key();
+        let select = self.parts.mouse.modifiers().shift_key();
         match (double, letter) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => {
@@ -78,10 +78,10 @@ impl App {
             _ => self.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.mouse.modifiers().control_key() && !double && !self.busy.opening() {
+        if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.find.grepping()
-                && let Some(path) = self.tabs.shown_path().map(Path::to_owned)
+            if self.parts.find.grepping()
+                && let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned)
             {
                 self.leave_grep(path, cursor, false);
             }
@@ -97,11 +97,11 @@ impl App {
     /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     pub(crate) fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return false;
         };
         let decor = self.signs(editor);
-        match self.mouse.hovered_target() {
+        match self.parts.mouse.hovered_target() {
             paint::Target::Sign(line) if decor.method_sign(line).is_some() => {
                 self.method_sign_click(line);
             }
@@ -119,10 +119,10 @@ impl App {
 
     /// Знак у метода строки `line`: список методов родителя или наследников.
     fn method_sign_click(&mut self, line: usize) {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
-        let parsed = self.lang.text_facts(editor.buffer().path());
+        let parsed = self.parts.lang.text_facts(editor.buffer().path());
         let mark = parsed.and_then(|parsed| {
             (parsed.method_marks.iter())
                 .find(|mark| mark.line == line)
@@ -172,14 +172,14 @@ impl App {
         let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
 
         (
-            self.mouse.at().x,
-            self.mouse.at().y + paint::line_height(scale) as f64 / 2.0,
+            self.parts.mouse.at().x,
+            self.parts.mouse.at().y + paint::line_height(scale) as f64 / 2.0,
         )
     }
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(crate) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
         let end = Cursor {
@@ -205,9 +205,9 @@ impl App {
 
     /// Символ под указателем мыши.
     pub(crate) fn under_pointer(&self) -> Option<Cursor> {
-        let ((area, scale), at) = (self.pane_frame()?, self.mouse.at());
+        let ((area, scale), at) = (self.pane_frame()?, self.parts.mouse.at());
 
-        (self.painter).cell(at.x, at.y, area.height, scale, self.tabs.shown()?)
+        (self.painter).cell(at.x, at.y, area.height, scale, self.parts.tabs.shown()?)
     }
 }
 
@@ -216,12 +216,12 @@ impl App {
     /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
     pub(crate) fn wheel_target(&mut self) -> WheelTarget {
         // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
-        let pane = matches!(self.mouse.zone(), Zone::Pane | Zone::Float);
+        let pane = matches!(self.parts.mouse.zone(), Zone::Pane | Zone::Float);
         let long_menu =
-            (self.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
-        let zone = self.mouse.zone();
-        let view = (self.tabs.get(self.pane_under()))
-            .and_then(|editor| self.viewers.view(editor.buffer().path()));
+            (self.parts.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+        let zone = self.parts.mouse.zone();
+        let view = (self.parts.tabs.get(self.pane_under()))
+            .and_then(|editor| self.parts.viewers.view(editor.buffer().path()));
         let picture = view.is_some_and(|view| view.as_picture().is_some());
         let archive = view.is_some_and(|view| view.as_archive().is_some());
         let pdf = view.is_some_and(|view| view.as_pdf().is_some());
@@ -229,16 +229,16 @@ impl App {
         let other_tabs = zone == Zone::Other && self.over_other_tabs();
         match zone {
             // Модалка настроек листается и над затемнением.
-            _ if self.chrome.setup_shown() => WheelTarget::Setup,
-            _ if self.find.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if self.parts.chrome.setup_shown() => WheelTarget::Setup,
+            _ if self.parts.find.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
-            _ if self.find.listing_modal() && pane => WheelTarget::Hits,
+            _ if self.parts.find.listing_modal() && pane => WheelTarget::Hits,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
-            Zone::Float if self.find.branch_popup() => WheelTarget::Hits,
-            _ if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+            Zone::Float if self.parts.find.branch_popup() => WheelTarget::Hits,
+            _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) => {
                 WheelTarget::Nothing
             }
             Zone::Pane if picture => WheelTarget::Picture,
@@ -260,7 +260,7 @@ impl App {
         else {
             return false;
         };
-        let (x, y) = (self.mouse.window().x, self.mouse.window().y);
+        let (x, y) = (self.parts.mouse.window().x, self.parts.mouse.window().y);
 
         (tabs.left as f64..(tabs.left + tabs.width) as f64).contains(&x)
             && (tabs.top as f64..(tabs.top + tabs.height) as f64).contains(&y)
@@ -270,27 +270,27 @@ impl App {
     pub(crate) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let target = self.wheel_target();
         // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
-        if self.mouse.modifiers().control_key() && target == WheelTarget::Text {
+        if self.parts.mouse.modifiers().control_key() && target == WheelTarget::Text {
             return self.wheel_zoom(delta, phase);
         }
         match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
                 let page = self.finder_page();
-                if self.find.wheel_grep(wheel, Instant::now(), page) {
+                if self.parts.find.wheel_grep(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
-                if self.chrome.wheel_menu(wheel) {
+                if self.parts.chrome.wheel_menu(wheel) {
                     self.redraw();
                 }
             }
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
                 let page = self.hits_page();
-                if self.find.wheel_hits(wheel, Instant::now(), page) {
+                if self.parts.find.wheel_hits(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
@@ -332,9 +332,9 @@ impl App {
         let lines = match self.wheel(delta, phase) {
             WheelInput::Push(lines) => lines.signum() * ZOOM_LINES,
             WheelInput::Drag(lines) => lines,
-            WheelInput::Release => return self.mouse.zoom_swipe_end(),
+            WheelInput::Release => return self.parts.mouse.zoom_swipe_end(),
         };
-        let steps = self.mouse.zoom_swipe(lines, ZOOM_LINES);
+        let steps = self.parts.mouse.zoom_swipe(lines, ZOOM_LINES);
         if steps != 0.0 {
             // Колесо от себя (вверх) - крупнее.
             self.zoom_code(Some(-steps as i32));
@@ -345,18 +345,19 @@ impl App {
     pub(crate) fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         // Текст сдвинется под указателем: подсказка о слове уже не о том.
         self.hide_info();
-        let (tab, active) = (self.pane_under(), self.tabs.active());
-        if tab >= self.tabs.len() {
+        let (tab, active) = (self.pane_under(), self.parts.tabs.active());
+        if tab >= self.parts.tabs.len() {
             return;
         }
-        self.tabs
+        self.parts
+            .tabs
             .set_scroll_target(Some(tab).filter(|&tab| tab != active));
         let now = Instant::now();
-        let sideways = self.mouse.modifiers().shift_key();
+        let sideways = self.parts.mouse.modifiers().shift_key();
         match delta {
             // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
             MouseScrollDelta::LineDelta(across, along) => {
-                if self.tabs.wheel_lines(across, along, sideways, now) {
+                if self.parts.tabs.wheel_lines(across, along, sideways, now) {
                     self.redraw();
                 }
             }
@@ -368,7 +369,7 @@ impl App {
                     return;
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
-                self.tabs.stop_glide_across();
+                self.parts.tabs.stop_glide_across();
                 if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
                     self.redraw();
                 }
@@ -378,7 +379,7 @@ impl App {
                     return;
                 };
                 let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);
-                if self.tabs.wheel_text(tab, wheel, now) {
+                if self.parts.tabs.wheel_text(tab, wheel, now) {
                     self.redraw();
                 }
             }
@@ -388,13 +389,13 @@ impl App {
     /// Щипок тачпада над текстом меняет кегль, как Ctrl+колесо.
     pub(crate) fn pinch(&mut self, delta: f64, phase: TouchPhase) {
         if phase != TouchPhase::Moved {
-            self.mouse.pinch_end();
+            self.parts.mouse.pinch_end();
             return;
         }
         if self.wheel_target() != WheelTarget::Text {
             return;
         }
-        let steps = self.mouse.pinch_by(delta, PINCH_STEP);
+        let steps = self.parts.mouse.pinch_by(delta, PINCH_STEP);
         if steps != 0.0 {
             self.zoom_code(Some(steps as i32));
         }

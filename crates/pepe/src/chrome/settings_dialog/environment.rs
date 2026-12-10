@@ -97,7 +97,7 @@ mod tests {
     fn environment_section_sums_up_and_copies_by_click() {
         let (mut app, _events) = crate::app::tests::headless();
         assert!(matches!(
-            app.chrome.environment_rows()[0].control,
+            app.parts.chrome.environment_rows()[0].control,
             Control::Note
         ));
         let mut all = needs();
@@ -105,9 +105,12 @@ mod tests {
             need.found.get_or_insert_with(|| PathBuf::from("/x"));
         }
         app.environment_checked(all);
-        assert_eq!(app.chrome.environment_rows()[0].label, t(Text::AllInPlace));
+        assert_eq!(
+            app.parts.chrome.environment_rows()[0].label,
+            t(Text::AllInPlace)
+        );
         app.environment_checked(needs());
-        let rows = app.chrome.environment_rows();
+        let rows = app.parts.chrome.environment_rows();
         let missing = needs().iter().filter(|need| need.found.is_none()).count();
         assert_eq!(rows[0].label, Phrase::Missing(missing).to_string());
         let php = rows.iter().find(|row| row.label == "php").unwrap();
@@ -117,7 +120,7 @@ mod tests {
         };
         app.copy_need(index);
         assert_eq!(
-            app.notice.text(),
+            app.parts.notice.text(),
             Some(
                 Phrase::CopiedText(&"tools/grammars.py")
                     .to_string()

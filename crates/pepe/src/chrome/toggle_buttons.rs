@@ -4,7 +4,7 @@ use crate::paint::{Button, EmptyItem, HeadSpot, Target};
 use crate::search::prompt::PromptKind;
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Source {
     Title(Button),
     Head(HeadSpot),
@@ -24,7 +24,7 @@ pub(crate) enum Source {
 }
 
 /// Что открыто поверх редактора.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum OpenOverlay {
     Menu,
     /// Список дополнения: его открывает набор, а не нажатие.
@@ -85,35 +85,35 @@ mod tests {
     fn second_right_click_closes_the_menu_everywhere() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         // Вкладка, в том числе бывшая в другой панели: после передачи клавиш она в этой.
-        app.mouse.set_zone(Zone::Tabs);
-        app.mouse.set_hot(Target::Tab(0, false));
+        app.parts.mouse.set_zone(Zone::Tabs);
+        app.parts.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
-        assert!(app.chrome.menu.is_some());
+        assert!(app.parts.chrome.menu.is_some());
         app.right_press();
-        assert!(app.chrome.menu.is_none());
+        assert!(app.parts.chrome.menu.is_none());
         // Текст: второе нажатие в любое его место закрывает меню.
-        app.mouse.set_zone(Zone::Pane);
-        app.mouse.set_hot(Target::Text);
+        app.parts.mouse.set_zone(Zone::Pane);
+        app.parts.mouse.set_hot(Target::Text);
         app.right_press();
-        assert!(app.chrome.menu.is_some());
+        assert!(app.parts.chrome.menu.is_some());
         app.right_press();
-        assert!(app.chrome.menu.is_none() && app.chrome.opener.is_none());
+        assert!(app.parts.chrome.menu.is_none() && app.parts.chrome.opener.is_none());
     }
 
     #[test]
     fn opener_is_remembered_and_forgotten_with_what_it_opened() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.mouse.set_hot(Target::Footer);
-        app.toggling(|app| app.chrome.setup.shown = Some((0, 0)));
-        assert!(app.chrome.opener == Some((Source::Footer, OpenOverlay::Setup)));
+        app.parts.mouse.set_hot(Target::Footer);
+        app.toggling(|app| app.parts.chrome.setup.shown = Some((0, 0)));
+        assert!(app.parts.chrome.opener == Some((Source::Footer, OpenOverlay::Setup)));
         // Повторное нажатие на ту же кнопку закрывает экран настроек.
         app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(app.chrome.setup.shown.is_none() && app.chrome.opener.is_none());
+        assert!(app.parts.chrome.setup.shown.is_none() && app.parts.chrome.opener.is_none());
         // Открытое клавишами другим местом не закрывается.
-        app.chrome.setup.shown = Some((0, 0));
-        app.mouse.set_hot(Target::Row(3));
+        app.parts.chrome.setup.shown = Some((0, 0));
+        app.parts.mouse.set_hot(Target::Row(3));
         let mut acted = false;
         app.toggling(|_| acted = true);
-        assert!(acted && app.chrome.setup.shown.is_some());
+        assert!(acted && app.parts.chrome.setup.shown.is_some());
     }
 }

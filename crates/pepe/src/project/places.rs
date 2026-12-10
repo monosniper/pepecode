@@ -216,13 +216,13 @@ mod tests {
     /// Вкладка из сорока строк с двумя курсорами (у главного - выделение), свёрткой,
     /// прокруткой вниз и вправо.
     fn placed(app: &mut App) {
-        app.tabs.apply(0, Command::Fold(2, 4));
-        app.tabs.apply(
+        app.parts.tabs.apply(0, Command::Fold(2, 4));
+        app.parts.tabs.apply(
             0,
             Command::Carets(vec![(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]),
         );
-        app.tabs.apply(0, Command::Scroll(10.5));
-        app.tabs.apply(0, Command::Shift(3.0));
+        app.parts.tabs.apply(0, Command::Scroll(10.5));
+        app.parts.tabs.apply(0, Command::Shift(3.0));
     }
 
     /// Окно без дисплея с вкладкой файла `name` из сорока строк; файл живёт, пока жив каталог.
@@ -232,7 +232,8 @@ mod tests {
         let text: String = (0..40).map(|line| format!("строка {line}\n")).collect();
         fs::write(&path, text).unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.tabs
+        app.parts
+            .tabs
             .push(pepe_core::Editor::new(Buffer::open(&path).unwrap()));
 
         (app, dir, path)
@@ -256,10 +257,10 @@ mod tests {
     #[test]
     fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let (mut app, _dir, path) = tab("placed.txt");
-        app.files.open_project(PathBuf::from("/p"));
-        (app.split.project, app.session.session_read) = (true, true);
+        app.parts.files.open_project(PathBuf::from("/p"));
+        (app.split.project, app.parts.session.session_read) = (true, true);
         placed(&mut app);
-        let kept = Placement::of(&app.tabs[0]).expect("место");
+        let kept = Placement::of(&app.parts.tabs[0]).expect("место");
         assert_eq!(kept.carets, [(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]);
         assert_eq!(
             (kept.top, kept.left, &kept.folds[..]),
@@ -272,7 +273,7 @@ mod tests {
         let (mut next, _events) = crate::app::tests::headless();
         next.resume(resume(read, vec![path.clone()]));
         next.show(Buffer::open(&path).unwrap());
-        let editor = &next.tabs[0];
+        let editor = &next.parts.tabs[0];
         assert_eq!(Placement::of(editor), Some(kept));
         assert_eq!(
             (editor.cursor(), editor.selection()),
@@ -284,7 +285,7 @@ mod tests {
     #[test]
     fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         let (mut app, _dir, path) = tab("closed.txt");
-        app.tabs.apply(
+        app.parts.tabs.apply(
             0,
             Command::Place {
                 cursor: at(30, 4),
@@ -293,14 +294,14 @@ mod tests {
         );
         app.remove_tab(0);
         app.show(Buffer::open(&path).unwrap());
-        assert_eq!(app.tabs[0].cursor(), at(30, 4));
+        assert_eq!(app.parts.tabs[0].cursor(), at(30, 4));
         // Файл укоротили, пока вкладка была закрыта: курсор - в ближайшем месте.
         app.remove_tab(0);
         fs::write(&path, "один\nдва").unwrap();
         app.show(Buffer::open(&path).unwrap());
-        assert_eq!(app.tabs[0].cursor(), at(1, 3));
+        assert_eq!(app.parts.tabs[0].cursor(), at(1, 3));
         // Курсор в начале файла не помнится: место забыто.
-        app.tabs.apply(
+        app.parts.tabs.apply(
             0,
             Command::Place {
                 cursor: at(0, 0),
@@ -308,7 +309,7 @@ mod tests {
             },
         );
         app.remove_tab(0);
-        assert!(app.session.places.is_empty());
+        assert!(app.parts.session.places.is_empty());
     }
 
     #[test]

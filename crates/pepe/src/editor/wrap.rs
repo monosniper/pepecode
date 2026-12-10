@@ -40,15 +40,15 @@ mod tests {
         let (mut app, _events) = with_tab("wrap.txt", &"слово ".repeat(40));
         assert!(!app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
-        assert_eq!(app.tabs[0].wrap_width(), 0);
+        assert_eq!(app.parts.tabs[0].wrap_width(), 0);
         assert!(app.wrap_key(&pressed("Alt+Z")));
         assert!(app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
-        let width = app.tabs[0].wrap_width();
-        assert!(width > 0 && app.tabs[0].rows() > 1);
+        let width = app.parts.tabs[0].wrap_width();
+        assert!(width > 0 && app.parts.tabs[0].rows() > 1);
         // Узкая панель - ряды уже.
         app.lay_wrap(0, 300, 1.0);
-        assert!(app.tabs[0].wrap_width() < width);
+        assert!(app.parts.tabs[0].wrap_width() < width);
         // Курсор идёт по рядам строки.
         let motion = Motion::Lines(1);
         app.apply_silently(
@@ -58,11 +58,14 @@ mod tests {
             },
             ScrollAfter::Stay,
         );
-        assert_eq!(app.tabs[0].cursor().line, 0);
-        assert!(app.tabs[0].cursor() > Cursor { line: 0, column: 0 });
+        assert_eq!(app.parts.tabs[0].cursor().line, 0);
+        assert!(app.parts.tabs[0].cursor() > Cursor { line: 0, column: 0 });
         app.toggle_wrap();
         app.lay_wrap(0, 300, 1.0);
-        assert_eq!((app.tabs[0].wrap_width(), app.tabs[0].rows()), (0, 1));
+        assert_eq!(
+            (app.parts.tabs[0].wrap_width(), app.parts.tabs[0].rows()),
+            (0, 1)
+        );
         assert!(!app.wrap_key(&pressed("Ctrl+Alt+Z")));
     }
 }

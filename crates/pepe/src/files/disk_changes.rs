@@ -90,6 +90,7 @@ pub(crate) fn action(read: &ReloadedText, dirty: bool) -> Action {
 }
 
 /// Окошко вопроса о файле: заголовок, пояснение и кнопки.
+#[derive(Debug)]
 pub(crate) struct Question {
     pub(crate) title: &'static str,
     /// Имя файла вкладки: пояснение идёт после него.
@@ -351,7 +352,8 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("redraw");
         let path = dir.join("redraw.png");
         std::fs::write(&path, "не картинка").unwrap();
-        app.tabs
+        app.parts
+            .tabs
             .push(pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()));
         app.recheck(0);
         let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();

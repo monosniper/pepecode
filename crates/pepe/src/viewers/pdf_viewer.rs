@@ -31,6 +31,7 @@ const THUMBS_AROUND: usize = 10;
 pub(crate) const ARROW: f64 = 3.0;
 
 /// Открытый PDF: документ, прокрутка в строках и нарисованные страницы (ширина и картинка).
+#[derive(Debug)]
 pub(crate) struct PdfView {
     pub(crate) document: Document,
     pub(crate) scroll: List,
@@ -50,7 +51,7 @@ pub(crate) struct PdfView {
 }
 
 /// Раскладка страниц для ширины и промежутка `key` (`pdf::layout`).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct PageLayout {
     key: (usize, usize),
     placed: Arc<Vec<(usize, usize)>>,

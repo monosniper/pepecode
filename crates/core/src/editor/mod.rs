@@ -213,6 +213,22 @@ pub struct Editor {
     inlays: Vec<Inlay>,
 }
 
+/// Сводка: файл, состояние текста, правки, курсоры и место; сам текст не печатается.
+impl std::fmt::Debug for Editor {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Editor")
+            .field("path", &self.buffer.path())
+            .field("revision", &self.buffer.revision())
+            .field("dirty", &self.is_dirty())
+            .field("cursor", &self.cursor)
+            .field("anchor", &self.anchor)
+            .field("others", &self.others)
+            .field("top", &self.top)
+            .field("left", &self.left)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Editor {
     pub fn new(buffer: Buffer) -> Self {
         let start = Cursor { line: 0, column: 0 };

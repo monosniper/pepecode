@@ -11,7 +11,7 @@ use pepe_core::{Buffer, Editor};
 use crate::{lang::docblock, paint};
 
 /// Докблоки файла и их вид.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Docs {
     /// Номер текста, по которому найдены блоки.
     pub(crate) revision: Option<u64>,
@@ -73,14 +73,14 @@ mod tests {
     /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
     fn library() -> App {
         let (mut app, _events) = with_tab("lib.php", SOURCE);
-        app.files.open_project(PathBuf::from("/project"));
+        app.parts.files.open_project(PathBuf::from("/project"));
         app.lay_docs(0, 600, 1.0);
 
         app
     }
 
     fn rendered(app: &App) -> bool {
-        (app.tabs[0].folds())
+        (app.parts.tabs[0].folds())
             .iter()
             .any(|fold| fold.head == 3 && fold.last == 7 && fold.rows > 1)
     }
@@ -91,29 +91,31 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.lang.text_facts[app.tabs[0].buffer().path()].docs.blocks[0]
+            app.parts.lang.text_facts[app.parts.tabs[0].buffer().path()]
+                .docs
+                .blocks[0]
                 .text
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
         // Щелчок по блоку - текстом, по знаку - снова оформленным.
         app.toggle_doc(3);
-        assert!(app.tabs[0].folds().is_empty());
+        assert!(app.parts.tabs[0].folds().is_empty());
         app.lay_docs(0, 600, 1.0);
         assert!(!rendered(&app));
         app.toggle_doc(3);
         assert!(rendered(&app));
         // Весь файл текстом и обратно.
         app.show_docs_raw(true);
-        assert!(app.tabs[0].folds().is_empty());
+        assert!(app.parts.tabs[0].folds().is_empty());
         app.lay_docs(0, 600, 1.0);
         assert_eq!((rendered(&app), app.docs_shown_raw()), (false, Some(true)));
         app.show_docs_raw(false);
         app.lay_docs(0, 600, 1.0);
         assert!(rendered(&app));
         // Ширина меняет высоту блока.
-        let rows = app.tabs[0].rows_of(3);
+        let rows = app.parts.tabs[0].rows_of(3);
         app.lay_docs(0, 200, 1.0);
-        assert!(app.tabs[0].rows_of(3) >= rows);
+        assert!(app.parts.tabs[0].rows_of(3) >= rows);
     }
 
     #[test]
@@ -162,7 +164,7 @@ mod tests {
         };
         app.apply_silently(step(), ScrollAfter::Reveal);
         app.apply_silently(step(), ScrollAfter::Reveal);
-        assert_eq!(app.tabs[0].cursor().line, 8);
+        assert_eq!(app.parts.tabs[0].cursor().line, 8);
         assert!(rendered(&app));
     }
 
@@ -171,11 +173,15 @@ mod tests {
         let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
         let (mut app, _events) = with_tab("links.php", source);
         // Корень проекта - существующий каталог: в нём запускается языковой сервер.
-        app.files
+        app.parts
+            .files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.lang.text_facts[app.tabs[0].buffer().path()].docs.blocks[0].clone();
-        let editor = &app.tabs[0];
+        let block = app.parts.lang.text_facts[app.parts.tabs[0].buffer().path()]
+            .docs
+            .blocks[0]
+            .clone();
+        let editor = &app.parts.tabs[0];
         let decor = paint::TextDecorations {
             docs: Arc::new(vec![block]),
             ..paint::TextDecorations::default()
@@ -203,21 +209,30 @@ mod tests {
         assert_eq!(app.link_goal(1), Some(LinkTarget::Code(make)));
         let php = Language::Php.module();
         let command: crate::lsp::Program = vec!["cat".into()];
-        app.lsp.provide(php, command.clone());
+        app.parts.lsp.provide(php, command.clone());
         app.open_link(1);
-        let asked = app.lsp.service(&command).unwrap().wanted.as_ref().unwrap();
+        let asked = app
+            .parts
+            .lsp
+            .service(&command)
+            .unwrap()
+            .wanted
+            .as_ref()
+            .unwrap();
         assert_eq!(asked.position, (6, 21));
-        assert_eq!(app.tabs[0].cursor(), Cursor { line: 0, column: 0 });
+        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 0, column: 0 });
         assert!(rendered(&app));
     }
 
     #[test]
     fn project_files_keep_their_docblocks_as_text() {
         let (mut app, _events) = with_tab("own.php", SOURCE);
-        let path = app.tabs[0].buffer().path().to_owned();
-        app.files.open_project(path.parent().unwrap().to_owned());
+        let path = app.parts.tabs[0].buffer().path().to_owned();
+        app.parts
+            .files
+            .open_project(path.parent().unwrap().to_owned());
         app.lay_docs(0, 600, 1.0);
-        assert!(app.tabs[0].folds().is_empty());
+        assert!(app.parts.tabs[0].folds().is_empty());
         assert_eq!(app.docs_shown_raw(), None);
     }
 

@@ -1,5 +1,6 @@
 //! Переходы к месту: показ файла с курсором на нужном месте и история переходов.
 
+use crate::app::ask::Never;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -11,7 +12,7 @@ use pepe_core::Cursor;
 const HISTORY: usize = 100;
 
 /// История переходов и место, на которое встанет курсор открываемого файла.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     pub(super) back: Vec<(PathBuf, Cursor)>,
@@ -24,6 +25,7 @@ pub(crate) struct History {
 }
 
 /// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.
+#[derive(Debug)]
 pub(crate) struct JumpTarget {
     pub(crate) path: PathBuf,
     pub(crate) cursor: Cursor,
@@ -142,18 +144,46 @@ pub(crate) fn landing_top(
 }
 
 impl crate::app::Component for History {
-    fn name(&self) -> &'static str {
-        "history"
+    const PART: crate::app::Part = crate::app::Part::History;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
     /// Ждущий открытия файла переход забывается; история остаётся.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.jump_target = None;
     }
 }
@@ -241,20 +271,20 @@ mod tests {
     fn travel_to_closed_file_and_back() {
         let (mut app, _events) = with_tab("here.txt", "x\n");
         let here = (
-            app.tabs.list[0].buffer().path().to_owned(),
-            app.tabs.list[0].cursor(),
+            app.parts.tabs.list[0].buffer().path().to_owned(),
+            app.parts.tabs.list[0].cursor(),
         );
         let far = read("far.txt");
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
-        app.history.back.push(there.clone());
+        app.parts.history.back.push(there.clone());
         app.go_back_or_forward(true);
         app.show(far);
-        assert_eq!(app.history.forward, vec![here.clone()]);
-        assert!(app.history.back.is_empty());
+        assert_eq!(app.parts.history.forward, vec![here.clone()]);
+        assert!(app.parts.history.back.is_empty());
         app.go_back_or_forward(false);
-        assert_eq!(app.tabs.active, 0);
-        assert_eq!(app.history.back, vec![there]);
-        assert!(app.history.forward.is_empty());
+        assert_eq!(app.parts.tabs.active, 0);
+        assert_eq!(app.parts.history.back, vec![there]);
+        assert!(app.parts.history.forward.is_empty());
     }
 
     #[test]
@@ -263,26 +293,26 @@ mod tests {
         let far = read("far.txt");
         let path = far.path().to_owned();
         app.go_aside(path.clone(), Some(Cursor { line: 2, column: 0 }), false);
-        assert!(app.tabs.panes.aside.is_some() && app.history.jump_target.is_some());
+        assert!(app.parts.tabs.panes.aside.is_some() && app.parts.history.jump_target.is_some());
         // Тот же файл открыт из дерева, пока прежний переход ещё читается.
         app.open_file(path.clone());
-        assert!(app.tabs.panes.aside.is_none() && app.history.jump_target.is_none());
+        assert!(app.parts.tabs.panes.aside.is_none() && app.parts.history.jump_target.is_none());
         app.show(far);
-        assert_eq!(app.tabs.list[app.tabs.active].cursor().line, 0);
-        assert!(!app.files.browsing());
+        assert_eq!(app.parts.tabs.list[app.parts.tabs.active].cursor().line, 0);
+        assert!(!app.parts.files.browsing());
     }
 
     #[test]
     fn changed_line_hop_is_a_jump_back_and_forth() {
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
-        let path = app.tabs.list[0].buffer().path().to_owned();
-        app.lang.changed_lines(path, vec![2]);
+        let path = app.parts.tabs.list[0].buffer().path().to_owned();
+        app.parts.lang.changed_lines(path, vec![2]);
         app.jump_to_change(1);
-        assert_eq!(app.tabs.list[0].cursor().line, 2);
+        assert_eq!(app.parts.tabs.list[0].cursor().line, 2);
         app.go_back_or_forward(true);
-        assert_eq!(app.tabs.list[0].cursor().line, 0);
+        assert_eq!(app.parts.tabs.list[0].cursor().line, 0);
         app.go_back_or_forward(false);
-        assert_eq!(app.tabs.list[0].cursor().line, 2);
+        assert_eq!(app.parts.tabs.list[0].cursor().line, 2);
     }
 
     #[test]
@@ -304,8 +334,8 @@ mod tests {
         });
         app.show(a);
         app.show(b);
-        assert_eq!(app.tabs.active, 0);
-        assert!(app.history.back.is_empty());
+        assert_eq!(app.parts.tabs.active, 0);
+        assert!(app.parts.history.back.is_empty());
     }
 
     #[test]
@@ -333,12 +363,13 @@ mod tests {
         app.show(b);
         app.show(a);
         let tabs: Vec<_> = app
+            .parts
             .tabs
             .list
             .iter()
             .map(|tab| tab.buffer().path())
             .collect();
         assert_eq!(tabs, paths);
-        assert_eq!(app.tabs.active, 1);
+        assert_eq!(app.parts.tabs.active, 1);
     }
 }

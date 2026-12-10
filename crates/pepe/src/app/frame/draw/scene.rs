@@ -26,8 +26,8 @@ impl App {
         let scale_now = scale(screen, self.split);
         let width = layout(screen, self.split).pane.width;
         let other = (other_layout(screen, self.split).map(|parts| parts.pane.width))
-            .zip(self.tabs.panes().shown_other());
-        self.lay_docs(self.tabs.active(), width, scale_now);
+            .zip(self.parts.tabs.panes().shown_other());
+        self.lay_docs(self.parts.tabs.active(), width, scale_now);
         if let Some((width, index)) = other {
             self.lay_docs(index, width, scale_now);
             self.lay_wrap(index, width, scale_now);
@@ -36,64 +36,68 @@ impl App {
         // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
         // по проекту показанная вкладка - в его предпросмотре.
         let peek = self.peek_view().map(|view| view.1);
-        self.lay_wrap(self.tabs.active(), peek.unwrap_or(width), scale_now);
-        self.ask_inlays(self.tabs.active());
+        self.lay_wrap(self.parts.tabs.active(), peek.unwrap_or(width), scale_now);
+        self.ask_inlays(self.parts.tabs.active());
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
-        let branch_view = self.find.branch_popup().then(|| self.branch_lines());
-        let (drop_row, tree_ghost) = (self.files.drop_row(), self.files.tree_ghost());
+        let branch_view = self.parts.find.branch_popup().then(|| self.branch_lines());
+        let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
-        let len = self.tabs.len();
-        let right = self.tabs.panes().right(self.tabs.active());
+        let len = self.parts.tabs.len();
+        let right = self.parts.tabs.panes().right(self.parts.tabs.active());
         let (own, other_span) = (
-            self.tabs.panes().span(right, len),
-            self.tabs.panes().span(!right, len),
+            self.parts.tabs.panes().span(right, len),
+            self.parts.tabs.panes().span(!right, len),
         );
         let (grip, grip_tip) = self.grip();
         let (status, welcome) = (
             self.status_line(),
-            crate::project::welcome::is_welcome(&self.files, &self.tabs),
+            crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs),
         );
-        let status_input = self.find.status_prompt(self.chrome.setup_shown()).is_some();
+        let status_input = self
+            .parts
+            .find
+            .status_prompt(self.parts.chrome.setup_shown())
+            .is_some();
         let setup = self.setup_scene();
-        let steps = (self.review.viewing()).map(|step| (step, self.busy.steps(step)));
+        let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
             self.head(),
-            crate::lang::git_facts::authors(&self.review, &self.tabs, &self.lang),
+            crate::lang::git_facts::authors(&self.parts.review, &self.parts.tabs, &self.parts.lang),
             self.pdf_frame(),
         );
         // Кадр анимации картинки показанной вкладки.
-        let animated = self.tabs.shown().and_then(|editor| {
+        let animated = self.parts.tabs.shown().and_then(|editor| {
             let path = editor.buffer().path();
             let (frame, left) = self.frame_now(path)?;
 
             Some((path.to_owned(), frame, std::time::Instant::now() + left))
         });
-        let heading = crate::project::heading(&self.files, &self.review);
+        let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
-        let word = self.lang.hint_word();
+        let word = self.parts.lang.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let told = self.told_at();
         let signature = self.signature_at();
         let (question, window_modal) = self.dialogs();
-        let (grepping, modal) = (self.find.grepping(), self.find.listing_modal());
-        let from = (self.find.grep().peek.as_ref())
+        let (grepping, modal) = (self.parts.find.grepping(), self.parts.find.listing_modal());
+        let from = (self.parts.find.grep().peek.as_ref())
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
-            .and_then(|path| self.tabs.index_of(path));
+            .and_then(|path| self.parts.tabs.index_of(path));
         let counter = self.counter();
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor =
-            (self.tabs.shown()).map_or_else(Default::default, |editor| self.decor(editor));
+            (self.parts.tabs.shown()).map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
-            Some(index) if index != self.tabs.active() => self.decor(&self.tabs[index]),
+            Some(index) if index != self.parts.tabs.active() => self.decor(&self.parts.tabs[index]),
             _ => shown_decor.clone(),
         };
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
-            Some(index) => self.tabs.get(index),
-            None => self.tabs.shown().filter(|_| !grepping),
+            Some(index) => self.parts.tabs.get(index),
+            None => self.parts.tabs.shown().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
@@ -101,7 +105,7 @@ impl App {
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
         let crumbs = (self.split.crumbs)
-            .then(|| self.crumbs(self.tabs.active()))
+            .then(|| self.crumbs(self.parts.tabs.active()))
             .flatten();
         Scene {
             animating: gliding,
@@ -148,6 +152,7 @@ impl App {
     /// Протягиваемая вкладка над правой половиной редактора: место новой панели.
     fn drop_zone(&self, screen: Screen) -> Option<paint::Area> {
         let target = self
+            .parts
             .tabs
             .tab_drag()
             .filter(|drag| drag.moving)
@@ -170,16 +175,16 @@ impl App {
         &mut self,
         screen: Screen,
     ) -> (Option<(paint::Layout, usize)>, Option<OtherPane>) {
-        let len = self.tabs.len();
+        let len = self.parts.tabs.len();
         let other_parts = other_layout(screen, self.split)
-            .zip(self.tabs.panes().shown_other())
+            .zip(self.parts.tabs.panes().shown_other())
             .filter(|(_, index)| *index < len);
         let other_scale = scale(screen, self.split);
         let other = other_parts.as_ref().map(|(parts, index)| {
-            let path = self.tabs[*index].buffer().path().to_owned();
+            let path = self.parts.tabs[*index].buffer().path().to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
             OtherPane {
-                decor: self.decor(&self.tabs[*index]),
+                decor: self.decor(&self.parts.tabs[*index]),
                 notice: self.notice_of(&path),
                 pill: self.info_pill(&path),
                 bar: self.bar_texts(&path),
@@ -188,7 +193,7 @@ impl App {
                     .other_crumbs
                     .then(|| self.crumbs(*index))
                     .flatten(),
-                bytes: self.file_ops.bytes(&path),
+                bytes: self.parts.file_ops.bytes(&path),
                 frame,
             }
         });
@@ -198,9 +203,9 @@ impl App {
 
     /// Граница под указателем или та, что тянут, и подпись ширины рядом с ней.
     fn grip(&self) -> (Option<(bool, paint::BorderDrag)>, Option<GripTip>) {
-        let grip = match self.mouse.zone() {
-            _ if self.mouse.pane_sizing() => Some((true, paint::BorderDrag::Drag)),
-            _ if self.mouse.resizing() => Some((false, paint::BorderDrag::Drag)),
+        let grip = match self.parts.mouse.zone() {
+            _ if self.parts.mouse.pane_sizing() => Some((true, paint::BorderDrag::Drag)),
+            _ if self.parts.mouse.resizing() => Some((false, paint::BorderDrag::Drag)),
             Zone::PaneGrip => Some((true, paint::BorderDrag::Lit)),
             Zone::Grip => Some((false, paint::BorderDrag::Lit)),
             _ => None,
@@ -220,7 +225,7 @@ impl App {
     }
 
     fn setup_scene(&self) -> Option<Setup> {
-        self.chrome.setup_place().map(|(section, row)| {
+        self.parts.chrome.setup_place().map(|(section, row)| {
             (
                 section,
                 row,
@@ -233,10 +238,11 @@ impl App {
 
     /// Вопрос о файле и окошко окна; закрытое окошко забывает, куда его сдвигали.
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
-        let question = (self.question()).map(|question| question.view(self.file_ops.answer_at()));
+        let question =
+            (self.question()).map(|question| question.view(self.parts.file_ops.answer_at()));
         let window_modal = self.modal_view();
         if window_modal.is_none() && question.is_none() {
-            self.chrome.dialog_drawn((0.0, 0.0));
+            self.parts.chrome.dialog_drawn((0.0, 0.0));
         }
 
         (question, window_modal)

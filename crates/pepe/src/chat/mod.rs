@@ -31,6 +31,7 @@ const BRIEF: usize = 160;
 const LINE: u64 = 64 << 20;
 
 /// Что произошло в чате.
+#[derive(Debug)]
 pub enum ChatUpdate {
     /// Текст, дописанный в стенограмму.
     Appended(String),
@@ -46,6 +47,7 @@ pub enum ChatUpdate {
 }
 
 /// Запущенный чат.
+#[derive(Debug)]
 pub struct Chat {
     /// `None` только во время завершения.
     process: Option<Child>,
@@ -55,6 +57,7 @@ pub struct Chat {
 
 /// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
 /// ли записанная сессия.
+#[derive(Debug)]
 pub struct Launch {
     command: String,
     words: Vec<OsString>,

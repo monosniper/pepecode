@@ -1,15 +1,16 @@
 //! Состояние мыши: где указатель и над чем, что тянут, прошлые нажатия, клавиши-модификаторы.
 
+use crate::app::ask::Never;
 use std::time::Instant;
 
 use pepe_core::Cursor;
 use winit::{dpi::PhysicalPosition, keyboard::ModifiersState, window::CursorIcon};
 
-use crate::app::{Component, Effects};
 use crate::editor::pointer::Clicks;
 use crate::paint::{self, Zone};
 
 /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
+#[derive(Debug)]
 pub(crate) struct Mouse {
     /// Указатель мыши в пикселях от левого верхнего угла окна.
     pub(super) window: PhysicalPosition<f64>,
@@ -257,23 +258,48 @@ impl Mouse {
     }
 }
 
-impl Component for Mouse {
-    fn name(&self) -> &'static str {
-        "mouse"
+/// Имя срока в трассе.
+const TIP_DEADLINE: &str = "подсказка под указателем";
+
+impl crate::app::Component for Mouse {
+    const PART: crate::app::Part = crate::app::Part::Mouse;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Кадр с подсказкой под указателем, ждущей своей задержки.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.tip_due
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.tip_due.map(|at| (at, TIP_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.tip_due = None;
         fx.redraw();
     }
 
     /// Протяжки и нажатия подряд забываются: указатель ничего не тянет.
-    fn reset_after_panic(&mut self, fx: &mut Effects) {
+    fn reset_after_panic(&mut self) {
         *self = Mouse {
             window: self.window,
             at: self.at,
@@ -282,6 +308,5 @@ impl Component for Mouse {
             modifiers: self.modifiers,
             ..Mouse::default()
         };
-        fx.redraw();
     }
 }

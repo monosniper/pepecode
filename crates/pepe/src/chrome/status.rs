@@ -195,18 +195,18 @@ mod tests {
             app.status_line().notice.map(|(_, tone)| tone),
             Some(Tone::Done)
         );
-        app.notice.clear();
-        app.guard.failed("нет прав".into());
+        app.parts.notice.clear();
+        app.parts.guard.failed("нет прав".into());
         assert_eq!(
             app.status_line().notice,
             Some(("нет прав".into(), Tone::Error))
         );
-        app.busy.start(BackgroundWork::Indexing);
-        app.lsp.set_indexed(Some(72));
+        app.parts.busy.start(BackgroundWork::Indexing);
+        app.parts.lsp.set_indexed(Some(72));
         let (label, percent, _) = app.status_line().job.unwrap();
         assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
-        app.busy.start(BackgroundWork::Saving);
-        assert!(app.busy.finish(BackgroundWork::Indexing));
+        app.parts.busy.start(BackgroundWork::Saving);
+        assert!(app.parts.busy.finish(BackgroundWork::Indexing));
         assert_eq!(
             app.status_line().job.map(|job| (job.0, job.1)),
             Some(("Запись".into(), None))

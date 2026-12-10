@@ -30,6 +30,12 @@ pub struct Clipboard {
     finished: bool,
 }
 
+impl std::fmt::Debug for Clipboard {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Clipboard")
+    }
+}
+
 impl Clipboard {
     /// # Safety
     ///

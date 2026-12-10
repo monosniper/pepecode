@@ -37,12 +37,12 @@ impl App {
     /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
     /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
     pub(crate) fn editable(&self) -> bool {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return false;
         };
         let path = editor.buffer().path();
 
-        !self.chrome.setup_shown()
+        !self.parts.chrome.setup_shown()
             && self.question().is_none()
             && !crate::chat::chats::is_script(path)
             && viewers::ViewKind::of(path).edits_text()
@@ -68,7 +68,7 @@ impl App {
     #[must_use]
     pub(crate) fn apply(&mut self, command: Command, follow: ScrollAfter) -> bool {
         // Под модалкой настроек текст не правится и не движется.
-        if self.chrome.setup_shown() || (command.changes_text() && !self.editable()) {
+        if self.parts.chrome.setup_shown() || (command.changes_text() && !self.editable()) {
             return false;
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
@@ -76,28 +76,31 @@ impl App {
         let page = self.page_rows_in(view).unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
-        if self.tabs.shown().is_none() {
+        if self.parts.tabs.shown().is_none() {
             return false;
         }
-        let noticed = self.guard.acted() | self.notice.clear();
-        self.tabs.clear_closing();
+        let noticed = self.parts.guard.acted() | self.parts.notice.clear();
+        self.parts.tabs.clear_closing();
         // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
         // выделила бы не то, что пользователь тянул.
-        self.mouse.stop_dragging();
-        self.tabs.stop_scrolling();
-        self.blink.restart();
+        self.parts.mouse.stop_dragging();
+        self.parts.tabs.stop_scrolling();
+        self.parts.blink.restart();
         let room = window.map(|window| {
             let width = view.map_or(pane(window, self.split).width, |view| view.1);
             (scale(window, self.split), width, page)
         });
-        let applied = self.tabs.run(command, follow, room, &mut self.painter);
+        let applied = self
+            .parts
+            .tabs
+            .run(command, follow, room, &mut self.painter);
         if let Some(window) = window
             && (applied.changed || noticed)
         {
             window.request_redraw();
         }
         if applied.edited {
-            self.text_changed(self.tabs.active());
+            self.text_changed(self.parts.tabs.active());
             self.find_edited();
         }
         if applied.edited || applied.moved {
@@ -113,14 +116,14 @@ impl App {
         let Some((area, scale)) = self.sheet(tab) else {
             return false;
         };
-        let Some(editor) = self.tabs.get(tab) else {
+        let Some(editor) = self.parts.tabs.get(tab) else {
             return false;
         };
         let longest = editor.buffer().longest_line();
         let visible = self.painter.text_columns(area.width, scale, editor);
         let shift = slide(columns, editor.left(), longest as f64 - visible);
 
-        self.tabs.apply(tab, Command::Shift(shift))
+        self.parts.tabs.apply(tab, Command::Shift(shift))
     }
 }
 
@@ -145,14 +148,14 @@ impl App {
         if !how.skip_history {
             self.trace();
         }
-        self.history.aim(place.map(|cursor| JumpTarget {
+        self.parts.history.aim(place.map(|cursor| JumpTarget {
             path: path.clone(),
             cursor,
             utf16: how.utf16,
         }));
-        self.tabs.ask_aside(how.aside.then(|| path.clone()));
+        self.parts.tabs.ask_aside(how.aside.then(|| path.clone()));
         self.focus(false);
-        match self.tabs.index_of(&path) {
+        match self.parts.tabs.index_of(&path) {
             Some(index) => {
                 let index = self.aside_open(index);
                 match how.skip_history {
@@ -163,7 +166,7 @@ impl App {
             }
             None => {
                 if how.skip_history {
-                    self.history.skip(path.clone());
+                    self.parts.history.skip(path.clone());
                 }
                 self.load(path, None);
             }
@@ -172,11 +175,11 @@ impl App {
 
     /// Ставит курсор на место, ради которого открывали показанный файл.
     pub(crate) fn place_caret_at_target(&mut self) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
+        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
             return;
         };
         let shown = editor.buffer().path();
-        let Some(landing) = self.history.take_target(shown) else {
+        let Some(landing) = self.parts.history.take_target(shown) else {
             return;
         };
         let cursor = match landing.utf16 {
@@ -203,13 +206,13 @@ impl App {
             }
             None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
         }
-        let active = self.tabs.active();
-        if let (Some(surface), Some(editor)) = (&self.surface, self.tabs.get(active)) {
+        let active = self.parts.tabs.active();
+        if let (Some(surface), Some(editor)) = (&self.surface, self.parts.tabs.get(active)) {
             let page = crate::editor::layout::rows(surface.window(), self.split);
             let row = editor.row_at(editor.cursor());
             if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
                 let shift = top - editor.top();
-                self.tabs.apply(active, Command::Scroll(shift));
+                self.parts.tabs.apply(active, Command::Scroll(shift));
                 self.redraw();
             }
         }
@@ -219,12 +222,12 @@ impl App {
     pub(crate) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
         // попадают: поиск в файле записывает место, с которого начался.
-        if self.find.grepping() || self.find.asking(&[PromptKind::Find]) {
+        if self.parts.find.grepping() || self.parts.find.asking(&[PromptKind::Find]) {
             return;
         }
-        if let Some(editor) = self.tabs.shown() {
+        if let Some(editor) = self.parts.tabs.shown() {
             let place = (editor.buffer().path().to_owned(), editor.cursor());
-            self.history.record(place);
+            self.parts.history.record(place);
         }
     }
 
@@ -232,10 +235,11 @@ impl App {
     /// (`backward`) или к тому, с которого вернулись.
     pub(crate) fn go_back_or_forward(&mut self, backward: bool) {
         let here = self
+            .parts
             .tabs
-            .get(self.tabs.active())
+            .get(self.parts.tabs.active())
             .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
-        let Some((path, cursor)) = self.history.step(backward, here) else {
+        let Some((path, cursor)) = self.parts.history.step(backward, here) else {
             return;
         };
         let how = JumpOptions {
@@ -250,17 +254,17 @@ impl App {
     /// Перед кадром: строки вкладки `index` переносятся по ширине области `width`, если перенос
     /// у неё включён, иначе не переносятся.
     pub(crate) fn lay_wrap(&mut self, index: usize, width: usize, scale: f32) {
-        let Some(editor) = self.tabs.get(index) else {
+        let Some(editor) = self.parts.tabs.get(index) else {
             return;
         };
-        let on = (self.tabs).wraps(editor.buffer().path(), self.chrome.settings().wrap);
+        let on = (self.parts.tabs).wraps(editor.buffer().path(), self.parts.chrome.settings().wrap);
         // Ячейка справа остаётся курсору в конце ряда.
         let columns = match on {
             true => (self.painter.text_columns(width, scale, editor) as usize - 1).max(1),
             false => 0,
         };
         if editor.wrap_width() != columns {
-            self.tabs.apply(index, Command::Wrap(columns));
+            self.parts.tabs.apply(index, Command::Wrap(columns));
         }
     }
 
@@ -271,7 +275,7 @@ impl App {
             && !pressed.mods.has(Mods::SHIFT);
         if !alt
             || pressed.physical != PhysicalKey::Code(KeyCode::KeyZ)
-            || self.tabs.shown().is_none()
+            || self.parts.tabs.shown().is_none()
         {
             return false;
         }
@@ -282,19 +286,22 @@ impl App {
 
     /// Перенос строк показанной вкладки включается или выключается; помнится в сеансе.
     pub(crate) fn toggle_wrap(&mut self) {
-        let Some(path) = self.tabs.shown_path().map(Path::to_owned) else {
+        let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned) else {
             return;
         };
-        let on = self.tabs.wraps(&path, self.chrome.settings().wrap);
-        self.tabs.set_wrap(path, !on);
-        self.session.touch();
+        let on = self
+            .parts
+            .tabs
+            .wraps(&path, self.parts.chrome.settings().wrap);
+        self.parts.tabs.set_wrap(path, !on);
+        self.parts.session.touch();
         self.redraw();
     }
 
     /// Переносятся ли строки показанной вкладки.
     pub(crate) fn shown_wraps(&self) -> bool {
-        (self.tabs.shown_path())
-            .is_some_and(|path| (self.tabs).wraps(path, self.chrome.settings().wrap))
+        (self.parts.tabs.shown_path())
+            .is_some_and(|path| (self.parts.tabs).wraps(path, self.parts.chrome.settings().wrap))
     }
 }
 
@@ -305,14 +312,14 @@ impl App {
             return;
         };
         let window = surface.window();
-        if self.mouse.resizing() {
+        if self.parts.mouse.resizing() {
             let scale = scale(window, self.split);
             let half = window.inner_size().width as f32 / scale / 2.0;
             let width = paint::panel_width(position.x, scale);
             self.split.panel = width.min(half).max(PANEL_MIN);
             window.request_redraw();
         }
-        if self.mouse.blame_sizing() {
+        if self.parts.mouse.blame_sizing() {
             let scale = f64::from(scale(window, self.split));
             let left = layout(window, self.split).blame.left as f64;
             let width = (((position.x - left) / scale) as f32).clamp(BLAME_MIN, BLAME_MAX);
@@ -320,7 +327,7 @@ impl App {
             window.request_redraw();
         }
         // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
-        if self.mouse.sizing() {
+        if self.parts.mouse.sizing() {
             let layout = layout(window, self.split);
             let (left, right) = (
                 layout.pane.left as f64,
@@ -334,16 +341,16 @@ impl App {
 
     /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
     pub(crate) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
-        self.sheet(self.tabs.active())
+        self.sheet(self.parts.tabs.active())
     }
 
     /// Область редактора панели, в которой показана вкладка `tab`, и масштаб; `None` - окна
     /// нет или вкладка не показана.
     pub(crate) fn sheet(&self, tab: usize) -> Option<(paint::Area, f32)> {
         let window = self.screen()?;
-        let area = match tab == self.tabs.active() {
+        let area = match tab == self.parts.tabs.active() {
             true => pane(window, self.split),
-            false if self.tabs.panes().shown_other() == Some(tab) => {
+            false if self.parts.tabs.panes().shown_other() == Some(tab) => {
                 other_layout(window, self.split)?.pane
             }
             false => return None,
@@ -377,9 +384,10 @@ impl App {
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
-        let field = (self.chrome.keys_field()).or_else(|| Some(self.find.prompt()?.field(id)))?;
+        let field = (self.parts.chrome.keys_field())
+            .or_else(|| Some(self.parts.find.prompt()?.field(id)))?;
         let input = field.input();
-        let point = (self.mouse.window().x, self.mouse.window().y);
+        let point = (self.parts.mouse.window().x, self.parts.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
     }
@@ -387,19 +395,19 @@ impl App {
     /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
     /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
     pub(crate) fn input_click(&mut self) -> bool {
-        let Target::Field(id) = self.mouse.hovered_target() else {
+        let Target::Field(id) = self.parts.mouse.hovered_target() else {
             return false;
         };
         let Some(at) = self.field_point(id) else {
             return false;
         };
-        let count = self.mouse.input_press(id, at);
-        let extend = self.mouse.modifiers().shift_key();
-        if !self.chrome.keys_field_press(at, count, extend) {
-            self.find.press_field(id, at, count, extend);
+        let count = self.parts.mouse.input_press(id, at);
+        let extend = self.parts.mouse.modifiers().shift_key();
+        if !self.parts.chrome.keys_field_press(at, count, extend) {
+            self.parts.find.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.find.unfocus_peek();
+        self.parts.find.unfocus_peek();
         self.find_keys(false);
         self.redraw();
 
@@ -408,11 +416,11 @@ impl App {
 
     /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
     pub(crate) fn input_pull(&mut self) {
-        let Some(id) = self.mouse.input_drag() else {
+        let Some(id) = self.parts.mouse.input_drag() else {
             return;
         };
         if let Some(at) = self.field_point(id)
-            && (self.chrome.keys_field_pull(at) || self.find.pull_field(id, at))
+            && (self.parts.chrome.keys_field_pull(at) || self.parts.find.pull_field(id, at))
         {
             self.redraw();
         }

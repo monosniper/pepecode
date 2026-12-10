@@ -39,20 +39,20 @@ mod tests {
     fn head_drag_moves_the_modal_and_double_press_brings_it_back() {
         let (mut app, _events) = crate::app::tests::headless();
         let at = |x, y| PhysicalPosition::new(x, y);
-        app.mouse.moved_to(at(100.0, 50.0));
+        app.parts.mouse.moved_to(at(100.0, 50.0));
         app.head_press(ModalDrag::Setup);
         app.head_pull(at(130.0, 40.0));
         app.head_pull(at(160.0, 45.0));
-        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
-        assert_eq!(app.chrome.dialog_shift, (0.0, 0.0));
+        assert_eq!(app.parts.chrome.setup.shift, (60.0, -5.0));
+        assert_eq!(app.parts.chrome.dialog_shift, (0.0, 0.0));
         app.left_release();
-        assert!(app.chrome.moving.is_none());
+        assert!(app.parts.chrome.moving.is_none());
         // После отпускания указатель модалку не тянет.
         app.head_pull(at(400.0, 400.0));
-        assert_eq!(app.chrome.setup.shift, (60.0, -5.0));
+        assert_eq!(app.parts.chrome.setup.shift, (60.0, -5.0));
         app.head_press(ModalDrag::Setup);
         app.left_release();
         app.head_press(ModalDrag::Setup);
-        assert_eq!(app.chrome.setup.shift, (0.0, 0.0));
+        assert_eq!(app.parts.chrome.setup.shift, (0.0, 0.0));
     }
 }

@@ -229,9 +229,9 @@ mod tests {
     fn keys_go_to_the_text_under_an_open_search_and_ctrl_f_returns_them() {
         let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
         let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
-        app.board.attach(clipboard);
+        app.parts.board.attach(clipboard);
         app.ask(PromptKind::Find);
-        app.find.type_in("foo");
+        app.parts.find.type_in("foo");
         app.refresh();
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
@@ -252,28 +252,28 @@ mod tests {
         ));
         // Подсветка идёт за правкой, курсор остаётся на месте.
         found(&mut app, &events);
-        assert_eq!(*app.find.found(), [(0, 0, 3), (1, 0, 3)]);
-        assert_eq!(app.tabs[0].cursor(), at(1, 0));
+        assert_eq!(*app.parts.find.found(), [(0, 0, 3), (1, 0, 3)]);
+        assert_eq!(app.parts.tabs[0].cursor(), at(1, 0));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Rest);
         app.apply_silently(Command::Type("z".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "foo\nzfoo\n");
-        assert!(app.find.asking(&[PromptKind::Find]));
+        assert!(app.parts.find.asking(&[PromptKind::Find]));
         found(&mut app, &events);
-        assert_eq!(*app.find.found(), [(0, 0, 3), (1, 1, 4)]);
+        assert_eq!(*app.parts.find.found(), [(0, 0, 3), (1, 1, 4)]);
         // F3 из текста - к следующему найденному.
         place(&mut app, at(0, 0));
         assert!(app.find_key(&pressed("F3")));
-        assert_eq!(app.tabs[0].selection(), Some((at(1, 1), at(1, 4))));
+        assert_eq!(app.parts.tabs[0].selection(), Some((at(1, 1), at(1, 4))));
         // Ctrl+F возвращает клавиши в поле, выделенное - в поиск.
         place(&mut app, at(1, 0));
         app.apply_silently(Command::SelectWord(at(1, 0)), ScrollAfter::Stay);
         app.ctrl_letter('f', &pressed("Ctrl+F"));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Prompt);
-        assert_eq!(app.find.prompt().unwrap().field.text, "zfoo");
+        assert_eq!(app.parts.find.prompt().unwrap().field.text, "zfoo");
         // Esc из текста закрывает строку поиска.
         app.find_keys(true);
         assert!(app.find_key(&pressed("Esc")));
-        assert!(app.find.prompt().is_none());
+        assert!(app.parts.find.prompt().is_none());
     }
 
     #[test]
@@ -326,7 +326,7 @@ mod tests {
         ));
         assert_eq!(text(&app), "xabc");
         assert!(app.editable());
-        app.chrome.set_setup(Some((0, 0)));
+        app.parts.chrome.set_setup(Some((0, 0)));
         assert!(!app.editable());
         assert!(!app.apply(Command::Type("y".into()), ScrollAfter::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
@@ -334,10 +334,10 @@ mod tests {
         }
         app.apply_silently(Command::Type("y".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "xabc");
-        assert_eq!(app.tabs.list.len(), 1);
+        assert_eq!(app.parts.tabs.list.len(), 1);
         app.ctrl_letter('w', &pressed("Ctrl+W"));
-        assert_eq!(app.tabs.list.len(), 1);
-        app.chrome.set_setup(None);
+        assert_eq!(app.parts.tabs.list.len(), 1);
+        app.parts.chrome.set_setup(None);
         app.ctrl_letter('z', &pressed("Ctrl+Z"));
         assert_eq!(text(&app), "abc");
     }
@@ -364,7 +364,7 @@ mod tests {
         app.ctrl_letter('y', &pressed("Ctrl+Y"));
         assert_eq!(text(&app), "<?php\n$a = 1;\n$a = 1;\n$a = 1;\n");
         app.ctrl_letter('a', &pressed("Ctrl+A"));
-        assert!(app.tabs.list[0].selection().is_some());
+        assert!(app.parts.tabs.list[0].selection().is_some());
     }
 
     #[test]
@@ -384,14 +384,15 @@ mod tests {
         app.focus(true);
         app.ctrl_letter('d', &pressed("Ctrl+D"));
         assert_eq!(text(&app), "<?php\n");
-        assert_eq!(app.notice.text(), Some(BROWSING));
+        assert_eq!(app.parts.notice.text(), Some(BROWSING));
         app.focus(false);
         app.begin(crate::chrome::status::BackgroundWork::Opening);
         app.ctrl_letter('d', &pressed("Ctrl+Shift+D"));
-        assert_eq!(app.notice.text(), Some(OPENING));
+        assert_eq!(app.parts.notice.text(), Some(OPENING));
         assert_eq!(text(&app), "<?php\n");
         assert!(
-            app.busy
+            app.parts
+                .busy
                 .finish(crate::chrome::status::BackgroundWork::Opening)
         );
         app.ctrl_letter('d', &pressed("Ctrl+D"));

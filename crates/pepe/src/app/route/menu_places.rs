@@ -25,13 +25,13 @@ impl App {
         (method, name, question): (Places, String, u64),
         at: Spot,
     ) {
-        let Some(cursor) = self.tabs.shown().map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self.parts.tabs.shown().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
             return;
         };
-        let rows = place_rows(&places, self.files.tree().root());
+        let rows = place_rows(&places, self.parts.files.tree().root());
         let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
         let (x, y) = at.unwrap_or((x, y));
         self.read_places(id, &places, &name);
@@ -43,7 +43,7 @@ impl App {
             question,
         };
         let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
-        menu.hidden = self.chrome.usages_hidden();
+        menu.hidden = self.parts.chrome.usages_hidden();
         self.show_menu(menu);
     }
 
@@ -60,7 +60,7 @@ impl App {
                     ..
                 },
             ..
-        }) = self.chrome.menu()
+        }) = self.parts.chrome.menu()
         else {
             return;
         };
@@ -68,10 +68,10 @@ impl App {
             return;
         }
         let (method, name) = (*method, name.clone());
-        let menu = self.chrome.menu();
+        let menu = self.parts.chrome.menu();
         let picked = menu.and_then(|menu| menu.original(menu.picked));
         let picked = picked.and_then(|row| before.get(row).cloned());
-        let rows = place_rows(&places, self.files.tree().root());
+        let rows = place_rows(&places, self.parts.files.tree().root());
         let id = PLACE_LISTS.fetch_add(1, Ordering::Relaxed);
         self.read_places(id, &places, &name);
         let row = picked.and_then(|picked| places.iter().position(|place| *place == picked));
@@ -82,14 +82,14 @@ impl App {
             id,
             question,
         };
-        self.chrome.reload_menu(rows, kind, row);
+        self.parts.chrome.reload_menu(rows, kind, row);
         self.redraw();
     }
 
     /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их
     /// текста): они приходят событием `PlaceLines`.
     pub(crate) fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
-        let known = self.tabs.known_lines(places);
+        let known = self.parts.tabs.known_lines(places);
         let (places, name) = (places.to_vec(), name.chars().count());
         self.proxy.clone().spawn(move || {
             crate::app::Event::Chrome(ChromeEvent::PlaceLines(
@@ -101,7 +101,10 @@ impl App {
 
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
-        let (screen, editor) = (self.screen()?, self.tabs.get(self.tabs.active())?);
+        let (screen, editor) = (
+            self.screen()?,
+            self.parts.tabs.get(self.parts.tabs.active())?,
+        );
         let scale = scale(screen, self.split);
         let column = editor.row_column(cursor) as f64 - editor.left();
         let cell = f64::from(self.painter.cell_width(scale));
@@ -115,7 +118,7 @@ impl App {
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
     /// помнится до закрытия редактора.
     pub(crate) fn toggle_usage(&mut self, bit: usize) {
-        if self.chrome.toggle_usage(bit) {
+        if self.parts.chrome.toggle_usage(bit) {
             self.redraw();
         }
     }

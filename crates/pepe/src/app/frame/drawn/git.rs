@@ -27,7 +27,7 @@ fn committed(dir: &Path, files: &[&str]) {
 
 /// Спрашивает у git ветки и состояния файлов открытого проекта сейчас, без задержки.
 fn ask_statuses(app: &mut App) {
-    let root = app.files.tree().root().to_owned();
+    let root = app.parts.files.tree().root().to_owned();
     app.git(crate::vcs::Git::Project(root));
 }
 
@@ -109,7 +109,9 @@ fn names_in_tabs_and_tree_take_the_git_status_color_and_folders_with_changes_are
         "чистая папка"
     );
 
-    app.chrome.tune(|settings| settings.changed_folders = false);
+    app.parts
+        .chrome
+        .tune(|settings| settings.changed_folders = false);
     let (_, list) = frame(&mut app);
     let tree = in_panel(&app, &list);
     assert_eq!(
@@ -130,7 +132,7 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
     let text = color(&app, "text");
     assert_eq!(drawn::text_color(&in_tabs(&app, &list), "a.rs"), Some(text));
 
-    app.tabs.apply(0, Command::Type("y".into()));
+    app.parts.tabs.apply(0, Command::Type("y".into()));
     app.save_files(vec![dir.join("a.rs")]);
     loop {
         match events.recv_timeout(Duration::from_secs(5)).unwrap() {
@@ -138,7 +140,9 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
             _ => continue,
         }
     }
-    let due = crate::app::Component::next_deadline(&app.review).expect("вопрос назначен");
+    let due = crate::app::Component::next_deadline(&*app.parts.review)
+        .map(|(at, _)| at)
+        .expect("вопрос назначен");
     app.deadlines(due);
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
@@ -147,5 +151,9 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
         drawn::text_color(&in_tabs(&app, &list), "a.rs"),
         Some(modified)
     );
-    assert!(crate::app::Component::next_deadline(&app.review).is_none());
+    assert!(
+        crate::app::Component::next_deadline(&*app.parts.review)
+            .map(|(at, _)| at)
+            .is_none()
+    );
 }

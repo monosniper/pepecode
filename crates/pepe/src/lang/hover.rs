@@ -22,7 +22,7 @@ pub(crate) const REST: Duration = Duration::from_millis(500);
 pub(crate) type WordSpan = (usize, usize, usize);
 
 /// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct InfoLine {
     pub(crate) text: String,
     pub(crate) colors: Vec<Span>,
@@ -30,6 +30,7 @@ pub struct InfoLine {
 }
 
 /// Показанная подсказка: о каком слове какого файла и её строки.
+#[derive(Debug)]
 pub struct Info {
     pub(crate) file: PathBuf,
     pub(crate) word: WordSpan,
@@ -241,7 +242,7 @@ fn is_emoji(sign: char) -> bool {
 }
 
 /// Подсказка у слова под указателем: когда показать и что показано.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct HoverState {
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
     pub(crate) hovered_word: Option<WordSpan>,

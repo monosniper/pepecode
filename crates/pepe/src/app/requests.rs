@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
 
-use super::{App, component::isolated};
+use super::App;
 use crate::{
     chat::chats::Claude,
     editor::commands::ScrollAfter,
@@ -18,12 +18,12 @@ use crate::{
 impl App {
     /// Сообщение компоненту git.
     pub(crate) fn git(&mut self, message: Git) {
-        self.send(|app| &mut app.review, message);
+        self.send(message);
     }
 
     /// Сообщение компоненту сеанса.
     pub(crate) fn project(&mut self, message: crate::project::welcome::Project) {
-        self.send(|app| &mut app.session, message);
+        self.send(message);
     }
 
     /// Клавиша на стартовом экране: видно столько строк недавних, сколько входит в область
@@ -38,7 +38,7 @@ impl App {
 
     /// Убирает проект `root` из списка недавних; открытый проект остаётся.
     pub(crate) fn forget_recent(&mut self, root: PathBuf) {
-        let current = self.files.tree().root().to_owned();
+        let current = self.parts.files.tree().root().to_owned();
         self.project(crate::project::welcome::Project::Forget { root, current });
     }
 
@@ -53,9 +53,9 @@ impl App {
     /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как
     /// были при закрытии.
     pub(crate) fn recall_placement(&mut self, index: usize) {
-        let path = self.tabs[index].buffer().path();
-        if let Some(placement) = self.session.placement(path) {
-            self.tabs.place(index, placement);
+        let path = self.parts.tabs[index].buffer().path();
+        if let Some(placement) = self.parts.session.placement(path) {
+            self.parts.tabs.place(index, placement);
         }
     }
 
@@ -68,10 +68,10 @@ impl App {
 
     /// Восстановленный текст файла `path` встаёт во вкладку вместо прочитанного.
     pub(super) fn put_rescued(&mut self, path: &std::path::Path, text: String) {
-        let Some(index) = self.tabs.index_of(path) else {
+        let Some(index) = self.parts.tabs.index_of(path) else {
             return;
         };
-        if !self.tabs.replace_text(index, text) {
+        if !self.parts.tabs.replace_text(index, text) {
             return;
         }
         self.text_changed(index);
@@ -80,7 +80,7 @@ impl App {
 
     /// Сообщение компоненту чатов.
     pub(crate) fn claude(&mut self, message: Claude) {
-        self.send(|app| &mut app.talk, message);
+        self.send(message);
     }
 
     /// Enter в строке сообщения: текст - чату показанной стенограммы или новому чату в
@@ -90,14 +90,14 @@ impl App {
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
-        let shown = self.tabs.shown().map(|editor| {
+        let shown = self.parts.tabs.shown().map(|editor| {
             let buffer = editor.buffer();
             let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
 
             (buffer.path().to_owned(), first)
         });
-        let root = self.files.tree().root().to_owned();
-        let command = self.chrome.settings().claude.clone();
+        let root = self.parts.files.tree().root().to_owned();
+        let command = self.parts.chrome.settings().claude.clone();
         self.claude(Claude::Tell {
             text,
             shown,
@@ -108,7 +108,7 @@ impl App {
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
     pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
-        if self.find.prompt().is_some() {
+        if self.parts.find.prompt().is_some() {
             return;
         }
         if chats.is_empty() {
@@ -122,14 +122,14 @@ impl App {
     /// Дописывает текст во вкладку стенограммы `script`. Вид, в котором был виден её конец,
     /// идёт за текстом; курсор и выделение остаются на местах.
     pub(super) fn transcribe(&mut self, script: &std::path::Path, text: String) {
-        let Some(index) = self.tabs.index_of(script) else {
+        let Some(index) = self.parts.tabs.index_of(script) else {
             return;
         };
-        let shown = index == self.tabs.active();
+        let shown = index == self.parts.tabs.active();
         let page = (self.surface.as_ref())
             .filter(|_| shown)
             .map(|surface| crate::editor::layout::rows(surface.window(), self.split) as f64);
-        self.tabs.append(index, text, page);
+        self.parts.tabs.append(index, text, page);
         if page.is_some() {
             self.redraw();
         }
@@ -138,7 +138,7 @@ impl App {
     /// Авторы строк файла вкладки `index`. О тексте с несохранёнными правками git не
     /// спрашивают: он знает только записанный.
     pub(crate) fn ask_blame(&mut self, index: usize) {
-        let editor = &self.tabs[index];
+        let editor = &self.parts.tabs[index];
         if !editor.buffer().is_supported() || editor.is_dirty() {
             return;
         }
@@ -146,7 +146,7 @@ impl App {
             editor.buffer().path().to_owned(),
             editor.buffer().revision(),
         );
-        let shown = index == self.tabs.active();
+        let shown = index == self.parts.tabs.active();
         self.git(Git::Blame {
             path,
             revision,
@@ -156,14 +156,14 @@ impl App {
 
     /// Строки файла вкладки `index`, изменённые от ревизии просмотра.
     pub(crate) fn ask_diff(&mut self, index: usize) {
-        let path = self.tabs[index].buffer().path().to_owned();
+        let path = self.parts.tabs[index].buffer().path().to_owned();
         self.git(Git::Diff(path));
     }
 
     /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
     pub(crate) fn blame_shown(&mut self) {
-        if git_facts::blame_missing(&self.tabs, &self.lang) {
-            self.ask_blame(self.tabs.active());
+        if git_facts::blame_missing(&self.parts.tabs, &self.parts.lang) {
+            self.ask_blame(self.parts.tabs.active());
         }
     }
 
@@ -171,33 +171,35 @@ impl App {
     /// той же ветке.
     pub(super) fn branches_changed(&mut self) {
         if !self
+            .parts
             .find
             .asking(&[PromptKind::Branch, PromptKind::Checkout])
         {
             return;
         }
-        let hits = self.find.hits();
-        let picked = hits.get(self.find.hit()).map(|hit| hit.label.clone());
+        let hits = self.parts.find.hits();
+        let picked = hits.get(self.parts.find.hit()).map(|hit| hit.label.clone());
         self.refresh();
-        let kept =
-            picked.and_then(|picked| (self.find.hits().iter()).position(|hit| hit.label == picked));
-        self.find.pick_hit(kept.unwrap_or(0));
+        let kept = picked
+            .and_then(|picked| (self.parts.find.hits().iter()).position(|hit| hit.label == picked));
+        self.parts.find.pick_hit(kept.unwrap_or(0));
         self.skip_group_header();
     }
 
     /// Строки файла `path`, изменённые от ревизии просмотра; `first` - курсор только что
     /// открытого файла встаёт на первую из них.
     pub(super) fn changed_lines(&mut self, path: PathBuf, lines: Vec<usize>, first: bool) {
-        if self.tabs.index_of(&path).is_none() {
+        if self.parts.tabs.index_of(&path).is_none() {
             return;
         }
         let start = Cursor { line: 0, column: 0 };
-        let fresh = (self.tabs.shown())
+        let fresh = (self.parts.tabs.shown())
             .is_some_and(|editor| editor.buffer().path() == path && editor.cursor() == start);
         let line = lines.first().copied().filter(|_| fresh && first);
-        let done = isolated(&mut self.lang, |lang, _| lang.changed_lines(path, lines));
-        let fx = self.settle(done);
-        self.run_effects(fx);
+        self.within(
+            |parts| &mut parts.lang,
+            |lang, _| lang.changed_lines(path, lines),
+        );
         match line {
             Some(line) => self.apply_silently(
                 Command::Place {
@@ -212,21 +214,21 @@ impl App {
 
     /// Список веток для строки выбора ветки по набранному.
     pub(crate) fn offer_branches(&mut self) {
-        let typed = (self.find.prompt())
+        let typed = (self.parts.find.prompt())
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
-        let (hits, first) = self.review.branch_list(&typed);
+        let (hits, first) = self.parts.review.branch_list(&typed);
         self.offer(hits);
-        self.find.pick_hit(first);
+        self.parts.find.pick_hit(first);
     }
 
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(crate) fn jump_to_change(&mut self, step: isize) {
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
-        let changed = git_facts::changed(&self.tabs, &self.lang);
+        let changed = git_facts::changed(&self.parts.tabs, &self.parts.lang);
         match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
             Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
             None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),
@@ -242,16 +244,20 @@ impl App {
         files: impl IntoIterator<Item = PathBuf>,
         from_tabs: bool,
     ) {
-        let enabled = self.chrome.settings().languages;
+        let enabled = self.parts.chrome.settings().languages;
         let mut seen = std::collections::HashSet::new();
         for file in files.into_iter().filter(|file| seen.insert(file.clone())) {
             let Some(language) = Language::of(&file).filter(|language| enabled[language.module()])
             else {
                 continue;
             };
-            let clean =
-                (self.tabs.index_of(&file)).is_some_and(|index| !self.tabs[index].is_dirty());
-            if let Some(colors) = self.lang.file_colors(&file, language, from_tabs || clean) {
+            let clean = (self.parts.tabs.index_of(&file))
+                .is_some_and(|index| !self.parts.tabs[index].is_dirty());
+            if let Some(colors) = self
+                .parts
+                .lang
+                .file_colors(&file, language, from_tabs || clean)
+            {
                 self.file_colored(&file, &colors);
             }
         }
@@ -261,7 +267,7 @@ impl App {
     /// мест перекрашиваются.
     pub(crate) fn file_colored(&mut self, file: &Path, colors: &Colors) {
         self.within(
-            |app| &mut app.find,
+            |parts| &mut parts.find,
             |find, fx| {
                 if find.recolor(file, colors) {
                     fx.redraw();
@@ -269,7 +275,7 @@ impl App {
             },
         );
         self.within(
-            |app| &mut app.chrome,
+            |parts| &mut parts.chrome,
             |chrome, fx| {
                 if chrome.recolor(file, colors) {
                     fx.redraw();

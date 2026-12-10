@@ -1,0 +1,106 @@
+//! Вопросы между компонентами: билет спрашивающего, право ответа отвечающего, отметка
+//! заказчика у службы и ждущие ответа билеты.
+
+use std::{collections::HashMap, fmt::Debug, marker::PhantomData};
+
+use super::{Answer, Part, component::Component};
+
+/// Билет вопроса: его держит спрашивающий, ответ несёт его же. `to` - кого спросили.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Ticket {
+    id: u64,
+    to: Part,
+}
+
+/// Право ответить на вопрос, заданный компоненту `C`: уходит полем в его сообщение. Не `Clone`:
+/// последний ответ его поглощает.
+#[derive(Debug)]
+pub(crate) struct Asker<C> {
+    part: Part,
+    ticket: Ticket,
+    to: PhantomData<fn() -> C>,
+}
+
+/// Заказчик обязательства у службы; строит только `Fx::by`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct By {
+    part: Part,
+}
+
+/// Ответа нет: тип ответа компонента, которого не спрашивают.
+#[derive(Debug)]
+pub(crate) enum Never {}
+
+/// Сообщения компонента. `answered` - ответ по билету как сообщение спрашивающему
+/// (`<X>Msg::Answered`); `None` - компонент не спрашивает.
+pub(crate) trait Message: Debug + Send + Sized + 'static {
+    fn answered(ticket: Ticket, answer: Answer) -> Option<Self>;
+}
+
+/// Билеты, ждущие ответа, и что спрашивающий помнит о каждом.
+#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1б"))]
+#[derive(Debug)]
+pub(crate) struct Pending<T>(HashMap<Ticket, T>);
+
+impl<T> Default for Pending<T> {
+    fn default() -> Self {
+        Pending(HashMap::new())
+    }
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1б"))]
+impl<T> Pending<T> {
+    pub(crate) fn wait(&mut self, ticket: Ticket, ask: T) {
+        self.0.insert(ticket, ask);
+    }
+
+    /// Что помнится о билете ответа; `None` - билет неизвестен, ответ отбрасывается.
+    pub(crate) fn get(&self, ticket: Ticket) -> Option<&T> {
+        let known = self.0.get(&ticket);
+        if known.is_none() {
+            log!("ответ по неизвестному билету {ticket:?}");
+        }
+
+        known
+    }
+
+    /// Последний ответ или снятие вопроса: билет больше не ждёт.
+    pub(crate) fn take(&mut self, ticket: Ticket) -> Option<T> {
+        let known = self.0.remove(&ticket);
+        if known.is_none() {
+            log!("ответ по неизвестному билету {ticket:?}");
+        }
+
+        known
+    }
+
+    /// `Reset(part)`: ответа от сброшенного больше не будет.
+    pub(crate) fn forget(&mut self, part: Part) {
+        self.0.retain(|ticket, _| ticket.to != part);
+    }
+
+    pub(crate) fn waits_on(&self, part: Part) -> bool {
+        self.0.keys().any(|ticket| ticket.to == part)
+    }
+}
+
+/// Вопрос компоненту `A` от `from`; `id` - следующий номер билета исполнителя.
+pub(super) fn ask<A: Component>(from: Part, id: u64) -> (Ticket, Asker<A>) {
+    let ticket = Ticket { id, to: A::PART };
+    let asker = Asker {
+        part: from,
+        ticket,
+        to: PhantomData,
+    };
+
+    (ticket, asker)
+}
+
+/// Кому и по какому билету ответ.
+pub(super) fn address<C>(asker: &Asker<C>) -> (Part, Ticket) {
+    (asker.part, asker.ticket)
+}
+
+pub(super) fn by(part: Part) -> By {
+    By { part }
+}

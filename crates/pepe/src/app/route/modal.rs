@@ -26,7 +26,7 @@ impl App {
         // Повторное закрытие окна не сбрасывает уже отмеченное.
         if exit
             && matches!(
-                self.chrome.modal(),
+                self.parts.chrome.modal(),
                 Some(Modal {
                     kind: Kind::Unsaved { exit: true, .. },
                     ..
@@ -71,13 +71,13 @@ impl App {
 
     pub(crate) fn open_modal(&mut self, kind: Kind, focus: Focus) {
         self.close_menu();
-        self.chrome.show_modal(Modal { kind, focus });
+        self.parts.chrome.show_modal(Modal { kind, focus });
         self.redraw();
     }
 
     /// Закрывает окошко окна любым путём и отдаёт его.
     pub(crate) fn close_modal(&mut self) -> Option<Modal> {
-        let modal = self.chrome.take_modal()?;
+        let modal = self.parts.chrome.take_modal()?;
         self.redraw();
 
         Some(modal)
@@ -85,21 +85,22 @@ impl App {
 
     /// Окошко для отрисовки: окна либо вопрос о файле показанной вкладки.
     pub(crate) fn modal_view(&self) -> Option<View> {
-        self.chrome
+        self.parts
+            .chrome
             .modal()
-            .map(|modal| modal.view(self.files.tree().root()))
+            .map(|modal| modal.view(self.parts.files.tree().root()))
     }
 
     /// Клавиша при открытом окошке окна.
     pub(crate) fn modal_key(&mut self, pressed: &Pressed) {
-        let Some(modal) = self.chrome.modal() else {
+        let Some(modal) = self.parts.chrome.modal() else {
             return;
         };
         let shift = pressed.mods.has(Mods::SHIFT);
         match key(modal.focus, &pressed.logical, shift, modal.shape()) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {
-                self.chrome.focus_modal(focus);
+                self.parts.chrome.focus_modal(focus);
                 self.redraw();
             }
             ModalAction::Press(button) => self.modal_press(button),
@@ -112,7 +113,7 @@ impl App {
         if spot == ModalSpot::Head {
             return self.head_press(ModalDrag::Dialog);
         }
-        if !self.chrome.modal_shown() {
+        if !self.parts.chrome.modal_shown() {
             if let ModalSpot::Button(button) = spot {
                 self.answer(button);
             }
@@ -122,7 +123,7 @@ impl App {
             ModalSpot::Button(button) => self.modal_press(button),
             ModalSpot::Check(row) => self.modal_toggle(row),
             // Крестик - то же, что кнопка Esc.
-            ModalSpot::Close => match self.chrome.modal().and_then(|modal| modal.shape().2) {
+            ModalSpot::Close => match self.parts.chrome.modal().and_then(|modal| modal.shape().2) {
                 Some(cancel) => self.modal_press(cancel),
                 None => drop(self.close_modal()),
             },
@@ -131,7 +132,7 @@ impl App {
     }
 
     pub(crate) fn modal_toggle(&mut self, row: usize) {
-        self.chrome.toggle_modal(row);
+        self.parts.chrome.toggle_modal(row);
         self.redraw();
     }
 
@@ -172,13 +173,13 @@ impl App {
                     self.drop_tabs(&paths);
                 }
                 (Decision::Save(on, _), true) => {
-                    let next = self.guard.quit(on);
+                    let next = self.parts.guard.quit(on);
                     self.follow(next);
                 }
                 (Decision::Save(on, off), false) => {
                     self.drop_tabs(&off);
-                    self.tabs.close_after_save(&on);
-                    let next = self.guard.save(Some(on));
+                    self.parts.tabs.close_after_save(&on);
+                    let next = self.parts.guard.save(Some(on));
                     self.follow(next);
                 }
             },
@@ -190,8 +191,9 @@ impl App {
     /// Нажатие в шапке модалки `which`: начало протяжки; двойное возвращает её посреди окна.
     pub(crate) fn head_press(&mut self, which: ModalDrag) {
         if self
+            .parts
             .chrome
-            .head_press(which, Instant::now(), self.mouse.window())
+            .head_press(which, Instant::now(), self.parts.mouse.window())
         {
             return self.redraw();
         }
@@ -200,7 +202,7 @@ impl App {
 
     /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
     pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        if self.chrome.head_pull(to) {
+        if self.parts.chrome.head_pull(to) {
             self.redraw();
         }
     }

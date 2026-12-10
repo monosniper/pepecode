@@ -243,12 +243,12 @@ mod tests {
         of: fn(&Kind) -> Vec<A>,
     ) -> String {
         let (clipboard, queue) = crate::infra::clipboard::Clipboard::headless();
-        app.board.attach(clipboard);
+        app.parts.board.attach(clipboard);
         open(app);
-        let kind = &app.chrome.menu().unwrap().kind;
+        let kind = &app.parts.chrome.menu().unwrap().kind;
         let row = of(kind).iter().position(|offered| *offered == action);
         app.choose_menu(row, false);
-        app.board.stop();
+        app.parts.board.stop();
         match queue.try_recv() {
             Ok(crate::infra::clipboard::Request::Copy(text)) => text,
             _ => panic!("в буфер ничего не легло"),
@@ -265,7 +265,7 @@ mod tests {
         std::fs::write(dir.join("b.rs"), "").unwrap();
         std::fs::write(outside.join("c.rs"), "").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.files.open_project(dir.to_path_buf());
+        app.parts.files.open_project(dir.to_path_buf());
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,
@@ -275,14 +275,16 @@ mod tests {
             vec![entry("src", true), entry("b.rs", false)],
         );
         for path in [dir.join("src/a.rs"), outside.join("c.rs")] {
-            app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+            app.parts
+                .tabs
+                .push(Editor::new(Buffer::open(&path).unwrap()));
         }
         let tabs = |kind: &Kind| match kind {
             Kind::Tab(_) => TabAction::ALL.to_vec(),
             _ => Vec::new(),
         };
         let tab = |app: &mut App, index, form| {
-            app.mouse.set_hot(paint::Target::Tab(index, false));
+            app.parts.mouse.set_hot(paint::Target::Tab(index, false));
             copied(app, App::tab_menu, TabAction::Path(form), tabs)
         };
         let shown = |path: std::path::PathBuf| path.display().to_string();
@@ -303,7 +305,7 @@ mod tests {
             _ => Vec::new(),
         };
         let tree = |app: &mut App, row, form| {
-            app.mouse.set_hot(paint::Target::Row(row));
+            app.parts.mouse.set_hot(paint::Target::Row(row));
             copied(app, App::tree_menu, TreeAction::Path(form), rows)
         };
         assert_eq!(tree(&mut app, 0, PathForm::Full), shown(dir.join("src")));
@@ -312,8 +314,8 @@ mod tests {
         assert_eq!(tree(&mut app, 1, PathForm::Full), shown(dir.join("b.rs")));
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "b.rs");
         // Строка среди выделенных - пути всех выделенных.
-        app.files.mark_all();
+        app.parts.files.mark_all();
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "src\nb.rs");
-        assert_eq!(app.notice.text(), Some("скопировано: src, b.rs"));
+        assert_eq!(app.parts.notice.text(), Some("скопировано: src, b.rs"));
     }
 }

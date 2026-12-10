@@ -60,7 +60,7 @@ impl App {
             FileEvent::Restored(Err(error), ..) => return self.fail(error),
             FileEvent::StampRead(path, stamp) => {
                 return self.within(
-                    |app| &mut app.file_ops,
+                    |parts| &mut parts.file_ops,
                     |file_ops, _| file_ops.stamp_read(path, stamp),
                 );
             }
@@ -69,7 +69,7 @@ impl App {
             FileEvent::Saved(saved) => {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();
-                let next = self.guard.saved(failure, self.tabs.any_dirty());
+                let next = self.parts.guard.saved(failure, self.parts.tabs.any_dirty());
                 self.follow(next);
                 self.close_saved(failed);
             }
@@ -82,7 +82,7 @@ impl App {
         match event {
             ProjectEvent::Recent(recent) => self.project(Project::Recent(recent)),
             ProjectEvent::Chosen(chosen) => {
-                let open = self.files.has_project();
+                let open = self.parts.files.has_project();
                 self.project(Project::Chosen { chosen, open });
             }
             ProjectEvent::SessionRead(resume) => self.resume(resume),
@@ -108,7 +108,7 @@ impl App {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
             LangEvent::HoverReady(id, info) => self.within(
-                |app| &mut app.lang,
+                |parts| &mut parts.lang,
                 |lang, fx| {
                     if lang.hover_ready(id, info) {
                         fx.redraw();
@@ -127,15 +127,15 @@ impl App {
     pub(crate) fn on_view(&mut self, event: ViewEvent) {
         match event {
             ViewEvent::PictureDecoded(path, pictured) => self.within(
-                |app| &mut app.viewers,
+                |parts| &mut parts.viewers,
                 |viewers, fx| fx.report(viewers.picture_decoded(path, pictured)),
             ),
             ViewEvent::PdfOpened(path, opened) => self.within(
-                |app| &mut app.viewers,
+                |parts| &mut parts.viewers,
                 |viewers, fx| fx.report(viewers.pdf_opened(path, opened)),
             ),
             ViewEvent::PdfPage(path, job, picture) => self.within(
-                |app| &mut app.viewers,
+                |parts| &mut parts.viewers,
                 |viewers, fx| {
                     if viewers.pdf_page(&path, job, picture) {
                         fx.redraw();
@@ -143,7 +143,7 @@ impl App {
                 },
             ),
             ViewEvent::ArchiveOpened(path, format) => self.within(
-                |app| &mut app.viewers,
+                |parts| &mut parts.viewers,
                 |viewers, fx| {
                     viewers.archive_opened(path, format);
                     fx.redraw();
@@ -172,7 +172,7 @@ impl App {
             ClaudeEvent::Chats(chats) => self.chats_listed(chats),
             ClaudeEvent::Chat(script, told) => self.claude(Claude::Update(script, told)),
             ClaudeEvent::Launched(script, launch) => {
-                let open = self.tabs.index_of(&script).is_some();
+                let open = self.parts.tabs.index_of(&script).is_some();
                 self.claude(Claude::Launched {
                     script,
                     launch,
@@ -188,12 +188,12 @@ impl App {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
             ChromeEvent::SettingsWritten(written) => {
                 self.settings_written(written);
-                if let Some(only) = self.chrome.take_save_after() {
+                if let Some(only) = self.parts.chrome.take_save_after() {
                     self.follow(AfterSave::Save(only));
                 }
             }
             ChromeEvent::ConnectionsReport(report) => self.within(
-                |app| &mut app.chrome,
+                |parts| &mut parts.chrome,
                 |chrome, fx| {
                     chrome.connections_reported(&report);
                     fx.redraw();
@@ -212,9 +212,9 @@ impl App {
                 self.redraw();
             }
             ChromeEvent::PlaceLines(id, lines) => {
-                let files = (self.chrome.menu()).map_or_else(Vec::new, |menu| menu.files(id));
+                let files = (self.parts.chrome.menu()).map_or_else(Vec::new, |menu| menu.files(id));
                 self.within(
-                    |app| &mut app.chrome,
+                    |parts| &mut parts.chrome,
                     |chrome, fx| {
                         if chrome.place_lines(id, lines) {
                             fx.redraw();

@@ -145,13 +145,14 @@ impl PanicCounter {
 }
 
 /// Предохранитель цикла событий, ошибка, с которой цикл завершается, и выход без ошибки:
-/// цикл читает их после каждого события; счёт эффектов события.
+/// цикл читает их после каждого события; счёт эффектов события; потоки, которые ждёт выход.
 #[derive(Default)]
 pub(crate) struct Fuse {
     panics: PanicCounter,
     error: Option<Box<dyn std::error::Error>>,
     leaving: bool,
     effects: usize,
+    threads: Vec<JoinHandle<()>>,
 }
 
 impl Fuse {
@@ -199,6 +200,18 @@ impl Fuse {
         self.leaving
     }
 
+    /// Выход дождётся этого потока.
+    pub(crate) fn join_on_exit(&mut self, thread: JoinHandle<()>) {
+        self.threads.push(thread);
+    }
+
+    pub(crate) fn join_threads(&mut self) {
+        for thread in self.threads.drain(..) {
+            // Упавший поток уже в журнале.
+            let _ = thread.join();
+        }
+    }
+
     /// Пора выходить с ошибкой.
     pub(crate) fn tripped(&self) -> bool {
         self.error.is_some()
@@ -211,21 +224,6 @@ impl Fuse {
     pub(crate) fn into_outcome(self) -> Result<(), Box<dyn std::error::Error>> {
         self.error.map_or(Ok(()), Err)
     }
-}
-
-impl crate::app::Component for Fuse {
-    fn name(&self) -> &'static str {
-        "fuse"
-    }
-
-    fn next_deadline(&self) -> Option<Instant> {
-        None
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Effects) {}
-
-    /// Счёт паник, ошибка выхода и выход переживают сбой обработчика.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {}
 }
 
 #[cfg(test)]

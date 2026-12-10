@@ -33,7 +33,8 @@ pub(crate) mod tests {
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.tabs
+        app.parts
+            .tabs
             .push(pepe_core::Editor::new(Buffer::open(&path).unwrap()));
 
         (dir, app, events)
@@ -45,11 +46,11 @@ pub(crate) mod tests {
             match events.recv_timeout(Duration::from_secs(5)).unwrap() {
                 Event::File(FileEvent::Saved(saved)) => {
                     let failure = app.saved(saved);
-                    app.guard.saved(failure, app.tabs.any_dirty());
+                    app.parts.guard.saved(failure, app.parts.tabs.any_dirty());
                     return;
                 }
                 Event::File(FileEvent::StampRead(path, stamp)) => {
-                    app.file_ops.stamp_read(path, stamp)
+                    app.parts.file_ops.stamp_read(path, stamp)
                 }
                 _ => {}
             }
@@ -75,18 +76,18 @@ pub(crate) mod tests {
         let bytes = encoded(text, cp1251());
         let (dir, mut app, events) = with_file("a.txt", &bytes);
         let path = dir.join("a.txt");
-        assert_eq!(app.tabs[0].buffer().encoding(), cp1251());
-        app.tabs.apply(0, Command::Type("✓".into()));
+        assert_eq!(app.parts.tabs[0].buffer().encoding(), cp1251());
+        app.parts.tabs.apply(0, Command::Type("✓".into()));
         app.save_files(vec![path.clone()]);
         take_saved(&mut app, &events);
         assert_eq!(fs::read(&path).unwrap(), bytes, "файл не тронут");
-        assert!(app.tabs[0].is_dirty());
+        assert!(app.parts.tabs[0].is_dirty());
         let title = app.modal_view().map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Знака \"✓\" нет в windows-1251"));
         app.save_in(path.clone(), Encoding::UTF8);
         take_saved(&mut app, &events);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("✓{text}"));
-        assert!(!app.tabs[0].is_dirty());
+        assert!(!app.parts.tabs[0].is_dirty());
     }
 
     /// Ждёт перечитанный текст и отдаёт его окну; отказ - текстом.
@@ -110,20 +111,20 @@ pub(crate) mod tests {
         let (dir, mut app, events) = with_file("a.txt", &bytes);
         let path = dir.join("a.txt");
         let koi8 = Encoding::named("KOI8-R").unwrap();
-        app.tabs.apply(0, Command::Type("!".into()));
+        app.parts.tabs.apply(0, Command::Type("!".into()));
         app.reread_in(path.clone(), koi8);
         let title = app.modal_view().map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Перечитать в KOI8-R?"));
         app.reread(path.clone(), koi8);
         assert_eq!(take_reread(&mut app, &events), None);
-        let buffer = app.tabs[0].buffer();
+        let buffer = app.parts.tabs[0].buffer();
         let line = buffer.line(0, 0..buffer.line_len(0)).into_owned();
         assert_eq!(buffer.encoding(), koi8);
         assert_eq!(pepe_core::decode(&bytes, Some(koi8)).unwrap().0, line);
-        assert!(!app.tabs[0].is_dirty());
+        assert!(!app.parts.tabs[0].is_dirty());
         app.reread_in(path.clone(), Encoding::UTF8);
         let refused = take_reread(&mut app, &events).unwrap();
         assert!(refused.ends_with("не читается в UTF-8"), "{refused}");
-        assert_eq!(app.tabs[0].buffer().encoding(), koi8);
+        assert_eq!(app.parts.tabs[0].buffer().encoding(), koi8);
     }
 }
