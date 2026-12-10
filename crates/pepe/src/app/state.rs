@@ -125,7 +125,7 @@ impl App {
     pub(super) fn new(settings: settings::Settings, proxy: Proxy) -> Self {
         let mut app = App {
             history: Default::default(),
-            talk: Default::default(),
+            talk: chats::Talk::new(proxy.clone()),
             find: Default::default(),
             mouse: Default::default(),
             lsp: Default::default(),

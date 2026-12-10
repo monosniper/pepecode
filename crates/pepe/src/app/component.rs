@@ -36,11 +36,6 @@ impl Effects {
         self.0.push_back(effect);
     }
 
-    /// Эффекты из одного `effect`.
-    pub(crate) fn one(effect: Effect) -> Self {
-        Self(VecDeque::from([effect]))
-    }
-
     pub(crate) fn redraw(&mut self) {
         self.push(Effect::Redraw);
     }

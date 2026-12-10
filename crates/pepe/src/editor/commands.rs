@@ -40,7 +40,7 @@ impl App {
 
         !self.chrome.setup_shown()
             && self.question().is_none()
-            && !Self::is_script(path)
+            && !crate::chat::chats::is_script(path)
             && viewers::ViewKind::of(path).edits_text()
     }
 

@@ -159,7 +159,7 @@ impl App {
             KeyOwner::Permit(allowed) => {
                 // Автоповтор не отвечает на следующий запрос и не доходит до правки текста.
                 if !event.repeat {
-                    self.talk.answer_permit(allowed);
+                    self.claude(crate::chat::chats::Claude::Permit(allowed));
                     self.redraw();
                 }
 
@@ -372,7 +372,7 @@ impl App {
             'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
                 if self.files.has_project() {
-                    self.list_chats();
+                    self.claude(crate::chat::chats::Claude::List);
                 }
             }
             'l' if CHATS => self.ask_chat(),

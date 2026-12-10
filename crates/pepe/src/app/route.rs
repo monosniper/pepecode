@@ -7,7 +7,7 @@ use super::{
     App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
     ViewEvent,
 };
-use crate::files::save_and_close::AfterSave;
+use crate::{chat::chats::Claude, files::save_and_close::AfterSave};
 
 impl App {
     /// Событие файлов: чтение, запись, перемены на диске.
@@ -138,9 +138,16 @@ impl App {
     /// Событие чатов Claude: сохранённые чаты, событие чата, запуск.
     pub(crate) fn on_claude(&mut self, event: ClaudeEvent) {
         match event {
-            ClaudeEvent::Chats(chats) => self.listed(chats),
-            ClaudeEvent::Chat(script, told) => self.on_chat_update(&script, told),
-            ClaudeEvent::Launched(script, launch) => self.launched(script, launch),
+            ClaudeEvent::Chats(chats) => self.chats_listed(chats),
+            ClaudeEvent::Chat(script, told) => self.claude(Claude::Update(script, told)),
+            ClaudeEvent::Launched(script, launch) => {
+                let open = self.tabs.index_of(&script).is_some();
+                self.claude(Claude::Launched {
+                    script,
+                    launch,
+                    open,
+                });
+            }
         }
     }
 

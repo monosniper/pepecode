@@ -46,6 +46,12 @@ pub(crate) enum Effect {
     Resync,
     /// Открыть каталог в новом окне редактора: ревизия сравнения и подпись просмотра.
     Launch(PathBuf, Option<String>, Option<String>),
+    /// Открыть вкладкой файл; нет файла - создать его с этим текстом.
+    Load(PathBuf, Option<String>),
+    /// Дописать текст во вкладку стенограммы.
+    Transcribe(PathBuf, String),
+    /// Сверить вкладку файла с диском.
+    Recheck(PathBuf),
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
     /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
@@ -97,6 +103,13 @@ impl App {
                 self.sync();
             }
             Effect::Launch(root, base, label) => self.launch(root, base, label),
+            Effect::Load(path, template) => self.load(path, template),
+            Effect::Transcribe(script, text) => self.transcribe(&script, text),
+            Effect::Recheck(path) => {
+                if let Some(index) = self.tabs.index_of(&path) {
+                    self.recheck(index);
+                }
+            }
             Effect::Listed(hits) => {
                 self.offer(hits);
                 self.focus(true);

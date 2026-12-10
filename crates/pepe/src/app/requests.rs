@@ -6,12 +6,76 @@ use std::path::PathBuf;
 use pepe_core::{Command, Cursor};
 
 use super::{App, component::isolated};
-use crate::{editor::commands::ScrollAfter, lang::git_facts, search::prompt::PromptKind, vcs::Git};
+use crate::{
+    chat::chats::Claude, editor::commands::ScrollAfter, lang::git_facts,
+    search::prompt::PromptKind, vcs::Git,
+};
 
 impl App {
     /// Сообщение компоненту git.
     pub(crate) fn git(&mut self, message: Git) {
         self.send(|app| &mut app.review, message);
+    }
+
+    /// Сообщение компоненту чатов.
+    pub(crate) fn claude(&mut self, message: Claude) {
+        self.send(|app| &mut app.talk, message);
+    }
+
+    /// Enter в строке сообщения: текст - чату показанной стенограммы или новому чату в
+    /// каталоге проекта.
+    pub(crate) fn tell(&mut self) {
+        let text = (self.take_prompt())
+            .map(|prompt| prompt.field.text)
+            .unwrap_or_default();
+        self.redraw();
+        let shown = self.tabs.shown().map(|editor| {
+            let buffer = editor.buffer();
+            let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
+
+            (buffer.path().to_owned(), first)
+        });
+        let root = self.files.tree().root().to_owned();
+        let command = self.chrome.settings().claude.clone();
+        self.claude(Claude::Tell {
+            text,
+            shown,
+            root,
+            command,
+        });
+    }
+
+    /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
+    pub(super) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
+        if self.find.prompt().is_some() {
+            return;
+        }
+        if chats.is_empty() {
+            return self.show_notice(crate::text::t(crate::text::Text::NoSavedChats).into());
+        }
+        self.offer(chats);
+        self.focus(true);
+        self.redraw();
+    }
+
+    /// Дописывает текст во вкладку стенограммы `script`. Вид, в котором был виден её конец,
+    /// идёт за текстом; курсор и выделение остаются на местах.
+    pub(super) fn transcribe(&mut self, script: &std::path::Path, text: String) {
+        let Some(index) = self.tabs.index_of(script) else {
+            return;
+        };
+        let shown = index == self.tabs.active();
+        let editor = &mut self.tabs[index];
+        let (last, top) = ((editor.rows() - 1) as f64, editor.top());
+        editor.apply(Command::Append(text));
+        if let (Some(surface), true) = (&self.surface, shown) {
+            let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
+            if last < top + page {
+                let grown = (editor.rows() - 1) as f64;
+                editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
+            }
+            self.redraw();
+        }
     }
 
     /// Авторы строк файла вкладки `index`. О тексте с несохранёнными правками git не
