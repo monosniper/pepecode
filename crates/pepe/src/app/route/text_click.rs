@@ -291,14 +291,7 @@ impl App {
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
-                if let Some(menu) = self.chrome.menu_mut()
-                    && menu.scroll.wheel(
-                        wheel,
-                        Instant::now(),
-                        menu.count(),
-                        crate::chrome::menu::FEW,
-                    )
-                {
+                if self.chrome.wheel_menu(wheel) {
                     self.redraw();
                 }
             }

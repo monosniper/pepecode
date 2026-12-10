@@ -4,13 +4,14 @@ use std::path::PathBuf;
 
 use pepe_core::Command;
 use pepe_ui::keys::Act;
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 
 use crate::{
-    app::App,
+    app::{App, command},
     chrome::menu::{
-        DIGITS, FEW, Item, Kind, Menu,
+        FEW, Item, Kind, Menu,
         actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction},
+        keys::{MenuKey, MenuStep},
     },
     editor::{commands::ScrollAfter, layout::layout},
     paint,
@@ -49,67 +50,23 @@ impl App {
         text: Option<&str>,
         (physical, repeat): (winit::keyboard::PhysicalKey, bool),
     ) {
-        let held = self.mouse.modifiers().control_key() || self.mouse.modifiers().alt_key();
-        let Some(menu) = self.chrome.menu_mut() else {
-            return;
+        let modifiers = self.mouse.modifiers();
+        let pressed = MenuKey {
+            key,
+            text,
+            physical,
+            repeat,
+            held: modifiers.control_key() || modifiers.alt_key(),
+            shift: modifiers.shift_key(),
         };
-        // Цифра в списке использований переключает вид мест, а не набирается.
-        let digit = match physical {
-            winit::keyboard::PhysicalKey::Code(code) => {
-                DIGITS.iter().position(|&place| place == code)
-            }
-            _ => None,
-        };
-        if menu.usages()
-            && !held
-            && let Some(bit) = digit
-        {
-            return self.toggle_usage(bit);
+        match command!(self.chrome, |chrome, _| chrome.menu_key(pressed)) {
+            Some(MenuStep::Redraw) => self.redraw(),
+            Some(MenuStep::ToggleUsage(bit)) => self.toggle_usage(bit),
+            Some(MenuStep::Forget(row)) => self.forget_menu_row(row),
+            Some(MenuStep::Choose(aside)) => self.choose_menu(None, aside),
+            Some(MenuStep::Close) => self.close_menu(),
+            Some(MenuStep::Nothing) | None => {}
         }
-        // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
-        if *key == Key::Named(NamedKey::Delete)
-            && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
-        {
-            let picked = menu.picked;
-            match &menu.kind {
-                _ if repeat => {}
-                Kind::Projects(_) => self.forget_menu_row(picked),
-                _ => self.choose_menu(None, false),
-            }
-            return;
-        }
-        // Набранное, пока список открыт, - быстрый поиск по его строкам.
-        match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
-                menu.filter.pop();
-                menu.refilter();
-                return self.redraw();
-            }
-            (Key::Named(NamedKey::Escape), _) => return self.close_menu(),
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
-                menu.filter.push_str(text);
-                menu.refilter();
-                return self.redraw();
-            }
-            _ => {}
-        }
-        let count = menu.count();
-        let enter = matches!(key, Key::Named(NamedKey::Enter));
-        let moved = crate::editor::keys::pick(key, menu.picked, (count, FEW), true, |_| false);
-        match key {
-            // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
-            _ if count == 0 => return self.redraw(),
-            _ if let Some(picked) = moved => menu.picked = picked,
-            _ if enter => {
-                let aside = self.mouse.modifiers().shift_key();
-                self.choose_menu(None, aside);
-                return;
-            }
-            _ => return self.close_menu(),
-        }
-        // Выбранная строка остаётся видимой.
-        menu.scroll.show(menu.picked, FEW);
-        self.redraw();
     }
 
     /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список
@@ -305,9 +262,8 @@ impl App {
             return;
         }
         let (rows, projects) = self.project_rows();
-        if let Some(menu) = self.chrome.menu_mut() {
-            menu.reload(rows, Kind::Projects(projects));
-        }
+        self.chrome
+            .reload_menu(rows, Kind::Projects(projects), None);
     }
 
     /// Правая кнопка на недавнем проекте стартового экрана: строка выбирается, меню

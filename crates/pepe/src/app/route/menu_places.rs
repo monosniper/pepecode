@@ -82,13 +82,7 @@ impl App {
             id,
             question,
         };
-        if let Some(menu) = self.chrome.menu_mut() {
-            menu.reload(rows, kind);
-            if let Some(row) = row.and_then(|row| menu.origin.iter().position(|&at| at == row)) {
-                menu.picked = row;
-                menu.scroll.show(row, crate::chrome::menu::FEW);
-            }
-        }
+        self.chrome.reload_menu(rows, kind, row);
         self.redraw();
     }
 
@@ -165,13 +159,8 @@ impl App {
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
     /// помнится до закрытия редактора.
     pub(crate) fn toggle_usage(&mut self, bit: usize) {
-        let Some(menu) = self.chrome.menu_mut() else {
-            return;
-        };
-        menu.hidden ^= 1 << bit;
-        menu.refilter();
-        let hidden = menu.hidden;
-        self.chrome.hide_usages(hidden);
-        self.redraw();
+        if self.chrome.toggle_usage(bit) {
+            self.redraw();
+        }
     }
 }

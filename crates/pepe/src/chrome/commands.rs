@@ -75,11 +75,6 @@ impl Chrome {
         self.usages_hidden
     }
 
-    /// Виды мест `hidden` скрыты.
-    pub(crate) fn hide_usages(&mut self, hidden: u8) {
-        self.usages_hidden = hidden;
-    }
-
     /// Место, открывшее открытое; `None` - забыть.
     pub(crate) fn put_opener(&mut self, opener: Option<(Source, OpenOverlay)>) {
         self.opener = opener;

@@ -265,7 +265,7 @@ mod tests {
             let menu = app.chrome.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.chrome.menu_mut().unwrap().picked = 2;
+            app.chrome.pick_menu_row(2);
             key(&mut app, NamedKey::Delete);
             assert_eq!(listed(&app).len(), 2);
         }

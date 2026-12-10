@@ -7,20 +7,22 @@ use pepe_core::{Command, Cursor};
 use winit::keyboard::Key;
 
 use crate::{
-    app::App,
+    app::{App, command},
     chrome::menu::{Kind, Menu},
     editor::commands::ScrollAfter,
     lang::{
         completion::{
-            Completing, Item, Pick, TypedPrefix, narrow, pick, place, server::items, shifted,
-            trigger, word_end,
+            Completing, Item, Pick, TypedPrefix,
+            insert::{Insertion, insertion},
+            narrow, place,
+            server::items,
+            shifted, trigger,
         },
         facts::PreviewAsk,
         syntax,
         syntax::{Language, Request},
         text_analysis::{Tokens, highlighter, piece_colorer},
     },
-    lsp,
     text::{Text, t},
     viewers::ViewKind,
 };
@@ -205,14 +207,7 @@ impl App {
         let asked = self.ask_completion();
         // Пока ответа нет, открытый список сужается по набранному; без сервера варианты -
         // слова файла.
-        let mut items = match self.chrome.menu_mut().map(|menu| &mut menu.kind) {
-            Some(Kind::Completion(completing))
-                if completing.file == file && completing.line == cursor.line =>
-            {
-                std::mem::take(&mut completing.items)
-            }
-            _ => Vec::new(),
-        };
+        let mut items = self.chrome.take_completion_items(&file, cursor.line);
         if !asked {
             items = (self.lang).near_words(&self.tabs[self.tabs.active()], prefix);
         }
@@ -296,46 +291,15 @@ impl App {
     /// клавиша идёт в текст как обычно: буква слова и Backspace оставляют список открытым,
     /// и он сужается по набранному, остальные его закрывают.
     pub(crate) fn completion_key(&mut self, key: &Key, plain: bool) -> bool {
-        let Some(menu) = self.chrome.menu_mut() else {
-            return false;
-        };
-        let Kind::Completion(completing) = &menu.kind else {
-            return false;
-        };
-        let (count, picked) = (completing.items.len(), menu.picked);
-        let moved = crate::editor::keys::pick(
-            key,
-            picked,
-            (count, crate::chrome::menu::FEW),
-            false,
-            |_| false,
-        );
-        match moved.map_or_else(|| pick(key, plain), Pick::Step) {
-            Pick::Step(picked) => {
-                menu.picked = picked;
-                menu.scroll.show(picked, crate::chrome::menu::FEW);
-                self.redraw();
-
-                true
-            }
-            Pick::Insert => {
-                self.choose_menu(None, false);
-
-                true
-            }
-            Pick::Keep => true,
-            Pick::Narrow => false,
-            Pick::Drop => {
-                self.close_menu();
-
-                true
-            }
-            Pick::Close => {
-                self.close_menu();
-
-                false
-            }
+        let step = command!(self.chrome, |chrome, _| chrome.completion_key(key, plain)).flatten();
+        match step {
+            Some(Pick::Step(_)) => self.redraw(),
+            Some(Pick::Insert) => self.choose_menu(None, false),
+            Some(Pick::Drop | Pick::Close) => self.close_menu(),
+            Some(Pick::Keep | Pick::Narrow) | None => {}
         }
+
+        !matches!(step, None | Some(Pick::Narrow | Pick::Close))
     }
 
     /// Вставляет вариант из строки `row` списка, а без неё - выбранный.
@@ -349,63 +313,12 @@ impl App {
         let Some(editor) = self.tabs.shown() else {
             return;
         };
-        let cursor = editor.cursor();
-        if editor.buffer().path() != completing.file || cursor.line != completing.line {
+        let Some(insertion) = insertion(editor, &completing, item) else {
             return;
-        }
-        // Позиции сервера - в единицах UTF-16. Правки в других местах (импорт класса) идут
-        // с конца файла к началу: место каждой следующей ими не сдвигается, а заменяемое слово
-        // сдвигается правками перед ним.
-        let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);
-        let from = (item.from).map(|units| {
-            chars(Cursor {
-                line: cursor.line,
-                column: units,
-            })
-            .column
-        });
-        let at = |cursor: Cursor| (cursor.line, cursor.column);
-        let mut edits: Vec<(Cursor, Cursor, String)> = (item.edits.iter())
-            .map(|(start, end, text)| (chars(*start), chars(*end), text.clone()))
-            .collect();
-        edits.sort_by_key(|(start, stop, _)| std::cmp::Reverse((at(*start), at(*stop))));
-        let mut word = Cursor {
-            line: cursor.line,
-            column: from.unwrap_or(completing.start).min(cursor.column),
         };
-        // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
-        let typed = editor.buffer().line(word.line, 0..word.column);
-        if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
-            word.column -= 1;
-        }
-        // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора.
-        let line = editor
-            .buffer()
-            .line(cursor.line, 0..editor.buffer().line_len(cursor.line));
-        let end = Cursor {
-            line: cursor.line,
-            column: word_end(&line, cursor.column),
-        };
-        let touches = |(start, stop, _): &(Cursor, Cursor, String)| {
-            at(*start) < at(end) && at(*stop) > at(word)
-        };
-        if edits.iter().any(touches) {
+        let Ok(Insertion { all, word, text }) = insertion else {
             return self.show_notice(t(Text::CompletionClash).into());
-        }
-        let text = match item.keyword {
-            true => format!("{} ", item.text),
-            false => item.text.clone(),
         };
-        let mut all = edits.clone();
-        all.push((word, end, text.clone()));
-        all.sort_by_key(|(start, stop, _)| std::cmp::Reverse((at(*start), at(*stop))));
-        // Слово сдвигают правки перед ним; правка за курсором его не сдвигает, даже вставка
-        // прямо у курсора.
-        for edit in &edits {
-            if at(edit.1) <= at(word) {
-                word = crate::lang::completion::moved(word, edit);
-            }
-        }
         // Отвергнутая правка (вопрос о файле, экран настроек) курсор не двигает.
         if !self.apply(Command::Replace(all), ScrollAfter::Stay) {
             return;

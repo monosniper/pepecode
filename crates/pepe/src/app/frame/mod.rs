@@ -11,7 +11,7 @@ use std::{
 use pepe_core::Editor;
 
 use crate::paint::{self, Canvas, Painter};
-use crate::{app::App, chrome::menu, viewers, viewers::pdf_viewer};
+use crate::{app::App, viewers, viewers::pdf_viewer};
 
 mod draw;
 #[cfg(test)]
@@ -162,9 +162,7 @@ impl App {
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
         let mut gliding = self.find.animate_list_scroll(now, hits_page, page);
-        if let Some(menu) = self.chrome.menu_mut() {
-            gliding |= menu.scroll.step(menu.count(), menu::FEW, now);
-        }
+        gliding |= self.chrome.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
         gliding | self.files.animate_scroll(now, tree_page)
     }

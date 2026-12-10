@@ -10,6 +10,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::chrome::menu::{Kind, Menu};
 use crate::text::{CountNoun, Phrase};
 
+pub(crate) mod insert;
 pub(crate) mod server;
 pub(crate) mod words;
 

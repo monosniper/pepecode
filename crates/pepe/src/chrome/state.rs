@@ -118,10 +118,6 @@ impl Chrome {
         self.menu.as_ref()
     }
 
-    pub(crate) fn menu_mut(&mut self) -> Option<&mut Menu> {
-        self.menu.as_mut()
-    }
-
     pub(crate) fn modal_shown(&self) -> bool {
         self.modal.is_some()
     }

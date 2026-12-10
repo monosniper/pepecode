@@ -9,6 +9,7 @@ mod requests;
 mod route;
 mod state;
 
+use component::command;
 pub(crate) use component::{Component, Effects, Handles};
 pub(crate) use effect::Effect;
 
