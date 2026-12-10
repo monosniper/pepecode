@@ -19,6 +19,8 @@ pub const LOG_THREAD: &str = "журнал";
 /// Предохранитель: столько паник за `SPAN` - выход.
 const PANIC_LIMIT: usize = 3;
 const SPAN: Duration = Duration::from_secs(10);
+/// Предел эффектов на одно событие цикла: больше - цикл сообщений, обработка как паника события.
+const EFFECT_LIMIT: usize = 10_000;
 
 /// Куда фоновый поток сообщает о своей панике: имя потока.
 static REPORT: OnceLock<Proxy<String>> = OnceLock::new();
@@ -143,15 +145,34 @@ impl PanicCounter {
 }
 
 /// Предохранитель цикла событий, ошибка, с которой цикл завершается, и выход без ошибки:
-/// цикл читает их после каждого события.
+/// цикл читает их после каждого события; счёт эффектов события.
 #[derive(Default)]
 pub(crate) struct Fuse {
     panics: PanicCounter,
     error: Option<Box<dyn std::error::Error>>,
     leaving: bool,
+    effects: usize,
 }
 
 impl Fuse {
+    /// Началось событие цикла: его эффекты считаются с нуля.
+    pub(crate) fn event_began(&mut self) {
+        self.effects = 0;
+    }
+
+    /// Исполняется ещё один эффект события; `false` - предел превышен, счёт снова с нуля
+    /// (эффекты обработки этой паники считаются отдельно).
+    pub(crate) fn spend(&mut self) -> bool {
+        self.effects += 1;
+        if self.effects <= EFFECT_LIMIT {
+            return true;
+        }
+        log!("больше {EFFECT_LIMIT} эффектов за событие: цикл сообщений");
+        self.effects = 0;
+
+        false
+    }
+
     /// Паника в `now`; `true` - череда: ошибка выхода поставлена.
     pub(crate) fn panicked(&mut self, now: Instant) -> bool {
         if !self.panics.register_panic(now) {
