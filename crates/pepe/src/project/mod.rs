@@ -14,63 +14,12 @@ use std::{
     process::Command,
 };
 
-use crate::app::{App, Event, Proxy};
+use crate::app::{Event, Proxy};
 use crate::infra::util::{STATE, read_regular};
-use crate::text::{Phrase, Text, t};
+use crate::text::Phrase;
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
-
-impl App {
-    /// Открыть проект в этом окне (меню проекта, стартовый экран, диалог выбора папки) -
-    /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
-    /// закрываются.
-    pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.tabs.any_dirty() {
-            return self.show_notice(t(Text::SaveBeforeProject).into());
-        }
-        self.keep(crate::project::session::SaveTiming::Now);
-        let all: Vec<PathBuf> = (self.tabs.iter())
-            .map(|editor| editor.buffer().path().to_owned())
-            .collect();
-        self.drop_tabs(&all);
-        self.tabs.reset_panes();
-        self.hide_listing();
-        self.close_setup();
-        self.history.clear();
-        self.painter.forget_rows();
-        self.open_project(root);
-    }
-
-    /// Открывает проект в этом окне и запоминает его среди недавних.
-    pub(crate) fn open_project(&mut self, root: PathBuf) {
-        log!("проект {}", root.display());
-        // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
-        // останавливает, иначе следующий файл ждал бы полной индексации заново.
-        // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.lang.forget_checks();
-        self.stop_servers();
-        self.find.forget_project();
-        self.files.open_project(root.clone());
-        self.show_panel();
-        self.split.project = true;
-        self.list(root.clone(), false);
-        self.session.session_read = false;
-        self.session.forget_places();
-        self.recall_session();
-        self.git(crate::vcs::Git::Project(root.clone()));
-        // Свои проверки проходят по области из настроек.
-        self.check_scope();
-        self.survey_project();
-        self.send(|app| &mut app.session, welcome::Project::Opened(root));
-        if let Some(surface) = &self.surface {
-            surface.window().set_title(&self.files.title());
-        }
-        self.point();
-        self.update_cursor_icon();
-        self.redraw();
-    }
-}
 
 /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
 /// просматривается. Без проекта кнопок нет.
@@ -131,7 +80,7 @@ pub(super) fn recent() -> Vec<PathBuf> {
     parse(&listed.unwrap_or_default())
 }
 
-fn parse(listed: &[u8]) -> Vec<PathBuf> {
+pub(crate) fn parse(listed: &[u8]) -> Vec<PathBuf> {
     let lines = listed.split(|&byte| byte == b'\n');
 
     lines
@@ -236,7 +185,7 @@ mod tests {
     }
 
     /// Окно без проекта со стартовым экраном недавних `/a`, `/b`, `/c`; выбран `/b`.
-    fn welcome() -> super::App {
+    fn welcome() -> crate::app::App {
         let (mut app, _events) = crate::app::tests::headless();
         app.session.recent = ["/a", "/b", "/c"]
             .map(|path| (PathBuf::from(path), path.to_owned()))
@@ -247,7 +196,7 @@ mod tests {
     }
 
     /// Delete на выбранной строке стартового экрана.
-    fn forget_picked(app: &mut super::App) {
+    fn forget_picked(app: &mut crate::app::App) {
         let key = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete);
         app.project(welcome::Project::WelcomeKey {
             key,
@@ -256,7 +205,7 @@ mod tests {
         });
     }
 
-    fn listed(app: &super::App) -> Vec<&Path> {
+    fn listed(app: &crate::app::App) -> Vec<&Path> {
         (app.session.recent.iter())
             .map(|(path, _)| path.as_path())
             .collect()
@@ -267,16 +216,17 @@ mod tests {
         use crate::paint::{Target, WelcomeSpot};
         use winit::keyboard::{Key, NamedKey, NativeKeyCode, PhysicalKey};
         let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
-        let key =
-            |app: &mut super::App, named| app.menu_key(&Key::Named(named), None, (physical, false));
+        let key = |app: &mut crate::app::App, named| {
+            app.menu_key(&Key::Named(named), None, (physical, false))
+        };
         // Пункт меню по правой кнопке: Enter или Delete.
-        fn menu(app: &mut super::App, named: NamedKey) {
+        fn menu(app: &mut crate::app::App, named: NamedKey) {
             app.mouse.set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
             let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
             app.menu_key(&Key::Named(named), None, (physical, false));
         }
-        let welcome_paths: [fn(&mut super::App); 4] = [
+        let welcome_paths: [fn(&mut crate::app::App); 4] = [
             // Крестик строки.
             |app| {
                 app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));

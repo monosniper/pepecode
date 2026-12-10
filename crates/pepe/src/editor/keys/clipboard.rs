@@ -1,115 +1,16 @@
 //! Обмен с буфером обмена: Ctrl+C, Ctrl+X, Ctrl+V, копирование строки и ответ на вставку.
 
-use pepe_core::{Command, Editor};
+use pepe_core::Editor;
 
-use crate::text::{Phrase, Text, t};
-use crate::{
-    app::{App, PasteTarget, Place},
-    editor::commands::ScrollAfter,
-};
+use crate::app::Place;
+use crate::text::{Text, t};
 
 pub(crate) const CLIPBOARD_BUSY: &str = t(Text::ClipboardBusy);
 
-pub(super) const PASTE_DROPPED: &str = t(Text::PasteDropped);
-
-impl App {
-    /// Ctrl+C, Ctrl+X и Ctrl+V.
-    pub(crate) fn exchange(&mut self, letter: char) {
-        let (Some(clipboard), Some(editor)) = (&self.clipboard, self.tabs.shown()) else {
-            return;
-        };
-        match exchange(letter, self.pasting.is_some(), editor.has_selection()) {
-            Exchange::Paste if !self.editable() => {
-                self.show_notice(t(Text::PasteNotEditable).into());
-            }
-            Exchange::Paste => {
-                self.pasting = Some(PasteTarget::Editor(place(editor)));
-                clipboard.paste();
-            }
-            Exchange::Copy { cut: true } if !self.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
-            }
-            Exchange::Copy { cut } => {
-                if let Some(text) = editor.selected_text() {
-                    clipboard.copy(text);
-                    self.line_copy = None;
-                }
-                // Курсоры без выделения ничего не стирают.
-                if cut {
-                    self.apply_silently(Command::Insert(String::new()), ScrollAfter::Reveal);
-                }
-            }
-            Exchange::Line { cut: true } if !self.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
-            }
-            Exchange::Line { cut } => {
-                let text = editor.line_text();
-                clipboard.copy(text.clone());
-                self.copy_line(text, cut);
-            }
-            Exchange::Busy => self.show_notice(CLIPBOARD_BUSY.into()),
-        }
-    }
-
-    /// Строки курсоров `text` уже в буфере обмена: они помечаются строчной копией и при `cut`
-    /// удаляются, иначе строка единственного курсора выделяется.
-    pub(super) fn copy_line(&mut self, text: String, cut: bool) {
-        self.line_copy = Some(text);
-        match (cut, self.tabs.shown()) {
-            (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
-            (false, Some(editor)) if editor.caret_count() == 1 => {
-                self.select_line(editor.cursor().line)
-            }
-            (false, Some(_)) => {}
-            (false, None) => {}
-        }
-    }
-
-    /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
-    /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
-    pub(crate) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
-        let asked = match self.pasting.take() {
-            // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
-            // открыта.
-            Some(PasteTarget::Prompt(id)) => {
-                if let (Some(prompt), Ok(Some(text))) = (self.find.prompt_mut(), &pasted)
-                    && prompt.id == id
-                {
-                    prompt
-                        .typing()
-                        .insert(text.lines().next().unwrap_or_default().trim());
-                    self.refresh();
-                }
-                return;
-            }
-            Some(PasteTarget::Editor(place)) => place,
-            // Ответ, которого никто не ждёт.
-            None => return,
-        };
-        let now = self.tabs.shown().map(place);
-        match pasted {
-            // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
-            // вслепую, а найденные вхождения устарели бы.
-            Ok(Some(text))
-                if Some(&asked) == now.as_ref()
-                    && !self.files.browsing()
-                    && !self.find.typing() =>
-            {
-                let command = match asked.3 {
-                    None if self.line_copy.as_ref() == Some(&text) => Command::InsertLine(text),
-                    _ => Command::Insert(text),
-                };
-                self.apply_silently(command, ScrollAfter::Reveal);
-            }
-            Ok(Some(_)) => self.show_notice(PASTE_DROPPED.into()),
-            Ok(None) => {}
-            Err(error) => self.fail(Phrase::Clipboard(&error).to_string()),
-        }
-    }
-}
+pub(crate) const PASTE_DROPPED: &str = t(Text::PasteDropped);
 
 /// Место, в которое вставка легла бы сейчас.
-pub(super) fn place(editor: &Editor) -> Place {
+pub(crate) fn place(editor: &Editor) -> Place {
     (
         editor.buffer().path().to_owned(),
         editor.state(),
@@ -148,7 +49,10 @@ pub(crate) fn exchange(letter: char, busy: bool, selected: bool) -> Exchange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::PasteTarget;
     use crate::app::tests::{text, with_tab};
+    use crate::editor::commands::ScrollAfter;
+    use pepe_core::Command;
     use pepe_core::Motion;
 
     #[test]
