@@ -182,7 +182,11 @@ impl App {
             }
             (PendingRequest::Parent(file, interface), _) => {
                 let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
-                self.answered_interface(file, interface, places);
+                self.answered_parent(file, interface, places);
+            }
+            (PendingRequest::Heirs(file, class), _) => {
+                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
+                self.answered_heirs(file, class, places);
             }
             (PendingRequest::Places(file, revision, method, at, from), failure) => {
                 let answer = match failure {

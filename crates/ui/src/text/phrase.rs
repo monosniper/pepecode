@@ -187,6 +187,15 @@ pub enum Phrase<'a> {
     NoServerFor(&'a dyn Display),
     Opening(&'a dyn Display),
     OnlyInLibraries(usize),
+    Overrides {
+        owner: &'a str,
+        method: &'a str,
+    },
+    Implements {
+        owner: &'a str,
+        method: &'a str,
+    },
+    OverriddenIn(usize),
     Deprecated(&'a dyn Display),
     NoGrammarFile(&'a dyn Display),
     GrammarFailed {

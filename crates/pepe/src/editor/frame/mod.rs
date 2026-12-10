@@ -41,14 +41,14 @@ impl App {
     }
 
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
-    /// интерфейсу. Их хватает проверке попадания указателя.
+    /// родителям и наследникам. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::TextDecorations {
         let parsed = self.lang.text_facts(editor.buffer().path());
 
         parsed.map_or_else(Default::default, |parsed| paint::TextDecorations {
             foldable: Arc::clone(&parsed.foldable),
             contracts: Arc::clone(&parsed.contracts),
-            interface_mark_lines: Arc::clone(&parsed.interface_mark_lines),
+            method_signs: Arc::clone(&parsed.method_signs),
             docs: Arc::clone(&parsed.docs.blocks),
             ..paint::TextDecorations::default()
         })

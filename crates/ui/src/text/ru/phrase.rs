@@ -196,6 +196,13 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
         Phrase::Opening(url) => write!(f, "открываю {url}"),
         Phrase::OnlyInLibraries(hidden) => write!(f, "реализации только в библиотеках: {hidden}"),
+        Phrase::Overrides { owner, method } => write!(f, "Переопределяет {owner}::{method}"),
+        Phrase::Implements { owner, method } => write!(f, "Реализует {owner}::{method}"),
+        Phrase::OverriddenIn(classes) => write!(
+            f,
+            "Переопределён в {classes} {}",
+            plural(classes, ["классе", "классах", "классах"])
+        ),
         Phrase::Overload(at, of) => write!(f, "{at} из {of}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {

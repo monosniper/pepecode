@@ -22,7 +22,7 @@ pub(crate) mod text_analysis;
 pub(crate) use state::Lang;
 
 impl App {
-    /// Событие языка текста: проверки, подсказка, подсветка, интерфейсы, предпросмотр.
+    /// Событие языка текста: проверки, подсказка, подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
@@ -34,9 +34,8 @@ impl App {
             LangEvent::Highlighted(path, revision, colored) => {
                 self.colored(path, revision, colored)
             }
-            LangEvent::InterfaceFound(file, interface, parent) => {
-                self.interface_found(file, interface, parent)
-            }
+            LangEvent::ParentFound(file, name, parent) => self.parent_found(file, name, parent),
+            LangEvent::HeirsFound(file, class, heirs) => self.heirs_found(file, class, heirs),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }

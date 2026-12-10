@@ -1,4 +1,4 @@
-//! Колонка номеров строк и её знаки: реализации, git-полоса, свёртка.
+//! Колонка номеров строк и её знаки: реализации и наследование, git-полоса, свёртка.
 
 use super::VisibleRow;
 use crate::paint::{
@@ -14,6 +14,26 @@ pub(in crate::paint) const MARK: f32 = 18.0;
 pub(in crate::paint) const GIT: f32 = 8.0;
 pub(in crate::paint) const FOLD: f32 = 14.0;
 pub(in crate::paint) const TEXT_PAD: f32 = 6.0;
+
+/// Знак у метода: вверх - к методу родителя (интерфейса или класса), вниз - к наследникам,
+/// которые его переопределяют; синий - есть наследование классов, зелёный - только
+/// интерфейсы. Подсказка - что знак значит.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MethodSign {
+    pub line: usize,
+    pub up: bool,
+    pub inherited: bool,
+    pub tip: std::sync::Arc<str>,
+}
+
+impl TextDecorations {
+    /// Знак у метода на строке `line`.
+    pub fn method_sign(&self, line: usize) -> Option<&MethodSign> {
+        let at = (self.method_signs).binary_search_by_key(&line, |sign| sign.line);
+
+        at.ok().map(|at| &self.method_signs[at])
+    }
+}
 
 /// Ширина колонки номеров строк файла с номерами из `digits` цифр шириной `cell`.
 fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
@@ -100,14 +120,29 @@ pub(in crate::paint) fn margin(
                 color,
             );
         };
-    // Стрелка вниз - к реализациям, вверх - к методу интерфейса.
+    // Стрелка вниз - к реализациям и наследникам, вверх - к методу родителя.
     let down = (decor
         .contracts
         .get(decor.contracts.partition_point(|mark| mark.line < index)))
     .is_some_and(|mark| mark.line == index);
-    if down || decor.interface_mark_lines.binary_search(&index).is_ok() {
-        let icon = if down { Icon::ImplDown } else { Icon::ImplUp };
-        sign(canvas, (icon, Size::S16), column, MARK, theme.success);
+    let shown = match (decor.method_sign(index), down) {
+        (Some(method), _) => Some((
+            if method.up {
+                Icon::ImplUp
+            } else {
+                Icon::ImplDown
+            },
+            if method.inherited {
+                theme.info
+            } else {
+                theme.success
+            },
+        )),
+        (None, true) => Some((Icon::ImplDown, theme.success)),
+        (None, false) => None,
+    };
+    if let Some((icon, color)) = shown {
+        sign(canvas, (icon, Size::S16), column, MARK, color);
     }
     if folded.is_some() || foldable {
         let icon = match folded {

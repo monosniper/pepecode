@@ -142,18 +142,24 @@ impl Lang {
         self.defs.declared.keys().cloned().collect()
     }
 
-    /// Сервер с номером запуска `id` остановлен: вопросы об интерфейсах без ответа забываются,
-    /// отдаются файлы его замечаний.
+    /// Сервер с номером запуска `id` остановлен: вопросы о родителях и наследниках без ответа
+    /// забываются, отдаются файлы его замечаний.
     pub(crate) fn forget_server(&mut self, id: u64) -> HashMap<PathBuf, Vec<Problem>> {
-        self.defs.interfaces.retain(|_, parent| parent.is_some());
+        self.forget_unanswered();
         self.problems.served.remove(&id).unwrap_or_default()
     }
 
     /// Все серверы остановлены: их замечания и сведения о методах забываются.
     pub(crate) fn unserve_all(&mut self) {
-        self.defs.interfaces.retain(|_, parent| parent.is_some());
+        self.forget_unanswered();
         self.defs.declared.clear();
         self.problems.served.clear();
+    }
+
+    /// Вопросы о родителях и наследниках, на которые нет ответа, забываются: их зададут снова.
+    fn forget_unanswered(&mut self) {
+        self.defs.parents.retain(|_, parent| parent.is_some());
+        self.defs.heirs.retain(|_, heirs| heirs.is_some());
     }
 
     /// Серверы забыли файл `file`: их замечания о нём снимаются.
@@ -167,7 +173,8 @@ impl Lang {
     /// проверок остаются: они о файле на диске.
     pub(crate) fn forget_file(&mut self, path: &Path) {
         self.text_facts.remove(path);
-        self.defs.interfaces.retain(|(file, _), _| file != path);
+        self.defs.parents.retain(|(file, _), _| file != path);
+        self.defs.heirs.retain(|(file, _), _| file != path);
         self.problems.underlined.remove(path);
         self.signature.take_if(|shown| shown.file == path);
         self.symbols.remove(path);

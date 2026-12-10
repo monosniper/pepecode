@@ -40,7 +40,7 @@ pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
 pub use editor::tabs::{TAB_ROWS, tab_row_top};
-pub use editor::text::cursor_column;
+pub use editor::text::{MethodSign, cursor_column};
 use editor::text::{Row, rows_from};
 pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};
 pub(crate) use glyphs::Font;
@@ -249,8 +249,8 @@ pub struct TextDecorations {
     pub foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
     pub contracts: Arc<crate::syntax::Contracts>,
-    /// Строки методов, реализующих метод интерфейса: у них знак перехода к нему.
-    pub interface_mark_lines: Arc<Vec<usize>>,
+    /// Знаки у методов с родителем или наследниками, по порядку строк.
+    pub method_signs: Arc<Vec<MethodSign>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
