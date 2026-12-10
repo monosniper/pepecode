@@ -153,6 +153,7 @@ impl Grep {
                 let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
 
                 crate::paint::GrepRow::File {
+                    path: &line.path,
                     name: file,
                     dir,
                     count,

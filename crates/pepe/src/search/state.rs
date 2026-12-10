@@ -80,6 +80,7 @@ impl Finder {
         let (name, dir) = hit.parts(root_name);
 
         paint::FileRow {
+            path: hit.path().unwrap_or(std::path::Path::new("")),
             name,
             dir,
             letters: &hit.letters,

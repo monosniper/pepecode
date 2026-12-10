@@ -1,9 +1,6 @@
 //! Панель файлов в кадре: дерево или список найденного между шапкой и подвалом.
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::path::Path;
 
 use pepe_core::{Editor, Tree};
 
@@ -20,13 +17,7 @@ pub(crate) fn paint_panel(
     scale: f32,
     (find, tree, file_ops): (&Finder, &Tree, &FileOps),
     head: paint::Head,
-    (editor, found, browsing, reviewed, drop_row): (
-        Option<&Editor>,
-        Option<&Path>,
-        bool,
-        &HashSet<PathBuf>,
-        Option<usize>,
-    ),
+    (editor, found, browsing, drop_row): (Option<&Editor>, Option<&Path>, bool, Option<usize>),
 ) {
     // Дерево и список занимают панель между шапкой и подвалом.
     let above = match head.segments.is_empty() {
@@ -53,7 +44,6 @@ pub(crate) fn paint_panel(
             shown,
             found,
             focused: browsing,
-            changed: reviewed,
             drop: drop_row,
             cut: file_ops.cut(),
         };

@@ -27,8 +27,10 @@ const TALL: f32 = 36.0;
 const ROW_GAP: f32 = 1.0;
 const FILES_ROWS: usize = 10;
 
-/// Строка списка поиска файла: имя, каталог и номера символов набранного в имени.
+/// Строка списка поиска файла: путь (по нему цвет имени), имя, каталог и номера символов
+/// набранного в имени.
 pub struct FileRow<'a> {
+    pub path: &'a std::path::Path,
     pub name: &'a str,
     pub dir: &'a str,
     pub letters: &'a [usize],
@@ -227,7 +229,8 @@ impl Painter {
             let top = Face::Plain.centered(y, tall, scale);
             let room = sides.1 - 8.0 * scale - x;
             let name = self.fit(Face::Plain, row.name, room, scale);
-            let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), theme.text);
+            let color = self.name_color(row.path, false, theme.text);
+            let wrote = self.write(list, scale, Face::Plain, &*name, (x, top), color);
             self.underline(list, scale, Face::Plain, (&name, row.letters), (x, top));
             let from = x + wrote + 8.0 * scale;
             let dir = self.fit_start(Face::Small, row.dir, sides.1 - 8.0 * scale - from, scale);
@@ -270,6 +273,7 @@ mod tests {
             selection: None,
         };
         let row = |_| GrepRow::File {
+            path: std::path::Path::new("/p/src/a.rs"),
             name: "a.rs",
             dir: "src",
             count: 1,
@@ -328,6 +332,7 @@ mod tests {
         );
         // Окно поиска файла: строки по 36 с промежутком 1.
         let file = |_| FileRow {
+            path: std::path::Path::new("/p/src/a.rs"),
             name: "a.rs",
             dir: "src",
             letters: &[],

@@ -94,7 +94,7 @@ impl App {
     }
 
     /// Срабатывают наступившие сроки (проверка после набора, правка языковому серверу, подсказка
-    /// о слове, подсказка под указателем); возвращает ближайший оставшийся: к нему цикл событий проснётся.
+    /// о слове, подсказка под указателем, состояния файлов в git); возвращает ближайший оставшийся: к нему цикл событий проснётся.
     fn timers(&mut self) -> Option<Instant> {
         let now = Instant::now();
         if self.lang.hover_due(now) {
@@ -113,6 +113,7 @@ impl App {
         if self.mouse.take_due_tip(now) {
             self.redraw();
         }
+        self.status_due(now);
         let next_pause = self.flush_typing_pauses(now);
         let unfold = self.unfold_due(now);
         let hint = self.told_due(now);
@@ -125,6 +126,7 @@ impl App {
             .chain(self.talk.retext_at())
             .chain(unfold)
             .chain(self.mouse.tip_due_at())
+            .chain(self.review.status_at())
             .min()
     }
 

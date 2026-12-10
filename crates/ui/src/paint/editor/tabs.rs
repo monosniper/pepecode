@@ -1,11 +1,6 @@
 //! Вкладки: ряды, место броска вкладки, раскладка соседей при протяжке (`tab_spread`),
 //! призрак вкладки.
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
-
 use pepe_core::Editor;
 
 use crate::paint::{
@@ -275,8 +270,8 @@ impl Painter {
     /// цвете листа с чертой над ней, яркой, пока клавиши у редактора (`focused`); в нижнем
     /// видимом ряду она срастается с листом.
     /// Вкладки - часть общего ряда с номера `first`: по нему подсветка под указателем.
-    /// У файла с несохранёнными правками на месте знака закрытия точка; имена из `marked`
-    /// написаны цветом изменённого, имена файлов не из проекта `root` смещены к цвету чужого. Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
+    /// У файла с несохранёнными правками на месте знака закрытия точка; цвет имени - по пути
+    /// (`name_color`). Вкладка сдвинута на свой `shifts` по горизонтали и вертикали, вкладка `hidden`
     /// (протягиваемая) не рисуется.
     /// В карте попаданий: вкладки - `Target::Tab` (роли `Tab` и `Button`), у вкладки под
     /// указателем подсказка `tip`.
@@ -288,10 +283,8 @@ impl Painter {
         tabs: &[Editor],
         (active, top, first): (usize, usize, usize),
         focused: bool,
-        marked: &HashSet<PathBuf>,
         (shifts, hidden): (&[(f32, f32)], Option<usize>),
         tip: Option<&str>,
-        root: &Path,
     ) {
         let theme = self.theme;
         let Area { width, height, .. } = canvas.area;
@@ -354,14 +347,7 @@ impl Painter {
             } else {
                 theme.muted
             };
-            let path = editor.buffer().path();
-            let color = if marked.contains(path) {
-                theme.modified
-            } else if pepe_core::is_outside_project(path, root) {
-                crate::paint::blend(color, theme.foreign, 170)
-            } else {
-                color
-            };
+            let color = self.name_color(editor.buffer().path(), false, color);
             // Знак закрытия виден у показанной вкладки и под указателем; под самим указателем
             // он на подложке и ярче.
             let closing = self.hover == Target::Tab(first + index, true);
@@ -582,10 +568,8 @@ mod tests {
                 &tabs,
                 (active, 0, 0),
                 true,
-                &HashSet::new(),
                 (&[], None),
                 None,
-                Path::new("/"),
             );
             (0..tabs.len())
                 .map(|index| painter.hits().find(Target::Tab(index, false)).unwrap().rect)
@@ -642,17 +626,7 @@ mod tests {
             painter.begin();
             let mut canvas = Canvas::new(&mut pixels, 5000, area);
             let places = (active, top, 0);
-            painter.tabs(
-                &mut canvas,
-                1.0,
-                &tabs,
-                places,
-                true,
-                &HashSet::new(),
-                (&[], None),
-                None,
-                Path::new("/"),
-            );
+            painter.tabs(&mut canvas, 1.0, &tabs, places, true, (&[], None), None);
             match painter.hits().at((x, y)).map(|hit| hit.target) {
                 Some(Target::Tab(index, close)) => Some((index, close)),
                 _ => None,
@@ -716,18 +690,8 @@ mod tests {
         painter.hover(second);
         painter.begin();
         let canvas = &mut Canvas::new(&mut pixels, 1000, area);
-        let (marked, tip) = (HashSet::new(), Some("src/b.rs"));
-        painter.tabs(
-            canvas,
-            1.0,
-            &tabs,
-            (0, 0, 0),
-            true,
-            &marked,
-            (&[], None),
-            tip,
-            Path::new("/"),
-        );
+        let tip = Some("src/b.rs");
+        painter.tabs(canvas, 1.0, &tabs, (0, 0, 0), true, (&[], None), tip);
         let tip_of = |target| painter.hits().find(target).and_then(|hit| hit.tip.clone());
         assert_eq!(tip_of(second), Some(Tip::Text("src/b.rs".into())));
         assert_eq!(tip_of(Target::Tab(0, false)), None);

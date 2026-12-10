@@ -181,6 +181,8 @@ impl App {
             caret: *caret,
         };
         backdrop(painter, &mut sheet, &parts);
+        let folders = chrome.settings().changed_folders;
+        painter.names(files.tree().root(), review.statuses(), folders);
         pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, chrome));
         pane::preview(painter, &mut sheet, &scene, &parts);
         bars::tabs(painter, &mut sheet, (&scene, &parts), (viewers, mouse));

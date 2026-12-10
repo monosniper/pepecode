@@ -211,6 +211,7 @@ impl App {
         };
         let shown = |dir: &Path| {
             dir == self.files.tree.root()
+                || *dir == self.files.tree.root().join(".git")
                 || (self.files.tree.nodes().iter()).any(|node| node.open && node.path == dir)
                 || (self.tabs.iter()).any(|editor| editor.buffer().path().parent() == Some(dir))
         };
@@ -233,6 +234,7 @@ impl App {
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));
         self.invalidate(&sorted, lost);
+        self.status_soon();
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.

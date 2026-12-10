@@ -31,7 +31,6 @@ pub(super) fn tabs(
     let own = &scene.own;
     let mut strip = sheet.pixels.canvas(tabs_area);
     let places = (tabs.active.saturating_sub(own.start), tabs.top, own.start);
-    let marked = parts.review.reviewed();
     let ghost = tabs.tab_animation.ghost.map(|(index, _)| index);
     let moved = |span: &Range<usize>| {
         let shifts = tabs.tab_animation.shifts.get(span.clone()).unwrap_or(&[]);
@@ -49,7 +48,7 @@ pub(super) fn tabs(
         }
         _ => None,
     };
-    let (tab_tip, root) = (tab_tip.as_deref(), files.tree().root());
+    let tab_tip = tab_tip.as_deref();
     let shown_tabs = &tabs.list[own.clone()];
     painter.tabs(
         &mut strip,
@@ -57,10 +56,8 @@ pub(super) fn tabs(
         shown_tabs,
         places,
         focused,
-        marked,
         moved(own),
         tab_tip,
-        root,
     );
     if let (Some((layout, index)), Some(other)) = (&scene.other_parts, &scene.other) {
         let editor = &tabs.list[*index];
@@ -90,10 +87,8 @@ pub(super) fn tabs(
             others,
             places,
             false,
-            marked,
             moved(span),
             tab_tip,
-            root,
         );
     }
     if let Some(area) = scene.drop_zone {
@@ -122,13 +117,7 @@ pub(super) fn panel(
         scale,
         (parts.find, files.tree(), parts.file_ops),
         scene.head.view(),
-        (
-            editor,
-            files.found(),
-            files.browsing(),
-            parts.review.reviewed(),
-            scene.drop_row,
-        ),
+        (editor, files.found(), files.browsing(), scene.drop_row),
     );
     let problems = (scene.shown_decor.problems.iter()).fold((0, 0), |(errors, warnings), place| {
         match place.3 {

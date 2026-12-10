@@ -115,6 +115,12 @@ impl App {
                         Control::Toggle(now.inlays),
                         RowAction::Inlays,
                     ),
+                    row(
+                        t(Text::ChangedFolders),
+                        t(Text::ChangedFoldersNote),
+                        Control::Toggle(now.changed_folders),
+                        RowAction::ChangedFolders,
+                    ),
                 ]
             }
             LANGUAGES => {

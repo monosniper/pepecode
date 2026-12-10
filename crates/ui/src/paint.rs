@@ -300,6 +300,13 @@ pub struct Painter {
     /// Файлы с замечаниями по порядку путей и есть ли ошибка: их имена во вкладках и в дереве
     /// подчёркнуты волной цвета худшего уровня.
     flagged: Arc<Vec<(std::path::PathBuf, bool)>>,
+    /// Корень проекта, состояния файлов в git и красить ли папки с изменениями внутри: цвет
+    /// имён (`name_color`).
+    names: (
+        std::path::PathBuf,
+        Arc<crate::git_status::GitStatuses>,
+        bool,
+    ),
     /// Значок приложения для заголовка окна и он же, уменьшенный до стороны в пикселях.
     favicon: Option<Picture>,
     favicon_scaled: Option<(usize, Vec<u32>)>,
@@ -367,6 +374,7 @@ impl Painter {
             icons: kit::Rasters::default(),
             theme: Theme::DARK,
             flagged: Arc::default(),
+            names: Default::default(),
             favicon: None,
             favicon_scaled: None,
             links: Vec::new(),
@@ -468,6 +476,20 @@ impl Painter {
     /// Задаёт файлы с замечаниями и есть ли среди них ошибка.
     pub fn flagged(&mut self, flagged: Arc<Vec<(std::path::PathBuf, bool)>>) {
         self.flagged = flagged;
+    }
+
+    /// Задаёт корень проекта `root` и состояния его файлов в git для цвета имён; `folders` -
+    /// красить папки с изменениями внутри.
+    pub fn names(
+        &mut self,
+        root: &std::path::Path,
+        statuses: Arc<crate::git_status::GitStatuses>,
+        folders: bool,
+    ) {
+        if self.names.0 != root {
+            self.names.0 = root.to_owned();
+        }
+        (self.names.1, self.names.2) = (statuses, folders);
     }
 
     /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни

@@ -302,7 +302,8 @@ impl crate::app::App {
             }
             VcsEvent::BlameReady(path, asked, lines) => self.blame_ready(path, asked, lines),
             VcsEvent::ReviewChangedLines(path, lines) => self.marked(path, lines),
-            VcsEvent::ReviewFiles(hits) => self.reviewed(hits),
+            VcsEvent::ReviewFiles(hits, statuses) => self.reviewed(hits, statuses),
+            VcsEvent::Statuses(asked, statuses) => self.statuses_ready(asked, statuses),
         }
     }
 }
