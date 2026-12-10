@@ -13,3 +13,5 @@ zeno = { version = "0.3", default-features = false, features = ["eval", "std"] }
 # Список нарисованного за кадр для проверок вида в тестах (`paint::drawn`).
 [features]
 drawn = []
+# Замеры времени для инструмента замеров (`pepe --measure`).
+measure = []

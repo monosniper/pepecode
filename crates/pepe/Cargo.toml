@@ -22,6 +22,10 @@ zip = { version = "9.9", default-features = false, features = ["deflate"] }
 zune-core = { version = "0.5", default-features = false, features = ["std"] }
 zune-jpeg = { version = "0.5", default-features = false, features = ["std"] }
 
+# Инструмент замеров времени: `pepe --measure` в сборке с этой возможностью (профиль `measure`).
+[features]
+measure = ["pepe-ui/measure"]
+
 [target.'cfg(target_os = "linux")'.dependencies]
 inotify = { version = "0.11", default-features = false }
 

@@ -67,4 +67,6 @@ cargo fmt --all --check
 cargo clippy --all-targets
 ```
 
+Замеры времени (кадр редактора, перенос, дополнение, грамматики) - вне тестов: `cargo run --profile measure -p pepe --features measure -- --measure` печатает таблицу "замер - p50/p99 - порог - итог", при превышении порога код выхода 1. Пороги - постоянные рядом с замерами (`crates/ui/src/paint/measure.rs`, `crates/pepe/src/measure.rs`).
+
 Установка для текущего пользователя (команда `pepe` в `~/.local/bin`, ярлык в меню приложений): `./install.sh`.

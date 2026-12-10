@@ -16,7 +16,7 @@ use crate::{
 };
 
 mod server;
-mod words;
+pub(crate) mod words;
 
 use server::items;
 pub(crate) use words::PhraseCache;

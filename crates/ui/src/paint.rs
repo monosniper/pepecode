@@ -23,6 +23,8 @@ mod files;
 mod glyphs;
 mod kit;
 mod lang;
+#[cfg(feature = "measure")]
+pub mod measure;
 mod search;
 mod vcs;
 mod viewers;
