@@ -35,10 +35,8 @@ pub(crate) enum PendingRequest {
     /// Мест определения, реализации или использования для файла с этим номером текста,
     /// точка, у которой встанет список мест, и место, о котором спросили.
     Places(PathBuf, u64, Places, Spot, Cursor),
-    /// Определения родителя (интерфейса или класса), названного в файле: файл и имя.
-    Parent(PathBuf, String),
-    /// Наследников класса файла: файл и имя класса.
-    Heirs(PathBuf, String),
+    /// Иерархии типов ради знаков у методов.
+    Hierarchy(crate::lang::code_nav::Step),
     /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
     /// слова в символах.
     Target(PathBuf, u64, (usize, usize, usize)),
@@ -66,8 +64,7 @@ pub(crate) struct Question {
     pub(crate) language: Language,
     pub(crate) file: PathBuf,
     pub(crate) revision: u64,
-    /// Текст файла; `None` - файл не открыт во вкладке, сервер читает его с диска.
-    pub(crate) text: Option<Snapshot>,
+    pub(crate) text: Snapshot,
     /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
     pub(crate) position: (usize, usize),
     /// Место вопроса в символах.
@@ -90,35 +87,8 @@ impl Question {
             language,
             file: buffer.path().to_owned(),
             revision: buffer.revision(),
-            text: Some(buffer.snapshot()),
+            text: buffer.snapshot(),
             position: (at.line, before.encode_utf16().count()),
-            at,
-        }
-    }
-}
-
-impl Question {
-    /// Вопрос вида `kind` о месте `at` файла `file` на диске, не открытого во вкладке.
-    pub(crate) fn on_disk(
-        file: PathBuf,
-        language: Language,
-        kind: Kind,
-        at: crate::lang::syntax::Place,
-    ) -> Self {
-        let at = Cursor {
-            line: at.line,
-            column: at.column,
-        };
-
-        Self {
-            kind,
-            language,
-            file,
-            revision: 0,
-            text: None,
-            // ponytail: символ вместо единиц UTF-16, ошибается лишь на знаках вне BMP перед
-            // именем в строке; точнее - читать строку файла.
-            position: (at.line, at.column),
             at,
         }
     }
@@ -154,6 +124,8 @@ pub(crate) struct ServerCapabilities {
     pub(crate) actions: bool,
     /// Сервер отдаёт подсказки в коде (`inlayHint`).
     pub(crate) inlays: bool,
+    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов знаки.
+    pub(crate) hierarchy: bool,
 }
 
 impl ServerCapabilities {
@@ -182,6 +154,7 @@ impl ServerCapabilities {
                 capabilities.inlay_hint_provider,
                 Some(OneOf::Left(true) | OneOf::Right(_))
             ),
+            hierarchy: false,
         }
     }
 }
@@ -304,11 +277,6 @@ pub(crate) enum Kind {
     Places(Places, Spot, Cursor),
     /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
     Target((usize, usize, usize)),
-    /// Определения родителя (интерфейса или класса), названного в файле: ради знаков у
-    /// методов класса.
-    Parent(String),
-    /// Наследников класса с этим именем: ради знаков у его переопределённых методов.
-    Heirs(String),
     /// Вариантов дополнения.
     Complete,
     /// Подсказки о слове под указателем.

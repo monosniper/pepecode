@@ -11,7 +11,7 @@ use crate::{
         disk_changes, file_ops,
         save::{self, Stamp},
     },
-    lang::{checks, code_nav, hover, syntax},
+    lang::{checks, hover, syntax},
     project::session,
     search::{project_search, prompt},
     vcs::git::Blames,
@@ -32,7 +32,7 @@ pub enum Event {
     Project(ProjectEvent),
     /// Поиск: в файле, файлы проекта, по проекту.
     Search(SearchEvent),
-    /// Язык текста: подсветка, проверки, подсказки, родители и наследники, предпросмотр.
+    /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
     Lang(LangEvent),
     /// Git: ветки, просмотр ветки, авторы и изменённые строки.
     Vcs(VcsEvent),
@@ -96,7 +96,7 @@ pub enum SearchEvent {
     Files(PathBuf, Vec<String>, bool),
 }
 
-/// Язык текста: подсветка, проверки, подсказки, родители и наследники, предпросмотр.
+/// Язык текста: подсветка, проверки, подсказки, предпросмотр.
 pub enum LangEvent {
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::CheckResults),
@@ -109,12 +109,6 @@ pub enum LangEvent {
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),
-    /// Найден родитель (интерфейс или класс), названный в файле: файл, имя родителя и что
-    /// объявлено в его файле.
-    ParentFound(PathBuf, String, code_nav::Declared),
-    /// Прочитаны наследники класса файла: файл, имя класса, файлы наследников и что в них
-    /// объявлено.
-    HeirsFound(PathBuf, String, Vec<code_nav::Declared>),
 }
 
 /// Git: ветки, просмотр ветки, авторы и изменённые строки.

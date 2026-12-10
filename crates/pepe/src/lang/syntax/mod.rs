@@ -20,10 +20,8 @@ mod structure;
 
 use own::{po, twig};
 pub use pepe_ui::syntax::{Class, Colors, Contracts, Place, Span};
-#[cfg(test)]
-pub use structure::{ClassMethods, ImplementedMethod};
-pub use structure::{Classes, Folds, ImplementedMethods, Outline, declared};
-use structure::{LineStarts, contracts, declared_classes, folds, implemented_methods, parts};
+pub use structure::Folds;
+use structure::{LineStarts, contracts, folds, parts};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
@@ -388,8 +386,6 @@ pub struct ParseResult {
     pub colors: Colors,
     pub folds: Folds,
     pub contracts: Contracts,
-    pub implemented_methods: ImplementedMethods,
-    pub classes: Classes,
 }
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
@@ -409,8 +405,6 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
                 .collect(),
             folds: Vec::new(),
             contracts: Vec::new(),
-            implemented_methods: Vec::new(),
-            classes: Vec::new(),
         });
     }
     let starts = LineStarts::new(text);
@@ -434,7 +428,7 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
     let tree = mark(language, &[], &mut classes)?;
     let mut found = Vec::new();
     folds(tree.as_ref(), &starts, &mut found);
-    // Интерфейсы и наследование есть только в этих языках: в остальных обходы не нужны.
+    // Интерфейсы есть только в этих языках: в остальных обход не нужен.
     let interfaces = matches!(
         language,
         Language::Php | Language::TypeScript | Language::Tsx | Language::Rust
@@ -443,12 +437,6 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
         .as_ref()
         .filter(|_| interfaces)
         .map_or(Vec::new(), |tree| contracts(tree, text, &starts));
-    let heirs = tree
-        .as_ref()
-        .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| implemented_methods(tree, text, &starts));
-    let inheritable = (tree.as_ref().filter(|_| interfaces))
-        .map_or(Vec::new(), |tree| declared_classes(tree, text, &starts));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
         let tree = match ranges.is_empty() {
@@ -492,8 +480,6 @@ fn colors(grammars: &mut Grammars, language: Language, text: &[u8]) -> Result<Pa
             .collect(),
         folds: found,
         contracts: declared,
-        implemented_methods: heirs,
-        classes: inheritable,
     })
 }
 
@@ -565,7 +551,6 @@ pub fn snippet_colors(language: Language, text: &str) -> Colors {
 mod tests {
     use own::twig;
     use std::collections::HashSet;
-    use structure::{Outline, declared};
 
     use pepe_ui::syntax::SCOPES;
 
@@ -757,104 +742,6 @@ mod tests {
             .unwrap()
             .contracts;
         assert_eq!(marks, [at(0, 6), at(1, 7)]);
-    }
-
-    #[test]
-    fn methods_of_implementing_classes_name_their_interfaces() {
-        let php = "<?php\nclass A extends B implements Ns\\\\One, Two\n{\n    public function go(): void {}\n}\n";
-        let heirs = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
-            .unwrap()
-            .implemented_methods;
-        let flat = |heir: &ImplementedMethod| {
-            (
-                heir.method.line,
-                heir.method.column,
-                heir.method_name.clone(),
-                heir.interface.line,
-                heir.interface.column,
-                heir.interface_name.clone(),
-                heir.extends,
-            )
-        };
-        let names: Vec<_> = heirs.iter().map(flat).collect();
-        assert_eq!(
-            names,
-            [
-                (3, 20, "go".to_owned(), 1, 16, "B".to_owned(), true),
-                (3, 20, "go".to_owned(), 1, 33, "One".to_owned(), false),
-                (3, 20, "go".to_owned(), 1, 38, "Two".to_owned(), false)
-            ]
-        );
-
-        let rust = "impl Tr for S {\n    fn a(&self) {}\n}\nimpl S {\n    fn b() {}\n}\n";
-        let heirs = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes())
-            .unwrap()
-            .implemented_methods;
-        let names: Vec<_> = heirs.iter().map(flat).collect();
-        assert_eq!(
-            names,
-            [(1, 7, "a".to_owned(), 0, 5, "Tr".to_owned(), false)]
-        );
-
-        let ts = "abstract class A extends ns.Base<T> {\n    run(): void {}\n}\n";
-        let heirs = colors(&mut HashMap::new(), Language::TypeScript, ts.as_bytes())
-            .unwrap()
-            .implemented_methods;
-        let names: Vec<_> = heirs.iter().map(flat).collect();
-        assert_eq!(
-            names,
-            [(1, 4, "run".to_owned(), 0, 28, "Base".to_owned(), true)]
-        );
-    }
-
-    #[test]
-    fn classes_list_their_methods_for_heirs() {
-        let php =
-            "<?php\ninterface I { function a(); }\nfinal class A\n{\n    function b() {}\n}\n";
-        let classes = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
-            .unwrap()
-            .classes;
-        let at = |line, column| Place { line, column };
-        let class = ClassMethods {
-            name: "A".into(),
-            at: at(2, 12),
-            methods: vec![("b".into(), at(4, 13))],
-        };
-        assert_eq!(classes, [class]);
-    }
-
-    #[test]
-    fn interface_methods_are_declared_by_the_tree_not_by_words() {
-        let php = "<?php\ninterface I\n{\n    // this function returns\n    public function go(): void;\n}\n";
-        let outline = declared(Language::Php, php.as_bytes());
-        assert_eq!(outline.methods, [("go".to_owned(), 4, 20)]);
-        assert_eq!(outline.base, None);
-        let ts = "interface I {\n    run(x: number): void;\n}\n";
-        assert_eq!(
-            declared(Language::TypeScript, ts.as_bytes()).methods,
-            [("run".to_owned(), 1, 4)]
-        );
-        assert_eq!(
-            declared(Language::Markdown, b"fn a() {}"),
-            Outline::default()
-        );
-        // Родитель первого класса - по нему цепочка классов идёт вверх.
-        let php = "<?php\nclass B extends \\Ns\\A\n{\n    function run() {}\n}\n";
-        let outline = declared(Language::Php, php.as_bytes());
-        let base = Some((
-            "A".to_owned(),
-            Place {
-                line: 1,
-                column: 20,
-            },
-        ));
-        assert_eq!(
-            (outline.methods, outline.base),
-            (vec![("run".to_owned(), 3, 13)], base)
-        );
-        let ts = "class B extends A {\n    run() {}\n}\n";
-        let outline = declared(Language::TypeScript, ts.as_bytes());
-        assert_eq!(outline.methods, [("run".to_owned(), 1, 4)]);
     }
 
     #[test]

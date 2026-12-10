@@ -7,7 +7,7 @@ use lsp_types::{
     InitializeParams, InlayHintClientCapabilities, SemanticTokenType,
     SemanticTokensClientCapabilities, SemanticTokensClientCapabilitiesRequests,
     SemanticTokensFullOptions, TextDocumentClientCapabilities, TokenFormat,
-    WindowClientCapabilities, WorkspaceFolder,
+    TypeHierarchyClientCapabilities, WindowClientCapabilities, WorkspaceFolder,
 };
 use serde_json::Value;
 
@@ -66,6 +66,9 @@ pub fn params(root: &Path, options: Option<Value>) -> InitializeParams {
         inlay_hint: Some(InlayHintClientCapabilities {
             dynamic_registration: Some(false),
             resolve_support: None,
+        }),
+        type_hierarchy: Some(TypeHierarchyClientCapabilities {
+            dynamic_registration: Some(false),
         }),
         ..Default::default()
     };

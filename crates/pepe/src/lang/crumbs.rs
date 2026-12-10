@@ -82,9 +82,13 @@ impl App {
         if buffer.revision() != revision {
             return;
         }
+        let types = crate::lang::code_nav::types(result.as_ref());
         let found = symbols(result, buffer);
-        self.lang.symbols.insert(file, (revision, Arc::new(found)));
+        self.lang
+            .symbols
+            .insert(file.clone(), (revision, Arc::new(found)));
         self.redraw();
+        self.tab_outlined(file, types);
     }
 
     /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
