@@ -40,7 +40,6 @@ pub enum Text {
     Close,
     NothingFound,
     NothingToImport,
-    ImportClass,
     Name,
     Size,
     Fit,

@@ -38,7 +38,6 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::Close => "закрыть",
         Text::NothingFound => "ничего не найдено",
         Text::NothingToImport => "импортировать нечего",
-        Text::ImportClass => "Импортировать класс",
         Text::Name => "Имя",
         Text::Size => "Размер",
         Text::Fit => "Вписать",

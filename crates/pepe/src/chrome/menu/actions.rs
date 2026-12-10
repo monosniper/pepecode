@@ -30,8 +30,6 @@ pub(crate) enum Action {
     SelectEvery,
     /// Оставить один курсор.
     SingleCaret,
-    /// Недостающий `use` класса у курсора.
-    Import,
     /// Переносить строки вкладки.
     Wrap,
     /// Не переносить строки вкладки.
@@ -39,8 +37,7 @@ pub(crate) enum Action {
 }
 
 impl Action {
-    const ALL: [Action; 12] = [
-        Action::Import,
+    const ALL: [Action; 11] = [
         Action::Blame,
         Action::Cut,
         Action::Copy,
@@ -66,7 +63,6 @@ impl Action {
             Action::SelectNext => (t(Text::SelectNextOccurrence), "Alt+J"),
             Action::SelectEvery => (t(Text::SelectEveryOccurrence), "Ctrl+Alt+Shift+J"),
             Action::SingleCaret => (t(Text::SingleCaret), "Esc"),
-            Action::Import => (t(Text::ImportClass), "Alt+Enter"),
             Action::Wrap => (t(Text::WrapLines), "Alt+Z"),
             Action::NoWrap => (t(Text::NoWrapLines), "Alt+Z"),
         }
@@ -180,14 +176,12 @@ impl App {
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
         let docs = self.docs_shown_raw();
-        let imports = self.offers_imports();
         let wraps = self.shown_wraps();
         let actions: Vec<Action> = (Action::ALL.into_iter())
             .filter(|action| match action {
                 Action::DocsRaw => docs == Some(false),
                 Action::DocsRendered => docs == Some(true),
                 Action::SingleCaret => many,
-                Action::Import => editable && imports,
                 Action::Wrap => !wraps,
                 Action::NoWrap => wraps,
                 _ => true,
@@ -449,7 +443,6 @@ impl App {
                 Some(Action::SingleCaret) => {
                     self.apply_silently(Command::SingleCaret, Follow::Reveal);
                 }
-                Some(Action::Import) => self.offer_imports(),
                 Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
                 None => {}
             },

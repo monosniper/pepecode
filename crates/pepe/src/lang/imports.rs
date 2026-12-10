@@ -120,15 +120,6 @@ impl App {
         send(service, question, Some(editor.buffer()));
     }
 
-    /// Готовый сервер показанной вкладки даёт действия у места: в меню по правой кнопке есть
-    /// пункт импорта.
-    pub(crate) fn offers_imports(&mut self) -> bool {
-        let language = self.language(self.tabs.active());
-
-        (language.and_then(|language| self.lsp.ready(language, false)))
-            .is_some_and(|service| service.abilities.actions)
-    }
-
     /// Ответ о действиях у места `at` файла `file` с номером текста `revision`: одно действие
     /// импорта применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
     /// отбрасывается.
