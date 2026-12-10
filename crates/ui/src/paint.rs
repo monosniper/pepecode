@@ -29,7 +29,10 @@ mod search;
 mod vcs;
 mod viewers;
 
-pub use chrome::form::{Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_area};
+pub use chrome::form::{
+    Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,
+    KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area,
+};
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
 pub(crate) use chrome::title::title_height;
@@ -48,8 +51,8 @@ pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_he
 pub(crate) use glyphs::Font;
 use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
 pub use kit::{
-    Area, BarButton, Canvas, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input, PointerHit,
-    SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Area, BarButton, Canvas, ChipLook, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input,
+    PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;

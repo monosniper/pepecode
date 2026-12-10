@@ -7,8 +7,8 @@ use winit::{dpi::PhysicalPosition, event_loop::ActiveEventLoop, keyboard::Key};
 use crate::{
     app::App,
     chrome::modal::{
-        BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESTORE,
-        SAVE, SKIP, Unencodable, View, drag::pulled, key, modal_decision,
+        BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESET_KEYS,
+        RESTORE, SAVE, SKIP, Unencodable, View, drag::pulled, key, modal_decision,
     },
     files::{
         file_moves::{CollisionPolicy, Transfer},
@@ -169,6 +169,8 @@ impl App {
             }
             Kind::Reread(..) | Kind::Unencodable(_) => {}
             Kind::Need(asked) => self.need_press(asked, button),
+            Kind::ResetKeys(_) if button == RESET_KEYS => self.keys_reset_all(),
+            Kind::ResetKeys(_) => {}
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => CollisionPolicy::Replace,

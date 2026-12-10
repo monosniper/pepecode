@@ -165,6 +165,22 @@ impl Pressed {
         }
     }
 
+    /// Нажат только модификатор: сочетание ещё не набрано.
+    pub(crate) fn is_modifier(&self) -> bool {
+        matches!(
+            self.logical,
+            Key::Named(
+                NamedKey::Control
+                    | NamedKey::Shift
+                    | NamedKey::Alt
+                    | NamedKey::AltGraph
+                    | NamedKey::Super
+                    | NamedKey::Meta
+                    | NamedKey::Hyper
+            )
+        )
+    }
+
     /// Сочетание нажатия: именованная клавиша - по имени (цифровой блок без NumLock остаётся
     /// стрелками), латинская буква - по символу (AZERTY, Dvorak), прочее - по месту на
     /// раскладке US (кириллица, цифры, знаки, цифровой блок). Одни модификаторы и неопознанная

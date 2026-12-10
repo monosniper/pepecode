@@ -9,8 +9,8 @@ use crate::{
     chrome::{
         settings,
         settings_dialog::{
-            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, RowAction, SECTIONS, code_size, form_frame,
-            rows::script,
+            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, code_size,
+            form_frame, rows::script,
         },
         status::BackgroundWork,
     },
@@ -40,6 +40,7 @@ impl App {
         if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
+        self.chrome.setup_mut().keys.leave();
         if self.chrome.setup_mut().shown.take().is_some() {
             self.chrome
                 .forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Setup);
@@ -54,10 +55,11 @@ impl App {
             .collect();
         let last = acts.len().saturating_sub(1);
         let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
-            acts[row] == RowAction::Nothing
+            acts.get(row) == Some(&RowAction::Nothing)
         });
         self.chrome.setup_mut().shown = Some((section, first));
         self.chrome.setup_mut().scroll.reset();
+        self.chrome.setup_mut().keys.leave();
         self.chrome.card_styles();
         self.focus(false);
         if section == CONNECTIONS && self.chrome.setup().report.is_empty() {
@@ -111,8 +113,15 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (_, view) = self.painter.form_extent(scale, (&rows, 0), area);
-        if let Some((from, to)) = self.painter.form_span(scale, (&rows, 0, picked), area) {
+        let (_, view) = match self.keys_view() {
+            Some(keys) => self.painter.keys_extent(scale, &keys, area),
+            None => self.painter.form_extent(scale, (&rows, 0), area),
+        };
+        let span = match section {
+            KEYS => self.keys_reveal(scale),
+            _ => self.painter.form_span(scale, (&rows, 0, picked), area),
+        };
+        if let Some((from, to)) = span {
             let span = (f64::from(from), f64::from(to));
             self.chrome
                 .setup_mut()
@@ -128,7 +137,10 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (total, view) = self.painter.form_extent(scale, (&rows, 0), area);
+        let (total, view) = match self.keys_view() {
+            Some(keys) => self.painter.keys_extent(scale, &keys, area),
+            None => self.painter.form_extent(scale, (&rows, 0), area),
+        };
 
         Some(f64::from(total - view))
     }
@@ -183,7 +195,17 @@ impl App {
         if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
-        match self.setup_spot() {
+        // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
+        let spot = self.setup_spot();
+        if section == KEYS
+            && !matches!(spot, Some(Spot::Keys(_)))
+            && self.mouse.zone() != crate::paint::Zone::Float
+        {
+            self.chrome.setup_mut().keys.close_popup();
+            self.redraw();
+        }
+        match spot {
+            Some(Spot::Keys(spot)) => self.keys_click(spot),
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
                 self.chrome.setup_mut().shown = Some((section, row));

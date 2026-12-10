@@ -43,6 +43,9 @@ impl App {
     }
 
     pub(crate) fn key(&mut self, event: KeyEvent, event_loop: &ActiveEventLoop) {
+        if self.keys_key(&event) {
+            return;
+        }
         // Escape отменяет протяжку вкладки.
         if self.tabs.tab_drag().is_some() && event.logical_key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
@@ -399,6 +402,12 @@ impl App {
                         .typing()
                         .insert(text.lines().next().unwrap_or_default().trim());
                     self.refresh();
+                }
+                return;
+            }
+            Some(PasteTarget::Keys) => {
+                if let Ok(Some(text)) = &pasted {
+                    self.keys_pasted(text);
                 }
                 return;
             }

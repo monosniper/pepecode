@@ -45,6 +45,8 @@ pub struct Settings {
     pub changed_folders: bool,
     /// Раскладка с переопределениями `key.*`.
     pub keymap: Keymap,
+    /// Ошибки строк `key.*` о действиях: действие и текст ошибки с номером строки.
+    pub key_problems: Vec<(pepe_ui::keys::Act, String)>,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -89,6 +91,7 @@ impl Default for Settings {
             inlays: true,
             changed_folders: true,
             keymap: Keymap::default(),
+            key_problems: Vec::new(),
         }
     }
 }
@@ -144,6 +147,14 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             _ => plain(&mut settings, key, value),
         };
         let problem = set.err();
+        let act = key.strip_prefix("key.").and_then(keymap::act);
+        if let (Some(act), Some(problem)) = (act, &problem) {
+            let line = Phrase::SettingsLine {
+                line: number + 1,
+                problem,
+            };
+            settings.key_problems.push((act, line.to_string()));
+        }
         problems.extend(problem.map(|problem| (number, problem)));
     }
     // Стиль подсветки и отдельные цвета ложатся поверх темы, где бы в файле она ни была выбрана.

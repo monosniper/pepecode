@@ -301,6 +301,43 @@ pub enum Phrase<'a> {
     },
     /// Номер перегрузки в подсказке параметров и их число.
     Overload(usize, usize),
+    /// Сегмент изменённых действий вкладки "Клавиши" и их число.
+    ChangedActs(usize),
+    /// Сегмент действий с ошибками в файле настроек и их число.
+    KeyErrors(usize),
+    /// Поиск по нажатию ничего не нашёл.
+    NothingOn(&'a dyn Display),
+    /// Сочетание уже у другого действия того же места.
+    StrokeOf(&'a dyn Display),
+    /// Действие записи - во вложенном месте: там работает оно, выше - `act`.
+    WorksHere {
+        context: &'a dyn Display,
+        act: &'a dyn Display,
+    },
+    /// Действие записи - выше по вложенности: во вложенном месте работает `act`.
+    WorksThere {
+        context: &'a dyn Display,
+        act: &'a dyn Display,
+    },
+    /// Сочетание действия во вложенном месте отдано другому.
+    OverlappedBy {
+        context: &'a dyn Display,
+        act: &'a dyn Display,
+    },
+    /// Умолчание действия отдано пользователем другому.
+    TakenBy(&'a dyn Display),
+    /// Сочетание у действия соседнего места: не мешает.
+    NeighborHas {
+        context: &'a dyn Display,
+        act: &'a dyn Display,
+    },
+    /// После замены: сочетание снято с другого действия.
+    TakenFrom {
+        stroke: &'a dyn Display,
+        act: &'a dyn Display,
+    },
+    /// Сколько действий изменено.
+    ChangedCount(usize),
 }
 
 /// Что считает `Phrase::Count`: число и слово в форме для него.

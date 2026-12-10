@@ -39,6 +39,8 @@ pub(crate) enum Kind {
     Unencodable(Unencodable),
     /// Действию не хватает программы: установить или отменить.
     Need(super::need::Asked),
+    /// Сбросить все сочетания вкладки "Клавиши"; изменено действий.
+    ResetKeys(usize),
 }
 
 /// Файл, который не записан: знака `sign` нет в его кодировке `encoding`.
@@ -51,6 +53,9 @@ pub(crate) struct Unencodable {
 /// Кнопки окошек с отменой слева: отмена и действие.
 const BACK: usize = 0;
 pub(crate) const GO: usize = 1;
+
+/// Кнопка "Сбросить" окошка сброса сочетаний.
+pub(crate) const RESET_KEYS: usize = 0;
 
 /// Кнопки окошка правок после сбоя.
 pub(crate) const DROP_RESCUED: usize = 0;
@@ -237,12 +242,27 @@ impl Modal {
             Kind::Rescued(_) => (0, 2, None),
             Kind::Reread(..) | Kind::Unencodable(_) => (0, 2, Some(BACK)),
             Kind::Need(asked) => asked.shape(),
+            Kind::ResetKeys(_) => (0, 2, Some(1)),
         }
     }
 
     pub(crate) fn view(&self, root: &Path) -> View {
         match &self.kind {
             Kind::Need(asked) => asked.view(self.focus),
+            Kind::ResetKeys(count) => View {
+                width: 380.0,
+                warning: false,
+                title: t(Text::ResetAllQuestion).into(),
+                close: true,
+                name: Phrase::ChangedCount(*count).to_string(),
+                text: "",
+                checks: Vec::new(),
+                buttons: vec![
+                    (t(Text::ResetStroke).into(), Role::Danger),
+                    (t(Text::Cancel).into(), Role::Secondary),
+                ],
+                focus: self.focus,
+            },
             Kind::Unsaved { exit, files } => View {
                 width: 560.0,
                 warning: false,
