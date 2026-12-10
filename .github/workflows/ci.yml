@@ -21,4 +21,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
+      # Архитектура: критерии К1-К19 плана и протоколы цепочек docs/protocols/ (tools/arch).
+      - run: cargo run -p pepe-arch
+      - run: cargo run -p pepe-arch -- protocols
       - run: cargo test

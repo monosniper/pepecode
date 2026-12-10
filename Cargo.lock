@@ -1655,6 +1655,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pepe-arch"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "pepe-core"
 version = "0.0.0"
 dependencies = [
