@@ -210,8 +210,8 @@ impl Painter {
     }
 
     /// Пишет строку кода `text` (участки подсветки `spans` в байтах, найденное `found` в
-    /// символах на подложке) моноширинным шрифтом не шире `room`; найденное правее края
-    /// сдвигает строку влево. Возвращает занятую ширину.
+    /// символах на подложке) моноширинным шрифтом не шире `room`, обрезанный конец - многоточием;
+    /// найденное правее края сдвигает строку влево. Возвращает занятую ширину.
     pub(in crate::paint) fn code_in_row(
         &mut self,
         canvas: &mut Canvas,
@@ -224,7 +224,11 @@ impl Painter {
         let cell = self.measure(Face::Mono, "0", scale).max(1.0);
         let fits = (room / cell).max(0.0) as usize;
         let skip = skip(found, fits);
-        let shown: String = text.chars().skip(skip).take(fits).collect();
+        let mut shown: String = text.chars().skip(skip).take(fits).collect();
+        if fits > 0 && skip + fits < text.chars().count() {
+            shown.pop();
+            shown.push('…');
+        }
         let (from, to) = (
             found.0.saturating_sub(skip),
             found.1.saturating_sub(skip).min(fits),

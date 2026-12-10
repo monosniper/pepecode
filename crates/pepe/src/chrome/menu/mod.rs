@@ -222,9 +222,9 @@ impl Menu {
             })
             .collect();
         let (title, counter, summary);
-        let filters: Vec<(&str, bool)> = match self.usages() {
+        let filters: Vec<(paint::Icon, &str, bool)> = match self.usages() {
             true => (USAGES.iter().enumerate())
-                .map(|(bit, (label, _))| (*label, self.hidden & 1 << bit != 0))
+                .map(|(bit, &(sign, tip))| (sign, tip, self.hidden & 1 << bit != 0))
                 .collect(),
             false => Vec::new(),
         };
@@ -296,7 +296,9 @@ impl App {
     pub(crate) fn menu_row(&self) -> Option<usize> {
         match self.menu_spot()? {
             paint::PopupSpot::Row(row) => Some(row),
-            paint::PopupSpot::Filter(_) | paint::PopupSpot::Forget(_) => None,
+            paint::PopupSpot::Filter(_) | paint::PopupSpot::Forget(_) | paint::PopupSpot::Name => {
+                None
+            }
         }
     }
 
@@ -393,6 +395,7 @@ impl App {
 
                 return true;
             }
+            Some(paint::PopupSpot::Name) => return true,
             None if self.over_menu() => return true,
             _ => {}
         }

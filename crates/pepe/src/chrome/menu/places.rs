@@ -15,15 +15,15 @@ use crate::{
 };
 
 /// Виды мест списка использований по тексту строки, переключатели в шапке по порядку (цифра -
-/// номер + 1): подпись кнопки и что она скрывает.
-pub(crate) const USAGES: [(&str, &str); 7] = [
-    ("$this->", t(Text::ViaThis)),
-    ("self::", t(Text::ViaSelf)),
-    ("static::", t(Text::ViaStatic)),
-    ("parent::", t(Text::ViaParent)),
-    ("use", t(Text::InUseImports)),
-    (t(Text::Reading), t(Text::Reading)),
-    (t(Text::WritingShort), t(Text::Writing)),
+/// номер + 1): значок кнопки и её подсказка - что она скрывает.
+pub(crate) const USAGES: [(paint::Icon, &str); 7] = [
+    (paint::Icon::Object, t(Text::ViaThis)),
+    (paint::Icon::Class, t(Text::ViaSelf)),
+    (paint::Icon::ClassStatic, t(Text::ViaStatic)),
+    (paint::Icon::ImplUp, t(Text::ViaParent)),
+    (paint::Icon::Import, t(Text::InUseImports)),
+    (paint::Icon::Eye, t(Text::Reading)),
+    (paint::Icon::Pencil, t(Text::Writing)),
 ];
 
 /// Виды места использования битами по порядку `USAGES`: `before` - текст строки перед именем,

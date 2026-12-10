@@ -5,7 +5,7 @@ use crate::paint::{
     chrome::welcome::FORGET_TIP,
     kit::{
         self, Area, Canvas, FOOT, Ghost, Icon, Layer, Lift, ListRow, Mark, NOTHING,
-        ROW_BUTTON_ROOM, Role, Target, Under, list_part, visible_rows,
+        ROW_BUTTON_ROOM, Role, Target, Tip, Under, list_part, visible_rows,
     },
     size,
 };
@@ -29,6 +29,8 @@ const PLACES: f32 = 440.0;
 const USAGES: f32 = 640.0;
 const COMPLETION: f32 = 360.0;
 const BADGE: f32 = 18.0;
+/// Сторона кнопки-переключателя вида мест в шапке.
+const FILTER: f32 = 20.0;
 /// Промежуток между подписью пункта меню и его клавишей.
 const KEY_GAP: f32 = 24.0;
 
@@ -68,14 +70,14 @@ pub enum Look<'a> {
     /// Меню; `tall` - пункты с подписью под текстом.
     Menu { tall: bool },
     /// Места в файлах: шапка с заголовком и именем, внизу набранное и счётчик; `filters` -
-    /// переключатели видов мест (подпись и скрыт ли вид), у списка мест без них пусто;
-    /// `wide` - строки с кодом.
+    /// переключатели видов мест (значок, подсказка и скрыт ли вид), у списка мест без них
+    /// пусто; `wide` - строки с кодом.
     Places {
         title: &'a str,
         name: &'a str,
         typed: &'a str,
         counter: &'a str,
-        filters: &'a [(&'a str, bool)],
+        filters: &'a [(Icon, &'static str, bool)],
         wide: bool,
     },
     /// Дополнение: подвал "Tab - вставить" и сводка вариантов.
@@ -101,6 +103,8 @@ pub enum PopupSpot {
     Row(usize),
     /// Переключатель вида мест в шапке с этим номером.
     Filter(usize),
+    /// Укороченное или скрытое имя в шапке мест: полное - в подсказке.
+    Name,
     /// Крестик "Убрать из недавних" у строки с этим номером среди видимых.
     Forget(usize),
 }
@@ -174,19 +178,16 @@ impl Painter {
         let Rect { left, top, .. } = rect;
         // Переключатели - справа в шапке, по порядку слева направо.
         let mut filters = Vec::new();
-        if let Look::Places {
-            filters: labels, ..
-        } = view.look
-        {
-            let (side, pad) = (size(ROW, scale), 6.0 * scale);
+        if let Look::Places { filters: all, .. } = view.look {
+            let side = size(FILTER, scale);
+            let top = top + (size(HEAD, scale) as i32 - side as i32) / 2;
             let mut right = rect.right() - inset;
-            for (label, _) in labels.iter().rev() {
-                let width = self.measure(Face::Small, label, scale) + 2.0 * pad;
-                right -= width;
+            for _ in all {
+                right -= side as f32;
                 filters.push(Rect {
                     left: right,
                     top,
-                    width,
+                    width: side as f32,
                     height: side,
                 });
                 right -= 2.0 * scale;
@@ -205,9 +206,10 @@ impl Painter {
     }
 
     /// Рисует всплывающий список `view`. Видно не больше `POPUP_ROWS` строк.
-    /// В карте попаданий: строки - `PopupSpot::Row` (`Item`), фильтры подвала - `PopupSpot::Filter`
-    /// (`Toggle`), крестики строк меню с `forget` - `PopupSpot::Forget` (`Button`), все
-    /// в `Target::Popup`.
+    /// В карте попаданий: строки - `PopupSpot::Row` (`Item`), переключатели шапки -
+    /// `PopupSpot::Filter` (`Toggle`, с подсказкой), укороченное имя - `PopupSpot::Name`
+    /// (`Glance`, полное в подсказке), крестики строк меню с `forget` - `PopupSpot::Forget`
+    /// (`Button`), все в `Target::Popup`.
     pub fn popup(&mut self, canvas: &mut Canvas, scale: f32, view: PopupView) {
         let theme = self.theme;
         let frame = self.popup_frame(scale, &view, canvas.area);
@@ -226,59 +228,53 @@ impl Painter {
                 let head = size(HEAD, scale);
                 let x = rect.left + 12.0 * scale;
                 let top = Face::Caption.centered(rect.top, head, scale);
-                let wrote = self.write(canvas, scale, Face::Caption, title, (x, top), theme.dim);
-                let at = (
-                    x + wrote + 6.0 * scale,
-                    Face::Mono.centered(rect.top, head, scale),
-                );
-                self.write(canvas, scale, Face::Mono, name, at, theme.muted);
-                // Нажатый переключатель - вид скрыт; под указателем - подсказка вместо имени.
-                for (index, ((label, on), button)) in filters.iter().zip(&frame.filters).enumerate()
+                // Заголовок и имя - левее переключателей; имя без единой буквы скрыто.
+                let edge = frame
+                    .filters
+                    .first()
+                    .map_or(rect.right(), |first| first.left);
+                let edge = edge - GAP * scale;
+                let title = self.fit(Face::Caption, title, edge - x, scale);
+                let wrote = self.write(canvas, scale, Face::Caption, &*title, (x, top), theme.dim);
+                let from = x + wrote + 6.0 * scale;
+                let fitted = self.fit(Face::Mono, name, edge - from, scale);
+                let cut = *fitted != *name;
+                if fitted.chars().count() > 1 || !cut {
+                    let at = (from, Face::Mono.centered(rect.top, head, scale));
+                    self.write(canvas, scale, Face::Mono, &*fitted, at, theme.muted);
+                }
+                if cut {
+                    let place = Rect {
+                        left: x,
+                        top: rect.top,
+                        width: (edge - x).max(0.0),
+                        height: head,
+                    };
+                    let target = Target::Popup(PopupSpot::Name);
+                    self.hit_tip(canvas, place, target, Role::Glance, Tip::Text(name.into()));
+                }
+                // Нажатый переключатель - вид скрыт.
+                for (index, (&(sign, name, on), &rect)) in
+                    filters.iter().zip(&frame.filters).enumerate()
                 {
+                    let target = Target::Popup(PopupSpot::Filter(index));
                     let ghost = Ghost {
-                        rect: Rect {
-                            top: button.top + (3.0 * scale) as i32,
-                            height: button.height - size(6.0, scale),
-                            ..*button
-                        },
+                        rect,
                         radius: 4.0,
                         surface: theme.raised,
-                        target: Target::Popup(PopupSpot::Filter(index)),
+                        target,
                         role: Role::Toggle,
                         disabled: false,
                     };
-                    let color = self.ghost(canvas, scale, ghost, *on, theme.dim);
-                    let at = (
-                        button.left + 6.0 * scale,
-                        Face::Small.centered(button.top, button.height, scale),
-                    );
-                    self.write(canvas, scale, Face::Small, label, at, color);
-                    if *on {
-                        let middle = button.top + button.height as i32 / 2;
-                        canvas.fill(
-                            at.0,
-                            button.right() - 6.0 * scale,
-                            middle,
-                            size(1.0, scale),
-                            color,
-                        );
-                    }
+                    self.icon_button(canvas, scale, (sign, theme.dim), ghost, on);
+                    self.tip(target, Tip::Button { name, key: "" });
                 }
                 // Строка набранного: набранное и счётчик.
                 let bottom = rect.top + rect.height as i32 - head as i32;
                 let ring = size(1.0, scale);
                 canvas.fill(rect.left, rect.right(), bottom, ring, self.raised_hair());
                 let top = Face::Mono.centered(bottom, head, scale);
-                match typed.is_empty() {
-                    true => {
-                        let hint = t(Text::TypeToFilter);
-                        let top = Face::Caption.centered(bottom, head, scale);
-                        self.write(canvas, scale, Face::Caption, hint, (x, top), theme.dim);
-                    }
-                    false => {
-                        self.write(canvas, scale, Face::Mono, typed, (x, top), theme.text);
-                    }
-                }
+                self.write(canvas, scale, Face::Mono, typed, (x, top), theme.text);
                 let width = self.measure(Face::Caption, counter, scale);
                 let right = rect.right() - 12.0 * scale - width;
                 let top = Face::Caption.centered(bottom, head, scale);
@@ -431,48 +427,43 @@ impl Painter {
                     (false, true) => (Face::Mono, Face::Small),
                     (false, false) => (Face::Body, Face::Small),
                 };
-                // Пояснение варианта - справа цветом типа, путь места - следом за текстом.
-                let sub_width = self.measure(sub_face, row.sub, scale);
+                // Пояснение варианта и путь места - справа: путь уступает тексту, но не
+                // меньше двух пятых строки, и укорачивается с начала.
                 let end = right - pad;
-                // Путь места уступает тексту, но не меньше двух пятых строки.
                 let room = end - x - GAP * scale;
-                let text_room = match completion {
-                    true => room - sub_width,
-                    false => room - sub_width.min(room * 0.4),
-                };
-                let text_room = text_room.max(0.0);
-                let top = face.centered(y, height, scale);
-                let wrote = match row.code {
-                    Some((spans, found)) => self.code_in_row(
-                        canvas,
-                        scale,
-                        (row.text, spans, found),
-                        (x, top),
-                        text_room,
-                    ),
-                    None => {
-                        let text = self.fit(face, row.text, text_room, scale);
-                        let wrote = self.write(canvas, scale, face, &*text, (x, top), theme.text);
-                        self.underline(canvas, scale, face, (&text, row.marks.0), (x, top));
-
-                        wrote
+                let sub = match completion {
+                    true => row.sub.into(),
+                    false => {
+                        let text = self.measure(face, row.text, scale);
+                        let sub_room = (room - text).max(room * 0.4);
+                        self.fit_start(sub_face, row.sub, sub_room, scale)
                     }
                 };
-                let sub_top = sub_face.centered(y, height, scale);
+                let sub_width = self.measure(sub_face, &sub, scale);
+                let text_room = (room - sub_width).max(0.0);
+                let top = face.centered(y, height, scale);
+                match row.code {
+                    Some((spans, found)) => {
+                        let code = (row.text, spans, found);
+                        self.code_in_row(canvas, scale, code, (x, top), text_room);
+                    }
+                    None => {
+                        let text = self.fit(face, row.text, text_room, scale);
+                        self.write(canvas, scale, face, &*text, (x, top), theme.text);
+                        self.underline(canvas, scale, face, (&text, row.marks.0), (x, top));
+                    }
+                }
+                let at = (end - sub_width, sub_face.centered(y, height, scale));
                 match completion {
                     true => {
                         let color = theme.syntax[crate::syntax::Class::Type.index()];
-                        let at = (end - sub_width, sub_top);
-                        self.write(canvas, scale, sub_face, row.sub, at, color);
+                        self.write(canvas, scale, sub_face, &*sub, at, color);
                     }
                     false => {
-                        let from = x + wrote + GAP * scale;
-                        let sub = self.fit_start(sub_face, row.sub, end - from, scale);
-                        self.write(canvas, scale, sub_face, &*sub, (from, sub_top), faint);
-                        let cut = sub.chars().count() < row.sub.chars().count();
-                        if !cut {
+                        self.write(canvas, scale, sub_face, &*sub, at, faint);
+                        if *sub == *row.sub {
                             let marks = (&*sub, row.marks.1);
-                            self.underline(canvas, scale, sub_face, marks, (from, sub_top));
+                            self.underline(canvas, scale, sub_face, marks, at);
                         }
                     }
                 }
@@ -591,5 +582,161 @@ mod tests {
             look: Look::Menu { tall: false },
         };
         assert_eq!(painter.popup_frame(1.0, &view, area).rect.width, MENU_MIN);
+    }
+
+    /// Список использований шириной `width` с именем `name`: нарисованное и карта.
+    fn usages(
+        painter: &mut Painter,
+        width: usize,
+        name: &str,
+        rows: &[PopRow],
+    ) -> Vec<crate::paint::drawn::Drawn> {
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height: 600,
+        };
+        let filters = [
+            (Icon::Object, "$this", false),
+            (Icon::Class, "self", true),
+            (Icon::ClassStatic, "static", false),
+            (Icon::ImplUp, "parent", false),
+            (Icon::Import, "use", false),
+            (Icon::Eye, "read", false),
+            (Icon::Pencil, "write", false),
+        ];
+        let view = PopupView {
+            at: (0.0, 10.0),
+            scrolled: 0.0,
+            rows,
+            picked: 0,
+            look: Look::Places {
+                title: "Uses · 12",
+                name,
+                typed: "",
+                counter: "12",
+                filters: &filters,
+                wide: true,
+            },
+        };
+        let mut pixels = vec![0; width * 600];
+        painter.begin();
+        let mut canvas = Canvas::new(&mut pixels, width, area);
+        painter.popup(&mut canvas, 1.0, view);
+
+        crate::paint::drawn::list()
+    }
+
+    #[test]
+    fn usages_head_never_overlaps_and_filters_are_icons_with_tips() {
+        use crate::paint::drawn::Kind;
+        let long = "get_sources_collection_by_account_and_everything_else_too";
+        for (width, name) in [(800, long), (420, long), (260, long), (800, "go")] {
+            let mut painter = Painter::new();
+            let list = usages(&mut painter, width, name, &[]);
+            let icons: Vec<_> = (list.iter())
+                .filter(|drawn| matches!(drawn.kind, Kind::Icon(_)))
+                .collect();
+            assert_eq!(icons.len(), 7, "{width}");
+            let texts: Vec<_> = (list.iter())
+                .filter(|drawn| matches!(drawn.kind, Kind::Text { .. }))
+                .collect();
+            let head: Vec<_> = (texts.iter())
+                .filter(|drawn| drawn.place.top < icons[0].place.bottom)
+                .collect();
+            for text in &head {
+                for icon in &icons {
+                    assert!(!text.place.meets(&icon.place), "{width} {:?}", text.kind);
+                }
+            }
+            // Подвал - только счётчик.
+            let counter = crate::paint::drawn::text(&list, "12").unwrap().place;
+            let foot = (texts.iter())
+                .filter(|drawn| drawn.place.bottom > counter.top)
+                .count();
+            assert_eq!(foot, 1, "{width}");
+            let tip = |painter: &Painter, (x, y): (f64, f64)| {
+                painter.hits().at((x, y)).and_then(|hit| hit.tip.clone())
+            };
+            let first = icons[0].place;
+            let middle = (
+                f64::from(first.left + first.right) / 2.0,
+                f64::from(first.top + first.bottom) / 2.0,
+            );
+            let button = Tip::Button {
+                name: "$this",
+                key: "",
+            };
+            assert_eq!(tip(&painter, middle), Some(button), "{width}");
+            // Имя целиком - без подсказки, укороченное или скрытое - с полным в подсказке.
+            let shown = head.iter().any(|drawn| {
+                matches!(&drawn.kind, Kind::Text { text, .. } if text.starts_with(&name[..2]))
+            });
+            let named = tip(&painter, (16.0, middle.1));
+            match name == "go" {
+                true => assert!(shown && named.is_none()),
+                false => assert_eq!(named, Some(Tip::Text(long.into())), "{width}"),
+            }
+        }
+    }
+
+    #[test]
+    fn usage_paths_stand_at_the_right_edge_and_code_is_cut_before_them() {
+        use crate::paint::drawn::Kind;
+        let codes = [
+            "x".repeat(200),
+            "$a = 1;".to_owned(),
+            "return $this->go();".to_owned(),
+        ];
+        let subs = [
+            "app/bin/Commands/Some/Very/Long/Path/Here.php:304",
+            "a.php:7",
+            "src/b.php:12",
+        ];
+        let rows: Vec<PopRow> = (codes.iter().zip(subs))
+            .map(|(code, sub)| PopRow {
+                text: code,
+                sub,
+                key: "",
+                marks: (&[], &[]),
+                sign: Sign::None,
+                code: Some((&[], (0, 1))),
+                forget: false,
+            })
+            .collect();
+        let mut painter = Painter::new();
+        let list = usages(&mut painter, 800, "go", &rows);
+        let texts: Vec<_> = (list.iter())
+            .filter_map(|drawn| match &drawn.kind {
+                Kind::Text { text, .. } => Some((text.as_str(), drawn.place)),
+                _ => None,
+            })
+            .collect();
+        let edge = USAGES - INSET - PAD;
+        for (index, sub) in subs.iter().enumerate() {
+            let tail = &sub[sub.len() - 4..];
+            let path = (texts.iter())
+                .find(|(text, _)| text.ends_with(tail))
+                .map(|(_, place)| *place)
+                .unwrap_or_else(|| panic!("{sub}"));
+            assert!((path.right - edge).abs() <= 1.0, "{sub}: {}", path.right);
+            let code = (texts.iter())
+                .find(|(text, _)| text.starts_with(&codes[index][..1]))
+                .map(|(_, place)| *place)
+                .unwrap();
+            assert!(code.right <= path.left, "{sub}");
+        }
+        // Длинный код обрезан многоточием, длинный путь - с начала.
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| text.starts_with('x') && text.ends_with('…'))
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|(text, _)| text.starts_with('…') && text.ends_with(":304"))
+        );
     }
 }
