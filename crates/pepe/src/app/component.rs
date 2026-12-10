@@ -180,10 +180,11 @@ impl App {
     }
 
     /// Исполняет эффекты стеком в глубину: эффекты обработчика - в порядке записи, следствия
-    /// эффекта - до следующего эффекта.
+    /// эффекта - до следующего эффекта. Сверх предела `Fuse::spend` - паника события.
     pub(crate) fn run_effects(&mut self, fx: Effects) {
         let mut stack: Vec<Effect> = fx.0.into_iter().rev().collect();
         while let Some(effect) = stack.pop() {
+            assert!(self.fuse.spend(), "цикл эффектов за событие");
             stack.extend(self.execute(effect).0.into_iter().rev());
         }
     }
@@ -278,6 +279,38 @@ mod tests {
         for _ in 0..3 {
             app.send(|app| &mut app.mouse, Boom);
         }
+        assert!(app.fuse.tripped());
+    }
+
+    fn redraws(count: usize) -> Effects {
+        let mut fx = Effects::default();
+        (0..count).for_each(|_| fx.redraw());
+
+        fx
+    }
+
+    #[test]
+    fn endless_effect_chain_is_cut_as_an_event_panic() {
+        let (mut app, _events) = with_tab("a.rs", "");
+        // Предел - на событие: два события почти до предела проходят целиком.
+        for _ in 0..2 {
+            let mut done = false;
+            assert!(app.boundary(|app| {
+                app.run_effects(redraws(9_000));
+                done = true;
+            }));
+            assert!(done);
+        }
+        // Бесконечная цепочка обрывается паникой события; третья за 10 с - выход.
+        for _ in 0..2 {
+            assert!(app.boundary(|app| loop {
+                app.run_effects(redraws(1));
+            }));
+        }
+        assert!(!app.fuse.tripped());
+        assert!(!app.boundary(|app| loop {
+            app.run_effects(redraws(1));
+        }));
         assert!(app.fuse.tripped());
     }
 

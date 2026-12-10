@@ -158,6 +158,7 @@ impl App {
 
     /// См. `handle_guarded`; `false` - сработал предохранитель, пора выходить.
     pub(crate) fn boundary(&mut self, handle: impl FnOnce(&mut App)) -> bool {
+        self.fuse.event_began();
         if crate::infra::guard::catch(|| handle(self)).is_some() {
             return true;
         }
