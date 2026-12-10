@@ -129,20 +129,33 @@ impl App {
         if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
             self.files.watch(&dir);
         }
-        let index = self.tabs.index_of(buffer.path()).unwrap_or_else(|| {
-            let at = self.tabs.open_tab(Editor::new(buffer));
-            self.recall_placement(at);
-            self.text_changed(at);
-            self.ask_blame(at);
-            self.ask_diff(at);
-            let path = self.tabs[at].buffer().path().to_owned();
-            self.remap_problems(&path);
-            if ViewKind::of(&path) == ViewKind::Video {
-                self.viewers.await_frame(path);
-            }
+        let index = match self.tabs.index_of(buffer.path()) {
+            Some(index) => index,
+            None => self.open_tab(buffer),
+        };
+        self.shown_loaded(index);
+    }
 
-            at
-        });
+    /// Прочитанный файл `buffer` встаёт новой вкладкой: место прошлого открытия, разбор,
+    /// авторы строк, изменённые строки, замечания, кадр видео. Номер вкладки.
+    fn open_tab(&mut self, buffer: Buffer) -> usize {
+        let at = self.tabs.open_tab(Editor::new(buffer));
+        self.recall_placement(at);
+        self.text_changed(at);
+        self.ask_blame(at);
+        self.ask_diff(at);
+        let path = self.tabs[at].buffer().path().to_owned();
+        self.remap_problems(&path);
+        if ViewKind::of(&path) == ViewKind::Video {
+            self.viewers.await_frame(path);
+        }
+
+        at
+    }
+
+    /// Файл вкладки `index` прочитан: сохранённое после сбоя, грамматика и сервер языка,
+    /// показ, курсор на месте перехода, чат стенограммы, вкладка прошлого сеанса.
+    fn shown_loaded(&mut self, index: usize) {
         let path = self.tabs[index].buffer().path().to_owned();
         self.project(crate::project::welcome::Project::Rescue(
             crate::project::rescue::Rescue::Take(path),

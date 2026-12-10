@@ -11,5 +11,6 @@ pub(crate) mod panel_view;
 pub(crate) mod save;
 pub(crate) mod save_and_close;
 mod state;
+pub(crate) mod tree_keys;
 
 pub(crate) use state::{FileOps, Files};
