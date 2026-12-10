@@ -122,7 +122,7 @@ impl App {
         let start = (self.lang.symbols.get(editor.buffer().path()))
             .and_then(|(_, symbols)| Some(path(symbols, editor.cursor()).get(part)?.start));
         if let Some(start) = start {
-            self.reach(start, None);
+            self.reach(start, None, true);
         }
     }
 }

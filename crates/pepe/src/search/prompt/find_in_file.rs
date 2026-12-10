@@ -123,7 +123,7 @@ impl App {
         let index = next(&self.find.found, (at.line, at.column), step);
         let (line, start, end) = self.find.found[index];
         let at = |column| Cursor { line, column };
-        self.reach(at(start), Some(at(end)));
+        self.reach(at(start), Some(at(end)), false);
     }
 
     /// Alt+Enter в строке поиска: курсоры с выделением на все найденные, главный - на

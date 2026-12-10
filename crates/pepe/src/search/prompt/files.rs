@@ -127,11 +127,22 @@ impl App {
             _ => {
                 self.find.ranked += 1;
                 let (id, files) = (self.find.ranked, self.find.files.clone());
-                let typed = split_place(&prompt.field.text, self.files.tree().root()).0;
+                let text = &prompt.field.text;
+                let absolute = text.trim_start().starts_with('/');
+                let typed = split_place(text, self.files.tree().root()).0;
                 let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
                 proxy.spawn(move || {
-                    let found = rank(&files, &typed, true, FILES).into_iter().cloned();
-                    Event::Search(SearchEvent::FilesRanked(id, found.collect()))
+                    let mut found = match absolute {
+                        true => by_tail(&files, &typed),
+                        false => Vec::new(),
+                    };
+                    for file in rank(&files, &typed, true, FILES) {
+                        if found.len() < FILES && !found.contains(&file) {
+                            found.push(file);
+                        }
+                    }
+                    let found = found.into_iter().cloned().collect();
+                    Event::Search(SearchEvent::FilesRanked(id, found))
                 });
             }
         }
@@ -287,6 +298,29 @@ pub(crate) fn rank<'a>(
     scored.sort_by(order);
 
     scored.into_iter().map(|(_, file)| file).collect()
+}
+
+/// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
+/// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
+/// короче и раньше по алфавиту; не больше `FILES`.
+fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
+    let typed: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
+    let tail = |file: &String| {
+        let parts = file.split('/').rev().zip(typed.iter().rev());
+        parts.take_while(|(part, typed)| part == *typed).count()
+    };
+    let mut found: Vec<_> = (names.iter())
+        .map(|file| (tail(file), file))
+        .filter(|(tail, _)| *tail > 0)
+        .collect();
+    found.sort_by(|a, b| {
+        (b.0.cmp(&a.0))
+            .then_with(|| a.1.len().cmp(&b.1.len()))
+            .then_with(|| a.1.cmp(b.1))
+    });
+    found.truncate(FILES);
+
+    found.into_iter().map(|(_, file)| file).collect()
 }
 
 /// Набранное в поиске файла без хвоста места (`путь:строка`, `путь:строка:колонка`,
@@ -481,6 +515,41 @@ mod tests {
             .set_hot(paint::Target::Head(paint::HeadSpot::Segment(0)));
         app.pick();
         assert!(!app.find.listing && !app.files.browsing());
+    }
+
+    #[test]
+    fn foreign_path_finds_project_files_by_the_longest_tail() {
+        let names = [
+            "app/libs/x.php",
+            "old/libs/x.php",
+            "src/x.php",
+            "x.php",
+            "app/libs/y.php",
+        ]
+        .map(String::from);
+        let tail = |typed| by_tail(&names, typed);
+        // Однозначный хвост: файл первым.
+        assert_eq!(tail("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
+        // Одинаковый хвост у нескольких: все первыми, дальше - по длине совпадения.
+        assert_eq!(
+            tail("var/www/libs/x.php"),
+            ["app/libs/x.php", "old/libs/x.php", "x.php", "src/x.php"]
+        );
+        assert!(tail("var/www/z.php").is_empty());
+    }
+
+    #[test]
+    fn foreign_path_with_line_opens_the_project_file_there() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "one\ntwo\nthree\n");
+        let path = app.tabs[0].buffer().path().to_string_lossy().into_owned();
+        let name = path.rsplit('/').next().unwrap().to_owned();
+        let found = by_tail(std::slice::from_ref(&path), &format!("/var/www/{name}"));
+        assert_eq!(found, [&path]);
+        app.find.prompt = Some(Prompt::new(PromptKind::File, format!("/var/www/{name}:2")));
+        app.find.ranked += 1;
+        app.ranked(app.find.ranked, vec![path]);
+        app.open_hit(0, false);
+        assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 0 });
     }
 
     #[test]

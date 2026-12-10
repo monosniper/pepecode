@@ -465,7 +465,7 @@ impl App {
         };
         let next = next_change(&changed, editor.cursor().line, step);
         match next {
-            Some(line) => self.reach(Cursor { line, column: 0 }, None),
+            Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
             None => self.show_notice(t(Text::NoChangedLines).into()),
         }
     }
