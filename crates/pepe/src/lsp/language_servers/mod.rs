@@ -1,6 +1,6 @@
-//! Языковые серверы: вопросы и синхронизация текста файлов; запуск и остановка - `lifecycle`,
-//! разбор того, что сервер присылает, - `answers`. Сами вопросы о местах, словах и интерфейсах
-//! задаёт `code_nav`.
+//! Языковые серверы: состояние и паузы набора; вопросы - `questions`, текст файлов - `sync`,
+//! запуск и остановка - `lifecycle`, разбор того, что сервер присылает, - `answers`. Сами
+//! вопросы о местах, словах и интерфейсах задаёт `code_nav`.
 
 use crate::app::LspEvent;
 use std::{
@@ -9,8 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
 use pepe_core::{Cursor, Snapshot};
-use serde_json::json;
 
 use crate::app::App;
 use crate::text::{Text, t};
@@ -21,8 +21,11 @@ use crate::{
 
 mod answers;
 mod lifecycle;
+mod questions;
 mod sync;
 
+pub(crate) use questions::{ask, send};
+use questions::{ask_symbols, ask_tokens};
 use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
@@ -99,7 +102,7 @@ pub(crate) struct Service {
     pub(crate) ready: bool,
     pub(crate) asked: HashMap<u64, PendingRequest>,
     /// Файлы, открытые у сервера: номер текста, который он знает, и номер версии.
-    pub(crate) opened: HashMap<PathBuf, (u64, i64)>,
+    pub(crate) opened: HashMap<PathBuf, (u64, i32)>,
     /// Вопрос, заданный до готовности сервера.
     pub(crate) wanted: Option<Question>,
     pub(crate) indexing: Indexing,
@@ -125,31 +128,31 @@ pub(crate) struct ServerCapabilities {
 }
 
 impl ServerCapabilities {
-    /// Возможности сервера из ответа `message` на `initialize`.
-    pub(crate) fn of(message: &serde_json::Value) -> Self {
-        let capabilities = message.pointer("/result/capabilities");
-        let capabilities = capabilities.unwrap_or(&serde_json::Value::Null);
-
-        let signature = capabilities.get("signatureHelpProvider").map(|provider| {
-            let triggers = provider
-                .get("triggerCharacters")
-                .and_then(|it| it.as_array());
-            (triggers.into_iter().flatten())
-                .filter_map(|it| it.as_str()?.chars().next())
+    /// Возможности, объявленные сервером в ответе на `initialize`.
+    pub(crate) fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
+        let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
+            (provider.trigger_characters.iter().flatten())
+                .filter_map(|it| it.chars().next())
                 .collect()
         });
-
-        let offered = |name: &str| {
-            (capabilities.get(name))
-                .is_some_and(|provider| provider.as_bool() == Some(true) || provider.is_object())
+        let actions = match capabilities.code_action_provider {
+            Some(lsp_types::CodeActionProviderCapability::Simple(offered)) => offered,
+            Some(lsp_types::CodeActionProviderCapability::Options(_)) => true,
+            None => false,
         };
 
         Self {
             sync: sync::incremental(capabilities),
             signature,
-            symbols: offered("documentSymbolProvider"),
-            actions: offered("codeActionProvider"),
-            inlays: offered("inlayHintProvider"),
+            symbols: matches!(
+                capabilities.document_symbol_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
+            actions,
+            inlays: matches!(
+                capabilities.inlay_hint_provider,
+                Some(OneOf::Left(true) | OneOf::Right(_))
+            ),
         }
     }
 }
@@ -219,8 +222,13 @@ impl Service {
         for id in ids {
             self.asked.remove(&id);
             self.server.forget(id);
-            self.server
-                .notify("$/cancelRequest", json!({"id": id}), None);
+            // Номер вне `i32` протокол назвать не даёт: отмена - лишь просьба, её можно опустить.
+            if let Ok(id) = i32::try_from(id) {
+                let params = CancelParams {
+                    id: NumberOrString::Number(id),
+                };
+                self.server.notify::<Cancel>(params, None);
+            }
         }
     }
 }
@@ -234,16 +242,6 @@ pub(crate) enum Places {
     Definition,
     Implementation,
     References,
-}
-
-impl Places {
-    fn method(self) -> &'static str {
-        match self {
-            Places::Definition => "textDocument/definition",
-            Places::Implementation => "textDocument/implementation",
-            Places::References => "textDocument/references",
-        }
-    }
 }
 
 /// Что спрашивают о месте в тексте.
@@ -261,20 +259,7 @@ pub(crate) enum Kind {
     /// Параметров вызова у курсора.
     Signature(crate::lang::signature::Call),
     /// Действий импорта у курсора; замечания сервера у курсора - контекст вопроса.
-    Imports(Vec<serde_json::Value>),
-}
-
-impl Kind {
-    pub(crate) fn method(&self) -> &'static str {
-        match self {
-            Kind::Places(places, ..) => places.method(),
-            Kind::Target(_) | Kind::Parent(_) => "textDocument/definition",
-            Kind::Complete => "textDocument/completion",
-            Kind::Info(_) => "textDocument/hover",
-            Kind::Signature(_) => "textDocument/signatureHelp",
-            Kind::Imports(_) => "textDocument/codeAction",
-        }
-    }
+    Imports(Vec<lsp_types::Diagnostic>),
 }
 
 impl App {
@@ -355,88 +340,6 @@ impl App {
 
         self.lsp.due.values().min().copied()
     }
-}
-
-/// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
-pub(crate) fn ask(service: &mut Service) {
-    if service.scanning() {
-        return;
-    }
-    if let Some(question) = service.wanted.take() {
-        send(service, question, None);
-    }
-}
-
-/// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
-/// отменяется и у сервера: ответ устарел бы.
-fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
-    if service.legend.is_empty() {
-        return;
-    }
-    service.cancel(|asked| matches!(asked, PendingRequest::Tokens(known, _) if known == file));
-    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
-    let id = (service.server).request("textDocument/semanticTokens/full", document);
-    service
-        .asked
-        .insert(id, PendingRequest::Tokens(file.to_owned(), revision));
-}
-
-/// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
-/// отменяется и у сервера.
-fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
-    if !service.abilities.symbols {
-        return;
-    }
-    service.cancel(|asked| matches!(asked, PendingRequest::Symbols(known, _) if known == file));
-    let document = json!({"textDocument": {"uri": lsp::uri(file)}});
-    let id = (service.server).request("textDocument/documentSymbol", document);
-    service
-        .asked
-        .insert(id, PendingRequest::Symbols(file.to_owned(), revision));
-}
-
-/// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
-/// `buffer` - буфер файла, правки которого уходят диапазоном.
-pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pepe_core::Buffer>) {
-    let (address, revision) = (lsp::uri(&question.file), question.revision);
-    let known = service.opened.get(&question.file).map(|(known, _)| *known);
-    if known != Some(revision) {
-        send_text(
-            service,
-            question.file.clone(),
-            question.language,
-            question.text,
-            buffer,
-        );
-    }
-    let (line, character) = question.position;
-    let position = json!({"line": line, "character": character});
-    let mut params = json!({"textDocument": {"uri": address}, "position": position});
-    // `context` - только у использований (само определение в их список не входит) и у
-    // дополнения (вид вызова: 1 - набор).
-    match question.kind {
-        Kind::Places(Places::References, ..) => {
-            params["context"] = json!({"includeDeclaration": false});
-        }
-        Kind::Complete => params["context"] = json!({"triggerKind": 1}),
-        Kind::Signature(ref call) => params["context"] = call.context(),
-        Kind::Imports(ref problems) => {
-            params = crate::lang::imports::params(&address, question.position, problems);
-        }
-        _ => {}
-    }
-    let id = service.server.request(question.kind.method(), params);
-    let file = question.file;
-    let asked = match question.kind {
-        Kind::Places(method, at, from) => PendingRequest::Places(file, revision, method, at, from),
-        Kind::Target(word) => PendingRequest::Target(file, revision, word),
-        Kind::Parent(interface) => PendingRequest::Parent(file, interface),
-        Kind::Complete => PendingRequest::Complete(file, revision),
-        Kind::Info(word) => PendingRequest::Info(file, revision, word),
-        Kind::Signature(_) => PendingRequest::Signature(file, revision, question.at),
-        Kind::Imports(_) => PendingRequest::Imports(file, revision, question.at),
-    };
-    service.asked.insert(id, asked);
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -637,17 +540,30 @@ pub(crate) mod tests {
 
     #[test]
     fn abilities_are_read_from_the_initialize_answer() {
-        let answer = json!({"result": {"capabilities": {
+        let of = |capabilities: serde_json::Value| {
+            let answer = serde_json::json!({"capabilities": capabilities});
+            let answer = lsp::parse::<lsp_types::request::Initialize>(answer).unwrap();
+
+            ServerCapabilities::of(&answer.capabilities)
+        };
+        let abilities = of(serde_json::json!({
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "documentSymbolProvider": {"label": "x"},
-        }}});
-        let abilities = ServerCapabilities::of(&answer);
+            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+            "inlayHintProvider": {"resolveProvider": false},
+        }));
         assert_eq!(abilities.signature, Some(vec!['(', ',']));
         assert!(abilities.symbols && abilities.sync.is_none());
-        let bare = ServerCapabilities::of(&json!({"result": {"capabilities": {
+        assert!(abilities.actions && abilities.inlays);
+        let bare = of(serde_json::json!({
             "documentSymbolProvider": false,
-        }}}));
-        assert!(bare.signature.is_none() && !bare.symbols);
+            "codeActionProvider": false,
+            "inlayHintProvider": {"documentSelector": null},
+        }));
+        assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
+        assert!(bare.inlays, "параметры регистрации - тоже согласие");
+        let simple = of(serde_json::json!({"codeActionProvider": true, "inlayHintProvider": true}));
+        assert!(simple.actions && simple.inlays);
     }
 
     #[test]

@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
+use lsp_types::{CompletionItemKind as K, CompletionResponse};
 use pepe_core::{Command, Cursor, Editor, is_word};
-use serde_json::Value;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::lsp;
@@ -39,8 +39,8 @@ pub(crate) struct Item {
     keyword: bool,
     /// Фраза кода, развёрнутая из сокращения.
     phrase: bool,
-    /// Вид по языковому серверу (`CompletionItemKind`); у слов файла его нет.
-    kind: Option<u64>,
+    /// Вид по языковому серверу; у слов файла его нет.
+    kind: Option<K>,
     /// Правки в других местах файла (импорт класса): начало, конец и текст.
     edits: Vec<(Cursor, Cursor, String)>,
 }
@@ -62,12 +62,16 @@ fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, CountNoun)
     use crate::lang::syntax::Class;
     match item.kind {
         _ if item.phrase => ('s', Some(Class::String), CountNoun::Phrases),
-        Some(2..=4) => ('m', Some(Class::Function), CountNoun::Methods),
-        Some(5 | 10) => ('p', Some(Class::Property), CountNoun::Properties),
-        Some(7 | 8 | 13 | 22) => ('t', Some(Class::Type), CountNoun::Classes),
-        Some(20 | 21) => ('c', Some(Class::Constant), CountNoun::Constants),
-        Some(14) => ('k', Some(Class::Keyword), CountNoun::Keywords),
-        Some(6) => ('v', None, CountNoun::Variables),
+        Some(K::METHOD | K::FUNCTION | K::CONSTRUCTOR) => {
+            ('m', Some(Class::Function), CountNoun::Methods)
+        }
+        Some(K::FIELD | K::PROPERTY) => ('p', Some(Class::Property), CountNoun::Properties),
+        Some(K::CLASS | K::INTERFACE | K::ENUM | K::STRUCT) => {
+            ('t', Some(Class::Type), CountNoun::Classes)
+        }
+        Some(K::ENUM_MEMBER | K::CONSTANT) => ('c', Some(Class::Constant), CountNoun::Constants),
+        Some(K::KEYWORD) => ('k', Some(Class::Keyword), CountNoun::Keywords),
+        Some(K::VARIABLE) => ('v', None, CountNoun::Variables),
         _ => ('w', None, CountNoun::Words),
     }
 }
@@ -139,7 +143,12 @@ impl App {
     }
 
     /// Ответ языкового сервера о вариантах для файла `file` с номером текста `revision`.
-    pub(crate) fn completed(&mut self, file: PathBuf, revision: u64, result: &Value) {
+    pub(crate) fn completed(
+        &mut self,
+        file: PathBuf,
+        revision: u64,
+        result: Option<CompletionResponse>,
+    ) {
         let Some(editor) = self.tabs.shown() else {
             return;
         };
@@ -531,9 +540,9 @@ mod tests {
     fn completing() -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php fo");
         let dir = crate::infra::util::TempDir::new("complete");
-        let proxy = app
-            .proxy
-            .map(|(id, _): (u64, Option<Value>)| crate::app::Event::Lsp(LspEvent::Stopped(id)));
+        let proxy = app.proxy.map(|(id, _): (u64, Option<serde_json::Value>)| {
+            crate::app::Event::Lsp(LspEvent::Stopped(id))
+        });
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
         let file = app.tabs[0].buffer().path().to_owned();

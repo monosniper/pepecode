@@ -3,8 +3,11 @@
 
 use std::{ops::Range, path::PathBuf};
 
+use lsp_types::{
+    InlayHint, InlayHintLabel, InlayHintParams, Position, TextDocumentIdentifier,
+    WorkDoneProgressParams, request::InlayHintRequest,
+};
 use pepe_core::{Command, Cursor, Inlay};
-use serde_json::{Value, json};
 
 use crate::{app::App, lsp, lsp::language_servers::PendingRequest, paint};
 
@@ -53,12 +56,13 @@ impl App {
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
         known.inlays.asked = Some((revision, lines.clone()));
         service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
-        let edge = |line: usize| json!({"line": line, "character": 0});
-        let params = json!({
-            "textDocument": {"uri": lsp::uri(file)},
-            "range": {"start": edge(lines.start), "end": edge(lines.end)},
-        });
-        let id = service.server.request("textDocument/inlayHint", params);
+        let edge = |line: usize| Position::new(line as u32, 0);
+        let params = InlayHintParams {
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            text_document: TextDocumentIdentifier::new(lsp::uri(file)),
+            range: lsp_types::Range::new(edge(lines.start), edge(lines.end)),
+        };
+        let id = service.server.request::<InlayHintRequest>(params);
         (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
     }
 
@@ -67,7 +71,7 @@ impl App {
     pub(crate) fn inlays_arrived(
         &mut self,
         (file, revision, lines): (PathBuf, u64, Range<usize>),
-        result: &Value,
+        hints: Vec<InlayHint>,
     ) {
         let Some(index) = self.tabs.index_of(&file) else {
             return;
@@ -78,8 +82,7 @@ impl App {
         // Отметки строк догоняют нынешний текст: новые подсказки - о нём.
         self.follow_text(index);
         let buffer = self.tabs[index].buffer();
-        let fresh =
-            (result.as_array().into_iter().flatten()).filter_map(|hint| inlay(buffer, hint));
+        let fresh = (hints.into_iter()).filter_map(|hint| inlay(buffer, hint));
         let list = &mut self.lang.text_facts.entry(file).or_default().inlays.list;
         list.retain(|inlay| !lines.contains(&inlay.at.line));
         list.extend(fresh.filter(|inlay| lines.contains(&inlay.at.line)));
@@ -114,15 +117,14 @@ impl App {
 
 /// Подсказка из ответа сервера `hint` о тексте `buffer`: место в единицах UTF-16 становится
 /// местом в символах, подпись из частей - одной строкой.
-fn inlay(buffer: &pepe_core::Buffer, hint: &Value) -> Option<Inlay> {
-    let line = hint.pointer("/position/line")?.as_u64()? as usize;
-    let unit = hint.pointer("/position/character")?.as_u64()? as usize;
-    let label: String = match hint.get("label")? {
-        Value::String(text) => text.clone(),
-        Value::Array(parts) => (parts.iter())
-            .filter_map(|part| part.get("value")?.as_str())
-            .collect(),
-        _ => return None,
+fn inlay(buffer: &pepe_core::Buffer, hint: InlayHint) -> Option<Inlay> {
+    let (line, unit) = (
+        hint.position.line as usize,
+        hint.position.character as usize,
+    );
+    let label: String = match hint.label {
+        InlayHintLabel::String(text) => text,
+        InlayHintLabel::LabelParts(parts) => parts.into_iter().map(|part| part.value).collect(),
     };
     let label = label.trim();
     if line >= buffer.line_count() || label.is_empty() || label.contains(char::is_control) {
@@ -151,6 +153,7 @@ mod tests {
 
     use super::*;
     use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
+    use serde_json::{Value, json};
 
     fn columns(app: &App) -> Vec<usize> {
         let inlays = app.tabs[0].inlays(1);
@@ -165,14 +168,23 @@ mod tests {
         let revision = app.tabs[0].buffer().revision();
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         // "$b" - двенадцатая единица UTF-16: смайлик занимает две.
+        // Подпись - строка или части `InlayHintLabelPart`.
         let answer = json!([
             hint(2, json!("x:")),
             hint(6, json!("y:")),
-            hint(12, json!([{"value": "z"}, {"value": ":"}])),
+            hint(
+                12,
+                json!([{"value": "z", "tooltip": "имя"}, {"value": ":"}])
+            ),
         ]);
-        app.inlays_arrived((file.clone(), revision + 1, 0..3), &answer);
+        let answer = || {
+            let hints = crate::lsp::parse::<InlayHintRequest>(answer.clone()).flatten();
+
+            hints.unwrap()
+        };
+        app.inlays_arrived((file.clone(), revision + 1, 0..3), answer());
         assert!(columns(&app).is_empty(), "ответ о прежнем тексте отброшен");
-        app.inlays_arrived((file.clone(), revision, 0..3), &answer);
+        app.inlays_arrived((file.clone(), revision, 0..3), answer());
         assert_eq!(columns(&app), [2, 6, 11]);
         assert_eq!(&*app.tabs[0].inlays(1)[2].label, "z:");
         // До ответа о новом тексте подсказки едут за правкой, у удалённого символа - пропадают.
@@ -192,7 +204,7 @@ mod tests {
         app.apply_settings(settings, Vec::new());
         assert!(columns(&app).is_empty());
         let revision = app.tabs[0].buffer().revision();
-        app.inlays_arrived((file, revision, 0..3), &answer);
+        app.inlays_arrived((file, revision, 0..3), answer());
         assert!(columns(&app).is_empty());
     }
 }

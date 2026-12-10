@@ -8,6 +8,7 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 gif = { version = "0.14", default-features = false, features = ["std"] }
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts", "embed-cmaps"] }
 libloading = "0.8"
+lsp-types = { version = "0.97", default-features = false }
 pepe-core = { path = "../core" }
 pepe-ui = { path = "../ui" }
 png = { version = "0.18", default-features = false }

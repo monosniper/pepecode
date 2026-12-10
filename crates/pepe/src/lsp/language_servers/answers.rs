@@ -3,16 +3,26 @@
 
 use std::path::PathBuf;
 
-use serde_json::{Value, json};
+use lsp_types::{
+    GotoDefinitionResponse, InitializedParams, PublishDiagnosticsParams, SemanticTokensFullOptions,
+    SemanticTokensResult, SemanticTokensServerCapabilities,
+    notification::{Initialized, Notification, PublishDiagnostics},
+    request::{
+        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
+        GotoDefinition, HoverRequest, Initialize, InlayHintRequest, References,
+        SemanticTokensFullRequest, SignatureHelpRequest,
+    },
+};
+use serde_json::Value;
 
-use super::{PendingRequest, ProgressUpdate, ask};
+use super::{PendingRequest, Places, ProgressUpdate, ask};
 use crate::app::App;
 use crate::lsp;
 use crate::text::{Phrase, Text, t};
 
 impl App {
     /// Ответ языкового сервера с номером запуска `id` на запрос редактора.
-    pub(crate) fn server_replied(&mut self, id: u64, message: Value) {
+    pub(crate) fn server_replied(&mut self, id: u64, mut message: Value) {
         let found = self
             .lsp
             .services
@@ -21,15 +31,20 @@ impl App {
         let Some((command, service)) = found else {
             return;
         };
-        if message.get("method").and_then(Value::as_str) == Some(lsp::DIAGNOSTICS) {
-            return self.diagnosed(id, message.get("params").unwrap_or(&Value::Null));
+        if message.get("method").and_then(Value::as_str) == Some(PublishDiagnostics::METHOD) {
+            let params = message.get_mut("params").map(Value::take);
+            return match serde_json::from_value::<PublishDiagnosticsParams>(
+                params.unwrap_or_default(),
+            ) {
+                Ok(params) => self.diagnosed(id, params),
+                Err(error) => log!("замечания не по протоколу: {error}"),
+            };
         }
         if message.get("method").is_some() {
-            let done = message
-                .pointer("/params/value/percentage")
-                .and_then(Value::as_u64);
+            let progress = lsp::progress(&message);
+            let done = progress.and_then(|(_, done)| done);
             let scanning = service.scanning();
-            match service.indexing.note(lsp::progress(&message)) {
+            match service.indexing.note(progress.map(|(kind, _)| kind)) {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
                 ProgressUpdate::Report => {
                     let busy = service.indexing.busy();
@@ -83,12 +98,18 @@ impl App {
 
             Phrase::ServerSays(&reason).to_string()
         });
+        let result = message
+            .get_mut("result")
+            .map(Value::take)
+            .unwrap_or_default();
         match (asked, failure) {
             (PendingRequest::Start, None) => {
+                let answer = lsp::parse::<Initialize>(result);
+                let capabilities = answer.map(|answer| answer.capabilities).unwrap_or_default();
                 service.ready = true;
-                service.legend = legend(&message);
-                service.abilities = super::ServerCapabilities::of(&message);
-                service.server.notify("initialized", json!({}), None);
+                service.legend = legend(&capabilities);
+                service.abilities = super::ServerCapabilities::of(&capabilities);
+                (service.server).notify::<Initialized>(InitializedParams {}, None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
                 (0..self.tabs.len()).for_each(|index| self.sync_server(index));
@@ -103,7 +124,7 @@ impl App {
                 self.fail(Phrase::CtrlBRestarts(&failure).to_string());
             }
             (PendingRequest::Target(file, revision, word), failure) => {
-                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
+                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
                 self.answered_hover(
                     file,
                     revision,
@@ -112,60 +133,61 @@ impl App {
                 );
             }
             (PendingRequest::Complete(file, revision), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.completed(file, revision, result);
+                self.completed(file, revision, lsp::parse::<Completion>(result).flatten());
             }
             (PendingRequest::Complete(..), Some(failure)) => log!("дополнение: {failure}"),
             (PendingRequest::Info(file, revision, word), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.answered_info((file, revision, word), result);
+                let hover = lsp::parse::<HoverRequest>(result).flatten();
+                self.answered_info((file, revision, word), hover);
             }
             (PendingRequest::Info(..), Some(_)) => {}
             (PendingRequest::Tokens(file, revision), None) => {
-                let data = message.pointer("/result/data").and_then(Value::as_array);
-                let numbers: Vec<u64> = data
-                    .map(|data| data.iter().filter_map(Value::as_u64).collect())
-                    .unwrap_or_default();
-                let tokens = crate::lang::semantic_tokens::decode(&numbers, &service.legend);
+                let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
+                    Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+                    Some(SemanticTokensResult::Partial(part)) => part.data,
+                    None => Vec::new(),
+                };
+                let tokens = crate::lang::semantic_tokens::decode(&data, &service.legend);
                 self.tokens_arrived(file, revision, tokens);
             }
             (PendingRequest::Tokens(..), Some(failure)) => {
                 log!("семантическая подсветка: {failure}")
             }
             (PendingRequest::Symbols(file, revision), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.answered_symbols(file, revision, result);
+                let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
+                self.answered_symbols(file, revision, symbols);
             }
             (PendingRequest::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
             (PendingRequest::Imports(file, revision, at), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.answered_imports((file, revision, at), result);
+                let actions = lsp::parse::<CodeActionRequest>(result).flatten();
+                self.answered_imports((file, revision, at), actions.unwrap_or_default());
             }
             (PendingRequest::Resolved(file, revision), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.resolved(file, revision, result);
+                let action = lsp::parse::<CodeActionResolveRequest>(result);
+                self.resolved(file, revision, action);
             }
             (PendingRequest::Inlays(file, revision, lines), None) => {
-                let result = message.get("result").unwrap_or(&Value::Null);
-                self.inlays_arrived((file, revision, lines), result);
+                let hints = lsp::parse::<InlayHintRequest>(result).flatten();
+                self.inlays_arrived((file, revision, lines), hints.unwrap_or_default());
             }
             (PendingRequest::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
             (PendingRequest::Imports(..) | PendingRequest::Resolved(..), Some(failure)) => {
                 log!("действия импорта: {failure}");
             }
             (PendingRequest::Signature(file, revision, at), failure) => {
-                let result = message.get("result").filter(|_| failure.is_none());
-                self.answered_signature((file, revision, at), result.unwrap_or(&Value::Null));
+                let help = failure
+                    .is_none()
+                    .then(|| lsp::parse::<SignatureHelpRequest>(result));
+                self.answered_signature((file, revision, at), help.flatten().flatten());
             }
             (PendingRequest::Parent(file, interface), _) => {
-                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
+                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
                 self.answered_interface(file, interface, places);
             }
             (PendingRequest::Places(file, revision, method, at, from), failure) => {
-                let places = lsp::locations(message.get("result").unwrap_or(&Value::Null));
                 let answer = match failure {
                     Some(failure) => Err(failure),
-                    None => Ok(places),
+                    None => Ok(lsp::locations(places(method, result))),
                 };
                 let question = number.unwrap_or_default();
                 self.answered_places((file, revision, question), (method, at, from), answer);
@@ -174,39 +196,58 @@ impl App {
     }
 }
 
-/// Классы цвета видов семантических токенов из ответа на `initialize`; пусто - сервер их
-/// не даёт или не умеет отдавать весь файл сразу.
-pub(crate) fn legend(message: &Value) -> Vec<Option<crate::lang::syntax::Class>> {
-    let provider = message.pointer("/result/capabilities/semanticTokensProvider");
-    let full = provider
-        .and_then(|provider| provider.get("full"))
-        .is_some_and(|full| full.as_bool() == Some(true) || full.is_object());
-    let types = provider
-        .and_then(|provider| provider.pointer("/legend/tokenTypes"))
-        .and_then(Value::as_array)
-        .filter(|_| full);
+/// Ответ `result` на вопрос о местах `method`: использования - список мест, определение и
+/// реализации - одно место, список мест или связей.
+fn places(method: Places, result: Value) -> Option<GotoDefinitionResponse> {
+    match method {
+        Places::References => {
+            (lsp::parse::<References>(result).flatten()).map(GotoDefinitionResponse::Array)
+        }
+        Places::Definition | Places::Implementation => {
+            lsp::parse::<GotoDefinition>(result).flatten()
+        }
+    }
+}
 
-    types
-        .map(|types| {
-            (types.iter())
-                .map(|kind| crate::lang::semantic_tokens::class(kind.as_str().unwrap_or_default()))
-                .collect()
-        })
-        .unwrap_or_default()
+/// Классы цвета видов семантических токенов сервера с возможностями `capabilities`; пусто -
+/// сервер их не даёт или не умеет отдавать весь файл сразу.
+pub(crate) fn legend(
+    capabilities: &lsp_types::ServerCapabilities,
+) -> Vec<Option<crate::lang::syntax::Class>> {
+    let options = match &capabilities.semantic_tokens_provider {
+        Some(SemanticTokensServerCapabilities::SemanticTokensOptions(options)) => options,
+        Some(SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(registered)) => {
+            &registered.semantic_tokens_options
+        }
+        None => return Vec::new(),
+    };
+    let full = matches!(
+        options.full,
+        Some(SemanticTokensFullOptions::Bool(true) | SemanticTokensFullOptions::Delta { .. })
+    );
+    if !full {
+        return Vec::new();
+    }
+
+    (options.legend.token_types.iter())
+        .map(|kind| crate::lang::semantic_tokens::class(kind.as_str()))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::Indexing;
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {
         let mut indexing = Indexing::default();
         let scanning = |indexing: &Indexing| indexing.busy() && !indexing.scanned;
-        let note = |indexing: &mut Indexing, message: Value| indexing.note(lsp::progress(&message));
-        let work =
-            |kind: &str| json!({"method": "$/progress", "params": {"value": {"kind": kind}}});
+        let note = |indexing: &mut Indexing, message: Value| {
+            indexing.note(lsp::progress(&message).map(|(kind, _)| kind))
+        };
+        let work = |kind: &str| json!({"method": "$/progress", "params": {"token": 1, "value": {"kind": kind, "title": "t"}}});
         assert_eq!(note(&mut indexing, work("begin")), ProgressUpdate::Changed);
         assert!(scanning(&indexing));
         assert_eq!(note(&mut indexing, work("report")), ProgressUpdate::Report);
@@ -222,15 +263,26 @@ mod tests {
         assert!(!indexing.busy());
     }
 
+    /// `semanticTokensProvider` - `SemanticTokensOptions` или `SemanticTokensRegistrationOptions`,
+    /// `full` - `true` или `{"delta": ...}`.
     #[test]
     fn legend_is_taken_only_from_a_full_token_provider() {
-        let full = json!({"result": {"capabilities": {"semanticTokensProvider": {
-            "full": true, "legend": {"tokenTypes": ["class", "nothing-known"]}}}}});
-        let legend = legend(&full);
-        assert_eq!(legend.len(), 2);
-        assert_eq!(legend[0], crate::lang::semantic_tokens::class("class"));
-        let ranged = json!({"result": {"capabilities": {"semanticTokensProvider": {
-            "range": true, "legend": {"tokenTypes": ["class"]}}}}});
-        assert!(super::legend(&ranged).is_empty());
+        let legend = |provider: Value| {
+            let capabilities = json!({"semanticTokensProvider": provider});
+
+            super::legend(&serde_json::from_value(capabilities).unwrap())
+        };
+        let types = json!({"tokenTypes": ["class", "nothing-known"], "tokenModifiers": []});
+        let full = legend(json!({"full": true, "legend": types}));
+        assert_eq!(full.len(), 2);
+        assert_eq!(full[0], crate::lang::semantic_tokens::class("class"));
+        assert_eq!(full[1], None);
+        let delta = legend(json!({"full": {"delta": true}, "legend": types}));
+        assert_eq!(delta.len(), 2);
+        let registered = legend(json!({"documentSelector": [{"language": "php"}],
+            "full": true, "legend": types, "id": "tokens"}));
+        assert_eq!(registered.len(), 2);
+        assert!(legend(json!({"range": true, "legend": types})).is_empty());
+        assert!(legend(json!({"full": false, "legend": types})).is_empty());
     }
 }

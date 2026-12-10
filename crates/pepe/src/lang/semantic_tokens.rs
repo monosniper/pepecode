@@ -2,6 +2,8 @@
 //! знает типы и точно говорит, где класс, метод, свойство или константа. Его токены
 //! перекрашивают поверх подсветки по правилам грамматики.
 
+use lsp_types::SemanticToken;
+
 use crate::lang::syntax::Class;
 pub use pepe_ui::semantic::Token;
 
@@ -27,17 +29,17 @@ pub fn class(kind: &str) -> Option<Class> {
     })
 }
 
-/// Токены из сжатого ответа сервера: по пять чисел - сдвиг строки, сдвиг начала (от прошлого
-/// токена в той же строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
-pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
+/// Токены из сжатого ответа сервера: сдвиг строки, сдвиг начала (от прошлого токена в той же
+/// строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
+pub fn decode(data: &[SemanticToken], legend: &[Option<Class>]) -> Vec<Token> {
     let (mut line, mut start) = (0usize, 0usize);
-    let mut tokens = Vec::with_capacity(data.len() / 5);
-    for &[shift, step, length, kind, _] in data.as_chunks::<5>().0 {
+    let mut tokens = Vec::with_capacity(data.len());
+    for token in data {
         let (shift, step, length, kind) = (
-            shift as usize,
-            step as usize,
-            length as usize,
-            kind as usize,
+            token.delta_line as usize,
+            token.delta_start as usize,
+            token.length as usize,
+            token.token_type as usize,
         );
         if shift > 0 {
             (line, start) = (line.saturating_add(shift), step);
@@ -60,12 +62,24 @@ pub fn decode(data: &[u64], legend: &[Option<Class>]) -> Vec<Token> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lsp_types::SemanticTokensResult;
+    use serde_json::json;
+
+    /// Токены ответа `{"data": [...]}` на `semanticTokens/full`.
+    fn tokens(data: &[u32]) -> Vec<SemanticToken> {
+        let answer = json!({"resultId": "1", "data": data});
+        let parsed = crate::lsp::parse::<lsp_types::request::SemanticTokensFullRequest>(answer);
+        match parsed.flatten() {
+            Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+            other => panic!("не токены: {other:?}"),
+        }
+    }
 
     #[test]
     fn tokens_are_decoded_relative_to_the_previous_one() {
         let legend = [Some(Class::Type), None, Some(Class::Function)];
         // Строка 2, столбец 4; там же столбец 10; строка 5, столбец 1 - вид без цвета.
-        let data = [2, 4, 3, 0, 0, 0, 6, 5, 2, 0, 3, 1, 2, 1, 0];
+        let data = tokens(&[2, 4, 3, 0, 0, 0, 6, 5, 2, 0, 3, 1, 2, 1, 0]);
         let token = |line, start, length, class| Token {
             line,
             start,
@@ -84,12 +98,12 @@ mod tests {
     #[test]
     fn huge_numbers_from_the_server_do_not_overflow() {
         let legend = [Some(Class::Type)];
-        let data = [u64::MAX, u64::MAX, u64::MAX, 0, 0, 0, u64::MAX, 1, 0, 0];
+        let data = tokens(&[u32::MAX, u32::MAX, u32::MAX, 0, 0, 0, u32::MAX, 1, 0, 0]);
         let tokens = decode(&data, &legend);
         assert_eq!(tokens.len(), 2);
         let huge = Token {
-            line: usize::MAX,
-            start: usize::MAX,
+            line: u32::MAX as usize,
+            start: 2 * u32::MAX as usize,
             length: 1,
             class: Class::Type,
         };
