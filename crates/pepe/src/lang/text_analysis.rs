@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::lang::{
     semantic_tokens::Token,
-    syntax::{self, Classes, Colors, Contracts, ImplementedMethods, Language, Request},
+    syntax::{self, Colors, Contracts, Language, Request},
 };
 use crate::text::{Text, t};
 use crate::{app::App, viewers::ViewKind};
@@ -157,25 +157,18 @@ impl App {
                 colors,
                 folds,
                 contracts,
-                implemented_methods: heirs,
-                classes,
             }) => {
                 let buffer = self.tabs[index].buffer();
                 let fresh = TextFacts {
-                    implemented_methods: heirs,
-                    classes,
                     foldable: Arc::new(folds),
                     contracts: Arc::new(contracts),
                     ..TextFacts::default()
                 }
                 .caught_up(revision, buffer);
                 let parsed = self.lang.text_facts.entry(path.clone()).or_default();
-                (parsed.implemented_methods, parsed.foldable) =
-                    (fresh.implemented_methods, fresh.foldable);
-                (parsed.contracts, parsed.classes) = (fresh.contracts, fresh.classes);
+                (parsed.foldable, parsed.contracts) = (fresh.foldable, fresh.contracts);
                 (parsed.plain, parsed.plain_at) = (Some(Arc::new(colors)), revision);
                 self.follow_text(index);
-                self.resolve(&path);
                 if index == self.tabs.active() {
                     self.redraw();
                 }
@@ -246,10 +239,6 @@ pub(crate) struct TextFacts {
     pub(crate) foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у них знак реализаций.
     pub(crate) contracts: Arc<Contracts>,
-    /// Методы классов с родителем: интерфейсом или классом из `extends`.
-    pub(crate) implemented_methods: ImplementedMethods,
-    /// Классы файла с их методами: у переопределённых наследниками - знак.
-    pub(crate) classes: Classes,
     /// Знаки у методов с родителем или наследниками, по порядку строк.
     pub(crate) method_marks: Vec<MethodMark>,
     /// Вид этих знаков для отрисовки: считается вместе с ними, а не на каждом кадре.
@@ -287,7 +276,6 @@ impl TextFacts {
             || !self.method_signs.is_empty();
         (self.plain, self.tokens) = (None, None);
         (self.foldable, self.contracts) = Default::default();
-        (self.implemented_methods, self.classes) = Default::default();
         (self.method_marks, self.method_signs) = Default::default();
 
         had
@@ -357,20 +345,6 @@ impl TextFacts {
         });
         self.foldable = Arc::new(folds.collect());
         self.contracts = Arc::new(self.contracts.iter().filter_map(|&at| place(at)).collect());
-        self.implemented_methods.retain_mut(|heir| {
-            match (place(heir.method), place(heir.interface)) {
-                (Some(method), Some(interface)) => {
-                    (heir.method, heir.interface) = (method, interface);
-                    true
-                }
-                _ => false,
-            }
-        });
-        self.classes.retain_mut(|class| {
-            (class.methods).retain_mut(|(_, at)| place(*at).map(|moved| *at = moved).is_some());
-
-            place(class.at).map(|moved| class.at = moved).is_some()
-        });
         self.method_marks
             .retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());
         let signs = self.method_signs.iter().filter_map(|sign| {
@@ -618,18 +592,6 @@ mod tests {
         known.marks_at = Some(old);
         known.foldable = Arc::new(vec![(2, 4)]);
         known.contracts = Arc::new(vec![at(1, 10), at(3, 13)]);
-        known.implemented_methods = vec![syntax::ImplementedMethod {
-            method: at(3, 13),
-            method_name: "a".into(),
-            interface: at(1, 10),
-            interface_name: "A".into(),
-            extends: false,
-        }];
-        known.classes = vec![syntax::ClassMethods {
-            name: "B".into(),
-            at: at(1, 6),
-            methods: vec![("a".into(), at(3, 13))],
-        }];
         known.method_marks = vec![MethodMark {
             line: 3,
             name: "a".into(),
@@ -662,17 +624,7 @@ mod tests {
         assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
         let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
         assert_eq!((signs, &*decor.changed), (vec![4], &vec![4]));
-        let known = &app.lang.text_facts[&path];
-        assert_eq!(
-            (
-                known.implemented_methods[0].method,
-                known.implemented_methods[0].interface
-            ),
-            (at(4, 13), at(2, 10))
-        );
-        assert_eq!(known.method_marks[0].line, 4);
-        let class = &known.classes[0];
-        assert_eq!((class.at, class.methods[0].1), (at(2, 6), at(4, 13)));
+        assert_eq!(app.lang.text_facts[&path].method_marks[0].line, 4);
         let authors = crate::lang::git_facts::authors(&app.review, &app.tabs, &app.lang)
             .expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
@@ -684,8 +636,6 @@ mod tests {
             colors: Vec::new(),
             folds: vec![(2, 4)],
             contracts: vec![at(1, 10)],
-            implemented_methods: Vec::new(),
-            classes: Vec::new(),
         };
         app.colored(path.clone(), old, Ok(parsed));
         let known = &app.lang.text_facts[&path];

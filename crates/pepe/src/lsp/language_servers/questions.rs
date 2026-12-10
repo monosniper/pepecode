@@ -68,14 +68,12 @@ pub(super) fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
 pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pepe_core::Buffer>) {
     let revision = question.revision;
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
-    if known != Some(revision)
-        && let Some(text) = question.text
-    {
+    if known != Some(revision) {
         send_text(
             service,
             question.file.clone(),
             question.language,
-            text,
+            question.text,
             buffer,
         );
     }
@@ -123,16 +121,6 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
             let id = server.request::<GotoDefinition>(places);
 
             (id, PendingRequest::Target(file, revision, word))
-        }
-        Kind::Parent(interface) => {
-            let id = server.request::<GotoDefinition>(places);
-
-            (id, PendingRequest::Parent(file, interface))
-        }
-        Kind::Heirs(class) => {
-            let id = server.request::<GotoImplementation>(places);
-
-            (id, PendingRequest::Heirs(file, class))
         }
         Kind::Complete => {
             let params = CompletionParams {

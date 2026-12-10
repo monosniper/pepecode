@@ -4,9 +4,7 @@
 
 use std::{
     borrow::Cow,
-    collections::HashMap,
     path::{Path, PathBuf},
-    sync::Arc,
 };
 
 use pepe_core::Cursor;
@@ -17,10 +15,11 @@ use crate::{
     lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot, send},
 };
 
-mod heirs;
+pub(crate) mod hierarchy;
 mod links;
 mod marks;
-mod parents;
+
+pub(crate) use hierarchy::{Step, types};
 
 /// Ответ перехода, которому некуда вести.
 const NOTHING: &str = t(Text::NothingFound);
@@ -37,11 +36,6 @@ pub(crate) enum LinkTarget {
     Code(Cursor),
     Lost,
 }
-
-/// Файл родителя (интерфейса или класса) или наследника и что в нём объявлено.
-pub type Declared = (PathBuf, Outline);
-/// Что объявлено в файле родителя или наследника: методы и родитель класса.
-pub type Outline = Arc<crate::lang::syntax::Outline>;
 
 impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
@@ -423,15 +417,8 @@ pub(crate) struct NavHint {
 /// место списка мест.
 #[derive(Default)]
 pub(crate) struct Definitions {
-    /// Что известно о родителе (интерфейсе или классе), названном в файле: файл родителя и
-    /// что в нём объявлено. Файл - вкладка или файл класса-родителя, у которого спросили его
-    /// родителя. `None` - вопрос серверу задан, ответа ещё нет.
-    pub(crate) parents: HashMap<(PathBuf, String), Option<Declared>>,
-    /// Наследники класса файла вкладки (имя класса), кроме библиотек: файлы и что в них
-    /// объявлено. `None` - вопрос серверу задан, ответа ещё нет.
-    pub(crate) heirs: HashMap<(PathBuf, String), Option<Vec<Declared>>>,
-    /// Что объявлено в файлах родителей и наследников: файл читается один раз на все классы.
-    pub(crate) declared: HashMap<PathBuf, Outline>,
+    /// Иерархия типов от сервера: по ней у методов встают знаки.
+    pub(crate) hierarchy: hierarchy::Hierarchy,
     /// Слово-ссылка: файл, строка и границы слова, у которого сервер нашёл определение.
     pub(crate) link: Option<(PathBuf, (usize, usize, usize))>,
     /// Слово под указателем при зажатом Ctrl, о котором уже спросили: строка и начало.

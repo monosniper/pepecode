@@ -232,7 +232,7 @@ impl App {
             true => self.lang.declared_files(),
             false => sorted.tabs.clone(),
         };
-        self.forget_declared(declared.iter().map(PathBuf::as_path));
+        self.forget_hierarchy(declared.iter().map(PathBuf::as_path));
         self.invalidate(&sorted, lost);
         self.git(crate::vcs::Git::StatusSoon);
         if !lost {

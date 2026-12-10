@@ -89,8 +89,6 @@ impl App {
             LangEvent::Highlighted(path, revision, colored) => {
                 self.colored(path, revision, colored)
             }
-            LangEvent::ParentFound(file, name, parent) => self.parent_found(file, name, parent),
-            LangEvent::HeirsFound(file, class, heirs) => self.heirs_found(file, class, heirs),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }

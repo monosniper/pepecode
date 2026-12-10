@@ -22,11 +22,14 @@ const OF_FILE: [&str; 3] = [
 ];
 
 /// Вопросы о проекте: ответ устаревает с правкой любого файла.
-const OF_PROJECT: [&str; 4] = [
+const OF_PROJECT: [&str; 7] = [
     "textDocument/definition",
     "textDocument/implementation",
     "textDocument/references",
     "textDocument/hover",
+    "textDocument/prepareTypeHierarchy",
+    "typeHierarchy/supertypes",
+    "typeHierarchy/subtypes",
 ];
 
 /// Ключ кэша вопроса `method` с параметрами `params`; `None` - ответ не кэшируется:

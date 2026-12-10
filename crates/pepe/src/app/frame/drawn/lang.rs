@@ -117,54 +117,34 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
 
 #[test]
 fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_green() {
-    use crate::lang::syntax::{ClassMethods, ImplementedMethod, Outline, Place as At};
+    use crate::lang::code_nav::hierarchy::tests::{Fake, abilities, serve};
     let text = "<?php\nclass C extends B implements I\n{\n    function run() {}\n    function \
                 stop() {}\n    function own() {}\n}\n";
-    let (dir, mut app, _events) = project(1400, &["C.php"], &["C.php"], text);
-    let file = app.tabs[0].buffer().path().to_owned();
-    let at = |line| At { line, column: 13 };
-    let heir = |line, method: &str, parent: &str, extends| ImplementedMethod {
-        method: at(line),
-        method_name: method.into(),
-        interface: At {
-            line: 1,
-            column: 16,
-        },
-        interface_name: parent.into(),
-        extends,
+    let (dir, mut app, events) = project(1400, &["C.php"], &["C.php"], text);
+    let command = crate::lsp::language_servers::tests::serving(&mut app, abilities());
+    app.sync_server(0);
+    let fake = |file, name, interface, methods, supers, subs| Fake {
+        file,
+        name,
+        interface,
+        methods,
+        supers,
+        subs,
     };
-    let facts = app.lang.text_facts_entry(file.clone());
-    facts.implemented_methods = vec![
-        heir(3, "run", "B", true),
-        heir(4, "stop", "B", true),
-        heir(4, "stop", "I", false),
-        heir(5, "own", "B", true),
+    let types = [
+        fake(
+            "C.php",
+            "C",
+            false,
+            &[("run", 3), ("stop", 4), ("own", 5)],
+            &["B", "I"],
+            &["D"],
+        ),
+        fake("B.php", "B", false, &[("run", 3)], &[], &[]),
+        fake("I.php", "I", true, &[("stop", 2)], &[], &[]),
+        fake("D.php", "D", false, &[("own", 3)], &["C"], &[]),
     ];
-    facts.classes = vec![ClassMethods {
-        name: "C".into(),
-        at: At { line: 1, column: 6 },
-        methods: vec![
-            ("run".into(), at(3)),
-            ("stop".into(), at(4)),
-            ("own".into(), at(5)),
-        ],
-    }];
-    let outline = |methods: &[(&str, usize)]| {
-        let methods = (methods.iter())
-            .map(|&(name, line)| (name.to_owned(), line, 4))
-            .collect();
-
-        Arc::new(Outline {
-            methods,
-            base: None,
-        })
-    };
-    let parent = (dir.join("B.php"), outline(&[("run", 3)]));
-    app.parent_found(file.clone(), "B".into(), parent);
-    let interface = (dir.join("I.php"), outline(&[("stop", 2)]));
-    app.parent_found(file.clone(), "I".into(), interface);
-    let heirs = vec![(dir.join("D.php"), outline(&[("own", 3)]))];
-    app.heirs_found(file.clone(), "C".into(), heirs);
+    serve((&mut app, &events), &command, &dir, &types);
     let (_, list) = frame(&mut app);
     let (info, success) = (color(&app, "info"), color(&app, "success"));
     let sign = |line: usize| {

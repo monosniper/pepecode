@@ -1,8 +1,6 @@
 //! Разбор того, что присылает языковой сервер: ответы на вопросы, ход индексации, замечания,
 //! легенда токенов.
 
-use std::path::PathBuf;
-
 use lsp_types::{
     GotoDefinitionResponse, InitializedParams, PublishDiagnosticsParams, SemanticTokensFullOptions,
     SemanticTokensResult, SemanticTokensServerCapabilities,
@@ -74,12 +72,7 @@ impl App {
             let ready = scanning && !service.scanning();
             self.rest();
             if ready {
-                let open: Vec<PathBuf> = self
-                    .tabs
-                    .iter()
-                    .map(|editor| editor.buffer().path().to_owned())
-                    .collect();
-                open.iter().for_each(|path| self.resolve(path));
+                self.resolve_tabs();
             }
 
             return;
@@ -112,11 +105,15 @@ impl App {
             .unwrap_or_default();
         match (asked, failure) {
             (PendingRequest::Start, None) => {
+                let hierarchy = offers_hierarchy(&result);
                 let answer = lsp::parse::<Initialize>(result);
                 let capabilities = answer.map(|answer| answer.capabilities).unwrap_or_default();
                 service.ready = true;
                 service.legend = legend(&capabilities);
-                service.abilities = super::ServerCapabilities::of(&capabilities);
+                service.abilities = super::ServerCapabilities {
+                    hierarchy,
+                    ..super::ServerCapabilities::of(&capabilities)
+                };
                 (service.server).notify::<Initialized>(InitializedParams {}, None);
                 ask(service);
                 // Открытые файлы уходят серверу сразу: он присылает их ошибки.
@@ -188,14 +185,7 @@ impl App {
                     .then(|| lsp::parse::<SignatureHelpRequest>(result));
                 self.answered_signature((file, revision, at), help.flatten().flatten());
             }
-            (PendingRequest::Parent(file, interface), _) => {
-                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
-                self.answered_parent(file, interface, places);
-            }
-            (PendingRequest::Heirs(file, class), _) => {
-                let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
-                self.answered_heirs(file, class, places);
-            }
+            (PendingRequest::Hierarchy(step), _) => self.answered_hierarchy(step, result),
             (PendingRequest::Places(file, revision, method, at, from), failure) => {
                 let answer = match failure {
                     Some(failure) => Err(failure),
@@ -218,6 +208,16 @@ fn places(method: Places, result: Value) -> Option<GotoDefinitionResponse> {
         Places::Definition | Places::Implementation => {
             lsp::parse::<GotoDefinition>(result).flatten()
         }
+    }
+}
+
+/// Объявил ли сервер в ответе `result` на `initialize` иерархию типов: `lsp-types` 0.97 этого
+/// поля не знает.
+fn offers_hierarchy(result: &Value) -> bool {
+    match result.pointer("/capabilities/typeHierarchyProvider") {
+        Some(Value::Bool(offered)) => *offered,
+        Some(Value::Object(_)) => true,
+        _ => false,
     }
 }
 
@@ -273,6 +273,16 @@ mod tests {
         note(&mut indexing, json!({"method": "indexingEnded"}));
         note(&mut indexing, json!({"method": "indexingEnded"}));
         assert!(!indexing.busy());
+    }
+
+    #[test]
+    fn type_hierarchy_is_offered_by_true_or_options() {
+        let offers = |provider: Value| {
+            offers_hierarchy(&json!({"capabilities": {"typeHierarchyProvider": provider}}))
+        };
+        assert!(offers(json!(true)) && offers(json!({"workDoneProgress": false})));
+        assert!(!offers(json!(false)) && !offers(Value::Null));
+        assert!(!offers_hierarchy(&json!({"capabilities": {}})));
     }
 
     /// `semanticTokensProvider` - `SemanticTokensOptions` или `SemanticTokensRegistrationOptions`,

@@ -122,29 +122,22 @@ impl Lang {
         self.checks.checked.remove(path);
     }
 
-    /// Файлы, о методах которых известно от серверов.
+    /// Файлы, о типах которых известно от серверов.
     pub(crate) fn declared_files(&self) -> Vec<PathBuf> {
-        self.defs.declared.keys().cloned().collect()
+        self.defs.hierarchy.files.keys().cloned().collect()
     }
 
-    /// Сервер с номером запуска `id` остановлен: вопросы о родителях и наследниках без ответа
+    /// Сервер с номером запуска `id` остановлен: вопросы об иерархии типов без ответа
     /// забываются, отдаются файлы его замечаний.
     pub(crate) fn forget_server(&mut self, id: u64) -> HashMap<PathBuf, Vec<Problem>> {
-        self.forget_unanswered();
+        self.defs.hierarchy.forget_unanswered();
         self.problems.served.remove(&id).unwrap_or_default()
     }
 
-    /// Все серверы остановлены: их замечания и сведения о методах забываются.
+    /// Все серверы остановлены: их замечания и иерархия типов забываются.
     pub(crate) fn unserve_all(&mut self) {
-        self.forget_unanswered();
-        self.defs.declared.clear();
+        self.defs.hierarchy = Default::default();
         self.problems.served.clear();
-    }
-
-    /// Вопросы о родителях и наследниках, на которые нет ответа, забываются: их зададут снова.
-    fn forget_unanswered(&mut self) {
-        self.defs.parents.retain(|_, parent| parent.is_some());
-        self.defs.heirs.retain(|_, heirs| heirs.is_some());
     }
 
     /// Серверы забыли файл `file`: их замечания о нём снимаются.
@@ -158,8 +151,7 @@ impl Lang {
     /// проверок остаются: они о файле на диске.
     pub(crate) fn forget_file(&mut self, path: &Path) {
         self.text_facts.remove(path);
-        self.defs.parents.retain(|(file, _), _| file != path);
-        self.defs.heirs.retain(|(file, _), _| file != path);
+        self.defs.hierarchy.forget_file(path);
         self.problems.underlined.remove(path);
         self.signature.take_if(|shown| shown.file == path);
         self.symbols.remove(path);
