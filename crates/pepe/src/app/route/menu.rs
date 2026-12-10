@@ -416,38 +416,8 @@ impl App {
                 }
             }
             Kind::Places { .. } => {}
-            Kind::Tab(index) => match TabAction::ALL.get(item) {
-                Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
-                Some(&TabAction::Path(form)) => {
-                    let path = self
-                        .tabs
-                        .get(index)
-                        .map(|tab| tab.buffer().path().to_owned());
-                    self.copy_paths(path.as_slice(), form);
-                }
-                // Вкладки закрываются в панели той, что под меню.
-                Some(&action) => {
-                    let pane = self.tabs.panes().own(index, self.tabs.len());
-                    self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
-                }
-                None => {}
-            },
-            Kind::Tree(actions) => match actions.get(item) {
-                Some(TreeAction::Aside) => self.open_aside_picked(),
-                Some(TreeAction::Create) => self.ask_create(false),
-                Some(TreeAction::Folder) => self.ask_create(true),
-                Some(TreeAction::Rename) => self.ask_rename(),
-                Some(TreeAction::Cut) => self.clip_files(true),
-                Some(TreeAction::Copy) => self.clip_files(false),
-                Some(TreeAction::Paste) => self.paste_files(),
-                Some(TreeAction::Delete) => self.trash(),
-                Some(&TreeAction::Path(form)) => {
-                    let marked = self.files.tree().marked();
-                    let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
-                    self.copy_paths(&paths, form);
-                }
-                None => {}
-            },
+            Kind::Tab(index) => self.tab_action(index, TabAction::ALL.get(item).copied()),
+            Kind::Tree(actions) => self.tree_action(actions.get(item).copied()),
             Kind::Encoding(path) => self.encodings_menu(path, item == 0),
             Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
                 (Some(&encoding), true) => self.reread_in(path, encoding),
@@ -458,25 +428,62 @@ impl App {
                 self.fix(asking, list.swap_remove(item));
             }
             Kind::Fixes(..) => {}
-            Kind::Actions(actions) => match actions.get(item) {
-                Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
-                Some(Action::Cut) => self.exchange('x'),
-                Some(Action::Copy) => self.exchange('c'),
-                Some(Action::Paste) => self.exchange('v'),
-                Some(Action::DocsRaw) => self.show_docs_raw(true),
-                Some(Action::DocsRendered) => self.show_docs_raw(false),
-                Some(Action::SelectNext) => {
-                    self.apply_silently(Command::SelectNext, ScrollAfter::Reveal);
-                }
-                Some(Action::SelectEvery) => {
-                    self.apply_silently(Command::SelectEvery, ScrollAfter::Reveal);
-                }
-                Some(Action::SingleCaret) => {
-                    self.apply_silently(Command::SingleCaret, ScrollAfter::Reveal);
-                }
-                Some(Action::Wrap | Action::NoWrap) => self.toggle_wrap(),
-                None => {}
-            },
+            Kind::Actions(actions) => self.text_action(actions.get(item).copied()),
         }
+    }
+
+    /// Пункт меню вкладки `index`.
+    fn tab_action(&mut self, index: usize, action: Option<TabAction>) {
+        match action {
+            Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
+            Some(TabAction::Path(form)) => {
+                let path = (self.tabs.get(index)).map(|tab| tab.buffer().path().to_owned());
+                self.copy_paths(path.as_slice(), form);
+            }
+            // Вкладки закрываются в панели той, что под меню.
+            Some(action) => {
+                let pane = self.tabs.panes().own(index, self.tabs.len());
+                self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
+            }
+            None => {}
+        }
+    }
+
+    /// Пункт меню строки дерева.
+    fn tree_action(&mut self, action: Option<TreeAction>) {
+        match action {
+            Some(TreeAction::Aside) => self.open_aside_picked(),
+            Some(TreeAction::Create) => self.ask_create(false),
+            Some(TreeAction::Folder) => self.ask_create(true),
+            Some(TreeAction::Rename) => self.ask_rename(),
+            Some(TreeAction::Cut) => self.clip_files(true),
+            Some(TreeAction::Copy) => self.clip_files(false),
+            Some(TreeAction::Paste) => self.paste_files(),
+            Some(TreeAction::Delete) => self.trash(),
+            Some(TreeAction::Path(form)) => {
+                let marked = self.files.tree().marked();
+                let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
+                self.copy_paths(&paths, form);
+            }
+            None => {}
+        }
+    }
+
+    /// Пункт меню текста по правой кнопке.
+    fn text_action(&mut self, action: Option<Action>) {
+        let command = match action {
+            Some(Action::Blame) => return self.git(crate::vcs::Git::ToggleBlame),
+            Some(Action::Cut) => return self.exchange('x'),
+            Some(Action::Copy) => return self.exchange('c'),
+            Some(Action::Paste) => return self.exchange('v'),
+            Some(Action::DocsRaw) => return self.show_docs_raw(true),
+            Some(Action::DocsRendered) => return self.show_docs_raw(false),
+            Some(Action::Wrap | Action::NoWrap) => return self.toggle_wrap(),
+            Some(Action::SelectNext) => Command::SelectNext,
+            Some(Action::SelectEvery) => Command::SelectEvery,
+            Some(Action::SingleCaret) => Command::SingleCaret,
+            None => return,
+        };
+        self.apply_silently(command, ScrollAfter::Reveal);
     }
 }
