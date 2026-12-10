@@ -1,6 +1,7 @@
 //! Нехватка внешней программы в момент нужды: окошко "Для <действия> нужен <что>" с кнопками
-//! "Установить" и "Отмена". Системный пакет ставится `pkexec apt install`, языковой сервер и
-//! грамматики - способом редактора; после установки действие повторяется само. Отменённое не
+//! "Установить" и "Отмена". Системный пакет (и сервер из пакета) ставится `pkexec apt install`,
+//! языковой сервер - способом его записи реестра, грамматики - способом редактора; после
+//! установки действие повторяется само. Отменённое не
 //! спрашивается для того же действия до перезапуска. Что есть на машине - по проверке окружения.
 
 use std::{
@@ -13,6 +14,7 @@ use std::{
 use crate::app::{App, ChromeEvent, Event};
 use crate::chrome::{modal::View, status::BackgroundWork};
 use crate::lang::syntax::Language;
+use crate::lsp::registry::{self, Install};
 use crate::paint::{Focus, Role};
 use crate::platform::environment::{self, Kind};
 use crate::text::{Phrase, Text, t};
@@ -123,7 +125,6 @@ impl Asked {
         let Lack { missing, purpose } = self.lack;
         let what = match missing {
             Missing::Package { program, .. } => program.to_owned(),
-            Missing::Server("phpantom_lsp") => "PHPantom".into(),
             Missing::Server(name) => name.into(),
             Missing::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
             Missing::Claude => "Claude Code".into(),
@@ -320,36 +321,49 @@ impl App {
         }
     }
 
-    /// Можно ли запускать языковой сервер языка `language` без своей команды: он есть либо
-    /// его разрешено поставить и для установки всё есть. Иначе - окошко нехватки; пока
-    /// окружение не проверено, сервер ждёт проверки.
+    /// Можно ли запускать языковой сервер языка `language`: он не ставится, есть либо его
+    /// разрешено поставить и для установки всё есть. Иначе - окошко нехватки (системного пакета
+    /// сервера или установки редактором); пока окружение не проверено, сервер ждёт проверки.
     pub(crate) fn server_ready(&mut self, language: Language) -> bool {
+        let module = language.module();
+        let entry = registry::entry(module, &self.chrome.settings().servers);
+        let Some(entry) = entry.filter(|entry| entry.install != Install::Nothing) else {
+            return true;
+        };
         let Some(needs) = self.chrome.surveyed() else {
             return false;
         };
-        let module = language.module();
-        let server = (needs.iter())
-            .filter(|need| need.kind == Kind::Server && need.found.is_none())
-            .find(|need| need.modules.contains(&module))
-            .and_then(|need| environment::program(&need.name));
-        let Some(name) = server else {
+        let lacking = (needs.iter()).any(|need| {
+            need.kind == Kind::Server
+                && need.found.is_none()
+                && need.name == entry.name
+                && need.modules.contains(&module)
+        });
+        if !lacking {
             return true;
-        };
-        if !self.chrome.need.allowed.contains(name) {
-            let lack = Lack {
-                missing: Missing::Server(name),
-                purpose: Purpose::Server(language.title()),
+        }
+        let (name, again) = (registry::interned(&entry.name), Again::Serve(language));
+        let purpose = Purpose::Server(language.title());
+        if let Install::Package(package) = &entry.install {
+            let program = entry.command.split_whitespace().next().unwrap_or_default();
+            let missing = Missing::Package {
+                program: registry::interned(program),
+                package: registry::interned(package),
             };
-            self.need(lack, Again::Serve(language));
+            self.need(Lack { missing, purpose }, again);
             return false;
         }
-        let (programs, purpose): (&[&str], _) = match name {
-            "phpantom_lsp" => (&["curl"], Purpose::Download),
-            "typescript-language-server" => (&["node", "npm"], Purpose::Server(language.title())),
-            _ => (&[], Purpose::Download),
+        if !self.chrome.need.allowed.contains(name) {
+            let missing = Missing::Server(name);
+            self.need(Lack { missing, purpose }, again);
+            return false;
+        }
+        let purpose = match entry.install {
+            Install::Download { .. } => Purpose::Download,
+            _ => purpose,
         };
 
-        !(programs.iter()).any(|program| self.lacking(program, purpose, Again::Serve(language)))
+        !(entry.install.tools().iter()).any(|program| self.lacking(program, purpose, again.clone()))
     }
 
     /// Открыт файл языка `language`: нет его грамматики - окошко нехватки.
@@ -429,9 +443,7 @@ impl crate::chrome::Chrome {
         };
         for need in needs {
             let installed = match missing {
-                Missing::Package { package, .. } => {
-                    environment::package(&need.name) == Some(package)
-                }
+                Missing::Package { package, .. } => need.install == environment::apt(package),
                 Missing::Grammar(_) => need.kind == Kind::Grammar,
                 Missing::Server(name) => need.name == name,
                 Missing::Claude => false,
@@ -455,7 +467,9 @@ mod tests {
         let look =
             |name: &str| (!absent.contains(&name)).then(|| PathBuf::from("/usr/bin").join(name));
         let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
-        let needs = environment::check_environment("claude", look, grammar, Path::new("/d"));
+        let servers = registry::entries(&app.chrome.settings().servers);
+        let needs =
+            environment::check_environment("claude", &servers, look, grammar, Path::new("/d"));
         app.chrome.setup.needs = Some(needs);
     }
 
@@ -527,7 +541,7 @@ mod tests {
         app.prepare_server(Language::Php);
         assert!(!app.busy.has(BackgroundWork::Providing));
         let asked = asked(&mut app).expect("окошко нехватки");
-        assert_eq!(asked.lack.missing, Missing::Server("phpantom_lsp"));
+        assert_eq!(asked.lack.missing, Missing::Server("PHPantom"));
         app.need_press(asked, BACK);
         app.prepare_server(Language::Php);
         assert!(app.chrome.modal.is_none() && !app.busy.has(BackgroundWork::Providing));

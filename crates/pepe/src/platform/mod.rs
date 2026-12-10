@@ -17,8 +17,8 @@
 //! - права файла, исполняемость, файл только для владельца, символьная ссылка (`mode`,
 //!   `set_mode`, `owner_only`, `symlink`);
 //! - путь и его байты (`bytes`, `os_str`, `os_string`);
-//! - готовая сборка языкового сервера PHP под x86_64-linux и сверка архива `sha256sum`
-//!   (`PHPANTOM`, `sha256`).
+//! - имя системы для готовых сборок языковых серверов (`SYSTEM`) и сверка архива
+//!   `sha256sum` (`sha256`).
 //!
 //! Что из этого есть на машине и как поставить недостающее - `environment::check_environment`.
 //!
@@ -42,8 +42,8 @@ use std::path::PathBuf;
 
 pub use desktop::{choose_folder, open, restore, trash};
 pub use system::{
-    PHPANTOM, Watcher, bytes, cache, config, data, data_home, home, kill_group, low_priority,
-    os_str, os_string, own_group, owner_only, sha256, state, symlink, uuid,
+    SYSTEM, Watcher, bytes, cache, config, data, data_home, home, kill_group, low_priority, os_str,
+    os_string, own_group, owner_only, sha256, state, symlink, uuid,
 };
 #[cfg(test)]
 pub use system::{mode, set_mode};

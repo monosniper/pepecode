@@ -18,13 +18,14 @@ impl App {
             return;
         }
         let claude = self.chrome.settings.claude.clone();
+        let servers = crate::lsp::registry::entries(&self.chrome.settings.servers);
         let home = crate::platform::home().unwrap_or_default();
         let data = crate::platform::data().unwrap_or_default();
         self.begin(BackgroundWork::CheckingEnvironment);
         self.proxy.clone().spawn(move || {
             let look = |name: &str| crate::infra::process::tool(name, &home);
             Event::Chrome(ChromeEvent::EnvironmentChecked(
-                environment::check_environment(&claude, look, Path::is_file, &data),
+                environment::check_environment(&claude, &servers, look, Path::is_file, &data),
             ))
         });
     }
@@ -141,8 +142,10 @@ mod tests {
             let language = ["phpantom_lsp", "rust-analyzer"].contains(&name);
             (!language).then(|| PathBuf::from("/bin").join(name))
         };
+        let servers =
+            crate::lsp::registry::entries(&crate::chrome::settings::Settings::default().servers);
 
-        environment::check_environment("claude", look, |_| false, Path::new("/d"))
+        environment::check_environment("claude", &servers, look, |_| false, Path::new("/d"))
     }
 
     #[test]

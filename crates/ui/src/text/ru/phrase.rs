@@ -171,9 +171,16 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::FileOverMb(megabytes) => write!(f, "файл больше {megabytes} МБ"),
         Phrase::ServerSays(reason) => write!(f, "языковой сервер: {reason}"),
         Phrase::CtrlBRestarts(failure) => write!(f, "{failure}: Ctrl+B запустит его заново"),
-        Phrase::PhpServerNotInstalled(why) => write!(f, "языковой сервер PHP не установлен: {why}"),
-        Phrase::ServerNotInstalled(why) => write!(f, "языковой сервер не установлен: {why}"),
-        Phrase::RustAnalyzerNotInstalled(why) => write!(f, "rust-analyzer не установлен: {why}"),
+        Phrase::ServerNotInstalled { name, why } => {
+            write!(f, "языковой сервер {name} не установлен: {why}")
+        }
+        Phrase::ServerNeeds(program) => {
+            write!(f, "для установки языкового сервера нужен {program}")
+        }
+        Phrase::BadServerInstall(value) => write!(
+            f,
+            "способ установки сервера \"{value}\" - не download адрес sha256 версия, npm пакеты, cargo крейт, rustup компонент или package пакет"
+        ),
         Phrase::WalkLimit(limit) => write!(
             f,
             "в проекте без git больше {limit} файлов: ищутся только первые"

@@ -2,6 +2,7 @@
 
 use std::{io, path::PathBuf};
 
+use crate::lsp::registry::{Custom, Install};
 use crate::text::{Phrase, Text, t};
 use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
 
@@ -24,8 +25,8 @@ pub struct Settings {
     pub code_size: Option<f32>,
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
-    /// Свои команды запуска языковых серверов по тем же номерам; пустая - встроенная.
-    pub servers: [String; Language::MODULES.len()],
+    /// Свои записи языковых серверов по тем же номерам; пустая - встроенная.
+    pub servers: [Custom; Language::MODULES.len()],
     /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
     /// Пустая строка - узел не задан.
     pub gitlab: String,
@@ -263,14 +264,19 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
     Ok(())
 }
 
-/// Ключ модуля языка: `server.<модуль>` - команда сервера, `language.<модуль>` - on или off.
-fn language(settings: &mut Settings, key: &str, name: &str, value: &str) -> Result<(), String> {
-    let module = (Language::MODULES.iter())
-        .position(|&module| module == name)
-        .ok_or(Phrase::UnknownModule(&name).to_string())?;
-    match key.starts_with("server.") {
-        true => settings.servers[module] = value.to_owned(),
-        false => settings.languages[module] = switch(t(Text::ModuleSubject), value)?,
+/// Ключ модуля языка: `server.<модуль>` - команда сервера, `server.<модуль>.install` - способ
+/// его установки, `server.<модуль>.name` - имя; `language.<модуль>` - on или off.
+fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Result<(), String> {
+    let (name, part) = rest.split_once('.').unwrap_or((rest, ""));
+    let module =
+        crate::lsp::registry::module(name).ok_or(Phrase::UnknownModule(&name).to_string())?;
+    let server = &mut settings.servers[module];
+    match (key.starts_with("server."), part) {
+        (true, "") => server.command = value.to_owned(),
+        (true, "install") => server.install = Some(Install::parse(value)?),
+        (true, "name") => server.name = value.to_owned(),
+        (false, "") => settings.languages[module] = switch(t(Text::ModuleSubject), value)?,
+        _ => return Err(Phrase::NoSetting(&key).to_string()),
     }
 
     Ok(())
@@ -404,12 +410,41 @@ mod tests {
         let text = "server.php = node /x/i.js --stdio # свой\nserver.rust =\nserver.cobol = c\n";
         let (settings, problems) = parse(text);
 
-        assert_eq!(settings.servers[0], "node /x/i.js --stdio");
-        assert_eq!(settings.servers[3], "");
-        assert_eq!(settings.servers[1], "");
+        assert_eq!(settings.servers[0].command, "node /x/i.js --stdio");
+        assert_eq!(settings.servers[3], Custom::default());
+        assert_eq!(settings.servers[1], Custom::default());
         assert_eq!(
             problems,
             ["настройки, строка 3: нет модуля языка \"cobol\""]
+        );
+    }
+
+    #[test]
+    fn server_entry_is_read_from_its_keys() {
+        let text = "server.python = pylsp\nserver.python.install = package python3-pylsp\n\
+                    server.python.name = pylsp\nserver.go.install = npm\nserver.go.port = 1\n";
+        let (settings, problems) = parse(text);
+        let python = &settings.servers[crate::lsp::registry::module("python").unwrap()];
+        let own = Custom {
+            command: "pylsp".into(),
+            install: Some(Install::Package("python3-pylsp".into())),
+            name: "pylsp".into(),
+        };
+        assert_eq!(*python, own);
+        assert_eq!(
+            problems,
+            [
+                Phrase::SettingsLine {
+                    line: 4,
+                    problem: &Phrase::BadServerInstall(&"npm"),
+                }
+                .to_string(),
+                Phrase::SettingsLine {
+                    line: 5,
+                    problem: &Phrase::NoSetting(&"server.go.port"),
+                }
+                .to_string(),
+            ]
         );
     }
 

@@ -1,9 +1,11 @@
 //! Окружение редактора: внешние программы и файлы, без которых не работают его функции, и как
-//! их поставить в Ubuntu и Debian; языковые серверы и грамматики - своим способом редактора.
+//! их поставить в Ubuntu и Debian; языковые серверы - способом их записи реестра, грамматики -
+//! своим способом редактора.
 
 use std::path::{Path, PathBuf};
 
 use crate::lang::syntax::Language;
+use crate::lsp::registry::Entry;
 use crate::text::{Phrase, Text, t};
 
 /// Что это: программа, языковой сервер или грамматика подсветки.
@@ -47,13 +49,6 @@ const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
 /// node и npm - один системный пакет на двоих.
 const NODE: [&str; 2] = ["node", "npm"];
 const NODE_PACKAGE: &str = "nodejs npm";
-/// Языковые серверы: имя в проверке окружения.
-const SERVERS: [&str; 3] = [
-    "phpantom_lsp",
-    "typescript-language-server",
-    "rust-analyzer",
-];
-
 /// Системный пакет Ubuntu и Debian с программой `program`.
 pub fn package(program: &str) -> Option<&'static str> {
     let listed = PROGRAMS.iter().find(|(name, ..)| *name == program);
@@ -64,23 +59,24 @@ pub fn package(program: &str) -> Option<&'static str> {
     }
 }
 
-/// Имя программы или сервера из проверки окружения на всё время работы.
+/// Имя программы из проверки окружения на всё время работы.
 pub fn program(name: &str) -> Option<&'static str> {
     let programs = PROGRAMS.iter().map(|(name, ..)| *name);
 
-    (programs.chain(NODE).chain(SERVERS)).find(|known| *known == name)
+    programs.chain(NODE).find(|known| *known == name)
 }
 
 /// Команда установки системного пакета `package`.
-fn apt(package: &str) -> String {
+pub fn apt(package: &str) -> String {
     format!("sudo apt install {package}")
 }
 
 /// Собирает, что нужно редактору и что из этого есть. `claude` - команда чата из настроек,
-/// `look` ищет программу по имени, `has` - есть ли файл, `data` - каталог данных редактора
-/// (серверы и грамматики).
+/// `servers` - записи реестра языковых серверов, `look` ищет программу по имени, `has` - есть
+/// ли файл, `data` - каталог данных редактора (серверы и грамматики).
 pub fn check_environment(
     claude: &str,
+    servers: &[Entry],
     look: impl Fn(&str) -> Option<PathBuf>,
     has: impl Fn(&Path) -> bool,
     data: &Path,
@@ -112,50 +108,43 @@ pub fn check_environment(
         chat_found,
         CLAUDE,
     ));
-    let scripts = ["javascript", "typescript"];
+    // node и npm нужны языкам серверов, которые ставит npm.
+    let scripts: Vec<usize> = (servers.iter())
+        .filter(|entry| entry.install.tools().contains(&NODE[0]))
+        .flat_map(|entry| entry.modules.iter().copied())
+        .collect();
     for name in NODE {
-        needs.push(need(
-            name,
-            t(Text::UseNode).into(),
-            &scripts,
-            look(name),
-            &apt(NODE_PACKAGE),
-        ));
+        needs.push(Requirement {
+            modules: scripts.clone(),
+            ..need(
+                name,
+                t(Text::UseNode).into(),
+                &[],
+                look(name),
+                &apt(NODE_PACKAGE),
+            )
+        });
     }
-    let servers = data.join("servers");
-    let phpantom = look("phpantom_lsp").or_else(|| file(servers.join(crate::lsp::PHPANTOM_BIN)));
-    let typescript = file(servers.join(crate::lsp::TYPESCRIPT_SCRIPT));
-    let server = |title: &str| Phrase::ServerFor(&title).to_string();
-    let served = [
-        need(
-            SERVERS[0],
-            server("PHP"),
-            &["php"],
-            phpantom,
-            &phpantom_install(&servers),
-        ),
-        need(
-            SERVERS[1],
-            server("JavaScript, TypeScript"),
-            &scripts,
-            typescript,
-            &format!(
-                "npm install --prefix {} typescript-language-server typescript",
-                servers.join("typescript").display()
-            ),
-        ),
-        need(
-            SERVERS[2],
-            server("Rust"),
-            &["rust"],
-            look(SERVERS[2]),
-            "rustup component add rust-analyzer",
-        ),
-    ];
-    needs.extend(served.map(|need| Requirement {
-        kind: Kind::Server,
-        ..need
-    }));
+    let home = crate::platform::home().unwrap_or_default();
+    let place = data.join("servers");
+    for entry in servers {
+        let dir = entry.dir(&place);
+        let found = entry.located(&dir, &home, &look, &has).ok().map(|command| {
+            let inside = command
+                .iter()
+                .find(|word| Path::new(word).starts_with(&dir));
+
+            PathBuf::from(inside.unwrap_or(&command[0]))
+        });
+        needs.push(Requirement {
+            name: entry.name.clone(),
+            kind: Kind::Server,
+            purpose: Phrase::ServerFor(&entry.titles()).to_string(),
+            modules: entry.modules.clone(),
+            found,
+            install: entry.install_command(&place),
+        });
+    }
     let grammars = data.join("grammars");
     for (name, languages) in Language::grammars() {
         needs.push(Requirement {
@@ -171,21 +160,6 @@ pub fn check_environment(
     needs
 }
 
-/// Команда установки PHPantom тем же способом, что у редактора: готовая сборка со сверкой
-/// SHA-256 в каталог серверов.
-fn phpantom_install(servers: &Path) -> String {
-    let Some((url, sum)) = super::PHPANTOM else {
-        return t(Text::NoBuildForSystem).into();
-    };
-    let place = servers.join("phpantom");
-    let place = place.display();
-
-    format!(
-        "mkdir -p {place} && cd {place} && curl -sfLo p.tar.gz {url} && \
-         echo '{sum}  p.tar.gz' | sha256sum -c && tar xzf p.tar.gz && rm p.tar.gz"
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,7 +173,10 @@ mod tests {
         };
         let has = |path: &Path| path.ends_with("grammars/php.so");
 
-        check_environment("claude --x", look, has, Path::new("/d"))
+        let servers =
+            crate::lsp::registry::entries(&crate::chrome::settings::Settings::default().servers);
+
+        check_environment("claude --x", &servers, look, has, Path::new("/d"))
     }
 
     #[test]
@@ -210,17 +187,44 @@ mod tests {
         assert_eq!(get("ffmpeg").found, None);
         assert_eq!(get("ffmpeg").install, "sudo apt install ffmpeg");
         assert_eq!(get("claude").found, None);
-        assert!(get("phpantom_lsp").install.contains("sha256sum -c"));
-        assert!(get("phpantom_lsp").install.contains("/d/servers/phpantom"));
+        assert!(get("PHPantom").install.contains("sha256sum -c"));
+        assert!(
+            get("PHPantom")
+                .install
+                .contains("/d/servers/PHPantom/1.1.0")
+        );
+        assert_eq!(
+            get("PHPantom").purpose,
+            Phrase::ServerFor(&"PHP").to_string()
+        );
+        assert_eq!(
+            get("rust-analyzer").install,
+            "rustup component add rust-analyzer"
+        );
+        assert_eq!(get("node").modules, [1, 2]);
         assert_eq!(get("php").found, Some(PathBuf::from("/d/grammars/php.so")));
         assert_eq!(get("rust").found, None);
         // Грамматика HTML нужна и шаблонам Twig.
         let twig = Language::MODULES.iter().position(|name| *name == "twig");
         assert!(get("html").modules.contains(&twig.unwrap()));
         let full = listed(&[
-            "git", "ffmpeg", "ffprobe", "tar", "xz", "bzip2", "zstd", "7z", "unrar", "curl",
-            "claude", "node", "npm",
+            "git",
+            "ffmpeg",
+            "ffprobe",
+            "tar",
+            "xz",
+            "bzip2",
+            "zstd",
+            "7z",
+            "unrar",
+            "curl",
+            "claude",
+            "node",
+            "npm",
+            "phpantom_lsp",
         ]);
+        let phpantom = full.iter().find(|need| need.name == "PHPantom").unwrap();
+        assert_eq!(phpantom.found, Some(PathBuf::from("/usr/bin/phpantom_lsp")));
         let mut programs = full.iter().filter(|need| need.kind == Kind::Program);
         assert!(programs.all(|need| need.found.is_some()));
     }
@@ -229,11 +233,8 @@ mod tests {
     fn package_and_program_come_from_the_survey_tables() {
         assert_eq!(package("ffprobe"), Some("ffmpeg"));
         assert_eq!(package("npm"), Some("nodejs npm"));
-        assert_eq!(package("phpantom_lsp"), None);
-        assert_eq!(
-            program(&String::from("rust-analyzer")),
-            Some("rust-analyzer")
-        );
+        assert_eq!(package("rust-analyzer"), None);
+        assert_eq!(program(&String::from("unrar")), Some("unrar"));
         assert_eq!(program("nothing"), None);
         let needs = listed(&[]);
         let ffmpeg = needs.iter().find(|need| need.name == "ffprobe").unwrap();

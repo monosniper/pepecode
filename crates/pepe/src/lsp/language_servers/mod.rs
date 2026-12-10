@@ -472,16 +472,21 @@ impl Servers {
 
     /// Команды серверов в настройках сменились с `before` на `after`: модули со сменённой
     /// командой готовят её заново.
-    pub(crate) fn commands_changed(&mut self, before: &[String], after: &[String]) {
+    pub(crate) fn commands_changed(
+        &mut self,
+        before: &[lsp::registry::Custom],
+        after: &[lsp::registry::Custom],
+    ) {
         (self.provided).retain(|&module, _| before[module] == after[module]);
         (self.deferred_start).retain(|&module| before[module] == after[module]);
     }
 
-    /// Подпись состояния языка `module` на экране настроек; `on` - язык включён.
-    pub(crate) fn language_state(&self, module: usize, on: bool) -> &'static str {
+    /// Подпись состояния языка `module` на экране настроек; `on` - язык включён, `served` -
+    /// у него есть языковой сервер.
+    pub(crate) fn language_state(&self, module: usize, on: bool, served: bool) -> &'static str {
         match (on, self.provided.get(&module)) {
             (false, _) => t(Text::LanguageOff),
-            _ if !crate::lsp::has_server(module) => "",
+            _ if !served => "",
             _ if self.providing.contains(&module) => t(Text::PreparingServer),
             (_, Some(command)) if command.is_empty() => t(Text::HighlightOnlyState),
             (_, Some(command)) if self.services.contains_key(command) => t(Text::ServerRunning),
@@ -560,15 +565,18 @@ pub(crate) mod tests {
     fn language_row_tells_what_its_server_is_doing() {
         let php = Language::Php.module();
         let mut lsp = Servers::default();
-        assert_eq!(lsp.language_state(php, false), "выключен");
-        assert_eq!(lsp.language_state(php, true), "сервер - с первым файлом");
+        assert_eq!(lsp.language_state(php, false, true), "выключен");
+        assert_eq!(
+            lsp.language_state(php, true, true),
+            "сервер - с первым файлом"
+        );
         lsp.providing.insert(php);
-        assert_eq!(lsp.language_state(php, true), "готовлю сервер…");
+        assert_eq!(lsp.language_state(php, true, true), "готовлю сервер…");
         lsp.providing.clear();
         lsp.provided.insert(php, Vec::new());
-        assert_eq!(lsp.language_state(php, true), "только подсветка");
+        assert_eq!(lsp.language_state(php, true, true), "только подсветка");
         let markdown = Language::Markdown.module();
-        assert_eq!(lsp.language_state(markdown, true), "");
+        assert_eq!(lsp.language_state(markdown, true, false), "");
     }
 
     #[test]

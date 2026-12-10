@@ -21,12 +21,11 @@ pub use watch::Watcher;
 
 use crate::infra::process;
 
-/// Готовая сборка языкового сервера PHP (PHPantom) и SHA-256 её архива: версия закреплена,
-/// чтобы установка давала один и тот же сервер.
-pub const PHPANTOM: Option<(&str, &str)> = Some((
-    "https://github.com/PHPantom-dev/phpantom_lsp/releases/download/1.1.0/phpantom_lsp-x86_64-unknown-linux-gnu.tar.gz",
-    "f374e72ebd51d5e991bb0e7e395ec3a49b3dc75f101e69e4743f908515e9d7e7",
-));
+/// Система для выбора готовой сборки языкового сервера (`registry::Build::system`).
+pub const SYSTEM: Option<&str> = match cfg!(target_arch = "x86_64") {
+    true => Some("x86_64-linux"),
+    false => None,
+};
 
 pub fn home() -> Option<PathBuf> {
     env::var_os("HOME").map(PathBuf::from)

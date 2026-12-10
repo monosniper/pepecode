@@ -162,9 +162,12 @@ pub enum Phrase<'a> {
     FileOverMb(u64),
     ServerSays(&'a dyn Display),
     CtrlBRestarts(&'a dyn Display),
-    PhpServerNotInstalled(&'a dyn Display),
-    ServerNotInstalled(&'a dyn Display),
-    RustAnalyzerNotInstalled(&'a dyn Display),
+    ServerNotInstalled {
+        name: &'a dyn Display,
+        why: &'a dyn Display,
+    },
+    ServerNeeds(&'a dyn Display),
+    BadServerInstall(&'a dyn Display),
     WalkLimit(usize),
     OfFiles {
         found: usize,
