@@ -202,6 +202,9 @@ pub(crate) struct Indexing {
     /// без которого ответ был бы по неполному индексу. Следующая работа PHPantom - полная
     /// индексация ради поиска использований - идёт минутами, и вопросы её не ждут.
     scanned: bool,
+    /// Доля сделанного у каждой идущей работы по её метке: работ бывает несколько сразу, и
+    /// подпись показывает их среднее, а не долю той, что сообщила последней.
+    shares: HashMap<String, u64>,
 }
 
 /// Что уведомление сделало с работами сервера.
@@ -219,6 +222,29 @@ impl Indexing {
     /// Сервер занят работой.
     pub(crate) fn busy(&self) -> bool {
         self.working > 0
+    }
+
+    /// Доля сделанного всех идущих работ: среднее по работам, назвавшим свою долю.
+    pub(crate) fn share(&self) -> Option<u64> {
+        let count = self.shares.len() as u64;
+        (count > 0).then(|| self.shares.values().sum::<u64>() / count)
+    }
+
+    /// Запоминает долю `done` работы с меткой `token` (`kind` - вид уведомления); законченная
+    /// работа забывается.
+    fn note_share(&mut self, kind: Option<&lsp::Progress>, token: String, done: Option<u64>) {
+        match (kind, done) {
+            (Some(lsp::Progress::End), _) => {
+                self.shares.remove(&token);
+            }
+            (Some(_), Some(done)) => {
+                self.shares.insert(token, done.min(100));
+            }
+            _ => {}
+        }
+        if self.working == 0 {
+            self.shares.clear();
+        }
     }
 
     /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
@@ -610,5 +636,33 @@ pub(crate) mod tests {
         assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
         assert_eq!(app.flush_typing_pauses(now + TYPING), None);
         assert!(app.lsp.due.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod indexing_tests {
+    use super::*;
+
+    #[test]
+    fn share_of_several_works_is_their_average_not_the_last_report() {
+        let mut indexing = Indexing::default();
+        let begin = Some(&lsp::Progress::Begin);
+        let report = Some(&lsp::Progress::Report);
+        indexing.note(Some(lsp::Progress::Begin));
+        indexing.note_share(begin, "a".into(), Some(10));
+        indexing.note(Some(lsp::Progress::Begin));
+        indexing.note_share(begin, "b".into(), Some(90));
+        assert_eq!(indexing.share(), Some(50));
+        // Отчёты двух работ вперемешку не дёргают подпись туда-обратно.
+        indexing.note_share(report, "a".into(), Some(20));
+        assert_eq!(indexing.share(), Some(55));
+        indexing.note_share(report, "b".into(), Some(91));
+        assert_eq!(indexing.share(), Some(55));
+        indexing.note(Some(lsp::Progress::End));
+        indexing.note_share(Some(&lsp::Progress::End), "b".into(), None);
+        assert_eq!(indexing.share(), Some(20));
+        indexing.note(Some(lsp::Progress::End));
+        indexing.note_share(Some(&lsp::Progress::End), "a".into(), None);
+        assert_eq!(indexing.share(), None);
     }
 }

@@ -42,9 +42,17 @@ impl App {
         }
         if message.get("method").is_some() {
             let progress = lsp::progress(&message);
-            let done = progress.and_then(|(_, done)| done);
+            let token = lsp::progress_token(&message);
             let scanning = service.scanning();
-            match service.indexing.note(progress.map(|(kind, _)| kind)) {
+            let update = service
+                .indexing
+                .note(progress.as_ref().map(|(kind, _)| *kind));
+            let kind = progress.as_ref().map(|(kind, _)| kind);
+            service
+                .indexing
+                .note_share(kind, token, progress.and_then(|(_, done)| done));
+            let done = service.indexing.share();
+            match update {
                 // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
                 ProgressUpdate::Report => {
                     let busy = service.indexing.busy();

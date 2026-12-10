@@ -561,6 +561,16 @@ pub fn progress(message: &Value) -> Option<(Progress, Option<u64>)> {
     }
 }
 
+/// Метка работы уведомления `$/progress` `message`: у каждой работы сервера своя, доля
+/// сделанного считается по каждой отдельно. Свои уведомления PHPantom - одна общая работа.
+pub fn progress_token(message: &Value) -> String {
+    match message.pointer("/params/token") {
+        Some(Value::String(token)) => token.clone(),
+        Some(token) => token.to_string(),
+        None => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
