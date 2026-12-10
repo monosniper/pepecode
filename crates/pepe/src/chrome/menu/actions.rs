@@ -1,13 +1,14 @@
 //! Меню по правой кнопке: пункты текста, вкладки, дерева и проектов, открытие меню и выбор
 //! пункта.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pepe_core::Command;
 
 use super::{FEW, Item, Kind, Menu};
+use crate::infra::util;
 use crate::paint;
-use crate::text::{Text, t};
+use crate::text::{Phrase, Text, t};
 use crate::{
     app::App,
     editor::{commands::Follow, layout::layout},
@@ -78,15 +79,20 @@ pub(crate) enum TabAction {
     All,
     /// Перенести в соседнюю панель редактора.
     Carry,
+    /// Копировать путь файла вкладки.
+    Path(PathForm),
 }
 
 impl TabAction {
-    const ALL: [TabAction; 5] = [
+    const ALL: [TabAction; 8] = [
         Self::Close,
         Self::Others,
         Self::Right,
         Self::All,
         Self::Carry,
+        Self::Path(PathForm::Full),
+        Self::Path(PathForm::FromRoot),
+        Self::Path(PathForm::Name),
     ];
 
     /// Подпись и сочетание; `right` - вкладка в правой панели.
@@ -98,6 +104,7 @@ impl TabAction {
             Self::All => (t(Text::CloseAll), "Ctrl+Shift+W"),
             Self::Carry if right => (t(Text::MoveToOtherPane), "Alt+Shift+←"),
             Self::Carry => (t(Text::MoveToOtherPane), "Alt+Shift+→"),
+            Self::Path(form) => (form.label(), ""),
         }
     }
 
@@ -108,7 +115,7 @@ impl TabAction {
             Self::Others => other != index,
             Self::Right => other > index,
             Self::All => true,
-            Self::Carry => false,
+            Self::Carry | Self::Path(_) => false,
         }
     }
 }
@@ -126,6 +133,40 @@ pub(crate) enum TreeAction {
     Copy,
     Paste,
     Delete,
+    /// Копировать пути выделенных строк.
+    Path(PathForm),
+}
+
+/// Пункты копирования пути, в порядке меню.
+const PATH_FORMS: [PathForm; 3] = [PathForm::Full, PathForm::FromRoot, PathForm::Name];
+
+/// Вид копируемого пути.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PathForm {
+    /// Абсолютный путь.
+    Full,
+    /// От корня проекта; вне проекта - абсолютный.
+    FromRoot,
+    /// Имя файла или папки.
+    Name,
+}
+
+impl PathForm {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Full => t(Text::CopyPath),
+            Self::FromRoot => t(Text::CopyPathFromRoot),
+            Self::Name => t(Text::CopyName),
+        }
+    }
+
+    fn of(self, path: &Path, root: &Path) -> String {
+        match self {
+            Self::Full => path.display().to_string(),
+            Self::FromRoot => util::relative(path, root).display().to_string(),
+            Self::Name => util::name(path),
+        }
+    }
 }
 
 impl TreeAction {
@@ -139,6 +180,7 @@ impl TreeAction {
             Self::Copy => (t(Text::Copy), "Ctrl+C"),
             Self::Paste => (t(Text::Paste), "Ctrl+V"),
             Self::Delete => (t(Text::Delete), "Delete"),
+            Self::Path(form) => (form.label(), ""),
         }
     }
 }
@@ -340,6 +382,7 @@ impl App {
             TreeAction::Delete,
         ]
         .into_iter()
+        .chain(PATH_FORMS.map(TreeAction::Path))
         .filter(|action| file || *action != TreeAction::Aside)
         .filter(|action| clip || *action != TreeAction::Paste)
         .collect();
@@ -375,6 +418,17 @@ impl App {
         self.show_menu(Menu::new(at, rows, Kind::Tree(actions)).over_window());
     }
 
+    /// Пути `paths` в виде `form` - в буфер обмена, по строке на путь.
+    pub(crate) fn copy_paths(&mut self, paths: &[PathBuf], form: PathForm) {
+        let (Some(clipboard), false) = (&self.clipboard, paths.is_empty()) else {
+            return;
+        };
+        let root = self.files.tree().root();
+        let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
+        clipboard.copy(lines.join("\n"));
+        self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
+    }
+
     /// Выполняет строку `row` списка, а без неё - выбранную клавишами; место из списка мест
     /// с `aside` открывается в соседней панели.
     pub(super) fn choose_item(&mut self, menu: Menu, row: Option<usize>, aside: bool) {
@@ -399,6 +453,13 @@ impl App {
             Kind::Places { .. } => {}
             Kind::Tab(index) => match TabAction::ALL.get(item) {
                 Some(TabAction::Carry) => self.carry(index, None),
+                Some(&TabAction::Path(form)) => {
+                    let path = self
+                        .tabs
+                        .get(index)
+                        .map(|tab| tab.buffer().path().to_owned());
+                    self.copy_paths(path.as_slice(), form);
+                }
                 // Вкладки закрываются в панели той, что под меню.
                 Some(&action) => {
                     let pane = self.tabs.panes().own(index, self.tabs.len());
@@ -415,6 +476,11 @@ impl App {
                 Some(TreeAction::Copy) => self.clip_files(false),
                 Some(TreeAction::Paste) => self.paste_files(),
                 Some(TreeAction::Delete) => self.trash(),
+                Some(&TreeAction::Path(form)) => {
+                    let marked = self.files.tree().marked();
+                    let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
+                    self.copy_paths(&paths, form);
+                }
                 None => {}
             },
             Kind::Encoding(path) => self.encodings_menu(path, item == 0),
@@ -463,5 +529,87 @@ mod tests {
         assert_eq!(closed(TabAction::Others), [0, 2, 3]);
         assert_eq!(closed(TabAction::Right), [2, 3]);
         assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
+    }
+
+    /// Строка буфера обмена после пункта `action` меню, открытого `open`.
+    fn copied<A: PartialEq>(
+        app: &mut App,
+        open: fn(&mut App),
+        action: A,
+        of: fn(&Kind) -> Vec<A>,
+    ) -> String {
+        let (clipboard, queue) = crate::infra::clipboard::Clipboard::fake();
+        app.clipboard = Some(clipboard);
+        open(app);
+        let kind = &app.chrome.menu().unwrap().kind;
+        let row = of(kind).iter().position(|offered| *offered == action);
+        app.choose_menu(row, false);
+        app.clipboard.take().map(|mut clipboard| clipboard.stop());
+        match queue.try_recv() {
+            Ok(crate::infra::clipboard::Request::Copy(text)) => text,
+            _ => panic!("в буфер ничего не легло"),
+        }
+    }
+
+    #[test]
+    fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
+        use crate::infra::util::TempDir;
+        use pepe_core::{Buffer, Editor, Entry};
+        let (dir, outside) = (TempDir::new("copy-path"), TempDir::new("copy-outside"));
+        std::fs::create_dir(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "").unwrap();
+        std::fs::write(dir.join("b.rs"), "").unwrap();
+        std::fs::write(outside.join("c.rs"), "").unwrap();
+        let (mut app, _events) = crate::app::tests::headless();
+        app.files.open_project(dir.to_path_buf());
+        let entry = |name: &str, dir| Entry {
+            name: name.into(),
+            dir,
+        };
+        app.dir_listed(
+            dir.to_path_buf(),
+            vec![entry("src", true), entry("b.rs", false)],
+        );
+        for path in [dir.join("src/a.rs"), outside.join("c.rs")] {
+            app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+        }
+        let tabs = |kind: &Kind| match kind {
+            Kind::Tab(_) => TabAction::ALL.to_vec(),
+            _ => Vec::new(),
+        };
+        let tab = |app: &mut App, index, form| {
+            app.mouse.set_hot(paint::Target::Tab(index, false));
+            copied(app, App::tab_menu, TabAction::Path(form), tabs)
+        };
+        let shown = |path: std::path::PathBuf| path.display().to_string();
+        assert_eq!(
+            tab(&mut app, 0, PathForm::Full),
+            shown(dir.join("src/a.rs"))
+        );
+        assert_eq!(tab(&mut app, 0, PathForm::FromRoot), "src/a.rs");
+        assert_eq!(tab(&mut app, 0, PathForm::Name), "a.rs");
+        // Файл вне проекта: путь от корня - абсолютный.
+        assert_eq!(
+            tab(&mut app, 1, PathForm::FromRoot),
+            shown(outside.join("c.rs"))
+        );
+        assert_eq!(tab(&mut app, 1, PathForm::Name), "c.rs");
+        let rows = |kind: &Kind| match kind {
+            Kind::Tree(actions) => actions.clone(),
+            _ => Vec::new(),
+        };
+        let tree = |app: &mut App, row, form| {
+            app.mouse.set_hot(paint::Target::Row(row));
+            copied(app, App::tree_menu, TreeAction::Path(form), rows)
+        };
+        assert_eq!(tree(&mut app, 0, PathForm::Full), shown(dir.join("src")));
+        assert_eq!(tree(&mut app, 0, PathForm::FromRoot), "src");
+        assert_eq!(tree(&mut app, 0, PathForm::Name), "src");
+        assert_eq!(tree(&mut app, 1, PathForm::Full), shown(dir.join("b.rs")));
+        assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "b.rs");
+        // Строка среди выделенных - пути всех выделенных.
+        app.files.mark_all();
+        assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "src\nb.rs");
+        assert_eq!(app.notice.as_deref(), Some("скопировано: src, b.rs"));
     }
 }
