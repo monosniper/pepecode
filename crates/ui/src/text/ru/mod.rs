@@ -281,8 +281,9 @@ language.sql = on
 # и печатает замечания строками файл:строка: сообщение; {files} - место путей в команде.
 # Область: changed - изменённые в git файлы и только изменённые строки, project - весь проект.
 # checks.scope = changed
-# check.my-rule = php ~/.config/pepe/checks/my-rule.php {files}
-# check.my-rule.files = php
+# Расширения файлов проверки (через пробел) - в .files, без него проверяются все файлы.
+# check.my-rule = ~/.config/pepe/checks/my-rule.sh {files}
+# check.my-rule.files = расширение другое
 
 # Чаты Claude Code: команда запуска (в редакторе чаты пока спрятаны).
 # Режим разрешений и модель задаются её аргументами.
