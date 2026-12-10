@@ -11,6 +11,8 @@ mod editor;
 mod files;
 mod lang;
 mod lsp;
+#[cfg(feature = "measure")]
+mod measure;
 mod platform;
 mod project;
 mod search;
@@ -23,6 +25,13 @@ use crate::text::Phrase;
 use std::{env, process::ExitCode};
 
 fn main() -> ExitCode {
+    #[cfg(feature = "measure")]
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|first| first == "--measure")
+    {
+        return measure::run();
+    }
     infra::log::start();
     infra::guard::install();
     let mut arguments = env::args_os().skip(1);

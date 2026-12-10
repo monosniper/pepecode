@@ -28,7 +28,7 @@ use crate::{
 };
 
 mod branches;
-mod files;
+pub(crate) mod files;
 mod find_in_file;
 mod replace;
 

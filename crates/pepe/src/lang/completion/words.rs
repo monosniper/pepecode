@@ -51,7 +51,7 @@ pub(crate) struct PhraseCache {
 /// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
 /// берутся из `phrasing` и считаются заново, только когда их текст изменился, фразы активной -
 /// когда курсор ушёл на другую строку или число строк изменилось.
-pub(super) fn phrases(
+pub(crate) fn phrases(
     tabs: &[Editor],
     active: usize,
     phrasing: &mut PhraseCache,
@@ -187,7 +187,7 @@ fn near(editor: &Editor) -> NearKey {
 
 /// Варианты без языкового сервера: слова файла рядом с курсором, начинающиеся с набранного.
 /// Слова строк вокруг строки курсора берутся из `cache`, строки курсора - заново.
-pub(super) fn words(
+pub(crate) fn words(
     editor: &Editor,
     prefix: &str,
     cache: &mut Option<(NearKey, Arc<Vec<String>>)>,
@@ -255,68 +255,6 @@ pub(super) fn words(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::Cursor;
-
-    /// Время фраз и слов на букву в UI-потоке:
-    /// `PEPE_COMPLETE_FILE=<файл> cargo test --release -- --ignored --nocapture phrase_`.
-    #[test]
-    #[ignore = "нужен файл на диске"]
-    fn phrase_and_word_time_per_letter() {
-        let Ok(file) = std::env::var("PEPE_COMPLETE_FILE") else {
-            return;
-        };
-        let mut editor = Editor::new(pepe_core::Buffer::open(std::path::Path::new(&file)).unwrap());
-        let middle = editor.buffer().line_count() / 2;
-        let cursor = Cursor {
-            line: middle,
-            column: 0,
-        };
-        editor.apply(pepe_core::Command::Place {
-            cursor,
-            select: false,
-        });
-        let tabs = [editor];
-        let measure = |name: &str, work: &dyn Fn(&str)| {
-            let mut times: Vec<f64> = ["pu", "pub", "publ", "pf", "prf", "re"]
-                .iter()
-                .flat_map(|prefix| std::iter::repeat_n(prefix, 50))
-                .map(|prefix| {
-                    let started = std::time::Instant::now();
-                    work(prefix);
-                    started.elapsed().as_secs_f64() * 1000.0
-                })
-                .collect();
-            times.sort_by(f64::total_cmp);
-            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
-            println!("{name}: медиана {median:.3} мс, p99 {p99:.3} мс");
-        };
-        let phrase = |phrasing: &mut PhraseCache, prefix: &str| {
-            let before = format!("    {prefix}");
-            std::hint::black_box(phrases(&tabs, 0, phrasing, &before, prefix));
-        };
-        measure(
-            "фразы, первая буква в строке",
-            &|prefix| {
-                phrase(&mut PhraseCache::default(), prefix);
-            },
-        );
-        let warm = std::cell::RefCell::new(PhraseCache::default());
-        phrase(&mut warm.borrow_mut(), "pu");
-        measure("фразы, следующие буквы", &|prefix| {
-            phrase(&mut warm.borrow_mut(), prefix);
-        });
-        measure(
-            "слова, первая буква в строке",
-            &|prefix| {
-                std::hint::black_box(words(&tabs[0], prefix, &mut None));
-            },
-        );
-        let warm = std::cell::RefCell::new(None);
-        words(&tabs[0], "pu", &mut warm.borrow_mut());
-        measure("слова, следующие буквы", &|prefix| {
-            std::hint::black_box(words(&tabs[0], prefix, &mut warm.borrow_mut()));
-        });
-    }
 
     #[test]
     fn phrases_of_other_tabs_are_counted_once_per_text() {

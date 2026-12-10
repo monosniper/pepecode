@@ -20,7 +20,7 @@ use crate::{
 use crate::{infra::process::LOCAL, paint, search::fuzzy, vcs::git};
 
 /// Наибольшее число файлов в списке быстрого открытия.
-pub(super) const FILES: usize = 200;
+pub(crate) const FILES: usize = 200;
 /// Каталоги, в которые не заходит обход проекта без git.
 const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
 /// Больше стольких файлов обход проекта без git не собирает.
@@ -255,7 +255,7 @@ impl App {
 /// Не больше `limit` имён из `names`, подходящих к набранному `typed`, лучшие первыми; при
 /// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
 /// имена файлов, близкие к набранному: возможно, в нём опечатка.
-pub(super) fn rank<'a>(
+pub(crate) fn rank<'a>(
     names: &'a [String],
     typed: &str,
     typos: bool,
@@ -494,47 +494,5 @@ mod tests {
         // Опечатка: близкое имя файла, но не у веток.
         assert_eq!(rank(&names, "raedme", true, 10), ["readme.md"]);
         assert!(rank(&names, "raedme", false, 10).is_empty());
-    }
-
-    /// Замер `rank` на файлах проекта `PEPE_RANK_PROJECT` (git ls-files); файлы ранжируются
-    /// в фоновом потоке, бюджет кадра к замеру не относится:
-    /// `PEPE_RANK_PROJECT=<каталог> cargo test --release -- --ignored --nocapture rank_`.
-    #[test]
-    #[ignore = "нужен проект на диске"]
-    fn rank_time_on_a_project() {
-        let Ok(root) = std::env::var("PEPE_RANK_PROJECT") else {
-            return;
-        };
-        let listed = std::process::Command::new("git")
-            .args(["-C", &root, "ls-files"])
-            .output()
-            .unwrap();
-        let names: Vec<String> = (String::from_utf8_lossy(&listed.stdout).lines())
-            .map(String::from)
-            .collect();
-        // Набор по буквам, как в строке ввода; последние два - без совпадений и с опечаткой.
-        for typed in [
-            "AccountService",
-            "acsrv",
-            "controller.php",
-            "qqzzxxw",
-            "Acountsrevice",
-        ] {
-            let mut times: Vec<f64> = (1..=typed.chars().count())
-                .flat_map(|count| std::iter::repeat_n(count, 20))
-                .map(|count| {
-                    let part: String = typed.chars().take(count).collect();
-                    let started = std::time::Instant::now();
-                    std::hint::black_box(rank(&names, &part, true, FILES));
-                    started.elapsed().as_secs_f64() * 1000.0
-                })
-                .collect();
-            times.sort_by(f64::total_cmp);
-            let (median, p99) = (times[times.len() / 2], times[times.len() * 99 / 100]);
-            println!(
-                "{} файлов, {typed}: медиана {median:.2} мс, p99 {p99:.2} мс",
-                names.len()
-            );
-        }
     }
 }

@@ -83,7 +83,7 @@ macro_rules! helix {
 impl Language {
     /// Модули языков в настройках: номер модуля - место в таблице. TSX входит в модуль
     /// TypeScript.
-    const TABLE: [(Self, &'static str); 26] = [
+    pub(crate) const TABLE: [(Self, &'static str); 26] = [
         (Self::Php, "php"),
         (Self::JavaScript, "javascript"),
         (Self::TypeScript, "typescript"),
@@ -234,7 +234,7 @@ impl Language {
 
     /// Имя грамматики (`grammars::load`) и правила Helix языка. У Markdown и переводов gettext
     /// свой разбор, грамматики нет.
-    fn grammar_name(self) -> Option<(&'static str, &'static str)> {
+    pub(crate) fn grammar_name(self) -> Option<(&'static str, &'static str)> {
         Some(match self {
             Self::Php => ("php", helix!("php")),
             Self::JavaScript => ("javascript", helix!("javascript")),
@@ -618,49 +618,6 @@ mod tests {
 
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
     const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
-
-    /// Установленные грамматики (`tools/grammars.py`) грузятся с настоящего пути, и первая
-    /// подсветка после загрузки не дольше, чем у вкомпилированной. Нужна установка, поэтому
-    /// запускается руками: `cargo test -p pepe installed_grammars -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn installed_grammars_load_and_color_as_fast_as_bundled() {
-        let dir = crate::platform::data().unwrap().join("grammars");
-        let rust = include_str!("mod.rs");
-        let all = Language::TABLE.iter().map(|&(language, _)| language);
-        for language in all.chain([Language::Tsx]) {
-            let Some((name, helix)) = language.grammar_name() else {
-                continue;
-            };
-            let text = if language == Language::Rust {
-                rust
-            } else {
-                "x"
-            };
-            let first = |(grammar, own): (tree_sitter::Language, String)| {
-                let start = std::time::Instant::now();
-                let query = Query::new(&grammar, helix).or_else(|_| Query::new(&grammar, &own));
-                let mut parser = Parser::new();
-                parser.set_language(&grammar).unwrap();
-                let tree = parser.parse(text, None).unwrap();
-                let mut cursor = QueryCursor::new();
-                let query = query.unwrap();
-                let mut captures = cursor.captures(&query, tree.root_node(), text.as_bytes());
-                while captures.next().is_some() {}
-
-                start.elapsed()
-            };
-            let start = std::time::Instant::now();
-            let installed = crate::lang::grammars::installed(&dir, name).unwrap();
-            let loaded = start.elapsed();
-            let installed = first(installed);
-            let bundled = first(crate::lang::grammars::bundled(name));
-            eprintln!(
-                "{name}: загрузка {loaded:?}, подсветка {installed:?}, вкомпилированная {bundled:?}"
-            );
-            assert!(loaded + installed < bundled * 2 + std::time::Duration::from_millis(20));
-        }
-    }
 
     #[test]
     fn php_snippet_is_colored_without_its_opening_tag() {

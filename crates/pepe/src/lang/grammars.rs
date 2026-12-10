@@ -33,6 +33,7 @@ pub fn load(name: &str) -> GrammarLoad {
 }
 
 /// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.
+#[cfg_attr(test, allow(dead_code))]
 pub fn installed(dir: &Path, name: &str) -> GrammarLoad {
     let path = dir.join(format!("{name}.so"));
     let shown = crate::platform::home().map_or_else(
