@@ -188,7 +188,8 @@ impl App {
                         }
                     },
                 );
-                self.color_pieces(files);
+                // Строки мест открытых файлов читаются из текста вкладок.
+                self.color_pieces(files, true);
             }
             ChromeEvent::Failed(message) => self.fail(message),
             ChromeEvent::ThreadPanicked(thread) => {

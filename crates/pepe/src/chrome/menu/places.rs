@@ -420,8 +420,10 @@ mod tests {
     #[test]
     fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
         use crate::app::{Event, LangEvent};
-        let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\n/*\n  $a\n */\n");
-        let file = app.tabs[0].buffer().path().to_owned();
+        let dir = crate::infra::util::TempDir::new("place-colors");
+        let file = dir.join("a.php");
+        std::fs::write(&file, "<?php\n/*\n  $a\n */\n").unwrap();
+        let (mut app, events) = crate::app::tests::headless();
         let kind = Kind::Places {
             places: vec![(file, Cursor { line: 2, column: 2 })],
             method: Places::References,
@@ -432,7 +434,7 @@ mod tests {
         app.chrome.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
         let files = app.chrome.menu().unwrap().files(7);
         assert!(app.chrome.place_lines(7, vec![place_line(0, "  $a", 2, 2)]));
-        app.color_pieces(files);
+        app.color_pieces(files, true);
         let wait = std::time::Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
             if let Event::Lang(event @ LangEvent::FileColored(..)) = event {
