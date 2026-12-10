@@ -201,7 +201,7 @@ impl App {
         let Some(start) = first.map(|problem| problem.start) else {
             return false;
         };
-        self.reach(start, None);
+        self.reach(start, None, true);
 
         true
     }

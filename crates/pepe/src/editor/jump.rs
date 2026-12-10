@@ -156,17 +156,18 @@ impl App {
             true => crate::lsp::cursor(editor.buffer(), landing.cursor.line, landing.cursor.column),
             false => landing.cursor,
         };
-        self.put(cursor, None);
+        self.put(cursor, None, true);
     }
 
-    /// Переход к месту показанного файла (отметка ошибки, F7, поиск в файле): уход
-    /// записывается в историю, курсор встаёт на `start`, а с `end` - выделяет до него.
-    pub(crate) fn reach(&mut self, start: Cursor, end: Option<Cursor>) {
+    /// Переход к месту показанного файла (отметка ошибки, F7, крошки, поиск в файле): уход
+    /// записывается в историю, курсор встаёт на `start`, а с `end` - выделяет до него. С
+    /// `center` строка места встаёт в середину экрана, без него - только если её не видно.
+    pub(crate) fn reach(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
         self.trace();
-        self.put(start, end);
+        self.put(start, end, center);
     }
 
-    fn put(&mut self, start: Cursor, end: Option<Cursor>) {
+    fn put(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
         let place = |cursor, select| Command::Place { cursor, select };
         match end {
             Some(end) => {
@@ -175,16 +176,13 @@ impl App {
             }
             None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
         }
-        // Место перехода встаёт в середину экрана, если оно не видно целиком с запасом:
-        // у самого края его не видно в окружении.
         if let (Some(surface), Some(editor)) =
             (&self.surface, self.tabs.list.get_mut(self.tabs.active))
         {
-            let page = crate::editor::layout::rows(surface.window(), self.split) as f64;
-            let row = editor.row_at(editor.cursor()) as f64;
-            let edge = (page / 4.0).floor();
-            if row < editor.top() + edge || row > editor.top() + page - 1.0 - edge {
-                editor.apply(Command::Scroll(row - (page / 2.0).floor() - editor.top()));
+            let page = crate::editor::layout::rows(surface.window(), self.split);
+            let row = editor.row_at(editor.cursor());
+            if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
+                editor.apply(Command::Scroll(top - editor.top()));
                 self.redraw();
             }
         }
@@ -221,6 +219,22 @@ impl App {
     }
 }
 
+/// Верх экрана после перехода к строке `row` файла в `rows` строк при экране в `page` строк
+/// и верхе `top`; `None` - экран остаётся. С `center` строка встаёт в середину, без него - только
+/// если её не видно целиком с запасом в четверть экрана. У начала и конца файла экран не уходит
+/// за край: первая строка не ниже верха, последняя не выше низа.
+fn landing_top(row: usize, rows: usize, page: usize, top: f64, center: bool) -> Option<f64> {
+    let (row, page) = (row as f64, page as f64);
+    let edge = (page / 4.0).floor();
+    if !center && row >= top + edge && row <= top + page - 1.0 - edge {
+        return None;
+    }
+    let last = (rows as f64 - page).max(0.0);
+    let middle = (row - (page / 2.0).floor()).clamp(0.0, last);
+
+    (middle != top).then_some(middle)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -241,6 +255,29 @@ mod tests {
         fs::write(&path, "a\nb\nc\n").unwrap();
 
         Buffer::open(&path).unwrap()
+    }
+
+    #[test]
+    fn jump_puts_the_line_in_the_middle_but_not_past_the_file_edges() {
+        // Экран в 20 строк, файл в 100.
+        assert_eq!(landing_top(50, 100, 20, 0.0, true), Some(40.0));
+        // Видимое место тоже встаёт в середину.
+        assert_eq!(landing_top(5, 100, 20, 0.0, true), None);
+        assert_eq!(landing_top(12, 100, 20, 0.0, true), Some(2.0));
+        assert_eq!(landing_top(55, 100, 20, 40.0, true), Some(45.0));
+        // У конца файла последняя строка остаётся внизу экрана.
+        assert_eq!(landing_top(98, 100, 20, 0.0, true), Some(80.0));
+        // Файл короче экрана не прокручивается.
+        assert_eq!(landing_top(8, 10, 20, 0.0, true), None);
+        assert_eq!(landing_top(8, 10, 20, 3.0, true), Some(0.0));
+    }
+
+    #[test]
+    fn find_in_file_keeps_the_screen_while_the_place_is_well_visible() {
+        assert_eq!(landing_top(12, 100, 20, 0.0, false), None);
+        // У края экрана и за ним - в середину.
+        assert_eq!(landing_top(17, 100, 20, 0.0, false), Some(7.0));
+        assert_eq!(landing_top(70, 100, 20, 0.0, false), Some(60.0));
     }
 
     #[test]
