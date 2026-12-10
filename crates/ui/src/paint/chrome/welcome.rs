@@ -6,7 +6,6 @@ use std::path::PathBuf;
 
 use crate::paint::{
     Face, Painter, Rect,
-    chrome::title::shrink,
     kit::{
         Area, Canvas, EmptyItem, Fill, Ghost, Icon, ListRow, Mark, ROW_BUTTON_ROOM, Role, Solid,
         Target, Tip, Under, WelcomeSpot, blend,
@@ -69,7 +68,7 @@ impl Painter {
     fn logo(&mut self, canvas: &mut Canvas, side: usize, (left, top): (f32, f32), quiet: bool) {
         let stale = (self.logo_scaled.as_ref()).is_none_or(|(known, _)| *known != side);
         if let Some(picture) = self.favicon.as_ref().filter(|_| stale) {
-            self.logo_scaled = Some((side, shrink(picture, side)));
+            self.logo_scaled = Some((side, crate::picture::shrink(picture, (side, side))));
         }
         let Some((_, pixels)) = &self.logo_scaled else {
             return;

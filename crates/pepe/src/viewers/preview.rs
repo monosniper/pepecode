@@ -14,7 +14,7 @@ use crate::text::Phrase;
 use crate::{
     infra::proxy::Proxy,
     markdown::{self, Block},
-    viewers::picture::Picture,
+    viewers::{picture::Picture, preview_images::Images},
 };
 
 /// Готовое для предпросмотра.
@@ -54,8 +54,9 @@ pub fn is_svg(path: &Path) -> bool {
     (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
-/// Готовое для предпросмотра текста `text` файла `path`. Вызывать не из UI-потока.
-pub fn parse(path: &Path, text: &str) -> Preview {
+/// Готовое для предпросмотра текста `text` файла `path`; картинки Markdown берутся из
+/// `images`. Вызывать не из UI-потока.
+pub fn parse(path: &Path, text: &str, images: &mut Images) -> Preview {
     if is_table(path) {
         return Preview::Table(Arc::new(measure(text)));
     }
@@ -73,7 +74,9 @@ pub fn parse(path: &Path, text: &str) -> Preview {
         return Preview::Svg(Arc::new(svg));
     }
 
-    Preview::Markdown(Arc::new(markdown::blocks(text)))
+    let blocks = markdown::blocks_with(text, &mut |src| images.load(path, src));
+
+    Preview::Markdown(Arc::new(blocks))
 }
 
 /// Новое готовое `ready` на место прежнего `old`: SVG с ошибкой разбора держит последнюю
@@ -94,13 +97,14 @@ pub fn keep_last(old: Option<&Preview>, ready: Preview) -> Preview {
 /// накопившихся просьб о файле разбирается последняя, от пришедшей позже всех.
 pub fn worker(proxy: Proxy<(PathBuf, Preview)>) -> Sender<Snapshot> {
     let same = |one: &Snapshot, other: &Snapshot| one.path() == other.path();
+    let mut images = Images::default();
 
     crate::infra::work_queue::worker(
         "предпросмотр",
         move |all| crate::infra::work_queue::newest_first(all, same),
         move |snapshot: Snapshot| {
             let (path, text) = (snapshot.path().to_owned(), snapshot.text());
-            let ready = parse(&path, &text);
+            let ready = parse(&path, &text, &mut images);
             proxy.send_event((path, ready))
         },
     )
@@ -192,6 +196,7 @@ mod tests {
             }
             _ => None,
         };
+        let parse = |path, text: &str| parse(path, text, &mut Images::default());
         let first = parse(path, &svg(10));
         assert_eq!(size(&first), Some((1024, 1024)));
         let edited = keep_last(Some(&first), parse(path, &svg(20)));
