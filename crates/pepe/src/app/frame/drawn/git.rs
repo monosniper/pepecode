@@ -109,7 +109,7 @@ fn names_in_tabs_and_tree_take_the_git_status_color_and_folders_with_changes_are
         "чистая папка"
     );
 
-    app.chrome.settings_mut().changed_folders = false;
+    app.chrome.tune(|settings| settings.changed_folders = false);
     let (_, list) = frame(&mut app);
     let tree = in_panel(&app, &list);
     assert_eq!(

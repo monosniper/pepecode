@@ -35,8 +35,8 @@ impl App {
 
     /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
     pub(crate) fn store_pending(&mut self) {
-        if !self.chrome.setup().pending.is_empty() {
-            let pending = std::mem::take(&mut self.chrome.setup_mut().pending);
+        let pending = self.chrome.take_pending();
+        if !pending.is_empty() {
             self.store_all(pending);
         }
     }
@@ -47,14 +47,14 @@ impl App {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
         if self.busy.has(BackgroundWork::SavingSettings) || self.busy.has(BackgroundWork::Saving) {
-            return self.chrome.setup_mut().pending.extend(values);
+            return self.chrome.defer(values);
         }
         let Some(path) = settings::path() else {
             return self.fail(t(Text::NoSettingsDir).into());
         };
         let proxy = self.proxy.clone();
         self.begin(BackgroundWork::SavingSettings);
-        self.chrome.setup_mut().settings_writer = Some(crate::infra::guard::spawn(
+        self.chrome.writing_settings(crate::infra::guard::spawn(
             "запись настроек",
             move || {
                 let written = write_settings(&path, &values);
@@ -66,7 +66,7 @@ impl App {
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(crate) fn settings_written(&mut self, written: Result<String, String>) {
-        let pending = std::mem::take(&mut self.chrome.setup_mut().pending);
+        let pending = self.chrome.take_pending();
         if !pending.is_empty() {
             self.store_all(pending);
         }
@@ -74,7 +74,7 @@ impl App {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);
                 self.apply_settings(settings, problems);
-                self.chrome.setup_mut().applied = text;
+                self.chrome.applied(text);
                 let tab = settings::path().and_then(|path| self.tabs.index_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
@@ -92,7 +92,7 @@ impl App {
             self.chrome.settings().whole_project,
         );
         let inlays = self.chrome.settings().inlays;
-        let servers = std::mem::replace(self.chrome.settings_mut(), settings.clone()).servers;
+        let servers = self.chrome.replace_settings(settings.clone()).servers;
         let languages = self.chrome.settings().languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {

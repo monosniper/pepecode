@@ -397,7 +397,8 @@ mod tests {
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
-        app.chrome.settings_mut().claude = "/nonexistent/claude".into();
+        app.chrome
+            .tune(|settings| settings.claude = "/nonexistent/claude".into());
         let dir = crate::infra::util::TempDir::new("talk");
         let script = dir.join("chat.md");
         fs::write(&script, "# чат\n").unwrap();

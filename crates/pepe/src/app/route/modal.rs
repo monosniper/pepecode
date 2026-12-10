@@ -8,7 +8,7 @@ use crate::{
     app::App,
     chrome::modal::{
         BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESTORE,
-        SAVE, SKIP, Unencodable, View, drag::pulled, key, modal_decision,
+        SAVE, SKIP, Unencodable, View, key, modal_decision,
     },
     files::{
         file_moves::{CollisionPolicy, Transfer},
@@ -97,9 +97,7 @@ impl App {
         match key(modal.focus, pressed, shift, modal.shape()) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {
-                if let Some(modal) = self.chrome.modal_mut() {
-                    modal.focus = focus;
-                }
+                self.chrome.focus_modal(focus);
                 self.redraw();
             }
             ModalAction::Press(button) => self.modal_press(button, event_loop),
@@ -131,21 +129,7 @@ impl App {
     }
 
     pub(crate) fn modal_toggle(&mut self, row: usize) {
-        match self.chrome.modal_mut() {
-            Some(Modal {
-                kind: Kind::Unsaved { files, .. },
-                ..
-            }) => {
-                if let Some((_, on)) = files.get_mut(row) {
-                    *on = !*on;
-                }
-            }
-            Some(Modal {
-                kind: Kind::Taken(_, all),
-                ..
-            }) => *all = !*all,
-            _ => {}
-        }
+        self.chrome.toggle_modal(row);
         self.redraw();
     }
 
@@ -208,7 +192,6 @@ impl App {
             .chrome
             .head_press(which, Instant::now(), self.mouse.window())
         {
-            *self.chrome.shift_of(which) = (0.0, 0.0);
             return self.redraw();
         }
         self.update_cursor_icon();
@@ -216,10 +199,8 @@ impl App {
 
     /// Указатель перешёл в `to`: модалка, которую тянут, едет за ним.
     pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) {
-        let Some((shift, from)) = self.chrome.head_pull(to) else {
-            return;
-        };
-        *shift = pulled(*shift, from, to);
-        self.redraw();
+        if self.chrome.head_pull(to) {
+            self.redraw();
+        }
     }
 }

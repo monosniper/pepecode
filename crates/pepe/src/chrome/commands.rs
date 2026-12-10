@@ -8,7 +8,7 @@ use winit::dpi::PhysicalPosition;
 use crate::chrome::{
     Chrome,
     menu::Menu,
-    modal::{Modal, ModalDrag},
+    modal::{Kind, Modal, ModalDrag, drag::pulled},
     need::{Installed, Lack, Missing},
     toggle_buttons::{OpenOverlay, Source},
 };
@@ -29,9 +29,30 @@ impl Chrome {
         self.modal.as_ref()
     }
 
-    /// Открытое модальное окошко для правки.
-    pub(crate) fn modal_mut(&mut self) -> Option<&mut Modal> {
-        self.modal.as_mut()
+    /// Фокус открытого окошка - на кнопке или строке `focus`.
+    pub(crate) fn focus_modal(&mut self, focus: crate::paint::Focus) {
+        if let Some(modal) = &mut self.modal {
+            modal.focus = focus;
+        }
+    }
+
+    /// Строка-галочка `row` открытого окошка переключается.
+    pub(crate) fn toggle_modal(&mut self, row: usize) {
+        match &mut self.modal {
+            Some(Modal {
+                kind: Kind::Unsaved { files, .. },
+                ..
+            }) => {
+                if let Some((_, on)) = files.get_mut(row) {
+                    *on = !*on;
+                }
+            }
+            Some(Modal {
+                kind: Kind::Taken(_, all),
+                ..
+            }) => *all = !*all,
+            _ => {}
+        }
     }
 
     /// Открывает модальное окошко `modal` вместо открытого.
@@ -49,11 +70,6 @@ impl Chrome {
         &self.setup
     }
 
-    /// Экран настроек для правки.
-    pub(crate) fn setup_mut(&mut self) -> &mut crate::chrome::settings_dialog::Setup {
-        &mut self.setup
-    }
-
     /// Скрытые виды мест в списке мест.
     pub(crate) fn usages_hidden(&self) -> u8 {
         self.usages_hidden
@@ -69,8 +85,8 @@ impl Chrome {
         self.opener = opener;
     }
 
-    /// Нажата шапка окошка `which` к `now` в точке окна `at`: начинается протяжка; `true` -
-    /// второе нажатие подряд.
+    /// Нажата шапка окошка `which` к `now` в точке окна `at`: начинается протяжка; второе
+    /// нажатие подряд (`true`) возвращает окошко посреди окна.
     pub(crate) fn head_press(
         &mut self,
         which: ModalDrag,
@@ -80,6 +96,7 @@ impl Chrome {
         let again = self.head_clicks.press(now, which) > 1;
         if again {
             self.head_clicks.reset();
+            *self.shift_of(which) = (0.0, 0.0);
         } else {
             self.moving = Some((which, at));
         }
@@ -87,15 +104,17 @@ impl Chrome {
         again
     }
 
-    /// Указатель перешёл в `to` при протяжке окошка: сдвиг окошка, откуда и куда.
-    pub(crate) fn head_pull(
-        &mut self,
-        to: PhysicalPosition<f64>,
-    ) -> Option<(&mut (f32, f32), PhysicalPosition<f64>)> {
-        let (which, from) = self.moving?;
+    /// Указатель перешёл в `to` при протяжке окошка: окошко едет за ним; `false` - окошко не
+    /// тянут.
+    pub(crate) fn head_pull(&mut self, to: PhysicalPosition<f64>) -> bool {
+        let Some((which, from)) = self.moving else {
+            return false;
+        };
         self.moving = Some((which, to));
+        let shift = self.shift_of(which);
+        *shift = pulled(*shift, from, to);
 
-        Some((self.shift_of(which), from))
+        true
     }
 
     /// Пропуск окошка нехватки `lack` выбран раньше или открыто другое окошко.

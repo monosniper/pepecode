@@ -233,7 +233,8 @@ mod tests {
         app.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
-        app.chrome.settings_mut().servers[php].command = "true".into();
+        app.chrome
+            .tune(|settings| settings.servers[php].command = "true".into());
         app.provided(php, Err("нет сети".into()));
         app.prepare_server(Language::Php);
         assert!(app.lsp.providing.is_empty());

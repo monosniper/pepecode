@@ -40,7 +40,7 @@ impl App {
         if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
-        if self.chrome.setup_mut().shown.take().is_some() {
+        if self.chrome.close_setup() {
             self.chrome
                 .forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Setup);
             self.redraw();
@@ -56,9 +56,7 @@ impl App {
         let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
             acts[row] == RowAction::Nothing
         });
-        self.chrome.setup_mut().shown = Some((section, first));
-        self.chrome.setup_mut().scroll.reset();
-        self.chrome.card_styles();
+        self.chrome.open_setup(section, first);
         self.focus(false);
         if section == CONNECTIONS && self.chrome.setup().report.is_empty() {
             self.connectors();
@@ -83,7 +81,7 @@ impl App {
             crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == RowAction::Nothing);
         match key {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
-            _ if let Some(row) = moved => self.chrome.setup_mut().shown = Some((section, row)),
+            _ if let Some(row) = moved => self.chrome.pick_setup_row(section, row),
             Key::Named(NamedKey::Tab) => {
                 let step = if self.mouse.modifiers().shift_key() {
                     SECTIONS.len() - 1
@@ -113,11 +111,7 @@ impl App {
         let rows = self.setup_rows(section);
         let (_, view) = self.painter.form_extent(scale, (&rows, 0), area);
         if let Some((from, to)) = self.painter.form_span(scale, (&rows, 0, picked), area) {
-            let span = (f64::from(from), f64::from(to));
-            self.chrome
-                .setup_mut()
-                .scroll
-                .reveal(span.0, span.1, f64::from(view));
+            (self.chrome).reveal_setup(f64::from(from), f64::from(to), f64::from(view));
         }
     }
 
@@ -148,11 +142,7 @@ impl App {
     /// с доездом.
     pub(crate) fn setup_wheel(&mut self, wheel: WheelInput) {
         if let Some(last) = self.setup_last()
-            && self
-                .chrome
-                .setup_mut()
-                .scroll
-                .wheel_to(wheel, Instant::now(), last)
+            && self.chrome.wheel_setup(wheel, Instant::now(), last)
         {
             self.redraw();
         }
@@ -161,7 +151,7 @@ impl App {
     /// Шаг доезда колонки настроек в кадре; `true` - ещё едет.
     pub(crate) fn animate_settings_scroll(&mut self, now: Instant) -> bool {
         self.setup_last()
-            .is_some_and(|last| self.chrome.setup_mut().scroll.step_to(last, now))
+            .is_some_and(|last| self.chrome.step_setup(last, now))
     }
 
     /// Что на экране настроек под указателем; поле значения - часть своей строки.
@@ -186,7 +176,7 @@ impl App {
         match self.setup_spot() {
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
-                self.chrome.setup_mut().shown = Some((section, row));
+                self.chrome.pick_setup_row(section, row);
                 let (step, card) = match part {
                     Some(Part::Less) => (-1, None),
                     Some(Part::More) | None => (1, None),
@@ -334,7 +324,7 @@ impl App {
         };
         self.store("gitlab".into(), prompt.field.text.trim().to_owned());
         // Отчёт о подключениях относился к прежнему узлу.
-        self.chrome.setup_mut().report.clear();
+        self.chrome.forget_report();
         self.redraw();
     }
 
@@ -347,7 +337,7 @@ impl App {
         if size == now.round() && step.is_some() {
             return;
         }
-        self.chrome.settings_mut().code_size = Some(size);
+        self.chrome.set_code_size(size);
         self.painter
             .set_code_zoom(self.chrome.settings().code_zoom());
         self.show_notice(Phrase::CodeSizeIs(&size).to_string());
@@ -381,7 +371,7 @@ impl App {
         }
         let (settings, problems) = settings::parse(&text);
         self.apply_settings(settings, problems);
-        self.chrome.setup_mut().applied = text;
+        self.chrome.applied(text);
     }
 }
 
@@ -415,7 +405,7 @@ impl App {
 
     /// Пришёл итог проверки окружения.
     pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
-        self.chrome.setup_mut().needs = Some(needs);
+        self.chrome.environment_checked(needs);
         self.needs_surveyed();
         self.redraw();
     }
