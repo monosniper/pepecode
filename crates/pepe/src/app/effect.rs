@@ -1,20 +1,263 @@
-//! Эффекты: что обработчик компонента просит сделать после себя - другому компоненту или
-//! окну - и их исполнение.
+//! Эффекты: что обработчик компонента просит сделать после себя - другому компоненту, всем
+//! (факт о своём состоянии), окну или отрисовке - и их исполнение.
 
-use std::path::PathBuf;
+use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
-use super::{App, Proxy, component::Effects, component::isolated};
-use crate::{search::prompt::Hit, search::prompt::PromptKind, vcs::git::Blames};
+use pepe_ui::{
+    paint::{FontBase, Painter, Target},
+    picture::Picture,
+};
+use softbuffer::Surface;
+use winit::{
+    event_loop::OwnedDisplayHandle,
+    window::{ResizeDirection, Window},
+};
+
+use super::ask::{self, Asker, By, Ticket};
+use super::component::{Component, Listed, Step};
+use super::{App, Event, Msg, Part, Proxy};
+use crate::{
+    chrome::settings::Settings, search::prompt::Hit, search::prompt::PromptKind, vcs::git::Blames,
+};
 
 /// Фоновая работа: получает очередь событий окна.
 pub(crate) type Job = Box<dyn FnOnce(Proxy) + Send>;
 
+/// Факт: отправитель сообщает о своём состоянии всем (plan.md 3.2, 3.11).
+#[derive(Debug)]
+pub(crate) enum Fact {
+    /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
+    /// забываются.
+    Reset(Part),
+}
+
+/// Кому факт: всем или только одному (повтор состояния сброшенному держателю).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Audience {
+    All,
+    Only(Part),
+}
+
+/// Ждать ли поток при выходе.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keep {
+    Detach,
+    JoinOnExit,
+}
+
+/// Просьба к окну.
+#[expect(dead_code, reason = "окно - Т25а")]
+#[derive(Debug)]
+pub(crate) enum WindowOp {
+    Exit,
+    /// Новое окно редактора: каталог, ревизия сравнения, подпись просмотра.
+    Launch {
+        root: PathBuf,
+        base: Option<String>,
+        label: Option<String>,
+    },
+    Title(String),
+    DragResize(ResizeDirection),
+    DragMove,
+    Minimize,
+    ToggleMaximize,
+}
+
+/// Просьба к отрисовке.
+#[expect(dead_code, reason = "отрисовка - Т15а, Т25а, Т21в")]
+#[derive(Debug)]
+pub(crate) enum PaintOp {
+    Settings(Arc<Settings>),
+    Fonts(FontBase),
+    Favicon(Picture),
+    Hover(Target),
+}
+
+/// Эффекты обработчика компонента `C`.
+pub(crate) struct Fx<C> {
+    pub(super) steps: Vec<Step>,
+    pub(super) tickets: u64,
+    of: PhantomData<fn() -> C>,
+}
+
+impl<C: Listed> Fx<C> {
+    pub(super) fn new(tickets: u64) -> Self {
+        Fx {
+            steps: Vec::new(),
+            tickets,
+            of: PhantomData,
+        }
+    }
+
+    fn effect(&mut self, effect: Effect) {
+        self.steps.push(Step::Effect(effect));
+    }
+
+    /// Сообщение адресату.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первое сообщение - Т1б"))]
+    pub(crate) fn to(&mut self, msg: impl Into<Msg>) {
+        self.effect(Effect::To(msg.into()));
+    }
+
+    /// Факт о своём состоянии - всем.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первый факт - Т1в"))]
+    pub(crate) fn fact(&mut self, fact: Fact) {
+        self.effect(Effect::Fact(fact, Audience::All));
+    }
+
+    /// Вопрос компоненту `A`: билет хранит спрашивающий, `Asker` уходит в сообщение `A`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первый вопрос - Т1б"))]
+    pub(crate) fn ask<A: Component>(&mut self) -> (Ticket, Asker<A>) {
+        self.tickets += 1;
+
+        ask::ask(C::PART, self.tickets)
+    }
+
+    /// Промежуточный ответ: вопрос остаётся открытым.
+    #[expect(dead_code, reason = "первый ответ - Т1б")]
+    pub(crate) fn update(&mut self, asker: &Asker<C>, answer: C::Answer) {
+        self.reply(asker, answer);
+    }
+
+    /// Последний ответ: `Asker` поглощается.
+    #[expect(dead_code, reason = "первый ответ - Т1б")]
+    pub(crate) fn answer(&mut self, asker: Asker<C>, answer: C::Answer) {
+        self.reply(&asker, answer);
+    }
+
+    #[expect(
+        dead_code,
+        unreachable_code,
+        reason = "отвечающих ещё нет: `Answer` пуст до первого (Т1б)"
+    )]
+    fn reply(&mut self, asker: &Asker<C>, answer: C::Answer) {
+        let (part, ticket) = ask::address(asker);
+        match Msg::answered(part, ticket, C::answer(answer)) {
+            Some(msg) => self.effect(Effect::To(msg)),
+            None => log!(
+                "{part:?} не принимает ответов: ответ {:?} отброшен",
+                C::PART
+            ),
+        }
+    }
+
+    /// Отметка отправителя для обязательства у службы.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первое обязательство - Т18а"))]
+    pub(crate) fn by(&self) -> By {
+        ask::by(C::PART)
+    }
+
+    /// Фоновый поток с одним ответом: итог `job` либо, если поток упал, `lost`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первый поток - Т1б"))]
+    pub(crate) fn background(
+        &mut self,
+        name: &'static str,
+        job: impl FnOnce() -> C::Msg + Send + 'static,
+        lost: C::Msg,
+    ) {
+        self.stream(name, move |reply| reply.last(job()), lost, Keep::Detach);
+    }
+
+    /// Фоновый поток с несколькими ответами; упал до последнего - `lost`.
+    pub(crate) fn stream(
+        &mut self,
+        name: &'static str,
+        job: impl FnOnce(Reply<C>) + Send + 'static,
+        lost: C::Msg,
+        keep: Keep,
+    ) {
+        let job = move |proxy| {
+            job(Reply {
+                proxy,
+                lost: Some(lost),
+            })
+        };
+        self.effect(Effect::Spawn(name, Box::new(job), keep));
+    }
+
+    pub(crate) fn window(&mut self, op: WindowOp) {
+        self.effect(Effect::Window(op));
+    }
+
+    #[expect(dead_code, reason = "отрисовку - Т15а")]
+    pub(crate) fn paint(&mut self, op: PaintOp) {
+        self.effect(Effect::Paint(op));
+    }
+
+    pub(crate) fn redraw(&mut self) {
+        self.effect(Effect::Redraw);
+    }
+
+    /// Мост к участнику, чья задача позже: строкой выше - метка `// мост: Т<N>`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "первый мост - Т1в"))]
+    pub(crate) fn legacy(&mut self, name: &'static str, bridge: impl FnOnce(&mut App) + 'static) {
+        self.steps.push(Step::Legacy(name, Box::new(bridge)));
+    }
+
+    /// Эффект вне шести (`Effect` сверх 3.2): уходит с переводом своей цепочки.
+    pub(crate) fn push(&mut self, effect: Effect) {
+        self.effect(effect);
+    }
+
+    /// Итог работы: ошибка - в строку статуса, без неё - новый кадр.
+    pub(crate) fn report(&mut self, failure: Option<String>) {
+        self.effect(failure.map_or(Effect::Redraw, Effect::Fail));
+    }
+
+    /// Поток, который отвечает событием цикла, без `lost`: уходит с переводом своей цепочки.
+    pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
+        self.effect(Effect::Spawn(name, Box::new(job), Keep::Detach));
+    }
+
+    /// То же, итог потока - одно событие.
+    pub(crate) fn legacy_background(&mut self, job: impl FnOnce() -> Event + Send + 'static) {
+        self.spawn("фоновая работа", move |proxy| {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(job());
+        });
+    }
+}
+
+/// Ответы потока породившему его `C`. Упал до `last` - уходит `lost`, ровно один раз.
+pub(crate) struct Reply<C: Listed> {
+    proxy: Proxy,
+    lost: Option<C::Msg>,
+}
+
+impl<C: Listed> Reply<C> {
+    pub(crate) fn send(&self, msg: C::Msg) {
+        // Ошибка отправки означает, что цикл событий уже завершён.
+        let _ = self.proxy.send_event(Event::Reply(C::msg(msg)));
+    }
+
+    /// Последний ответ: отказ больше не нужен.
+    pub(crate) fn last(mut self, msg: C::Msg) {
+        self.lost = None;
+        self.send(msg);
+    }
+}
+
+impl<C: Listed> Drop for Reply<C> {
+    fn drop(&mut self) {
+        if let Some(lost) = self.lost.take() {
+            log!("поток {:?} кончился без ответа: отказ", C::PART);
+            self.send(lost);
+        }
+    }
+}
+
 /// Просьба обработчика компонента.
 pub(crate) enum Effect {
+    /// Сообщение адресату.
+    To(Msg),
+    /// Факт отправителя.
+    Fact(Fact, Audience),
     /// Нужен кадр.
     Redraw,
     /// Запустить фоновый поток с этим именем.
-    Spawn(&'static str, Job),
+    Spawn(&'static str, Job, Keep),
+    Window(WindowOp),
+    Paint(PaintOp),
     /// Сообщение в строке статуса: обычное, об ошибке, о сделанном.
     Notice(String),
     Fail(String),
@@ -44,8 +287,6 @@ pub(crate) enum Effect {
     /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
     /// сверяются.
     Resync,
-    /// Открыть каталог в новом окне редактора: ревизия сравнения и подпись просмотра.
-    Launch(PathBuf, Option<String>, Option<String>),
     /// Открыть вкладкой файл; нет файла - создать его с этим текстом.
     Load(PathBuf, Option<String>),
     /// Дописать текст во вкладку стенограммы.
@@ -76,24 +317,41 @@ pub(crate) enum Effect {
 }
 
 impl App {
-    /// Исполняет один эффект; возвращает эффекты, которые вызвал он сам.
-    pub(super) fn execute(&mut self, effect: Effect) -> Effects {
+    /// Исполняет один эффект, кроме сообщений и фактов (их доставляет исполнитель); возвращает
+    /// шаги, которые вызвал он сам.
+    pub(super) fn execute(&mut self, effect: Effect) -> Vec<Step> {
         match effect {
+            Effect::To(_) | Effect::Fact(..) => unreachable!("доставляет исполнитель"),
             Effect::Redraw => self.redraw(),
-            Effect::Spawn(name, job) => {
+            Effect::Spawn(name, job, keep) => {
                 let proxy = self.proxy.clone();
-                crate::infra::guard::spawn(name, move || job(proxy));
+                let thread = crate::infra::guard::spawn(name, move || job(proxy));
+                if keep == Keep::JoinOnExit {
+                    self.fuse.join_on_exit(thread);
+                }
+            }
+            Effect::Window(WindowOp::Exit) => self.fuse.leave(),
+            Effect::Window(WindowOp::Launch { root, base, label }) => {
+                let proxy = self.proxy.clone();
+                crate::infra::guard::spawn("запуск окна", move || {
+                    crate::project::launch(proxy, root, base, label)
+                });
+            }
+            Effect::Window(op) => window(&self.surface, op),
+            Effect::Paint(op) => {
+                paint(&mut self.painter, op);
+                self.redraw();
             }
             Effect::Notice(notice) => self.show_notice(notice),
             Effect::Fail(notice) => self.fail(notice),
             Effect::Done(notice) => self.done(notice),
-            Effect::Busy(work) => return self.deliver(|app| &mut app.busy, work),
+            Effect::Busy(work) => return vec![Step::Effect(Effect::To(work.into()))],
             Effect::AskHover(word) => self.ask_info(word),
             Effect::CheckFiles(paths) => self.check_due(paths),
             Effect::Grep => self.grep_due(),
             Effect::Retext(paths) => {
                 for path in paths {
-                    if let Some(index) = self.tabs.index_of(&path) {
+                    if let Some(index) = self.parts.tabs.index_of(&path) {
                         self.text_changed(index);
                     }
                 }
@@ -103,7 +361,7 @@ impl App {
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
-                if self.find.asking(asks) {
+                if self.parts.find.asking(asks) {
                     self.refresh();
                 }
             }
@@ -112,17 +370,11 @@ impl App {
                 self.outdate_all();
                 self.sync();
             }
-            Effect::Launch(root, base, label) => {
-                let proxy = self.proxy.clone();
-                crate::infra::guard::spawn("запуск окна", move || {
-                    crate::project::launch(proxy, root, base, label)
-                });
-            }
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::AskRescued(found) => self.ask_rescued(found),
             Effect::OpenRescued(paths) => {
                 for path in paths {
-                    match self.tabs.index_of(&path) {
+                    match self.parts.tabs.index_of(&path) {
                         Some(_) => {
                             let take = crate::project::rescue::Rescue::Take(path);
                             self.project(crate::project::welcome::Project::Rescue(take));
@@ -136,7 +388,7 @@ impl App {
             Effect::Load(path, template) => self.load(path, template),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {
-                if let Some(index) = self.tabs.index_of(&path) {
+                if let Some(index) = self.parts.tabs.index_of(&path) {
                     self.recheck(index);
                 }
             }
@@ -145,28 +397,66 @@ impl App {
                 self.focus(true);
                 self.redraw();
             }
-            Effect::BlameAsked(path, asked, revision, shown) => {
-                let done = isolated(&mut self.lang, |lang, _| {
-                    lang.blame_asked(path, asked, revision, shown)
-                });
-                return self.settle(done);
-            }
+            Effect::BlameAsked(path, asked, revision, shown) => self.within(
+                |parts| &mut parts.lang,
+                |lang, _| lang.blame_asked(path, asked, revision, shown),
+            ),
             Effect::Blamed(path, asked, lines) => {
-                let Some(index) = self.tabs.index_of(&path) else {
-                    return Effects::default();
+                let Some(index) = self.parts.tabs.index_of(&path) else {
+                    return Vec::new();
                 };
-                let buffer = self.tabs[index].buffer();
-                let done = isolated(&mut self.lang, |lang, fx| {
+                let buffer = self.parts.tabs[index].buffer();
+                let done = (self.parts.lang).attempt(|lang, fx| {
                     if lang.blamed(asked, lines, buffer) {
                         fx.redraw();
                     }
                 });
-                return self.settle(done);
+                return match done {
+                    Ok(((), steps)) => steps,
+                    Err(fallen) => self.fell(vec![fallen]),
+                };
             }
             Effect::BlameShown => self.blame_shown(),
             Effect::ChangedLines(path, lines, first) => self.changed_lines(path, lines, first),
         }
 
-        Effects::default()
+        Vec::new()
+    }
+}
+
+/// Просьба к окну, кроме выхода и нового окна; окна ещё нет - ничего.
+fn window(surface: &Option<Surface<OwnedDisplayHandle, Window>>, op: WindowOp) {
+    let Some(surface) = surface else {
+        return;
+    };
+    let window = surface.window();
+    match op {
+        WindowOp::Exit | WindowOp::Launch { .. } => unreachable!("исполняет цикл"),
+        WindowOp::Title(title) => window.set_title(&title),
+        WindowOp::DragResize(direction) => {
+            if let Err(error) = window.drag_resize_window(direction) {
+                log!("протяжка края окна не началась: {error}");
+            }
+        }
+        WindowOp::DragMove => {
+            if let Err(error) = window.drag_window() {
+                log!("перенос окна не начался: {error}");
+            }
+        }
+        WindowOp::Minimize => window.set_minimized(true),
+        WindowOp::ToggleMaximize => window.set_maximized(!window.is_maximized()),
+    }
+}
+
+fn paint(painter: &mut Painter, op: PaintOp) {
+    match op {
+        PaintOp::Settings(settings) => {
+            painter.set_theme(settings.theme);
+            painter.set_keys(settings.keymap.labels());
+            painter.set_code_zoom(settings.code_zoom());
+        }
+        PaintOp::Fonts(fonts) => painter.system_fonts(fonts),
+        PaintOp::Favicon(picture) => painter.favicon(picture),
+        PaintOp::Hover(target) => painter.hover(target),
     }
 }

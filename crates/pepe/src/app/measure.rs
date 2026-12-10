@@ -1,0 +1,32 @@
+//! Мерка доставки: узкое окно в отрисовку - ширины, высота строки, подписи клавиш, карта
+//! попаданий и нарисованное прошлого кадра (plan.md 3.11).
+
+use pepe_ui::{
+    keys::Act,
+    paint::{self, Hits, MarkdownSpot, Painter},
+};
+
+pub(crate) struct Measure<'a>(pub(super) &'a mut Painter);
+
+#[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
+impl Measure<'_> {
+    pub(crate) fn line_height(&self, scale: f32) -> usize {
+        paint::line_height(scale)
+    }
+
+    pub(crate) fn cell_width(&mut self, scale: f32) -> f32 {
+        self.0.cell_width(scale)
+    }
+
+    pub(crate) fn key(&self, act: Act) -> String {
+        self.0.key(act).to_owned()
+    }
+
+    pub(crate) fn hits(&self) -> &Hits {
+        self.0.hits()
+    }
+
+    pub(crate) fn markdown_text(&self, a: MarkdownSpot, b: MarkdownSpot) -> String {
+        self.0.markdown_text(a, b)
+    }
+}

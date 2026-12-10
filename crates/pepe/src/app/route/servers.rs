@@ -32,8 +32,8 @@ impl App {
         let Some(language) = self.language(index) else {
             return;
         };
-        let buffer = self.tabs[index].buffer();
-        if buffer.is_supported() && self.lsp.sync(language, buffer) {
+        let buffer = self.parts.tabs[index].buffer();
+        if buffer.is_supported() && self.parts.lsp.sync(language, buffer) {
             self.ask_inlays(index);
         }
     }
@@ -41,13 +41,17 @@ impl App {
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопросы о семантических токенах и подсказках в коде.
     pub(crate) fn send_after_pause(&mut self, path: &Path) {
-        let Some(index) = self.tabs.index_of(path) else {
+        let Some(index) = self.parts.tabs.index_of(path) else {
             return;
         };
         let Some(language) = self.language(index) else {
             return;
         };
-        if self.lsp.send_paused(language, self.tabs[index].buffer()) {
+        if self
+            .parts
+            .lsp
+            .send_paused(language, self.parts.tabs[index].buffer())
+        {
             self.ask_inlays(index);
         }
     }
@@ -60,20 +64,20 @@ impl App {
     /// ставится только с согласия в окошке нехватки (`server_ready`).
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
-        if !self.files.has_project()
-            || !self.chrome.settings().languages[module]
-            || self.lsp.waits(module)
+        if !self.parts.files.has_project()
+            || !self.parts.chrome.settings().languages[module]
+            || self.parts.lsp.waits(module)
         {
             return;
         }
-        if let Some(command) = self.lsp.command(module) {
+        if let Some(command) = self.parts.lsp.command(module) {
             return self.serve(&command, module);
         }
-        let entry = lsp::registry::entry(module, &self.chrome.settings().servers);
+        let entry = lsp::registry::entry(module, &self.parts.chrome.settings().servers);
         if entry.is_some() && !self.server_ready(language) {
             return;
         }
-        self.lsp.providing(module);
+        self.parts.lsp.providing(module);
         let proxy = self.proxy.clone();
         self.begin(BackgroundWork::Providing);
         proxy.spawn(move || {
@@ -92,17 +96,24 @@ impl App {
         command: Result<Option<lsp::Program>, String>,
     ) {
         let command = command.map(Option::unwrap_or_default);
-        if self.lsp.provided(module, command.as_ref().map_err(|_| ())) {
-            self.busy.set(BackgroundWork::Providing, false);
+        if self
+            .parts
+            .lsp
+            .provided(module, command.as_ref().map_err(|_| ()))
+        {
+            self.parts.busy.set(BackgroundWork::Providing, false);
         }
         match command {
             Ok(command) => {
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
                 // после правки - о месте курсора.
-                let shown = (self.tabs.get(self.tabs.active()))
+                let shown = (self.parts.tabs.get(self.parts.tabs.active()))
                     .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
-                let wish = self.lsp.take_deferred_places(shown.map(|(path, _)| path));
+                let wish = self
+                    .parts
+                    .lsp
+                    .take_deferred_places(shown.map(|(path, _)| path));
                 if let Some((method, at, from, (_, revision))) = wish {
                     match shown.is_some_and(|(_, now)| now == revision) {
                         true => self.define_at(method, at, from),
@@ -120,16 +131,18 @@ impl App {
     /// Запускает языковой сервер командой `command`, если он не запущен; пустая команда -
     /// сервера у языка нет.
     pub(crate) fn serve(&mut self, command: &[std::ffi::OsString], module: usize) {
-        if command.is_empty() || self.lsp.runs(command) || !self.chrome.settings().languages[module]
+        if command.is_empty()
+            || self.parts.lsp.runs(command)
+            || !self.parts.chrome.settings().languages[module]
         {
             return;
         }
-        let root = self.files.tree().root();
+        let root = self.parts.files.tree().root();
         // В окне просмотра открыт чужой код: настройки сервера для него - из записи реестра.
-        let options = (self.review.base())
+        let options = (self.parts.review.base())
             .and(lsp::registry::entry(
                 module,
-                &self.chrome.settings().servers,
+                &self.parts.chrome.settings().servers,
             ))
             .and_then(|entry| entry.review);
         log!("запуск языкового сервера: {}", lsp::shown(command));
@@ -151,7 +164,7 @@ impl App {
                     abilities: Default::default(),
                     started: Instant::now(),
                 };
-                self.lsp.started(command.to_vec(), service);
+                self.parts.lsp.started(command.to_vec(), service);
             }
             Err(error) => self.fail(error),
         }
@@ -160,7 +173,7 @@ impl App {
     /// Языковой сервер с номером запуска `id` завершился: проработавший долго запускается
     /// заново, упавший сразу ждёт вопроса о местах (Ctrl+B).
     pub(crate) fn stopped(&mut self, id: u64) {
-        let Some((command, lived)) = self.lsp.stopped(id) else {
+        let Some((command, lived)) = self.parts.lsp.stopped(id) else {
             return;
         };
         // Ошибки остановленного сервера уже никто не обновит.
@@ -172,7 +185,7 @@ impl App {
                 self.show_notice(t(Text::ServerRestarted).into());
             }
             false => {
-                self.lsp.defer_start(&command);
+                self.parts.lsp.defer_start(&command);
                 let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);
                 let failure = Phrase::ServerRestartsBy {
                     failure: &t(Text::ServerStopped),
@@ -185,7 +198,7 @@ impl App {
 
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
     pub(crate) fn start_servers_for_open_tabs(&mut self) {
-        let open: HashSet<_> = (0..self.tabs.len())
+        let open: HashSet<_> = (0..self.parts.tabs.len())
             .filter_map(|index| self.language(index))
             .collect();
         open.into_iter()
@@ -195,7 +208,7 @@ impl App {
     /// Останавливает серверы, которые не нужны ни одному из включённых языков `languages`;
     /// `true` - что-то остановлено.
     pub(crate) fn stop_unneeded(&mut self, languages: &[bool]) -> bool {
-        let retired = self.lsp.retire(languages);
+        let retired = self.parts.lsp.retire(languages);
         let any = !retired.is_empty();
         retired
             .into_iter()
@@ -208,14 +221,14 @@ impl App {
     /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
     /// их зададут снова.
     pub(crate) fn forget_server_state(&mut self, id: u64) {
-        let files = self.lang.forget_server(id);
+        let files = self.parts.lang.forget_server(id);
         self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(crate) fn stop_servers(&mut self) {
-        self.lsp.stop_all();
-        self.lang.unserve_all();
+        self.parts.lsp.stop_all();
+        self.parts.lang.unserve_all();
         self.remerge_all();
         self.rest();
     }
@@ -223,22 +236,22 @@ impl App {
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
     /// и читают его с диска, вопрос о нём отменяется.
     pub(crate) fn forget_file(&mut self, file: &Path) {
-        self.lsp.close_file(file);
-        self.lang.unserve_file(file);
+        self.parts.lsp.close_file(file);
+        self.parts.lang.unserve_file(file);
         self.remap_problems(file);
-        self.lang.hide_problem_tip();
+        self.parts.lang.hide_problem_tip();
         self.rest();
     }
 
     /// Подпись в строке статуса о серверах: идёт индексация проекта либо вопрос ждёт ответа.
     pub(crate) fn rest(&mut self) {
-        let now = self.lsp.activity();
+        let now = self.parts.lsp.activity();
         for work in [
             BackgroundWork::Defining,
             BackgroundWork::Indexing,
             BackgroundWork::Referencing,
         ] {
-            self.busy.set(work, now == Some(work));
+            self.parts.busy.set(work, now == Some(work));
         }
         self.redraw();
     }
@@ -265,7 +278,7 @@ impl App {
     fn answered(&mut self, answer: Answer) {
         match answer {
             // Открытые файлы уходят серверу сразу: он присылает их ошибки.
-            Answer::Started => (0..self.tabs.len()).for_each(|index| self.sync_server(index)),
+            Answer::Started => (0..self.parts.tabs.len()).for_each(|index| self.sync_server(index)),
             Answer::Refused(failure) => {
                 self.rest();
                 let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);

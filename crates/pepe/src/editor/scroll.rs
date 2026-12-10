@@ -43,6 +43,7 @@ impl WheelInput {
 /// Прокручиваемый список: верх, дробный, и плавность. Верх - в строках у списка из строк
 /// одной высоты (`wheel`, `step`, `show`, `jump`) или в пикселях у списка строк разной высоты
 /// по смещениям строк (`wheel_to`, `step_to`, `reveal` с наибольшим верхом `last`).
+#[derive(Debug)]
 pub struct List {
     top: f64,
     scroller: Scroller,
@@ -125,7 +126,7 @@ pub(crate) fn shift(top: &mut f64, path: f64, last: f64) -> bool {
     std::mem::replace(top, moved) != moved
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 enum Mode {
     /// Доезд после щелчка колеса или клавиши.
     Push,
@@ -134,6 +135,7 @@ enum Mode {
 }
 
 /// Плавность прокрутки: доезд после щелчка колеса или клавиши и инерция после отрыва пальцев.
+#[derive(Debug)]
 pub struct Scroller {
     mode: Mode,
     /// Остаток доезда в строках.

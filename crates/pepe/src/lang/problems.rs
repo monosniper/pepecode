@@ -222,7 +222,7 @@ impl Problem {
 
 /// Замечания языковых серверов и своих проверок: сведённые по файлам, подчёркивания, файлы
 /// с ошибками и подсказка под указателем.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Problems {
     /// Ошибки и предупреждения по файлам для показа: от языковых серверов (`served`) и своих
     /// проверок вместе.
@@ -264,6 +264,7 @@ impl Problems {
 }
 
 /// Текст замечаний под указателем.
+#[derive(Debug)]
 pub(crate) struct Tip {
     /// Точка окна, у которой он всплывает.
     pub(crate) at: (f64, f64),
@@ -415,37 +416,47 @@ mod tests {
             code: None,
         };
         let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
-        app.lang
+        app.parts
+            .lang
             .checks
             .checked
             .insert(b.clone(), vec![error.clone()]);
-        app.lang
+        app.parts
+            .lang
             .checks
             .checked
             .insert(a.clone(), vec![error.clone()]);
         app.remerge_many([b.as_path(), a.as_path()]);
         assert_eq!(
-            *app.lang.problems.flagged,
+            *app.parts.lang.problems.flagged,
             vec![(a.clone(), true), (b.clone(), true)]
         );
-        app.lang.checks.checked.remove(&a);
+        app.parts.lang.checks.checked.remove(&a);
         app.remap_problems(&a);
-        assert_eq!(*app.lang.problems.flagged, vec![(b.clone(), true)]);
+        assert_eq!(*app.parts.lang.problems.flagged, vec![(b.clone(), true)]);
         // Замечание своей проверки - предупреждение: файл с одним им отмечен жёлтым.
         let warning = Problem::noted("phpcs", 0, 0, "длинная строка");
-        app.lang
+        app.parts
+            .lang
             .checks
             .checked
             .insert(a.clone(), vec![warning.clone()]);
         app.remap_problems(&a);
         assert_eq!(
-            *app.lang.problems.flagged,
+            *app.parts.lang.problems.flagged,
             vec![(a.clone(), false), (b.clone(), true)]
         );
         // Ошибка уходит, предупреждение остаётся: уровень файла падает.
-        app.lang.checks.checked.insert(b.clone(), vec![warning]);
+        app.parts
+            .lang
+            .checks
+            .checked
+            .insert(b.clone(), vec![warning]);
         app.remap_problems(&b);
-        assert_eq!(*app.lang.problems.flagged, vec![(a, false), (b, false)]);
+        assert_eq!(
+            *app.parts.lang.problems.flagged,
+            vec![(a, false), (b, false)]
+        );
     }
 
     #[test]

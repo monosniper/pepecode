@@ -55,12 +55,12 @@ mod tests {
     /// Окно с проектом `/p`: каталог `src/` и файл `a.rs`.
     pub(super) fn project() -> App {
         let (mut app, _events) = crate::app::tests::headless();
-        app.files.open_project(PathBuf::from("/p"));
+        app.parts.files.open_project(PathBuf::from("/p"));
         let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
             name: name.trim_end_matches('/').into(),
             dir: name.ends_with('/'),
         });
-        app.files.tree.list(Path::new("/p"), entries.into());
+        app.parts.files.tree.list(Path::new("/p"), entries.into());
 
         app
     }
@@ -68,23 +68,23 @@ mod tests {
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
-        app.files.browsing = true;
+        app.parts.files.browsing = true;
         app.file_op_done(FileOpResult::Created(
             PathBuf::from("/p/new.rs"),
             false,
             Vec::new(),
         ));
-        assert!(!app.files.browsing);
+        assert!(!app.parts.files.browsing);
     }
 
     #[test]
     fn moved_directory_takes_its_tabs_along() {
         let (mut app, _events) = crate::app::tests::with_tab("moved.rs", "fn a() {}\n");
-        let path = app.tabs[0].buffer().path().to_owned();
+        let path = app.parts.tabs[0].buffer().path().to_owned();
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
-        app.file_ops.stamps.insert(path.clone(), (None, 7));
-        app.lang.know(path.clone());
+        app.parts.file_ops.stamps.insert(path.clone(), (None, 7));
+        app.parts.lang.know(path.clone());
         app.file_op_done(FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],
@@ -92,10 +92,10 @@ mod tests {
             undo: Vec::new(),
         });
         let moved = new.join(path.file_name().unwrap());
-        assert_eq!(app.tabs[0].buffer().path(), moved);
-        assert_eq!(app.file_ops.stamps.get(&moved), Some(&(None, 7)));
-        assert!(!app.file_ops.stamps.contains_key(&path));
-        assert!(app.lang.text_facts(&path).is_none());
+        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
+        assert_eq!(app.parts.file_ops.stamps.get(&moved), Some(&(None, 7)));
+        assert!(!app.parts.file_ops.stamps.contains_key(&path));
+        assert!(app.parts.lang.text_facts(&path).is_none());
     }
 
     #[test]
@@ -105,13 +105,15 @@ mod tests {
         let (clean, other) = (dir.join("gone.rs"), dir.join("edited.rs"));
         fs::write(&clean, "a\n").unwrap();
         fs::write(&other, "a\n").unwrap();
-        app.tabs.push(Editor::new(Buffer::open(&clean).unwrap()));
+        app.parts
+            .tabs
+            .push(Editor::new(Buffer::open(&clean).unwrap()));
         let mut edited = Editor::new(Buffer::open(&other).unwrap());
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
-        app.tabs.push(edited);
+        app.parts.tabs.push(edited);
         app.file_op_done(FileOpResult::Trashed(dir.to_path_buf(), Vec::new()));
-        assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.tabs[0].buffer().path(), other);
+        assert_eq!(app.parts.tabs.len(), 1);
+        assert_eq!(app.parts.tabs[0].buffer().path(), other);
     }
 }

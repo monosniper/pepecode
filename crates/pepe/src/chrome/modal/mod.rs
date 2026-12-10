@@ -20,6 +20,7 @@ const CANCEL: usize = 1;
 pub(crate) const SAVE: usize = 2;
 
 /// О чём спрашивает окошко.
+#[derive(Debug)]
 pub(crate) enum Kind {
     /// Закрытие окна (`exit`) или вкладок с несохранёнными правками: файлы и флажки "сохранить".
     Unsaved {
@@ -44,6 +45,7 @@ pub(crate) enum Kind {
 }
 
 /// Файл, который не записан: знака `sign` нет в его кодировке `encoding`.
+#[derive(Debug)]
 pub(crate) struct Unencodable {
     pub(crate) path: PathBuf,
     pub(crate) sign: char,
@@ -67,12 +69,14 @@ pub(crate) const SKIP: usize = 1;
 pub(crate) const BOTH: usize = 2;
 const ABORT: usize = 3;
 
+#[derive(Debug)]
 pub(crate) struct Modal {
     pub(crate) kind: Kind,
     pub(crate) focus: Focus,
 }
 
 /// Окошко с готовыми текстами для отрисовки.
+#[derive(Debug)]
 pub(crate) struct View {
     pub(crate) width: f32,
     pub(crate) warning: bool,

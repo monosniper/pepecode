@@ -37,6 +37,7 @@ const BATCH: usize = 100;
 static RUNS: AtomicU64 = AtomicU64::new(0);
 
 /// Что проверить: файл и, если в редакторе он правлен, его текст.
+#[derive(Debug)]
 pub struct Target {
     pub path: PathBuf,
     pub text: Option<Snapshot>,
@@ -356,7 +357,7 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 }
 
 /// Свои проверки: очередь, итоги по файлам и сроки проверки правленых файлов.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Checks {
     pub(crate) checked: HashMap<PathBuf, Vec<Problem>>,
     /// Очередь рабочего потока своих проверок.
@@ -490,7 +491,8 @@ mod tests {
             PathBuf::from("/p/gone.php"),
             PathBuf::from("/p/later.php"),
         );
-        app.lang
+        app.parts
+            .lang
             .checks
             .seen
             .extend([(gone.clone(), 1), (later.clone(), 5)]);
@@ -500,7 +502,10 @@ mod tests {
             whole: true,
             generation: 3,
         });
-        assert_eq!(app.lang.checks.seen, HashMap::from([(kept, 3), (later, 5)]));
+        assert_eq!(
+            app.parts.lang.checks.seen,
+            HashMap::from([(kept, 3), (later, 5)])
+        );
     }
 
     #[test]

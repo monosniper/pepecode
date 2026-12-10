@@ -72,7 +72,7 @@ fn project(
         fs::write(&path, text).unwrap();
     }
     let (mut app, events) = sized(width);
-    app.files.open_project(dir.to_path_buf());
+    app.parts.files.open_project(dir.to_path_buf());
     app.split.project = true;
     app.show_panel();
     let mut entries: Vec<_> = (names.iter())
@@ -94,7 +94,9 @@ fn project(
             true => name.into(),
             false => dir.join(name),
         };
-        app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+        app.parts
+            .tabs
+            .push(Editor::new(Buffer::open(&path).unwrap()));
     }
 
     (dir, app, events)
@@ -102,7 +104,7 @@ fn project(
 
 /// Цвет темы по имени.
 fn color(app: &App, name: &str) -> u32 {
-    let mut theme = app.chrome.settings().theme;
+    let mut theme = app.parts.chrome.settings().theme;
 
     *theme.color(name).unwrap()
 }
@@ -347,7 +349,7 @@ fn rendered_docblock_has_no_darker_backing_a_left_guide_and_a_capped_width() {
 fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
     let names = ["a.rs"];
     let (_dir, mut app, events) = project(1400, &names, &names, "0\n1\n2\n3\n4\n5\n");
-    app.tabs.apply(
+    app.parts.tabs.apply(
         0,
         Command::Place {
             cursor: Cursor { line: 1, column: 0 },
@@ -488,7 +490,9 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
     let text = crate::files::encodings::tests::SAMPLE;
     fs::write(&path, crate::files::encodings::tests::encoded(text, cp1251)).unwrap();
-    app.tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+    app.parts
+        .tabs
+        .push(Editor::new(Buffer::open(&path).unwrap()));
     let (_, list) = frame(&mut app);
     let status = Place::from(layout(screen(&app), app.split).status);
     let label = drawn::text(&list, "windows-1251").expect("кодировка в строке статуса");
@@ -532,11 +536,11 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
     let names = ["carets.txt"];
     let (_dir, mut app, _events) = project(1400, &names, &names, "one two\nthree\nfour\n");
     let at = |line, column| Cursor { line, column };
-    app.tabs.apply(
+    app.parts.tabs.apply(
         0,
         Command::Carets(vec![(at(0, 0), at(0, 3)), (at(2, 1), at(2, 4))]),
     );
-    app.blink.set_focused(true);
+    app.parts.blink.set_focused(true);
     let (_, list) = frame(&mut app);
     let text = Place::from(layout(screen(&app), app.split).pane);
     let rects = |name: &str| -> Vec<Place> {
@@ -574,7 +578,7 @@ fn tab_and_tree_menus_end_with_the_copy_path_rows_without_keys() {
         (Target::Row(0), App::tree_menu, Text::Delete),
     ];
     for (target, open, last) in menus {
-        app.mouse.set_hot(target);
+        app.parts.mouse.set_hot(target);
         open(&mut app);
         let (_, list) = frame(&mut app);
         let mut above = drawn::text(&list, t(last)).expect("основной пункт").place;

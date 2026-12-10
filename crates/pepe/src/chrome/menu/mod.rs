@@ -17,6 +17,7 @@ pub(crate) use places::PlaceLine;
 use places::USAGES;
 
 /// Что за список и к чему ведут его строки (по номеру среди всех строк).
+#[derive(Debug)]
 pub(crate) enum Kind {
     /// Меню по правой кнопке.
     Actions(Vec<Action>),
@@ -63,7 +64,7 @@ pub(crate) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
 }
 
 /// Строка всплывающего списка.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Item {
     pub(crate) text: String,
     /// Путь места, пояснение варианта, подпись под пунктом.
@@ -96,6 +97,7 @@ impl Item {
 }
 
 /// Всплывающий список у точки редактора.
+#[derive(Debug)]
 pub(crate) struct Menu {
     pub(crate) at: (f64, f64),
     pub(crate) picked: usize,

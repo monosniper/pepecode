@@ -66,6 +66,7 @@ pub(crate) struct Help {
 }
 
 /// Подсказка параметров у курсора: файл и место, о которых ответ.
+#[derive(Debug)]
 pub(crate) struct SignatureAnchor {
     pub(crate) file: PathBuf,
     at: Cursor,
@@ -251,7 +252,7 @@ mod tests {
         };
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         let asked = |app: &mut App| {
-            let service = app.lsp.service(&command).unwrap();
+            let service = app.parts.lsp.service(&command).unwrap();
 
             (service.asked.values())
                 .filter(|asked| matches!(asked, PendingRequest::Signature(..)))
@@ -264,16 +265,16 @@ mod tests {
         // Новый вопрос отменяет прежний.
         app.ask_signature(Call::Invoked);
         assert_eq!(asked(&mut app), 1);
-        let buffer = app.tabs[0].buffer();
+        let buffer = app.parts.tabs[0].buffer();
         let (file, revision) = (buffer.path().to_owned(), buffer.revision());
-        let cursor = app.tabs[0].cursor();
+        let cursor = app.parts.tabs[0].cursor();
         let answer = || help(json!({"signatures": [{"label": "f($a)"}]}));
         app.answered_signature((file.clone(), revision + 1, cursor), answer());
-        assert!(app.lang.signature.is_none(), "ответ о другом тексте");
+        assert!(app.parts.lang.signature.is_none(), "ответ о другом тексте");
         app.answered_signature((file.clone(), revision, cursor), answer());
-        assert!(app.lang.signature.is_some());
+        assert!(app.parts.lang.signature.is_some());
         // Вызова у курсора больше нет - подсказка гаснет.
         app.answered_signature((file, revision, cursor), None);
-        assert!(app.lang.signature.is_none());
+        assert!(app.parts.lang.signature.is_none());
     }
 }

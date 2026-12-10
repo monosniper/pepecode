@@ -53,6 +53,7 @@ impl PendingQuestion {
 }
 
 /// Ответы на вопросы, не больше `limit`; лишний вытесняет давно не нужный.
+#[derive(Debug)]
 pub(crate) struct Answers<V> {
     /// Ответ и когда он был нужен последний раз.
     entries: HashMap<Key, (V, u64)>,
@@ -123,6 +124,12 @@ impl<V: Clone + PartialEq> Answers<V> {
 
 /// Ответы, к которым обращаются фоновые потоки. Клон смотрит на те же ответы.
 pub(crate) struct Shared<V>(Arc<Mutex<Answers<V>>>);
+
+impl<V> std::fmt::Debug for Shared<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Shared")
+    }
+}
 
 impl<V> Clone for Shared<V> {
     fn clone(&self) -> Self {

@@ -19,32 +19,32 @@ use crate::{
 impl App {
     /// Искомое строки ввода с переключателями; ошибка в выражении запоминается для показа.
     pub(crate) fn query(&mut self) -> Option<Query> {
-        self.find.query()
+        self.parts.find.query()
     }
 
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
     /// событием `Found`, и выделяется ближайшее.
     pub(crate) fn seek(&mut self) {
-        self.find.select_found(true);
+        self.parts.find.select_found(true);
         self.search_file();
     }
 
     /// Текст показанного файла изменился при открытой строке поиска в файле: вхождения ищутся
     /// заново, курсор и выделение остаются.
     pub(crate) fn find_edited(&mut self) {
-        if self.find.asking(&[PromptKind::Find]) {
-            self.find.select_found(false);
+        if self.parts.find.asking(&[PromptKind::Find]) {
+            self.parts.find.select_found(false);
             self.search_file();
         }
     }
 
     pub(crate) fn search_file(&mut self) {
-        if self.find.prompt().is_none() || self.tabs.shown().is_none() {
+        if self.parts.find.prompt().is_none() || self.parts.tabs.shown().is_none() {
             return;
         }
-        let (id, searched) = self.find.next_search();
-        let (Some(query), Some(editor)) = (self.query(), self.tabs.shown()) else {
-            self.find.clear_found();
+        let (id, searched) = self.parts.find.next_search();
+        let (Some(query), Some(editor)) = (self.query(), self.parts.tabs.shown()) else {
+            self.parts.find.clear_found();
             return;
         };
         let snapshot = editor.buffer().snapshot();
@@ -62,7 +62,7 @@ impl App {
     /// Клавиши при открытой строке поиска в файле: у текста редактора (`text`) или у её поля.
     /// Строка и подсветка найденного остаются.
     pub(crate) fn find_keys(&mut self, text: bool) {
-        if self.find.keys_in_text(text) {
+        if self.parts.find.keys_in_text(text) {
             self.redraw();
         }
     }
@@ -71,7 +71,7 @@ impl App {
     /// и предыдущему найденному, Esc закрывает строку, если нет подсказки параметров (лишние
     /// курсоры Esc снимает раньше). `true` - клавиша взята.
     pub(crate) fn find_key(&mut self, pressed: &Pressed) -> bool {
-        if !self.find.asking(&[PromptKind::Find]) {
+        if !self.parts.find.asking(&[PromptKind::Find]) {
             return false;
         }
         match pressed.logical {
@@ -88,11 +88,11 @@ impl App {
     /// Вхождения поиска `id` в тексте номер `revision` показанного файла. Ответ на устаревший
     /// запрос и ответ, пришедший после закрытия строки поиска, отбрасываются.
     pub(crate) fn found(&mut self, id: u64, revision: u64, found: Vec<(usize, usize, usize)>) {
-        let finding = self.find.asking(&[PromptKind::Find]);
+        let finding = self.parts.find.asking(&[PromptKind::Find]);
         if !finding {
             return;
         }
-        if let Some(select) = self.find.found_arrived(id, revision, found) {
+        if let Some(select) = self.parts.find.found_arrived(id, revision, found) {
             if select {
                 self.jump(0);
             }
@@ -103,11 +103,12 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     pub(crate) fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.tabs.shown(), self.find.found().is_empty()) else {
+        let (Some(editor), false) = (self.parts.tabs.shown(), self.parts.find.found().is_empty())
+        else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
-        let found = self.find.found();
+        let found = self.parts.find.found();
         let index = next(&found, (at.line, at.column), step);
         let (line, start, end) = found[index];
         let at = |column| Cursor { line, column };
@@ -117,10 +118,11 @@ impl App {
     /// Alt+Enter в строке поиска: курсоры с выделением на все найденные, главный - на
     /// ближайшем от курсора; строка поиска закрывается.
     pub(crate) fn select_found(&mut self) {
-        let (Some(editor), false) = (self.tabs.shown(), self.find.found().is_empty()) else {
+        let (Some(editor), false) = (self.parts.tabs.shown(), self.parts.find.found().is_empty())
+        else {
             return;
         };
-        let found = Arc::clone(&self.find.found());
+        let found = Arc::clone(&self.parts.find.found());
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
         let main = next(&found, (at.line, at.column), 0);
         let spot = |&(line, start, end): &(usize, usize, usize)| {
@@ -146,7 +148,7 @@ impl App {
     /// и в окне поиска по проекту. `true` - нажатие досталось кнопке.
     pub(crate) fn findbar_click(&mut self) -> bool {
         use paint::FindButton;
-        match self.mouse.hovered_target() {
+        match self.parts.mouse.hovered_target() {
             paint::Target::Find(FindButton::Previous) => self.jump(-1),
             paint::Target::Find(FindButton::Next) => self.jump(1),
             paint::Target::Find(FindButton::Close) => self.dismiss(),
@@ -163,18 +165,23 @@ impl App {
 
     /// Номер выделенного вхождения (от нуля) и число вхождений, для окошка поиска.
     pub(crate) fn counter(&self) -> (Option<usize>, usize) {
-        let start = self.tabs.shown().and_then(|editor| editor.selection());
+        let start = self
+            .parts
+            .tabs
+            .shown()
+            .and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
 
             (self
+                .parts
                 .find
                 .found()
                 .binary_search_by_key(&at, |&(line, column, _)| (line, column)))
             .ok()
         });
 
-        (at, self.find.found().len())
+        (at, self.parts.find.found().len())
     }
 }
 
@@ -182,14 +189,14 @@ impl App {
     /// Переключатель поиска `switch` меняет своё состояние; поиск в файле или по проекту идёт
     /// заново.
     pub(crate) fn switch(&mut self, switch: paint::SearchToggle) {
-        self.find.switch(switch);
+        self.parts.find.switch(switch);
         self.refresh();
     }
 
     /// Строка замены поиска в файле или по проекту открывается (клавиши - полю замены) или
     /// закрывается (клавиши - полю поиска).
     pub(crate) fn toggle_replace(&mut self) {
-        if self.find.toggle_replace() {
+        if self.parts.find.toggle_replace() {
             self.redraw();
         }
     }
@@ -198,17 +205,18 @@ impl App {
     pub(crate) fn ask_replace(&mut self, ask: PromptKind) {
         self.ask(ask);
         let bare = self
+            .parts
             .find
             .prompt()
             .is_some_and(|prompt| prompt.replace.is_none());
-        if self.find.asking(&[ask]) && bare {
+        if self.parts.find.asking(&[ask]) && bare {
             self.toggle_replace();
         }
     }
 
     /// Заменить все: в окне поиска по проекту - в отмеченных файлах, иначе - в показанном файле.
     pub(crate) fn replace_all(&mut self) {
-        match self.find.grepping() {
+        match self.parts.find.grepping() {
             true => self.replace_project(),
             false => self.replace_in_file(),
         }
@@ -217,9 +225,9 @@ impl App {
     /// Искомое и шаблон замены, если найденное в файле можно заменять: открыта строка замены,
     /// а вхождения найдены в нынешнем тексте показанной вкладки.
     pub(crate) fn swap_query(&mut self) -> Option<(pepe_core::Query, String)> {
-        let with = self.find.prompt()?.with()?.to_owned();
-        let revision = self.tabs.shown()?.buffer().revision();
-        if revision != self.find.found_in() || !self.editable() {
+        let with = self.parts.find.prompt()?.with()?.to_owned();
+        let revision = self.parts.tabs.shown()?.buffer().revision();
+        if revision != self.parts.find.found_in() || !self.editable() {
             return None;
         }
 
@@ -235,8 +243,8 @@ impl App {
         let Some((query, with)) = self.swap_query() else {
             return;
         };
-        let (line, start, end) = self.find.found()[at];
-        let mut swaps = self.tabs.swaps_in_line((&query, &with), line);
+        let (line, start, end) = self.parts.find.found()[at];
+        let mut swaps = self.parts.tabs.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
         if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
@@ -248,10 +256,16 @@ impl App {
         let Some((query, with)) = self.swap_query() else {
             return;
         };
-        let mut lines: Vec<usize> = self.find.found().iter().map(|&(line, ..)| line).collect();
+        let mut lines: Vec<usize> = self
+            .parts
+            .find
+            .found()
+            .iter()
+            .map(|&(line, ..)| line)
+            .collect();
         lines.dedup();
         let mut swaps: Vec<_> = (lines.into_iter())
-            .flat_map(|line| self.tabs.swaps_in_line((&query, &with), line))
+            .flat_map(|line| self.parts.tabs.swaps_in_line((&query, &with), line))
             .collect();
         swaps.reverse();
         let count = swaps.len();

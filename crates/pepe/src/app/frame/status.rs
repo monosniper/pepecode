@@ -12,7 +12,11 @@ impl App {
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
     /// следом), справа - фоновая работа.
     pub(crate) fn status_line(&self) -> StatusLine {
-        if let Some(prompt) = self.find.status_prompt(self.chrome.setup_shown()) {
+        if let Some(prompt) = self
+            .parts
+            .find
+            .status_prompt(self.parts.chrome.setup_shown())
+        {
             return StatusLine {
                 text: format!("{}: ", prompt.ask.label()),
                 ..StatusLine::default()
@@ -21,17 +25,17 @@ impl App {
         let notice = self.status_notice();
         let link = (notice.as_ref()).is_some_and(|(text, _)| *text == crate::infra::guard::NOTICE);
         let mut line = StatusLine {
-            text: self.talk.permit_line().unwrap_or_default(),
+            text: self.parts.talk.permit_line().unwrap_or_default(),
             notice,
             link,
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return line;
         };
         let path = editor.buffer().path();
-        let path = crate::infra::util::relative(path, self.files.tree().root());
+        let path = crate::infra::util::relative(path, self.parts.files.tree().root());
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
         if let Some(position) = self.viewer_position(editor) {
@@ -41,8 +45,9 @@ impl App {
         if editor.caret_count() > 1 {
             let carets = Phrase::Count(CountNoun::Carets, editor.caret_count());
             line.items.push(carets.to_string());
-        } else if let Some((start, end)) =
-            editor.selection().filter(|_| self.find.prompt().is_none())
+        } else if let Some((start, end)) = editor
+            .selection()
+            .filter(|_| self.parts.find.prompt().is_none())
         {
             let selected = Phrase::Selected {
                 chars: editor.selected_len(),
@@ -77,7 +82,11 @@ impl App {
     /// Сообщение строки статуса: предупреждение о закрытии - от охраны записи, отказ записи -
     /// ошибкой.
     fn status_notice(&self) -> Option<(String, Tone)> {
-        match (self.guard.notice(), self.notice.get(), self.guard.failure()) {
+        match (
+            self.parts.guard.notice(),
+            self.parts.notice.get(),
+            self.parts.guard.failure(),
+        ) {
             (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),
             (None, Some((notice, tone)), _) => Some((notice.to_owned(), tone)),
             (None, None, Some(failure)) => Some((failure.clone(), Tone::Error)),
@@ -87,7 +96,7 @@ impl App {
 
     /// Место во вкладке без текста: страница PDF, размер и масштаб картинки.
     fn viewer_position(&self, editor: &pepe_core::Editor) -> Option<String> {
-        if let Some(view) = self.viewers.pdf(editor.buffer().path()) {
+        if let Some(view) = self.parts.viewers.pdf(editor.buffer().path()) {
             let pages = view.document.pages.len();
             let page = Phrase::PageOf {
                 page: view.current + 1,
@@ -96,7 +105,7 @@ impl App {
             return Some(page.to_string());
         }
         if !editor.buffer().is_supported() {
-            let view = self.viewers.picture(editor.buffer().path());
+            let view = self.parts.viewers.picture(editor.buffer().path());
             let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
             return Some(view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
@@ -112,9 +121,9 @@ impl App {
 
     /// Язык показанной вкладки с её сервером и есть ли сервер.
     fn language_item(&self) -> Option<(String, bool)> {
-        let language = self.language(self.tabs.active())?;
-        let server =
-            (self.lsp.ready_command(language.module())).and_then(|command| server_name(command));
+        let language = self.language(self.parts.tabs.active())?;
+        let server = (self.parts.lsp.ready_command(language.module()))
+            .and_then(|command| server_name(command));
         let served = server.is_some();
         let item = match server {
             Some(server) => format!("{} · {server}", language.title()),

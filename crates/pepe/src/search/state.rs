@@ -1,6 +1,7 @@
 //! Состояние поиска: строка ввода, переключатели поиска на сеанс, списки найденного (файлы
 //! проекта, найденное в файле и по проекту, ветки), предпросмотр найденного.
 
+use crate::app::ask::Never;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -16,7 +17,7 @@ use crate::search::prompt::{Hit, Prompt, PromptKind, RowTarget};
 use crate::text::{Phrase, Text, t};
 
 /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Finder {
     /// Строка ввода, открытая на месте строки статуса.
     pub(super) prompt: Option<Prompt>,
@@ -296,27 +297,51 @@ impl Finder {
     }
 }
 
+/// Имя срока в трассе.
+const TYPING_DEADLINE: &str = "набор";
+
 impl crate::app::Component for Finder {
-    fn name(&self) -> &'static str {
-        "find"
+    const PART: crate::app::Part = crate::app::Part::Finder;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Поиск по проекту после паузы набора.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.grep.due
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.grep.due.map(|at| (at, TYPING_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.grep.due = None;
         fx.push(crate::app::Effect::Grep);
     }
 
     /// Строка ввода закрывается, ответы на начатые поиски отбрасываются.
-    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         (self.prompt, self.peek_at, self.grep.due) = (None, None, None);
         self.searched.next();
         self.ranked += 1;
-        fx.redraw();
     }
 }
 
@@ -330,22 +355,22 @@ mod tests {
     fn project_switch_forgets_search_and_files() {
         let (mut app, _events) = crate::app::tests::headless();
         let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
-        app.files.open_project(old.clone());
+        app.parts.files.open_project(old.clone());
         app.files(&old, vec!["a.php".into()], false);
-        assert_eq!(app.find.files.len(), 1);
-        app.find.listing = true;
+        assert_eq!(app.parts.find.files.len(), 1);
+        app.parts.find.listing = true;
         let start = Cursor { line: 0, column: 0 };
-        app.find.peek_at = Some((old.join("a.php"), start, start));
-        let ranked = app.find.ranked;
-        app.find.forget_project();
-        app.files.open_project(new.clone());
-        assert!(app.find.files.is_empty() && app.find.hits.is_empty());
-        assert!(!app.find.listing && app.find.peek_at.is_none());
-        assert!(app.find.ranked > ranked);
+        app.parts.find.peek_at = Some((old.join("a.php"), start, start));
+        let ranked = app.parts.find.ranked;
+        app.parts.find.forget_project();
+        app.parts.files.open_project(new.clone());
+        assert!(app.parts.find.files.is_empty() && app.parts.find.hits.is_empty());
+        assert!(!app.parts.find.listing && app.parts.find.peek_at.is_none());
+        assert!(app.parts.find.ranked > ranked);
         // Список прежнего проекта, дочитанный после смены, отбрасывается.
         app.files(&old, vec!["a.php".into()], false);
-        assert!(app.find.files.is_empty());
+        assert!(app.parts.find.files.is_empty());
         app.files(&new, vec!["b.php".into()], false);
-        assert_eq!(*app.find.files, ["b.php"]);
+        assert_eq!(*app.parts.find.files, ["b.php"]);
     }
 }

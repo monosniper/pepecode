@@ -15,14 +15,14 @@ use crate::{
 impl App {
     /// Строки раздела `section` экрана настроек.
     pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<RowAction>> {
-        let typed = (self.find.prompt()).filter(|prompt| prompt.ask == PromptKind::Gitlab);
+        let typed = (self.parts.find.prompt()).filter(|prompt| prompt.ask == PromptKind::Gitlab);
         let around = Around {
             keys: &self.painter,
-            lsp: &self.lsp,
+            lsp: &self.parts.lsp,
             typed_gitlab: typed.map(|prompt| prompt.field.text.as_str()),
         };
 
-        self.chrome.setup_rows(section, &around)
+        self.parts.chrome.setup_rows(section, &around)
     }
 }
 
@@ -35,7 +35,7 @@ impl App {
 
     /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
     pub(crate) fn store_pending(&mut self) {
-        let pending = self.chrome.take_pending();
+        let pending = self.parts.chrome.take_pending();
         if !pending.is_empty() {
             self.store_all(pending);
         }
@@ -46,27 +46,31 @@ impl App {
     pub(crate) fn store_all(&mut self, values: Vec<(String, Option<String>)>) {
         // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
         // или затёрла бы записанное вкладкой. Значения ждут её конца.
-        if self.busy.has(BackgroundWork::SavingSettings) || self.busy.has(BackgroundWork::Saving) {
-            return self.chrome.defer(values);
+        if self.parts.busy.has(BackgroundWork::SavingSettings)
+            || self.parts.busy.has(BackgroundWork::Saving)
+        {
+            return self.parts.chrome.defer(values);
         }
         let Some(path) = settings::path() else {
             return self.fail(t(Text::NoSettingsDir).into());
         };
         let proxy = self.proxy.clone();
         self.begin(BackgroundWork::SavingSettings);
-        self.chrome.writing_settings(crate::infra::guard::spawn(
-            "запись настроек",
-            move || {
-                let written = write_settings(&path, &values);
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Chrome(ChromeEvent::SettingsWritten(written)));
-            },
-        ));
+        self.parts
+            .chrome
+            .writing_settings(crate::infra::guard::spawn(
+                "запись настроек",
+                move || {
+                    let written = write_settings(&path, &values);
+                    // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Chrome(ChromeEvent::SettingsWritten(written)));
+                },
+            ));
     }
 
     /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
     pub(crate) fn settings_written(&mut self, written: Result<String, String>) {
-        let pending = self.chrome.take_pending();
+        let pending = self.parts.chrome.take_pending();
         if !pending.is_empty() {
             self.store_all(pending);
         }
@@ -74,8 +78,8 @@ impl App {
             Ok(text) => {
                 let (settings, problems) = settings::parse(&text);
                 self.apply_settings(settings, problems);
-                self.chrome.applied(text);
-                let tab = settings::path().and_then(|path| self.tabs.index_of(&path));
+                self.parts.chrome.applied(text);
+                let tab = settings::path().and_then(|path| self.parts.tabs.index_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
                 }
@@ -88,33 +92,33 @@ impl App {
     /// показывается в строке статуса.
     pub(crate) fn apply_settings(&mut self, settings: settings::Settings, problems: Vec<String>) {
         let checks = (
-            self.chrome.settings().checks.clone(),
-            self.chrome.settings().whole_project,
+            self.parts.chrome.settings().checks.clone(),
+            self.parts.chrome.settings().whole_project,
         );
-        let inlays = self.chrome.settings().inlays;
-        let servers = self.chrome.replace_settings(settings.clone()).servers;
-        let languages = self.chrome.settings().languages;
+        let inlays = self.parts.chrome.settings().inlays;
+        let servers = self.parts.chrome.replace_settings(settings.clone()).servers;
+        let languages = self.parts.chrome.settings().languages;
         // Проверки или их область сменились: замечания собираются заново.
         if checks != (settings.checks.clone(), settings.whole_project) {
-            self.lang.forget_checked();
+            self.parts.lang.forget_checked();
             self.remerge_all();
             self.check_scope();
         }
         self.painter.set_theme(settings.theme);
         self.painter.set_keys(settings.keymap.labels());
-        if self.chrome.setup().shown.is_some() {
-            self.chrome.card_styles();
+        if self.parts.chrome.setup().shown.is_some() {
+            self.parts.chrome.card_styles();
         }
         self.split.zoom = settings.zoom;
         self.painter
-            .set_code_zoom(self.chrome.settings().code_zoom());
+            .set_code_zoom(self.parts.chrome.settings().code_zoom());
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = servers != settings.servers;
-        self.lsp.commands_changed(&servers, &settings.servers);
+        self.parts.lsp.commands_changed(&servers, &settings.servers);
         let retired = self.stop_unneeded(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
+            (0..self.parts.tabs.len()).for_each(|index| self.text_changed(index));
         }
         if inlays != settings.inlays {
             self.inlays_switched();

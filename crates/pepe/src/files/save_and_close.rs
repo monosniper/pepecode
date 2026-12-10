@@ -1,5 +1,6 @@
 //! Порядок записи файлов и закрытия окна: правки не теряются молча.
 
+use crate::app::ask::Never;
 use std::path::PathBuf;
 
 use crate::text::{Text, t};
@@ -30,7 +31,7 @@ enum QuitWait {
 }
 
 /// Запись файла и закрытие окна: следит, чтобы правки не терялись молча.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Guard {
     /// Идёт запись файла.
     saving: bool,
@@ -148,18 +149,46 @@ impl Guard {
 }
 
 impl crate::app::Component for Guard {
-    fn name(&self) -> &'static str {
-        "guard"
+    const PART: crate::app::Part = crate::app::Part::Guard;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
     /// Ожидание записи перед закрытием окна снимается: окно остаётся открытым.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.quitting = None;
     }
 }

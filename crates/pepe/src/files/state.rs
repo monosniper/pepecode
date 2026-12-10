@@ -1,6 +1,7 @@
 //! Состояние панели файлов: дерево проекта, фокус клавиш, прокрутка, ширина спрятанной панели,
 //! протяжка строк и каталоги, ждущие раскрытия.
 
+use crate::app::ask::Never;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -16,7 +17,7 @@ use crate::files::save::Stamp;
 use crate::platform::Watcher;
 
 /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct FileOps {
     /// Каталог, в котором поле имени создаёт новое, либо путь, который оно переименовывает.
     pub(super) target: PathBuf,
@@ -74,6 +75,7 @@ impl FileOps {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Files {
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     pub(super) tree: Tree,
@@ -195,18 +197,46 @@ impl Files {
 }
 
 impl crate::app::Component for FileOps {
-    fn name(&self) -> &'static str {
-        "file_ops"
+    const PART: crate::app::Part = crate::app::Part::FileOps;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
     /// Ошибка поля имени и выбор кнопки вопроса забываются; отметки диска и отмена остаются.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         (self.error, self.answer_at) = (None, None);
     }
 }

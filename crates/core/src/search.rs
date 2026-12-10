@@ -35,6 +35,7 @@ pub enum Problem {
 }
 
 /// Искомое. Пустое совпадение не находится нигде.
+#[derive(Debug)]
 pub struct Query {
     pattern: Regex,
     flags: Flags,

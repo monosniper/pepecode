@@ -50,6 +50,7 @@ pub type Text = Option<(Snapshot, &'static str)>;
 pub type Program = Vec<OsString>;
 
 /// Запущенный языковой сервер.
+#[derive(Debug)]
 pub struct Server {
     /// `None` только во время завершения.
     process: Option<Child>,

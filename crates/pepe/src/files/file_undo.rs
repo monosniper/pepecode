@@ -35,13 +35,14 @@ pub enum Step {
 }
 
 /// Одно действие: как оно называется и шаги его отмены по порядку.
+#[derive(Debug)]
 pub(crate) struct Record {
     pub(super) what: String,
     pub(super) steps: Vec<Step>,
 }
 
 /// История действий с файлами.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct History {
     pub(super) undo: Vec<Record>,
     pub(super) redo: Vec<Record>,
@@ -207,15 +208,17 @@ mod tests {
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.files.open_project(dir.to_path_buf());
+        app.parts.files.open_project(dir.to_path_buf());
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,
         };
-        app.files
+        app.parts
+            .files
             .tree
             .list(&dir, vec![entry("box", true), entry("a.rs", false)]);
-        app.tabs
+        app.parts
+            .tabs
             .push(Editor::new(Buffer::open(&dir.join("a.rs")).unwrap()));
 
         (dir, app, events)
@@ -242,25 +245,25 @@ mod tests {
         let (home, moved) = (dir.join("a.rs"), dir.join("box/a.rs"));
         app.transfer(vec![home.clone()], dir.join("box"), false);
         settle(&mut app, &events);
-        assert_eq!(app.tabs[0].buffer().path(), moved);
+        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
         app.undo_files(true);
         settle(&mut app, &events);
         assert!(home.exists() && !moved.exists());
-        assert_eq!(app.tabs[0].buffer().path(), home);
-        assert_eq!(app.notice.text(), Some("отменено: перенос a.rs"));
+        assert_eq!(app.parts.tabs[0].buffer().path(), home);
+        assert_eq!(app.parts.notice.text(), Some("отменено: перенос a.rs"));
         app.undo_files(false);
         settle(&mut app, &events);
         assert!(moved.exists());
-        assert_eq!(app.tabs[0].buffer().path(), moved);
+        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
         // Место занято с тех пор: отмена не делается, запись остаётся.
         fs::write(&home, "new").unwrap();
         app.undo_files(true);
         settle(&mut app, &events);
         assert!(moved.exists());
         assert_eq!(fs::read_to_string(&home).unwrap(), "new");
-        assert_eq!(app.file_ops.history.undo.len(), 1);
+        assert_eq!(app.parts.file_ops.history.undo.len(), 1);
         app.undo_files(false);
-        assert_eq!(app.notice.text(), Some("в дереве повторять нечего"));
+        assert_eq!(app.parts.notice.text(), Some("в дереве повторять нечего"));
     }
 
     #[test]
@@ -273,15 +276,15 @@ mod tests {
         settle(&mut app, &events);
         let copy = dir.join("box/a.rs");
         assert!(copy.exists());
-        let record = &app.file_ops.history.undo[0];
+        let record = &app.parts.file_ops.history.undo[0];
         assert!(matches!(&record.steps[..], [Step::Trash { path, .. }] if *path == copy));
         // Копия с несохранённой правкой во вкладке не убирается.
         let mut edited = Editor::new(Buffer::open(&copy).unwrap());
         edited.apply(Command::Insert("b".into()));
-        app.tabs.push(edited);
+        app.parts.tabs.push(edited);
         app.undo_files(true);
         assert!(copy.exists());
-        app.tabs.pop();
+        app.parts.tabs.pop();
         app.undo_files(true);
         settle(&mut app, &events);
         assert!(!copy.exists());
@@ -294,7 +297,7 @@ mod tests {
         settle(&mut app, &events);
         assert!(copy.exists());
         assert_eq!(
-            app.notice.text(),
+            app.parts.notice.text(),
             Some("не отменено: копирование a.rs: a.rs изменён с тех пор")
         );
     }
@@ -308,7 +311,7 @@ mod tests {
         let file = dir.join("a.rs");
         app.trash_now(file.clone());
         settle(&mut app, &events);
-        assert!(!file.exists() && app.tabs.is_empty());
+        assert!(!file.exists() && app.parts.tabs.is_empty());
         app.undo_files(true);
         settle(&mut app, &events);
         assert_eq!(fs::read_to_string(&file).unwrap(), "a");
@@ -327,7 +330,7 @@ mod tests {
         }
         let (dir, mut app, events) = project();
         app.ask_create(false);
-        app.find.type_in("new/b.rs");
+        app.parts.find.type_in("new/b.rs");
         app.create();
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());

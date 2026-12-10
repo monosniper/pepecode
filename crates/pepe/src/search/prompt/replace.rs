@@ -13,12 +13,12 @@ mod tests {
     fn replacing(text: &str, find: &str, with: &str) -> crate::app::App {
         let (mut app, _events) = crate::app::tests::with_tab("swap.txt", text);
         app.ask_replace(PromptKind::Find);
-        app.find.type_in(find);
-        app.find.type_replacement(with);
+        app.parts.find.type_in(find);
+        app.parts.find.type_replacement(with);
         let query = app.query().unwrap();
-        let snapshot = app.tabs[0].buffer().snapshot();
-        app.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
-        app.find.found_in = snapshot.revision();
+        let snapshot = app.parts.tabs[0].buffer().snapshot();
+        app.parts.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
+        app.parts.find.found_in = snapshot.revision();
 
         app
     }
@@ -27,10 +27,10 @@ mod tests {
     fn replace_all_in_a_file_is_one_undo_step_and_uses_groups() {
         let mut app = replacing("a1 a2\nb\na3\n", r"a(\d)", "<$1>");
         app.switch(paint::SearchToggle::Regex);
-        assert!(app.find.flags.regex);
+        assert!(app.parts.find.flags.regex);
         let query = app.query().unwrap();
-        let snapshot = app.tabs[0].buffer().snapshot();
-        app.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
+        let snapshot = app.parts.tabs[0].buffer().snapshot();
+        app.parts.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
         app.replace_all();
         assert_eq!(crate::app::tests::text(&app), "<1> <2>\nb\n<3>\n");
         assert!(app.apply(Command::Undo, ScrollAfter::Stay));
@@ -54,10 +54,13 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("bad.txt", "a(b\n");
         app.ask(PromptKind::Find);
         app.switch(paint::SearchToggle::Regex);
-        app.find.type_in("a(b");
+        app.parts.find.type_in("a(b");
         assert!(app.query().is_none());
-        assert_eq!(app.find.bad().as_deref(), Some("знак 2: не закрыта ("));
+        assert_eq!(
+            app.parts.find.bad().as_deref(),
+            Some("знак 2: не закрыта (")
+        );
         app.switch(paint::SearchToggle::Regex);
-        assert!(app.query().is_some() && app.find.bad().is_none());
+        assert!(app.query().is_some() && app.parts.find.bad().is_none());
     }
 }

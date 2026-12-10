@@ -38,13 +38,13 @@ mod tests {
         // Русская раскладка: на месте J - буква "о".
         let j = || Key::Character("о".into());
         assert!(press(&mut app, alt, j(), KeyCode::KeyJ));
-        assert_eq!(app.tabs[0].selected_text().as_deref(), Some("foo"));
+        assert_eq!(app.parts.tabs[0].selected_text().as_deref(), Some("foo"));
         press(&mut app, alt, j(), KeyCode::KeyJ);
-        assert_eq!(app.tabs[0].caret_count(), 2);
+        assert_eq!(app.parts.tabs[0].caret_count(), 2);
         press(&mut app, alt | shift, j(), KeyCode::KeyJ);
-        assert_eq!(app.tabs[0].caret_count(), 1);
+        assert_eq!(app.parts.tabs[0].caret_count(), 1);
         press(&mut app, alt | shift | ctrl, j(), KeyCode::KeyJ);
-        assert_eq!(app.tabs[0].caret_count(), 3);
+        assert_eq!(app.parts.tabs[0].caret_count(), 3);
         let escape = || Key::Named(NamedKey::Escape);
         assert!(press(
             &mut app,
@@ -52,7 +52,7 @@ mod tests {
             escape(),
             KeyCode::Escape
         ));
-        assert_eq!(app.tabs[0].caret_count(), 1);
+        assert_eq!(app.parts.tabs[0].caret_count(), 1);
         assert!(!press(
             &mut app,
             ModifiersState::empty(),
@@ -61,7 +61,7 @@ mod tests {
         ));
         let down = || Key::Named(NamedKey::ArrowDown);
         assert!(press(&mut app, ctrl | alt, down(), KeyCode::ArrowDown));
-        assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 3 });
+        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 1, column: 3 });
         assert!(!press(&mut app, alt, down(), KeyCode::ArrowDown));
         app.apply_silently(Command::Type("!".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "! x foo\nfoo!");

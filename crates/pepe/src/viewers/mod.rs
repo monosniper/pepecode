@@ -30,6 +30,7 @@ use crate::{
 };
 
 /// Вид вкладки вместо текста.
+#[derive(Debug)]
 pub(crate) enum View {
     Picture(PictureView),
     /// Видео без кадра: кадр готовится (`None`) или не получен (текст ошибки).
@@ -43,6 +44,7 @@ pub(crate) enum View {
 
 /// Картинка во вкладке: сама картинка, масштаб (`None` - вписана целиком), начало анимации
 /// и сведения о видео, если это его кадр.
+#[derive(Debug)]
 pub(crate) struct PictureView {
     pub(crate) picture: Arc<Picture>,
     pub(crate) zoom: Option<Zoom>,
@@ -239,9 +241,11 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
         app.show_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
-        app.mouse.set_hot(paint::Target::Play);
+        app.parts.mouse.set_hot(paint::Target::Play);
         assert!(!app.picture_press());
-        app.mouse.set_hot(paint::Target::Bar(BarButton::Player));
+        app.parts
+            .mouse
+            .set_hot(paint::Target::Bar(BarButton::Player));
         assert!(!app.bar_click());
     }
 
@@ -257,12 +261,12 @@ mod tests {
                 frames: Vec::new(),
             })
         };
-        let open = app.tabs[0].buffer().path().to_owned();
+        let open = app.parts.tabs[0].buffer().path().to_owned();
         app.video(PathBuf::from("/closed.mp4"), frame(), String::new());
-        assert!(app.viewers.views.is_empty());
+        assert!(app.parts.viewers.views.is_empty());
         app.video(open.clone(), frame(), "1 с".into());
         assert_eq!(
-            app.viewers.picture(&open).unwrap().video.as_deref(),
+            app.parts.viewers.picture(&open).unwrap().video.as_deref(),
             Some("1 с")
         );
     }
@@ -275,19 +279,21 @@ mod tests {
         std::fs::write(&path, "").unwrap();
         let buffer = ViewKind::read(&path, None).unwrap();
         app.show(buffer);
-        let title = |app: &App| app.viewers.note(&path).map(|notice| notice.title);
+        let title = |app: &App| app.parts.viewers.note(&path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));
         app.video(
             path.clone(),
             Err("нет ffprobe (пакет ffmpeg)".into()),
             String::new(),
         );
-        let failed = app.viewers.note(&path).unwrap();
+        let failed = app.parts.viewers.note(&path).unwrap();
         assert!(failed.error && failed.title == "кадр не получен");
         assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
         // Нетекстовый файл без вида - формат и размер по отметке диска.
         let font = PathBuf::from("/fonts/a.woff2");
-        app.file_ops.stamp_read(font.clone(), Some((None, 15_872)));
+        app.parts
+            .file_ops
+            .stamp_read(font.clone(), Some((None, 15_872)));
         let binary = app.notice_of(&font).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),

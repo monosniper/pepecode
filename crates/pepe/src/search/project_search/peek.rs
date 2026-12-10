@@ -8,6 +8,7 @@ use pepe_core::Cursor;
 use crate::editor::pointer::Clicks;
 
 /// Вкладка, показанная в предпросмотре, и что было до окошка.
+#[derive(Debug)]
 pub(crate) struct PreviewTab {
     /// Вкладка, показанная до открытия окошка: к ней редактор вернётся при закрытии.
     pub(crate) from: Option<PathBuf>,
@@ -46,24 +47,24 @@ mod tests {
         fs::write(&a, "a\n").unwrap();
         fs::write(&b, "b\n").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.find.grep.lines = vec![
+        app.parts.find.grep.lines = vec![
             found(a.clone(), "a.txt".into(), 0, "a", 0, 1),
             found(b.clone(), "b.txt".into(), 0, "b", 0, 1),
         ]
         .into();
         app.start_peek();
         app.peek_line();
-        app.find.grep.picked = 1;
+        app.parts.find.grep.picked = 1;
         app.peek_line();
         app.show(pepe_core::Buffer::open(&b).unwrap());
         app.show(pepe_core::Buffer::open(&a).unwrap());
-        assert_eq!(app.tabs.len(), 1);
-        assert_eq!(app.tabs[app.tabs.active()].buffer().path(), b);
-        app.find.grep.picked = 0;
+        assert_eq!(app.parts.tabs.len(), 1);
+        assert_eq!(app.parts.tabs[app.parts.tabs.active()].buffer().path(), b);
+        app.parts.find.grep.picked = 0;
         app.peek_line();
-        assert!(app.tabs.is_empty());
+        assert!(app.parts.tabs.is_empty());
         app.end_peek(false);
         app.show(pepe_core::Buffer::open(&a).unwrap());
-        assert!(app.tabs.is_empty());
+        assert!(app.parts.tabs.is_empty());
     }
 }

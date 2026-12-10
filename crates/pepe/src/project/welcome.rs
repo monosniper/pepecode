@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use winit::keyboard::{Key, NamedKey};
 
-use crate::app::{Effect, Effects, Event, Handles, ProjectEvent};
+use crate::app::{Effect, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
     chrome::{busy::Work, status::BackgroundWork},
     editor::Tabs,
@@ -19,6 +19,7 @@ use crate::{
 };
 
 /// Сообщение компоненту сеанса.
+#[derive(Debug)]
 pub(crate) enum Project {
     /// Прочитать список недавних проектов.
     Recall,
@@ -42,10 +43,16 @@ pub(crate) enum Project {
     Remember(PathBuf, Option<Placement>),
 }
 
-impl Handles<Project> for Session {
-    fn handle(&mut self, message: Project, fx: &mut Effects) {
+impl crate::app::ask::Message for Project {
+    fn answered(_: crate::app::ask::Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+impl Session {
+    pub(super) fn receive(&mut self, message: Project, fx: &mut Fx<Session>) {
         match message {
-            Project::Recall => fx.background(move || {
+            Project::Recall => fx.legacy_background(move || {
                 let home = crate::platform::home().unwrap_or_default();
                 let recent = recent().into_iter().filter(|path| path.is_dir());
                 let recent = recent.map(|path| {
@@ -67,7 +74,7 @@ impl Handles<Project> for Session {
                     return;
                 }
                 fx.push(Effect::Busy(Work::Start(BackgroundWork::Choosing)));
-                fx.background(|| {
+                fx.legacy_background(|| {
                     Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder()))
                 });
             }
@@ -75,7 +82,11 @@ impl Handles<Project> for Session {
                 self.choosing = false;
                 match chosen {
                     Some(root) if !open => fx.push(Effect::SwitchProject(root)),
-                    Some(root) => fx.push(Effect::Launch(root, None, None)),
+                    Some(root) => fx.window(WindowOp::Launch {
+                        root,
+                        base: None,
+                        label: None,
+                    }),
                     None => {}
                 }
             }
@@ -94,7 +105,7 @@ impl Session {
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам (их `fit`),
     /// Enter открывает выбранное, Delete убирает выбранный проект из недавних (`repeat` -
     /// удержание, не убирает).
-    fn welcome_key(&mut self, key: &Key, repeat: bool, fit: usize, fx: &mut Effects) {
+    fn welcome_key(&mut self, key: &Key, repeat: bool, fit: usize, fx: &mut Fx<Session>) {
         // Окно могли уменьшить: выбор остаётся на видимой строке.
         let last = self.recent.len().min(fit);
         self.picked = self.picked.min(last);
@@ -114,7 +125,7 @@ impl Session {
 
     /// Нажатие на стартовом экране открывает строку под указателем, крестик строки убирает
     /// проект из недавних.
-    fn welcome_click(&mut self, target: paint::Target, fx: &mut Effects) {
+    fn welcome_click(&mut self, target: paint::Target, fx: &mut Fx<Session>) {
         let row = match target {
             paint::Target::Welcome(paint::WelcomeSpot::Open) => 0,
             paint::Target::Welcome(paint::WelcomeSpot::Recent(index)) => index + 1,
@@ -133,7 +144,7 @@ impl Session {
     }
 
     /// Убирает из недавних проект выбранной строки стартового экрана.
-    fn forget_picked(&mut self, fx: &mut Effects) {
+    fn forget_picked(&mut self, fx: &mut Fx<Session>) {
         let picked = self.picked.checked_sub(1);
         if let Some((root, _)) = picked.and_then(|index| self.recent.get(index)) {
             self.forget(&root.clone(), Path::new(""), fx);
@@ -142,17 +153,17 @@ impl Session {
 
     /// Открывает выбранную строку стартового экрана: первая - диалог выбора папки,
     /// остальные - недавние проекты.
-    fn accept(&mut self, fx: &mut Effects) {
+    fn accept(&mut self, fx: &mut Fx<Session>) {
         match self.picked.checked_sub(1) {
             Some(index) => fx.push(Effect::SwitchProject(self.recent[index].0.clone())),
-            None => self.handle(Project::Choose, fx),
+            None => self.receive(Project::Choose, fx),
         }
     }
 
     /// Убирает проект `root` из списка недавних - единственная точка (крестик строки,
     /// Delete, пункт меню). Открытый проект `current` не убирается, папка не трогается, файл
     /// списка пишется сразу. Выбор стартового экрана и меню проекта встаёт на соседнюю строку.
-    fn forget(&mut self, root: &Path, current: &Path, fx: &mut Effects) {
+    fn forget(&mut self, root: &Path, current: &Path, fx: &mut Fx<Session>) {
         let Some(index) = self.recent.iter().position(|(path, _)| path == root) else {
             return;
         };

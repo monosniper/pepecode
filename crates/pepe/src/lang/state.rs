@@ -1,6 +1,7 @@
 //! Состояние языка текста: что известно о тексте открытых файлов, очередь разбора, замечания
 //! и свои проверки, подсказка у слова, переходы к определениям, кэш фраз дополнения.
 
+use crate::app::ask::Never;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -18,6 +19,7 @@ use crate::lang::{
     text_analysis::TextFacts,
 };
 
+#[derive(Debug)]
 pub(crate) struct Lang {
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     pub(super) text_facts: HashMap<PathBuf, TextFacts>,
@@ -202,22 +204,54 @@ impl Lang {
     }
 }
 
+/// Имя срока в трассе.
+const HOVER_DEADLINE: &str = "подсказка у слова";
+/// Имя срока в трассе.
+const CHECK_DEADLINE: &str = "проверка";
+/// Имя срока в трассе.
+const NAV_HINT_DEADLINE: &str = "подсказка о переходе";
+
 impl crate::app::Component for Lang {
-    fn name(&self) -> &'static str {
-        "lang"
+    const PART: crate::app::Part = crate::app::Part::Lang;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Подсказка о слове, проверка после набора, конец подсказки о переходе.
-    fn next_deadline(&self) -> Option<Instant> {
-        let told = self.defs.nav_hint.as_ref().map(|told| told.until);
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        let hover = self.hint.hover_deadline.map(|at| (at, HOVER_DEADLINE));
+        let checks = self.checks.due.values().map(|&at| (at, CHECK_DEADLINE));
+        let told = (self.defs.nav_hint.as_ref()).map(|told| (told.until, NAV_HINT_DEADLINE));
 
-        (self.hint.hover_deadline.into_iter())
-            .chain(self.checks.due.values().copied())
+        hover
+            .into_iter()
+            .chain(checks)
             .chain(told)
-            .min()
+            .min_by_key(|&(at, _)| at)
     }
 
-    fn on_deadline(&mut self, now: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         if self.hint.hover_deadline.take_if(|at| *at <= now).is_some()
             && let Some(word) = self.hint.hovered_word
         {
@@ -234,9 +268,8 @@ impl crate::app::Component for Lang {
     }
 
     /// Подсказки у слова, о переходе и параметров гаснут; известное о тексте остаётся.
-    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.hint = Default::default();
         (self.defs.nav_hint, self.signature) = (None, None);
-        fx.redraw();
     }
 }

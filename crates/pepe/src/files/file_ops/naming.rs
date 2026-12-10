@@ -110,57 +110,77 @@ mod tests {
     #[test]
     fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
         let mut app = project();
-        app.files.tree.select(1);
+        app.parts.files.tree.select(1);
         app.ask_create(true);
-        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
+        let edit = tree_edit(
+            app.parts.find.prompt(),
+            &app.parts.file_ops,
+            &app.parts.files.tree,
+        )
+        .unwrap();
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
-        assert!(app.find.status_prompt(app.chrome.setup_shown()).is_none());
-        app.find.type_in("a.rs");
+        assert!(
+            app.parts
+                .find
+                .status_prompt(app.parts.chrome.setup_shown())
+                .is_none()
+        );
+        app.parts.find.type_in("a.rs");
         app.create();
         assert_eq!(
-            app.file_ops.error.as_deref(),
+            app.parts.file_ops.error.as_deref(),
             Some("a.rs уже есть в этой папке")
         );
-        assert!(app.find.asking(&[PromptKind::Create]));
-        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
+        assert!(app.parts.find.asking(&[PromptKind::Create]));
+        let edit = tree_edit(
+            app.parts.find.prompt(),
+            &app.parts.file_ops,
+            &app.parts.files.tree,
+        )
+        .unwrap();
         assert_eq!(edit.error, Some("a.rs уже есть в этой папке"));
         // Правка имени снимает ошибку.
         app.refresh();
-        assert!(app.file_ops.error.is_none());
-        app.find.type_in("../x");
+        assert!(app.parts.file_ops.error.is_none());
+        app.parts.find.type_in("../x");
         app.create();
         assert_eq!(
-            app.file_ops.error.as_deref(),
+            app.parts.file_ops.error.as_deref(),
             Some("имя \"../x\" не годится")
         );
         // Отказ диска приходит под открытое поле, без него - в строку статуса.
         app.refused("нет прав на запись в эту папку".into());
         assert_eq!(
-            app.file_ops.error.as_deref(),
+            app.parts.file_ops.error.as_deref(),
             Some("нет прав на запись в эту папку")
         );
         app.dismiss();
         app.refused("корзина: отказ".into());
-        assert!(app.file_ops.error.as_deref() != Some("корзина: отказ"));
+        assert!(app.parts.file_ops.error.as_deref() != Some("корзина: отказ"));
     }
 
     #[test]
     fn rename_field_takes_the_row_with_the_name_stem_selected() {
         let mut app = project();
-        app.files.tree.select(1);
+        app.parts.files.tree.select(1);
         app.ask_rename();
-        let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
+        let edit = tree_edit(
+            app.parts.find.prompt(),
+            &app.parts.file_ops,
+            &app.parts.files.tree,
+        )
+        .unwrap();
         assert_eq!((edit.at, edit.new), (1, None));
         assert_eq!(edit.input.selection, Some((0, 1)));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.
         app.rename();
-        assert!(app.find.prompt().is_none());
+        assert!(app.parts.find.prompt().is_none());
         app.ask_rename();
-        app.find.type_in("src");
+        app.parts.find.type_in("src");
         app.rename();
         assert_eq!(
-            app.file_ops.error.as_deref(),
+            app.parts.file_ops.error.as_deref(),
             Some("src уже есть в этой папке")
         );
         assert_eq!(stem("archive.tar.gz", false), 11);

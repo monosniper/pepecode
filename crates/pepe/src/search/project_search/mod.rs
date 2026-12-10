@@ -35,7 +35,7 @@ const AROUND: usize = 200;
 pub(crate) const BIG: u64 = 2 << 20;
 
 /// Найденная строка.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub(crate) path: PathBuf,
     /// Путь от корня проекта.
@@ -64,7 +64,7 @@ pub struct SearchResults {
 }
 
 /// Состояние окошка поиска по проекту.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Grep {
     pub(crate) lines: Arc<[Line]>,
     /// Выбранная строка.
@@ -301,15 +301,15 @@ mod tests {
             more: false,
             guess: None,
         };
-        let id = app.find.grep.latest.current();
-        app.find.grep.busy = true;
+        let id = app.parts.find.grep.latest.current();
+        app.parts.find.grep.busy = true;
         app.search_done(id, found(&[1, 2]));
-        app.find.grep.picked = 1;
+        app.parts.find.grep.picked = 1;
         app.search_done(id, found(&[1, 2, 3]));
-        assert_eq!(app.find.grep.lines.len(), 3);
-        assert_eq!(app.find.grep.picked, 1);
+        assert_eq!(app.parts.find.grep.lines.len(), 3);
+        assert_eq!(app.parts.find.grep.picked, 1);
         // Другое искомое - список сначала.
-        app.find.grep.busy = true;
+        app.parts.find.grep.busy = true;
         app.search_done(
             id,
             SearchResults {
@@ -317,7 +317,7 @@ mod tests {
                 ..found(&[5])
             },
         );
-        assert_eq!(app.find.grep.picked, 0);
+        assert_eq!(app.parts.find.grep.picked, 0);
     }
 
     /// Ждёт событие цветов файла без вкладки и отдаёт его окну.
@@ -340,7 +340,7 @@ mod tests {
         std::fs::write(&closed, "fn f() {\n    let s = \"a\n    b\";\n}\n").unwrap();
         let (mut app, events) = crate::app::tests::headless();
         let buffer = pepe_core::Buffer::open(&open).unwrap();
-        app.tabs.push(pepe_core::Editor::new(buffer));
+        app.parts.tabs.push(pepe_core::Editor::new(buffer));
         app.text_changed(0);
         while let Ok(event) = events.recv_timeout(Duration::from_secs(10)) {
             if let Event::Lang(event @ LangEvent::Highlighted(..)) = event {
@@ -353,8 +353,8 @@ mod tests {
                 scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
                 scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
             ];
-            let id = app.find.grep.latest.current();
-            app.find.grep.busy = true;
+            let id = app.parts.find.grep.latest.current();
+            app.parts.find.grep.busy = true;
             app.search_done(
                 id,
                 SearchResults {
@@ -378,23 +378,27 @@ mod tests {
         let (comment, string) = (class("comment"), class("string"));
         found(&mut app);
         assert_eq!(
-            base(&app.find.grep.lines[0]),
+            base(&app.parts.find.grep.lines[0]),
             [("* $a".to_owned(), comment)]
         );
-        assert!(app.find.grep.lines[1].colors.is_empty());
+        assert!(app.parts.find.grep.lines[1].colors.is_empty());
         file_colored(&mut app, &events);
-        assert_eq!(base(&app.find.grep.lines[1])[0], ("b\"".to_owned(), string));
+        assert_eq!(
+            base(&app.parts.find.grep.lines[1])[0],
+            ("b\"".to_owned(), string)
+        );
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
-        app.tabs
+        app.parts
+            .tabs
             .apply(0, pepe_core::Command::Insert("$b = 1;\n".into()));
         app.text_changed(0);
         found(&mut app);
-        assert!(app.find.grep.lines[0].colors.is_empty());
-        while app.find.grep.lines[0].colors.is_empty() {
+        assert!(app.parts.find.grep.lines[0].colors.is_empty());
+        while app.parts.find.grep.lines[0].colors.is_empty() {
             file_colored(&mut app, &events);
         }
         assert_eq!(
-            base(&app.find.grep.lines[0]),
+            base(&app.parts.find.grep.lines[0]),
             [("* $a".to_owned(), comment)]
         );
     }

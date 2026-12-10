@@ -45,26 +45,29 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, text.join("\n")).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            app.tabs.list.push(pepe_core::Editor::new(buffer));
+            app.parts.tabs.list.push(pepe_core::Editor::new(buffer));
         }
         app.move_tab_to_other_pane(1, Some(true));
-        let (active, other) = (app.tabs.active, app.tabs.panes.other);
+        let (active, other) = (app.parts.tabs.active, app.parts.tabs.panes.other);
         assert_ne!(active, other);
-        let cursor = app.tabs.list[active].cursor();
-        app.mouse.zone = Zone::Other;
+        let cursor = app.parts.tabs.list[active].cursor();
+        app.parts.mouse.zone = Zone::Other;
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(2));
-        assert!(app.tabs.list[other].top() > 0.0);
-        assert_eq!(app.tabs.list[active].top(), 0.0);
-        assert_eq!(app.tabs.list[active].cursor(), cursor);
-        assert_eq!((app.tabs.active, app.tabs.panes.other), (active, other));
+        assert!(app.parts.tabs.list[other].top() > 0.0);
+        assert_eq!(app.parts.tabs.list[active].top(), 0.0);
+        assert_eq!(app.parts.tabs.list[active].cursor(), cursor);
+        assert_eq!(
+            (app.parts.tabs.active, app.parts.tabs.panes.other),
+            (active, other)
+        );
         // Колесо над панелью с клавишами останавливает доезд другой и листает свою.
-        let top = app.tabs.list[other].top();
+        let top = app.parts.tabs.list[other].top();
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
-        app.mouse.zone = Zone::Pane;
+        app.parts.mouse.zone = Zone::Pane;
         app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(4));
-        assert_eq!(app.tabs.list[other].top(), top);
-        assert!(app.tabs.list[active].top() > 0.0);
+        assert_eq!(app.parts.tabs.list[other].top(), top);
+        assert!(app.parts.tabs.list[active].top() > 0.0);
     }
 }

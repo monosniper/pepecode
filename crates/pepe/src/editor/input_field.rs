@@ -35,6 +35,7 @@ pub(crate) enum KeyOutcome {
 }
 
 /// Поле ввода: текст, курсор и другой конец выделения. Позиции - номера символов.
+#[derive(Debug)]
 pub(crate) struct Field {
     pub(crate) text: String,
     pub(crate) caret: usize,
@@ -46,6 +47,7 @@ pub(crate) struct Field {
 }
 
 /// Состояние поля до правки или после неё: для отмены и возврата.
+#[derive(Debug)]
 struct FieldSnapshot {
     text: String,
     caret: usize,
@@ -53,7 +55,7 @@ struct FieldSnapshot {
 }
 
 /// Правка, идущие подряд правки которой - одна запись отмены.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum Run {
     Type,
     /// Стирание без выделения: влево (`true`) или вправо.

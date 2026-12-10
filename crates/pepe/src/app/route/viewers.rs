@@ -28,11 +28,11 @@ impl App {
     /// Кадр-превью и строка сведений о видео `path`. Приходит после вкладки: у закрытой
     /// за это время вкладки кадр отбрасывается.
     pub(crate) fn video(&mut self, path: PathBuf, frame: Result<Picture, String>, info: String) {
-        if self.tabs.index_of(&path).is_none() {
+        if self.parts.tabs.index_of(&path).is_none() {
             return;
         }
         let failed = frame.is_err();
-        let failure = self.viewers.video(path.clone(), frame, info);
+        let failure = self.parts.viewers.video(path.clone(), frame, info);
         self.report(failure);
         if failed {
             let again = crate::chrome::need::Again::Reread(path.clone());
@@ -46,16 +46,17 @@ impl App {
     /// Показан файл не с текстом: над ним полоса просмотра.
     pub(crate) fn viewing(&self) -> bool {
         let opaque = self
+            .parts
             .tabs
             .shown()
             .is_some_and(|editor| !editor.buffer().is_supported());
 
-        opaque && !self.find.grepping()
+        opaque && !self.parts.find.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.
     pub(crate) fn bytes_of(&self, path: &Path) -> Option<String> {
-        let bytes = self.file_ops.bytes(path)?;
+        let bytes = self.parts.file_ops.bytes(path)?;
 
         Some(crate::infra::util::size(bytes))
     }
@@ -63,7 +64,7 @@ impl App {
     /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла -
     /// его формат и размер.
     pub(crate) fn notice_of(&self, path: &Path) -> Option<Notice> {
-        if let Some(notice) = self.viewers.note(path) {
+        if let Some(notice) = self.parts.viewers.note(path) {
             return Some(notice);
         }
         if ViewKind::of(path) != ViewKind::Text {
@@ -83,7 +84,7 @@ impl App {
 
     /// Пилюля сведений о картинке или кадре видео `path`: размер, формат, кадры, объём.
     pub(crate) fn info_pill(&self, path: &Path) -> Option<String> {
-        let view = self.viewers.picture(path)?;
+        let view = self.parts.viewers.picture(path)?;
         let picture = &view.picture;
         let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
         match &view.video {
@@ -104,10 +105,10 @@ impl App {
     /// объём и текущая страница, у видео - кнопка внешнего плеера.
     pub(crate) fn bar_texts(&self, path: &Path) -> BarTexts {
         let name = crate::infra::util::name(path);
-        let folder = crate::infra::util::folder(path, self.files.tree().root());
+        let folder = crate::infra::util::folder(path, self.parts.files.tree().root());
         let mut facts = vec![folder];
         let mut aside = String::new();
-        if let Some(view) = self.viewers.pdf(path) {
+        if let Some(view) = self.parts.viewers.pdf(path) {
             let count = view.document.pages.len();
             facts.push(Phrase::Count(CountNoun::Pages, count).to_string());
             facts.extend(self.bytes_of(path));
@@ -117,7 +118,7 @@ impl App {
             }
             .to_string();
         }
-        let actions = match self.viewers.playable(path) {
+        let actions = match self.parts.viewers.playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(Text::OpenInPlayer))],
             false => Vec::new(),
         };
@@ -133,19 +134,21 @@ impl App {
     /// Нажатие на кнопку полосы над просмотром: у видео - внешний плеер. `true` - нажатие
     /// досталось кнопке.
     pub(crate) fn bar_click(&mut self) -> bool {
-        self.mouse.hovered_target() == paint::Target::Bar(BarButton::Player) && self.play_shown()
+        self.parts.mouse.hovered_target() == paint::Target::Bar(BarButton::Player)
+            && self.play_shown()
     }
 
     /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
     /// Под меню и вопросом о файле не срабатывает. `true` - плеер запускается.
     pub(crate) fn play_shown(&mut self) -> bool {
-        if self.chrome.menu().is_some() || self.question().is_some() {
+        if self.parts.chrome.menu().is_some() || self.question().is_some() {
             return false;
         }
         let Some(path) = self
+            .parts
             .tabs
             .shown_path()
-            .filter(|path| self.viewers.playable(path))
+            .filter(|path| self.parts.viewers.playable(path))
         else {
             return false;
         };
@@ -160,22 +163,22 @@ impl App {
 impl App {
     /// Путь файла вкладки `tab`.
     pub(crate) fn tab_path(&self, tab: usize) -> Option<PathBuf> {
-        Some(self.tabs.get(tab)?.buffer().path().to_owned())
+        Some(self.parts.tabs.get(tab)?.buffer().path().to_owned())
     }
 
     /// Картинка показанной вкладки и её размер.
     pub(crate) fn shown_picture(&self) -> Option<(&Path, (usize, usize))> {
-        let path = self.tabs.shown_path()?;
-        let picture = &self.viewers.picture(path)?.picture;
+        let path = self.parts.tabs.shown_path()?;
+        let picture = &self.parts.viewers.picture(path)?.picture;
 
         Some((path, (picture.width, picture.height)))
     }
 
     /// Масштабируемая картинка: во вкладке - на всю область редактора, SVG - в предпросмотре.
     pub(crate) fn zoom_spot(&self) -> Option<Spot> {
-        let path = self.tabs.shown_path()?;
+        let path = self.parts.tabs.shown_path()?;
         let layout = crate::editor::layout::layout(self.surface.as_ref()?.window(), self.split);
-        if let Some(view) = self.viewers.picture(path) {
+        if let Some(view) = self.parts.viewers.picture(path) {
             let room = (layout.pane.width, layout.pane.height);
             return Some(Spot {
                 size: (view.picture.width, view.picture.height),
@@ -184,7 +187,7 @@ impl App {
                 origin: (0.0, 0.0),
             });
         }
-        let known = self.lang.text_facts(path)?;
+        let known = self.parts.lang.text_facts(path)?;
         let Some(Preview::Svg(svg)) = &known.preview else {
             return None;
         };
@@ -207,22 +210,22 @@ impl App {
 
     /// Заданный масштаб масштабируемой картинки показанной вкладки; `None` - вписана целиком.
     fn zoom_set(&self) -> Option<Zoom> {
-        let path = self.tabs.shown_path()?;
-        match self.viewers.picture(path) {
+        let path = self.parts.tabs.shown_path()?;
+        match self.parts.viewers.picture(path) {
             Some(view) => view.zoom,
-            None => self.lang.text_facts(path)?.zoom,
+            None => self.parts.lang.text_facts(path)?.zoom,
         }
     }
 
     /// Заданный масштаб масштабируемой картинки показанной вкладки: у картинки во вкладке -
     /// в её виде, у картинки предпросмотра - в известном о тексте.
     pub(crate) fn set_zoom(&mut self, zoom: Option<Zoom>) {
-        let Some(path) = self.tabs.shown_path().map(Path::to_owned) else {
+        let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned) else {
             return;
         };
-        match self.viewers.picture(&path).is_some() {
-            true => self.viewers.set_picture_zoom(&path, zoom),
-            false => self.lang.set_zoom(&path, zoom),
+        match self.parts.viewers.picture(&path).is_some() {
+            true => self.parts.viewers.set_picture_zoom(&path, zoom),
+            false => self.parts.lang.set_zoom(&path, zoom),
         }
     }
 
@@ -289,8 +292,8 @@ impl App {
             return false;
         };
         let anchor = (
-            self.mouse.at().x - spot.origin.0,
-            self.mouse.at().y - spot.origin.1,
+            self.parts.mouse.at().x - spot.origin.0,
+            self.parts.mouse.at().y - spot.origin.1,
         );
         self.zoom_by(PER_LINE.powf(-lines as f32), anchor);
 
@@ -301,14 +304,14 @@ impl App {
     /// `true` - нажатие досталось картинке.
     pub(crate) fn picture_press(&mut self) -> bool {
         let middle = self.middle();
-        match self.mouse.hovered_target() {
+        match self.parts.mouse.hovered_target() {
             Target::Play => return self.play_shown(),
             Target::Zoom(ZoomButton::Out) => self.zoom_by(1.0 / STEP, middle),
             Target::Zoom(ZoomButton::Toggle) => self.zoom_toggle(),
             Target::Zoom(ZoomButton::In) => self.zoom_by(STEP, middle),
             Target::Zoom(ZoomButton::Fit) => self.zoom_fit(),
             Target::Picture => {
-                self.mouse.start_panning();
+                self.parts.mouse.start_panning();
                 self.update_cursor_icon();
             }
             _ => return false,
@@ -322,10 +325,10 @@ impl App {
         let Some(Spot { size, zoom, .. }) = self.zoom_spot() else {
             return;
         };
-        let Some(last) = self.mouse.pan() else {
+        let Some(last) = self.parts.mouse.pan() else {
             return;
         };
-        let now = (self.mouse.at().x, self.mouse.at().y);
+        let now = (self.parts.mouse.at().x, self.parts.mouse.at().y);
         let shift = f64::from(zoom.scale);
         let center = (
             zoom.center.0 - (now.0 - last.0) / shift,
@@ -342,14 +345,14 @@ impl App {
 impl App {
     /// PDF показанной вкладки.
     pub(crate) fn shown_pdf(&self) -> Option<&PdfView> {
-        let editor = self.tabs.shown()?;
+        let editor = self.parts.tabs.shown()?;
 
-        self.viewers.pdf(editor.buffer().path())
+        self.parts.viewers.pdf(editor.buffer().path())
     }
 
     /// Расположение страниц в области редактора при нынешнем размере окна.
     pub(crate) fn pdf_frame(&mut self) -> Option<Frame> {
-        self.pdf_frame_at(self.tabs.active())
+        self.pdf_frame_at(self.parts.tabs.active())
     }
 
     /// Расположение страниц в области панели, где показана вкладка `tab`.
@@ -395,7 +398,11 @@ impl App {
         let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
             return false;
         };
-        if self.pdf_scroll(self.tabs.active(), PdfPart::Pages, WheelInput::Push(lines)) {
+        if self.pdf_scroll(
+            self.parts.tabs.active(),
+            PdfPart::Pages,
+            WheelInput::Push(lines),
+        ) {
             self.redraw();
         }
 
@@ -408,7 +415,7 @@ impl App {
             return PdfPart::Pages;
         };
 
-        part_at(self.mouse.window().x - area.left as f64, frame)
+        part_at(self.parts.mouse.window().x - area.left as f64, frame)
     }
 
     /// Листает часть `part` PDF показанной вкладки `tab`; `true` - нужен кадр.
@@ -417,19 +424,19 @@ impl App {
             return false;
         };
 
-        self.viewers.pdf_wheel(&path, part, wheel, frame)
+        self.parts.viewers.pdf_wheel(&path, part, wheel, frame)
     }
 
     /// Нажатие на миниатюру: документ встаёт на начало её страницы. `true` - нажатие ей.
     pub(crate) fn thumb_click(&mut self) -> bool {
-        let crate::paint::Target::Thumb(page) = self.mouse.hovered_target() else {
+        let crate::paint::Target::Thumb(page) = self.parts.mouse.hovered_target() else {
             return false;
         };
-        let (Some(frame), Some(path)) = (self.pdf_frame(), self.tab_path(self.tabs.active()))
+        let (Some(frame), Some(path)) = (self.pdf_frame(), self.tab_path(self.parts.tabs.active()))
         else {
             return false;
         };
-        if !self.viewers.pdf_to_page(&path, page, frame) {
+        if !self.parts.viewers.pdf_to_page(&path, page, frame) {
             return false;
         }
         self.redraw();
@@ -440,10 +447,10 @@ impl App {
     /// Перед кадром у PDF обеих панелей: шаг доезда, просьбы нарисовать видимые страницы,
     /// забывание далёких. `true` - прокрутка ещё едет.
     pub(crate) fn pdf_step(&mut self, now: Instant) -> bool {
-        let other = self.tabs.panes().shown_other();
+        let other = self.parts.tabs.panes().shown_other();
         let other = other.is_some_and(|tab| self.pdf_step_at(tab, now));
 
-        self.pdf_step_at(self.tabs.active(), now) | other
+        self.pdf_step_at(self.parts.tabs.active(), now) | other
     }
 
     pub(crate) fn pdf_step_at(&mut self, tab: usize, now: Instant) -> bool {
@@ -451,6 +458,6 @@ impl App {
             return false;
         };
 
-        self.viewers.pdf_step(&path, frame, now)
+        self.parts.viewers.pdf_step(&path, frame, now)
     }
 }

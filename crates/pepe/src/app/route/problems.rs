@@ -32,20 +32,24 @@ impl App {
 
     /// Сводит ошибки файлов `files`.
     pub(crate) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
-        self.lang.remerge_many(files, &self.tabs);
+        self.parts.lang.remerge_many(files, &self.parts.tabs);
         self.redraw();
     }
 
     /// Замечания файла `file` едут вслед за правками `moves` до нового ответа о нём.
     pub(crate) fn follow_problems(&mut self, file: &Path, moves: &[pepe_core::Change]) {
-        if self.lang.follow_problems(file, moves, &self.tabs) {
+        if self
+            .parts
+            .lang
+            .follow_problems(file, moves, &self.parts.tabs)
+        {
             self.redraw();
         }
     }
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(crate) fn remerge_all(&mut self) {
-        self.lang.remerge_all(&self.tabs);
+        self.parts.lang.remerge_all(&self.parts.tabs);
         self.redraw();
     }
 
@@ -56,19 +60,25 @@ impl App {
             return;
         };
         let problems = problems(params.diagnostics);
-        self.lang.diagnosed(server, &file, problems, &self.tabs);
+        self.parts
+            .lang
+            .diagnosed(server, &file, problems, &self.parts.tabs);
         self.redraw();
     }
 
     /// Нажатие на отметку строки с ошибкой: курсор встаёт к первой ошибке этой строки,
     /// строка - в середину экрана. `false` - отметки под указателем нет.
     pub(crate) fn mark_click(&mut self) -> bool {
-        let Target::Mark(line) = self.mouse.hovered_target() else {
+        let Target::Mark(line) = self.parts.mouse.hovered_target() else {
             return false;
         };
-        let editor = &self.tabs[self.tabs.active()];
+        let editor = &self.parts.tabs[self.parts.tabs.active()];
         let last = editor.buffer().line_count().saturating_sub(1);
-        let Some(start) = self.lang.first_problem(editor.buffer().path(), line, last) else {
+        let Some(start) = self
+            .parts
+            .lang
+            .first_problem(editor.buffer().path(), line, last)
+        else {
             return false;
         };
         self.reach(start, None, true);
@@ -78,26 +88,26 @@ impl App {
 
     /// Указатель двинулся: над подчёркнутым местом всплывает текст ошибки.
     pub(crate) fn point_problem(&mut self) {
-        let over = self.pane_free() && self.mouse.hovered_target() == Target::Text;
-        let marked = match self.mouse.tip() {
+        let over = self.pane_free() && self.parts.mouse.hovered_target() == Target::Text;
+        let marked = match self.parts.mouse.tip() {
             Some(crate::paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
             _ => None,
         };
         let tip = self
-            .pointed(self.mouse.at().y)
+            .pointed(self.parts.mouse.at().y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
-                let editor = self.tabs.shown()?;
+                let editor = self.parts.tabs.shown()?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
                 // там рисуется волна замечания к ней.
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
                     return None;
                 }
-                self.lang.problems_at(editor.buffer().path(), cursor)
+                self.parts.lang.problems_at(editor.buffer().path(), cursor)
             })
             .or(marked);
-        let at = (self.mouse.at().x, self.mouse.at().y + 4.0);
-        if self.lang.point_problem(tip, at) {
+        let at = (self.parts.mouse.at().x, self.parts.mouse.at().y + 4.0);
+        if self.parts.lang.point_problem(tip, at) {
             self.redraw();
         }
     }
@@ -106,11 +116,11 @@ impl App {
 impl App {
     /// Текст вкладки `index` изменился или она открыта: проверка пойдёт, когда набор затихнет.
     pub(crate) fn check_soon(&mut self, index: usize) {
-        let Some(editor) = self.tabs.get(index) else {
+        let Some(editor) = self.parts.tabs.get(index) else {
             return;
         };
         let path = editor.buffer().path();
-        (self.lang).check_soon(&self.chrome.settings().checks, path, Instant::now());
+        (self.parts.lang).check_soon(&self.parts.chrome.settings().checks, path, Instant::now());
     }
 
     /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
@@ -118,7 +128,7 @@ impl App {
     pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
         let targets: Vec<checks::Target> = (paths.into_iter())
             .filter_map(|path| {
-                let editor = &self.tabs[self.tabs.index_of(&path)?];
+                let editor = &self.parts.tabs[self.parts.tabs.index_of(&path)?];
                 let text = editor.is_dirty().then(|| editor.buffer().snapshot());
                 Some(checks::Target { path, text })
             })
@@ -132,10 +142,10 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.chrome.settings().checks.is_empty() || !self.files.has_project() {
+        if self.parts.chrome.settings().checks.is_empty() || !self.parts.files.has_project() {
             return;
         }
-        let dirty: Vec<checks::Target> = (self.tabs.iter())
+        let dirty: Vec<checks::Target> = (self.parts.tabs.iter())
             .filter(|editor| editor.is_dirty())
             .map(|editor| checks::Target {
                 path: editor.buffer().path().to_owned(),
@@ -148,18 +158,20 @@ impl App {
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
     /// потока; итог приходит событием `Checked`.
     pub(crate) fn run_checks(&mut self, targets: Vec<checks::Target>, whole: bool) {
-        let settings = self.chrome.settings();
+        let settings = self.parts.chrome.settings();
         let scope = (
-            self.files.tree().root().to_owned(),
+            self.parts.files.tree().root().to_owned(),
             settings.checks.clone(),
             !settings.whole_project,
         );
-        self.lang.run_checks(scope, (targets, whole), &self.proxy);
+        self.parts
+            .lang
+            .run_checks(scope, (targets, whole), &self.proxy);
     }
 
     /// Замечания проверок пришли: файлы, чьи замечания сменились, сводятся заново.
     pub(crate) fn checked(&mut self, checked: CheckResults) {
-        let touched = self.lang.checked(checked, &self.tabs);
+        let touched = self.parts.lang.checked(checked, &self.parts.tabs);
         self.remerge_many(touched.iter().map(PathBuf::as_path));
     }
 }
@@ -168,23 +180,28 @@ impl App {
     /// Alt+Enter: спрашивает у сервера быстрые исправления у курсора показанной вкладки с
     /// замечаниями сервера под курсором. Сервер их не даёт - подсказка у курсора.
     pub(crate) fn offer_fixes(&mut self) {
-        let index = self.tabs.active();
+        let index = self.parts.tabs.active();
         let Some(editor) = self
+            .parts
             .tabs
             .get(index)
             .filter(|editor| editor.buffer().is_supported())
         else {
             return;
         };
-        let language = (self.language(index)).filter(|&language| self.lsp.fixes_offered(language));
+        let language =
+            (self.language(index)).filter(|&language| self.parts.lsp.fixes_offered(language));
         let Some(language) = language else {
             return self.nav_tip(t(Text::NothingToFix));
         };
         let mut question = Question::at(editor, language, Kind::Fixes(Vec::new()), editor.cursor());
         let (line, column) = question.position;
-        let problems = self.lang.served_at(&question.file, Cursor { line, column });
+        let problems = self
+            .parts
+            .lang
+            .served_at(&question.file, Cursor { line, column });
         question.kind = Kind::Fixes(problems);
-        self.lsp.put(question, editor.buffer(), false);
+        self.parts.lsp.put(question, editor.buffer(), false);
     }
 
     /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: список
@@ -221,8 +238,9 @@ impl App {
         if let Some(edit) = &fix.action.edit {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
-        if let Some(language) = self.language(self.tabs.active()) {
-            self.lsp
+        if let Some(language) = self.language(self.parts.tabs.active()) {
+            self.parts
+                .lsp
                 .resolve_fix(language, fix.action, (asking.0, asking.1));
         }
     }
@@ -236,7 +254,7 @@ impl App {
 
     /// Показан файл `file` с текстом `revision`, а курсор (если `at`) - на том же месте.
     pub(crate) fn still_at(&self, file: &Path, revision: u64, at: Option<Cursor>) -> bool {
-        self.tabs.shown().is_some_and(|editor| {
+        self.parts.tabs.shown().is_some_and(|editor| {
             let buffer = editor.buffer();
 
             buffer.path() == file
@@ -251,7 +269,7 @@ impl App {
         if !self.still_at(file, revision, None) {
             return;
         }
-        let Some(editor) = self.tabs.shown() else {
+        let Some(editor) = self.parts.tabs.shown() else {
             return;
         };
         let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);

@@ -44,14 +44,14 @@ impl App {
         }
         let key = &pressed.logical;
         // Escape отменяет протяжку вкладки.
-        if self.tabs.tab_drag().is_some() && *key == Key::Named(NamedKey::Escape) {
+        if self.parts.tabs.tab_drag().is_some() && *key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
         if *key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
             return;
         }
-        self.mouse.forget_clicks();
-        self.lang.hide_problem_tip();
+        self.parts.mouse.forget_clicks();
+        self.parts.lang.hide_problem_tip();
         self.hide_info();
         let (ctrl, shift, alt) = (
             pressed.mods.has(Mods::CTRL),
@@ -61,7 +61,11 @@ impl App {
         let plain = !ctrl && !alt && !pressed.mods.has(Mods::SUPER);
         // Список дополнения забирает только свои клавиши; правка слова его сужает, остальные
         // клавиши его закрывают.
-        let completing = self.chrome.menu().is_some_and(|menu| menu.completing());
+        let completing = self
+            .parts
+            .chrome
+            .menu()
+            .is_some_and(|menu| menu.completing());
         if completing && self.completion_key(key, plain) {
             return;
         }
@@ -91,11 +95,11 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(key, pressed.physical) {
             // Удержание клавиши не ставит запись в очередь повторно.
-            if letter == 's' && !pressed.repeat && !self.tabs.is_empty() {
+            if letter == 's' && !pressed.repeat && !self.parts.tabs.is_empty() {
                 // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                 // начинается с него заново, а ошибка записи видна в строке статуса.
-                self.notice.clear();
-                let next = self.guard.save(None);
+                self.parts.notice.clear();
+                let next = self.parts.guard.save(None);
                 self.follow(next);
             } else {
                 self.ctrl_letter(letter, pressed);
@@ -121,21 +125,21 @@ impl App {
         if ctrl && *key == Key::Named(NamedKey::Tab) {
             return self.cycle(if shift { -1 } else { 1 });
         }
-        if self.chrome.setup_shown() {
+        if self.parts.chrome.setup_shown() {
             return self.setup_key(pressed);
         }
-        if crate::project::welcome::is_welcome(&self.files, &self.tabs) {
+        if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) {
             return self.welcome_key(key.clone(), pressed.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
-        if self.busy.opening() {
+        if self.parts.busy.opening() {
             return self.show_notice(OPENING.into());
         }
-        if self.files.browsing() {
+        if self.parts.files.browsing() {
             return self.browse(pressed);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
-        if self.find.listing() && *key == Key::Named(NamedKey::Escape) {
+        if self.parts.find.listing() && *key == Key::Named(NamedKey::Escape) {
             return self.close_listing();
         }
         // Картинка: `+`, `-`, `0` - масштаб.
@@ -159,7 +163,10 @@ impl App {
             Key::Named(NamedKey::F7) => self.jump_to_change(if shift { -1 } else { 1 }),
             // Alt+Shift+стрелка - вкладка в левую или правую панель.
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) if shift && alt => {
-                self.move_tab_to_other_pane(self.tabs.active(), Some(*key == NamedKey::ArrowRight));
+                self.move_tab_to_other_pane(
+                    self.parts.tabs.active(),
+                    Some(*key == NamedKey::ArrowRight),
+                );
             }
             Key::Named(NamedKey::ArrowLeft) if alt => self.go_back_or_forward(true),
             Key::Named(NamedKey::ArrowRight) if alt => self.go_back_or_forward(false),
@@ -218,17 +225,21 @@ impl App {
     /// Кто забирает нажатие `pressed` при нынешнем состоянии.
     pub(crate) fn route(&self, pressed: &Pressed) -> KeyOwner {
         route(Keys {
-            modal: self.chrome.modal_shown(),
-            menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
+            modal: self.parts.chrome.modal_shown(),
+            menu: self
+                .parts
+                .chrome
+                .menu()
+                .is_some_and(|menu| !menu.completing()),
             asking: self.question().is_some(),
             ctrl: pressed.mods.has(Mods::CTRL),
             // Место клавиши, а не её символ: сочетание не зависит от раскладки.
             panel: pressed.mods.has(Mods::ALT)
                 && pressed.physical == PhysicalKey::Code(KeyCode::Digit1),
             key: &pressed.logical,
-            permits: self.talk.permit().is_some(),
-            peeking: self.find.peeking(),
-            prompt: self.find.typing(),
+            permits: self.parts.talk.permit().is_some(),
+            peeking: self.parts.find.peeking(),
+            prompt: self.parts.find.typing(),
         })
     }
 
@@ -238,21 +249,23 @@ impl App {
         match letter {
             // Предпросмотр Markdown справа от текста включается и выключается.
             'v' if shift => {
-                self.viewers.toggle_preview();
+                self.parts.viewers.toggle_preview();
                 self.ask_preview();
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if pressed.mods.has(Mods::ALT) => self.git(crate::vcs::Git::ToggleBlame),
-            'a' if self.files.browsing() && !self.find.listing() => {
-                self.files.mark_all();
+            'a' if self.parts.files.browsing() && !self.parts.find.listing() => {
+                self.parts.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.files.browsing() && !shift && !self.find.listing() => {
+            'c' | 'x' if self.parts.files.browsing() && !shift && !self.parts.find.listing() => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.files.browsing() && !shift && !self.find.listing() => self.paste_files(),
-            'z' | 'y' if self.files.browsing() && !self.find.listing() => {
+            'v' if self.parts.files.browsing() && !shift && !self.parts.find.listing() => {
+                self.paste_files()
+            }
+            'z' | 'y' if self.parts.files.browsing() && !self.parts.find.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'c' if !shift && self.preview_copy() => {}
@@ -261,7 +274,7 @@ impl App {
             }
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
-            'w' | 'b' | 'f' | 'r' | 'c' if !shift && self.chrome.setup_shown() => {}
+            'w' | 'b' | 'f' | 'r' | 'c' if !shift && self.parts.chrome.setup_shown() => {}
             'd' => self.apply_silently(Command::Duplicate, ScrollAfter::Reveal),
             'z' if shift => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
             'z' => self.apply_silently(Command::Undo, ScrollAfter::Reveal),
@@ -276,7 +289,7 @@ impl App {
             // Ctrl+P - подсказка параметров, как в IDEA.
             'p' => self.ask_signature(crate::lang::signature::Call::Invoked),
             'l' if CHATS && shift => {
-                if self.files.has_project() {
+                if self.parts.files.has_project() {
                     self.claude(crate::chat::chats::Claude::List);
                 }
             }
@@ -284,21 +297,25 @@ impl App {
             'n' if shift => self.ask(PromptKind::File),
             'b' if shift => self.ask(PromptKind::Branch),
             'g' if shift => self.ask(PromptKind::Checkout),
-            'b' if repeat || self.busy.opening() => {}
+            'b' if repeat || self.parts.busy.opening() => {}
             'b' if pressed.mods.has(Mods::ALT) => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
-            'm' if shift && self.review.base().is_some() => {
+            'm' if shift && self.parts.review.base().is_some() => {
                 self.git(crate::vcs::Git::Review { list: true })
             }
             'm' if shift => self.ask(PromptKind::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
             'w' if shift && !repeat => {
-                let own = self.tabs.panes().own(self.tabs.active(), self.tabs.len());
+                let own = self
+                    .parts
+                    .tabs
+                    .panes()
+                    .own(self.parts.tabs.active(), self.parts.tabs.len());
                 self.close_tabs(|index| own.contains(&index));
             }
-            'w' if !repeat => self.close(self.tabs.active()),
+            'w' if !repeat => self.close(self.parts.tabs.active()),
             _ => {}
         }
     }
@@ -309,10 +326,10 @@ impl App {
     /// и вырезании говорит `exchange`).
     pub(crate) fn refusal(&self, letter: char) -> Option<&'static str> {
         match () {
-            _ if self.chrome.setup_shown() => Some(UNDER_SETUP),
-            _ if self.files.browsing() => Some(BROWSING),
-            _ if self.busy.opening() => Some(OPENING),
-            _ if self.tabs.is_empty() => None,
+            _ if self.parts.chrome.setup_shown() => Some(UNDER_SETUP),
+            _ if self.parts.files.browsing() => Some(BROWSING),
+            _ if self.parts.busy.opening() => Some(OPENING),
+            _ if self.parts.tabs.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
             _ => None,
         }
@@ -322,22 +339,24 @@ impl App {
 impl App {
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(crate) fn exchange(&mut self, letter: char) {
-        let (true, Some(editor)) = (self.board.ready(), self.tabs.shown()) else {
+        let (true, Some(editor)) = (self.parts.board.ready(), self.parts.tabs.shown()) else {
             return;
         };
-        match exchange(letter, self.board.busy(), editor.has_selection()) {
+        match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
             Exchange::Paste if !self.editable() => {
                 self.show_notice(t(Text::PasteNotEditable).into());
             }
             Exchange::Paste => {
-                self.board.ask_paste(PasteTarget::Editor(place(editor)));
+                self.parts
+                    .board
+                    .ask_paste(PasteTarget::Editor(place(editor)));
             }
             Exchange::Copy { cut: true } if !self.editable() => {
                 self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
-                    self.board.copy_selected(text);
+                    self.parts.board.copy_selected(text);
                 }
                 // Курсоры без выделения ничего не стирают.
                 if cut {
@@ -357,8 +376,8 @@ impl App {
     /// Строки курсоров `text` - в буфер обмена строчной копией; при `cut` они удаляются, иначе
     /// строка единственного курсора выделяется.
     pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
-        self.board.copy_lines(text);
-        match (cut, self.tabs.shown()) {
+        self.parts.board.copy_lines(text);
+        match (cut, self.parts.tabs.shown()) {
             (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
                 self.select_line(editor.cursor().line)
@@ -371,12 +390,12 @@ impl App {
     /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
     /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
     pub(crate) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
-        let asked = match self.board.answered() {
+        let asked = match self.parts.board.answered() {
             // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
             // открыта.
             Some(PasteTarget::Prompt(id)) => {
                 if let Ok(Some(text)) = &pasted
-                    && self.find.paste_typed(id, text)
+                    && self.parts.find.paste_typed(id, text)
                 {
                     self.refresh();
                 }
@@ -387,17 +406,17 @@ impl App {
             // Ответ, которого никто не ждёт.
             None => return,
         };
-        let now = self.tabs.shown().map(place);
+        let now = self.parts.tabs.shown().map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
-                    && !self.files.browsing()
-                    && !self.find.typing() =>
+                    && !self.parts.files.browsing()
+                    && !self.parts.find.typing() =>
             {
                 let command = match asked.3 {
-                    None if self.board.is_line_copy(&text) => Command::InsertLine(text),
+                    None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
                     _ => Command::Insert(text),
                 };
                 self.apply_silently(command, ScrollAfter::Reveal);
@@ -413,12 +432,12 @@ impl App {
     /// Нажатие `pressed` для нескольких курсоров в показанном тексте; `true` - клавиша
     /// взята. J - по месту клавиши: сочетание не зависит от раскладки.
     pub(crate) fn caret_key(&mut self, pressed: &Pressed) -> bool {
-        let busy = self.chrome.setup_shown()
-            || crate::project::welcome::is_welcome(&self.files, &self.tabs)
-            || self.busy.opening()
-            || self.files.browsing()
-            || self.find.listing();
-        let Some(editor) = self.tabs.shown().filter(|_| !busy) else {
+        let busy = self.parts.chrome.setup_shown()
+            || crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs)
+            || self.parts.busy.opening()
+            || self.parts.files.browsing()
+            || self.parts.find.listing();
+        let Some(editor) = self.parts.tabs.shown().filter(|_| !busy) else {
             return false;
         };
         let (ctrl, alt, shift) = (

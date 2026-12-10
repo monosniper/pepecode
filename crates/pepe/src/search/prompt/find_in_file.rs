@@ -29,13 +29,13 @@ mod tests {
     fn search_in_file_returns_back_to_where_it_started() {
         let (mut app, _events) = crate::app::tests::with_tab("found.txt", "a\nb\nfoo\nfoo\n");
         app.ask(PromptKind::Find);
-        app.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
+        app.parts.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
         app.jump(0);
         app.jump(1);
         app.dismiss();
-        assert_eq!(app.tabs[0].cursor().line, 3);
+        assert_eq!(app.parts.tabs[0].cursor().line, 3);
         app.go_back_or_forward(true);
-        assert_eq!(app.tabs[0].cursor().line, 0);
+        assert_eq!(app.parts.tabs[0].cursor().line, 0);
     }
 
     #[test]
@@ -49,10 +49,10 @@ mod tests {
             ScrollAfter::Stay,
         );
         app.ask(PromptKind::Find);
-        app.find.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
+        app.parts.find.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
         app.select_found();
-        assert!(app.find.prompt().is_none());
-        let editor = &app.tabs[0];
+        assert!(app.parts.find.prompt().is_none());
+        let editor = &app.parts.tabs[0];
         assert_eq!(editor.caret_count(), 3);
         assert_eq!(editor.selected_text().as_deref(), Some("foo\nfoo\nfoo"));
         assert_eq!(editor.cursor(), Cursor { line: 1, column: 5 });

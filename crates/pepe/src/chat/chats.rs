@@ -1,6 +1,7 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
-use crate::app::{ClaudeEvent, Effect, Effects, Handles};
+use crate::app::ask::Never;
+use crate::app::{ClaudeEvent, Effect, Fx};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
@@ -21,6 +22,7 @@ use crate::{
 const RETEXT: Duration = Duration::from_millis(250);
 
 /// Сообщение компоненту чатов.
+#[derive(Debug)]
 pub(crate) enum Claude {
     /// Сообщение `text` из строки ввода. Показанная вкладка - стенограмма `script` (её
     /// первая строка) - получает его своему чату; иначе начинается новый чат в каталоге
@@ -49,8 +51,14 @@ pub(crate) enum Claude {
     List,
 }
 
-impl Handles<Claude> for Talk {
-    fn handle(&mut self, message: Claude, fx: &mut Effects) {
+impl crate::app::ask::Message for Claude {
+    fn answered(_: crate::app::ask::Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+impl Talk {
+    fn receive(&mut self, message: Claude, fx: &mut Fx<Talk>) {
         match message {
             Claude::Tell {
                 text,
@@ -92,7 +100,7 @@ impl Talk {
         shown: Option<(PathBuf, String)>,
         root: PathBuf,
         command: &str,
-        fx: &mut Effects,
+        fx: &mut Fx<Talk>,
     ) {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
@@ -126,7 +134,7 @@ impl Talk {
         root: &Path,
         text: &str,
         command: &str,
-        fx: &mut Effects,
+        fx: &mut Fx<Talk>,
     ) {
         if let Some((chat, turns)) = self.chats.get_mut(&script) {
             chat.send_user_message(text.trim());
@@ -145,7 +153,7 @@ impl Talk {
             .to_string_lossy()
             .into_owned();
         let (command, root) = (command.to_owned(), root.to_owned());
-        fx.background(move || {
+        fx.legacy_background(move || {
             Event::Claude(ClaudeEvent::Launched(
                 script,
                 chat::prepare(&command, &root, &session),
@@ -160,7 +168,7 @@ impl Talk {
         script: PathBuf,
         launch: Result<chat::Launch, String>,
         open: bool,
-        fx: &mut Effects,
+        fx: &mut Fx<Talk>,
     ) {
         let Some((root, texts)) = self.launching.remove(&script) else {
             return;
@@ -185,7 +193,7 @@ impl Talk {
     }
 
     /// Событие чата со стенограммой `script`.
-    fn update(&mut self, script: PathBuf, told: ChatUpdate, fx: &mut Effects) {
+    fn update(&mut self, script: PathBuf, told: ChatUpdate, fx: &mut Fx<Talk>) {
         match told {
             ChatUpdate::Appended(text) => {
                 self.written.insert(script.clone());
@@ -223,7 +231,7 @@ impl Talk {
     }
 
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
-    fn stop_chat(&mut self, script: &Path, fx: &mut Effects) -> bool {
+    fn stop_chat(&mut self, script: &Path, fx: &mut Fx<Talk>) -> bool {
         let chat = self.chats.remove(script);
         self.permits.retain(|permit| permit.script != script);
         self.update_busy_label(fx);
@@ -232,7 +240,7 @@ impl Talk {
     }
 
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
-    fn update_busy_label(&mut self, fx: &mut Effects) {
+    fn update_busy_label(&mut self, fx: &mut Fx<Talk>) {
         let chatting = self.chats.values().any(|(_, turns)| *turns > 0);
         fx.push(Effect::Busy(Work::Set(BackgroundWork::Chatting, chatting)));
     }
@@ -245,12 +253,12 @@ pub(crate) fn is_script(path: &Path) -> bool {
 
 /// Ctrl+Shift+L: сохранённые чаты списком в панели файлов, свежие сверху; список приходит
 /// событием `Chats`.
-fn list_chats(fx: &mut Effects) {
+fn list_chats(fx: &mut Fx<Talk>) {
     let Some(home) = chat::home() else {
         return;
     };
     fx.push(Effect::Busy(Work::Start(BackgroundWork::Searching)));
-    fx.background(move || {
+    fx.legacy_background(move || {
         let files = fs::read_dir(home).into_iter().flatten().flatten();
         let mut chats: Vec<_> = files
             .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
@@ -273,6 +281,7 @@ fn first_line(path: &Path) -> Option<String> {
 }
 
 /// Чаты Claude: работающие процессы и запросы разрешений.
+#[derive(Debug)]
 pub(crate) struct Talk {
     /// Очередь событий окна: в неё пишут процессы чатов.
     proxy: crate::app::Proxy,
@@ -320,6 +329,7 @@ impl Talk {
 }
 
 /// Запрос разрешения от чата.
+#[derive(Debug)]
 pub(crate) struct PermissionRequest {
     /// Стенограмма чата.
     pub(crate) script: PathBuf,
@@ -355,22 +365,47 @@ impl Talk {
     }
 }
 
+/// Имя срока в трассе.
+const RETEXT_DEADLINE: &str = "перепись стенограмм";
+
 impl crate::app::Component for Talk {
-    fn name(&self) -> &'static str {
-        "talk"
+    const PART: crate::app::Part = crate::app::Part::Talk;
+    type Msg = Claude;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, fx);
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Перепись текста дописанных стенограмм.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.rehighlight_at
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.rehighlight_at.map(|at| (at, RETEXT_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         fx.push(crate::app::Effect::Retext(self.take_written()));
     }
 
     /// Готовящиеся и ждущие вкладки чаты забываются; работающие остаются.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.launching.clear();
         self.waiting.clear();
     }
@@ -397,25 +432,23 @@ mod tests {
     #[test]
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
-        app.chrome
+        app.parts
+            .chrome
             .tune(|settings| settings.claude = "/nonexistent/claude".into());
         let dir = crate::infra::util::TempDir::new("talk");
         let script = dir.join("chat.md");
         fs::write(&script, "# чат\n").unwrap();
         let buffer = Buffer::open(&script).unwrap();
-        (app.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
+        (app.parts.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
         app.show(buffer);
-        assert!(app.talk.waiting.is_empty());
+        assert!(app.parts.talk.waiting.is_empty());
         // Второе сообщение до готовности запуска ждёт его.
-        let command = app.chrome.settings().claude.clone();
-        (app.talk).launch_chat(
-            script.clone(),
-            Path::new("/"),
-            "ещё",
-            &command,
-            &mut Effects::default(),
+        let command = app.parts.chrome.settings().claude.clone();
+        app.within(
+            |parts| &mut parts.talk,
+            |talk, fx| talk.launch_chat(script.clone(), Path::new("/"), "ещё", &command, fx),
         );
-        assert_eq!(app.talk.launching[&script].1, ["привет", "ещё"]);
+        assert_eq!(app.parts.talk.launching[&script].1, ["привет", "ещё"]);
         let launch = loop {
             match events.recv_timeout(Duration::from_secs(10)) {
                 Ok(Event::Claude(ClaudeEvent::Launched(launched, launch)))
@@ -432,10 +465,11 @@ mod tests {
             launch,
             open: true,
         });
-        assert!(app.talk.launching.is_empty() && app.talk.chats.is_empty());
+        assert!(app.parts.talk.launching.is_empty() && app.parts.talk.chats.is_empty());
         // Чат запускался: команды нет, и ошибка запуска видна в строке статуса.
         assert!(
-            app.notice
+            app.parts
+                .notice
                 .text()
                 .is_some_and(|notice| notice.contains("claude"))
         );

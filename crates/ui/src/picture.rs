@@ -9,6 +9,16 @@ pub struct Picture {
     pub frames: Vec<(Vec<u32>, u32)>,
 }
 
+impl std::fmt::Debug for Picture {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Picture")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("frames", &self.frames.len())
+            .finish_non_exhaustive()
+    }
+}
+
 impl Picture {
     /// Кадр анимации на момент `elapsed` от её начала (по кругу) и сколько ему ещё стоять;
     /// `None` - картинка не анимирована.

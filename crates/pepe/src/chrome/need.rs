@@ -69,6 +69,7 @@ pub(crate) enum Again {
 }
 
 /// Окошко нехватки; `terminal` - команда установки скопирована для терминала.
+#[derive(Debug)]
 pub(crate) struct Asked {
     pub(crate) lack: Lack,
     pub(crate) again: Again,
@@ -85,6 +86,7 @@ pub(crate) enum Installed {
 }
 
 /// Нехватки окна: отменённые до перезапуска, серверы, которые можно ставить, установщик.
+#[derive(Debug)]
 pub(crate) struct Needs {
     pub(super) declined: HashSet<Lack>,
     pub(super) allowed: HashSet<&'static str>,
@@ -276,15 +278,15 @@ mod tests {
         let look =
             |name: &str| (!absent.contains(&name)).then(|| PathBuf::from("/usr/bin").join(name));
         let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
-        let servers = registry::entries(&app.chrome.settings().servers);
+        let servers = registry::entries(&app.parts.chrome.settings().servers);
         let needs =
             environment::check_environment("claude", &servers, look, grammar, Path::new("/d"));
-        app.chrome.setup.needs = Some(needs);
+        app.parts.chrome.setup.needs = Some(needs);
     }
 
     /// Открытое окошко нехватки, закрытое для ответа.
     fn asked(app: &mut App) -> Option<Asked> {
-        match app.chrome.modal.take()?.kind {
+        match app.parts.chrome.modal.take()?.kind {
             Kind::Need(asked) => Some(asked),
             _ => None,
         }
@@ -294,7 +296,9 @@ mod tests {
     fn seven_z() -> (App, Receiver<Event>, PathBuf) {
         let (mut app, events) = crate::app::tests::headless();
         let archive = PathBuf::from("/pepe-absent/a.7z");
-        app.viewers.archive_opened(archive.clone(), Format::SevenZ);
+        app.parts
+            .viewers
+            .archive_opened(archive.clone(), Format::SevenZ);
         surveyed(&mut app, &["7z"]);
 
         (app, events, archive)
@@ -310,17 +314,17 @@ mod tests {
             package: "p7zip-full",
         };
         assert_eq!(asked.lack.missing, missing);
-        assert!(!app.viewers.archive(&archive).unwrap().unpacking);
+        assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
         app.need_press(asked, BACK);
         app.unpack_archive(archive.clone());
-        assert!(app.chrome.modal.is_none());
-        assert!(!app.viewers.archive(&archive).unwrap().unpacking);
+        assert!(app.parts.chrome.modal.is_none());
+        assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
     }
 
     #[test]
     fn action_repeats_by_itself_after_install() {
         let (mut app, events, archive) = seven_z();
-        app.chrome.need.install = |_| Installed::Done;
+        app.parts.chrome.need.install = |_| Installed::Done;
         app.unpack_archive(archive.clone());
         let asked = asked(&mut app).expect("окошко нехватки");
         app.need_press(asked, GO);
@@ -335,25 +339,25 @@ mod tests {
             }
         };
         app.installed(lack, again, installed);
-        assert_eq!(app.chrome.lacks("7z"), Some(false));
-        assert!(app.viewers.archive(&archive).unwrap().unpacking);
+        assert_eq!(app.parts.chrome.lacks("7z"), Some(false));
+        assert!(app.parts.viewers.archive(&archive).unwrap().unpacking);
     }
 
     #[test]
     fn missing_server_asks_before_installing_and_cancel_leaves_the_language_without_it() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
-        app.files.open_project(PathBuf::from("/pepe-absent"));
+        app.parts.files.open_project(PathBuf::from("/pepe-absent"));
         // Пока окружение не проверено, сервер ждёт.
         app.prepare_server(Language::Php);
-        assert!(app.chrome.modal.is_none() && !app.busy.has(BackgroundWork::Providing));
+        assert!(app.parts.chrome.modal.is_none() && !app.parts.busy.has(BackgroundWork::Providing));
         surveyed(&mut app, &["phpantom_lsp"]);
         app.prepare_server(Language::Php);
-        assert!(!app.busy.has(BackgroundWork::Providing));
+        assert!(!app.parts.busy.has(BackgroundWork::Providing));
         let asked = asked(&mut app).expect("окошко нехватки");
         assert_eq!(asked.lack.missing, Missing::Server("PHPantom"));
         app.need_press(asked, BACK);
         app.prepare_server(Language::Php);
-        assert!(app.chrome.modal.is_none() && !app.busy.has(BackgroundWork::Providing));
+        assert!(app.parts.chrome.modal.is_none() && !app.parts.busy.has(BackgroundWork::Providing));
     }
 
     #[test]

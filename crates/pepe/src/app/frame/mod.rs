@@ -36,7 +36,7 @@ impl App {
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// родителям и наследникам. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::TextDecorations {
-        let parsed = self.lang.text_facts(editor.buffer().path());
+        let parsed = self.parts.lang.text_facts(editor.buffer().path());
 
         parsed.map_or_else(Default::default, |parsed| paint::TextDecorations {
             foldable: Arc::clone(&parsed.foldable),
@@ -52,26 +52,33 @@ impl App {
     pub(crate) fn decor(&self, editor: &Editor) -> paint::TextDecorations {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.lang.text_facts(path) {
+        if let Some(parsed) = self.parts.lang.text_facts(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
                 .map(|known| Arc::clone(&known.tokens));
         }
-        (decor.problems, decor.starts) = self.lang.underlined(path).cloned().unwrap_or_default();
+        (decor.problems, decor.starts) = self
+            .parts
+            .lang
+            .underlined(path)
+            .cloned()
+            .unwrap_or_default();
         decor.link = self
+            .parts
             .lang
             .link()
             .filter(|(file, _)| *file == path)
             .map(|(_, word)| word);
         let shown = self
+            .parts
             .tabs
-            .get(self.tabs.active())
+            .get(self.parts.tabs.active())
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
-            decor.marks = self.find.found();
-            decor.note = crate::lang::git_facts::note(&self.tabs, &self.lang);
-            decor.changed = crate::lang::git_facts::changed(&self.tabs, &self.lang);
+            decor.marks = self.parts.find.found();
+            decor.note = crate::lang::git_facts::note(&self.parts.tabs, &self.parts.lang);
+            decor.changed = crate::lang::git_facts::changed(&self.parts.tabs, &self.parts.lang);
         }
 
         decor
@@ -81,38 +88,40 @@ impl App {
     /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
     pub(crate) fn caret_drawn(&self) -> bool {
         let text = self
+            .parts
             .tabs
             .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
 
-        text && !self.files.browsing()
-            && !self.chrome.setup_shown()
-            && (!self.find.grepping() || self.find.peeking())
+        text && !self.parts.files.browsing()
+            && !self.parts.chrome.setup_shown()
+            && (!self.parts.find.grepping() || self.parts.find.peeking())
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         let drawn = self.caret_drawn();
-        self.blink.frame(drawn, now);
-        let spun = self.busy.spinner_frame().map(|(frame, _)| frame);
-        self.busy.spin_drawn(spun);
+        self.parts.blink.frame(drawn, now);
+        let spun = self.parts.busy.spinner_frame().map(|(frame, _)| frame);
+        self.parts.busy.spin_drawn(spun);
         self.derive();
         let gliding = self.animate_lists(now)
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.animate_tabs(now);
-        let rolled = self.tabs.rolled();
+        let rolled = self.parts.tabs.rolled();
         // Сколько колонок вкладки уходит за край: столько можно листать вбок.
         let room = self.sheet(rolled).and_then(|(area, scale)| {
-            let editor = self.tabs.get(rolled)?;
+            let editor = self.parts.tabs.get(rolled)?;
             let visible = self.painter.text_columns(area.width, scale, editor);
 
             Some(editor.buffer().longest_line() as f64 - visible)
         });
-        let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
-        let text = (self.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
-        self.tabs
+        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
+        let text = (self.parts.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
+        self.parts
+            .tabs
             .glide(now, (rolled, room), (held, text), bar_alpha);
 
         gliding
@@ -122,17 +131,22 @@ impl App {
     /// ряды вкладок.
     pub(crate) fn derive(&mut self) {
         let blamed =
-            crate::lang::git_facts::authors(&self.review, &self.tabs, &self.lang).is_some();
+            crate::lang::git_facts::authors(&self.parts.review, &self.parts.tabs, &self.parts.lang)
+                .is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self
+            .parts
             .tabs
             .shown()
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview = self.viewers.preview_shown() && previewed && !self.find.grepping();
+        self.split.preview =
+            self.parts.viewers.preview_shown() && previewed && !self.parts.find.grepping();
         self.split.viewer = self.viewing();
-        self.split.crumbs = !self.find.grepping() && self.has_crumbs(self.tabs.active());
+        self.split.crumbs =
+            !self.parts.find.grepping() && self.has_crumbs(self.parts.tabs.active());
         self.split.island = self
+            .parts
             .tabs
             .shown()
             .is_some_and(|editor| crate::viewers::preview::is_table(editor.buffer().path()));
@@ -142,17 +156,17 @@ impl App {
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     pub(crate) fn bar(&self, now: Instant) -> u32 {
-        if self.tabs.shown().is_none() {
+        if self.parts.tabs.shown().is_none() {
             return 0;
         }
-        let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
+        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
 
-        bar_alpha(held, self.tabs.scrolled().map(|at| now - at))
+        bar_alpha(held, self.parts.tabs.scrolled().map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.
     pub(crate) fn frame_now(&self, path: &Path) -> Option<(usize, Duration)> {
-        let view = self.viewers.picture(path)?;
+        let view = self.parts.viewers.picture(path)?;
 
         view.picture.frame_at(view.since.elapsed())
     }
@@ -162,10 +176,10 @@ impl App {
         let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
-        let mut gliding = self.find.animate_list_scroll(now, hits_page, page);
-        gliding |= self.chrome.step_menu(now);
+        let mut gliding = self.parts.find.animate_list_scroll(now, hits_page, page);
+        gliding |= self.parts.chrome.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
-        gliding | self.files.animate_scroll(now, tree_page)
+        gliding | self.parts.files.animate_scroll(now, tree_page)
     }
 }
 
@@ -253,11 +267,11 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(app.caret_drawn());
-        app.chrome.set_setup(Some((0, 0)));
+        app.parts.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
-        app.chrome.set_setup(None);
+        app.parts.chrome.set_setup(None);
         app.open_prompt(Prompt::new(PromptKind::Grep, String::new()));
-        assert!(app.find.grepping() && !app.caret_drawn());
+        assert!(app.parts.find.grepping() && !app.caret_drawn());
     }
 
     #[test]

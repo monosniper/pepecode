@@ -57,6 +57,7 @@ impl Format {
 }
 
 /// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
+#[derive(Debug)]
 pub struct Listing {
     /// Путь файла в архиве и подпись его размера.
     pub entries: Vec<(String, String)>,

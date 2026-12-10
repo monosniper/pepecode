@@ -1,8 +1,9 @@
 //! Сообщение строки статуса до следующего действия и его вид.
 
+use crate::app::ask::Never;
 use crate::paint::Tone;
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Notice {
     text: Option<String>,
     tone: Tone,
@@ -30,17 +31,45 @@ impl Notice {
 }
 
 impl crate::app::Component for Notice {
-    fn name(&self) -> &'static str {
-        "notice"
+    const PART: crate::app::Part = crate::app::Part::Notice;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.text = None;
     }
 }

@@ -2,6 +2,7 @@
 //! вопрос с задержкой после записи, изменений на диске и в `.git` (подряд идущие сливаются
 //! в один), разбор вывода `--porcelain=v2 -z`.
 
+use crate::app::ask::Never;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -12,7 +13,7 @@ use pepe_ui::git_status::{GitStatus, GitStatuses};
 
 use super::git;
 use crate::{
-    app::{Effects, Event, VcsEvent},
+    app::{Event, Fx, VcsEvent},
     infra::{answers::Key, process::LOCAL},
 };
 
@@ -41,7 +42,7 @@ impl super::Vcs {
 
     /// Спрашивает у git в фоновом потоке состояния файлов проекта; ответ приходит событием
     /// `Statuses`: известный - сразу, свежий - следом, если другой.
-    pub(super) fn git_status(&mut self, fx: &mut Effects) {
+    pub(super) fn git_status(&mut self, fx: &mut Fx<super::Vcs>) {
         self.status_due = None;
         if !self.has_project() || self.base.is_some() {
             return;
@@ -120,22 +121,47 @@ pub(super) fn of_letter(letter: &str) -> GitStatus {
     }
 }
 
+/// Имя срока в трассе.
+const STATUS_DEADLINE: &str = "состояния файлов";
+
 impl crate::app::Component for super::Vcs {
-    fn name(&self) -> &'static str {
-        "vcs"
+    const PART: crate::app::Part = crate::app::Part::Vcs;
+    type Msg = super::Git;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, fx);
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Вопрос о состояниях файлов: изменения подряд сливаются в один.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.status_due
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.status_due.map(|at| (at, STATUS_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.git_status(fx);
     }
 
     /// Ожидание списка изменённых файлов, отложенный вопрос и чтение веток забываются.
-    fn reset_after_panic(&mut self, _: &mut Effects) {
+    fn reset_after_panic(&mut self) {
         (self.listing_review, self.status_due, self.branching) = (false, None, false);
     }
 }

@@ -19,6 +19,7 @@ impl Match {
 }
 
 /// Набранное, подготовленное один раз на запрос: строчными и с признаком заглавных.
+#[derive(Debug)]
 pub struct Query<'a> {
     typed: &'a str,
     wanted: Vec<char>,

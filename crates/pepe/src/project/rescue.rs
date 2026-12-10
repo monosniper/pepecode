@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::{Effect, Effects, Event, ProjectEvent};
+use crate::app::{Effect, Event, Fx, ProjectEvent};
 use crate::project::{
     rescue_files::{self, RescuedFile},
     session::Session,
@@ -19,12 +19,12 @@ impl Session {
 
     /// Ищет в фоне сохранённое после сбоя для открытого проекта; оно приходит событием
     /// `RescueFound`.
-    pub(super) fn recall_rescued(&self, fx: &mut Effects) {
+    pub(super) fn recall_rescued(&self, fx: &mut Fx<super::session::Session>) {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
         let root = self.root.clone();
-        fx.background(move || {
+        fx.legacy_background(move || {
             Event::Project(ProjectEvent::RescueFound(root, rescue_files::read(&dir)))
         });
     }
@@ -32,7 +32,7 @@ impl Session {
     /// Сохранённое после сбоя: найденное для проекта `root` - вопрос, восстановить или
     /// отбросить; выбранное восстановить - вкладками с несохранённым текстом (файлы
     /// восстановления остаются до записи файла); отброшенное и записанное - забыть.
-    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Effects) {
+    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::session::Session>) {
         match message {
             Rescue::Found(root, found) => {
                 if root == self.root && !found.is_empty() {
@@ -70,6 +70,7 @@ impl Session {
 }
 
 /// Сообщение о сохранённом после сбоя.
+#[derive(Debug)]
 pub(crate) enum Rescue {
     /// Найдено сохранённое для проекта с этим корнем.
     Found(PathBuf, Vec<RescuedFile>),
@@ -94,16 +95,16 @@ mod tests {
         let path = home.join("a.txt");
         std::fs::write(&path, "диск").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.tabs.push(pepe_core::Editor::new(
+        app.parts.tabs.push(pepe_core::Editor::new(
             pepe_core::Buffer::open(&path).unwrap(),
         ));
-        app.session.rescue_home = Some(home.join("recovery"));
-        app.files.open_project(home.to_path_buf());
+        app.parts.session.rescue_home = Some(home.join("recovery"));
+        app.parts.files.open_project(home.to_path_buf());
         app.project(crate::project::welcome::Project::Opened(home.to_path_buf()));
-        app.tabs.apply(0, Command::Insert("правка ".into()));
+        app.parts.tabs.apply(0, Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
-        assert_eq!(app.notice.text(), Some(crate::infra::guard::NOTICE));
-        let dir = app.session.rescue_dir().unwrap();
+        assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
+        let dir = app.parts.session.rescue_dir().unwrap();
         let found = rescue_files::read(&dir);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].text, "правка диск");
@@ -113,12 +114,12 @@ mod tests {
         // Вкладка с прочитанным с диска текстом получает восстановленный и остаётся
         // несохранённой.
         let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
-        app.tabs.put(0, fresh);
+        app.parts.tabs.put(0, fresh);
         app.project(crate::project::welcome::Project::Rescue(Rescue::Restore(
             found,
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");
-        assert!(app.tabs[0].is_dirty());
-        assert!(app.session.rescued.is_empty());
+        assert!(app.parts.tabs[0].is_dirty());
+        assert!(app.parts.session.rescued.is_empty());
     }
 }

@@ -16,19 +16,19 @@ impl App {
     /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.tabs.any_dirty() {
+        if self.parts.tabs.any_dirty() {
             let save = self.painter.key(pepe_ui::keys::Act::FileSave);
             return self.show_notice(Phrase::SaveBeforeProject(&save).to_string());
         }
         self.keep(crate::project::session::SaveTiming::Now);
-        let all: Vec<PathBuf> = (self.tabs.iter())
+        let all: Vec<PathBuf> = (self.parts.tabs.iter())
             .map(|editor| editor.buffer().path().to_owned())
             .collect();
         self.drop_tabs(&all);
-        self.tabs.reset_panes();
+        self.parts.tabs.reset_panes();
         self.hide_listing();
         self.close_setup();
-        self.history.clear();
+        self.parts.history.clear();
         self.painter.forget_rows();
         self.open_project(root);
     }
@@ -39,23 +39,23 @@ impl App {
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
         // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.lang.forget_checks();
+        self.parts.lang.forget_checks();
         self.stop_servers();
-        self.find.forget_project();
-        self.files.open_project(root.clone());
+        self.parts.find.forget_project();
+        self.parts.files.open_project(root.clone());
         self.show_panel();
         self.split.project = true;
         self.list(root.clone(), false);
-        self.session.set_read(false);
-        self.session.forget_places();
+        self.parts.session.set_read(false);
+        self.parts.session.forget_places();
         self.recall_session();
         self.git(crate::vcs::Git::Project(root.clone()));
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.survey_project();
-        self.send(|app| &mut app.session, welcome::Project::Opened(root));
+        self.send(welcome::Project::Opened(root));
         if let Some(surface) = &self.surface {
-            surface.window().set_title(&self.files.title());
+            surface.window().set_title(&self.parts.files.title());
         }
         self.point();
         self.update_cursor_icon();
@@ -69,7 +69,7 @@ impl App {
         Some(
             crate::platform::state()?
                 .join("sessions")
-                .join(session_name(self.files.tree().root())),
+                .join(session_name(self.parts.files.tree().root())),
         )
     }
 
@@ -80,17 +80,18 @@ impl App {
     /// закрытых файлов (`place`). Сеанса
     /// нет у окна просмотра ветки и пока прошлый сеанс не прочитан: его бы затёрло пустым.
     pub(crate) fn session_state(&self) -> Option<(PathBuf, Vec<u8>)> {
-        let ready =
-            self.files.has_project() && self.review.base().is_none() && self.session.is_read();
+        let ready = self.parts.files.has_project()
+            && self.parts.review.base().is_none()
+            && self.parts.session.is_read();
         let session = self.session().filter(|_| ready)?;
-        let mut text = self.files.session_text();
-        text.extend(self.tabs.session_text());
+        let mut text = self.parts.files.session_text();
+        text.extend(self.parts.tabs.session_text());
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }
         text.extend(crate::project::places::places_text(
-            &self.session,
-            &self.tabs,
+            &self.parts.session,
+            &self.parts.tabs,
         ));
 
         Some((session, text))
@@ -103,7 +104,7 @@ impl App {
     /// отложенная проверка не ставится.
     pub(crate) fn keep(&mut self, when: SaveTiming) {
         let now = when != SaveTiming::Later;
-        if !self.session.keep_now(now) {
+        if !self.parts.session.keep_now(now) {
             return;
         }
         let window = self
@@ -121,12 +122,15 @@ impl App {
             });
         let files: Vec<(PathBuf, Vec<u8>)> =
             window.into_iter().chain(self.session_state()).collect();
-        self.session.write(files, when == SaveTiming::Exit);
+        self.parts.session.write(files, when == SaveTiming::Exit);
     }
 
     /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `SessionRead`.
     pub(crate) fn recall_session(&self) {
-        let Some(session) = self.session().filter(|_| self.review.base().is_none()) else {
+        let Some(session) = self
+            .session()
+            .filter(|_| self.parts.review.base().is_none())
+        else {
             return;
         };
         let proxy = self.proxy.clone();
@@ -182,14 +186,14 @@ impl App {
             wraps,
             places,
         } = resume;
-        self.session.set_read(true);
-        self.session.resume_places(places);
+        self.parts.session.set_read(true);
+        self.parts.session.resume_places(places);
         if hidden && self.split.panel != 0.0 {
             self.flip_panel();
         }
-        self.files.unfold_later(dirs);
+        self.parts.files.unfold_later(dirs);
         self.unfold();
-        let fresh = self.tabs.is_empty() && !self.busy.opening();
+        let fresh = self.parts.tabs.is_empty() && !self.parts.busy.opening();
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);
@@ -200,8 +204,8 @@ impl App {
             share: share.filter(|_| fresh),
             encodings,
         };
-        self.tabs.resume(tabs.clone(), layout);
-        self.tabs.resume_wraps(wraps);
+        self.parts.tabs.resume(tabs.clone(), layout);
+        self.parts.tabs.resume_wraps(wraps);
         let how = crate::editor::jump::JumpOptions {
             skip_history: true,
             ..Default::default()

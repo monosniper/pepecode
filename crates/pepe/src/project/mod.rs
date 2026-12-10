@@ -174,24 +174,26 @@ mod tests {
     #[test]
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
-        app.tabs.apply(0, pepe_core::Command::Insert("b".into()));
+        app.parts
+            .tabs
+            .apply(0, pepe_core::Command::Insert("b".into()));
         let chosen = Some(PathBuf::from("/pepe-chosen"));
         app.project(welcome::Project::Chosen {
             chosen,
             open: false,
         });
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
-        assert!(!app.files.has_project());
-        assert_eq!(app.tabs.len(), 1);
+        assert!(!app.parts.files.has_project());
+        assert_eq!(app.parts.tabs.len(), 1);
     }
 
     /// Окно без проекта со стартовым экраном недавних `/a`, `/b`, `/c`; выбран `/b`.
     fn welcome() -> crate::app::App {
         let (mut app, _events) = crate::app::tests::headless();
-        app.session.recent = ["/a", "/b", "/c"]
+        app.parts.session.recent = ["/a", "/b", "/c"]
             .map(|path| (PathBuf::from(path), path.to_owned()))
             .into();
-        app.session.picked = 2;
+        app.parts.session.picked = 2;
 
         app
     }
@@ -207,7 +209,7 @@ mod tests {
     }
 
     fn listed(app: &crate::app::App) -> Vec<&Path> {
-        (app.session.recent.iter())
+        (app.parts.session.recent.iter())
             .map(|(path, _)| path.as_path())
             .collect()
     }
@@ -219,15 +221,21 @@ mod tests {
         let key = |app: &mut crate::app::App, named| app.menu_key(&pressed(named));
         // Пункт меню по правой кнопке: Enter или Delete.
         fn menu(app: &mut crate::app::App, named: &str) {
-            app.mouse.set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
+            app.parts
+                .mouse
+                .set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
             app.menu_key(&crate::keymap::pressed::press::pressed(named));
         }
         let welcome_paths: [fn(&mut crate::app::App); 4] = [
             // Крестик строки.
             |app| {
-                app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
-                app.project(welcome::Project::WelcomeClick(app.mouse.hovered_target()));
+                app.parts
+                    .mouse
+                    .set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
+                app.project(welcome::Project::WelcomeClick(
+                    app.parts.mouse.hovered_target(),
+                ));
             },
             // Delete на выбранной строке.
             forget_picked,
@@ -239,13 +247,13 @@ mod tests {
             forget(&mut app);
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
             // Выбор - на соседней строке.
-            assert_eq!(app.session.picked, 2);
-            assert!(app.chrome.menu().is_none());
+            assert_eq!(app.parts.session.picked, 2);
+            assert!(app.parts.chrome.menu().is_none());
         }
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
             let mut app = welcome();
-            app.files.open_project(PathBuf::from("/x"));
+            app.parts.files.open_project(PathBuf::from("/x"));
             let (rows, projects) = app.project_rows();
             let mut menu = crate::chrome::menu::Menu::new(
                 (0.0, 0.0),
@@ -259,10 +267,10 @@ mod tests {
                 false => app.forget_menu_row(1),
             }
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
-            let menu = app.chrome.menu().unwrap();
+            let menu = app.parts.chrome.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.chrome.pick_menu_row(2);
+            app.parts.chrome.pick_menu_row(2);
             key(&mut app, "Delete");
             assert_eq!(listed(&app).len(), 2);
         }
@@ -271,17 +279,17 @@ mod tests {
     #[test]
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
-        app.files.open_project(PathBuf::from("/b"));
+        app.parts.files.open_project(PathBuf::from("/b"));
         app.forget_recent(PathBuf::from("/b"));
         assert_eq!(listed(&app).len(), 3);
-        app.files.open_project(PathBuf::new());
-        app.session.picked = 3;
+        app.parts.files.open_project(PathBuf::new());
+        app.parts.session.picked = 3;
         app.forget_recent(PathBuf::from("/c"));
-        assert_eq!(app.session.picked, 2);
+        assert_eq!(app.parts.session.picked, 2);
         forget_picked(&mut app);
         forget_picked(&mut app);
         assert_eq!(listed(&app), Vec::<&Path>::new());
-        assert_eq!(app.session.picked, 0);
+        assert_eq!(app.parts.session.picked, 0);
     }
 
     #[test]

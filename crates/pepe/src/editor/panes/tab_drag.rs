@@ -34,7 +34,7 @@ pub(crate) struct TabDrag {
 pub(crate) type Strip = (paint::Area, bool, Range<usize>, usize);
 
 /// Вкладки во время протяжки и после неё.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TabDragAnimation {
     /// Сдвиг каждой вкладки общего ряда по горизонтали и вертикали, в пикселях.
     pub(crate) shifts: Vec<(f32, f32)>,

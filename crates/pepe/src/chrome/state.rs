@@ -1,6 +1,7 @@
 //! Состояние обвязки окна: действующие настройки и их экран, всплывающий список, модальное
 //! окошко и его сдвиг, место, открывшее открытое, скрытые виды мест.
 
+use crate::app::ask::Never;
 use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
@@ -12,6 +13,7 @@ use crate::chrome::{
 };
 use crate::editor::pointer::Clicks;
 
+#[derive(Debug)]
 pub(crate) struct Chrome {
     /// Настройки, которые сейчас действуют.
     pub(super) settings: Settings,
@@ -144,22 +146,49 @@ impl Chrome {
 }
 
 impl crate::app::Component for Chrome {
-    fn name(&self) -> &'static str {
-        "chrome"
+    const PART: crate::app::Part = crate::app::Part::Chrome;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<std::time::Instant> {
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+    fn on_deadline(
+        &mut self,
+        _: std::time::Instant,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
 
     /// Окошки, меню и экран настроек закрываются; настройки остаются.
-    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         (self.menu, self.modal, self.opener, self.moving) = (None, None, None, None);
         self.dialog_shift = (0.0, 0.0);
         self.setup.shown = None;
         self.setup.keys.leave();
-        fx.redraw();
     }
 }

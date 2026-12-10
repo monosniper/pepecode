@@ -403,6 +403,17 @@ pub struct Snapshot {
     revision: u64,
 }
 
+/// Сводка: файл, номер текста, кодировка; сам текст не печатается.
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Snapshot")
+            .field("path", &self.path)
+            .field("revision", &self.revision)
+            .field("encoding", &self.encoding)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Snapshot {
     /// Номер текста снимка, см. `Buffer::revision`.
     pub fn revision(&self) -> u64 {

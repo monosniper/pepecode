@@ -126,7 +126,7 @@ mod tests {
         use crate::lsp::language_servers::{PendingRequest, Places};
         let from = pepe_core::Cursor { line: 1, column: 9 };
         app.define_at(Places::References, None, from);
-        let service = app.lsp.service(command).unwrap();
+        let service = app.parts.lsp.service(command).unwrap();
         let mut asked = service.asked.iter();
         let id = asked.find(|(_, asked)| matches!(asked, PendingRequest::Places(..)));
 
@@ -156,12 +156,12 @@ mod tests {
         });
         let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        let file = app.tabs[0].buffer().path().to_owned();
+        let file = app.parts.tabs[0].buffer().path().to_owned();
         let at = |line: usize| {
             let place = json!({"line": line, "character": 0});
             json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
         };
-        let lines = |app: &crate::app::App| match &app.chrome.menu().unwrap().kind {
+        let lines = |app: &crate::app::App| match &app.parts.chrome.menu().unwrap().kind {
             crate::chrome::menu::Kind::Places { places, .. } => places
                 .iter()
                 .map(|(_, place)| place.line)
@@ -178,11 +178,11 @@ mod tests {
         let (server, message) = cached(&events).expect("ответ из кэша сразу");
         app.server_replied(server, message);
         assert_eq!(lines(&app), [2, 3]);
-        app.chrome.pick_menu_row(1);
+        app.parts.chrome.pick_menu_row(1);
         // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert_eq!(lines(&app), [4, 2, 3]);
-        assert_eq!(app.chrome.menu().unwrap().picked, 2);
+        assert_eq!(app.parts.chrome.menu().unwrap().picked, 2);
         // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
         app.close_menu();
         let (id, _) = ask_usages(&mut app, &command);
@@ -190,9 +190,11 @@ mod tests {
         app.server_replied(server, message);
         app.close_menu();
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
-        assert!(app.chrome.menu().is_none());
+        assert!(app.parts.chrome.menu().is_none());
         // Правка файла: ответы о проекте устарели.
-        app.tabs.apply(0, pepe_core::Command::Type(" ".into()));
+        app.parts
+            .tabs
+            .apply(0, pepe_core::Command::Type(" ".into()));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "после правки - вопрос серверу");
     }
@@ -206,7 +208,7 @@ mod tests {
         app.server_replied(server, json!({"id": id, "result": []}));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_some());
-        let other = app.tabs[0].buffer().path().with_file_name("b.php");
+        let other = app.parts.tabs[0].buffer().path().with_file_name("b.php");
         let change = crate::platform::Change {
             path: other,
             presence: false,

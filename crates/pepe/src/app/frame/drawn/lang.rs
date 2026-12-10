@@ -13,7 +13,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         select: false,
     };
     app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
-    let buffer = app.tabs[0].buffer();
+    let buffer = app.parts.tabs[0].buffer();
     let asked = (buffer.path().to_owned(), buffer.revision(), at);
     let answer = serde_json::json!({
         "signatures": [
@@ -25,7 +25,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     let answer = serde_json::from_value(answer).unwrap();
     app.answered_signature(asked, Some(answer));
     let (_, list) = frame(&mut app);
-    let theme = app.chrome.settings().theme;
+    let theme = app.parts.chrome.settings().theme;
     assert_eq!(drawn::text_color(&list, "int $b"), Some(theme.text));
     assert_eq!(drawn::text_color(&list, "f(int $a, "), Some(theme.dim));
     let hint = crate::text::Phrase::Overload(1, 2).to_string();
@@ -69,7 +69,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         "selectionRange": class, "children": [
             {"name": "b", "kind": 6, "range": method, "selectionRange": method}]}]);
     let answer = serde_json::from_value(answer).unwrap();
-    let buffer = app.tabs[0].buffer();
+    let buffer = app.parts.tabs[0].buffer();
     let (file, revision) = (buffer.path().to_owned(), buffer.revision());
     app.answered_symbols(file, revision, Some(answer));
     let inside = Cursor { line: 5, column: 8 };
@@ -112,7 +112,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         "{chevron:?} {outer:?} {inner:?}"
     );
     app.crumb_clicked(0);
-    assert_eq!(app.tabs[0].cursor(), Cursor { line: 1, column: 0 });
+    assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 1, column: 0 });
 }
 
 #[test]

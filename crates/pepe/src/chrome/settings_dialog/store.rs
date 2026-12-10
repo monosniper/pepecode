@@ -73,13 +73,13 @@ mod tests {
     fn changed_server_command_keeps_other_languages() {
         let (mut app, _events) = crate::app::tests::headless();
         let (php, rust) = (Language::Php.module(), Language::Rust.module());
-        app.lsp.provide(php, vec!["phpantom".into()]);
-        app.lsp.provide(rust, vec!["rust-analyzer".into()]);
-        let mut settings = app.chrome.settings.clone();
+        app.parts.lsp.provide(php, vec!["phpantom".into()]);
+        app.parts.lsp.provide(rust, vec!["rust-analyzer".into()]);
+        let mut settings = app.parts.chrome.settings.clone();
         settings.servers[rust].command = "ra-custom".into();
         app.apply_settings(settings, Vec::new());
-        assert!(app.lsp.server_command(php).is_some());
-        assert!(app.lsp.server_command(rust).is_none());
+        assert!(app.parts.lsp.server_command(php).is_some());
+        assert!(app.parts.lsp.server_command(rust).is_none());
     }
 
     #[test]
@@ -99,12 +99,12 @@ mod tests {
         let text = "theme = нет-такой\n";
         let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);
         app.settings_written(Ok(text.into()));
-        assert!(app.notice.text().is_some());
-        app.notice.clear();
+        assert!(app.parts.notice.text().is_some());
+        app.parts.notice.clear();
         app.configure(0);
-        assert_eq!(app.notice.text(), None);
-        app.chrome.setup.applied.clear();
+        assert_eq!(app.parts.notice.text(), None);
+        app.parts.chrome.setup.applied.clear();
         app.configure(0);
-        assert!(app.notice.text().is_some());
+        assert!(app.parts.notice.text().is_some());
     }
 }

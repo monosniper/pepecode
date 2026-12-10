@@ -27,7 +27,7 @@ pub struct Entry {
 }
 
 /// Видимая строка дерева файлов.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct Node {
     pub path: PathBuf,
     /// Число каталогов между строкой и корнем.
@@ -47,6 +47,7 @@ impl Node {
 
 /// Дерево файлов проекта: только строки раскрытых каталогов. С диска ядро не читает:
 /// содержимое каталога приносит `list`.
+#[derive(Debug)]
 pub struct Tree {
     root: PathBuf,
     nodes: Vec<Node>,

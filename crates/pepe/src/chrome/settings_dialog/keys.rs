@@ -103,6 +103,7 @@ pub(crate) struct Popup {
 }
 
 /// Состояние вкладки "Клавиши".
+#[derive(Debug)]
 pub(crate) struct KeysTab {
     field: Field,
     picked: Option<Act>,

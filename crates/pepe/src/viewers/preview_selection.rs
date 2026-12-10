@@ -8,7 +8,7 @@ use crate::paint::MarkdownSpot;
 use crate::viewers::Viewers;
 
 /// Выделение предпросмотра справа.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Selection {
     /// Файл, в предпросмотре которого выделено, начало и конец выделения.
     range: Option<(PathBuf, MarkdownSpot, MarkdownSpot)>,
@@ -114,7 +114,7 @@ mod tests {
             factor: 1.0,
             maximized: false,
         });
-        let path = app.tabs[0].buffer().path().to_owned();
+        let path = app.parts.tabs[0].buffer().path().to_owned();
         let blocks = Arc::new(crate::markdown::blocks(TEXT));
         app.previewed(path, Preview::Markdown(blocks));
         frame(&mut app);
@@ -161,7 +161,7 @@ mod tests {
     fn drag_across_blocks_selects_and_ctrl_c_copies_the_visible_text() {
         let mut app = shown();
         let (clipboard, copied) = Clipboard::headless();
-        app.board.attach(clipboard);
+        app.parts.board.attach(clipboard);
         point(&mut app, "Заголовок", 0.01);
         assert!(app.preview_press());
         point(&mut app, "fn main() {}", 0.99);
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(chosen(&app), text);
         // Выделенное - на подложке выделения, невыделенное заглавие окна - нет.
         let list = frame(&mut app);
-        let mut theme = app.chrome.settings().theme;
+        let mut theme = app.parts.chrome.settings().theme;
         let selection = *theme.color("selection").unwrap();
         let under = |text: &str| {
             let place = drawn::text(&list, text).unwrap().place;
@@ -181,7 +181,7 @@ mod tests {
         assert!(under("Заголовок") && under(" и словом.") && under("fn main() {}"));
         assert!(!under("•"));
         assert!(app.preview_copy());
-        app.board.stop();
+        app.parts.board.stop();
         let texts: Vec<String> = (copied.try_iter())
             .filter_map(|request| match request {
                 Request::Copy(text) => Some(text),
@@ -213,13 +213,13 @@ mod tests {
         point(&mut app, "ссылкой", 0.5);
         app.preview_press();
         let url = Some("https://example.org".to_owned());
-        assert_eq!(app.viewers.preview_released(), url);
+        assert_eq!(app.parts.viewers.preview_released(), url);
         // Протяжка, начатая на ссылке, - выделение.
-        app.viewers.selection.clicks.reset();
+        app.parts.viewers.selection.clicks.reset();
         point(&mut app, "ссылкой", 0.5);
         app.preview_press();
         point(&mut app, " и словом.", 0.5);
-        assert_eq!(app.viewers.preview_released(), None);
+        assert_eq!(app.parts.viewers.preview_released(), None);
         assert!(chosen(&app).contains("кой и "), "{}", chosen(&app));
     }
 }

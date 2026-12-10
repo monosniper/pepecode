@@ -24,6 +24,7 @@ fn unsupported() -> io::Error {
 pub const SYSTEM: Option<&str> = None;
 
 /// Слежка за каталогами.
+#[derive(Debug)]
 pub struct Watcher;
 
 impl Watcher {

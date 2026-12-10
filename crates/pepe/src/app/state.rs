@@ -9,16 +9,13 @@ use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
-use crate::app::Proxy;
+use crate::app::{Proxy, component::Slot};
 use crate::{
     chat::chats,
-    chrome::{busy, settings},
-    editor::{jump, layout, pointer},
+    chrome::settings,
+    editor::layout,
     files::save_and_close,
-    lsp::language_servers,
     paint::{self, Painter, Zone},
-    project::session,
-    vcs, viewers,
 };
 use layout::Split;
 use save_and_close::Guard;
@@ -50,92 +47,46 @@ pub(crate) enum PasteTarget {
 }
 
 pub(crate) struct App {
-    /// История переходов и место, на которое встанет курсор открываемого файла.
-    pub(crate) history: jump::History,
-    /// Чаты Claude: работающие процессы и запросы разрешений.
-    pub(crate) talk: chats::Talk,
-    /// Строка ввода и списки поиска: файлы проекта, найденное в файле и по проекту, предпросмотр.
-    pub(crate) find: crate::search::Finder,
-    /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
-    pub(crate) mouse: pointer::Mouse,
-    /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный
-    /// вопрос.
-    pub(crate) lsp: language_servers::Servers,
-    /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на
-    /// диске.
-    pub(crate) file_ops: crate::files::FileOps,
-    /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
-    pub(crate) session: session::Session,
-    /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
-    pub(crate) review: vcs::Vcs,
-    /// Фоновая работа и знак её хода.
-    pub(crate) busy: busy::Busy,
+    /// Компоненты. Стоят раньше окна: поток буфера обмена останавливается до закрытия дисплея и
+    /// при панике.
+    pub(crate) parts: super::Parts,
     pub(crate) painter: Painter,
-    /// Буфер обмена. Стоит раньше окна: поток буфера обмена останавливается до закрытия
-    /// дисплея и при панике.
-    pub(crate) board: crate::editor::board::Board,
-    /// Сообщение строки статуса до следующего действия.
-    pub(crate) notice: crate::chrome::notice::Notice,
-    /// Обвязка окна: настройки и их экран, всплывающий список, модальное окошко.
-    pub(crate) chrome: crate::chrome::Chrome,
-    /// Язык текста: известное о тексте файлов, разбор, замечания, проверки, подсказки, переходы.
-    pub(crate) lang: crate::lang::Lang,
-    /// Просмотрщики: виды вкладок без текста, кадр анимации, предпросмотр справа.
-    pub(crate) viewers: viewers::Viewers,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    /// Панель файлов: дерево проекта, фокус клавиш, прокрутка, протяжка строк.
-    pub(crate) files: crate::files::Files,
-    /// Вкладки: открытые файлы, показанная, панели, ряды полосы и прокрутка текста.
-    pub(crate) tabs: crate::editor::Tabs,
     pub(crate) split: Split,
-    /// Мигание курсора текста и фокус окна.
-    pub(crate) blink: crate::editor::blink::Blink,
-    pub(crate) guard: Guard,
     pub(crate) proxy: Proxy,
-    /// Череда паник и ошибка, с которой цикл событий завершается.
+    /// Череда паник, ошибка, с которой цикл событий завершается, и потоки, которые ждёт выход.
     pub(crate) fuse: crate::infra::guard::Fuse,
 }
 
-/// Компоненты `App` - один раз: по этому списку планировщик спрашивает сроки у всех.
-macro_rules! components {
-    ($($field:ident),* $(,)?) => {
-        impl App {
-            pub(super) fn components(&mut self) -> Vec<&mut dyn super::Component> {
-                vec![$(&mut self.$field),*]
-            }
-        }
-    };
-}
-
-components!(
-    history, talk, find, mouse, lsp, file_ops, session, review, busy, chrome, lang, viewers, files,
-    tabs, guard, blink, board, notice, fuse,
-);
-
 impl App {
     pub(super) fn new(settings: settings::Settings, proxy: Proxy) -> Self {
+        let chrome = crate::chrome::Chrome::new(settings.clone());
         let mut app = App {
-            history: Default::default(),
-            talk: chats::Talk::new(proxy.clone()),
-            find: Default::default(),
-            mouse: Default::default(),
-            lsp: Default::default(),
-            file_ops: Default::default(),
-            session: Default::default(),
-            review: Default::default(),
-            busy: Default::default(),
+            parts: super::Parts {
+                tabs: Slot::new(Default::default()),
+                history: Slot::new(Default::default()),
+                session: Slot::new(Default::default()),
+                guard: Slot::new(Guard::default()),
+                blink: Slot::new(Default::default()),
+                busy: Slot::new(Default::default()),
+                notice: Slot::new(Default::default()),
+                lang: Slot::new(crate::lang::Lang::new(
+                    crate::lang::text_analysis::highlighter(&proxy),
+                    crate::lang::text_analysis::piece_colorer(&proxy),
+                )),
+                lsp: Slot::new(Default::default()),
+                review: Slot::new(Default::default()),
+                chrome: Slot::new(chrome),
+                files: Slot::new(Default::default()),
+                file_ops: Slot::new(Default::default()),
+                find: Slot::new(Default::default()),
+                viewers: Slot::new(Default::default()),
+                talk: Slot::new(chats::Talk::new(proxy.clone())),
+                board: Slot::new(Default::default()),
+                mouse: Slot::new(Default::default()),
+            },
             painter: Painter::new(),
-            board: Default::default(),
-            notice: Default::default(),
-            lang: crate::lang::Lang::new(
-                crate::lang::text_analysis::highlighter(&proxy),
-                crate::lang::text_analysis::piece_colorer(&proxy),
-            ),
-            chrome: crate::chrome::Chrome::new(settings.clone()),
-            viewers: Default::default(),
             surface: None,
-            files: Default::default(),
-            tabs: Default::default(),
             split: Split {
                 #[cfg(test)]
                 screen: None,
@@ -155,14 +106,14 @@ impl App {
                 other_viewer: false,
                 other_crumbs: false,
             },
-            blink: Default::default(),
-            guard: Guard::default(),
             proxy,
             fuse: Default::default(),
         };
-        app.painter.set_theme(app.chrome.settings().theme);
-        app.painter.set_keys(app.chrome.settings().keymap.labels());
-        app.painter.set_code_zoom(app.chrome.settings().code_zoom());
+        app.painter.set_theme(app.parts.chrome.settings().theme);
+        app.painter
+            .set_keys(app.parts.chrome.settings().keymap.labels());
+        app.painter
+            .set_code_zoom(app.parts.chrome.settings().code_zoom());
 
         app
     }
@@ -170,20 +121,21 @@ impl App {
     /// Указатель над самой вкладкой: в области редактора, и её не закрывают окошки поиска,
     /// всплывающий список, вопрос о файле или настройки.
     pub(crate) fn pane_free(&self) -> bool {
-        self.mouse.zone() == Zone::Pane
-            && !self.find.grepping()
-            && !self.find.listing_modal()
-            && self.chrome.menu().is_none()
+        self.parts.mouse.zone() == Zone::Pane
+            && !self.parts.find.grepping()
+            && !self.parts.find.listing_modal()
+            && self.parts.chrome.menu().is_none()
             && self.question().is_none()
-            && !self.chrome.setup_shown()
+            && !self.parts.chrome.setup_shown()
     }
 
     /// Закрывает вкладку файла `path`, если она без правок.
     pub(crate) fn drop_if_clean(&mut self, path: &Path) {
         if let Some(index) = self
+            .parts
             .tabs
             .index_of(path)
-            .filter(|&index| !self.tabs[index].is_dirty())
+            .filter(|&index| !self.parts.tabs[index].is_dirty())
         {
             self.remove_tab(index);
         }

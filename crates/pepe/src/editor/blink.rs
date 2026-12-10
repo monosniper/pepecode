@@ -1,13 +1,13 @@
 //! Мигание курсора текста: окно в фокусе, с какого времени курсор мигает, виден ли он в
 //! последнем кадре и когда сменится фаза.
 
+use crate::app::ask::Never;
 use std::time::{Duration, Instant};
-
-use crate::app::{Component, Effects};
 
 /// Время, которое мигающий курсор виден и на которое затем скрыт.
 pub(crate) const BLINK: Duration = Duration::from_millis(530);
 
+#[derive(Debug)]
 pub(crate) struct Blink {
     focused: bool,
     /// Время последнего действия с курсором: от него отсчитывается мигание.
@@ -70,29 +70,54 @@ pub(crate) fn caret(focused: bool, elapsed: Duration) -> bool {
     !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
 }
 
-impl Component for Blink {
-    fn name(&self) -> &'static str {
-        "blink"
+/// Имя срока в трассе.
+const BLINK_DEADLINE: &str = "мигание курсора";
+
+impl crate::app::Component for Blink {
+    const PART: crate::app::Part = crate::app::Part::Blink;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    fn next_deadline(&self) -> Option<Instant> {
-        self.due
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
     }
 
-    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.due.map(|at| (at, BLINK_DEADLINE))
+    }
+
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         self.due = None;
         fx.redraw();
     }
 
-    fn reset_after_panic(&mut self, fx: &mut Effects) {
+    fn reset_after_panic(&mut self) {
         self.restart();
-        fx.redraw();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Component;
 
     #[test]
     fn caret_blinks_only_in_a_focused_window() {
@@ -109,11 +134,11 @@ mod tests {
         blink.focus(true);
         let now = blink.start;
         blink.frame(true, now);
-        assert_eq!(blink.next_deadline(), Some(now + BLINK));
+        assert_eq!(blink.next_deadline().map(|(at, _)| at), Some(now + BLINK));
         blink.frame(false, now);
-        assert_eq!(blink.next_deadline(), None);
+        assert_eq!(blink.next_deadline().map(|(at, _)| at), None);
         blink.focus(false);
         blink.frame(true, now);
-        assert_eq!(blink.next_deadline(), None);
+        assert_eq!(blink.next_deadline().map(|(at, _)| at), None);
     }
 }

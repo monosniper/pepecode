@@ -20,14 +20,15 @@ use crate::{
 impl App {
     /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
     pub(crate) fn halve(&mut self) {
-        let other = (self.tabs.panes().shown_other()).and_then(|other| self.tabs.get(other));
+        let other =
+            (self.parts.tabs.panes().shown_other()).and_then(|other| self.parts.tabs.get(other));
         self.split.halves = other.map(|_| paint::PaneSplit {
-            share: self.tabs.panes().share,
-            right: self.tabs.panes().right(self.tabs.active()),
+            share: self.parts.tabs.panes().share,
+            right: self.parts.tabs.panes().right(self.parts.tabs.active()),
         });
         self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
         self.split.other_crumbs =
-            (self.tabs.panes().shown_other()).is_some_and(|other| self.has_crumbs(other));
+            (self.parts.tabs.panes().shown_other()).is_some_and(|other| self.has_crumbs(other));
         if let Some(halves) = self.split.halves {
             self.painter.side(halves.right);
         }
@@ -35,10 +36,12 @@ impl App {
 
     /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
     pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
-        let Some(other) = self.tabs.panes().shown_other() else {
+        let Some(other) = self.parts.tabs.panes().shown_other() else {
             return;
         };
-        if right.is_some_and(|right| right == self.tabs.panes().right(self.tabs.active())) {
+        if right
+            .is_some_and(|right| right == self.parts.tabs.panes().right(self.parts.tabs.active()))
+        {
             return;
         }
         self.switch_tab(other);
@@ -58,7 +61,7 @@ impl App {
         &mut self,
         step: impl FnOnce(&mut Panes, &mut Vec<pepe_core::Editor>, &mut usize) -> bool,
     ) -> bool {
-        if !self.tabs.rearrange(step) {
+        if !self.parts.tabs.rearrange(step) {
             return false;
         }
         self.focus(false);
@@ -83,13 +86,16 @@ impl App {
     /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
     /// же, где клавиши, - вкладка переезжает. Номер вкладки после этого.
     pub(crate) fn aside_open(&mut self, index: usize) -> usize {
-        let path = self.tabs[index].buffer().path().to_owned();
-        let asked = self.tabs.take_aside(&path);
-        if asked && self.tabs.panes().right(index) == self.tabs.panes().right(self.tabs.active()) {
+        let path = self.parts.tabs[index].buffer().path().to_owned();
+        let asked = self.parts.tabs.take_aside(&path);
+        if asked
+            && self.parts.tabs.panes().right(index)
+                == self.parts.tabs.panes().right(self.parts.tabs.active())
+        {
             self.move_tab_to_other_pane(index, None);
         }
 
-        self.tabs.index_of(&path).unwrap_or(index)
+        self.parts.tabs.index_of(&path).unwrap_or(index)
     }
 
     /// Раскладка вслед за сменой показанной вкладки или панели: колонки, предпросмотр, ряды
@@ -111,7 +117,7 @@ impl App {
         let left = own.left.min(other.left) as f64;
         let room = (own.width + other.width) as f64;
         let share = ((x - left - gap / 2.0) / room.max(1.0)) as f32;
-        self.tabs.set_share(share);
+        self.parts.tabs.set_share(share);
         window.request_redraw();
     }
 
@@ -141,7 +147,7 @@ impl App {
         let (scale, painter) = (scale(window, self.split), &mut self.painter);
         let target =
             |tabs: &Tabs, index| tabs.drop_target(&strips, at, scale, painter, sheet, index);
-        match self.tabs.pull_drag(at, far, target) {
+        match self.parts.tabs.pull_drag(at, far, target) {
             Some(true) => self.update_cursor_icon(),
             Some(false) => {}
             None => return,
@@ -152,7 +158,7 @@ impl App {
 
     /// Указатель в окне.
     fn pointer(&self) -> (f64, f64) {
-        (self.mouse.window().x, self.mouse.window().y)
+        (self.parts.mouse.window().x, self.parts.mouse.window().y)
     }
 
     /// Полосы вкладок панелей: своя и другой, если панелей две.
@@ -160,19 +166,22 @@ impl App {
         let Some(window) = self.screen() else {
             return Vec::new();
         };
-        let (len, right) = (self.tabs.len(), self.tabs.panes().right(self.tabs.active()));
+        let (len, right) = (
+            self.parts.tabs.len(),
+            self.parts.tabs.panes().right(self.parts.tabs.active()),
+        );
         let own = (
             layout(window, self.split).tabs,
             right,
-            self.tabs.panes().span(right, len),
-            self.tabs.top(),
+            self.parts.tabs.panes().span(right, len),
+            self.parts.tabs.top(),
         );
         let other = other_layout(window, self.split).map(|other| {
             (
                 other.tabs,
                 !right,
-                self.tabs.panes().span(!right, len),
-                self.tabs.panes().other_top,
+                self.parts.tabs.panes().span(!right, len),
+                self.parts.tabs.panes().other_top,
             )
         });
 
@@ -184,13 +193,14 @@ impl App {
         let scale = self.screen().map(|window| scale(window, self.split));
         let (strips, at) = (self.strips(), self.pointer());
 
-        self.tabs
+        self.parts
+            .tabs
             .glide_tabs(now, &strips, scale, &mut self.painter, at)
     }
 
     /// Отпускание кнопки бросает протянутую вкладку в цель.
     pub(crate) fn drop_dragged_tab(&mut self) {
-        let Some((index, right, slot, targeted)) = self.tabs.dropped() else {
+        let Some((index, right, slot, targeted)) = self.parts.tabs.dropped() else {
             return;
         };
         let moved = targeted
@@ -204,7 +214,12 @@ impl App {
 
     /// Протяжка вкладки отменяется: вкладка остаётся на месте, призрак и соседи доезжают туда же.
     pub(crate) fn cancel_tab_drag(&mut self) {
-        if self.tabs.take_tab_drag().is_some_and(|drag| drag.moving) {
+        if self
+            .parts
+            .tabs
+            .take_tab_drag()
+            .is_some_and(|drag| drag.moving)
+        {
             self.arrange();
             self.redraw();
         }

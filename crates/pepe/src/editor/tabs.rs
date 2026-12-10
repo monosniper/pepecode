@@ -164,8 +164,8 @@ mod tests {
             matches!(&event, Event::File(FileEvent::Loaded(Err((path, _)))) if path.ends_with("broken.png"))
         );
         assert_eq!(crate::app::finished(&event), Some(BackgroundWork::Opening));
-        assert!(app.busy.finish(BackgroundWork::Opening));
-        assert!(!app.busy.opening());
+        assert!(app.parts.busy.finish(BackgroundWork::Opening));
+        assert!(!app.parts.busy.opening());
         // Ответ уже ушёл: второго при раскрутке нет.
         let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
         answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));

@@ -42,6 +42,14 @@ pub struct Document {
     wanted: Arc<Mutex<HashSet<Job>>>,
 }
 
+impl std::fmt::Debug for Document {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Document")
+            .field("pages", &self.pages)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Document {
     /// Просит нарисовать страницу: придёт нарисованная страница `Page`, если к тому времени она ещё нужна
     /// (`want`).

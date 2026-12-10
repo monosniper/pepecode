@@ -2,6 +2,7 @@
 //! запуск и остановка - `lifecycle`, разбор того, что сервер присылает, - `answers`. Сами
 //! вопросы о местах, словах и интерфейсах задаёт `code_nav`.
 
+use crate::app::ask::Never;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -28,7 +29,7 @@ pub(crate) use questions::ask;
 use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) enum PendingRequest {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
@@ -59,6 +60,7 @@ pub(crate) enum PendingRequest {
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
+#[derive(Debug)]
 pub(crate) struct Question {
     pub(crate) kind: Kind,
     pub(crate) language: Language,
@@ -95,6 +97,7 @@ impl Question {
 }
 
 /// Запущенный языковой сервер и то, что редактор ему уже сообщил.
+#[derive(Debug)]
 pub(crate) struct Service {
     pub(crate) server: Server,
     /// Сервер ответил на `initialize`.
@@ -112,7 +115,7 @@ pub(crate) struct Service {
 }
 
 /// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ServerCapabilities {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
     pub(crate) sync: Option<sync::PositionEncoding>,
@@ -165,7 +168,7 @@ pub(crate) const SHORT_LIFE: Duration = Duration::from_secs(60);
 pub(crate) const TYPING: Duration = Duration::from_millis(300);
 
 /// Работы сервера (индексация проекта) по его уведомлениям `$/progress`.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Indexing {
     /// Сколько работ сервер начал и не закончил.
     working: usize,
@@ -277,6 +280,7 @@ pub(crate) enum Places {
 }
 
 /// Что спрашивают о месте в тексте.
+#[derive(Debug)]
 pub(crate) enum Kind {
     /// Мест определения, реализации или использования, точка их списка и место вопроса.
     Places(Places, Spot, Cursor),
@@ -293,7 +297,7 @@ pub(crate) enum Kind {
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Servers {
     /// Запущенные языковые серверы по командам запуска и команды языков из настроек.
     services: HashMap<lsp::Program, Service>,
@@ -462,8 +466,10 @@ pub(crate) mod tests {
             abilities,
             started: Instant::now(),
         };
-        app.lsp.provide(Language::Php.module(), command.clone());
-        app.lsp.add_service(command.clone(), service);
+        app.parts
+            .lsp
+            .provide(Language::Php.module(), command.clone());
+        app.parts.lsp.add_service(command.clone(), service);
 
         command
     }
@@ -519,14 +525,14 @@ pub(crate) mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("typed.php", "<?php\n");
         let (typed, other) = (PathBuf::from("/p/typed.php"), PathBuf::from("/p/other.php"));
         let now = Instant::now();
-        app.lsp.due.insert(typed.clone(), now);
-        app.lsp.due.insert(other.clone(), now + TYPING);
+        app.parts.lsp.due.insert(typed.clone(), now);
+        app.parts.lsp.due.insert(other.clone(), now + TYPING);
         app.deadlines(now);
-        let next = crate::app::Component::next_deadline(&app.lsp);
+        let next = crate::app::Component::next_deadline(&*app.parts.lsp).map(|(at, _)| at);
         assert_eq!(next, Some(now + TYPING));
-        assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
+        assert!(!app.parts.lsp.due.contains_key(&typed) && app.parts.lsp.due.contains_key(&other));
         app.deadlines(now + TYPING);
-        assert!(app.lsp.due.is_empty());
+        assert!(app.parts.lsp.due.is_empty());
     }
 }
 
@@ -558,17 +564,42 @@ mod indexing_tests {
     }
 }
 
+/// Имя срока в трассе.
+const PAUSE_DEADLINE: &str = "пауза набора";
+
 impl crate::app::Component for Servers {
-    fn name(&self) -> &'static str {
-        "lsp"
+    const PART: crate::app::Part = crate::app::Part::Servers;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
 
     /// Ближайшая пауза набора, после которой текст уходит серверу.
-    fn next_deadline(&self) -> Option<Instant> {
-        self.due.values().min().copied()
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        (self.due.values().min()).map(|&at| (at, PAUSE_DEADLINE))
     }
 
-    fn on_deadline(&mut self, now: Instant, fx: &mut crate::app::Effects) {
+    fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         let ripe: Vec<PathBuf> = (self.due.iter())
             .filter(|&(_, &at)| at <= now)
             .map(|(path, _)| path.clone())
@@ -580,7 +611,7 @@ impl crate::app::Component for Servers {
     }
 
     /// Отложенный вопрос о местах забывается; серверы работают дальше.
-    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+    fn reset_after_panic(&mut self) {
         self.deferred_places = None;
     }
 }
