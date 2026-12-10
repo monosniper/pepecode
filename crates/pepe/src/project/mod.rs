@@ -7,39 +7,21 @@ pub(crate) mod rescue_files;
 pub(crate) mod session;
 pub(crate) mod welcome;
 
-use crate::app::{ChromeEvent, ProjectEvent};
+use crate::app::ChromeEvent;
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
+use crate::app::{App, Event, Proxy};
 use crate::infra::util::{STATE, read_regular};
 use crate::text::{Phrase, Text, t};
-use crate::{
-    app::{App, Event},
-    chrome::status::BackgroundWork,
-};
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
 
 impl App {
-    /// Читает список недавних проектов в фоновом потоке; он приходит событием `Recent`.
-    pub(crate) fn recall(&self) {
-        let proxy = self.proxy.clone();
-        proxy.spawn(move || {
-            let home = crate::platform::home().unwrap_or_default();
-            let recent = recent().into_iter().filter(|path| path.is_dir());
-            let recent = recent.map(|path| {
-                let label = crate::infra::dirs::shorten_home(&path, &home);
-
-                (path, label)
-            });
-            Event::Project(ProjectEvent::Recent(recent.collect()))
-        });
-    }
-
     /// Открыть проект в этом окне (меню проекта, стартовый экран, диалог выбора папки) -
     /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
     /// закрываются.
@@ -81,8 +63,7 @@ impl App {
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.survey_project();
-        self.session
-            .rewrite_recent(move |listed| promote(&root, listed));
+        self.send(|app| &mut app.session, welcome::Project::Opened(root));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.files.title());
         }
@@ -90,98 +71,44 @@ impl App {
         self.update_cursor_icon();
         self.redraw();
     }
+}
 
-    /// Убирает проект `root` из списка недавних - единственная точка (крестик строки, Delete,
-    /// пункт меню). Текущий проект не убирается, папка не трогается, файл списка пишется сразу.
-    /// Выбор стартового экрана и меню проекта встаёт на соседнюю строку.
-    pub(crate) fn forget_recent(&mut self, root: &Path) {
-        let recent = &mut self.session.recent;
-        let Some(index) = recent.iter().position(|(path, _)| path == root) else {
-            return;
-        };
-        if root == self.files.tree().root() {
-            return;
-        }
-        recent.remove(index);
-        // Строка 0 стартового экрана - "Открыть папку", проекты - с первой.
-        let picked = &mut self.session.picked;
-        if *picked > index + 1 {
-            *picked -= 1;
-        }
-        *picked = (*picked).min(recent.len());
-        self.reload_project_menu();
-        let root = root.to_owned();
-        self.session
-            .rewrite_recent(move |listed| without(&root, listed));
-        self.redraw();
-    }
+/// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
+/// просматривается. Без проекта кнопок нет.
+pub(crate) fn heading(files: &crate::files::Files, review: &crate::vcs::Vcs) -> (String, String) {
+    let root = files.tree().root();
+    let Some(name) = root.file_name().filter(|_| files.has_project()) else {
+        return (String::new(), String::new());
+    };
+    let branch = match (review.label(), review.base().is_some()) {
+        (Some(label), true) => label.to_owned(),
+        _ => review.head().to_owned(),
+    };
 
-    /// Надписи кнопок заголовка: имя проекта и текущая ветка, в окне просмотра - что
-    /// просматривается. Без проекта кнопок нет.
-    pub(crate) fn heading(&self) -> (String, String) {
-        let Some(name) = self
-            .files
-            .tree()
-            .root()
-            .file_name()
-            .filter(|_| self.files.has_project())
-        else {
-            return (String::new(), String::new());
-        };
-        let branch = match (self.review.label(), self.review.base().is_some()) {
-            (Some(label), true) => label.to_owned(),
-            _ => self.review.head().to_owned(),
-        };
+    (name.to_string_lossy().into_owned(), branch)
+}
 
-        (name.to_string_lossy().into_owned(), branch)
-    }
-
-    /// Показывает системный диалог выбора папки; ответ приходит событием `Chosen`.
-    pub(crate) fn choose(&mut self) {
-        if std::mem::replace(&mut self.session.choosing, true) {
-            return;
-        }
-        self.begin(BackgroundWork::Choosing);
-        let proxy = self.proxy.clone();
-        proxy.spawn(|| Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder())));
-    }
-
-    /// Ответ диалога выбора папки: со стартового экрана проект открывается в этом окне,
-    /// при открытом проекте - в новом.
-    pub(crate) fn chosen(&mut self, chosen: Option<PathBuf>) {
-        self.session.choosing = false;
-        match chosen {
-            Some(root) if !self.files.has_project() => self.switch_project(root),
-            Some(root) => self.launch(root, None, None),
-            None => {}
-        }
-    }
-
-    /// Запускает ещё одно окно редактора с проектом `root`; `base` - ревизия, от которой
-    /// в нём показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием
-    /// `Failed`.
-    pub(crate) fn launch(&self, root: PathBuf, base: Option<String>, label: Option<String>) {
-        let proxy = self.proxy.clone();
-        crate::infra::guard::spawn("запуск окна", move || {
-            // Команда берётся из запуска этого окна: путь к своему файлу пропадает после
-            // пересборки. Завершившееся окно дожидается этот же поток.
-            let command = env::args_os().next().unwrap_or_default();
-            // Подпись идёт третьим аргументом: без ревизии она встала бы на её место.
-            let label = label.filter(|_| base.is_some());
-            let run = Command::new(command)
-                .arg(root)
-                .args(base)
-                .args(label)
-                .spawn();
-            let failure = match run.and_then(|mut window| window.wait()) {
-                Ok(status) if status.success() => return,
-                Ok(status) => Phrase::SecondWindowFailed(&status).to_string(),
-                Err(error) => Phrase::WindowNotOpened(&error).to_string(),
-            };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
-        });
-    }
+/// Запускает ещё одно окно редактора с проектом `root`; `base` - ревизия, от которой в нём
+/// показываются изменения, `label` - подпись просматриваемого. Ошибка приходит событием
+/// `Failed`.
+pub(crate) fn launch(proxy: Proxy, root: PathBuf, base: Option<String>, label: Option<String>) {
+    // Команда берётся из запуска этого окна: путь к своему файлу пропадает после пересборки.
+    // Завершившееся окно дожидается этот же поток.
+    let command = env::args_os().next().unwrap_or_default();
+    // Подпись идёт третьим аргументом: без ревизии она встала бы на её место.
+    let label = label.filter(|_| base.is_some());
+    let run = Command::new(command)
+        .arg(root)
+        .args(base)
+        .args(label)
+        .spawn();
+    let failure = match run.and_then(|mut window| window.wait()) {
+        Ok(status) if status.success() => return,
+        Ok(status) => Phrase::SecondWindowFailed(&status).to_string(),
+        Err(error) => Phrase::WindowNotOpened(&error).to_string(),
+    };
+    // Ошибка отправки означает, что цикл событий уже завершён.
+    let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
 }
 
 /// Файл со списком недавних проектов: по пути в строке, последний открытый первым. Тесты
@@ -199,7 +126,7 @@ pub(crate) fn last() -> Option<PathBuf> {
     recent().into_iter().next().filter(|root| root.is_dir())
 }
 
-fn recent() -> Vec<PathBuf> {
+pub(super) fn recent() -> Vec<PathBuf> {
     let listed = store().and_then(|store| read_regular(&store, STATE).ok());
 
     parse(&listed.unwrap_or_default())
@@ -225,7 +152,7 @@ fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()
 }
 
 /// Список недавних проектов без `root`.
-fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
+pub(super) fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
     let mut kept = Vec::new();
     for path in parse(listed).into_iter().filter(|path| path != root) {
         kept.extend(crate::platform::bytes(path.as_os_str()));
@@ -237,7 +164,7 @@ fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
 
 /// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
 /// строки в список не попадает: он разбил бы его.
-fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
+pub(super) fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     let root = crate::platform::bytes(root.as_os_str());
     if root.contains(&b'\n') {
         return listed.to_vec();
@@ -299,7 +226,11 @@ mod tests {
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
         app.tabs[0].apply(pepe_core::Command::Insert("b".into()));
-        app.chosen(Some(PathBuf::from("/pepe-chosen")));
+        let chosen = Some(PathBuf::from("/pepe-chosen"));
+        app.project(welcome::Project::Chosen {
+            chosen,
+            open: false,
+        });
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
         assert!(!app.files.has_project());
         assert_eq!(app.tabs.len(), 1);
@@ -314,6 +245,16 @@ mod tests {
         app.session.picked = 2;
 
         app
+    }
+
+    /// Delete на выбранной строке стартового экрана.
+    fn forget_picked(app: &mut super::App) {
+        let key = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete);
+        app.project(welcome::Project::WelcomeKey {
+            key,
+            repeat: false,
+            fit: 10,
+        });
     }
 
     fn listed(app: &super::App) -> Vec<&Path> {
@@ -340,10 +281,10 @@ mod tests {
             // Крестик строки.
             |app| {
                 app.mouse.set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
-                app.welcome_click();
+                app.project(welcome::Project::WelcomeClick(app.mouse.hovered_target()));
             },
             // Delete на выбранной строке.
-            super::App::forget_picked,
+            forget_picked,
             |app| menu(app, NamedKey::Enter),
             |app| menu(app, NamedKey::Delete),
         ];
@@ -385,14 +326,14 @@ mod tests {
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
         app.files.open_project(PathBuf::from("/b"));
-        app.forget_recent(Path::new("/b"));
+        app.forget_recent(PathBuf::from("/b"));
         assert_eq!(listed(&app).len(), 3);
         app.files.open_project(PathBuf::new());
         app.session.picked = 3;
-        app.forget_recent(Path::new("/c"));
+        app.forget_recent(PathBuf::from("/c"));
         assert_eq!(app.session.picked, 2);
-        app.forget_picked();
-        app.forget_picked();
+        forget_picked(&mut app);
+        forget_picked(&mut app);
         assert_eq!(listed(&app), Vec::<&Path>::new());
         assert_eq!(app.session.picked, 0);
     }

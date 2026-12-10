@@ -7,7 +7,7 @@ use super::{
     App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
     ViewEvent,
 };
-use crate::{chat::chats::Claude, files::save_and_close::AfterSave};
+use crate::{chat::chats::Claude, files::save_and_close::AfterSave, project::welcome::Project};
 
 impl App {
     /// Событие файлов: чтение, запись, перемены на диске.
@@ -47,14 +47,11 @@ impl App {
     /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {
-            ProjectEvent::Recent(recent) => self.within(
-                |app| &mut app.session,
-                |session, fx| {
-                    session.recent_read(recent);
-                    fx.redraw();
-                },
-            ),
-            ProjectEvent::Chosen(chosen) => self.chosen(chosen),
+            ProjectEvent::Recent(recent) => self.project(Project::Recent(recent)),
+            ProjectEvent::Chosen(chosen) => {
+                let open = self.files.has_project();
+                self.project(Project::Chosen { chosen, open });
+            }
             ProjectEvent::SessionRead(resume) => self.resume(resume),
             ProjectEvent::RescueFound(root, found) => self.rescue_found(&root, found),
         }

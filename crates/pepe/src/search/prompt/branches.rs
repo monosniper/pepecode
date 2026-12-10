@@ -10,7 +10,7 @@ impl App {
         let scale = (self.surface.as_ref()).map_or(1.0, |surface| {
             crate::editor::layout::scale(surface.window(), self.split)
         });
-        let (project, branch) = self.heading();
+        let (project, branch) = crate::project::heading(&self.files, &self.review);
         let heading = paint::Heading {
             project: &project,
             branch: &branch,

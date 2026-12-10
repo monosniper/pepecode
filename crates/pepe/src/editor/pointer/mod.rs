@@ -148,7 +148,11 @@ impl App {
             Zone::Panel | Zone::Rail => return self.pick(),
             Zone::Tabs => return self.tab(),
             Zone::Pane if self.chrome.setup_shown() => return self.setup_click(),
-            Zone::Pane if self.is_welcome() => return self.welcome_click(),
+            Zone::Pane if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+                return self.project(crate::project::welcome::Project::WelcomeClick(
+                    self.mouse.hovered_target(),
+                ));
+            }
             Zone::Pane if let paint::Target::Empty(item) = self.mouse.hot => {
                 return self.empty_click(item);
             }

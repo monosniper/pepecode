@@ -308,7 +308,9 @@ impl App {
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(crate) fn remove_tab(&mut self, index: usize) {
         let closed = self.tabs.list.remove(index);
-        self.remember_placement(&closed);
+        let placement = crate::project::places::Placement::of(&closed);
+        let path = closed.buffer().path().to_owned();
+        self.project(crate::project::welcome::Project::Remember(path, placement));
         (self.tabs.panes).closed(&mut self.tabs.active, index, self.tabs.list.len());
         let path = closed.buffer().path();
         self.claude(Claude::TabClosed(path.to_owned()));

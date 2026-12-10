@@ -212,8 +212,8 @@ impl App {
         if self.chrome.setup_shown() {
             return self.setup_key(&event.logical_key);
         }
-        if self.is_welcome() {
-            return self.welcome_key(&event.logical_key, event.repeat);
+        if crate::project::welcome::is_welcome(&self.files, &self.tabs) {
+            return self.welcome_key(event.logical_key.clone(), event.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.busy.opening() {
@@ -363,7 +363,7 @@ impl App {
             'y' => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
             'a' => self.apply_silently(Command::SelectAll, ScrollAfter::Stay),
             'c' | 'x' | 'v' => self.exchange(letter),
-            'o' if !repeat => self.choose(),
+            'o' if !repeat => self.project(crate::project::welcome::Project::Choose),
             'f' if shift => self.ask(PromptKind::Grep),
             'f' => self.ask(PromptKind::Find),
             'r' if shift => self.ask_replace(PromptKind::Grep),

@@ -52,6 +52,10 @@ pub(crate) enum Effect {
     Transcribe(PathBuf, String),
     /// Сверить вкладку файла с диском.
     Recheck(PathBuf),
+    /// Открыть проект в этом окне.
+    SwitchProject(PathBuf),
+    /// Открытое меню проекта - вслед за списком недавних.
+    ReloadProjectMenu,
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
     /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
@@ -102,7 +106,14 @@ impl App {
                 self.outdate_all();
                 self.sync();
             }
-            Effect::Launch(root, base, label) => self.launch(root, base, label),
+            Effect::Launch(root, base, label) => {
+                let proxy = self.proxy.clone();
+                crate::infra::guard::spawn("запуск окна", move || {
+                    crate::project::launch(proxy, root, base, label)
+                });
+            }
+            Effect::SwitchProject(root) => self.switch_project(root),
+            Effect::ReloadProjectMenu => self.reload_project_menu(),
             Effect::Load(path, template) => self.load(path, template),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {

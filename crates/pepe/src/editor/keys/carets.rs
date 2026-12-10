@@ -10,7 +10,7 @@ impl App {
     /// клавиша взята. J - по месту клавиши: сочетание не зависит от раскладки.
     pub(super) fn caret_key(&mut self, key: &Key, place: PhysicalKey) -> bool {
         let busy = self.chrome.setup_shown()
-            || self.is_welcome()
+            || crate::project::welcome::is_welcome(&self.files, &self.tabs)
             || self.busy.opening()
             || self.files.browsing()
             || self.find.listing();

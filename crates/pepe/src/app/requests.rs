@@ -17,6 +17,44 @@ impl App {
         self.send(|app| &mut app.review, message);
     }
 
+    /// Сообщение компоненту сеанса.
+    pub(crate) fn project(&mut self, message: crate::project::welcome::Project) {
+        self.send(|app| &mut app.session, message);
+    }
+
+    /// Клавиша на стартовом экране: видно столько строк недавних, сколько входит в область
+    /// редактора.
+    pub(crate) fn welcome_key(&mut self, key: winit::keyboard::Key, repeat: bool) {
+        let Some((area, scale)) = self.pane_frame() else {
+            return;
+        };
+        let fit = crate::paint::welcome_fit(area.height, scale);
+        self.project(crate::project::welcome::Project::WelcomeKey { key, repeat, fit });
+    }
+
+    /// Убирает проект `root` из списка недавних; открытый проект остаётся.
+    pub(crate) fn forget_recent(&mut self, root: PathBuf) {
+        let current = self.files.tree().root().to_owned();
+        self.project(crate::project::welcome::Project::Forget { root, current });
+    }
+
+    /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
+    pub(crate) fn empty_click(&mut self, item: crate::paint::EmptyItem) {
+        match item {
+            crate::paint::EmptyItem::File => self.ask(PromptKind::File),
+            crate::paint::EmptyItem::Grep => self.ask(PromptKind::Grep),
+        }
+    }
+
+    /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как
+    /// были при закрытии.
+    pub(crate) fn recall_placement(&mut self, index: usize) {
+        let path = self.tabs[index].buffer().path();
+        if let Some(placement) = self.session.placement(path) {
+            placement.put(&mut self.tabs[index]);
+        }
+    }
+
     /// Сообщение компоненту чатов.
     pub(crate) fn claude(&mut self, message: Claude) {
         self.send(|app| &mut app.talk, message);

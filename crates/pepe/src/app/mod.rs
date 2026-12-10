@@ -362,7 +362,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.proxy
             .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
-    app.recall();
+    app.project(crate::project::welcome::Project::Recall);
     if let Some(file) = file {
         app.open_file(file);
     }

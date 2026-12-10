@@ -67,7 +67,9 @@ impl App {
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.find.branch_popup() => WheelTarget::Hits,
-            _ if self.is_welcome() => WheelTarget::Nothing,
+            _ if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+                WheelTarget::Nothing
+            }
             Zone::Pane if picture => WheelTarget::Picture,
             // Над SVG в предпросмотре колесо - его масштаб.
             Zone::Aside if self.picture_zoom().is_some() => WheelTarget::Picture,

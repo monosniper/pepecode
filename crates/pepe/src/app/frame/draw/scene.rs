@@ -51,7 +51,10 @@ impl App {
             self.tabs.panes().span(!right, len),
         );
         let (grip, grip_tip) = self.grip();
-        let (status, welcome) = (self.status_line(), self.is_welcome());
+        let (status, welcome) = (
+            self.status_line(),
+            crate::project::welcome::is_welcome(&self.files, &self.tabs),
+        );
         let status_input = self.status_prompt().is_some();
         let setup = self.setup_scene();
         let steps = (self.review.viewing()).map(|step| (step, self.busy.steps(step)));
@@ -67,7 +70,7 @@ impl App {
 
             Some((path.to_owned(), frame, std::time::Instant::now() + left))
         });
-        let heading = self.heading();
+        let heading = crate::project::heading(&self.files, &self.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.lang.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));

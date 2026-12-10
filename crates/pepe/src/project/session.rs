@@ -95,7 +95,10 @@ impl App {
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }
-        text.extend(self.places_text());
+        text.extend(crate::project::places::places_text(
+            &self.session,
+            &self.tabs,
+        ));
 
         Some((session, text))
     }
@@ -382,11 +385,6 @@ impl Session {
     /// Срок отложенной проверки состояния окна и сеанса.
     pub(crate) fn keep_due(&self) -> Option<Instant> {
         self.keep_due.then(|| self.checked_at + KEEP)
-    }
-
-    /// Прочитан список недавних проектов.
-    pub(crate) fn recent_read(&mut self, recent: Vec<(PathBuf, String)>) {
-        self.recent = recent;
     }
 
     /// Недавние проекты: каталог и его подпись.

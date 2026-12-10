@@ -74,7 +74,9 @@ impl App {
         match self.mouse.zone() {
             Zone::Tabs => self.toggling(Self::tab_menu),
             Zone::Panel => self.toggling(Self::tree_menu),
-            Zone::Pane if self.is_welcome() => self.recent_menu(),
+            Zone::Pane if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+                self.recent_menu()
+            }
             Zone::Pane if self.chrome.setup.shown.is_none() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
                 let source = (self.mouse.hovered_target() == Target::Text).then_some(Source::Text);
