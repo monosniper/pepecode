@@ -72,8 +72,8 @@ impl App {
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.find.found();
-            decor.note = self.note();
-            decor.changed = self.changed();
+            decor.note = crate::lang::git_facts::note(&self.tabs, &self.lang);
+            decor.changed = crate::lang::git_facts::changed(&self.tabs, &self.lang);
         }
 
         decor
@@ -143,7 +143,8 @@ impl App {
     /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
     /// ряды вкладок.
     pub(crate) fn derive(&mut self) {
-        let blamed = self.authors().is_some();
+        let blamed =
+            crate::lang::git_facts::authors(&self.review, &self.tabs, &self.lang).is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self

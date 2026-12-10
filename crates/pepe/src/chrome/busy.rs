@@ -102,12 +102,15 @@ impl Busy {
 pub(crate) enum Work {
     /// Началась работа: её подпись стоит в строке статуса, пока не придёт её событие.
     Start(BackgroundWork),
+    /// Работа идёт или нет.
+    Set(BackgroundWork, bool),
 }
 
 impl Handles<Work> for Busy {
     fn handle(&mut self, message: Work, fx: &mut Effects) {
         match message {
             Work::Start(work) => self.start(work),
+            Work::Set(work, on) => self.set(work, on),
         }
         fx.redraw();
     }

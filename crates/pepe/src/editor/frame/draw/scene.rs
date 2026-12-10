@@ -55,7 +55,11 @@ impl App {
         let status_input = self.status_prompt().is_some();
         let setup = self.setup_scene();
         let steps = (self.review.viewing()).map(|step| (step, self.busy.steps(step)));
-        let (head, authors, pdf_frame) = (self.head(), self.authors(), self.pdf_frame());
+        let (head, authors, pdf_frame) = (
+            self.head(),
+            crate::lang::git_facts::authors(&self.review, &self.tabs, &self.lang),
+            self.pdf_frame(),
+        );
         // Кадр анимации картинки показанной вкладки.
         let animated = self.tabs.shown().and_then(|editor| {
             let path = editor.buffer().path();

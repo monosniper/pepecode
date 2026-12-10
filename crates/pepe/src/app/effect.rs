@@ -1,28 +1,62 @@
 //! Эффекты: что обработчик компонента просит сделать после себя - другому компоненту или
 //! окну - и их исполнение.
 
-use super::{App, component::Effects};
+use std::path::PathBuf;
+
+use super::{App, Proxy, component::Effects, component::isolated};
+use crate::{search::prompt::Hit, search::prompt::PromptKind, vcs::git::Blames};
+
+/// Фоновая работа: получает очередь событий окна.
+pub(crate) type Job = Box<dyn FnOnce(Proxy) + Send>;
 
 /// Просьба обработчика компонента.
 pub(crate) enum Effect {
     /// Нужен кадр.
     Redraw,
+    /// Запустить фоновый поток с этим именем.
+    Spawn(&'static str, Job),
+    /// Сообщение в строке статуса: обычное, об ошибке, о сделанном.
+    Notice(String),
+    Fail(String),
+    Done(String),
+    /// Фоновой работе в строке статуса.
+    Busy(crate::chrome::busy::Work),
     /// Спросить языковой сервер о слове под указателем.
     AskHover(crate::lang::hover::WordSpan),
     /// Проверить файлы после затихшего набора.
-    CheckFiles(Vec<std::path::PathBuf>),
+    CheckFiles(Vec<PathBuf>),
     /// Искать по проекту набранное в окошке.
     Grep,
     /// Тексты стенограмм дописаны: подсветка, предпросмотр и проверка заново.
-    Retext(Vec<std::path::PathBuf>),
-    /// Спросить у git состояния файлов.
-    GitStatus,
+    Retext(Vec<PathBuf>),
     /// Пауза набора кончилась: текст файла - языковому серверу.
-    SendText(std::path::PathBuf),
+    SendText(PathBuf),
     /// Прочитать каталог дерева.
-    ListDir(std::path::PathBuf),
+    ListDir(PathBuf),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
+    /// У проекта есть git: нет программы - окошко нехватки.
+    NeedGit,
+    /// Открытая строка ввода одного из этих видов пересобирает свой список.
+    RefreshPrompt(&'static [PromptKind]),
+    /// Ветки origin сменились: открытый выбор ветки показывает их, выбор остаётся на той же.
+    BranchesChanged,
+    /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
+    /// сверяются.
+    Resync,
+    /// Открыть каталог в новом окне редактора: ревизия сравнения и подпись просмотра.
+    Launch(PathBuf, Option<String>, Option<String>),
+    /// Список в панель файлов с фокусом клавиш.
+    Listed(Vec<Hit>),
+    /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
+    BlameAsked(PathBuf, u64, u64, bool),
+    /// Ответ git об авторах строк файла на вопрос.
+    Blamed(PathBuf, u64, Blames),
+    /// Показанной вкладке нужны авторы строк, если их нет.
+    BlameShown,
+    /// Строки файла, изменённые от ревизии просмотра; `true` - курсор только что открытого
+    /// файла встаёт на первую.
+    ChangedLines(PathBuf, Vec<usize>, bool),
 }
 
 impl App {
@@ -30,6 +64,14 @@ impl App {
     pub(super) fn execute(&mut self, effect: Effect) -> Effects {
         match effect {
             Effect::Redraw => self.redraw(),
+            Effect::Spawn(name, job) => {
+                let proxy = self.proxy.clone();
+                crate::infra::guard::spawn(name, move || job(proxy));
+            }
+            Effect::Notice(notice) => self.show_notice(notice),
+            Effect::Fail(notice) => self.fail(notice),
+            Effect::Done(notice) => self.done(notice),
+            Effect::Busy(work) => return self.deliver(|app| &mut app.busy, work),
             Effect::AskHover(word) => self.ask_info(word),
             Effect::CheckFiles(paths) => self.check_due(paths),
             Effect::Grep => self.grep_due(),
@@ -40,10 +82,46 @@ impl App {
                     }
                 }
             }
-            Effect::GitStatus => self.git_status(),
             Effect::SendText(path) => self.send_after_pause(&path),
             Effect::ListDir(dir) => self.list(dir, false),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
+            Effect::NeedGit => self.need_git(),
+            Effect::RefreshPrompt(asks) => {
+                if self.find.asking(asks) {
+                    self.refresh();
+                }
+            }
+            Effect::BranchesChanged => self.branches_changed(),
+            Effect::Resync => {
+                self.outdate_all();
+                self.sync();
+            }
+            Effect::Launch(root, base, label) => self.launch(root, base, label),
+            Effect::Listed(hits) => {
+                self.offer(hits);
+                self.focus(true);
+                self.redraw();
+            }
+            Effect::BlameAsked(path, asked, revision, shown) => {
+                let done = isolated(&mut self.lang, |lang, _| {
+                    lang.blame_asked(path, asked, revision, shown)
+                });
+                return self.settle(done);
+            }
+            Effect::Blamed(path, asked, lines) => {
+                let Some(index) = self.tabs.index_of(&path) else {
+                    return Effects::default();
+                };
+                let buffer = self.tabs[index].buffer();
+                let done = isolated(&mut self.lang, |lang, fx| {
+                    if lang.blamed(asked, lines, buffer) {
+                        fx.redraw();
+                    }
+                });
+                return self.settle(done);
+            }
+            Effect::BlameShown => self.blame_shown(),
+            Effect::ChangedLines(path, lines, first) => self.changed_lines(path, lines, first),
         }
 
         Effects::default()

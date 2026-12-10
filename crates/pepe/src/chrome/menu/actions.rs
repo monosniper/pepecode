@@ -494,7 +494,7 @@ impl App {
             }
             Kind::Imports(..) => {}
             Kind::Actions(actions) => match actions.get(item) {
-                Some(Action::Blame) => self.toggle_blame(),
+                Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
                 Some(Action::Cut) => self.exchange('x'),
                 Some(Action::Copy) => self.exchange('c'),
                 Some(Action::Paste) => self.exchange('v'),

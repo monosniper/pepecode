@@ -4,6 +4,7 @@
 mod component;
 mod effect;
 mod event;
+mod requests;
 mod state;
 
 pub(crate) use component::{Component, Effects, Handles};
@@ -182,7 +183,7 @@ impl App {
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
-            Event::Vcs(event) => self.on_vcs(event),
+            Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::View(event) => self.on_view(event),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Claude(event) => self.on_claude(event),
@@ -353,7 +354,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     app.notice = problems.into_iter().next();
     if let Some(root) = root {
         app.switch_project(root);
-        app.review(false);
+        app.git(crate::vcs::Git::Review { list: false });
     }
     crate::infra::guard::report_to(
         app.proxy

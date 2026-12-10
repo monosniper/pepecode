@@ -312,7 +312,7 @@ impl App {
             Again::Unpack(path) => self.unpack_archive(path),
             Again::Git => {
                 self.outdate_all();
-                self.heads();
+                self.git(crate::vcs::Git::Heads);
             }
             Again::Serve(language) => self.prepare_server(language),
             Again::Highlight => self.restart_highlighting(),

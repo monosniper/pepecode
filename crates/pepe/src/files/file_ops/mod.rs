@@ -2,6 +2,7 @@
 //! и последствия переезда пути; создание и переименование полем имени - `naming`.
 
 use crate::app::FileEvent;
+use crate::vcs::Git;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Command, Editor};
@@ -57,8 +58,8 @@ impl App {
         }
         let tabs: Vec<usize> = (0..self.tabs.len()).collect();
         self.recheck_all(&tabs);
-        self.heads();
-        self.status_soon();
+        self.git(Git::Heads);
+        self.git(Git::StatusSoon);
     }
 
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
@@ -100,7 +101,7 @@ impl App {
         log!("перечитан с диска {}", buffer.path().display());
         self.tabs[index].apply(Command::Reload(buffer));
         self.text_changed(index);
-        self.blame(index);
+        self.ask_blame(index);
         if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
             self.configure(index);
         }
@@ -291,8 +292,8 @@ impl App {
             self.remap_problems(&path);
             self.tabs[index].apply(Command::Retarget(moved));
             self.text_changed(index);
-            self.blame(index);
-            self.diff(index);
+            self.ask_blame(index);
+            self.ask_diff(index);
         }
     }
 
@@ -326,8 +327,8 @@ impl App {
             self.check_soon(index);
             // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
             self.review.stale(Some(std::slice::from_ref(&path)));
-            self.status_soon();
-            self.blame(index);
+            self.git(Git::StatusSoon);
+            self.ask_blame(index);
             // Правка, набранная за время записи, на диск не попала: настройки применит её
             // сохранение.
             let written = !self.tabs[index].is_dirty();

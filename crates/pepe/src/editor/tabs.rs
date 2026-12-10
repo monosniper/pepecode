@@ -160,8 +160,8 @@ impl App {
                 .panes
                 .opened(&mut self.tabs.active, at, right, len);
             self.text_changed(at);
-            self.blame(at);
-            self.diff(at);
+            self.ask_blame(at);
+            self.ask_diff(at);
             let path = self.tabs.list[at].buffer().path().to_owned();
             self.remap_problems(&path);
             if ViewKind::of(&path) == ViewKind::Video {

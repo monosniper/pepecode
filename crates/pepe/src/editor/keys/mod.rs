@@ -338,7 +338,7 @@ impl App {
                 self.redraw();
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
-            'a' if self.mouse.modifiers().alt_key() => self.toggle_blame(),
+            'a' if self.mouse.modifiers().alt_key() => self.git(crate::vcs::Git::ToggleBlame),
             'a' if self.files.browsing() && !self.find.listing() => {
                 self.files.mark_all();
                 self.redraw();
@@ -383,7 +383,9 @@ impl App {
             'b' if self.mouse.modifiers().alt_key() => self.define(Places::Implementation, None),
             'b' => self.follow_link(),
             // В окне просмотра сочетание возвращает список изменённых файлов.
-            'm' if shift && self.review.base().is_some() => self.review(true),
+            'm' if shift && self.review.base().is_some() => {
+                self.git(crate::vcs::Git::Review { list: true })
+            }
             'm' if shift => self.ask(PromptKind::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.

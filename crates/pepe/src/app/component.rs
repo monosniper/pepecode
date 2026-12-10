@@ -3,7 +3,7 @@
 
 use std::{collections::VecDeque, time::Instant};
 
-use super::{App, Effect};
+use super::{App, Effect, Event, Proxy};
 
 /// Подсистема со своим состоянием. Чужого состояния не видит: другим компонентам пишет
 /// эффектами, кадр читает её узкие методы.
@@ -45,6 +45,19 @@ impl Effects {
         self.push(Effect::Redraw);
     }
 
+    /// Фоновый поток `name` делает `job`; ему дана очередь событий окна.
+    pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
+        self.push(Effect::Spawn(name, Box::new(job)));
+    }
+
+    /// Фоновая работа `job`; её итог приходит событием.
+    pub(crate) fn background(&mut self, job: impl FnOnce() -> Event + Send + 'static) {
+        self.spawn("фоновая работа", move |proxy| {
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(job());
+        });
+    }
+
     fn pop(&mut self) -> Option<Effect> {
         self.0.pop_front()
     }
@@ -57,7 +70,7 @@ impl Effects {
 /// Работа `work` над одним компонентом под границей паник: при панике её эффекты
 /// отбрасываются, компонент сбрасывается `reset_after_panic`; `Err` - имя запаниковавшего и
 /// эффекты сброса.
-fn isolated<C: Component + ?Sized>(
+pub(super) fn isolated<C: Component + ?Sized>(
     component: &mut C,
     work: impl FnOnce(&mut C, &mut Effects),
 ) -> Result<Effects, (&'static str, Effects)> {
@@ -115,7 +128,7 @@ impl App {
     }
 
     /// Итог обработчика компонента: его эффекты либо, после паники, эффекты сброса.
-    fn settle(&mut self, done: Result<Effects, (&'static str, Effects)>) -> Effects {
+    pub(super) fn settle(&mut self, done: Result<Effects, (&'static str, Effects)>) -> Effects {
         match done {
             Ok(fx) => fx,
             Err((name, reset)) => {

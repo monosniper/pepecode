@@ -8,6 +8,7 @@ pub(crate) mod completion;
 pub(crate) mod crumbs;
 pub(crate) mod docblock;
 pub(crate) mod docs;
+pub(crate) mod git_facts;
 pub(crate) mod grammars;
 pub(crate) mod hover;
 pub(crate) mod imports;
