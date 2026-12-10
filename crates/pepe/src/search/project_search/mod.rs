@@ -15,6 +15,7 @@ use std::{
 use pepe_core::{Cursor, Flags, Query};
 use winit::keyboard::{Key, NamedKey};
 
+use crate::infra::answers;
 use crate::paint::{Target, Zone};
 use crate::text::{Phrase, Text, t};
 use crate::{
@@ -35,15 +36,13 @@ use scan::{guess, search, tint};
 const LINES: usize = 1000;
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
 const SETTLE: Duration = Duration::from_millis(120);
-/// Сколько прошлых поисков помнит кэш найденного: он сбрасывается любым изменением на диске.
-const SEARCHES: usize = 16;
 /// Сколько знаков строки вокруг найденного остаётся в списке.
 const AROUND: usize = 200;
 /// Файл крупнее этого не просматривается.
 const BIG: u64 = 2 << 20;
 
 /// Найденная строка.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Line {
     pub(crate) path: PathBuf,
     /// Путь от корня проекта.
@@ -58,15 +57,15 @@ pub struct Line {
     pub(crate) colors: Vec<crate::lang::syntax::Span>,
 }
 
-/// Найденное прошлым поиском: искомое с переключателями, строки, было ли их больше и близкое
-/// имя из проекта, если не нашлось ничего.
-#[derive(Clone)]
-struct Searched {
-    query: String,
-    flags: Flags,
-    lines: Arc<[Line]>,
-    more: bool,
-    guess: Option<String>,
+/// Найденное поиском: искомое с переключателями, строки, было ли их больше и близкое имя из
+/// проекта, если не нашлось ничего.
+#[derive(Clone, PartialEq)]
+pub struct Searched {
+    pub(crate) query: String,
+    pub(crate) flags: Flags,
+    pub(crate) lines: Arc<[Line]>,
+    pub(crate) more: bool,
+    pub(crate) guess: Option<String>,
 }
 
 /// Состояние окошка поиска по проекту.
@@ -90,8 +89,8 @@ pub(crate) struct Grep {
     skipped: HashSet<PathBuf>,
     /// Список мог устареть: диск менялся после поиска.
     stale: bool,
-    /// Найденное прошлыми поисками: искомое, строки и было ли их больше; последний - в конце.
-    searches: Vec<Searched>,
+    /// Найденное прошлыми поисками (общий кэш ответов): сбрасывается изменениями на диске.
+    searches: crate::infra::answers::Shared<Searched>,
     /// Нажатия на строку списка: второе на ту же строку подряд открывает её.
     clicks: Clicks<usize>,
     /// Номер последнего запроса: поток с другим номером свой ответ не присылает.
@@ -198,7 +197,7 @@ impl Grep {
 
     /// Файлы на диске изменились: найденное могло устареть.
     pub(crate) fn mark_stale(&mut self) {
-        self.searches.clear();
+        self.searches.lock().clear();
         // Показанный список остаётся, но то же искомое при следующем открытии ищется заново.
         self.stale = true;
     }
@@ -294,28 +293,6 @@ impl App {
         }
         grep.guess = None;
         grep.skipped.clear();
-        let cached = |found: &Searched| (&found.query, found.flags) == (&text, flags);
-        // Это уже искали, и диск с тех пор не менялся: список берётся из кэша.
-        if let Some(at) = grep.searches.iter().position(cached) {
-            grep.latest.next();
-            // Взятый из кэша поиск - снова последний: вытесняется давно не нужный.
-            let searched = grep.searches.remove(at);
-            grep.searches.push(searched.clone());
-            let Searched {
-                query,
-                flags,
-                lines,
-                more,
-                guess,
-            } = searched;
-            (grep.lines, grep.more, grep.busy) = (lines, more, false);
-            grep.guess = guess;
-            grep.picked = 0;
-            grep.scroll.reset();
-            (grep.query, grep.flags, grep.stale) = (query, flags, false);
-            self.peek_line();
-            return self.redraw();
-        }
         grep.latest.next();
         // Пусто или ошибка в выражении: искать нечего.
         if grep.matcher.is_none() {
@@ -343,10 +320,11 @@ impl App {
         else {
             return;
         };
-        let (text, id) = (
-            self.find.grep.pending.0.clone(),
+        let ((text, flags), id) = (
+            self.find.grep.pending.clone(),
             self.find.grep.latest.current(),
         );
+        let searches = self.find.grep.searches.clone();
         let (root, proxy, latest) = (
             self.files.tree().root().to_owned(),
             self.proxy.clone(),
@@ -358,50 +336,60 @@ impl App {
             .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
             .map(|(path, encoding)| (path.to_owned(), encoding))
             .collect();
+        let key = answers::Key::project(format!("grep {} {flags:?} {text}", root.display()));
         crate::infra::guard::spawn("поиск по проекту", move || {
             // Набрано новое искомое: этот поиск бросает работу на любом шаге.
             let stale = || !latest.is_current(id);
-            let (mut lines, more) = search(&root, &query, &encodings, &stale);
-            // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
-            let guess = (lines.is_empty() && !stale() && !query.flags().regex)
-                .then(|| guess(&root, &text, &stale))
-                .flatten();
-            if stale() {
-                return;
-            }
-            tint(&mut lines, &enabled);
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, lines, more, guess)));
+            let fetch = || {
+                let (mut lines, more) = search(&root, &query, &encodings, &stale);
+                // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
+                let guess = (lines.is_empty() && !stale() && !query.flags().regex)
+                    .then(|| guess(&root, &text, &stale))
+                    .flatten();
+                if stale() {
+                    return None;
+                }
+                tint(&mut lines, &enabled);
+
+                Some(Searched {
+                    query: text.clone(),
+                    flags,
+                    lines: lines.into(),
+                    more,
+                    guess,
+                })
+            };
+            searches.answer(key, fetch, |found| {
+                // Ошибка отправки означает, что цикл событий уже завершён.
+                let _ = proxy.send_event(Event::Search(SearchEvent::Grepped(id, found)));
+            });
         });
     }
 
-    /// Ответ поиска номер `id`; устаревший отбрасывается.
-    pub(crate) fn grepped(&mut self, id: u64, lines: Vec<Line>, more: bool, guess: Option<String>) {
-        if !self.find.grep.latest.is_current(id) {
+    /// Ответ поиска номер `id`; устаревший отбрасывается. Обновлённый ответ на то же
+    /// искомое оставляет выбранную строку на месте.
+    pub(crate) fn grepped(&mut self, id: u64, found: Searched) {
+        let grep = &mut self.find.grep;
+        if !grep.latest.is_current(id) {
             return;
         }
-        let lines: Arc<[Line]> = lines.into();
-        self.find.grep.guess = guess.clone();
-        (
-            self.find.grep.lines,
-            self.find.grep.more,
-            self.find.grep.busy,
-        ) = (Arc::clone(&lines), more, false);
-        self.find.grep.picked = 0;
-        self.find.grep.scroll.reset();
-        (self.find.grep.query, self.find.grep.flags) = std::mem::take(&mut self.find.grep.pending);
-        self.find.grep.stale = false;
-        let searches = &mut self.find.grep.searches;
-        if searches.len() >= SEARCHES {
-            searches.remove(0);
-        }
-        searches.push(Searched {
-            query: self.find.grep.query.clone(),
-            flags: self.find.grep.flags,
+        let again = !grep.busy && (&found.query, found.flags) == (&grep.query, grep.flags);
+        let Searched {
+            query,
+            flags,
             lines,
             more,
             guess,
-        });
+        } = found;
+        (grep.lines, grep.more, grep.busy, grep.guess) = (lines, more, false, guess);
+        (grep.query, grep.flags, grep.stale) = (query, flags, false);
+        match again {
+            true => grep.picked = grep.picked.min(grep.lines.len().saturating_sub(1)),
+            false => {
+                grep.picked = 0;
+                grep.scroll.reset();
+            }
+        }
         self.peek_line();
         self.redraw();
     }
@@ -525,5 +513,43 @@ mod tests {
             ]
         );
         assert_eq!(Grep::entry_of(&entries(paths.into_iter()), 2), 4);
+    }
+
+    #[test]
+    fn fresh_answer_to_the_same_search_replaces_the_list_and_keeps_the_pick() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        let line = |number: usize| Line {
+            path: PathBuf::from("/p/a.txt"),
+            name: "a.txt".into(),
+            line: number,
+            column: 0,
+            text: String::new(),
+            found: (0, 0),
+            colors: Vec::new(),
+        };
+        let found = |numbers: &[usize]| Searched {
+            query: "a".into(),
+            flags: Flags::default(),
+            lines: numbers.iter().map(|&number| line(number)).collect(),
+            more: false,
+            guess: None,
+        };
+        let id = app.find.grep.latest.current();
+        app.find.grep.busy = true;
+        app.grepped(id, found(&[1, 2]));
+        app.find.grep.picked = 1;
+        app.grepped(id, found(&[1, 2, 3]));
+        assert_eq!(app.find.grep.lines.len(), 3);
+        assert_eq!(app.find.grep.picked, 1);
+        // Другое искомое - список сначала.
+        app.find.grep.busy = true;
+        app.grepped(
+            id,
+            Searched {
+                query: "b".into(),
+                ..found(&[5])
+            },
+        );
+        assert_eq!(app.find.grep.picked, 0);
     }
 }

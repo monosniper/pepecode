@@ -26,6 +26,7 @@ mod sync;
 use sync::tell;
 
 /// Чего редактор ждёт в ответ на запрос.
+#[derive(Clone)]
 pub(crate) enum Asked {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
@@ -217,6 +218,7 @@ impl Service {
             .collect();
         for id in ids {
             self.asked.remove(&id);
+            self.server.forget(id);
             self.server
                 .notify("$/cancelRequest", json!({"id": id}), None);
         }
@@ -595,8 +597,9 @@ pub(crate) mod tests {
     /// остаются ждущими. Возвращает его команду.
     pub(crate) fn serving(app: &mut App, abilities: Abilities) -> lsp::Program {
         let dir = crate::infra::util::TempDir::new("serving");
-        let proxy = (app.proxy).map(|(id, _): (u64, Option<serde_json::Value>)| {
-            crate::app::Event::Lsp(LspEvent::Stopped(id))
+        let proxy = (app.proxy).map(|(id, message)| match message {
+            Some(message) => crate::app::Event::Lsp(LspEvent::Served(id, message)),
+            None => crate::app::Event::Lsp(LspEvent::Stopped(id)),
         });
         let command: lsp::Program = vec!["sleep".into(), "30".into()];
         let server = Server::start(&command, &dir, proxy).unwrap();

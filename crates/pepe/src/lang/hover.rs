@@ -3,7 +3,6 @@
 
 use crate::app::LangEvent;
 use std::{
-    collections::HashMap,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
@@ -21,9 +20,6 @@ use crate::{
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
 const REST: Duration = Duration::from_millis(500);
 
-/// Предел кэша подсказок в записях: больше - кэш сбрасывается целиком.
-const INFOS: usize = 500;
-
 /// Слово показанного файла: строка, начало и конец в символах.
 pub(crate) type Word = (usize, usize, usize);
 
@@ -35,10 +31,9 @@ pub struct InfoLine {
     pub(crate) code: bool,
 }
 
-/// Показанная подсказка: о каком слове какого файла в каком состоянии текста и её строки.
+/// Показанная подсказка: о каком слове какого файла и её строки.
 pub struct Info {
     pub(crate) file: PathBuf,
-    pub(crate) revision: u64,
     pub(crate) word: Word,
     pub(crate) lines: Arc<[InfoLine]>,
 }
@@ -84,23 +79,10 @@ impl App {
         if self.lang.hint.info.take().is_some() {
             self.redraw();
         }
-        let Some(word) = word else {
-            return;
-        };
-        // О слове уже спрашивали, и текст с тех пор не правили: подсказка из кэша сразу.
-        if let Some(key) = self.info_key(word)
-            && let Some(lines) = self.lang.hint.infos.get(&key)
-        {
-            self.lang.hint.info = Some(Info {
-                file: key.0,
-                revision: key.1,
-                word,
-                lines: Arc::clone(lines),
-            });
-            return self.redraw();
-        }
         // Наступит срок - о слове спросит цикл событий.
-        self.lang.hint.linger_at = Some(Instant::now() + REST);
+        if word.is_some() {
+            self.lang.hint.linger_at = Some(Instant::now() + REST);
+        }
     }
 
     /// Указатель простоял на слове: о нём спрашивается языковой сервер.
@@ -111,17 +93,14 @@ impl App {
     }
 
     /// Ответ сервера о слове `word` файла `file` в состоянии текста `revision`: строки
-    /// подсказки готовятся в фоновом потоке.
+    /// подсказки готовятся в фоновом потоке. Ответ о другом тексте отбрасывается.
     pub(crate) fn answered_info(
         &mut self,
         (file, revision, word): (PathBuf, u64, Word),
         result: &Value,
     ) {
-        let shown = self
-            .tabs
-            .get(self.tabs.active())
-            .map(|editor| editor.buffer().path());
-        if shown != Some(file.as_path()) {
+        let shown = (self.tabs.get(self.tabs.active())).map(|editor| editor.buffer());
+        if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
             return;
         }
         let text = markdown(result);
@@ -132,21 +111,9 @@ impl App {
         let language = Language::of(&file);
         proxy.spawn(move || {
             let lines = lines(&text, language).into();
-            let info = Info {
-                file,
-                revision,
-                word,
-                lines,
-            };
+            let info = Info { file, word, lines };
             Event::Lang(LangEvent::Informed(id, info))
         });
-    }
-
-    /// Ключ кэша подсказок: файл показанной вкладки, номер его текста и слово.
-    fn info_key(&self, word: Word) -> Option<(PathBuf, u64, Word)> {
-        let buffer = self.tabs.shown()?.buffer();
-
-        Some((buffer.path().to_owned(), buffer.revision(), word))
     }
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
@@ -166,12 +133,6 @@ impl crate::lang::Lang {
     /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
     /// `true` - показывается.
     pub(crate) fn informed(&mut self, id: u64, info: Info) -> bool {
-        // Разросшийся кэш сбрасывается целиком.
-        if self.hint.infos.len() > INFOS {
-            self.hint.infos.clear();
-        }
-        let key = (info.file.clone(), info.revision, info.word);
-        self.hint.infos.insert(key, Arc::clone(&info.lines));
         let shown = id == self.hint.linger_id && self.hint.lingering == Some(info.word);
         if shown {
             self.hint.info = Some(info);
@@ -345,7 +306,7 @@ fn is_emoji(sign: char) -> bool {
     matches!(sign as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0xFE0F)
 }
 
-/// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
+/// Подсказка у слова под указателем: когда показать и что показано.
 #[derive(Default)]
 pub(crate) struct Hint {
     /// Слово, на котором стоит указатель, номер ожидания и показанная подсказка о слове.
@@ -354,8 +315,6 @@ pub(crate) struct Hint {
     /// Срок, когда спросить о слове под указателем.
     pub(crate) linger_at: Option<Instant>,
     pub(crate) info: Option<Info>,
-    /// Подсказки, уже полученные от сервера: файл, номер текста и слово.
-    pub(crate) infos: HashMap<(PathBuf, u64, Word), Arc<[InfoLine]>>,
 }
 
 /// Слой подсказки о слове `info` у места `at` и замечаний `tip` под указателем: ошибка сразу

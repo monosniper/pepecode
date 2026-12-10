@@ -242,6 +242,17 @@ impl App {
 }
 
 impl crate::lsp::language_servers::Servers {
+    /// Изменились на диске файлы `files` (`None` - что угодно): ответы серверов о них и о
+    /// проекте устаревают.
+    pub(crate) fn stale(&mut self, files: Option<&[PathBuf]>) {
+        for service in self.services.values_mut() {
+            match files {
+                Some(files) => (files.iter()).for_each(|file| service.server.stale(Some(file))),
+                None => service.server.stale(None),
+            }
+        }
+    }
+
     /// Модули языков сервера `command` ждут Ctrl+B: открытие файла его не запускает.
     pub(super) fn hold(&mut self, command: &lsp::Program) {
         let modules = (self.provided.iter())

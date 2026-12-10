@@ -1,0 +1,218 @@
+//! Какие вопросы языковому серверу идут через общий кэш ответов (`infra::answers`) и о чём
+//! они: о файле или о проекте.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use super::Server;
+use crate::infra::answers::Key;
+
+/// Поле ответа, пришедшего из кэша: свежий ответ сервера на тот же запрос придёт следом.
+pub const MARK: &str = "pepe/cached";
+
+/// Сколько ответов помнит каждый сервер.
+pub const LIMIT: usize = 256;
+
+/// Вопросы о файле: ответ устаревает с правкой этого файла.
+const OF_FILE: [&str; 3] = [
+    "textDocument/semanticTokens/full",
+    "textDocument/documentSymbol",
+    "textDocument/inlayHint",
+];
+
+/// Вопросы о проекте: ответ устаревает с правкой любого файла.
+const OF_PROJECT: [&str; 4] = [
+    "textDocument/definition",
+    "textDocument/implementation",
+    "textDocument/references",
+    "textDocument/hover",
+];
+
+/// Ключ кэша вопроса `method` с параметрами `params`; `None` - ответ не кэшируется:
+/// дополнение, параметры вызова и действия импорта спрашиваются при наборе или правят текст.
+pub fn key(method: &str, params: &Value) -> Option<Key> {
+    let question = format!("{method} {params}");
+    if OF_PROJECT.contains(&method) {
+        return Some(Key::project(question));
+    }
+
+    (OF_FILE.contains(&method))
+        .then(|| document(params))
+        .flatten()
+        .map(|file| Key::file(file, question))
+}
+
+/// Файл, о котором вопрос или уведомление с параметрами `params`.
+pub fn document(params: &Value) -> Option<PathBuf> {
+    super::path(params.pointer("/textDocument/uri")?.as_str()?)
+}
+
+impl Server {
+    /// Ответ `message` на запрос: `true` - его показать. Ответ из кэша показывается всегда,
+    /// свежий - если он отличается от показанного из кэша; ошибка после ответа из кэша - нет.
+    pub fn arrived(&mut self, message: &Value) -> bool {
+        if message.get(MARK).is_some() {
+            return true;
+        }
+        let id = message.get("id").and_then(Value::as_u64);
+        let Some(asking) = id.and_then(|id| self.asking.remove(&id)) else {
+            return true;
+        };
+        match message
+            .get("result")
+            .filter(|_| message.get("error").is_none())
+        {
+            Some(result) => self.answers.answered(asking, result.clone()),
+            None => !asking.shown(),
+        }
+    }
+
+    /// Вопрос `id` отменён: его свежий ответ не нужен.
+    pub fn forget(&mut self, id: u64) {
+        self.asking.remove(&id);
+    }
+
+    /// Файл `file` изменился на диске (`None` - что угодно в проекте): ответы о нём и о
+    /// проекте устаревают.
+    pub fn stale(&mut self, file: Option<&Path>) {
+        match file {
+            Some(file) => self.answers.changed(file),
+            None => self.answers.clear(),
+        }
+    }
+
+    /// Серверу уходит уведомление `method`: правка файла делает устаревшими ответы о нём и
+    /// о проекте, как и закрытие правленного - сервер возвращается к тексту с диска.
+    pub(super) fn told(&mut self, method: &str, params: &Value) {
+        match (method, document(params)) {
+            ("textDocument/didChange", Some(file)) => {
+                self.answers.changed(&file);
+                self.edited.insert(file);
+            }
+            ("textDocument/didClose", Some(file)) if self.edited.remove(&file) => {
+                self.answers.changed(&file);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn questions_while_typing_are_not_cached_and_file_questions_know_their_file() {
+        let at = json!({"textDocument": {"uri": "file:///p/a.rs"}, "position": {}});
+        assert!(key("textDocument/completion", &at).is_none());
+        assert!(key("textDocument/signatureHelp", &at).is_none());
+        assert!(key("textDocument/codeAction", &at).is_none());
+        let file = Key::file(
+            "/p/a.rs".into(),
+            format!("textDocument/documentSymbol {at}"),
+        );
+        assert_eq!(key("textDocument/documentSymbol", &at), Some(file));
+        let project = Key::project(format!("textDocument/references {at}"));
+        assert_eq!(key("textDocument/references", &at), Some(project));
+    }
+
+    /// Вопрос об использованиях места `from` показанного файла; номер вопроса и номер сервера.
+    fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64) {
+        use crate::lsp::language_servers::{Asked, Places};
+        let from = pepe_core::Cursor { line: 1, column: 9 };
+        app.define_at(Places::References, None, from);
+        let service = app.lsp.service(command).unwrap();
+        let mut asked = service.asked.iter();
+        let id = asked.find(|(_, asked)| matches!(asked, Asked::Places(..)));
+
+        (*id.unwrap().0, service.server.id)
+    }
+
+    /// Ответ из кэша, ушедший событием: номер сервера и сообщение.
+    fn cached(events: &std::sync::mpsc::Receiver<crate::app::Event>) -> Option<(u64, Value)> {
+        use crate::app::{Event, LspEvent};
+        events.try_iter().find_map(|event| match event {
+            Event::Lsp(LspEvent::Served(id, message)) if message.get(MARK).is_some() => {
+                Some((id, message))
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn usages_asked_again_come_at_once_from_the_cache_and_fresh_ones_keep_the_pick() {
+        let text = "<?php\nfunction f() {}\nf();\nf();\nf();\n";
+        let (mut app, events) = crate::app::tests::with_tab("a.php", text);
+        app.split.screen = Some(crate::editor::layout::Screen {
+            width: 1000,
+            height: 700,
+            factor: 1.0,
+            maximized: false,
+        });
+        let abilities = crate::lsp::language_servers::Abilities::default();
+        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+        let file = app.tabs[0].buffer().path().to_owned();
+        let at = |line: usize| {
+            let place = json!({"line": line, "character": 0});
+            json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
+        };
+        let lines = |app: &crate::app::App| match &app.chrome.menu().unwrap().kind {
+            crate::chrome::menu::Kind::Places { places, .. } => places
+                .iter()
+                .map(|(_, place)| place.line)
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        let (id, server) = ask_usages(&mut app, &command);
+        assert!(cached(&events).is_none(), "первый вопрос ждёт сервер");
+        app.served(server, json!({"id": id, "result": [at(2), at(3)]}));
+        assert_eq!(lines(&app), [2, 3]);
+        app.close_menu();
+        // Тот же вопрос: список из кэша сразу, без ответа сервера.
+        let (id, _) = ask_usages(&mut app, &command);
+        let (server, message) = cached(&events).expect("ответ из кэша сразу");
+        app.served(server, message);
+        assert_eq!(lines(&app), [2, 3]);
+        app.chrome.menu_mut().unwrap().picked = 1;
+        // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
+        app.served(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+        assert_eq!(lines(&app), [4, 2, 3]);
+        assert_eq!(app.chrome.menu().unwrap().picked, 2);
+        // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
+        app.close_menu();
+        let (id, _) = ask_usages(&mut app, &command);
+        let (server, message) = cached(&events).unwrap();
+        app.served(server, message);
+        app.close_menu();
+        app.served(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+        assert!(app.chrome.menu().is_none());
+        // Правка файла: ответы о проекте устарели.
+        app.tabs[0].apply(pepe_core::Command::Type(" ".into()));
+        ask_usages(&mut app, &command);
+        assert!(cached(&events).is_none(), "после правки - вопрос серверу");
+    }
+
+    #[test]
+    fn change_on_disk_drops_the_answers_about_the_project() {
+        let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
+        let abilities = crate::lsp::language_servers::Abilities::default();
+        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+        let (id, server) = ask_usages(&mut app, &command);
+        app.served(server, json!({"id": id, "result": []}));
+        ask_usages(&mut app, &command);
+        assert!(cached(&events).is_some());
+        let other = app.tabs[0].buffer().path().with_file_name("b.php");
+        let change = crate::platform::Change {
+            path: other,
+            presence: false,
+        };
+        app.disk_changed(vec![change], false);
+        ask_usages(&mut app, &command);
+        assert!(
+            cached(&events).is_none(),
+            "после изменения на диске - вопрос серверу"
+        );
+    }
+}

@@ -15,7 +15,7 @@ impl App {
         match event {
             SearchEvent::Found(id, revision, found) => self.found(id, revision, found),
             SearchEvent::Ranked(id, files) => self.ranked(id, files),
-            SearchEvent::Grepped(id, lines, more, guess) => self.grepped(id, lines, more, guess),
+            SearchEvent::Grepped(id, found) => self.grepped(id, found),
             SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }

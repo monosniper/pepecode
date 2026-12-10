@@ -181,6 +181,28 @@ fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Sorted {
 }
 
 impl App {
+    /// Изменения на диске `sorted`: ответы о записанных файлах устаревают у git, о записанных
+    /// не редактором - и у языковых серверов (своя запись им уже известна). Потерянные события
+    /// и изменения в самом git делают устаревшим всё.
+    fn outdate(&mut self, sorted: &Sorted, lost: bool) {
+        let git = |path: &PathBuf| path.components().any(|part| part.as_os_str() == ".git");
+        if lost || sorted.foreign.iter().any(git) {
+            return self.outdate_all();
+        }
+        self.review.stale(Some(&sorted.tabs));
+        if sorted.scope {
+            self.review.stale(None);
+        }
+        self.lsp.stale(Some(&sorted.foreign));
+    }
+
+    /// Устаревают все ответы на долгие вопросы: ветка сменилась, события диска потеряны.
+    pub(crate) fn outdate_all(&mut self) {
+        self.review.stale(None);
+        self.lsp.stale(None);
+        self.find.mark_stale();
+    }
+
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
     /// открытых вкладок.
     pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
@@ -210,6 +232,7 @@ impl App {
             false => sorted.tabs.clone(),
         };
         self.forget_declared(declared.iter().map(PathBuf::as_path));
+        self.outdate(&sorted, lost);
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.

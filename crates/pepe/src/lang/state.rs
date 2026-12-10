@@ -27,7 +27,7 @@ pub(crate) struct Lang {
     pub(super) checks: Checks,
     /// Замечания от серверов и своих проверок, сведённые и подчёркнутые.
     pub(super) problems: Problems,
-    /// Подсказка у слова под указателем: когда показать, что показано и кэш ответов.
+    /// Подсказка у слова под указателем: когда показать и что показано.
     pub(super) hint: Hint,
     /// Переходы к определениям: ссылка под указателем с Ctrl, интерфейсы, место списка мест.
     pub(super) defs: Defs,
@@ -168,7 +168,6 @@ impl Lang {
     pub(crate) fn forget_file(&mut self, path: &Path) {
         self.known.remove(path);
         self.defs.parents.retain(|(file, _), _| file != path);
-        self.hint.infos.retain(|(file, ..), _| file != path);
         self.problems.underlined.remove(path);
         self.signature.take_if(|shown| shown.file == path);
         self.symbols.remove(path);

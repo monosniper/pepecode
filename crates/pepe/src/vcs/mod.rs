@@ -11,7 +11,6 @@ use std::{
     collections::HashSet,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use pepe_core::{Command, Cursor};
@@ -25,8 +24,10 @@ use crate::{
     search::prompt::{Ask, Hit},
 };
 use crate::{
+    infra::answers::{Key, Shared},
     infra::process::{LOCAL, call},
     vcs::branch_review::{NETWORK, Target, prepare},
+    vcs::git::{about, next_change},
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
@@ -52,9 +53,22 @@ impl App {
             parsed.blame = None;
             return;
         }
-        proxy.spawn(move || {
-            let blamed = about(&path, &["blame", "--porcelain", "--"], LOCAL).unwrap_or_default();
-            Event::Vcs(VcsEvent::Blamed(path, asked, git::blame(&blamed)))
+        let (answers, key) = (
+            self.review.answers.clone(),
+            Key::file(path.clone(), "blame".into()),
+        );
+        crate::infra::guard::spawn("авторы строк", move || {
+            // Файл вне репозитория - пустой ответ: авторов у его строк нет.
+            let fetch = || about(&path, &["blame", "--porcelain", "--"], LOCAL);
+            answers.answer(
+                key,
+                || Some(fetch().unwrap_or_default()),
+                |blamed| {
+                    let blamed = VcsEvent::Blamed(path.clone(), asked, git::blame(&blamed));
+                    // Ошибка отправки означает, что цикл событий уже завершён.
+                    let _ = proxy.send_event(Event::Vcs(blamed));
+                },
+            );
         });
     }
 
@@ -147,6 +161,7 @@ impl App {
 
     /// Ветка переключена или нет: файлы под вкладками и деревом сменились вместе с ней.
     pub(crate) fn switched(&mut self, switched: Result<String, String>) {
+        self.outdate_all();
         self.sync();
         self.heads();
         match switched {
@@ -280,6 +295,9 @@ impl App {
             return;
         }
         let (root, proxy) = (self.files.tree().root().to_owned(), self.proxy.clone());
+        // Ветки сервера - о каталоге проекта: правки файлов их не трогают.
+        let key = Key::file(root.clone(), "ls-remote".into());
+        let answers = self.review.answers.clone();
         self.begin(Work::Branching);
         crate::infra::guard::spawn("ветки", move || {
             let known = [
@@ -298,15 +316,14 @@ impl App {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(Some(known))));
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
-            let served = git::run(&root, &["ls-remote", "--heads", "origin"], NETWORK).ok();
-            let served = served.map(|served| {
+            let served = || git::run(&root, &["ls-remote", "--heads", "origin"], NETWORK).ok();
+            answers.answer(key, served, |served| {
                 let names = served
                     .lines()
                     .filter_map(|line| line.split_once("\trefs/heads/"));
-
-                names.map(|(_, name)| name.to_owned()).collect()
+                let names = names.map(|(_, name)| name.to_owned()).collect();
+                let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(Some(names))));
             });
-            let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(served)));
             // Пустое событие закрывает работу: подпись в строке статуса гаснет.
             let _ = proxy.send_event(Event::Vcs(VcsEvent::Branches(None)));
         });
@@ -456,50 +473,22 @@ impl App {
             self.tabs[index].buffer().path().to_owned(),
             self.proxy.clone(),
         );
-        proxy.spawn(move || {
+        let key = Key::file(path.clone(), format!("diff {base}"));
+        let answers = self.review.answers.clone();
+        crate::infra::guard::spawn("изменённые строки", move || {
             // Рабочий каталог просмотра - частичный клон: содержимое файлов git дочитывает с
             // сервера.
-            let diff = about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
-            let diff = diff.unwrap_or_default();
-            Event::Vcs(VcsEvent::Changed(path, git::changed(&diff)))
+            let fetch = || about(&path, &["diff", "-U0", &base, "HEAD", "--"], NETWORK);
+            answers.answer(
+                key,
+                || Some(fetch().unwrap_or_default()),
+                |diff| {
+                    let changed = VcsEvent::Changed(path.clone(), git::changed(&diff));
+                    let _ = proxy.send_event(Event::Vcs(changed));
+                },
+            );
         });
     }
-}
-
-/// Начало следующего (`step > 0`) или предыдущего изменённого места от строки `line`, по
-/// кругу. Место - подряд идущие строки из отсортированного списка `changed`; переход ведёт
-/// к его первой строке.
-fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize> {
-    let starts = changed
-        .iter()
-        .enumerate()
-        .filter(|&(index, &start)| index == 0 || changed[index - 1] + 1 != start)
-        .map(|(_, &start)| start);
-    let mut starts = starts.peekable();
-    let first = *starts.peek()?;
-    match step > 0 {
-        true => Some(starts.find(|&start| start > line).unwrap_or(first)),
-        false => {
-            let (mut before, mut last) = (None, first);
-            for start in starts {
-                if start < line {
-                    before = Some(start);
-                }
-                last = start;
-            }
-
-            Some(before.unwrap_or(last))
-        }
-    }
-}
-
-/// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла,
-/// со сроком `limit`.
-fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
-    let (directory, name) = (path.parent()?, path.file_name()?.to_str()?);
-    let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
-
-    git::run(directory, &arguments, limit).ok()
 }
 
 /// Просмотр ветки и сведения git: ревизия сравнения, файлы просмотра, ветки, авторы строк.
@@ -526,6 +515,8 @@ pub(crate) struct Vcs {
     /// Текущая ветка проекта (пустая - её нет) и его локальные ветки.
     head: String,
     local_names: Vec<String>,
+    /// Ответы git на долгие вопросы: авторы строк, ветки сервера, изменённые строки.
+    answers: Shared<String>,
 }
 
 impl Vcs {
