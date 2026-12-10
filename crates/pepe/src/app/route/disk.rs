@@ -6,7 +6,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, Command, Editor, Encoding};
-use winit::{event_loop::ActiveEventLoop, keyboard::Key};
+use pepe_ui::keys::Mods;
 
 use crate::{
     app::{App, Event, FileEvent},
@@ -25,6 +25,7 @@ use crate::{
         save::stamp,
         save_and_close::{AfterSave, Scope},
     },
+    keymap::pressed::Pressed,
     paint,
     paint::Focus,
     platform::Change,
@@ -233,23 +234,23 @@ impl App {
     }
 
     /// Клавиша при открытом вопросе: стрелки и Tab выбирают кнопку, Enter нажимает её.
-    pub(crate) fn question_key(&mut self, key: &Key, event_loop: &ActiveEventLoop) {
+    pub(crate) fn question_key(&mut self, pressed: &Pressed) {
         let Some(question) = self.question() else {
             return;
         };
         let focus = Focus::Button(question.focus(self.file_ops.answer_at()));
-        let shift = self.mouse.modifiers().shift_key();
+        let shift = pressed.mods.has(Mods::SHIFT);
         let shape = (0, question.buttons.len(), None);
-        match crate::chrome::modal::key(focus, key, shift, shape) {
+        match crate::chrome::modal::key(focus, &pressed.logical, shift, shape) {
             ModalAction::Moved(Focus::Button(button)) => self.file_ops.answer_on(Some(button)),
-            ModalAction::Press(button) => return self.answer(button, event_loop),
+            ModalAction::Press(button) => return self.answer(button),
             _ => return,
         }
         self.redraw();
     }
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
-    pub(crate) fn answer(&mut self, button: usize, event_loop: &ActiveEventLoop) {
+    pub(crate) fn answer(&mut self, button: usize) {
         let Some(editor) = self.tabs.get(self.tabs.active()) else {
             return;
         };
@@ -273,7 +274,7 @@ impl App {
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.file_ops.set_stamp(&path, None);
                 let next = self.guard.save(Some(vec![path]));
-                self.follow(next, event_loop);
+                self.follow(next);
             }
             Reply::Close => self.drop_tabs(&[path]),
         }
@@ -284,7 +285,7 @@ impl App {
 impl App {
     /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
     /// или закрывает окно.
-    pub(crate) fn follow(&mut self, next: AfterSave, event_loop: &ActiveEventLoop) {
+    pub(crate) fn follow(&mut self, next: AfterSave) {
         match next {
             AfterSave::Save(only) => self.write_files(only),
             AfterSave::Ask => {
@@ -296,7 +297,7 @@ impl App {
             }
             AfterSave::Exit => {
                 self.keep(session::SaveTiming::Exit);
-                event_loop.exit();
+                self.fuse.leave();
             }
             AfterSave::Stay => {}
         }

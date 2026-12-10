@@ -36,6 +36,7 @@ use crate::text::{Text, t};
 use crate::{
     chrome::{settings, status},
     infra::{clipboard::Clipboard, proxy::EventLoopClosed},
+    keymap::pressed::Pressed,
     paint::Zone,
     project::{self, session},
 };
@@ -128,7 +129,7 @@ impl ApplicationHandler<Event> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-        self.handle_guarded(event_loop, |app| app.on_user_event(event_loop, event));
+        self.handle_guarded(event_loop, |app| app.on_user_event(event));
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
@@ -150,7 +151,7 @@ impl App {
     /// `guard::NOTICE`, работа идёт дальше; третья за 10 с - выход.
     fn handle_guarded(&mut self, event_loop: &ActiveEventLoop, handle: impl FnOnce(&mut App)) {
         // Ошибка ставится и паникой компонента: череда паник завершает цикл.
-        if !self.boundary(handle) || self.fuse.tripped() {
+        if !self.boundary(handle) || self.fuse.tripped() || self.fuse.leaving() {
             event_loop.exit();
         }
     }
@@ -179,7 +180,7 @@ impl App {
         true
     }
 
-    fn on_user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+    fn on_user_event(&mut self, event: Event) {
         self.session.touch();
         let done = finished(&event);
         if done.is_some_and(|done| self.busy.finish(done)) {
@@ -189,7 +190,7 @@ impl App {
             self.store_pending();
         }
         match event {
-            Event::File(event) => self.on_file(event, event_loop),
+            Event::File(event) => self.on_file(event),
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
@@ -197,7 +198,7 @@ impl App {
             Event::View(event) => self.on_view(event),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Claude(event) => self.on_claude(event),
-            Event::Chrome(event) => self.on_chrome(event, event_loop),
+            Event::Chrome(event) => self.on_chrome(event),
         }
     }
 
@@ -240,7 +241,7 @@ impl App {
         match event {
             WindowEvent::CloseRequested => {
                 let next = self.guard.close(self.tabs.any_dirty());
-                self.follow(next, event_loop);
+                self.follow(next);
                 self.redraw();
             }
             WindowEvent::RedrawRequested => {
@@ -265,7 +266,7 @@ impl App {
             WindowEvent::MouseWheel { delta, phase, .. } => self.wheel_event(delta, phase),
             WindowEvent::PinchGesture { delta, phase, .. } => self.pinch(delta, phase),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key(event, event_loop);
+                self.key(&Pressed::new(&event, self.mouse.modifiers()));
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.mouse.modifiers_changed(modifiers.state());
@@ -405,6 +406,150 @@ pub(crate) mod tests {
         app.tabs.push(Editor::new(buffer));
 
         (app, events)
+    }
+
+    /// Нажатие `pressed` тем же путём, что событие окна `KeyboardInput`.
+    pub(crate) fn deliver(app: &mut App, pressed: &Pressed) {
+        app.hide_nav_hint();
+        app.key(pressed);
+    }
+
+    /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
+    pub(crate) fn press(app: &mut App, stroke: &str) {
+        deliver(app, &crate::keymap::pressed::press::pressed(stroke));
+    }
+
+    /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.
+    pub(crate) fn press_ru(app: &mut App, stroke: &str) {
+        deliver(app, &crate::keymap::pressed::press::pressed_ru(stroke));
+    }
+
+    /// Чтение состояния для тестов клавиш (`editor/keys/today.rs`): только чтение, запись в
+    /// тестах идёт нажатиями и методами `App`.
+    impl App {
+        /// Файл, номер текста и курсор показанной вкладки.
+        pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
+            let editor = self.tabs.shown()?;
+            let buffer = editor.buffer();
+
+            Some((buffer.path().to_owned(), buffer.revision(), editor.cursor()))
+        }
+
+        /// Наблюдаемое состояние окна: имя и значение по порядку.
+        pub(crate) fn observed(&self) -> Vec<(&'static str, String)> {
+            let tabs = (self.tabs.iter().enumerate())
+                .map(|(index, editor)| {
+                    let name = editor.buffer().path().file_name().unwrap_or_default();
+                    let mut name = name.to_string_lossy().into_owned();
+                    for (on, sign) in [
+                        (index == self.tabs.active(), '*'),
+                        (editor.is_dirty(), '+'),
+                        (self.tabs.panes().right(index), '>'),
+                    ] {
+                        if on {
+                            name.push(sign);
+                        }
+                    }
+                    name
+                })
+                .collect::<Vec<_>>();
+            let shown = self.tabs.shown();
+            let text = shown.map(|editor| {
+                let buffer = editor.buffer();
+                let lines = (0..buffer.line_count())
+                    .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned());
+                format!("{:?}", lines.collect::<Vec<_>>().join("\n"))
+            });
+            let carets = shown.map(|editor| {
+                let at = |cursor: pepe_core::Cursor| format!("{}:{}", cursor.line, cursor.column);
+                let carets = editor.carets().map(|(from, to)| match from == to {
+                    true => at(from),
+                    false => format!("{}-{}", at(from), at(to)),
+                });
+                carets.collect::<Vec<_>>().join(" ")
+            });
+            let prompt = self.find.prompt().map(|prompt| {
+                let replace = prompt.with().map(|with| format!(" -> {with:?}"));
+                format!(
+                    "{} {:?}{} {:?} замена в фокусе {}",
+                    prompt.ask.label(),
+                    prompt.field.text,
+                    replace.unwrap_or_default(),
+                    self.find.switches(),
+                    prompt.on_replace,
+                )
+            });
+            let hits = (!self.find.hits().is_empty()).then(|| {
+                let (count, hit) = (self.find.hits().len(), self.find.hit());
+                format!(
+                    "{count} строк, выбрана {hit}, в панели {}",
+                    self.find.listing()
+                )
+            });
+            let menu = self.chrome.menu().map(|menu| {
+                let first = menu.all.first().map(|item| item.text.as_str());
+                format!(
+                    "{:?} из {} строк, выбрана {}, фильтр {:?}",
+                    first.unwrap_or_default(),
+                    menu.count(),
+                    menu.picked,
+                    menu.filter
+                )
+            });
+            let modal = self.modal_view().map(|view| {
+                let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
+                format!("{:?} {:?} {checks:?}", view.title, view.focus)
+            });
+            let question = self.question().map(|question| {
+                let focus = question.focus(self.file_ops.answer_at());
+                format!("{:?} кнопка {focus}", question.title)
+            });
+            let tree = self.files.tree();
+            let tree = format!(
+                "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
+                self.files.browsing(),
+                tree.nodes().len(),
+                tree.selected(),
+                tree.marked().len()
+            );
+            let busy = self.busy.shown().map(|(work, _)| format!("{work:?}"));
+            let zoom = (
+                self.split.zoom,
+                self.chrome.settings().code_size(),
+                self.picture_zoom().map(|zoom| zoom.scale),
+            );
+            let signature = shown.and_then(|editor| {
+                let tip = self.lang.signature_tip(editor.buffer().path())?;
+                Some(format!("{} {}", tip.0, tip.2))
+            });
+            let archive = self.shown_archive().map(|(_, view)| view.unpacking);
+            let some = |value: Option<String>| value.unwrap_or_default();
+
+            vec![
+                ("вкладки", tabs.join(" ")),
+                ("текст", some(text)),
+                ("курсоры", some(carets)),
+                ("строка", some(prompt)),
+                ("список", some(hits)),
+                ("меню", some(menu)),
+                ("окошко", some(modal)),
+                ("вопрос", some(question)),
+                ("настройки", format!("{:?}", self.chrome.setup().shown)),
+                ("дерево", tree),
+                ("статус", self.notice.text().unwrap_or_default().to_owned()),
+                ("работа", some(busy)),
+                ("перенос", self.shown_wraps().to_string()),
+                ("масштаб", format!("{zoom:?}")),
+                ("подсказка", some(signature)),
+                (
+                    "панель",
+                    format!("{} {}", self.split.panel, self.split.preview),
+                ),
+                ("авторы", self.review.blaming().to_string()),
+                ("распаковка", format!("{archive:?}")),
+                ("выход", self.fuse.leaving().to_string()),
+            ]
+        }
     }
 
     pub(crate) fn text(app: &App) -> String {

@@ -3,8 +3,7 @@
 use std::path::PathBuf;
 
 use pepe_core::Command;
-use pepe_ui::keys::Act;
-use winit::keyboard::Key;
+use pepe_ui::keys::{Act, Mods};
 
 use crate::{
     app::{App, command},
@@ -14,6 +13,7 @@ use crate::{
         keys::{MenuKey, MenuStep},
     },
     editor::{commands::ScrollAfter, layout::layout},
+    keymap::pressed::Pressed,
     paint,
     text::Phrase,
 };
@@ -44,20 +44,14 @@ impl App {
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
-    pub(crate) fn menu_key(
-        &mut self,
-        key: &Key,
-        text: Option<&str>,
-        (physical, repeat): (winit::keyboard::PhysicalKey, bool),
-    ) {
-        let modifiers = self.mouse.modifiers();
+    pub(crate) fn menu_key(&mut self, pressed: &Pressed) {
         let pressed = MenuKey {
-            key,
-            text,
-            physical,
-            repeat,
-            held: modifiers.control_key() || modifiers.alt_key(),
-            shift: modifiers.shift_key(),
+            key: &pressed.logical,
+            text: pressed.text.as_deref(),
+            physical: pressed.physical,
+            repeat: pressed.repeat,
+            held: pressed.mods.has(Mods::CTRL) || pressed.mods.has(Mods::ALT),
+            shift: pressed.mods.has(Mods::SHIFT),
         };
         match command!(self.chrome, |chrome, _| chrome.menu_key(pressed)) {
             Some(MenuStep::Redraw) => self.redraw(),

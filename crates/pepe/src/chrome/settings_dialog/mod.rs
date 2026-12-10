@@ -135,10 +135,9 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::chrome::status::BackgroundWork;
+    use crate::keymap::pressed::press::pressed;
     use crate::paint::Spot;
     use crate::search::prompt::PromptKind;
-    use winit::keyboard::Key;
-    use winit::keyboard::NamedKey;
 
     #[test]
     fn settings_modal_closes_every_way() {
@@ -149,7 +148,7 @@ mod tests {
         app.setup_shortcut(false);
         assert!(app.chrome.setup.shown.is_none());
         app.open_setup(0);
-        app.setup_key(&Key::Named(NamedKey::Escape));
+        app.setup_key(&pressed("Esc"));
         assert!(app.chrome.setup.shown.is_none());
         for spot in [Spot::Close, Spot::Outside] {
             app.open_setup(0);
@@ -181,7 +180,7 @@ mod tests {
         let closes: [fn(&mut App); 4] = [
             |app| app.show_tab(0),
             |app| app.setup_shortcut(false),
-            |app| app.setup_key(&Key::Named(NamedKey::Escape)),
+            |app| app.setup_key(&pressed("Esc")),
             |app| {
                 app.mouse.set_hot(Target::Form(Spot::Close));
                 app.setup_click();

@@ -186,31 +186,20 @@ pub(crate) fn asked(letter: char, shift: bool) -> Option<PromptKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::App;
-    use winit::keyboard::Key;
-    use winit::keyboard::NamedKey;
-    use winit::keyboard::PhysicalKey;
-    use winit::keyboard::{KeyCode, ModifiersState};
+    use crate::keymap::pressed::press::{pressed, pressed_ru};
 
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         app.tabs.apply(0, pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
-        let letter = |text: &str| Key::Character(text.into());
-        app.prompt_key(
-            &letter("x"),
-            PhysicalKey::Code(KeyCode::KeyX),
-            Some("x"),
-            false,
-        );
-        app.mouse.modifiers_changed(ModifiersState::CONTROL);
+        app.prompt_key(&pressed("X"));
         // Ctrl+Z в русской раскладке: Я на месте Z.
-        app.prompt_key(&letter("я"), PhysicalKey::Code(KeyCode::KeyZ), None, false);
+        app.prompt_key(&pressed_ru("Ctrl+я"));
         assert_eq!(app.find.prompt().unwrap().field.text, "");
-        app.prompt_key(&letter("z"), PhysicalKey::Code(KeyCode::KeyZ), None, false);
+        app.prompt_key(&pressed("Ctrl+Z"));
         assert_eq!(crate::app::tests::text(&app), "ba");
-        app.prompt_key(&letter("y"), PhysicalKey::Code(KeyCode::KeyY), None, false);
+        app.prompt_key(&pressed("Ctrl+Y"));
         assert_eq!(app.find.prompt().unwrap().field.text, "x");
         assert_eq!(crate::app::tests::text(&app), "ba");
     }
@@ -219,34 +208,25 @@ mod tests {
     fn alt_letters_flip_switches_and_ctrl_r_toggles_the_replace_row() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         app.ask(PromptKind::Find);
-        let press = |app: &mut App, text: &str, code, typed: Option<&str>| {
-            let key = Key::Character(text.into());
-            app.prompt_key(&key, PhysicalKey::Code(code), typed, false);
-        };
-        app.mouse.modifiers_changed(ModifiersState::ALT);
         // Буква по месту клавиши: Ц в русской раскладке - на месте W.
-        press(&mut app, "c", KeyCode::KeyC, Some("c"));
-        press(&mut app, "ц", KeyCode::KeyW, Some("ц"));
-        press(&mut app, "r", KeyCode::KeyR, Some("r"));
+        app.prompt_key(&pressed("Alt+C"));
+        app.prompt_key(&pressed_ru("Alt+ц"));
+        app.prompt_key(&pressed("Alt+R"));
         assert_eq!(app.find.switches(), [true, true, true]);
-        press(&mut app, "c", KeyCode::KeyC, Some("c"));
+        app.prompt_key(&pressed("Alt+C"));
         assert_eq!(app.find.switches(), [false, true, true]);
         assert_eq!(app.find.prompt().unwrap().field.text, "");
-        app.mouse.modifiers_changed(ModifiersState::CONTROL);
-        press(&mut app, "r", KeyCode::KeyR, None);
+        app.prompt_key(&pressed("Ctrl+R"));
         assert!(app.find.prompt().unwrap().on_replace);
-        app.mouse.modifiers_changed(ModifiersState::empty());
-        press(&mut app, "x", KeyCode::KeyX, Some("x"));
-        let tab = Key::Named(NamedKey::Tab);
-        app.prompt_key(&tab, PhysicalKey::Code(KeyCode::Tab), None, false);
-        press(&mut app, "y", KeyCode::KeyY, Some("y"));
+        app.prompt_key(&pressed("X"));
+        app.prompt_key(&pressed("Tab"));
+        app.prompt_key(&pressed("Y"));
         let prompt = app.find.prompt().unwrap();
         assert_eq!(
             (prompt.field.text.as_str(), prompt.with()),
             ("y", Some("x"))
         );
-        app.mouse.modifiers_changed(ModifiersState::CONTROL);
-        press(&mut app, "r", KeyCode::KeyR, None);
+        app.prompt_key(&pressed("Ctrl+R"));
         assert!(app.find.prompt().unwrap().replace.is_none());
     }
 }

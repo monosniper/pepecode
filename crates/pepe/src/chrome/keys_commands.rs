@@ -3,7 +3,6 @@
 //! файла настроек, окошко, буфер обмена, прокрутка к строке) - шагом `KeysStep` маршрутизатору.
 
 use pepe_ui::keys::{KeyName, Mods, Stroke};
-use winit::keyboard::ModifiersState;
 
 use crate::{
     chrome::{
@@ -71,15 +70,9 @@ impl Chrome {
         self.keys_shown().then(|| self.setup.keys.field())
     }
 
-    /// Нажатие `pressed` во вкладке при модификаторах окна `modifiers`; `page` - строк
-    /// в странице списка. Пока идёт запись или поиск по нажатию, раскладка не работает:
-    /// вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
-    pub(crate) fn keys_press(
-        &mut self,
-        pressed: &Pressed,
-        modifiers: ModifiersState,
-        page: usize,
-    ) -> KeysStep {
+    /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
+    /// поиск по нажатию, раскладка не работает: вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
+    pub(crate) fn keys_press(&mut self, pressed: &Pressed, page: usize) -> KeysStep {
         if !self.keys_shown() || self.modal.is_some() {
             return KeysStep::Passed;
         }
@@ -114,7 +107,7 @@ impl Chrome {
         if self.setup.keys.popup().is_some() {
             return self.keys_popup_key(stroke);
         }
-        self.keys_list_key(pressed, stroke, modifiers, page)
+        self.keys_list_key(pressed, stroke, page)
     }
 
     /// Нажатие во время записи сочетания.
@@ -171,7 +164,6 @@ impl Chrome {
         &mut self,
         pressed: &Pressed,
         stroke: Option<Stroke>,
-        modifiers: ModifiersState,
         page: usize,
     ) -> KeysStep {
         let lines = self.key_lines();
@@ -203,7 +195,7 @@ impl Chrome {
         let letter = shortcut(&pressed.logical, pressed.physical);
         let text = pressed.text.as_deref();
         let field = self.setup.keys.field_mut();
-        match field.key(&pressed.logical, text, letter, modifiers) {
+        match field.key(&pressed.logical, text, letter, pressed.mods) {
             KeyOutcome::Passed => KeysStep::Passed,
             KeyOutcome::Moved => KeysStep::Redraw,
             KeyOutcome::Edited => self.keys_searched(),

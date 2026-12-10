@@ -214,18 +214,14 @@ mod tests {
 
     #[test]
     fn recent_project_is_forgotten_the_same_way_by_every_path() {
+        use crate::keymap::pressed::press::pressed;
         use crate::paint::{Target, WelcomeSpot};
-        use winit::keyboard::{Key, NamedKey, NativeKeyCode, PhysicalKey};
-        let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
-        let key = |app: &mut crate::app::App, named| {
-            app.menu_key(&Key::Named(named), None, (physical, false))
-        };
+        let key = |app: &mut crate::app::App, named| app.menu_key(&pressed(named));
         // Пункт меню по правой кнопке: Enter или Delete.
-        fn menu(app: &mut crate::app::App, named: NamedKey) {
+        fn menu(app: &mut crate::app::App, named: &str) {
             app.mouse.set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
-            let physical = PhysicalKey::Unidentified(NativeKeyCode::Unidentified);
-            app.menu_key(&Key::Named(named), None, (physical, false));
+            app.menu_key(&crate::keymap::pressed::press::pressed(named));
         }
         let welcome_paths: [fn(&mut crate::app::App); 4] = [
             // Крестик строки.
@@ -235,8 +231,8 @@ mod tests {
             },
             // Delete на выбранной строке.
             forget_picked,
-            |app| menu(app, NamedKey::Enter),
-            |app| menu(app, NamedKey::Delete),
+            |app| menu(app, "Enter"),
+            |app| menu(app, "Delete"),
         ];
         for forget in welcome_paths {
             let mut app = welcome();
@@ -259,7 +255,7 @@ mod tests {
             menu.picked = 1;
             app.show_menu(menu);
             match delete {
-                true => key(&mut app, NamedKey::Delete),
+                true => key(&mut app, "Delete"),
                 false => app.forget_menu_row(1),
             }
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
@@ -267,7 +263,7 @@ mod tests {
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
             app.chrome.pick_menu_row(2);
-            key(&mut app, NamedKey::Delete);
+            key(&mut app, "Delete");
             assert_eq!(listed(&app).len(), 2);
         }
     }

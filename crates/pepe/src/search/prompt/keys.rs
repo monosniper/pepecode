@@ -1,7 +1,8 @@
 //! Клавиши открытой строки ввода: переключатели поиска, строка замены, Enter и Esc, ход по
 //! вхождениям, набор в поле.
 
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use pepe_ui::keys::Mods;
+use winit::keyboard::{Key, NamedKey};
 
 use super::{PromptKind, asked};
 use crate::{editor::input_field::KeyOutcome, paint::SearchToggle, search::Finder};
@@ -36,7 +37,7 @@ pub(crate) struct PromptKey<'a> {
     pub(crate) text: Option<&'a str>,
     pub(crate) letter: Option<char>,
     pub(crate) repeat: bool,
-    pub(crate) modifiers: ModifiersState,
+    pub(crate) mods: Mods,
     /// Под строкой список: быстрое открытие и выбор ветки.
     pub(crate) listed: bool,
 }
@@ -49,7 +50,7 @@ impl Finder {
             text,
             letter,
             repeat,
-            modifiers,
+            mods,
             listed,
         } = pressed;
         let Some(prompt) = self.prompt_mut() else {
@@ -57,9 +58,9 @@ impl Finder {
         };
         let searching = matches!(prompt.ask, PromptKind::Find | PromptKind::Grep);
         let (ctrl, alt, shift) = (
-            modifiers.control_key(),
-            modifiers.alt_key(),
-            modifiers.shift_key(),
+            mods.has(Mods::CTRL),
+            mods.has(Mods::ALT),
+            mods.has(Mods::SHIFT),
         );
         // Переключатели поиска - Alt с буквой по месту клавиши.
         let switch = match letter {
@@ -118,7 +119,7 @@ impl Finder {
             }
             _ => {}
         }
-        match prompt.typing().key(key, text, letter, modifiers) {
+        match prompt.typing().key(key, text, letter, mods) {
             KeyOutcome::Passed => PromptStep::Nothing,
             KeyOutcome::Moved => PromptStep::Redraw,
             KeyOutcome::Edited => PromptStep::Refresh,
@@ -229,13 +230,13 @@ mod tests {
     use super::*;
     use crate::search::prompt::Prompt;
 
-    fn press(finder: &mut Finder, key: Key, modifiers: ModifiersState) -> PromptStep {
+    fn press(finder: &mut Finder, key: Key, mods: Mods) -> PromptStep {
         finder.prompt_key(PromptKey {
             key: &key,
             text: None,
             letter: None,
             repeat: false,
-            modifiers,
+            mods,
             listed: false,
         })
     }
@@ -243,7 +244,7 @@ mod tests {
     #[test]
     fn find_prompt_keys_walk_found_close_and_reopen_on_the_search_field() {
         let mut finder = Finder::default();
-        let none = ModifiersState::empty();
+        let none = Mods::NONE;
         assert_eq!(
             press(&mut finder, Key::Named(NamedKey::Escape), none),
             PromptStep::Nothing
@@ -251,7 +252,7 @@ mod tests {
         finder.replace_prompt(Prompt::new(PromptKind::Find, "a".into()));
         let down = press(&mut finder, Key::Named(NamedKey::ArrowDown), none);
         assert_eq!(down, PromptStep::Jump(1));
-        let shift = ModifiersState::SHIFT;
+        let shift = Mods::SHIFT;
         assert_eq!(
             press(&mut finder, Key::Named(NamedKey::F3), shift),
             PromptStep::Jump(-1)

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
+use pepe_ui::keys::Mods;
 use softbuffer::Surface;
 use winit::{
     dpi::PhysicalPosition,
@@ -20,6 +21,7 @@ use crate::{
         },
         scroll::{WheelInput, wheel_of},
     },
+    keymap::pressed::Pressed,
     paint,
     paint::Target,
     search::prompt::PromptKind,
@@ -263,10 +265,14 @@ impl App {
     }
 
     /// Alt+Z по месту клавиши; `true` - клавиша взята.
-    pub(crate) fn wrap_key(&mut self, place: PhysicalKey) -> bool {
-        let modifiers = self.mouse.modifiers();
-        let alt = modifiers.alt_key() && !modifiers.control_key() && !modifiers.shift_key();
-        if !alt || place != PhysicalKey::Code(KeyCode::KeyZ) || self.tabs.shown().is_none() {
+    pub(crate) fn wrap_key(&mut self, pressed: &Pressed) -> bool {
+        let alt = pressed.mods.has(Mods::ALT)
+            && !pressed.mods.has(Mods::CTRL)
+            && !pressed.mods.has(Mods::SHIFT);
+        if !alt
+            || pressed.physical != PhysicalKey::Code(KeyCode::KeyZ)
+            || self.tabs.shown().is_none()
+        {
             return false;
         }
         self.toggle_wrap();

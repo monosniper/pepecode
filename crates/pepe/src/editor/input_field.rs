@@ -3,7 +3,8 @@
 
 use pepe_core::is_word;
 
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use pepe_ui::keys::Mods;
+use winit::keyboard::{Key, NamedKey};
 
 use crate::search::fuzzy::byte;
 
@@ -222,7 +223,7 @@ impl Field {
         }
     }
 
-    /// Клавиша `key` с набранным `text`, буквой сочетания `letter` и зажатыми `modifiers`:
+    /// Клавиша `key` с набранным `text`, буквой сочетания `letter` и зажатыми `mods`:
     /// стрелки, Home и End (с Ctrl - по словам, с Shift - выделяя), Backspace и Delete (с
     /// Ctrl - слово), Ctrl+A, Ctrl+Z, Ctrl+Shift+Z и Ctrl+Y, ввод текста; Ctrl+C, Ctrl+X,
     /// Ctrl+V - решает владелец буфера обмена.
@@ -231,9 +232,9 @@ impl Field {
         key: &Key,
         text: Option<&str>,
         letter: Option<char>,
-        modifiers: ModifiersState,
+        mods: Mods,
     ) -> KeyOutcome {
-        let ctrl = modifiers.control_key();
+        let ctrl = mods.has(Mods::CTRL);
         let step = match key {
             Key::Named(NamedKey::ArrowLeft) if ctrl => Some(CursorMove::WordLeft),
             Key::Named(NamedKey::ArrowLeft) => Some(CursorMove::Left),
@@ -244,7 +245,7 @@ impl Field {
             _ => None,
         };
         if let Some(step) = step {
-            self.go(step, modifiers.shift_key());
+            self.go(step, mods.has(Mods::SHIFT));
             return KeyOutcome::Moved;
         }
         match (key, text) {
@@ -261,7 +262,7 @@ impl Field {
                         KeyOutcome::Moved
                     }
                     Some(letter @ ('z' | 'y')) => {
-                        match self.undo_or_redo(letter == 'z' && !modifiers.shift_key()) {
+                        match self.undo_or_redo(letter == 'z' && !mods.has(Mods::SHIFT)) {
                             true => KeyOutcome::Edited,
                             false => KeyOutcome::Moved,
                         }
@@ -272,8 +273,8 @@ impl Field {
                 };
             }
             (_, Some(text))
-                if !modifiers.alt_key()
-                    && !modifiers.super_key()
+                if !mods.has(Mods::ALT)
+                    && !mods.has(Mods::SUPER)
                     && !text.chars().any(char::is_control) =>
             {
                 self.edit(Some(Run::Type), |field| field.put(text))
@@ -412,8 +413,8 @@ mod tests {
 
     #[test]
     fn keys_move_select_and_edit() {
-        let none = ModifiersState::empty();
-        let (ctrl, shift) = (ModifiersState::CONTROL, ModifiersState::SHIFT);
+        let none = Mods::NONE;
+        let (ctrl, shift) = (Mods::CTRL, Mods::SHIFT);
         let named = Key::Named;
         let mut field = Field::new("раз два".into());
         let key = |field: &mut Field, key: Key, modifiers| field.key(&key, None, None, modifiers);
@@ -422,7 +423,7 @@ mod tests {
             KeyOutcome::Moved
         );
         assert_eq!(
-            key(&mut field, named(NamedKey::ArrowRight), ctrl | shift),
+            key(&mut field, named(NamedKey::ArrowRight), ctrl.with(shift)),
             KeyOutcome::Moved
         );
         assert_eq!(field.selected_text().as_deref(), Some("раз"));
@@ -486,7 +487,7 @@ mod tests {
         for sign in text.chars() {
             let sign = sign.to_string();
             let key = Key::Character(sign.as_str().into());
-            field.key(&key, Some(&sign), None, ModifiersState::empty());
+            field.key(&key, Some(&sign), None, Mods::NONE);
         }
     }
 
@@ -511,11 +512,11 @@ mod tests {
         let backspace = Key::Named(NamedKey::Backspace);
         let mut field = Field::new("раз два".into());
         for _ in 0..2 {
-            field.key(&backspace, None, None, ModifiersState::empty());
+            field.key(&backspace, None, None, Mods::NONE);
         }
         field.place(0, false);
         field.place(2, true);
-        field.key(&backspace, None, None, ModifiersState::empty());
+        field.key(&backspace, None, None, Mods::NONE);
         assert_eq!(field.text, "з д");
         field.undo_or_redo(true);
         assert_eq!(
@@ -540,7 +541,7 @@ mod tests {
 
     #[test]
     fn paste_is_undone_and_redone_by_keys() {
-        let ctrl = ModifiersState::CONTROL;
+        let ctrl = Mods::CTRL;
         let letter = |field: &mut Field, letter: char, modifiers| {
             let key = Key::Character(letter.to_string().into());
             field.key(&key, None, Some(letter), modifiers)
@@ -551,7 +552,7 @@ mod tests {
         assert_eq!(letter(&mut field, 'z', ctrl), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
         assert_eq!(
-            letter(&mut field, 'z', ctrl | ModifiersState::SHIFT),
+            letter(&mut field, 'z', ctrl.with(Mods::SHIFT)),
             KeyOutcome::Edited
         );
         assert_eq!((field.text.as_str(), field.caret), ("abcде", 5));

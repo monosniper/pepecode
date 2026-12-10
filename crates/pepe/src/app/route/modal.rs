@@ -2,7 +2,8 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use winit::{dpi::PhysicalPosition, event_loop::ActiveEventLoop, keyboard::Key};
+use pepe_ui::keys::Mods;
+use winit::dpi::PhysicalPosition;
 
 use crate::{
     app::App,
@@ -14,6 +15,7 @@ use crate::{
         file_moves::{CollisionPolicy, Transfer},
         save_and_close::AfterSave,
     },
+    keymap::pressed::Pressed,
     paint::{Focus, ModalSpot},
     project::{rescue::Rescue, welcome::Project},
 };
@@ -89,39 +91,39 @@ impl App {
     }
 
     /// Клавиша при открытом окошке окна.
-    pub(crate) fn modal_key(&mut self, pressed: &Key, event_loop: &ActiveEventLoop) {
+    pub(crate) fn modal_key(&mut self, pressed: &Pressed) {
         let Some(modal) = self.chrome.modal() else {
             return;
         };
-        let shift = self.mouse.modifiers().shift_key();
-        match key(modal.focus, pressed, shift, modal.shape()) {
+        let shift = pressed.mods.has(Mods::SHIFT);
+        match key(modal.focus, &pressed.logical, shift, modal.shape()) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {
                 self.chrome.focus_modal(focus);
                 self.redraw();
             }
-            ModalAction::Press(button) => self.modal_press(button, event_loop),
+            ModalAction::Press(button) => self.modal_press(button),
             ModalAction::Toggle(row) => self.modal_toggle(row),
         }
     }
 
     /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
-    pub(crate) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
+    pub(crate) fn modal_click(&mut self, spot: ModalSpot) {
         if spot == ModalSpot::Head {
             return self.head_press(ModalDrag::Dialog);
         }
         if !self.chrome.modal_shown() {
             if let ModalSpot::Button(button) = spot {
-                self.answer(button, event_loop);
+                self.answer(button);
             }
             return;
         }
         match spot {
-            ModalSpot::Button(button) => self.modal_press(button, event_loop),
+            ModalSpot::Button(button) => self.modal_press(button),
             ModalSpot::Check(row) => self.modal_toggle(row),
             // Крестик - то же, что кнопка Esc.
             ModalSpot::Close => match self.chrome.modal().and_then(|modal| modal.shape().2) {
-                Some(cancel) => self.modal_press(cancel, event_loop),
+                Some(cancel) => self.modal_press(cancel),
                 None => drop(self.close_modal()),
             },
             ModalSpot::Head => {}
@@ -133,7 +135,7 @@ impl App {
         self.redraw();
     }
 
-    pub(crate) fn modal_press(&mut self, button: usize, event_loop: &ActiveEventLoop) {
+    pub(crate) fn modal_press(&mut self, button: usize) {
         let Some(modal) = self.close_modal() else {
             return;
         };
@@ -164,20 +166,20 @@ impl App {
             }
             Kind::Unsaved { exit, files } => match (modal_decision(&files, button), exit) {
                 (Decision::Cancel, _) => {}
-                (Decision::Discard, true) => self.follow(AfterSave::Exit, event_loop),
+                (Decision::Discard, true) => self.follow(AfterSave::Exit),
                 (Decision::Discard, false) => {
                     let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
                     self.drop_tabs(&paths);
                 }
                 (Decision::Save(on, _), true) => {
                     let next = self.guard.quit(on);
-                    self.follow(next, event_loop);
+                    self.follow(next);
                 }
                 (Decision::Save(on, off), false) => {
                     self.drop_tabs(&off);
                     self.tabs.close_after_save(&on);
                     let next = self.guard.save(Some(on));
-                    self.follow(next, event_loop);
+                    self.follow(next);
                 }
             },
         }

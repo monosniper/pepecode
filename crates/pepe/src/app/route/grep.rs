@@ -7,6 +7,7 @@ use std::{
 };
 
 use pepe_core::{Command, Cursor, Snapshot};
+use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
     chrome::status::BackgroundWork,
     editor::commands::ScrollAfter,
     infra::answers,
+    keymap::pressed::Pressed,
     paint::{Target, Zone},
     search::{
         project_search::{
@@ -154,7 +156,8 @@ impl App {
 
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
     /// `false` - клавиша не для списка, она правит текст поиска.
-    pub(crate) fn grep_key(&mut self, key: &Key, page: usize) -> bool {
+    pub(crate) fn grep_key(&mut self, pressed: &Pressed, page: usize) -> bool {
+        let key = &pressed.logical;
         let (count, picked) = (self.find.grep().lines.len(), self.find.grep().picked);
         if let Some(index) = crate::editor::keys::pick(key, picked, (count, page), false, |_| false)
         {
@@ -171,7 +174,7 @@ impl App {
                 true
             }
             Key::Named(NamedKey::Enter) => {
-                self.open_line(self.find.grep().picked, self.mouse.modifiers().shift_key());
+                self.open_line(self.find.grep().picked, pressed.mods.has(Mods::SHIFT));
 
                 true
             }

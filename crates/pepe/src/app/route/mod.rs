@@ -32,8 +32,6 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use winit::event_loop::ActiveEventLoop;
-
 use super::{
     App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
     ViewEvent,
@@ -46,7 +44,7 @@ use crate::{
 
 impl App {
     /// Событие файлов: чтение, запись, перемены на диске.
-    pub(crate) fn on_file(&mut self, event: FileEvent, event_loop: &ActiveEventLoop) {
+    pub(crate) fn on_file(&mut self, event: FileEvent) {
         match event {
             FileEvent::Loaded(Ok(buffer)) => self.show(buffer),
             FileEvent::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
@@ -72,7 +70,7 @@ impl App {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();
                 let next = self.guard.saved(failure, self.tabs.any_dirty());
-                self.follow(next, event_loop);
+                self.follow(next);
                 self.close_saved(failed);
             }
         }
@@ -185,13 +183,13 @@ impl App {
     }
 
     /// Событие обвязки окна: вставка, настройки, окружение, значок, места, ошибки потоков.
-    pub(crate) fn on_chrome(&mut self, event: ChromeEvent, event_loop: &ActiveEventLoop) {
+    pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
             ChromeEvent::SettingsWritten(written) => {
                 self.settings_written(written);
                 if let Some(only) = self.chrome.take_save_after() {
-                    self.follow(AfterSave::Save(only), event_loop);
+                    self.follow(AfterSave::Save(only));
                 }
             }
             ChromeEvent::ConnectionsReport(report) => self.within(
