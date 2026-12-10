@@ -1,6 +1,7 @@
 //! Клавиша-подсказка (`Kbd`): на поднятой поверхности и на основной кнопке.
 
 use super::{Canvas, blend};
+use crate::keys::Act;
 use crate::paint::{Face, Painter, size};
 
 /// Высота клавиши-подсказки, её поля и скругление (`Kbd`).
@@ -10,17 +11,23 @@ const KBD_PAD: f32 = 4.0;
 const KBD_ON: u32 = 0xb3;
 
 impl Painter {
-    /// Рисует клавишу-подсказку `key` с левым краем `x`, посередине полосы с верхом `top` и
-    /// высотой `height`; возвращает её ширину. На основной кнопке с заливкой `on` клавиша -
-    /// обводка и надпись цветом надписи кнопки, приглушённо.
+    /// Рисует клавишу-подсказку - сочетание действия `act` из раскладки - с левым краем `x`,
+    /// посередине полосы с верхом `top` и высотой `height`; возвращает её ширину, у действия
+    /// без сочетания - 0. На основной кнопке с заливкой `on` клавиша - обводка и надпись цветом
+    /// надписи кнопки, приглушённо.
     pub(in crate::paint) fn kbd(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        key: &str,
+        act: Act,
         (x, top, height): (f32, i32, usize),
         on: Option<u32>,
     ) -> f32 {
+        let key = self.keys.get(act).to_owned();
+        if key.is_empty() {
+            return 0.0;
+        }
+        let key = key.as_str();
         let pad = KBD_PAD * scale;
         let width = self.measure(Face::Small, key, scale) + 2.0 * pad;
         let tall = size(KBD, scale);
@@ -45,8 +52,17 @@ impl Painter {
         width
     }
 
-    /// Ширина клавиши-подсказки `key`.
-    pub(in crate::paint) fn kbd_width(&mut self, key: &str, scale: f32) -> f32 {
-        self.measure(Face::Small, key, scale) + 2.0 * KBD_PAD * scale
+    /// Ширина клавиши-подсказки действия `act`; без сочетания - 0.
+    pub(in crate::paint) fn kbd_width(&mut self, act: Act, scale: f32) -> f32 {
+        let key = self.keys.get(act).to_owned();
+        match key.is_empty() {
+            true => 0.0,
+            false => self.measure(Face::Small, &key, scale) + 2.0 * KBD_PAD * scale,
+        }
+    }
+
+    /// Подпись сочетания действия `act` из раскладки; пустая - сочетания нет.
+    pub fn key(&self, act: Act) -> &str {
+        self.keys.get(act)
     }
 }

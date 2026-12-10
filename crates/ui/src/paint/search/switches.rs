@@ -1,6 +1,7 @@
 //! Переключатели поиска - кнопки-значки с подсказкой: учитывать регистр, целое слово,
 //! регулярное выражение; одни на окошко поиска по файлу и окно поиска по проекту.
 
+use crate::keys::Act;
 use crate::paint::{
     Painter, Rect,
     kit::{Canvas, Ghost, Icon, Role, SearchToggle, Target, Tip},
@@ -13,20 +14,25 @@ const SIDE: f32 = 24.0;
 const GAP: f32 = 2.0;
 
 /// Переключатели по порядку: значок, название и клавиша подсказки.
-const SWITCHES: [(SearchToggle, Icon, Text, &str); 3] = [
+const SWITCHES: [(SearchToggle, Icon, Text, Act); 3] = [
     (
         SearchToggle::Case,
         Icon::MatchCase,
         Text::MatchCase,
-        "Alt+C",
+        Act::FindCase,
     ),
     (
         SearchToggle::Word,
         Icon::WholeWord,
         Text::WholeWord,
-        "Alt+W",
+        Act::FindWord,
     ),
-    (SearchToggle::Regex, Icon::Regex, Text::RegexSwitch, "Alt+R"),
+    (
+        SearchToggle::Regex,
+        Icon::Regex,
+        Text::RegexSwitch,
+        Act::FindRegex,
+    ),
 ];
 
 /// Ширина ряда переключателей.
@@ -48,7 +54,7 @@ impl Painter {
         let side = size(SIDE, scale);
         let top = top + (height as i32 - side as i32) / 2;
         let mut left = left;
-        for (&(switch, sign, name, key), on) in SWITCHES.iter().zip(on) {
+        for (&(switch, sign, name, act), on) in SWITCHES.iter().zip(on) {
             let target = Target::Switch(switch);
             let ghost = Ghost {
                 rect: Rect {
@@ -64,7 +70,8 @@ impl Painter {
                 disabled: false,
             };
             self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, on);
-            self.tip(target, Tip::Button { name: t(name), key });
+            let act = Some(act);
+            self.tip(target, Tip::Button { name: t(name), act });
             left += side as f32 + GAP * scale;
         }
     }

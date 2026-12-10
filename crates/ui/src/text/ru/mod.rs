@@ -466,5 +466,6 @@ done
         Text::RereadLosesEdits => "перечитается с диска: несохранённые правки пропадут",
         Text::SaveInUtf8 => "Сохранить в UTF-8",
         Text::UnencodableHint => "не записан: сохранить его в UTF-8 или вернуться к правке",
+        Text::CloseFind => "Закрыть поиск",
     }
 }

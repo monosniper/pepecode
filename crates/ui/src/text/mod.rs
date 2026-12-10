@@ -368,6 +368,7 @@ pub enum Text {
     RereadLosesEdits,
     SaveInUtf8,
     UnencodableHint,
+    CloseFind,
 }
 
 /// Текст `key` на языке интерфейса.

@@ -193,6 +193,18 @@ mod tests {
     }
 
     #[test]
+    fn applied_keys_relabel_the_interface() {
+        use pepe_ui::keys::Act;
+
+        let (mut app, _events) = crate::app::tests::headless();
+        assert_eq!(app.painter.key(Act::FindFile), "Ctrl+Shift+N");
+        let (settings, _) = settings::parse("key.find.file = Ctrl+P\nkey.project.open = none\n");
+        app.apply_settings(settings, Vec::new());
+        assert_eq!(app.painter.key(Act::FindFile), "Ctrl+P");
+        assert_eq!(app.painter.key(Act::ProjectOpen), "");
+    }
+
+    #[test]
     fn same_settings_text_is_applied_once() {
         let text = "theme = нет-такой\n";
         let (mut app, _events) = crate::app::tests::with_tab("settings.conf", text);

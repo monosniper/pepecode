@@ -124,6 +124,7 @@ pub(in crate::text) const fn act(act: Act) -> &'static str {
         Act::ChoicePrev => "Предыдущее значение",
         Act::ChoiceNext => "Следующее значение",
         Act::ButtonPress => "Нажать кнопку",
+        Act::CompletionInsert => "Вставить вариант",
         Act::UsagesFilter => "Вид использований",
     }
 }

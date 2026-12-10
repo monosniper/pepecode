@@ -176,7 +176,7 @@ impl Painter {
         self.kbd(
             canvas,
             scale,
-            "Ctrl+Shift+N",
+            crate::keys::Act::FindFile,
             (at, name_top, name_row),
             None,
         );
@@ -251,8 +251,8 @@ impl Painter {
             scale,
             frame.foot,
             &[
-                ("Enter", t(Text::Open)),
-                ("Shift+Enter", t(Text::InOtherPane)),
+                (crate::keys::Act::ListAccept, t(Text::Open)),
+                (crate::keys::Act::ListOpenAside, t(Text::InOtherPane)),
             ],
             view.total,
         );

@@ -155,10 +155,10 @@ impl Hit {
 pub enum Tip {
     /// Замечание карточкой `info`: текст и ошибка ли это (текст красный).
     Problem { text: Arc<str>, error: bool },
-    /// Кнопка: название и клавиша плашкой справа от неё (`Painter::button_tip`).
+    /// Кнопка: название и сочетание её действия плашкой справа от неё (`Painter::button_tip`).
     Button {
         name: &'static str,
-        key: &'static str,
+        act: Option<crate::keys::Act>,
     },
     /// Строка плашкой под элементом (`Painter::button_tip`) после `TEXT_DELAY` неподвижного
     /// наведения.
@@ -782,7 +782,7 @@ mod tests {
         );
         let tip = Tip::Button {
             name: "a",
-            key: "b",
+            act: Some(crate::keys::Act::FileSave),
         };
         painter.tip(Target::Rail, tip.clone());
         assert_eq!(painter.hits().pointer_hit((5.0, 5.0)).tip, None);
@@ -806,7 +806,10 @@ mod tests {
         assert_eq!(wait.due(None, ms(700)), None);
         assert_eq!(wait.due(Some((a, &path)), ms(1300)), Some(ms(1800)));
         // Подсказка кнопки - сразу.
-        let button = Tip::Button { name: "a", key: "" };
+        let button = Tip::Button {
+            name: "a",
+            act: None,
+        };
         assert_eq!(
             wait.due(Some((Target::Rail, &button)), ms(1400)),
             Some(ms(1400))

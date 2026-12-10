@@ -107,7 +107,7 @@ impl Painter {
         canvas: &mut Canvas,
         scale: f32,
         rect: Rect,
-        keys: &[(&str, &str)],
+        keys: &[(crate::keys::Act, &str)],
         aside: &str,
     ) {
         let theme = self.theme;
@@ -116,8 +116,12 @@ impl Painter {
         let (pad, gap) = (FOOT_PAD * scale, FOOT_GAP * scale);
         let top = Face::Caption.centered(rect.top, rect.height, scale);
         let mut x = rect.left + pad;
-        for (key, text) in keys {
-            x += self.kbd(canvas, scale, key, (x, rect.top, rect.height), None) + 4.0 * scale;
+        for &(key, text) in keys {
+            let wrote = self.kbd(canvas, scale, key, (x, rect.top, rect.height), None);
+            if wrote == 0.0 {
+                continue;
+            }
+            x += wrote + 4.0 * scale;
             x += self.write(canvas, scale, Face::Caption, text, (x, top), theme.dim) + gap;
         }
         let width = self.measure(Face::Caption, aside, scale);

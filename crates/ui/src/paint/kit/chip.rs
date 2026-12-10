@@ -151,14 +151,19 @@ impl Painter {
         }
         let (rect, tip) = hit?;
         match tip {
-            Tip::Button { name, key } => {
+            Tip::Button { name, act } => {
+                let key = act.map_or("", |act| self.keys.get(act));
+                let key = match key.is_empty() {
+                    true => String::new(),
+                    false => format!("· {key}"),
+                };
                 let tall = size(CHIP, scale) as i32;
                 let at = (
                     rect.right() + CHIP_GAP * scale,
                     rect.top + (rect.height as i32 - tall) / 2,
                 );
                 let canvas = &mut canvas.above(Layer::Over);
-                self.chip(canvas, scale, at, (Face::Caption, name), key);
+                self.chip(canvas, scale, at, (Face::Caption, name), &key);
             }
             Tip::Text(text) => {
                 let at = (
@@ -213,7 +218,7 @@ mod tests {
             painter.hit(canvas, rect, Target::Rail, crate::paint::kit::Role::Button);
             let tip = Tip::Button {
                 name: "Файлы",
-                key: "· Alt+1",
+                act: Some(crate::keys::Act::PanelFiles),
             };
             painter.tip(Target::Rail, tip.clone());
             painter.button_tip(canvas, 1.0, Instant::now());

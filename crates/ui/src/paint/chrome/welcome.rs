@@ -2,6 +2,7 @@
 //! знак и имя, кнопка "Открыть папку" и недавние проекты строками 52. Пустой редактор проекта
 //! по доске EmptyEditor: приглушённый знак и сочетания.
 
+use crate::keys::Act;
 use std::path::PathBuf;
 
 use crate::paint::{
@@ -28,11 +29,11 @@ const ROWS_TOP: f32 = 218.0;
 const ROW: f32 = 52.0;
 const BOTTOM: f32 = 24.0;
 const OPEN: &str = t(Text::OpenFolder);
-const OPEN_KEY: &str = "Ctrl+O";
+const OPEN_KEY: Act = Act::ProjectOpen;
 /// Подсказка крестика недавнего проекта.
 pub(in crate::paint) const FORGET_TIP: Tip = Tip::Button {
     name: t(Text::ForgetRecent),
-    key: "· Delete",
+    act: Some(Act::RecentForget),
 };
 
 /// Пустой редактор при масштабе 1: знак 56, промежутки между знаком, заголовком и сочетаниями
@@ -43,9 +44,9 @@ const KEY_ROW: f32 = 18.0;
 const KEY_ROW_GAP: f32 = 8.0;
 const KEY_COLUMN_GAP: f32 = 24.0;
 /// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
-const EMPTY_KEYS: [(EmptyItem, &str, &str); 2] = [
-    (EmptyItem::File, t(Text::FindFile), "Ctrl+Shift+N"),
-    (EmptyItem::Grep, t(Text::ProjectSearch), "Ctrl+Shift+F"),
+const EMPTY_KEYS: [(EmptyItem, &str, Act); 2] = [
+    (EmptyItem::File, t(Text::FindFile), Act::FindFile),
+    (EmptyItem::Grep, t(Text::ProjectSearch), Act::FindProject),
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.
@@ -132,7 +133,7 @@ impl Painter {
             .map(|(_, label, _)| self.measure(Face::Body, label, scale))
             .fold(0.0, f32::max);
         let key_width = (EMPTY_KEYS.iter())
-            .map(|(_, _, key)| self.kbd_width(key, scale))
+            .map(|&(_, _, key)| self.kbd_width(key, scale))
             .fold(0.0, f32::max);
         let left = center - (label_width + KEY_COLUMN_GAP * scale + key_width) / 2.0;
         let right = left + label_width + KEY_COLUMN_GAP * scale + key_width;
@@ -396,5 +397,44 @@ mod tests {
         );
         let hit = painter.hits().at(middle).map(|hit| hit.target);
         assert_eq!(hit, Some(Target::Empty(EmptyItem::Grep)));
+    }
+
+    #[test]
+    fn empty_editor_keys_come_from_the_keymap() {
+        use crate::keys::{KeyName, Labels, Mods, Stroke};
+
+        let mut painter = Painter::new();
+        let ctrl_p = Stroke::new(Mods::CTRL, KeyName::Letter(b'P'));
+        painter.set_keys(Labels::new([(Act::FindFile, ctrl_p)]));
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 600,
+        };
+        let mut pixels = vec![0; 800 * 600];
+        painter.begin();
+        painter.empty_editor(&mut Canvas::new(&mut pixels, 800, area), 1.0);
+        let list = crate::paint::drawn::list();
+        let file = painter
+            .hits()
+            .find(Target::Empty(EmptyItem::File))
+            .unwrap()
+            .rect;
+        let key = crate::paint::drawn::text(&list, "Ctrl+P").expect("сочетание из раскладки");
+        let bottom = |rect: Rect| (rect.top + rect.height as i32) as f32;
+        assert!(key.place.top >= file.top as f32 && key.place.bottom <= bottom(file));
+        // У поиска по проекту сочетания нет: в его строке только подпись.
+        let grep = painter
+            .hits()
+            .find(Target::Empty(EmptyItem::Grep))
+            .unwrap()
+            .rect;
+        let texts = list.iter().filter(|drawn| {
+            matches!(drawn.kind, crate::paint::drawn::Kind::Text { .. })
+                && drawn.place.top >= grep.top as f32
+                && drawn.place.bottom <= bottom(grep)
+        });
+        assert_eq!(texts.count(), 1);
     }
 }

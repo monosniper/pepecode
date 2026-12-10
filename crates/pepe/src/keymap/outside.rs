@@ -10,7 +10,6 @@ use std::{
 const ALLOWED: &[(&str, usize)] = &[
     ("README.md", 27),
     ("crates/pepe/src/app/mod.rs", 3),
-    ("crates/pepe/src/chrome/menu/actions.rs", 18),
     ("crates/pepe/src/chrome/menu/mod.rs", 14),
     ("crates/pepe/src/chrome/modal/mod.rs", 11),
     ("crates/pepe/src/chrome/settings_dialog/mod.rs", 11),
@@ -33,13 +32,6 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/pepe/src/search/prompt/find_in_file.rs", 5),
     ("crates/pepe/src/search/prompt/mod.rs", 29),
     ("crates/pepe/src/viewers/archive_viewer.rs", 2),
-    ("crates/ui/src/paint/chrome/welcome.rs", 3),
-    ("crates/ui/src/paint/files/tree/mod.rs", 2),
-    ("crates/ui/src/paint/search/findbar.rs", 1),
-    ("crates/ui/src/paint/search/finder/grep.rs", 1),
-    ("crates/ui/src/paint/search/finder/grep_head.rs", 2),
-    ("crates/ui/src/paint/search/finder/mod.rs", 2),
-    ("crates/ui/src/paint/search/switches.rs", 3),
     ("crates/ui/src/text/ru/mod.rs", 12),
     ("crates/ui/src/text/ru/phrase.rs", 4),
 ];

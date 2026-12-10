@@ -441,6 +441,7 @@ acts!(
     ChoicePrev "choice.prev" Fixed,
     ChoiceNext "choice.next" Fixed,
     ButtonPress "button.press" Fixed,
+    CompletionInsert "completion.insert" Fixed,
     UsagesFilter "usages.filter" Fixed,
 );
 

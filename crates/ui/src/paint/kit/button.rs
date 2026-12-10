@@ -55,7 +55,8 @@ pub(in crate::paint) struct Solid<'a> {
     pub(crate) focus: bool,
     pub(crate) sign: Option<Icon>,
     pub(crate) label: &'a str,
-    pub(crate) key: Option<&'a str>,
+    /// Действие, сочетание которого подписано справа.
+    pub(crate) key: Option<crate::keys::Act>,
 }
 
 impl Painter {
@@ -144,7 +145,7 @@ impl Painter {
         &mut self,
         scale: f32,
         tall: f32,
-        (sign, label, key): (Option<Icon>, &str, Option<&str>),
+        (sign, label, key): (Option<Icon>, &str, Option<crate::keys::Act>),
     ) -> f32 {
         let pad = if tall >= LARGE {
             SOLID_PAD.1
@@ -152,7 +153,8 @@ impl Painter {
             SOLID_PAD.0
         };
         let sign = sign.map_or(0.0, |_| Size::S16.width(scale) + GAP * scale);
-        let key = key.map_or(0.0, |key| GAP * scale + self.kbd_width(key, scale));
+        let key = key.map_or(0.0, |key| self.kbd_width(key, scale));
+        let key = if key > 0.0 { GAP * scale + key } else { 0.0 };
 
         2.0 * pad * scale + sign + self.measure(Face::Strong, label, scale) + key
     }
@@ -238,6 +240,7 @@ impl Painter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keys::{Act, KeyName, Labels, Mods, Stroke};
     use crate::paint::Area;
 
     #[test]
@@ -316,7 +319,7 @@ mod tests {
                 focus,
                 sign: Some(Icon::Folder),
                 label: "Открыть",
-                key: Some("Enter"),
+                key: Some(Act::ListAccept),
             };
             painter.solid(
                 &mut crate::paint::tests::whole(&mut pixels, width),
@@ -346,13 +349,21 @@ mod tests {
         let focus = paint(&mut painter, Fill::Primary, (false, false, true));
         assert_eq!(focus.2, theme.accent);
         // Ширина по содержимому: значок, надпись и клавиша с полями большой кнопки.
-        let wide = painter.solid_width(1.0, LARGE, (Some(Icon::Folder), "Открыть", Some("Enter")));
+        painter.set_keys(Labels::new([(
+            Act::ListAccept,
+            Stroke::new(Mods::NONE, KeyName::Enter),
+        )]));
+        let wide = painter.solid_width(
+            1.0,
+            LARGE,
+            (Some(Icon::Folder), "Открыть", Some(Act::ListAccept)),
+        );
         let bare = painter.solid_width(1.0, 28.0, (None, "Открыть", None));
         let label = painter.measure(Face::Strong, "Открыть", 1.0);
         assert_eq!(bare, label + 24.0);
         assert_eq!(
             wide,
-            label + 32.0 + 16.0 + 2.0 * GAP + painter.kbd_width("Enter", 1.0)
+            label + 32.0 + 16.0 + 2.0 * GAP + painter.kbd_width(Act::ListAccept, 1.0)
         );
     }
 

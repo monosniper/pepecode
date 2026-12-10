@@ -201,7 +201,7 @@ pub(crate) const DEFAULTS: &[Binding] = &[
         &[Menu, Modal, Prompt, PromptList, Welcome, Tree],
         &[k(Enter)],
     ),
-    fixed(ListAccept, &[Completion], &[k(Enter), k(Tab)]),
+    fixed(CompletionInsert, &[Completion], &[k(Tab), k(Enter)]),
     fixed(ListExtendUp, &[Tree], &[s(Up)]),
     fixed(ListExtendDown, &[Tree], &[s(Down)]),
     fixed(TreeCollapse, &[Tree], &[k(Left)]),
