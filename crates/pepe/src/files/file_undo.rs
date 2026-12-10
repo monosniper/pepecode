@@ -292,6 +292,17 @@ mod tests {
     }
 
     /// Принимает события работы с диском до итога действия, отмены или повтора.
+    /// Настоящая корзина машины: есть `gio` и это не CI (там корзины для временных каталогов нет).
+    fn machine_trash() -> bool {
+        if std::env::var_os("CI").is_some() {
+            use std::io::Write;
+            let _ = writeln!(std::io::stderr(), "тест пропущен: на CI нет корзины");
+            return false;
+        }
+
+        has_program("gio")
+    }
+
     fn settle(app: &mut App, events: &Receiver<Event>) {
         let wait = std::time::Duration::from_secs(20);
         while let Ok(event) = events.recv_timeout(wait) {
@@ -335,7 +346,7 @@ mod tests {
 
     #[test]
     fn undone_copy_goes_to_the_trash_unless_changed_and_redo_brings_it_back() {
-        if !has_program("gio") {
+        if !machine_trash() {
             return;
         }
         let (dir, mut app, events) = project();
@@ -371,7 +382,7 @@ mod tests {
 
     #[test]
     fn undone_delete_returns_the_file_and_redo_deletes_it_again() {
-        if !has_program("gio") {
+        if !machine_trash() {
             return;
         }
         let (dir, mut app, events) = project();
@@ -392,7 +403,7 @@ mod tests {
 
     #[test]
     fn undone_creation_removes_the_new_folders_too() {
-        if !has_program("gio") {
+        if !machine_trash() {
             return;
         }
         let (dir, mut app, events) = project();
