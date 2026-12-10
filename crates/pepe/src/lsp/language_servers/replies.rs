@@ -1,0 +1,244 @@
+//! Сообщение языкового сервера: замечания, ход индексации или ответ на запрос редактора -
+//! разобранным по виду ответом, который маршрутизатор передаёт его месту.
+
+use std::{ops::Range, path::PathBuf};
+
+use lsp_types::{
+    CodeAction, CodeActionOrCommand, CompletionResponse, DocumentSymbolResponse, Hover,
+    InitializedParams, InlayHint, PublishDiagnosticsParams, SemanticTokensResult, SignatureHelp,
+    notification::{Initialized, Notification, PublishDiagnostics},
+    request::{
+        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
+        GotoDefinition, HoverRequest, Initialize, InlayHintRequest, SemanticTokensFullRequest,
+        SignatureHelpRequest,
+    },
+};
+use pepe_core::Cursor;
+use serde_json::Value;
+
+use super::{
+    PendingRequest, Places, ProgressUpdate, Servers, Service, Spot,
+    answers::{legend, offers_hierarchy, places},
+    ask,
+};
+use crate::{
+    lang::{code_nav::Step, hover::WordSpan, semantic_tokens::Token},
+    lsp,
+    text::{Phrase, Text, t},
+};
+
+/// Что пришло от сервера.
+pub(crate) enum Reply {
+    /// Замечания к файлу.
+    Diagnostics(PublishDiagnosticsParams),
+    /// Сменилась подпись хода индексации.
+    Progress,
+    /// Сменилась работа сервера; `true` - первый скан закончился.
+    Rested(bool),
+    /// Ответ на запрос.
+    Answer(Answer),
+}
+
+/// Ответ сервера на запрос редактора: файл, номер его текста и разобранный итог.
+pub(crate) enum Answer {
+    /// Сервер готов: открытые файлы уходят ему.
+    Started,
+    /// Сервер не начал работу: он остановлен и ждёт Ctrl+B.
+    Refused(String),
+    /// Есть ли определение у слова под указателем.
+    Target(PathBuf, u64, (usize, usize, usize), bool),
+    Completed(PathBuf, u64, Option<CompletionResponse>),
+    Info((PathBuf, u64, WordSpan), Option<Hover>),
+    Tokens(PathBuf, u64, Vec<Token>),
+    Symbols(PathBuf, u64, Option<DocumentSymbolResponse>),
+    Fixes((PathBuf, u64, Cursor), Vec<CodeActionOrCommand>),
+    Resolved(PathBuf, u64, Option<Box<CodeAction>>),
+    Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
+    Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),
+    Hierarchy(Step, Value),
+    /// Места: файл, текст и номер вопроса, вид мест, точка списка и место вопроса.
+    Places(
+        (PathBuf, u64, u64),
+        (Places, Spot, Cursor),
+        Result<Vec<(PathBuf, usize, usize)>, String>,
+    ),
+}
+
+impl Servers {
+    /// Сообщение `message` сервера с номером запуска `id`; `None` - показывать нечего.
+    pub(crate) fn reply(&mut self, id: u64, mut message: Value) -> Option<Reply> {
+        self.by_id(id)?;
+        let method = message.get("method").and_then(Value::as_str);
+        if method == Some(PublishDiagnostics::METHOD) {
+            let params = message.get_mut("params").map(Value::take);
+            return match serde_json::from_value(params.unwrap_or_default()) {
+                Ok(params) => Some(Reply::Diagnostics(params)),
+                Err(error) => {
+                    log!("замечания не по протоколу: {error}");
+                    None
+                }
+            };
+        }
+        if method.is_some() {
+            return self.progress(id, &message);
+        }
+        let (command, service) = self.by_id(id)?;
+        let number = message.get("id").and_then(Value::as_u64);
+        // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
+        // с показанным из кэша, не показывается снова.
+        let show = service.server.should_show(&message);
+        let asked = match message.get(lsp::cached::MARK).is_some() {
+            true => number.and_then(|number| service.asked.get(&number).cloned()),
+            false => number.and_then(|number| service.asked.remove(&number)),
+        }?;
+        if !show {
+            return Some(Reply::Rested(false));
+        }
+        let failure = message.get("error").map(|error| {
+            let reason =
+                (error.get("message").and_then(Value::as_str)).unwrap_or(t(Text::NoExplanation));
+
+            Phrase::ServerSays(&reason).to_string()
+        });
+        let result = (message.get_mut("result").map(Value::take)).unwrap_or_default();
+        if let (PendingRequest::Start, Some(failure)) = (&asked, &failure) {
+            self.refused(&command);
+            return Some(Reply::Answer(Answer::Refused(failure.clone())));
+        }
+        let (_, service) = self.by_id(id)?;
+        let question = number.unwrap_or_default();
+
+        answer(service, asked, failure, result, question).map(Reply::Answer)
+    }
+
+    /// Уведомление сервера `id` о ходе работы.
+    fn progress(&mut self, id: u64, message: &Value) -> Option<Reply> {
+        let (_, service) = self.by_id(id)?;
+        let progress = lsp::progress(message);
+        let token = lsp::progress_token(message);
+        let scanning = service.scanning();
+        let kind = progress.as_ref().map(|(kind, _)| *kind);
+        let update = service.indexing.note(kind);
+        let share = progress.and_then(|(_, done)| done);
+        service.indexing.note_share(kind.as_ref(), token, share);
+        let done = service.indexing.share();
+        let busy = service.indexing.busy();
+        match update {
+            // Ход работы: меняется только доля в подписи, и кадр - только если она другая.
+            ProgressUpdate::Report => {
+                return self.note_indexed(done, busy).then_some(Reply::Progress);
+            }
+            ProgressUpdate::Other => return None,
+            ProgressUpdate::Changed => {}
+        }
+        ask(service);
+        // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
+        // закончился.
+        let ready = scanning && !service.scanning();
+        self.note_indexed(done, busy);
+
+        Some(Reply::Rested(ready))
+    }
+}
+
+/// Ответ `result` (или отказ `failure`) на запрос `asked` с номером `question`.
+fn answer(
+    service: &mut Service,
+    asked: PendingRequest,
+    failure: Option<String>,
+    result: Value,
+    question: u64,
+) -> Option<Answer> {
+    let ok = failure.is_none();
+    let why = failure.clone().unwrap_or_default();
+    Some(match asked {
+        PendingRequest::Start => {
+            started(service, result);
+            Answer::Started
+        }
+        PendingRequest::Target(file, revision, word) => {
+            let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());
+            Answer::Target(file, revision, word, ok && !places.is_empty())
+        }
+        PendingRequest::Complete(..) if !ok => {
+            log!("дополнение: {why}");
+            return None;
+        }
+        PendingRequest::Complete(file, revision) => {
+            Answer::Completed(file, revision, lsp::parse::<Completion>(result).flatten())
+        }
+        PendingRequest::Info(..) if !ok => return None,
+        PendingRequest::Info(file, revision, word) => {
+            let hover = lsp::parse::<HoverRequest>(result).flatten();
+            Answer::Info((file, revision, word), hover)
+        }
+        PendingRequest::Tokens(..) if !ok => {
+            log!("семантическая подсветка: {why}");
+            return None;
+        }
+        PendingRequest::Tokens(file, revision) => {
+            let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
+                Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+                Some(SemanticTokensResult::Partial(part)) => part.data,
+                None => Vec::new(),
+            };
+            let tokens = crate::lang::semantic_tokens::decode(&data, &service.legend);
+            Answer::Tokens(file, revision, tokens)
+        }
+        PendingRequest::Symbols(..) if !ok => {
+            log!("структура файла: {why}");
+            return None;
+        }
+        PendingRequest::Symbols(file, revision) => {
+            let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
+            Answer::Symbols(file, revision, symbols)
+        }
+        PendingRequest::Fixes(..) | PendingRequest::Resolved(..) if !ok => {
+            log!("быстрые исправления: {why}");
+            return None;
+        }
+        PendingRequest::Fixes(file, revision, at) => {
+            let actions = lsp::parse::<CodeActionRequest>(result).flatten();
+            Answer::Fixes((file, revision, at), actions.unwrap_or_default())
+        }
+        PendingRequest::Resolved(file, revision) => {
+            let action = lsp::parse::<CodeActionResolveRequest>(result);
+            Answer::Resolved(file, revision, action.map(Box::new))
+        }
+        PendingRequest::Inlays(..) if !ok => {
+            log!("подсказки в коде: {why}");
+            return None;
+        }
+        PendingRequest::Inlays(file, revision, lines) => {
+            let hints = lsp::parse::<InlayHintRequest>(result).flatten();
+            Answer::Inlays((file, revision, lines), hints.unwrap_or_default())
+        }
+        PendingRequest::Signature(file, revision, at) => {
+            let help = ok.then(|| lsp::parse::<SignatureHelpRequest>(result));
+            Answer::Signature((file, revision, at), help.flatten().flatten())
+        }
+        PendingRequest::Hierarchy(step) => Answer::Hierarchy(step, result),
+        PendingRequest::Places(file, revision, method, at, from) => {
+            let answer = match failure {
+                Some(failure) => Err(failure),
+                None => Ok(lsp::locations(places(method, result))),
+            };
+            Answer::Places((file, revision, question), (method, at, from), answer)
+        }
+    })
+}
+
+/// Ответ на `initialize`: сервер готов, его возможности и легенда токенов запомнены.
+fn started(service: &mut Service, result: Value) {
+    let hierarchy = offers_hierarchy(&result);
+    let answer = lsp::parse::<Initialize>(result);
+    let capabilities = answer.map(|answer| answer.capabilities).unwrap_or_default();
+    service.ready = true;
+    service.legend = legend(&capabilities);
+    service.abilities = super::ServerCapabilities {
+        hierarchy,
+        ..super::ServerCapabilities::of(&capabilities)
+    };
+    (service.server).notify::<Initialized>(InitializedParams {}, None);
+    ask(service);
+}

@@ -20,6 +20,7 @@ use crate::{
 pub(crate) mod answers;
 pub(crate) mod lifecycle;
 pub(crate) mod questions;
+pub(crate) mod replies;
 pub(crate) mod sync;
 
 pub(crate) use questions::{ask, send};
