@@ -5,7 +5,7 @@ use std::{collections::HashSet, ffi::OsStr};
 use crate::{
     app::{App, ChromeEvent, Event},
     chrome::{
-        need::{Again, Asked, BACK, CLAUDE_SETUP, GO, Installed, Lack, Missing, Purpose, install},
+        need::{Again, Asked, BACK, CLAUDE_SETUP, GO, Installed, Lack, Missing, Purpose},
         status::BackgroundWork,
     },
     lang::syntax::Language,

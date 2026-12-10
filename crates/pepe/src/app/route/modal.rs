@@ -8,9 +8,7 @@ use crate::{
     app::App,
     chrome::modal::{
         BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESTORE,
-        SAVE, SKIP, Unencodable, View,
-        drag::{ModalDrag, pulled},
-        key, modal_decision,
+        SAVE, SKIP, Unencodable, View, drag::pulled, key, modal_decision,
     },
     files::{
         file_moves::{CollisionPolicy, Transfer},

@@ -8,9 +8,8 @@ use winit::keyboard::{Key, NamedKey};
 use crate::{
     app::App,
     chrome::menu::{
-        DIGITS, FEW, Item, Kind, Menu, actions,
+        DIGITS, FEW, Item, Kind, Menu,
         actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction},
-        places,
     },
     editor::{commands::ScrollAfter, layout::layout},
     paint,

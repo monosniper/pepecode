@@ -8,7 +8,7 @@ use crate::{
     app::{App, ChromeEvent},
     chrome::menu::{
         Item, Kind, Menu,
-        places::{PLACE_LISTS, USAGES, place_line},
+        places::{PLACE_LISTS, place_line},
     },
     editor::layout::scale,
     lsp::language_servers::{Places, Spot},
