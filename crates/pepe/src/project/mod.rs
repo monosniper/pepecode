@@ -5,6 +5,7 @@ pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
+mod session_text;
 pub(crate) mod welcome;
 
 use crate::app::ChromeEvent;

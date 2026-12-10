@@ -297,25 +297,28 @@ impl App {
                     self.zoom_wheel(lines);
                 }
             }
-            WheelTarget::Archive => {
-                let wheel = self.wheel(delta, phase);
-                if self.archive_wheel(self.pane_under(), wheel) {
-                    self.redraw();
-                }
-            }
-            WheelTarget::Pdf => {
-                let tab = self.pane_under();
-                let (wheel, part) = (self.wheel(delta, phase), self.pdf_part_under(tab));
-                if self.pdf_scroll(tab, part, wheel) {
-                    self.redraw();
-                }
-            }
+            WheelTarget::Archive | WheelTarget::Pdf => self.wheel_viewer(target, delta, phase),
             WheelTarget::Text => self.wheel_text(delta, phase),
             WheelTarget::Setup => {
                 let wheel = self.wheel(delta, phase).times(self.line_px());
                 self.setup_wheel(wheel);
             }
             WheelTarget::Nothing => {}
+        }
+    }
+
+    /// Колесо над архивом или PDF вкладки под указателем.
+    fn wheel_viewer(&mut self, target: WheelTarget, delta: MouseScrollDelta, phase: TouchPhase) {
+        let (tab, wheel) = (self.pane_under(), self.wheel(delta, phase));
+        let moved = match target {
+            WheelTarget::Pdf => {
+                let part = self.pdf_part_under(tab);
+                self.pdf_scroll(tab, part, wheel)
+            }
+            _ => self.archive_wheel(tab, wheel),
+        };
+        if moved {
+            self.redraw();
         }
     }
 

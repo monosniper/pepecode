@@ -33,15 +33,9 @@ impl App {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.
-        let one_line = |editor: &&pepe_core::Editor| {
-            (editor.selection()).is_some_and(|(start, end)| start.line == end.line)
-        };
-        let selected = self
-            .tabs
-            .shown()
+        let selected = (self.tabs.shown())
             .filter(|_| matches!(ask, PromptKind::Find | PromptKind::Grep))
-            .filter(one_line)
-            .and_then(|editor| editor.selected_text());
+            .and_then(one_line_selection);
         // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
         // подставляется в него, без выделения искомое прежнее.
         if ask == PromptKind::Find && self.find.refind(selected.clone()) {
@@ -168,58 +162,58 @@ impl App {
             Some(PromptKind::Grep) => self.open_line(self.find.grep().picked, back),
             // С Shift файл открывается в соседней панели.
             Some(PromptKind::File) => self.open_hit(self.find.hit(), back),
-            Some(PromptKind::Branch) => {
-                // Ветка из списка, а без подходящих в списке - набранная как есть.
-                let typed = self.find.prompt().map(|prompt| prompt.field.text.clone());
-                let picked = self
-                    .find
-                    .hits()
-                    .get(self.find.hit())
-                    .and_then(|hit| match &hit.aim {
-                        RowTarget::Branch { name, .. } => Some(name.clone()),
-                        _ => None,
-                    });
-                let name = picked.or(typed);
-                self.dismiss();
-                name.into_iter()
-                    .for_each(|name| self.git(Git::View(Target::Branch(name))));
-            }
-            Some(PromptKind::Review) => {
-                let link = self
-                    .find
-                    .prompt()
-                    .map(|prompt| prompt.field.text.clone())
-                    .unwrap_or_default();
-                self.dismiss();
-                match git::review(&link) {
-                    Some(review) => self.git(Git::View(Target::Review(review))),
-                    None => self.show_notice(t(Text::NotReviewLink).into()),
-                }
-            }
-            Some(PromptKind::Checkout) => {
-                let picked = self
-                    .find
-                    .hits()
-                    .get(self.find.hit())
-                    .and_then(|hit| match &hit.aim {
-                        RowTarget::Branch { name, remote } => Some((name.clone(), *remote)),
-                        _ => None,
-                    });
-                self.dismiss();
-                if let Some((name, remote)) = picked {
-                    let dirty = self.tabs.any_dirty();
-                    self.git(Git::Checkout {
-                        name,
-                        remote,
-                        dirty,
-                    });
-                }
-            }
+            Some(PromptKind::Branch) => self.submit_branch(),
+            Some(PromptKind::Review) => self.submit_review(),
+            Some(PromptKind::Checkout) => self.submit_checkout(),
             Some(PromptKind::Chat) => self.tell(),
             Some(PromptKind::Gitlab) => self.typed_setting(),
             Some(PromptKind::Create) => self.create(),
             Some(PromptKind::Rename) => self.rename(),
             None => {}
+        }
+    }
+
+    /// Ветка из списка под строкой ввода: имя и из origin ли она.
+    fn picked_branch(&self) -> Option<(String, bool)> {
+        let hit = self.find.hits().get(self.find.hit())?;
+        match &hit.aim {
+            RowTarget::Branch { name, remote } => Some((name.clone(), *remote)),
+            _ => None,
+        }
+    }
+
+    /// Просмотр ветки из списка, а без подходящих в списке - набранной как есть.
+    fn submit_branch(&mut self) {
+        let typed = self.find.prompt().map(|prompt| prompt.field.text.clone());
+        let name = self.picked_branch().map(|(name, _)| name).or(typed);
+        self.dismiss();
+        name.into_iter()
+            .for_each(|name| self.git(Git::View(Target::Branch(name))));
+    }
+
+    /// Просмотр изменений по набранной ссылке на них.
+    fn submit_review(&mut self) {
+        let link = (self.find.prompt())
+            .map(|prompt| prompt.field.text.clone())
+            .unwrap_or_default();
+        self.dismiss();
+        match git::review(&link) {
+            Some(review) => self.git(Git::View(Target::Review(review))),
+            None => self.show_notice(t(Text::NotReviewLink).into()),
+        }
+    }
+
+    /// Переход на ветку из списка.
+    fn submit_checkout(&mut self) {
+        let picked = self.picked_branch();
+        self.dismiss();
+        if let Some((name, remote)) = picked {
+            let dirty = self.tabs.any_dirty();
+            self.git(Git::Checkout {
+                name,
+                remote,
+                dirty,
+            });
         }
     }
 
@@ -263,4 +257,13 @@ impl App {
 
         Some(prompt)
     }
+}
+
+/// Выделенный текст `editor`, если он в одну строку.
+fn one_line_selection(editor: &pepe_core::Editor) -> Option<String> {
+    let (start, end) = editor.selection()?;
+
+    (start.line == end.line)
+        .then(|| editor.selected_text())
+        .flatten()
 }
