@@ -179,6 +179,10 @@ impl App {
                 self.painter.favicon(picture);
                 self.redraw();
             }
+            ChromeEvent::Fonts(fonts) => {
+                self.painter.system_fonts(fonts);
+                self.redraw();
+            }
             ChromeEvent::PlaceLines(id, lines) => self.within(
                 |app| &mut app.chrome,
                 |chrome, fx| {

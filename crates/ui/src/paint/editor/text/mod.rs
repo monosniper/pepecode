@@ -11,6 +11,7 @@ mod row;
 pub use gutter::MethodSign;
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
 use inlay::draw_inlays;
+pub(in crate::paint) use pepe_core::cells::seek;
 pub(in crate::paint) use row::{
     backgrounds, fold_badge_span, folded_more, lay_piece, lay_row, underlines,
 };
@@ -24,8 +25,9 @@ pub(in crate::paint) struct Row {
     pub(in crate::paint) source: String,
     pub(in crate::paint) from: usize,
     pub(in crate::paint) limit: usize,
-    /// Ячейка, с которой начинается символ `from`.
+    /// Ячейка, с которой начинается символ `from`, и сколько ячеек занимает окно с подсказками.
     pub(in crate::paint) from_cell: usize,
+    pub(in crate::paint) cells: usize,
     /// Номер текста (`Buffer::revision`), при котором окно разложено.
     pub(in crate::paint) revision: u64,
     /// Участки цветов окна с токенами сервера поверх.
@@ -54,8 +56,7 @@ impl Row {
         end: usize,
     ) -> bool {
         let (buffer, window) = (editor.buffer(), self.from..self.from + self.limit);
-        // Символ не уже ячейки: `limit` символов занимают не меньше `limit` ячеек.
-        let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.limit >= end;
+        let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.cells >= end;
         // Окно не с начала строки зависит от всего текста левее него: от него отсчитаны и номер
         // первого символа, и его ячейка. Такое окно годится только для того же текста.
         let anchored = self.from == 0 || self.revision == buffer.revision();
@@ -83,47 +84,8 @@ impl Row {
 /// Ячейка строки, в которой стоит курсор.
 pub fn cursor_column(editor: &Editor) -> f64 {
     let cursor = editor.cursor();
-    let before = editor.buffer().line(cursor.line, 0..cursor.column);
-    let (_, cell) = seek([&*before].into_iter(), usize::MAX);
 
-    (cell + inlay::cells_before(editor, cursor)) as f64
-}
-
-/// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
-/// `cell`, и его ячейка; если такого нет - число символов и ячейка за последним из них. Символ
-/// занимает одну ячейку, таб тянется до ячейки, кратной `TAB_WIDTH`.
-pub(in crate::paint) fn seek<'a>(
-    chunks: impl Iterator<Item = &'a str>,
-    cell: usize,
-) -> (usize, usize) {
-    let tab = TAB_WIDTH as usize;
-    let mut at = (0, 0);
-    for chunk in chunks {
-        if at.1 >= cell {
-            break;
-        }
-        // Кусок без табов проходится счётом символов, без шага по каждому.
-        if !chunk.contains('\t') {
-            let step = chunk.chars().count().min(cell - at.1);
-            at = (at.0 + step, at.1 + step);
-            continue;
-        }
-        for ch in chunk.chars() {
-            if at.1 >= cell {
-                break;
-            }
-            at = (
-                at.0 + 1,
-                if ch == '\t' {
-                    (at.1 / tab + 1) * tab
-                } else {
-                    at.1 + 1
-                },
-            );
-        }
-    }
-
-    at
+    (editor.cell_column(cursor) + inlay::cells_before(editor, cursor)) as f64
 }
 
 /// Позиция области просмотра в целых пикселях:
@@ -418,6 +380,7 @@ impl Painter {
             (Some(left), None) => left,
             _ => right,
         };
+        let column = sign_start(stops, column);
         // Конец ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
         let column = match last {
             true => column,
@@ -443,6 +406,7 @@ impl Painter {
         let stops = &row.text.stops;
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
+        let column = sign_start(stops, column);
         let last = editor.buffer().line_len(line).saturating_sub(1);
 
         Some(Cursor {
@@ -485,12 +449,23 @@ impl Painter {
     }
 }
 
+/// Первый символ графемы, в которой стоит символ `column`: у символов внутри графемы граница
+/// та же, что у её первого.
+fn sign_start(stops: &[f32], column: usize) -> usize {
+    let at = stops.get(column).copied().unwrap_or(f32::INFINITY);
+
+    stops[..column.min(stops.len())].partition_point(|&stop| stop < at)
+}
+
 /// Первый символ ряда `piece` строки `index`: ключ его окна среди разложенных.
 fn start_of(editor: &Editor, index: usize, piece: usize) -> usize {
     piece
         .checked_sub(1)
         .map_or(0, |piece| editor.breaks(index)[piece])
 }
+
+#[cfg(test)]
+mod wide_tests;
 
 #[cfg(test)]
 pub(in crate::paint) mod tests {

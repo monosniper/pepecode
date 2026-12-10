@@ -1,13 +1,14 @@
 //! Перенос длинных строк по ширине области: точки разрыва, отступ продолжения, ряды строк
 //! с переносом и их пересчёт по правкам.
 
+use std::borrow::Cow;
+
 use ropey::RopeSlice;
 
 use super::{Editor, Inlay, inlays::on_line};
 use crate::buffer::Cursor;
+use crate::cells::{self, TAB_WIDTH};
 
-/// Ширина таба в ячейках: таб тянется до ячейки, кратной ей.
-pub const TAB_WIDTH: usize = 4;
 /// Отступ продолжения строки сверх отступа самой строки, в ячейках.
 const EXTRA: usize = 2;
 
@@ -48,16 +49,8 @@ impl LineWraps {
     }
 }
 
-/// Ячейка, до которой доходит символ `sign`, начатый в ячейке `cell` ряда.
-fn step(sign: char, cell: usize) -> usize {
-    match sign {
-        '\t' => (cell / TAB_WIDTH + 1) * TAB_WIDTH,
-        _ => cell + 1,
-    }
-}
-
-fn blank(sign: char) -> bool {
-    matches!(sign, ' ' | '\t')
+fn blank(sign: &str) -> bool {
+    matches!(sign, " " | "\t")
 }
 
 /// Строка без завершающего перевода строки.
@@ -74,84 +67,82 @@ fn without_newline(line: RopeSlice) -> RopeSlice {
 /// `EXTRA`, но не больше половины ширины.
 fn continuation_indent(line: RopeSlice, width: usize) -> usize {
     let own = (line.chars())
-        .take_while(|&sign| blank(sign))
-        .fold(0, |cell, sign| step(sign, cell));
+        .take_while(|&sign| matches!(sign, ' ' | '\t'))
+        .fold(0, |cell, sign| {
+            cells::step(sign.encode_utf8(&mut [0; 4]), cell)
+        });
 
     (own + EXTRA).min(width / 2)
 }
 
 /// Дописывает в `out` начала рядов продолжения строки `line` с подсказками `inlays` при ширине
 /// `width` ячеек: ряд рвётся после последнего пробела, который в него поместился, а без пробела -
-/// на символе, который не поместился. Пробел, не поместившийся в ряд, остаётся в его конце.
+/// на графеме, которая не поместилась. Пробел, не поместившийся в ряд, остаётся в его конце.
 fn breaks(line: RopeSlice, width: usize, inlays: &[Inlay], out: &mut Vec<usize>) {
+    let lead = || continuation_indent(line, width);
     if !inlays.is_empty() {
-        return cell_breaks(line, (width, continuation_indent(line, width)), inlays, out);
+        return cell_breaks(&Cow::from(line), (width, lead()), inlays, out);
     }
     let len = line.len_chars();
-    // Короткая строка без табов не переносится: её не нужно проходить по символам.
-    if len <= width && (len * TAB_WIDTH <= width || !line.chunks().any(|it| it.contains('\t'))) {
+    // Короткая строка не переносится: графема не шире таба, а без табов и не из ASCII символ -
+    // ячейка; такую строку не нужно проходить по графемам.
+    let plain = || !(line.chunks()).any(|it| it.contains('\t') || !it.is_ascii());
+    if len <= width && (len * TAB_WIDTH <= width || plain()) {
         return;
     }
-    // Без табов символ - ячейка: ряд ищется по срезу, а не проходом по символам.
-    if let Some(text) = line.as_str().filter(|text| !text.contains('\t')) {
+    // Строка из ASCII без табов: символ - ячейка, ряд ищется по срезу.
+    if let Some(text) = line
+        .as_str()
+        .filter(|text| text.is_ascii() && !text.contains('\t'))
+    {
         let own = text.bytes().take_while(|&byte| byte == b' ').count();
         let lead = (own + EXTRA).min(width / 2);
-        return match text.is_ascii() {
-            true => plain_breaks(text.as_bytes(), |&byte| byte == b' ', (width, lead), out),
-            false => {
-                let signs: Vec<char> = text.chars().collect();
-                plain_breaks(&signs, |&sign| sign == ' ', (width, lead), out)
-            }
-        };
+        return plain_breaks(text.as_bytes(), |&byte| byte == b' ', (width, lead), out);
     }
-    cell_breaks(line, (width, continuation_indent(line, width)), &[], out);
+    cell_breaks(&Cow::from(line), (width, lead()), &[], out);
 }
 
-/// Ячеек от символа `range.start` строки `line` до символа `range.end` с подсказками `inlays`.
-fn measure(line: RopeSlice, range: std::ops::Range<usize>, inlays: &[Inlay]) -> usize {
-    let signs = range.clone().zip(line.slice(range).chars());
+/// Ячеек от графемы с символа `from` строки `text` до её конца с подсказками `inlays`.
+fn measure(text: &str, from: usize, inlays: &[Inlay]) -> usize {
+    let signs = cells::walk(text, 0).filter(|sign| sign.column >= from);
 
-    signs.fold(0, |cell, (column, sign)| {
-        step(sign, cell + inlay_cells(inlays, column))
+    signs.fold(0, |cell, sign| {
+        cells::step(sign.text, cell + inlay_cells(inlays, &sign))
     })
 }
 
-/// Ячеек под подсказками `inlays` перед символом `column`.
-fn inlay_cells(inlays: &[Inlay], column: usize) -> usize {
-    let at = (inlays.iter()).filter(|inlay| inlay.at.column == column);
+/// Ячеек под подсказками `inlays` перед графемой `sign`.
+fn inlay_cells(inlays: &[Inlay], sign: &cells::Sign) -> usize {
+    let range = sign.column..sign.next();
+    let at = (inlays.iter()).filter(|inlay| range.contains(&inlay.at.column));
 
     at.map(Inlay::cells).sum()
 }
 
-/// `breaks` проходом по символам строки `line` с табами или подсказками `inlays`: ряд меряется
-/// в ячейках, подсказка идёт в ряд вместе с символом после неё.
+/// `breaks` проходом по графемам строки `text` с табами, широкими знаками или подсказками
+/// `inlays`: ряд меряется в ячейках, подсказка идёт в ряд вместе с графемой после неё.
 // ponytail: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
 // табом после подсказки может разойтись на ячейку-другую.
-fn cell_breaks(
-    line: RopeSlice,
-    (width, lead): (usize, usize),
-    inlays: &[Inlay],
-    out: &mut Vec<usize>,
-) {
+fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out: &mut Vec<usize>) {
     let (mut start, mut cell, mut room) = (0, 0, width.max(1));
     // Место после последнего пробела ряда за текстом строки и ячейка после него, был ли после
     // него таб, не поместившийся пробел.
-    let (mut space, mut tabbed, mut hang, mut text) = (None, false, false, false);
-    let mut column = 0;
-    let mut visit = |sign: char| {
-        if hang && !blank(sign) {
+    let (mut space, mut tabbed, mut hang, mut words) = (None, false, false, false);
+    for sign in cells::walk(text, 0) {
+        let (column, glyph) = (sign.column, sign.text);
+        if hang && !blank(glyph) {
             out.push(column);
             (start, cell, room, space, hang) = (column, 0, (width - lead).max(1), None, false);
         }
-        let own = inlay_cells(inlays, column);
+        let own = inlay_cells(inlays, &sign);
         cell += own;
         loop {
-            let next = step(sign, cell);
+            let next = cells::step(glyph, cell);
             if next <= room || column == start {
                 cell = next;
                 break;
             }
-            if blank(sign) {
+            if blank(glyph) {
                 (cell, hang) = (next, true);
                 break;
             }
@@ -160,22 +151,14 @@ fn cell_breaks(
             (start, room) = (at, (width - lead).max(1));
             // Табы после разрыва встают по ячейкам нового ряда: ряд меряется заново.
             cell = match tabbed {
-                true => measure(line, at..column, inlays) + own,
+                true => measure(&text[..sign.byte], at, inlays) + own,
                 false => cell - from,
             };
         }
-        text |= !blank(sign);
-        tabbed |= sign == '\t';
-        if blank(sign) && text && !hang {
-            (space, tabbed) = (Some((column + 1, cell)), false);
-        }
-        column += 1;
-    };
-    // Кусок только из ASCII проходится по байтам: так быстрее, чем по символам.
-    for chunk in line.chunks() {
-        match chunk.is_ascii() {
-            true => chunk.bytes().for_each(|byte| visit(char::from(byte))),
-            false => chunk.chars().for_each(&mut visit),
+        words |= !blank(glyph);
+        tabbed |= glyph == "\t";
+        if blank(glyph) && words && !hang {
+            (space, tabbed) = (Some((sign.next(), cell)), false);
         }
     }
 }
@@ -253,22 +236,28 @@ impl Editor {
         (self.breaks(cursor.line)).partition_point(|&at| at <= cursor.column)
     }
 
-    /// Колонка места `cursor` от начала его ряда на экране, в символах, с отступом продолжения:
-    /// к ней курсор стремится при движении по рядам.
+    /// Ячейка места `cursor` от начала его ряда на экране, с отступом продолжения: к ней курсор
+    /// стремится при движении по рядам. Табы ряда продолжения отсчитаны от его начала.
     pub fn row_column(&self, cursor: Cursor) -> usize {
-        match self.piece(cursor) {
-            0 => cursor.column,
-            piece => {
-                let start = self.breaks(cursor.line)[piece - 1];
+        let (start, lead) = match self.piece(cursor) {
+            0 => (0, 0),
+            piece => (
+                self.breaks(cursor.line)[piece - 1],
+                self.continuation_indent(cursor.line),
+            ),
+        };
 
-                cursor.column - start + self.continuation_indent(cursor.line)
-            }
-        }
+        cells::advance(&self.buffer.line(cursor.line, start..cursor.column), lead)
     }
 
-    /// Место в ряду `piece` строки `line`, ближайшее к колонке `goal` от начала ряда на экране.
-    /// В ряду, за которым идёт продолжение, курсор не встаёт после его последнего символа: там
-    /// он стоял бы уже в начале следующего ряда.
+    /// Ячейка места `cursor` от начала строки, без подсказок: колонка для людей.
+    pub fn cell_column(&self, cursor: Cursor) -> usize {
+        cells::advance(&self.buffer.line(cursor.line, 0..cursor.column), 0)
+    }
+
+    /// Место в ряду `piece` строки `line` у ячейки `goal` от начала ряда на экране: за последней
+    /// графемой, целиком лежащей левее неё. В ряду, за которым идёт продолжение, курсор не
+    /// встаёт после его последней графемы: там он стоял бы уже в начале следующего ряда.
     pub(super) fn in_piece(&self, line: usize, piece: usize, goal: usize) -> usize {
         let breaks = self.breaks(line);
         let piece = piece.min(breaks.len());
@@ -276,9 +265,16 @@ impl Editor {
             0 => (0, 0),
             piece => (breaks[piece - 1], self.continuation_indent(line)),
         };
-        let end = breaks.get(piece).map_or(self.len(line), |&at| at - 1);
+        let end = (breaks.get(piece)).map_or(self.len(line), |&at| self.snap(line, at - 1, false));
+        // ponytail: ряд смотрится на 256 символов дальше ячейки цели; в строке из одних
+        // комбинирующих знаков курсор встанет левее цели.
+        let reach = end.min(start + goal.saturating_sub(lead) + 256);
+        let text = self.buffer.line(line, start..reach);
+        let fit = cells::walk(&text, lead).take_while(|sign| sign.end <= goal);
 
-        (start + goal.saturating_sub(lead)).min(end)
+        fit.last()
+            .map_or(start, |sign| start + sign.next())
+            .min(end)
     }
 
     /// Начало (`end` - конец) ряда, в котором стоит место `cursor`; уже стоящее там - начало
@@ -287,9 +283,9 @@ impl Editor {
         let breaks = self.breaks(cursor.line);
         let piece = self.piece(cursor);
         let edge = match end {
-            true => breaks
-                .get(piece)
-                .map_or(self.len(cursor.line), |&at| at - 1),
+            true => (breaks.get(piece)).map_or(self.len(cursor.line), |&at| {
+                self.snap(cursor.line, at - 1, false)
+            }),
             false => piece.checked_sub(1).map_or(0, |piece| breaks[piece]),
         };
         match (edge == cursor.column, end) {
@@ -324,8 +320,10 @@ impl Editor {
         self.wraps.revision = self.buffer.revision();
         self.wraps.lines.clear();
         if width > 0 {
-            // Строка: номер, первый символ, число символов, есть ли таб.
+            // Строка: номер, первый символ, число символов, есть ли таб или знак не из ASCII:
+            // знак шире ячейки.
             let (mut line, mut begin, mut len, mut tab) = (0, 0, 0, false);
+            let wide = |part: &str| part.contains('\t') || !part.is_ascii();
             let mut found = Vec::new();
             let (text, inlays) = (&self.buffer.text, &self.inlays);
             let mut finish = |line: usize, begin: usize, len: usize, tab: bool| {
@@ -348,11 +346,11 @@ impl Editor {
                 let mut part = parts.next().unwrap_or_default();
                 for next in parts {
                     let whole = len + part.chars().count();
-                    finish(line, begin, whole, tab || part.contains('\t'));
+                    finish(line, begin, whole, tab || wide(part));
                     (line, begin) = (line + 1, begin + whole + 1);
                     (len, tab, part) = (0, false, next);
                 }
-                (len, tab) = (len + part.chars().count(), tab || part.contains('\t'));
+                (len, tab) = (len + part.chars().count(), tab || wide(part));
             }
             finish(line, begin, len, tab);
         }
@@ -473,6 +471,16 @@ mod tests {
     }
 
     #[test]
+    fn wide_signs_take_two_cells_of_a_row_and_are_never_split() {
+        // "漢漢" - четыре ячейки, третий не помещается; ряд продолжения - три ячейки.
+        assert_eq!(split("漢漢漢漢", 5), [2, 3]);
+        // Семья из пяти символов - одна графема в две ячейки.
+        assert_eq!(split("ab👨\u{200d}👩\u{200d}👧cd", 3), [2, 7]);
+        // Комбинирующий знак ячейки не занимает.
+        assert_eq!(split("e\u{301}e\u{301}e\u{301}", 3), []);
+    }
+
+    #[test]
     fn plain_lines_break_as_any_other() {
         let words = ["a", "bb", "ccc", "dddddddd", " ", "  "];
         let mut seed = 7usize;
@@ -489,7 +497,7 @@ mod tests {
             let lead = (width, continuation_indent(rope.slice(..), width));
             let (mut plain, mut cells) = (Vec::new(), Vec::new());
             plain_breaks(text.as_bytes(), |&byte| byte == b' ', lead, &mut plain);
-            cell_breaks(rope.slice(..), lead, &[], &mut cells);
+            cell_breaks(&text, lead, &[], &mut cells);
             assert_eq!(plain, cells, "{text:?} {width}");
         }
     }

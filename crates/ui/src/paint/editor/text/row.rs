@@ -34,6 +34,7 @@ pub(in crate::paint) fn lay_row(
     inlay::place(&mut text, &source, from, &inlays, cell);
     let row = Row {
         number,
+        cells: (text.width / cell).round() as usize,
         text,
         revision: buffer.revision(),
         painted: None,
@@ -74,6 +75,7 @@ pub(in crate::paint) fn lay_piece(
     inlay::place(&mut text, &source, from, inlays, cell);
     let row = Row {
         number,
+        cells: (text.width / cell).round() as usize,
         text,
         revision: buffer.revision(),
         painted: None,
