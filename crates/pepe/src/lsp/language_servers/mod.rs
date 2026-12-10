@@ -52,9 +52,9 @@ pub(crate) enum PendingRequest {
     Signature(PathBuf, u64, Cursor),
     /// Структуры файла с этим номером текста.
     Symbols(PathBuf, u64),
-    /// Действий импорта у места файла с этим номером текста.
-    Imports(PathBuf, u64, Cursor),
-    /// Правки действия импорта для файла с этим номером текста.
+    /// Быстрых исправлений у места файла с этим номером текста.
+    Fixes(PathBuf, u64, Cursor),
+    /// Правки быстрого исправления для файла с этим номером текста.
     Resolved(PathBuf, u64),
     /// Подсказок в коде строк файла с этим номером текста.
     Inlays(PathBuf, u64, std::ops::Range<usize>),
@@ -316,8 +316,8 @@ pub(crate) enum Kind {
     Info(crate::lang::hover::WordSpan),
     /// Параметров вызова у курсора.
     Signature(crate::lang::signature::Call),
-    /// Действий импорта у курсора; замечания сервера у курсора - контекст вопроса.
-    Imports(Vec<lsp_types::Diagnostic>),
+    /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
+    Fixes(Vec<lsp_types::Diagnostic>),
 }
 
 impl App {

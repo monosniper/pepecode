@@ -1,14 +1,14 @@
-//! Недостающий `use` (PHP): действия импорта сервера у курсора (`textDocument/codeAction`) по
-//! Alt+Enter и пункту меню по правой кнопке - `offer_imports`; одно - сразу, несколько - списком
-//! выбора; правка действия (`WorkspaceEdit`, без неё - `codeAction/resolve`) - тексту вкладки.
+//! Быстрые исправления сервера у курсора (`textDocument/codeAction`, `quickfix`) по Alt+Enter -
+//! `offer_fixes`; одно - сразу, несколько - списком выбора; правка действия (`WorkspaceEdit`,
+//! без неё - `codeAction/resolve`) - тексту вкладки.
 
 use std::path::{Path, PathBuf};
 
 use lsp_types::{
     CodeAction, CodeActionContext, CodeActionKind, CodeActionOrCommand, CodeActionParams,
-    Diagnostic, DocumentChangeOperation, DocumentChanges, NumberOrString, OneOf,
-    PartialResultParams, TextDocumentEdit, TextDocumentPositionParams, TextEdit, Uri,
-    WorkDoneProgressParams, WorkspaceEdit, request::CodeActionResolveRequest,
+    Diagnostic, DocumentChangeOperation, DocumentChanges, OneOf, PartialResultParams,
+    TextDocumentEdit, TextDocumentPositionParams, TextEdit, Uri, WorkDoneProgressParams,
+    WorkspaceEdit, request::CodeActionResolveRequest,
 };
 use pepe_core::{Command, Cursor};
 
@@ -21,41 +21,34 @@ use crate::lsp::{
 };
 use crate::text::{Text, t};
 
-/// Код замечания PHPantom о классе, которого нет в пространстве имён файла и в его `use`.
-const UNKNOWN_CLASS: &str = "unknown_class";
-/// Вид действия "импортировать все недостающие классы".
-const ALL_IMPORTS: CodeActionKind = CodeActionKind::new("source.addMissingImports");
-
-/// Действие импорта: подпись и само действие сервера.
-pub(crate) struct Import {
+/// Быстрое исправление: подпись и само действие сервера.
+pub(crate) struct Fix {
     pub(crate) title: String,
     action: CodeAction,
 }
 
-/// Файл, номер текста и место, о которых спросили действия.
-pub(crate) type ImportsQuery = (PathBuf, u64, Cursor);
+/// Файл, номер текста и место, о которых спросили исправления.
+pub(crate) type FixesQuery = (PathBuf, u64, Cursor);
 
-/// Действия импорта из ответа сервера: исправления замечания о неизвестном классе и "импортировать
-/// все"; остальные действия (рефакторинги, другие исправления, команды) не показываются.
-pub(crate) fn imports(result: Vec<CodeActionOrCommand>) -> Vec<Import> {
-    let import = |action: CodeActionOrCommand| {
+/// Быстрые исправления из ответа сервера: действия вида `quickfix` и его подвидов, не отключённые
+/// сервером; команды без действия и прочие виды не показываются.
+pub(crate) fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
+    let fix = |action: CodeActionOrCommand| {
         let CodeActionOrCommand::CodeAction(action) = action else {
             return None;
         };
-        let fixes = (action.diagnostics.iter().flatten()).any(|problem| {
-            matches!(&problem.code, Some(NumberOrString::String(code)) if code == UNKNOWN_CLASS)
-        });
-        let kind = action.kind.as_ref();
-        let wanted =
-            (kind == Some(&CodeActionKind::QUICKFIX) && fixes) || kind == Some(&ALL_IMPORTS);
+        let kind = action.kind.as_ref().map(CodeActionKind::as_str);
+        let quick = kind
+            .and_then(|kind| kind.strip_prefix(CodeActionKind::QUICKFIX.as_str()))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
 
-        wanted.then(|| Import {
+        (quick && action.disabled.is_none()).then(|| Fix {
             title: action.title.clone(),
             action,
         })
     };
 
-    result.into_iter().filter_map(import).collect()
+    result.into_iter().filter_map(fix).collect()
 }
 
 /// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
@@ -95,9 +88,9 @@ fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> 
 }
 
 impl App {
-    /// Alt+Enter и пункт меню: спрашивает у сервера действия импорта у курсора показанной
-    /// вкладки. Сервер их не даёт - подсказка у курсора.
-    pub(crate) fn offer_imports(&mut self) {
+    /// Alt+Enter: спрашивает у сервера быстрые исправления у курсора показанной вкладки с
+    /// замечаниями сервера под курсором. Сервер их не даёт - подсказка у курсора.
+    pub(crate) fn offer_fixes(&mut self) {
         let index = self.tabs.active();
         let Some(editor) = self
             .tabs
@@ -110,56 +103,55 @@ impl App {
             .and_then(|language| Some((language, self.lsp.ready(language, false)?)))
             .filter(|(_, service)| service.abilities.actions);
         let Some((language, service)) = service else {
-            return self.nav_tip(t(Text::NothingToImport));
+            return self.nav_tip(t(Text::NothingToFix));
         };
-        service.cancel(|asked| matches!(asked, PendingRequest::Imports(..)));
-        let mut question =
-            Question::at(editor, language, Kind::Imports(Vec::new()), editor.cursor());
+        service.cancel(|asked| matches!(asked, PendingRequest::Fixes(..)));
+        let mut question = Question::at(editor, language, Kind::Fixes(Vec::new()), editor.cursor());
         let (line, column) = question.position;
         let problems = (self.lang.problems).served_at(&question.file, Cursor { line, column });
-        question.kind = Kind::Imports(problems);
+        question.kind = Kind::Fixes(problems);
         send(service, question, Some(editor.buffer()));
     }
 
-    /// Ответ о действиях у места `at` файла `file` с номером текста `revision`: одно действие
-    /// импорта применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
+    /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: одно
+    /// применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
     /// отбрасывается.
-    pub(crate) fn answered_imports(
+    pub(crate) fn answered_fixes(
         &mut self,
-        (file, revision, at): ImportsQuery,
+        (file, revision, at): FixesQuery,
         result: Vec<CodeActionOrCommand>,
     ) {
         if !self.still_at(&file, revision, Some(at)) {
             return;
         }
-        let mut list = imports(result);
+        let mut list = fixes(result);
         match list.len() {
-            0 => self.nav_tip(t(Text::NothingToImport)),
-            1 => self.import((file, revision, at), list.remove(0)),
+            0 => self.nav_tip(t(Text::NothingToFix)),
+            1 => self.fix((file, revision, at), list.remove(0)),
             _ => {
                 let Some(spot) = self.spot(at) else {
                     return;
                 };
                 let rows = (list.iter())
-                    .map(|import| Item::plain(import.title.clone(), ""))
+                    .map(|fix| Item::plain(fix.title.clone(), ""))
                     .collect();
-                let kind = MenuKind::Imports((file, revision, at), list);
+                let kind = MenuKind::Fixes((file, revision, at), list);
                 self.show_menu(Menu::new(spot, rows, kind));
             }
         }
     }
 
-    /// Применяет действие импорта `import`, спрошенное о месте `asking`; действие без правки
-    /// сервер достраивает (`codeAction/resolve`).
-    pub(crate) fn import(&mut self, asking: ImportsQuery, import: Import) {
-        if let Some(edit) = &import.action.edit {
+    /// Применяет исправление `fix`, спрошенное о месте `asking`; действие без правки сервер
+    /// достраивает (`codeAction/resolve`).
+    pub(crate) fn fix(&mut self, asking: FixesQuery, fix: Fix) {
+        if let Some(edit) = &fix.action.edit {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
         let language = self.language(self.tabs.active());
         let Some(service) = language.and_then(|language| self.lsp.ready(language, false)) else {
             return;
         };
-        let id = (service.server).request::<CodeActionResolveRequest>(import.action);
+        let id = (service.server).request::<CodeActionResolveRequest>(fix.action);
         service
             .asked
             .insert(id, PendingRequest::Resolved(asking.0, asking.1));
@@ -206,8 +198,8 @@ impl App {
     }
 }
 
-/// Параметры вопроса о действиях импорта у места `at` (строка и позиция UTF-16) с замечаниями
-/// сервера `problems` у него.
+/// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с
+/// замечаниями сервера `problems` у него.
 pub(crate) fn params(
     at: TextDocumentPositionParams,
     problems: Vec<Diagnostic>,
@@ -219,7 +211,7 @@ pub(crate) fn params(
         range: point,
         context: CodeActionContext {
             diagnostics: problems,
-            only: Some(vec![CodeActionKind::QUICKFIX, ALL_IMPORTS]),
+            only: Some(vec![CodeActionKind::QUICKFIX]),
             trigger_kind: None,
         },
         work_done_progress_params: WorkDoneProgressParams::default(),
@@ -249,38 +241,44 @@ mod tests {
         json!({"range": {"start": at, "end": at}, "newText": text})
     }
 
-    fn actions(answer: Value) -> Vec<Import> {
+    fn actions(answer: Value) -> Vec<Fix> {
         let parsed = lsp::parse::<lsp_types::request::CodeActionRequest>(answer).flatten();
 
-        imports(parsed.unwrap_or_default())
+        fixes(parsed.unwrap_or_default())
     }
 
-    /// Ответ - `CodeAction` и `Command` вперемешку; команды не показываются.
+    /// Ответ - `CodeAction` и `Command` вперемешку: показываются все исправления вида
+    /// `quickfix` и его подвидов при любом коде замечания; команды, другие виды, действия без
+    /// вида и отключённые - нет.
     #[test]
-    fn only_import_actions_are_offered() {
+    fn every_quick_fix_of_the_server_is_offered() {
+        let disabled = json!({"title": "Disabled", "kind": "quickfix",
+            "disabled": {"reason": "r"}});
         let answer = json!([
-            action("Import `A\\B`", "quickfix", UNKNOWN_CLASS, json!([])),
+            action("Add import", "quickfix", "a", json!([])),
             action("Make protected", "refactor.rewrite", "", json!([])),
-            action("Fix type", "quickfix", "type_mismatch_return", json!([])),
-            {"title": "Import by command", "command": "phpantom.import", "arguments": ["A\\B"]},
-            action("Import all missing classes", ALL_IMPORTS.as_str(), "", json!([])),
+            action("Fix type", "quickfix", "b", json!([])),
+            {"title": "By command", "command": "server.do", "arguments": []},
+            action("Fix all", "source.fixAll", "", json!([])),
+            action("Remove unused", "quickfix.unused", "", json!([])),
+            action("Not a fix", "quickfixes", "", json!([])),
+            {"title": "No kind"},
+            disabled,
         ]);
         let titles: Vec<String> = actions(answer).into_iter().map(|it| it.title).collect();
-        assert_eq!(titles, ["Import `A\\B`", "Import all missing classes"]);
+        assert_eq!(titles, ["Add import", "Fix type", "Remove unused"]);
         assert!(actions(Value::Null).is_empty());
     }
 
-    /// Ответы PHPantom 1.1.0 на `core_backend` (`user_rights.php` без `use` интерфейса): исправление
-    /// несёт только замечания из контекста вопроса, без них оно не отличимо от прочих.
+    /// Вопрос несёт все замечания сервера под курсором (с кодом и без) и просит только
+    /// `quickfix`: исправление сервер привязывает к замечаниям из контекста вопроса.
     #[test]
-    fn question_carries_the_unknown_class_problem_under_the_cursor() {
+    fn question_carries_the_server_problems_under_the_cursor() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
         let uri = lsp::uri(app.tabs[0].buffer().path());
         let range = json!({"start": {"line": 99, "character": 62},
                            "end": {"line": 99, "character": 87}});
-        let problem = json!({"range": range, "severity": 2, "code": UNKNOWN_CLASS,
-            "source": "phpantom",
-            "message": "Class Libs\\Account\\Base\\RightsRepositoryInterface not found"});
+        let problem = json!({"range": range, "severity": 2, "code": "c", "message": "m"});
         let other = json!({"range": {"start": {"line": 99, "character": 30},
             "end": {"line": 99, "character": 50}}, "severity": 1, "message": "x"});
         let published = json!({"uri": uri, "diagnostics": [problem, other]});
@@ -292,31 +290,21 @@ mod tests {
                 .served_at(&file, Cursor { line: 99, column })
         };
         let sent = at(67);
-        assert_eq!(at(87), sent, "курсор в конце имени");
-        assert!(at(61).is_empty() && at(40).is_empty());
+        assert_eq!(at(87), sent, "курсор в конце места");
+        assert!(at(61).is_empty());
+        let uncoded = at(40);
+        assert_eq!(uncoded.len(), 1, "замечание без кода");
+        assert_eq!(uncoded[0].code, None);
         let position = lsp_types::Position::new(99, 67);
         let document = lsp_types::TextDocumentIdentifier::new(uri.clone());
         let asked = params(TextDocumentPositionParams::new(document, position), sent);
         let asked = serde_json::to_value(asked).unwrap();
         assert_eq!(
             asked.pointer("/context/diagnostics/0/code"),
-            Some(&json!(UNKNOWN_CLASS))
+            Some(&json!("c"))
         );
         assert_eq!(asked.pointer("/context/diagnostics/0/range"), Some(&range));
-        assert_eq!(
-            asked.pointer("/context/only"),
-            Some(&json!(["quickfix", "source.addMissingImports"]))
-        );
-        let fix = |diagnostics: Value| {
-            json!([{"title": "Import `CrmAuth\\Interfaces\\Repository\\RightsRepositoryInterface`",
-                "kind": "quickfix", "isPreferred": true, "diagnostics": diagnostics,
-                "edit": {"changes": {uri.as_str(): [insert(36, "use X;\n")]}}}])
-        };
-        assert_eq!(
-            actions(fix(asked["context"]["diagnostics"].clone())).len(),
-            1
-        );
-        assert!(actions(fix(Value::Null)).is_empty());
+        assert_eq!(asked.pointer("/context/only"), Some(&json!(["quickfix"])));
     }
 
     /// Правки файла приходят в `changes`, в `documentChanges` списком `TextDocumentEdit`
@@ -353,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn chosen_import_adds_its_lines_in_the_server_order() {
+    fn chosen_fix_adds_its_lines_in_the_server_order() {
         let text = "<?php\n\nnamespace P;\n\nclass A extends Б\n{\n    use 😀;\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
         let file = app.tabs[0].buffer().path().to_owned();
@@ -363,20 +351,20 @@ mod tests {
         let edit = json!({"documentChanges": [{"textDocument": {"uri": uri, "version": 1},
             "edits": edits}], "changes": {"file:///other.php": [insert(0, "x")]}});
         let at = app.tabs[0].cursor();
-        let import = Import {
+        let fix = Fix {
             title: String::new(),
             action: serde_json::from_value(json!({"title": "", "edit": edit})).unwrap(),
         };
-        app.import((file.clone(), revision, at), import);
+        app.fix((file.clone(), revision, at), fix);
         let expected = "<?php\n\nnamespace P;\n\nuse X\\Б;\nuse X\\C;\n\nclass A extends Б\n{\n    use 😀;\n}\n";
         assert_eq!(crate::app::tests::text(&app), expected);
         // Ответ о прежнем тексте ничего не правит.
-        app.answered_imports((file, revision, at), Vec::new());
+        app.answered_fixes((file, revision, at), Vec::new());
         assert_eq!(crate::app::tests::text(&app), expected);
     }
 
     #[test]
-    fn alt_enter_asks_the_server_and_several_imports_are_a_list_to_choose() {
+    fn alt_enter_asks_the_server_and_several_fixes_are_a_list_to_choose() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nnew B;\n");
         app.split.screen = Some(crate::editor::layout::Screen {
             width: 1000,
@@ -384,16 +372,16 @@ mod tests {
             factor: 1.0,
             maximized: false,
         });
-        app.offer_imports();
+        app.offer_fixes();
         assert!(app.lang.defs.nav_hint.is_some(), "без сервера - подсказка");
         let abilities = crate::lsp::language_servers::ServerCapabilities {
             actions: true,
             ..Default::default()
         };
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        app.offer_imports();
+        app.offer_fixes();
         let asked = (app.lsp.service(&command).unwrap().asked.values())
-            .any(|asked| matches!(asked, PendingRequest::Imports(..)));
+            .any(|asked| matches!(asked, PendingRequest::Fixes(..)));
         assert!(asked);
         let (file, revision) = (
             app.tabs[0].buffer().path().to_owned(),
@@ -402,18 +390,18 @@ mod tests {
         let at = app.tabs[0].cursor();
         let uri = lsp::uri(&file);
         let choice = |name: &str| {
-            json!({"title": name, "kind": "quickfix", "diagnostics": [problem(UNKNOWN_CLASS)],
+            json!({"title": name, "kind": "quickfix", "diagnostics": [problem("c")],
                    "edit": {"changes": {uri.as_str(): [insert(1, &format!("use {name};\n"))]}}})
         };
         let answer = lsp::parse::<lsp_types::request::CodeActionRequest>(json!([
             choice("X\\B"),
             choice("Y\\B")
         ]));
-        app.answered_imports((file, revision, at), answer.flatten().unwrap());
+        app.answered_fixes((file, revision, at), answer.flatten().unwrap());
         let listed = app
             .chrome
             .menu()
-            .is_some_and(|menu| matches!(menu.kind, MenuKind::Imports(..)));
+            .is_some_and(|menu| matches!(menu.kind, MenuKind::Fixes(..)));
         assert!(listed, "несколько вариантов - список");
         app.choose_menu(Some(1), false);
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse Y\\B;\nnew B;\n");

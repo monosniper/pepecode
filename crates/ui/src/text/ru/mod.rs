@@ -37,7 +37,7 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::SwitchTo => "переключиться",
         Text::Close => "закрыть",
         Text::NothingFound => "ничего не найдено",
-        Text::NothingToImport => "импортировать нечего",
+        Text::NothingToFix => "исправить нечего",
         Text::Name => "Имя",
         Text::Size => "Размер",
         Text::Fit => "Вписать",

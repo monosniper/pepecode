@@ -166,9 +166,9 @@ impl App {
                 self.answered_symbols(file, revision, symbols);
             }
             (PendingRequest::Symbols(..), Some(failure)) => log!("структура файла: {failure}"),
-            (PendingRequest::Imports(file, revision, at), None) => {
+            (PendingRequest::Fixes(file, revision, at), None) => {
                 let actions = lsp::parse::<CodeActionRequest>(result).flatten();
-                self.answered_imports((file, revision, at), actions.unwrap_or_default());
+                self.answered_fixes((file, revision, at), actions.unwrap_or_default());
             }
             (PendingRequest::Resolved(file, revision), None) => {
                 let action = lsp::parse::<CodeActionResolveRequest>(result);
@@ -179,8 +179,8 @@ impl App {
                 self.inlays_arrived((file, revision, lines), hints.unwrap_or_default());
             }
             (PendingRequest::Inlays(..), Some(failure)) => log!("подсказки в коде: {failure}"),
-            (PendingRequest::Imports(..) | PendingRequest::Resolved(..), Some(failure)) => {
-                log!("действия импорта: {failure}");
+            (PendingRequest::Fixes(..) | PendingRequest::Resolved(..), Some(failure)) => {
+                log!("быстрые исправления: {failure}");
             }
             (PendingRequest::Signature(file, revision, at), failure) => {
                 let help = failure

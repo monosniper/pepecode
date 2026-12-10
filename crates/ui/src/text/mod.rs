@@ -39,7 +39,7 @@ pub enum Text {
     SwitchTo,
     Close,
     NothingFound,
-    NothingToImport,
+    NothingToFix,
     Name,
     Size,
     Fit,

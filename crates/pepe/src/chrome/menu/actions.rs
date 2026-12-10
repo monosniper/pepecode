@@ -489,10 +489,10 @@ impl App {
                 (Some(&encoding), false) => self.save_in(path, encoding),
                 (None, _) => {}
             },
-            Kind::Imports(asking, mut list) if item < list.len() => {
-                self.import(asking, list.swap_remove(item));
+            Kind::Fixes(asking, mut list) if item < list.len() => {
+                self.fix(asking, list.swap_remove(item));
             }
-            Kind::Imports(..) => {}
+            Kind::Fixes(..) => {}
             Kind::Actions(actions) => match actions.get(item) {
                 Some(Action::Blame) => self.git(crate::vcs::Git::ToggleBlame),
                 Some(Action::Cut) => self.exchange('x'),
