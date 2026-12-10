@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::{commands::ScrollAfter, input_field::Field},
+    editor::commands::ScrollAfter,
     paint,
     search::prompt::{PromptKind, find_in_file::next},
     text::Phrase,
@@ -60,15 +60,7 @@ impl App {
     /// Клавиши при открытой строке поиска в файле: у текста редактора (`text`) или у её поля.
     /// Строка и подсветка найденного остаются.
     pub(crate) fn find_keys(&mut self, text: bool) {
-        let Some(prompt) = self
-            .find
-            .prompt_mut()
-            .filter(|prompt| prompt.ask == PromptKind::Find)
-        else {
-            return;
-        };
-        if prompt.in_text != text {
-            prompt.in_text = text;
+        if self.find.keys_in_text(text) {
             self.redraw();
         }
     }
@@ -196,19 +188,9 @@ impl App {
     /// Строка замены поиска в файле или по проекту открывается (клавиши - полю замены) или
     /// закрывается (клавиши - полю поиска).
     pub(crate) fn toggle_replace(&mut self) {
-        let Some(prompt) = self
-            .find
-            .prompt_mut()
-            .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
-        else {
-            return;
-        };
-        prompt.replace = match prompt.replace.take() {
-            Some(_) => None,
-            None => Some(Field::new(String::new())),
-        };
-        prompt.on_replace = prompt.replace.is_some();
-        self.redraw();
+        if self.find.toggle_replace() {
+            self.redraw();
+        }
     }
 
     /// Открывает поиск `ask` (в файле или по проекту) сразу со строкой замены.

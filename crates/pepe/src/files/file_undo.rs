@@ -327,7 +327,7 @@ mod tests {
         }
         let (dir, mut app, events) = project();
         app.ask_create(false);
-        app.find.prompt_mut().unwrap().field.set("new/b.rs".into());
+        app.find.type_in("new/b.rs");
         app.create();
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());

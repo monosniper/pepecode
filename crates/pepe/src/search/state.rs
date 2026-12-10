@@ -132,7 +132,7 @@ impl Finder {
     }
 
     /// Открытая строка ввода для правки её поля.
-    pub(crate) fn prompt_mut(&mut self) -> Option<&mut Prompt> {
+    pub(super) fn prompt_mut(&mut self) -> Option<&mut Prompt> {
         self.prompt.as_mut()
     }
 

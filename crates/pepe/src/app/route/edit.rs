@@ -431,10 +431,7 @@ impl App {
         };
         let count = self.mouse.input_press(id, at);
         let extend = self.mouse.modifiers().shift_key();
-        if let Some(prompt) = self.find.prompt_mut() {
-            prompt.field_mut(id).press(at, count, extend);
-            prompt.on_replace = id == 1 && prompt.replace.is_some();
-        }
+        self.find.press_field(id, at, count, extend);
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.find.unfocus_peek();
         self.find_keys(false);
@@ -449,9 +446,8 @@ impl App {
             return;
         };
         if let Some(at) = self.field_point(id)
-            && let Some(prompt) = self.find.prompt_mut()
+            && self.find.pull_field(id, at)
         {
-            prompt.field_mut(id).place(at, true);
             self.redraw();
         }
     }

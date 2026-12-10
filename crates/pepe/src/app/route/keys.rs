@@ -388,12 +388,9 @@ impl App {
             // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
             // открыта.
             Some(PasteTarget::Prompt(id)) => {
-                if let (Some(prompt), Ok(Some(text))) = (self.find.prompt_mut(), &pasted)
-                    && prompt.id == id
+                if let Ok(Some(text)) = &pasted
+                    && self.find.paste_typed(id, text)
                 {
-                    prompt
-                        .typing()
-                        .insert(text.lines().next().unwrap_or_default().trim());
                     self.refresh();
                 }
                 return;

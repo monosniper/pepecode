@@ -13,9 +13,8 @@ mod tests {
     fn replacing(text: &str, find: &str, with: &str) -> crate::app::App {
         let (mut app, _events) = crate::app::tests::with_tab("swap.txt", text);
         app.ask_replace(PromptKind::Find);
-        let prompt = app.find.prompt_mut().unwrap();
-        prompt.field.set(find.into());
-        prompt.replace.as_mut().unwrap().set(with.into());
+        app.find.type_in(find);
+        app.find.type_replacement(with);
         let query = app.query().unwrap();
         let snapshot = app.tabs[0].buffer().snapshot();
         app.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
@@ -55,7 +54,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("bad.txt", "a(b\n");
         app.ask(PromptKind::Find);
         app.switch(paint::SearchToggle::Regex);
-        app.find.prompt_mut().unwrap().field.set("a(b".into());
+        app.find.type_in("a(b");
         assert!(app.query().is_none());
         assert_eq!(app.find.bad().as_deref(), Some("знак 2: не закрыта ("));
         app.switch(paint::SearchToggle::Regex);

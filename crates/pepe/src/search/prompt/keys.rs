@@ -142,6 +142,80 @@ impl Finder {
         true
     }
 
+    /// Нажатие в поле `id` строки ввода в символе `at`: `count` - какое нажатие подряд,
+    /// `extend` - с Shift. Клавиши - у этого поля.
+    pub(crate) fn press_field(&mut self, id: usize, at: usize, count: usize, extend: bool) {
+        if let Some(prompt) = self.prompt_mut() {
+            prompt.field_mut(id).press(at, count, extend);
+            prompt.on_replace = id == 1 && prompt.replace.is_some();
+        }
+    }
+
+    /// Выделение поля `id` тянется к символу `at`; `false` - строки ввода нет.
+    pub(crate) fn pull_field(&mut self, id: usize, at: usize) -> bool {
+        let Some(prompt) = self.prompt_mut() else {
+            return false;
+        };
+        prompt.field_mut(id).place(at, true);
+
+        true
+    }
+
+    /// Вставка из буфера обмена в строку ввода `id`, если она ещё открыта: первая строка
+    /// текста. `false` - строка закрыта.
+    pub(crate) fn paste_typed(&mut self, id: u64, text: &str) -> bool {
+        let Some(prompt) = self.prompt_mut().filter(|prompt| prompt.id == id) else {
+            return false;
+        };
+        prompt
+            .typing()
+            .insert(text.lines().next().unwrap_or_default().trim());
+
+        true
+    }
+
+    /// Клавиши строки поиска в файле - у текста (`text`) или у её поля; `true` - сменились.
+    pub(crate) fn keys_in_text(&mut self, text: bool) -> bool {
+        let Some(prompt) = (self.prompt_mut()).filter(|prompt| prompt.ask == PromptKind::Find)
+        else {
+            return false;
+        };
+
+        std::mem::replace(&mut prompt.in_text, text) != text
+    }
+
+    /// Строка замены поиска открывается (клавиши - ей) или закрывается; `false` - открыта не
+    /// строка поиска.
+    pub(crate) fn toggle_replace(&mut self) -> bool {
+        let Some(prompt) = (self.prompt_mut())
+            .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
+        else {
+            return false;
+        };
+        prompt.replace = match prompt.replace.take() {
+            Some(_) => None,
+            None => Some(crate::editor::input_field::Field::new(String::new())),
+        };
+        prompt.on_replace = prompt.replace.is_some();
+
+        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_in(&mut self, text: &str) {
+        self.prompt_mut().unwrap().field.set(text.into());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_replacement(&mut self, text: &str) {
+        self.prompt_mut()
+            .unwrap()
+            .replace
+            .as_mut()
+            .unwrap()
+            .set(text.into());
+    }
+
     /// Вырезанное из поля строки ввода ушло в буфер обмена: выделенное стирается.
     pub(crate) fn cut_typed(&mut self) {
         if let Some(prompt) = self.prompt_mut() {

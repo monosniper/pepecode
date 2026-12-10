@@ -228,7 +228,7 @@ mod tests {
         let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
         app.board.attach(clipboard);
         app.ask(PromptKind::Find);
-        app.find.prompt_mut().unwrap().field.set("foo".into());
+        app.find.type_in("foo");
         app.refresh();
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };

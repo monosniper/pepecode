@@ -141,7 +141,7 @@ impl crate::lsp::language_servers::Servers {
     }
 
     /// Сервер с номером запуска `id` и его команда.
-    pub(crate) fn by_id(&mut self, id: u64) -> Option<(lsp::Program, &mut Service)> {
+    pub(super) fn by_id(&mut self, id: u64) -> Option<(lsp::Program, &mut Service)> {
         (self.services.iter_mut())
             .find(|(_, service)| service.server.id == id)
             .map(|(command, service)| (command.clone(), service))
