@@ -232,6 +232,11 @@ impl App {
         }
     }
 
+    /// Видна подсказка параметров.
+    pub(crate) fn signature_shown(&self) -> bool {
+        self.lang.signature.is_some()
+    }
+
     /// Видна подсказка с несколькими перегрузками: стрелки вверх и вниз выбирают перегрузку.
     pub(crate) fn overloads_shown(&self) -> bool {
         (self.lang.signature.as_ref()).is_some_and(|shown| shown.help.list.len() > 1)

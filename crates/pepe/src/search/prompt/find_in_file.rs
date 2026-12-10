@@ -5,6 +5,7 @@ use crate::app::SearchEvent;
 use std::sync::Arc;
 
 use pepe_core::{Command, Cursor, Query};
+use winit::keyboard::{Key, NamedKey};
 
 use super::Ask;
 use crate::paint;
@@ -29,8 +30,22 @@ impl App {
     }
 
     /// Ищет текст строки ввода в показанном файле в фоновом потоке; вхождения приходят
-    /// событием `Found`.
+    /// событием `Found`, и выделяется ближайшее.
     pub(super) fn seek(&mut self) {
+        self.find.select = true;
+        self.search_file();
+    }
+
+    /// Текст показанного файла изменился при открытой строке поиска в файле: вхождения ищутся
+    /// заново, курсор и выделение остаются.
+    pub(crate) fn find_edited(&mut self) {
+        if self.find.asking(&[Ask::Find]) {
+            self.find.select = false;
+            self.search_file();
+        }
+    }
+
+    fn search_file(&mut self) {
         if self.find.prompt.is_none() || self.tabs.shown().is_none() {
             return;
         }
@@ -51,6 +66,38 @@ impl App {
         });
     }
 
+    /// Клавиши при открытой строке поиска в файле: у текста редактора (`text`) или у её поля.
+    /// Строка и подсветка найденного остаются.
+    pub(crate) fn find_keys(&mut self, text: bool) {
+        let Some(prompt) = (self.find.prompt.as_mut()).filter(|prompt| prompt.ask == Ask::Find)
+        else {
+            return;
+        };
+        if prompt.in_text != text {
+            prompt.in_text = text;
+            self.redraw();
+        }
+    }
+
+    /// Клавиша `key` в тексте при открытой строке поиска в файле: F3 и Shift+F3 - к следующему
+    /// и предыдущему найденному, Esc закрывает строку, если нет подсказки параметров (лишние
+    /// курсоры Esc снимает раньше). `true` - клавиша взята.
+    pub(crate) fn find_key(&mut self, key: &Key) -> bool {
+        if !self.find.asking(&[Ask::Find]) {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::F3) => {
+                let back = self.mouse.modifiers().shift_key();
+                self.jump(if back { -1 } else { 1 });
+            }
+            Key::Named(NamedKey::Escape) if !self.signature_shown() => self.dismiss(),
+            _ => return false,
+        }
+
+        true
+    }
+
     /// Вхождения поиска `id` в тексте номер `revision` показанного файла. Ответ на устаревший
     /// запрос и ответ, пришедший после закрытия строки поиска, отбрасываются.
     pub(crate) fn found(&mut self, id: u64, revision: u64, found: Vec<(usize, usize, usize)>) {
@@ -58,7 +105,9 @@ impl App {
         if self.find.searched.is_current(id) && finding {
             self.find.found = Arc::new(found);
             self.find.found_in = revision;
-            self.jump(0);
+            if self.find.select {
+                self.jump(0);
+            }
             self.redraw();
         }
     }

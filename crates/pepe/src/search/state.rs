@@ -34,6 +34,8 @@ pub(crate) struct Finder {
     pub(super) flags: pepe_core::Flags,
     /// Ошибка в выражении строки поиска: искать нечего.
     pub(super) bad: Option<pepe_core::BadPattern>,
+    /// Ответ на последний запрос поиска в файле выделяет ближайшее вхождение.
+    pub(super) select: bool,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
     pub(super) searched: crate::infra::work_queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
@@ -51,6 +53,12 @@ impl Finder {
     /// Открыта строка ввода одного из видов `asks`.
     pub(crate) fn asking(&self, asks: &[Ask]) -> bool {
         (self.prompt.as_ref()).is_some_and(|prompt| asks.contains(&prompt.ask))
+    }
+
+    /// Клавиши у открытой строки ввода, а не у текста редактора или предпросмотра поиска по
+    /// проекту.
+    pub(crate) fn typing(&self) -> bool {
+        (self.prompt.as_ref()).is_some_and(|prompt| !prompt.in_text) && !self.peeking()
     }
 
     /// Проект сменился: найденное и файлы прежнего проекта забываются, ответы на запросы
@@ -165,6 +173,7 @@ impl Finder {
             input: prompt.field.input(),
             replace: prompt.replace.as_ref().map(|field| field.input()),
             on_replace: prompt.on_replace,
+            focus: !prompt.in_text,
             switches: self.switches(),
             counter,
             bad,
