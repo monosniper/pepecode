@@ -201,7 +201,12 @@ impl Face {
                 FONT_SIZE * 0.96 * 1.2,
                 400,
             ),
-            Self::Inlay => ("JetBrains Mono", FONT_SIZE * 0.85, FONT_SIZE, 400),
+            Self::Inlay => (
+                "JetBrains Mono",
+                FONT_SIZE * pepe_core::INLAY_SIZE,
+                FONT_SIZE,
+                400,
+            ),
         }
     }
 
