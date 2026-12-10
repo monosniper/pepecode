@@ -184,7 +184,7 @@ impl Painter {
                 true => self.measure(Face::Strong, label, scale) + 2.0 * QUIET_PAD * scale,
                 false => {
                     let key = enter && dialog.focus == Focus::Button(index);
-                    let key = key.then_some("Enter");
+                    let key = key.then_some(crate::keys::Act::ListAccept);
                     self.solid_width(scale, BUTTON, (None, label, key))
                 }
             })
@@ -376,7 +376,8 @@ impl Painter {
                 focus,
                 sign: None,
                 label,
-                key: (focus && place.enter && role == Role::Primary).then_some("Enter"),
+                key: (focus && place.enter && role == Role::Primary)
+                    .then_some(crate::keys::Act::ListAccept),
             };
             self.solid(canvas, scale, solid);
         }

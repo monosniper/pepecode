@@ -103,6 +103,8 @@ pub struct Form<'a, A> {
     pub sections: &'a [&'a str],
     pub section: usize,
     pub rows: &'a [Field<A>],
+    /// Сколько первых строк закреплено над прокручиваемой колонкой.
+    pub pinned: usize,
     pub picked: usize,
     /// Сдвиг колонки вверх, в пикселях.
     pub scroll: f32,
@@ -128,6 +130,8 @@ const FOOT: f32 = 68.0;
 const HEAD: f32 = 36.0;
 const BODY_TOP: f32 = 24.0;
 const BODY_SIDE: f32 = 32.0;
+/// Поле под закреплёнными строками раздела до черты.
+const PINNED_GAP: f32 = 12.0;
 const COLUMN: f32 = 760.0;
 /// Высота строки настроек при масштабе 1.
 pub const ROW: f32 = 32.0;
@@ -152,26 +156,34 @@ const CONTROL_PAD: f32 = 12.0;
 const HAIR: u32 = 0x17;
 
 impl Painter {
-    /// Высота колонки раздела и видимая её часть: по ним ограничивается сдвиг.
-    pub fn form_extent<A>(&mut self, scale: f32, rows: &[Field<A>], area: Area) -> (f32, f32) {
+    /// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её
+    /// часть: по ним ограничивается сдвиг.
+    pub fn form_extent<A>(
+        &mut self,
+        scale: f32,
+        (rows, pinned): (&[Field<A>], usize),
+        area: Area,
+    ) -> (f32, f32) {
         let frame = frame(area.width, scale);
+        let (head, rest) = rows.split_at(pinned.min(rows.len()));
 
         (
-            plan(rows, frame.column, scale).1,
-            area.height as f32 - frame.body,
+            plan(rest, frame.column, scale).1,
+            area.height as f32 - frame.body - pinned_height(head, frame.column, scale),
         )
     }
 
-    /// Отрезок колонки, видный целиком, когда видна строка `picked` с полями 8.
+    /// Отрезок прокручиваемой колонки, видный целиком, когда видна строка `picked` с полями 8;
+    /// у закреплённой строки - `None`.
     pub fn form_span<A>(
         &mut self,
         scale: f32,
-        (rows, picked): (&[Field<A>], usize),
+        (rows, pinned, picked): (&[Field<A>], usize, usize),
         area: Area,
     ) -> Option<(f32, f32)> {
         let frame = frame(area.width, scale);
-        let (placed, _) = plan(rows, frame.column, scale);
-        let row = placed.get(picked)?;
+        let (placed, _) = plan(rows.get(pinned..)?, frame.column, scale);
+        let row = placed.get(picked.checked_sub(pinned)?)?;
 
         Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
     }
@@ -317,50 +329,29 @@ impl Painter {
         );
         canvas.fill(frame.nav, frame.nav + scale.max(1.0), 0, height, theme.hair);
 
-        // Колонка раздела под шапкой: сдвинута на `scroll`.
-        let (placed, _) = plan(form.rows, frame.column, scale);
+        // Закреплённые строки под шапкой, под ними черта и колонка раздела, сдвинутая на
+        // `scroll`.
         let body = frame.body as usize;
-        let mut column = canvas.part(0, body, width, height.saturating_sub(body));
+        let (head, rest) = form.rows.split_at(form.pinned.min(form.rows.len()));
+        let pinned = pinned_height(head, frame.column, scale) as usize;
+        let mut column = canvas.part(
+            0,
+            body + pinned,
+            width,
+            height.saturating_sub(body + pinned),
+        );
         let shift = form.scroll;
-        let mut boxed: Option<f32> = None;
-        for place in &placed {
-            let top = place.top - shift;
-            if let Some((first, last)) = place.framed {
-                if first {
-                    boxed = Some(top);
-                }
-                if last && let Some(from) = boxed.take() {
-                    let edges = (frame.left, frame.left + place.width);
-                    let tall = (top + place.height - from).round() as usize;
-                    let hair = blend(theme.background, theme.text, 0x26);
-                    column.ringed(
-                        edges,
-                        (from.round() as i32, tall),
-                        (10.0 * scale, scale.max(1.0)),
-                        (hair, theme.background),
-                    );
-                }
-            }
-        }
-        for (index, (row, place)) in form.rows.iter().zip(&placed).enumerate() {
-            let top = place.top - shift;
-            if top + place.height < 0.0 || top > column.area.height as f32 {
-                continue;
-            }
-            let picked = index == form.picked;
-            let part = match hover {
-                Some(Spot::Row(at, part)) if at == index => Some(part),
-                _ if self.hover == Target::Field(index) => Some(None),
-                _ => None,
-            };
-            let editing = form.editing.filter(|_| picked);
-            self.form_row(
-                &mut column,
-                scale,
-                frame,
-                (index, row, top, place),
-                (picked, part, editing),
-            );
+        self.form_rows(
+            &mut column,
+            scale,
+            (frame, hover),
+            (form, rest, head.len(), shift),
+        );
+        let mut top = canvas.part(0, body, width, pinned);
+        self.form_rows(&mut top, scale, (frame, hover), (form, head, 0, 0.0));
+        if pinned > 0 {
+            let line = (body + pinned) as i32 - size(1.0, scale) as i32;
+            canvas.fill(frame.nav, width as f32, line, size(1.0, scale), theme.hair);
         }
         // Шапка над колонкой: имя раздела, кнопка закрытия.
         canvas.fill(
@@ -406,6 +397,67 @@ impl Painter {
             disabled: false,
         };
         self.icon_button(canvas, scale, (Icon::X, theme.dim), ghost, false);
+    }
+
+    /// Рисует строки `rows` раздела с номерами от `first`, сдвинутые вверх на `shift`.
+    fn form_rows<A>(
+        &mut self,
+        column: &mut Canvas,
+        scale: f32,
+        (frame, hover): (layout::Frame, Option<Spot>),
+        (form, rows, first, shift): (&Form<A>, &[Field<A>], usize, f32),
+    ) {
+        let theme = self.theme;
+        let (placed, _) = plan(rows, frame.column, scale);
+        let mut boxed: Option<f32> = None;
+        for place in &placed {
+            let top = place.top - shift;
+            if let Some((first, last)) = place.framed {
+                if first {
+                    boxed = Some(top);
+                }
+                if last && let Some(from) = boxed.take() {
+                    let edges = (frame.left, frame.left + place.width);
+                    let tall = (top + place.height - from).round() as usize;
+                    let hair = blend(theme.background, theme.text, 0x26);
+                    column.ringed(
+                        edges,
+                        (from.round() as i32, tall),
+                        (10.0 * scale, scale.max(1.0)),
+                        (hair, theme.background),
+                    );
+                }
+            }
+        }
+        for (at, (row, place)) in rows.iter().zip(&placed).enumerate() {
+            let index = first + at;
+            let top = place.top - shift;
+            if top + place.height < 0.0 || top > column.area.height as f32 {
+                continue;
+            }
+            let picked = index == form.picked;
+            let part = match hover {
+                Some(Spot::Row(at, part)) if at == index => Some(part),
+                _ if self.hover == Target::Field(index) => Some(None),
+                _ => None,
+            };
+            let editing = form.editing.filter(|_| picked);
+            self.form_row(
+                column,
+                scale,
+                frame,
+                (index, row, top, place),
+                (picked, part, editing),
+            );
+        }
+    }
+}
+
+/// Высота закреплённых строк `head` с полем сверху и `PINNED_GAP` снизу; без них - 0.
+fn pinned_height<A>(head: &[Field<A>], column: f32, scale: f32) -> f32 {
+    match head.is_empty() {
+        true => 0.0,
+        false => plan(head, column, scale).1 - (BODY_TOP - PINNED_GAP) * scale,
     }
 }
 
@@ -453,6 +505,7 @@ mod tests {
             sections: &sections,
             section: 0,
             rows: &rows,
+            pinned: 0,
             picked: 1,
             scroll: 0.0,
             file: "~/.config/pepe/settings.conf",
@@ -538,6 +591,7 @@ mod tests {
             sections: &sections,
             section: 0,
             rows: &rows,
+            pinned: 0,
             picked: 1,
             scroll: 0.0,
             file: "",
@@ -588,6 +642,7 @@ mod tests {
             sections: &sections,
             section: 0,
             rows: &rows,
+            pinned: 0,
             picked: 0,
             scroll: 0.0,
             file: "",
@@ -644,14 +699,72 @@ mod tests {
             height: 400,
         };
         let mut painter = Painter::new();
-        let (_, view) = painter.form_extent(1.0, &rows, area);
+        let (_, view) = painter.form_extent(1.0, (&rows, 0), area);
         assert_eq!(view, 400.0 - HEAD);
-        let mut span = |picked| painter.form_span(1.0, (&rows, picked), area).unwrap();
+        let mut span = |picked| painter.form_span(1.0, (&rows, 0, picked), area).unwrap();
         assert_eq!(span(0).0, BODY_TOP - 8.0);
         assert_eq!(
             span(10),
             (BODY_TOP + 10.0 * ROW - 8.0, BODY_TOP + 11.0 * ROW + 8.0)
         );
         assert_eq!(span(30 - 1).1, BODY_TOP + 30.0 * ROW + 8.0);
+    }
+
+    #[test]
+    fn pinned_rows_stay_above_the_scrolled_column() {
+        let mut rows = vec![row(Control::Value(String::new())), row(Control::Group)];
+        rows.extend((0..30).map(|_| row(Control::Toggle(false))));
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: 1150,
+            height: 500,
+        };
+        let mut painter = Painter::new();
+        let pinned = BODY_TOP + ROW + PINNED_GAP;
+        let (total, view) = painter.form_extent(1.0, (&rows, 1), area);
+        assert_eq!(view, 500.0 - HEAD - pinned);
+        assert_eq!(total, plan(&rows[1..], frame(1150, 1.0).column, 1.0).1);
+        assert_eq!(painter.form_span(1.0, (&rows, 1, 0), area), None);
+        assert_eq!(
+            painter.form_span(1.0, (&rows, 1, 1), area).unwrap().0,
+            BODY_TOP - 8.0
+        );
+        let sections = ["Клавиши"];
+        let mut form = Form {
+            sections: &sections,
+            section: 0,
+            rows: &rows,
+            pinned: 1,
+            picked: 0,
+            scroll: 0.0,
+            file: "",
+            editing: None,
+            shift: (0.0, 0.0),
+        };
+        let frame = frame(1150, 1.0);
+        let at = |painter: &Painter, y: f32| {
+            let hit = painter
+                .hits()
+                .at((f64::from(frame.left + 30.0), f64::from(y)));
+            hit.map(|hit| hit.target)
+        };
+        let field = HEAD + BODY_TOP + 16.0;
+        let first = HEAD + pinned + BODY_TOP + GROUP_HEAD + 16.0;
+        for scroll in [0.0, 200.0] {
+            form.scroll = scroll;
+            let mut pixels = vec![0; 1150 * 500];
+            let mut canvas = crate::paint::tests::whole(&mut pixels, 1150);
+            painter.form(&mut canvas, 1.0, &form);
+            // Закреплённая строка на месте при любом сдвиге; под ней - не строки колонки.
+            assert_eq!(at(&painter, field), Some(Target::Form(Spot::Row(0, None))));
+            assert_eq!(at(&painter, HEAD + pinned - 4.0), None);
+            let moved = ((scroll / ROW) as usize).min(29);
+            let row = Target::Form(Spot::Row(2 + moved, None));
+            assert_eq!(
+                at(&painter, first + (moved as f32 * ROW - scroll)),
+                Some(row)
+            );
+        }
     }
 }

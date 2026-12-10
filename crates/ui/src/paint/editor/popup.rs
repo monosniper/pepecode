@@ -269,7 +269,7 @@ impl Painter {
                         disabled: false,
                     };
                     self.icon_button(canvas, scale, (sign, theme.dim), ghost, on);
-                    self.tip(target, Tip::Button { name, key: "" });
+                    self.tip(target, Tip::Button { name, act: None });
                 }
                 // Строка набранного: набранное и счётчик.
                 let bottom = rect.top + rect.height as i32 - head as i32;
@@ -300,7 +300,7 @@ impl Painter {
                     canvas,
                     scale,
                     bottom,
-                    &[("Tab", t(Text::DashInsert))],
+                    &[(crate::keys::Act::CompletionInsert, t(Text::DashInsert))],
                     summary,
                 );
             }
@@ -672,7 +672,7 @@ mod tests {
             );
             let button = Tip::Button {
                 name: "$this",
-                key: "",
+                act: None,
             };
             assert_eq!(tip(&painter, middle), Some(button), "{width}");
             // Имя целиком - без подсказки, укороченное или скрытое - с полным в подсказке.

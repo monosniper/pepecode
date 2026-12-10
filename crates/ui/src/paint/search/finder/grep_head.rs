@@ -26,8 +26,8 @@ impl Painter {
         let x = rect.left + 16.0 * scale;
         let top = Face::Title.centered(rect.top, head, scale);
         let (title, key) = match view.replace {
-            Some(_) => (t(Text::ProjectReplace), "Ctrl+Shift+R"),
-            None => (t(Text::ProjectSearch), "Ctrl+Shift+F"),
+            Some(_) => (t(Text::ProjectReplace), crate::keys::Act::ReplaceProject),
+            None => (t(Text::ProjectSearch), crate::keys::Act::FindProject),
         };
         let wrote = self.write(canvas, scale, Face::Title, title, (x, top), theme.text);
         let place = (x + wrote + 8.0 * scale, rect.top, head);

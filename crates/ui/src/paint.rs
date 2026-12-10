@@ -340,6 +340,8 @@ pub struct Painter {
     /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
     /// оформленных докблоков.
     links: Vec<Link>,
+    /// Подписи сочетаний действий из раскладки приложения.
+    keys: crate::keys::Labels,
 }
 
 /// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
@@ -382,6 +384,7 @@ impl Painter {
             labels: kit::Labels::default(),
             icons: kit::Rasters::default(),
             theme: Theme::DARK,
+            keys: Default::default(),
             flagged: Arc::default(),
             names: Default::default(),
             favicon: None,
@@ -527,6 +530,11 @@ impl Painter {
         // Прозрачные места картинки смешаны с фоном прежней темы.
         self.scaled.reset();
         self.theme = theme;
+    }
+
+    /// Задаёт подписи сочетаний действий.
+    pub fn set_keys(&mut self, keys: crate::keys::Labels) {
+        self.keys = keys;
     }
 
     /// Забывает разложенные строки: показан другой файл.

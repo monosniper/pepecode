@@ -3,6 +3,7 @@
 //! закрытия; под ним - строка замены с полем и кнопками "заменить" и "заменить все".
 
 use super::switches::switches_width;
+use crate::keys::Act;
 use crate::paint::{
     Face, Painter, Rect,
     kit::{
@@ -26,11 +27,11 @@ const GAP: f32 = 4.0;
 /// Самый широкий счётчик: место под него не зависит от числа найденного.
 const WIDEST: &str = t(Text::NoMatchesTitle);
 
-/// Кнопки окошка по порядку.
-const BUTTONS: [(FindButton, Icon); 3] = [
-    (FindButton::Previous, Icon::ArrowUp),
-    (FindButton::Next, Icon::ArrowDown),
-    (FindButton::Close, Icon::X),
+/// Кнопки окошка по порядку и их действия.
+const BUTTONS: [(FindButton, Icon, Act); 3] = [
+    (FindButton::Previous, Icon::ArrowUp, Act::FindPrev),
+    (FindButton::Next, Icon::ArrowDown, Act::FindNext),
+    (FindButton::Close, Icon::X, Act::CommonCancel),
 ];
 
 /// Окошко поиска по файлу для отрисовки.
@@ -204,7 +205,7 @@ impl Painter {
             Target::Find(FindButton::Expand),
             crate::paint::Tip::Button {
                 name: t(Text::ReplaceRow),
-                key: "Ctrl+R",
+                act: Some(crate::keys::Act::ReplaceInFile),
             },
         );
         let fields = [Some(view.input), view.replace];
@@ -237,12 +238,21 @@ impl Painter {
         canvas.fill(rule, rule + ring as f32, rule_top, tall, self.raised_hair());
         // К соседнему вхождению и к замене - только когда они есть.
         let none = view.bad.is_some() || counter.is_none_or(|(_, count)| count == 0);
-        for (&(target, sign), &button) in BUTTONS.iter().zip(&parts.buttons) {
+        for (&(target, sign, act), &button) in BUTTONS.iter().zip(&parts.buttons) {
             let ghost = Ghost {
                 disabled: target != FindButton::Close && none,
                 ..ghost(target, button)
             };
             self.icon_button(canvas, scale, (sign, self.theme.dim), ghost, false);
+            let name = match target {
+                FindButton::Close => t(Text::CloseFind),
+                _ => act.name(),
+            };
+            let act = Some(act);
+            self.tip(
+                Target::Find(target),
+                crate::paint::Tip::Button { name, act },
+            );
         }
         if let Some((_, solid)) = parts.replace {
             let hair = self.raised_hair();
@@ -318,7 +328,7 @@ mod tests {
             hit.map(|hit| (hit.target, hit.layer))
         };
         // Без найденного к соседнему вхождению не перейти: эти кнопки отключены.
-        for (&(target, _), &button) in BUTTONS.iter().zip(&parts.buttons) {
+        for (&(target, _, _), &button) in BUTTONS.iter().zip(&parts.buttons) {
             assert_eq!(
                 at(&painter, middle(button)),
                 Some((Target::Find(target), Layer::Over))

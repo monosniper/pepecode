@@ -2,6 +2,7 @@
 
 use std::{io, path::PathBuf};
 
+use crate::keymap::{self, Keymap, Refusal};
 use crate::lsp::registry::{Custom, Install};
 use crate::text::{Phrase, Text, t};
 use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
@@ -42,6 +43,8 @@ pub struct Settings {
     /// Папки с изменёнными, добавленными или не отслеживаемыми файлами внутри - цветом
     /// изменённого.
     pub changed_folders: bool,
+    /// Раскладка с переопределениями `key.*`.
+    pub keymap: Keymap,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -85,6 +88,7 @@ impl Default for Settings {
             wrap: false,
             inlays: true,
             changed_folders: true,
+            keymap: Keymap::default(),
         }
     }
 }
@@ -132,6 +136,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
         let set = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
+            Some(("key", id)) => keys(&mut settings, id, value),
             Some(("color", name)) => {
                 colors.push((number, name, value));
                 Ok(())
@@ -282,6 +287,43 @@ fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Resu
     Ok(())
 }
 
+/// Ключ `key.<действие>`: все сочетания действия. Сочетание, которое пользователь уже отдал
+/// другому действию выше по файлу, - ошибка строки, работает первое.
+fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
+    let act = keymap::act(id).ok_or(Phrase::NoAct(&id).to_string())?;
+    let strokes = keymap::parse(value).map_err(|piece| Phrase::BadStroke(&piece).to_string())?;
+    let refusal = match settings.keymap.set(act, strokes) {
+        Ok(()) => return Ok(()),
+        Err(refusal) => refusal,
+    };
+    let problem = match refusal {
+        Refusal::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
+        Refusal::Locked(stroke, context) => Phrase::LockedStroke {
+            stroke: &stroke,
+            context: &context.name(),
+        }
+        .to_string(),
+        Refusal::Types(stroke, context) => Phrase::TypingStroke {
+            stroke: &stroke,
+            context: &context.name(),
+        }
+        .to_string(),
+        Refusal::Collision {
+            stroke,
+            context,
+            first,
+        } => Phrase::StrokeCollision {
+            stroke: &stroke,
+            context: &context.name(),
+            first: &first.name(),
+            second: &act.name(),
+        }
+        .to_string(),
+    };
+
+    Err(problem)
+}
+
 /// Переключатель `what`: `on` или `off`, иначе ошибка.
 fn switch(what: &str, value: &str) -> Result<bool, String> {
     match value {
@@ -326,6 +368,23 @@ pub fn set(text: &str, key: &str, value: &str) -> String {
         }
         out += &line;
         out += newline;
+    }
+
+    out
+}
+
+/// Текст файла настроек без строк с ключом `key`; BOM и переводы строк файла остаются.
+pub fn unset(text: &str, key: &str) -> String {
+    let kept = text.split_inclusive('\n').filter(|piece| {
+        let content = piece.trim_start_matches('\u{feff}');
+        let named = content
+            .split_once('=')
+            .is_some_and(|(name, _)| name.trim() == key);
+        !named
+    });
+    let mut out: String = kept.collect();
+    if text.starts_with('\u{feff}') && !out.starts_with('\u{feff}') {
+        out.insert(0, '\u{feff}');
     }
 
     out
@@ -474,6 +533,50 @@ mod tests {
             parse(&set(TEMPLATE, "theme", "forest")).0.theme_name,
             "forest"
         );
+    }
+
+    #[test]
+    fn keys_are_read_and_bad_lines_are_skipped() {
+        use pepe_ui::keys::{Act, KeyName, Mods, Stroke};
+
+        let (settings, problems) = parse(
+            "key.edit.duplicate = alt+d, Ctrl+Shift+D # своё\nkey.code.signature = none\n\
+             key.edit.nope = Ctrl+Q\nkey.find.file = Ctrl+Д\nkey.settings.open = Ctrl+,\n\
+             key.list.up = Alt+K\nkey.find.file = Q\nkey.view.wrap = Alt+D\n\
+             key.tree.new_file = Left\n",
+        );
+
+        let keymap = &settings.keymap;
+        let alt_d = Stroke::new(Mods::ALT, KeyName::Letter(b'D'));
+        assert_eq!(keymap.strokes(Act::EditDuplicate)[0], alt_d);
+        assert_eq!(keymap.strokes(Act::CodeSignature), []);
+        assert!(!keymap.changed(Act::ViewWrap) && !keymap.changed(Act::FindFile));
+        assert_eq!(
+            problems,
+            [
+                "настройки, строка 3: нет действия \"edit.nope\"",
+                "настройки, строка 4: не понял сочетание \"Ctrl+Д\": знаки - именами, буквы - латиницей",
+                "настройки, строка 5: не понял сочетание \"Ctrl+\": знаки - именами, буквы - латиницей",
+                "настройки, строка 6: действие \"Строка выше\" неизменяемо",
+                "настройки, строка 7: Q набирает текст везде: нужен Ctrl, Alt или Super",
+                "настройки, строка 8: Alt+D у двух действий в редакторе: \"Дублировать строку\" \
+                 и \"Перенос строк\", работает \"Дублировать строку\"",
+                "настройки, строка 9: ← в дереве неизменяемо",
+            ]
+        );
+    }
+
+    #[test]
+    fn unset_removes_every_line_of_the_key() {
+        let text = "\u{feff}key.a = 1\r\ntheme = dark\r\nkey.a=2\r\n# key.a = 3\r\n";
+        assert_eq!(
+            unset(text, "key.a"),
+            "\u{feff}theme = dark\r\n# key.a = 3\r\n"
+        );
+        assert_eq!(unset("theme = dark\nkey.a = 1", "key.a"), "theme = dark\n");
+        assert_eq!(unset("theme = dark\n", "key.a"), "theme = dark\n");
+        let written = set(&unset(TEMPLATE, "theme"), "key.edit.duplicate", "Alt+D");
+        assert_eq!(parse(&written).1, Vec::<String>::new());
     }
 
     #[test]

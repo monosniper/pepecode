@@ -27,7 +27,6 @@ pub enum Text {
     ChangedMeanwhile,
     NoOpenFiles,
     RecentProjects,
-    EnterOpens,
     NoMatchesTitle,
     Open,
     InOtherPane,
@@ -80,7 +79,6 @@ pub enum Text {
     Usages,
     InNewWindow,
     OpenFolderDots,
-    EnterNotButton,
     QuitWithoutSaving,
     CloseWithoutSaving,
     SaveBeforeQuit,
@@ -178,9 +176,7 @@ pub enum Text {
     FontSize,
     FontSizeNote,
     CodeSize,
-    CodeSizeNote,
     EditorGroup,
-    WrapNote,
     InlayHints,
     InlayHintsNote,
     ChangedFolders,
@@ -191,7 +187,6 @@ pub enum Text {
     WithServer,
     WithServerNote,
     HighlightOnly,
-    ServerGives,
     ServerInstalled,
     NotSet,
     GitlabHost,
@@ -235,7 +230,6 @@ pub enum Text {
     DeletedTabCloses,
     CannotCopyIntoItself,
     CannotMoveIntoItself,
-    NothingToPaste,
     NeedName,
     ActCopying,
     ActRenaming,
@@ -287,7 +281,6 @@ pub enum Text {
     EmptyClaudeCommand,
     ClaudeNoPipes,
     UserDenied,
-    SaveBeforeProject,
     PathNotString,
     InternalError,
     EmptyCommand,
@@ -368,9 +361,25 @@ pub enum Text {
     RereadLosesEdits,
     SaveInUtf8,
     UnencodableHint,
+    CloseFind,
 }
 
 /// Текст `key` на языке интерфейса.
 pub const fn t(key: Text) -> &'static str {
     lang::text(key)
+}
+
+/// Имя действия раскладки.
+pub const fn act(act: crate::keys::Act) -> &'static str {
+    lang::act(act)
+}
+
+/// Имя группы действий раскладки.
+pub const fn group(group: crate::keys::Group) -> &'static str {
+    lang::group(group)
+}
+
+/// Имя контекста раскладки для пояснений: "в редакторе".
+pub const fn context(context: crate::keys::Context) -> &'static str {
+    lang::context(context)
 }

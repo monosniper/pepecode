@@ -413,14 +413,24 @@ impl App {
         }
         let count = paths.len();
         self.file_ops.clip = Some((paths, cut));
-        self.show_notice(Phrase::Clipped { cut, count }.to_string());
+        let paste = self.painter.key(pepe_ui::keys::Act::EditPaste);
+        let clipped = Phrase::Clipped {
+            cut,
+            count,
+            paste: &paste,
+        };
+        self.show_notice(clipped.to_string());
     }
 
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
     /// папку (папку выбранного файла, корень).
     pub(crate) fn paste_files(&mut self) {
         let Some((paths, cut)) = self.file_ops.clip.clone() else {
-            return self.show_notice(t(Text::NothingToPaste).into());
+            let nothing = Phrase::NothingToPaste {
+                copy: &self.painter.key(pepe_ui::keys::Act::EditCopy),
+                cut: &self.painter.key(pepe_ui::keys::Act::EditCut),
+            };
+            return self.show_notice(nothing.to_string());
         };
         if cut {
             self.file_ops.clip = None;

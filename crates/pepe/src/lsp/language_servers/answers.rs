@@ -126,7 +126,12 @@ impl App {
                 self.lsp.services.remove(&command);
                 self.lsp.defer_start(&command);
                 self.rest();
-                self.fail(Phrase::CtrlBRestarts(&failure).to_string());
+                let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);
+                let failure = Phrase::ServerRestartsBy {
+                    failure: &failure,
+                    key: &key,
+                };
+                self.fail(failure.to_string());
             }
             (PendingRequest::Target(file, revision, word), failure) => {
                 let places = lsp::locations(lsp::parse::<GotoDefinition>(result).flatten());

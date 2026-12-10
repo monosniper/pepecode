@@ -5,6 +5,7 @@
 
 pub mod blame;
 pub mod git_status;
+pub mod keys;
 pub mod markdown;
 pub mod paint;
 pub mod picture;
