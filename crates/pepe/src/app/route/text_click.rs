@@ -10,7 +10,7 @@ use crate::{
     editor::{
         commands::ScrollAfter,
         pointer::wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
-        scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
+        scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
     },
     lsp::language_servers::Places,
     paint,
@@ -98,66 +98,66 @@ impl App {
             return false;
         };
         let decor = self.signs(editor);
-        let folded = |line| {
-            let folds = editor.folds();
-            let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
-
-            Some((folds[at].head, folds[at].last))
-        };
-        let foldable = |line| {
-            let at = (decor.foldable)
-                .binary_search_by_key(&line, |fold| fold.0)
-                .ok()?;
-
-            decor.foldable.get(at).copied()
-        };
         match self.mouse.hovered_target() {
             paint::Target::Sign(line) if decor.method_sign(line).is_some() => {
-                let parsed = self.lang.text_facts(editor.buffer().path());
-                let mark = parsed.and_then(|parsed| {
-                    (parsed.method_marks.iter())
-                        .find(|mark| mark.line == line)
-                        .cloned()
-                });
-                if let Some(mark) = mark {
-                    let at = self.below_pointer();
-                    self.go_to_marked(mark, Some(at));
-                }
+                self.method_sign_click(line);
             }
-            paint::Target::Sign(line) => {
-                let at = decor.contracts.partition_point(|mark| mark.line < line);
-                let Some(mark) = decor.contracts.get(at).filter(|mark| mark.line == line) else {
-                    return false;
-                };
-                let cursor = Cursor {
-                    line: mark.line,
-                    column: mark.column,
-                };
-                self.apply_silently(
-                    Command::Place {
-                        cursor,
-                        select: false,
-                    },
-                    ScrollAfter::Stay,
-                );
-                let at = self.below_pointer();
-                self.define(Places::Implementation, Some(at));
-            }
-            paint::Target::Fold(line) => {
-                let Some((head, last)) = folded(line).or_else(|| foldable(line)) else {
-                    return false;
-                };
-                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
-            }
+            paint::Target::Sign(line) => return self.contract_click(&decor, line),
+            paint::Target::Fold(line) => return self.fold_click(fold_span(editor, &decor, line)),
             paint::Target::Doc(line) => self.toggle_doc(line),
-            paint::Target::Plate(line) => {
-                let Some((head, last)) = folded(line) else {
-                    return false;
-                };
-                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
-            }
+            paint::Target::Plate(line) => return self.fold_click(folded(editor, line)),
             _ => return false,
         }
+
+        true
+    }
+
+    /// Знак у метода строки `line`: список методов родителя или наследников.
+    fn method_sign_click(&mut self, line: usize) {
+        let Some(editor) = self.tabs.shown() else {
+            return;
+        };
+        let parsed = self.lang.text_facts(editor.buffer().path());
+        let mark = parsed.and_then(|parsed| {
+            (parsed.method_marks.iter())
+                .find(|mark| mark.line == line)
+                .cloned()
+        });
+        if let Some(mark) = mark {
+            let at = self.below_pointer();
+            self.go_to_marked(mark, Some(at));
+        }
+    }
+
+    /// Знак у интерфейса или его метода на строке `line`: реализации; `false` - знака нет.
+    fn contract_click(&mut self, decor: &paint::TextDecorations, line: usize) -> bool {
+        let at = decor.contracts.partition_point(|mark| mark.line < line);
+        let Some(mark) = decor.contracts.get(at).filter(|mark| mark.line == line) else {
+            return false;
+        };
+        let cursor = Cursor {
+            line: mark.line,
+            column: mark.column,
+        };
+        self.apply_silently(
+            Command::Place {
+                cursor,
+                select: false,
+            },
+            ScrollAfter::Stay,
+        );
+        let at = self.below_pointer();
+        self.define(Places::Implementation, Some(at));
+
+        true
+    }
+
+    /// Свёртка или развёртка строк `span`; `false` - сворачивать нечего.
+    fn fold_click(&mut self, span: Option<(usize, usize)>) -> bool {
+        let Some((head, last)) = span else {
+            return false;
+        };
+        self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
 
         true
     }
@@ -266,20 +266,7 @@ impl App {
         let target = self.wheel_target();
         // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
         if self.mouse.modifiers().control_key() && target == WheelTarget::Text {
-            let lines = match self.wheel(delta, phase) {
-                WheelInput::Push(lines) => lines.signum() * ZOOM_LINES,
-                WheelInput::Drag(lines) => lines,
-                WheelInput::Release => {
-                    self.mouse.zoom_swipe_end();
-                    return;
-                }
-            };
-            let steps = self.mouse.zoom_swipe(lines, ZOOM_LINES);
-            if steps != 0.0 {
-                // Колесо от себя (вверх) - крупнее.
-                self.zoom_code(Some(-steps as i32));
-            }
-            return;
+            return self.wheel_zoom(delta, phase);
         }
         match target {
             WheelTarget::Grep => {
@@ -332,6 +319,20 @@ impl App {
         }
     }
 
+    /// Ctrl+колесо над текстом: размер кода, как в IDEA.
+    fn wheel_zoom(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        let lines = match self.wheel(delta, phase) {
+            WheelInput::Push(lines) => lines.signum() * ZOOM_LINES,
+            WheelInput::Drag(lines) => lines,
+            WheelInput::Release => return self.mouse.zoom_swipe_end(),
+        };
+        let steps = self.mouse.zoom_swipe(lines, ZOOM_LINES);
+        if steps != 0.0 {
+            // Колесо от себя (вверх) - крупнее.
+            self.zoom_code(Some(-steps as i32));
+        }
+    }
+
     /// Колесо над текстом панели под указателем: прокрутка по вертикали и по горизонтали.
     pub(crate) fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         // Текст сдвинется под указателем: подсказка о слове уже не о том.
@@ -347,18 +348,7 @@ impl App {
         match delta {
             // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
             MouseScrollDelta::LineDelta(across, along) => {
-                let (across, along) = if sideways {
-                    (across + along, 0.0)
-                } else {
-                    (across, along)
-                };
-                if along != 0.0 {
-                    self.tabs.glide_by(-f64::from(along) * WHEEL_LINES, now);
-                    self.redraw();
-                }
-                if across != 0.0 {
-                    self.tabs
-                        .glide_across(-f64::from(across) * WHEEL_LINES, now);
+                if self.tabs.wheel_lines(across, along, sideways, now) {
                     self.redraw();
                 }
             }
@@ -401,4 +391,29 @@ impl App {
             self.zoom_code(Some(steps as i32));
         }
     }
+}
+
+/// Свёрнутое с первой строкой `line` в тексте `editor`.
+fn folded(editor: &pepe_core::Editor, line: usize) -> Option<(usize, usize)> {
+    let folds = editor.folds();
+    let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
+
+    Some((folds[at].head, folds[at].last))
+}
+
+/// Свёрнутое или сворачиваемое с первой строкой `line`.
+fn fold_span(
+    editor: &pepe_core::Editor,
+    decor: &paint::TextDecorations,
+    line: usize,
+) -> Option<(usize, usize)> {
+    let foldable = || {
+        let at = (decor.foldable)
+            .binary_search_by_key(&line, |fold| fold.0)
+            .ok()?;
+
+        decor.foldable.get(at).copied()
+    };
+
+    folded(editor, line).or_else(foldable)
 }

@@ -119,6 +119,30 @@ impl Tabs {
         self.scroller.push(shift, now);
     }
 
+    /// Колесо мыши над текстом: `along` строк вдоль, `across` вбок; с `sideways` (Shift) всё
+    /// вбок. `true` - текст поехал.
+    pub(crate) fn wheel_lines(
+        &mut self,
+        across: f32,
+        along: f32,
+        sideways: bool,
+        now: std::time::Instant,
+    ) -> bool {
+        let lines = crate::editor::scroll::WHEEL_LINES;
+        let (across, along) = match sideways {
+            true => (across + along, 0.0),
+            false => (across, along),
+        };
+        if along != 0.0 {
+            self.glide_by(-f64::from(along) * lines, now);
+        }
+        if across != 0.0 {
+            self.glide_across(-f64::from(across) * lines, now);
+        }
+
+        along != 0.0 || across != 0.0
+    }
+
     /// Текст доезжает вбок на `shift` колонок, начиная с `now`.
     pub(crate) fn glide_across(&mut self, shift: f64, now: std::time::Instant) {
         self.horizontal_scroller.push(shift, now);

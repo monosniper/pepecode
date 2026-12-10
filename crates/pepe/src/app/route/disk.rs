@@ -1,7 +1,6 @@
 //! Маршрутизация к переменам на диске, записи и кодировкам файлов.
 
 use std::{
-    collections::{BTreeSet, HashSet},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -99,43 +98,35 @@ impl App {
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
         self.find.mark_stale();
-        // Свои проверки: изменившиеся файлы, а при появлении, пропаже файла или смене индекса
-        // git в области изменённых файлов - вся область.
-        if !self.chrome.settings().checks.is_empty() {
-            if sorted.scope && !self.chrome.settings().whole_project {
-                self.check_scope();
-            } else {
-                // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
-                let targets: Vec<_> = (sorted.foreign.iter())
-                    .filter(|path| self.tabs.index_of(path).is_none())
-                    .map(|path| crate::lang::checks::Target {
-                        path: path.clone(),
-                        text: None,
-                    })
-                    .collect();
-                if !targets.is_empty() {
-                    self.run_checks(targets, false);
-                }
-            }
-        }
+        self.check_changed(&sorted);
         if lost {
             return self.sync();
         }
-        // Показанные каталоги дерева: корень и раскрытые. Перечитывается показанный каталог,
-        // в котором путь появился или пропал.
-        let shown: HashSet<&Path> = std::iter::once(self.files.tree().root())
-            .chain(
-                (self.files.tree().nodes().iter())
-                    .filter(|node| node.open)
-                    .map(|node| node.path.as_path()),
-            )
+        // Перечитывается показанный каталог, в котором путь появился или пропал.
+        let dirs = self.files.shown_parents(&sorted.moved);
+        self.list_all(dirs);
+    }
+
+    /// Свои проверки после перемен на диске `sorted`: изменившиеся файлы, а при появлении,
+    /// пропаже файла или смене индекса git в области изменённых файлов - вся область.
+    fn check_changed(&mut self, sorted: &DiskEventBatch) {
+        if self.chrome.settings().checks.is_empty() {
+            return;
+        }
+        if sorted.scope && !self.chrome.settings().whole_project {
+            return self.check_scope();
+        }
+        // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
+        let targets: Vec<_> = (sorted.foreign.iter())
+            .filter(|path| self.tabs.index_of(path).is_none())
+            .map(|path| crate::lang::checks::Target {
+                path: path.clone(),
+                text: None,
+            })
             .collect();
-        let dirs: BTreeSet<PathBuf> = (sorted.moved.iter())
-            .filter_map(|path| path.parent())
-            .filter(|dir| shown.contains(dir))
-            .map(Path::to_owned)
-            .collect();
-        self.list_all(dirs.into_iter().collect());
+        if !targets.is_empty() {
+            self.run_checks(targets, false);
+        }
     }
 
     /// Сверяет файл вкладки `index` с диском в фоновом потоке; итог приходит событием
