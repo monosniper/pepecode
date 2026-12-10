@@ -331,7 +331,7 @@ mod tests {
         let bin = place.join("bin");
         let added = place.join("added");
         let script = format!(
-            "case \"$2\" in list) cat {added} 2>/dev/null;; add) echo \"$3 (installed)\" >> {added};; esac",
+            "case \"$2\" in list) cat {added} 2>/dev/null || true;; add) echo \"$3 (installed)\" >> {added};; esac",
             added = added.display()
         );
         fake(&bin, "rustup", &script);
