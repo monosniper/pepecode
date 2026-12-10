@@ -115,7 +115,7 @@ pub enum VcsEvent {
     /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
     Branches(Option<Vec<String>>),
     /// Текущая ветка проекта и его локальные ветки.
-    Heads(String, Vec<String>),
+    Heads(String, Vec<String>, bool),
     /// Проект переключён на ветку либо причина отказа.
     Switched(Result<String, String>),
     /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
@@ -185,6 +185,12 @@ pub enum ChromeEvent {
     ConnectionsReport(String),
     /// Итог проверки окружения.
     EnvironmentChecked(Vec<crate::platform::environment::Requirement>),
+    /// Установка недостающего закончилась: чего не хватало, что повторить, итог.
+    Installed(
+        crate::chrome::need::Lack,
+        crate::chrome::need::Again,
+        crate::chrome::need::Installed,
+    ),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Файл настроек записан с экрана настроек: его новый текст.
@@ -211,6 +217,7 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
             Some(BackgroundWork::CheckingEnvironment)
         }
         Event::View(ViewEvent::Video(..)) => Some(BackgroundWork::ReadingVideoFrame),
+        Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
         Event::Search(SearchEvent::Found(..))
         | Event::Search(SearchEvent::Files(..))
         | Event::Claude(ClaudeEvent::Chats(_)) => Some(BackgroundWork::Searching),

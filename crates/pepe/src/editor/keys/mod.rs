@@ -375,7 +375,7 @@ impl App {
                     self.list_chats();
                 }
             }
-            'l' if CHATS => self.ask(PromptKind::Chat),
+            'l' if CHATS => self.ask_chat(),
             'n' if shift => self.ask(PromptKind::File),
             'b' if shift => self.ask(PromptKind::Branch),
             'g' if shift => self.ask(PromptKind::Checkout),

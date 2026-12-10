@@ -157,9 +157,11 @@ impl App {
         parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
     }
 
-    /// Пришли текущая ветка и локальные ветки; открытый выбор ветки показывает их.
-    pub(crate) fn headed(&mut self, head: String, locals: Vec<String>) {
-        (self.review.head, self.review.local_names) = (head, locals);
+    /// Пришли текущая ветка, локальные ветки и есть ли у проекта git (`repo`); открытый выбор
+    /// ветки показывает их, нет программы git - окошко нехватки.
+    pub(crate) fn headed(&mut self, head: String, locals: Vec<String>, repo: bool) {
+        (self.review.head, self.review.local_names, self.review.repo) = (head, locals, repo);
+        self.need_git();
         let asking = self.find.asking(&[PromptKind::Checkout]);
         if asking {
             self.refresh();
@@ -203,7 +205,8 @@ impl App {
                 .lines()
                 .map(str::to_owned)
                 .collect();
-            Event::Vcs(VcsEvent::Heads(head.trim().to_owned(), locals))
+            let repo = root.join(".git").exists();
+            Event::Vcs(VcsEvent::Heads(head.trim().to_owned(), locals, repo))
         });
     }
 
@@ -527,9 +530,15 @@ pub(crate) struct Vcs {
     local_names: Vec<String>,
     /// Ответы git на долгие вопросы: авторы строк, ветки сервера, изменённые строки.
     answers: Shared<String>,
+    /// У проекта есть каталог `.git`.
+    repo: bool,
 }
 
 impl Vcs {
+    pub(crate) fn repo(&self) -> bool {
+        self.repo
+    }
+
     /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.
     pub(crate) fn base(&self) -> Option<&str> {
         self.base.as_deref()

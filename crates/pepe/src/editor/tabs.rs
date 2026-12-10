@@ -172,8 +172,9 @@ impl App {
             at
         });
         self.put_rescued(index);
-        // Первый открытый файл языка запускает его языковой сервер.
+        // Первый открытый файл языка: нет грамматики - окошко нехватки; сервер запускается.
         if let Some(language) = self.language(index) {
+            self.need_grammar(language);
             self.prepare_server(language);
         }
         // Переход по истории и вкладки сеанса в историю не пишутся.

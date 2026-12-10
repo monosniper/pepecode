@@ -10,7 +10,23 @@ use crate::lang::{
 use crate::text::{Text, t};
 use crate::{app::App, viewers::ViewKind};
 
+/// Поток подсветки, отвечающий событием `Highlighted`.
+pub(crate) fn highlighter(proxy: &crate::app::Proxy) -> std::sync::mpsc::Sender<Request> {
+    syntax::start(proxy.map(|(path, revision, colored)| {
+        crate::app::Event::Lang(crate::app::LangEvent::Highlighted(path, revision, colored))
+    }))
+}
+
 impl App {
+    /// Поставлены грамматики: поток подсветки начинается заново (прежний помнит грамматики,
+    /// которых не было), вкладки подсвечиваются снова.
+    pub(crate) fn restart_highlighting(&mut self) {
+        self.lang.syntax = Some(highlighter(&self.proxy));
+        for index in 0..self.tabs.len() {
+            self.highlight(index);
+        }
+    }
+
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(crate) fn language(&self, index: usize) -> Option<Language> {

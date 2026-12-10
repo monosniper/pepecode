@@ -1,13 +1,11 @@
-//! Раздел настроек "Окружение": что нужно редактору из системы, найдено ли и как поставить;
-//! уведомление о нехватке нужного открытому проекту.
+//! Раздел настроек "Окружение": что нужно редактору из системы, найдено ли и как поставить.
 
 use crate::app::ChromeEvent;
 use std::path::Path;
 
-use super::{ENVIRONMENT, RowAction};
+use super::RowAction;
 use crate::app::{App, Event};
 use crate::chrome::status::BackgroundWork;
-use crate::lang::syntax::Language;
 use crate::paint::{Control, Field};
 use crate::platform::environment::{self, Kind, Requirement};
 use crate::text::{Phrase, Text, t};
@@ -31,11 +29,10 @@ impl App {
         });
     }
 
-    /// Открыт проект: о нехватке нужного ему скажется заново; окружение проверяется один раз.
+    /// Открыт проект: окружение проверяется один раз, нехватки проекта спрашиваются по нему.
     pub(crate) fn survey_project(&mut self) {
-        self.chrome.setup.environment_notice = None;
         match self.chrome.setup.needs.is_some() {
-            true => self.warn_environment(),
+            true => self.needs_surveyed(),
             false => self.check_environment(),
         }
     }
@@ -43,54 +40,8 @@ impl App {
     /// Пришёл итог проверки окружения.
     pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
         self.chrome.setup.needs = Some(needs);
-        self.warn_environment();
+        self.needs_surveyed();
         self.redraw();
-    }
-
-    /// Модули языков открытого проекта: файлы видимого дерева и вкладок, включённые языки.
-    fn project_modules(&self) -> Vec<usize> {
-        let tree = self
-            .files
-            .tree()
-            .nodes()
-            .iter()
-            .map(|node| node.path.as_path());
-        let tabs = self.tabs.iter().map(|editor| editor.buffer().path());
-        let mut modules: Vec<usize> = (tree.chain(tabs).chain(self.tabs.planned()))
-            .filter_map(Language::of)
-            .map(Language::module)
-            .filter(|&module| self.chrome.settings.languages[module])
-            .collect();
-        modules.sort_unstable();
-        modules.dedup();
-
-        modules
-    }
-
-    /// Одно уведомление за открытие проекта, если ему не хватает нужного; щелчок по нему
-    /// открывает раздел окружения.
-    pub(crate) fn warn_environment(&mut self) {
-        let Some(needs) = &self.chrome.setup.needs else {
-            return;
-        };
-        if self.chrome.setup.environment_notice.is_some() || !self.files.has_project() {
-            return;
-        }
-        let count = environment::missing(needs, &self.project_modules());
-        if count == 0 {
-            return;
-        }
-        let notice = Phrase::Missing(count).to_string();
-        self.chrome.setup.environment_notice = Some(notice.clone());
-        self.show_notice(notice);
-    }
-
-    /// Щелчок по сообщению строки статуса: о нехватке окружения - его раздел, иначе журнал.
-    pub(crate) fn notice_click(&mut self) {
-        match self.notice.is_some() && self.notice == self.chrome.setup.environment_notice {
-            true => self.open_setup(ENVIRONMENT),
-            false => self.open_log(),
-        }
     }
 
     /// Строка `index` раздела окружения нажата: в буфер обмена - найденный путь или команда
@@ -112,12 +63,6 @@ impl App {
 }
 
 impl crate::chrome::Chrome {
-    /// Нажимается ли сообщение строки статуса `notice`.
-    pub(crate) fn notice_links(&self, notice: &str) -> bool {
-        notice == crate::infra::guard::NOTICE
-            || self.setup.environment_notice.as_deref() == Some(notice)
-    }
-
     /// Строки раздела окружения: итог, кнопка проверки и нужное по группам.
     pub(super) fn environment_rows(&self) -> Vec<Field<RowAction>> {
         let row = |label: &str, caption: &str, control, act| Field {
@@ -201,34 +146,6 @@ mod tests {
     }
 
     #[test]
-    fn notice_only_when_the_project_lacks_what_its_languages_need() {
-        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        app.files.open_project(PathBuf::from("/p"));
-        app.environment_checked(needs());
-        assert_eq!(
-            (app.notice.as_deref(), &app.chrome.setup.environment_notice),
-            (None, &None)
-        );
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
-        app.files.open_project(PathBuf::from("/p"));
-        app.environment_checked(needs());
-        // Сервер и грамматика PHP.
-        let notice = Phrase::Missing(2).to_string();
-        assert_eq!(app.notice.as_deref(), Some(notice.as_str()));
-        assert!(app.chrome.notice_links(&notice));
-        // Второй раз за открытие проекта не говорится.
-        app.notice = None;
-        app.warn_environment();
-        assert_eq!(app.notice, None);
-        // Выключенный язык не нужен.
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
-        app.chrome.settings.languages[Language::Php.module()] = false;
-        app.files.open_project(PathBuf::from("/p"));
-        app.environment_checked(needs());
-        assert_eq!(app.notice, None);
-    }
-
-    #[test]
     fn environment_section_sums_up_and_copies_by_click() {
         let (mut app, _events) = crate::app::tests::headless();
         assert!(matches!(
@@ -255,6 +172,5 @@ mod tests {
             app.notice,
             Some(Phrase::CopiedText(&"tools/grammars.py").to_string())
         );
-        assert!(!app.chrome.notice_links(app.notice.as_deref().unwrap()));
     }
 }

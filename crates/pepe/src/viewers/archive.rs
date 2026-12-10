@@ -74,6 +74,21 @@ fn unpacker(path: &Path) -> &'static str {
     }
 }
 
+/// Внешняя программа, без которой архив `path` формата `format` не читается или не
+/// распаковывается, и расширение таких архивов; `None` - программа не нужна.
+pub fn program(path: &Path, format: Format) -> Option<(&'static str, &'static str)> {
+    match format {
+        Format::TarOther => Some(match unpacker(path) {
+            "xz" => ("xz", ".tar.xz"),
+            "zstd" => ("zstd", ".tar.zst"),
+            _ => ("bzip2", ".tar.bz2"),
+        }),
+        Format::SevenZ => Some(("7z", ".7z")),
+        Format::Rar => Some(("unrar", ".rar")),
+        _ => None,
+    }
+}
+
 /// Формат архива по имени файла; `None` - не архив.
 pub fn format(path: &Path) -> Option<Format> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();

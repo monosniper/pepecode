@@ -1,4 +1,4 @@
-//! Обвязка окна: меню, модальные окошки, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
+//! Обвязка окна: меню, модальные окошки, нехватка программ, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
 
 use winit::event_loop::ActiveEventLoop;
 
@@ -7,6 +7,7 @@ use crate::files::save_and_close::AfterSave;
 pub(crate) mod busy;
 pub(crate) mod menu;
 pub(crate) mod modal;
+pub(crate) mod need;
 pub(crate) mod settings;
 pub(crate) mod settings_dialog;
 mod state;
@@ -31,6 +32,9 @@ impl App {
                 self.redraw();
             }
             ChromeEvent::EnvironmentChecked(needs) => self.environment_checked(needs),
+            ChromeEvent::Installed(lack, again, installed) => {
+                self.installed(lack, again, installed);
+            }
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();

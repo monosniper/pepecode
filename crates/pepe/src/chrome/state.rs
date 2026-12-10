@@ -17,6 +17,8 @@ pub(crate) struct Chrome {
     pub(super) settings: Settings,
     /// Экран настроек и запись файла настроек.
     pub(super) setup: Setup,
+    /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
+    pub(super) need: super::need::Needs,
     /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
     pub(super) menu: Option<Menu>,
     /// Модальное окошко окна: несохранённые правки, удаление в корзину.
@@ -38,6 +40,7 @@ impl Chrome {
         Self {
             settings,
             setup: Setup::default(),
+            need: Default::default(),
             menu: None,
             modal: None,
             dialog_shift: (0.0, 0.0),

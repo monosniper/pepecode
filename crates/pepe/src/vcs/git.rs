@@ -284,7 +284,7 @@ impl crate::app::App {
     pub(crate) fn on_vcs(&mut self, event: VcsEvent) {
         match event {
             VcsEvent::Branches(names) => self.branched(names),
-            VcsEvent::Heads(head, locals) => self.headed(head, locals),
+            VcsEvent::Heads(head, locals, repo) => self.headed(head, locals, repo),
             VcsEvent::Switched(switched) => self.switched(switched),
             VcsEvent::ReviewReady(viewed) => {
                 self.review.viewed();

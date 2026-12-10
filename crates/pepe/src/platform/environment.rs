@@ -30,19 +30,51 @@ pub struct Requirement {
     pub install: String,
 }
 
-/// Программы из PATH: имя, функция, команда установки.
-const PROGRAMS: [(&str, Text, &str); 8] = [
-    ("git", Text::UseGit, "sudo apt install git"),
-    ("ffmpeg", Text::UseVideo, "sudo apt install ffmpeg"),
-    ("ffprobe", Text::UseVideo, "sudo apt install ffmpeg"),
-    ("tar", Text::UseTar, "sudo apt install tar"),
-    ("xz", Text::UseXz, "sudo apt install xz-utils"),
-    ("7z", Text::UseSevenZ, "sudo apt install p7zip-full"),
-    ("unrar", Text::UseRar, "sudo apt install unrar"),
-    ("curl", Text::UseCurl, "sudo apt install curl"),
+/// Программы из PATH: имя, функция, системный пакет.
+const PROGRAMS: [(&str, Text, &str); 10] = [
+    ("git", Text::UseGit, "git"),
+    ("ffmpeg", Text::UseVideo, "ffmpeg"),
+    ("ffprobe", Text::UseVideo, "ffmpeg"),
+    ("tar", Text::UseTar, "tar"),
+    ("xz", Text::UseXz, "xz-utils"),
+    ("bzip2", Text::UseBzip2, "bzip2"),
+    ("zstd", Text::UseZstd, "zstd"),
+    ("7z", Text::UseSevenZ, "p7zip-full"),
+    ("unrar", Text::UseRar, "unrar"),
+    ("curl", Text::UseCurl, "curl"),
 ];
 const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
-const NODE: &str = "sudo apt install nodejs npm";
+/// node и npm - один системный пакет на двоих.
+const NODE: [&str; 2] = ["node", "npm"];
+const NODE_PACKAGE: &str = "nodejs npm";
+/// Языковые серверы: имя в проверке окружения.
+const SERVERS: [&str; 3] = [
+    "phpantom_lsp",
+    "typescript-language-server",
+    "rust-analyzer",
+];
+
+/// Системный пакет Ubuntu и Debian с программой `program`.
+pub fn package(program: &str) -> Option<&'static str> {
+    let listed = PROGRAMS.iter().find(|(name, ..)| *name == program);
+
+    match listed {
+        Some(&(.., package)) => Some(package),
+        None => NODE.contains(&program).then_some(NODE_PACKAGE),
+    }
+}
+
+/// Имя программы или сервера из проверки окружения на всё время работы.
+pub fn program(name: &str) -> Option<&'static str> {
+    let programs = PROGRAMS.iter().map(|(name, ..)| *name);
+
+    (programs.chain(NODE).chain(SERVERS)).find(|known| *known == name)
+}
+
+/// Команда установки системного пакета `package`.
+fn apt(package: &str) -> String {
+    format!("sudo apt install {package}")
+}
 
 /// Собирает, что нужно редактору и что из этого есть. `claude` - команда чата из настроек,
 /// `look` ищет программу по имени, `has` - есть ли файл, `data` - каталог данных редактора
@@ -64,7 +96,9 @@ pub fn check_environment(
     };
     let file = |path: PathBuf| Some(path).filter(|path| has(path));
     let mut needs: Vec<Requirement> = (PROGRAMS.iter())
-        .map(|&(name, purpose, install)| need(name, t(purpose).into(), &[], look(name), install))
+        .map(|&(name, purpose, package)| {
+            need(name, t(purpose).into(), &[], look(name), &apt(package))
+        })
         .collect();
     let chat = claude.split_whitespace().next().unwrap_or("claude");
     let chat_found = match chat.contains('/') {
@@ -79,13 +113,13 @@ pub fn check_environment(
         CLAUDE,
     ));
     let scripts = ["javascript", "typescript"];
-    for name in ["node", "npm"] {
+    for name in NODE {
         needs.push(need(
             name,
             t(Text::UseNode).into(),
             &scripts,
             look(name),
-            NODE,
+            &apt(NODE_PACKAGE),
         ));
     }
     let servers = data.join("servers");
@@ -94,14 +128,14 @@ pub fn check_environment(
     let server = |title: &str| Phrase::ServerFor(&title).to_string();
     let served = [
         need(
-            "phpantom_lsp",
+            SERVERS[0],
             server("PHP"),
             &["php"],
             phpantom,
             &phpantom_install(&servers),
         ),
         need(
-            "typescript-language-server",
+            SERVERS[1],
             server("JavaScript, TypeScript"),
             &scripts,
             typescript,
@@ -111,10 +145,10 @@ pub fn check_environment(
             ),
         ),
         need(
-            "rust-analyzer",
+            SERVERS[2],
             server("Rust"),
             &["rust"],
-            look("rust-analyzer"),
+            look(SERVERS[2]),
             "rustup component add rust-analyzer",
         ),
     ];
@@ -152,14 +186,6 @@ fn phpantom_install(servers: &Path) -> String {
     )
 }
 
-/// Сколько нужного проекту с модулями языков `used` не найдено; общее нужно всегда.
-pub fn missing(needs: &[Requirement], used: &[usize]) -> usize {
-    (needs.iter())
-        .filter(|need| need.found.is_none())
-        .filter(|need| need.modules.is_empty() || need.modules.iter().any(|m| used.contains(m)))
-        .count()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,24 +218,25 @@ mod tests {
         let twig = Language::MODULES.iter().position(|name| *name == "twig");
         assert!(get("html").modules.contains(&twig.unwrap()));
         let full = listed(&[
-            "git", "ffmpeg", "ffprobe", "tar", "xz", "7z", "unrar", "curl", "claude", "node", "npm",
+            "git", "ffmpeg", "ffprobe", "tar", "xz", "bzip2", "zstd", "7z", "unrar", "curl",
+            "claude", "node", "npm",
         ]);
-        assert_eq!(missing(&full, &[]), 0);
+        let mut programs = full.iter().filter(|need| need.kind == Kind::Program);
+        assert!(programs.all(|need| need.found.is_some()));
     }
 
     #[test]
-    fn missing_counts_common_needs_and_those_of_used_languages() {
-        let all: Vec<&str> = PROGRAMS.iter().map(|(name, ..)| *name).collect();
-        let needs = listed(&[all.as_slice(), &["claude", "node", "npm"]].concat());
-        let php = Language::Php.module();
-        let rust = Language::Rust.module();
-        // Без языков проекта - всё общее на месте.
-        assert_eq!(missing(&needs, &[]), 0);
-        // PHP: нет сервера, грамматика есть.
-        assert_eq!(missing(&needs, &[php]), 1);
-        // Rust: нет сервера и грамматики.
-        assert_eq!(missing(&needs, &[rust]), 2);
-        let bare = listed(&[]);
-        assert_eq!(missing(&bare, &[]), PROGRAMS.len() + 1);
+    fn package_and_program_come_from_the_survey_tables() {
+        assert_eq!(package("ffprobe"), Some("ffmpeg"));
+        assert_eq!(package("npm"), Some("nodejs npm"));
+        assert_eq!(package("phpantom_lsp"), None);
+        assert_eq!(
+            program(&String::from("rust-analyzer")),
+            Some("rust-analyzer")
+        );
+        assert_eq!(program("nothing"), None);
+        let needs = listed(&[]);
+        let ffmpeg = needs.iter().find(|need| need.name == "ffprobe").unwrap();
+        assert_eq!(ffmpeg.install, "sudo apt install ffmpeg");
     }
 }
