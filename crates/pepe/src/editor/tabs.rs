@@ -168,7 +168,10 @@ impl App {
 
             at
         });
-        self.put_rescued(index);
+        let path = self.tabs[index].buffer().path().to_owned();
+        self.project(crate::project::welcome::Project::Rescue(
+            crate::project::rescue::Rescue::Take(path),
+        ));
         // Первый открытый файл языка: нет грамматики - окошко нехватки; сервер запускается.
         if let Some(language) = self.language(index) {
             self.need_grammar(language);

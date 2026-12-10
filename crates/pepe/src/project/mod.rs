@@ -58,7 +58,6 @@ impl App {
         self.session.session_read = false;
         self.session.forget_places();
         self.recall_session();
-        self.recall_rescued();
         self.git(crate::vcs::Git::Project(root.clone()));
         // Свои проверки проходят по области из настроек.
         self.check_scope();

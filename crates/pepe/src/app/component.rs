@@ -158,6 +158,23 @@ impl App {
         }
     }
 
+    /// Текст вкладок с несохранёнными правками - в каталог восстановления проекта: в UI-потоке,
+    /// сразу после паники.
+    pub(crate) fn rescue(&mut self) {
+        let Some(dir) = self.session.rescue_dir() else {
+            return;
+        };
+        let dirty = self.tabs.iter_mut().filter(|editor| editor.is_dirty());
+        for editor in dirty.filter(|editor| editor.buffer().is_supported()) {
+            let snapshot = editor.snapshot();
+            let path = snapshot.path().display();
+            match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
+                Ok(()) => log!("правки сохранены для восстановления: {path}"),
+                Err(error) => log!("правки {path} не сохранены: {error}"),
+            }
+        }
+    }
+
     /// Паника в обработчике компонента `name`: он уже сброшен. Правки - в аварийное
     /// сохранение, в строку статуса - сообщение; череда паник - выход.
     fn component_panicked(&mut self, name: &str) {

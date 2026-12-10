@@ -56,6 +56,12 @@ pub(crate) enum Effect {
     SwitchProject(PathBuf),
     /// Открытое меню проекта - вслед за списком недавних.
     ReloadProjectMenu,
+    /// Найдено сохранённое после сбоя: вопрос, восстановить ли.
+    AskRescued(Vec<crate::project::rescue_files::RescuedFile>),
+    /// Открыть восстановленные файлы: открытые вкладки получают свой текст сразу.
+    OpenRescued(Vec<PathBuf>),
+    /// Восстановленный текст файла - во вкладку вместо прочитанного.
+    PutRescued(PathBuf, String),
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
     /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
@@ -113,6 +119,19 @@ impl App {
                 });
             }
             Effect::SwitchProject(root) => self.switch_project(root),
+            Effect::AskRescued(found) => self.ask_rescued(found),
+            Effect::OpenRescued(paths) => {
+                for path in paths {
+                    match self.tabs.index_of(&path) {
+                        Some(_) => {
+                            let take = crate::project::rescue::Rescue::Take(path);
+                            self.project(crate::project::welcome::Project::Rescue(take));
+                        }
+                        None => self.open_file(path),
+                    }
+                }
+            }
+            Effect::PutRescued(path, text) => self.put_rescued(&path, text),
             Effect::ReloadProjectMenu => self.reload_project_menu(),
             Effect::Load(path, template) => self.load(path, template),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),

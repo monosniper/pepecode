@@ -355,6 +355,8 @@ pub(crate) struct Session {
     pub(super) rescued: HashMap<PathBuf, String>,
     /// Места закрытых файлов проекта, давние - первыми.
     pub(super) places: Vec<(PathBuf, Placement)>,
+    /// Корень открытого проекта; пустой - проекта нет.
+    pub(super) root: PathBuf,
 }
 
 impl Default for Session {
@@ -372,6 +374,7 @@ impl Default for Session {
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             rescued: HashMap::new(),
             places: Vec::new(),
+            root: PathBuf::new(),
         }
     }
 }

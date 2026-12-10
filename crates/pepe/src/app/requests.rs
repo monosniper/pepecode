@@ -55,6 +55,33 @@ impl App {
         }
     }
 
+    /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
+    pub(crate) fn open_log(&mut self) {
+        if let Some(state) = crate::platform::state() {
+            self.open_file(state.join("pepe.log"));
+        }
+    }
+
+    /// Восстановленный текст файла `path` встаёт во вкладку вместо прочитанного.
+    pub(super) fn put_rescued(&mut self, path: &std::path::Path, text: String) {
+        let Some(index) = self.tabs.index_of(path) else {
+            return;
+        };
+        let editor = &mut self.tabs[index];
+        if !editor.buffer().is_supported() {
+            return;
+        }
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert(text));
+        let start = Cursor { line: 0, column: 0 };
+        editor.apply(Command::Place {
+            cursor: start,
+            select: false,
+        });
+        self.text_changed(index);
+        self.redraw();
+    }
+
     /// Сообщение компоненту чатов.
     pub(crate) fn claude(&mut self, message: Claude) {
         self.send(|app| &mut app.talk, message);

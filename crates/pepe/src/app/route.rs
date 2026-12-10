@@ -7,7 +7,11 @@ use super::{
     App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
     ViewEvent,
 };
-use crate::{chat::chats::Claude, files::save_and_close::AfterSave, project::welcome::Project};
+use crate::{
+    chat::chats::Claude,
+    files::save_and_close::AfterSave,
+    project::{rescue::Rescue, welcome::Project},
+};
 
 impl App {
     /// Событие файлов: чтение, запись, перемены на диске.
@@ -53,7 +57,9 @@ impl App {
                 self.project(Project::Chosen { chosen, open });
             }
             ProjectEvent::SessionRead(resume) => self.resume(resume),
-            ProjectEvent::RescueFound(root, found) => self.rescue_found(&root, found),
+            ProjectEvent::RescueFound(root, found) => {
+                self.project(Project::Rescue(Rescue::Found(root, found)));
+            }
         }
     }
 

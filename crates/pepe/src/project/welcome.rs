@@ -36,6 +36,8 @@ pub(crate) enum Project {
     Chosen { chosen: Option<PathBuf>, open: bool },
     /// Проект открыт: он встаёт первым в недавних.
     Opened(PathBuf),
+    /// Сохранённое после сбоя.
+    Rescue(crate::project::rescue::Rescue),
     /// Вкладка закрылась: её место помнится.
     Remember(PathBuf, Option<Placement>),
 }
@@ -77,7 +79,12 @@ impl Handles<Project> for Session {
                     None => {}
                 }
             }
-            Project::Opened(root) => self.rewrite_recent(move |listed| promote(&root, listed)),
+            Project::Opened(root) => {
+                self.root = root.clone();
+                self.recall_rescued(fx);
+                self.rewrite_recent(move |listed| promote(&root, listed));
+            }
+            Project::Rescue(message) => self.rescued(message, fx),
             Project::Remember(path, placement) => self.remember(&path, placement),
         }
     }

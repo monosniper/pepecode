@@ -339,7 +339,9 @@ impl App {
                 clean.push(path);
             }
         }
-        self.forget_rescued(clean);
+        self.project(crate::project::welcome::Project::Rescue(
+            crate::project::rescue::Rescue::Saved(clean),
+        ));
         self.redraw();
 
         failure
