@@ -1,13 +1,9 @@
 //! Маршрутизация к строке ввода: открытие, набор, выбор, поиск в файле и замена.
 
-use winit::{
-    event::KeyEvent,
-    keyboard::{Key, PhysicalKey},
-};
-
 use crate::{
     app::{App, command},
     editor::keys::{CLIPBOARD_BUSY, Exchange, exchange, shortcut},
+    keymap::pressed::Pressed,
     search::prompt::{
         Prompt, PromptKind, RowTarget,
         keys::{PromptKey, PromptStep},
@@ -64,24 +60,13 @@ impl App {
         self.refresh();
     }
 
-    /// Клавиша, нажатая при открытой строке ввода. Мимо строки проходит только Alt+1:
-    /// остальные сочетания ждут её закрытия.
-    pub(crate) fn typed(&mut self, event: &KeyEvent) {
-        let text = event.text.as_deref();
-        self.prompt_key(&event.logical_key, event.physical_key, text, event.repeat);
-    }
-
-    /// Клавиша `key` на месте `place` с набранным `text`; `repeat` - автоповтор.
-    pub(crate) fn prompt_key(
-        &mut self,
-        key: &Key,
-        place: PhysicalKey,
-        text: Option<&str>,
-        repeat: bool,
-    ) {
+    /// Нажатие при открытой строке ввода. Мимо строки проходит только Alt+1: остальные
+    /// сочетания ждут её закрытия.
+    pub(crate) fn prompt_key(&mut self, pressed: &Pressed) {
+        let key = &pressed.logical;
         if self.find.grepping() {
             let page = self.finder_page();
-            if self.grep_key(key, page) {
+            if self.grep_key(pressed, page) {
                 return;
             }
         }
@@ -94,10 +79,10 @@ impl App {
         }
         let pressed = PromptKey {
             key,
-            text,
-            letter: shortcut(key, place),
-            repeat,
-            modifiers: self.mouse.modifiers(),
+            text: pressed.text.as_deref(),
+            letter: shortcut(key, pressed.physical),
+            repeat: pressed.repeat,
+            mods: pressed.mods,
             listed,
         };
         let step = command!(self.find, |find, _| find.prompt_key(pressed));

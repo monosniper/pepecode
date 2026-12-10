@@ -46,7 +46,7 @@ impl App {
         {
             self.dismiss();
         }
-        if self.overlay_press() || self.target_press(event_loop) || self.zone_press(event_loop) {
+        if self.overlay_press() || self.target_press() || self.zone_press(event_loop) {
             return;
         }
         if self.mark_click() {
@@ -87,10 +87,10 @@ impl App {
     }
 
     /// Нажатие на элемент окна вне зон: ссылка, окошко, сообщение, кодировка, крошка.
-    fn target_press(&mut self, event_loop: &ActiveEventLoop) -> bool {
+    fn target_press(&mut self) -> bool {
         match self.mouse.hovered_target() {
             paint::Target::Link(index) => self.open_link(index),
-            paint::Target::Modal(spot) => self.modal_click(spot, event_loop),
+            paint::Target::Modal(spot) => self.modal_click(spot),
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.encoding_menu(),
             paint::Target::Crumb(part) => self.crumb_clicked(part),
@@ -116,7 +116,7 @@ impl App {
                     paint::Target::Title(button) => Some(button),
                     _ => None,
                 };
-                self.title_press(button, event_loop);
+                self.title_press(button);
             }
             // Двойное нажатие на границе возвращает панели ширину по умолчанию.
             Zone::Grip if self.mouse.grip_press(Zone::Grip, now) => {
@@ -207,11 +207,7 @@ impl App {
 
     /// Нажатие в заголовке: кнопка окна срабатывает; двойное нажатие разворачивает окно или
     /// возвращает прежний размер, одиночное начинает перенос окна.
-    pub(crate) fn title_press(
-        &mut self,
-        button: Option<paint::Button>,
-        event_loop: &ActiveEventLoop,
-    ) {
+    pub(crate) fn title_press(&mut self, button: Option<paint::Button>) {
         let Some(surface) = &self.surface else {
             return;
         };
@@ -227,7 +223,7 @@ impl App {
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
             Some(paint::Button::Close) => {
                 let next = self.guard.close(self.tabs.any_dirty());
-                self.follow(next, event_loop);
+                self.follow(next);
             }
             None if double => {
                 window.set_maximized(!window.is_maximized());

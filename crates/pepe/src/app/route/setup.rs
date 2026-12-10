@@ -2,6 +2,7 @@
 
 use std::{path::Path, time::Instant};
 
+use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::{
@@ -16,6 +17,7 @@ use crate::{
         status::BackgroundWork,
     },
     editor::scroll::WheelInput,
+    keymap::pressed::Pressed,
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
@@ -68,7 +70,8 @@ impl App {
 
     /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
     /// и вправо меняют значение, Enter и пробел переключают или открывают, Escape закрывает.
-    pub(crate) fn setup_key(&mut self, key: &Key) {
+    pub(crate) fn setup_key(&mut self, pressed: &Pressed) {
+        let key = &pressed.logical;
         let Some((section, row)) = self.chrome.setup().shown else {
             return;
         };
@@ -82,7 +85,7 @@ impl App {
             Key::Named(NamedKey::Escape) => return self.close_setup(),
             _ if let Some(row) = moved => self.chrome.pick_setup_row(section, row),
             Key::Named(NamedKey::Tab) => {
-                let step = if self.mouse.modifiers().shift_key() {
+                let step = if pressed.mods.has(Mods::SHIFT) {
                     SECTIONS.len() - 1
                 } else {
                     1

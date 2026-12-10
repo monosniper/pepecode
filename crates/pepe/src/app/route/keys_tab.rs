@@ -1,8 +1,6 @@
 //! Маршрутизация к вкладке "Клавиши" экрана настроек: нажатие и щелчок - команде `Chrome`,
 //! её шаг - записи файла настроек, окошку, буферу обмена, прокрутке.
 
-use winit::event::KeyEvent;
-
 use crate::{
     app::{App, PasteTarget, command},
     chrome::{
@@ -21,19 +19,13 @@ impl App {
         self.chrome.keys_view(mods(self.mouse.modifiers()))
     }
 
-    /// Нажатие во вкладке "Клавиши"; `true` - взято.
-    pub(crate) fn keys_key(&mut self, event: &KeyEvent) -> bool {
-        self.keys_pressed(&Pressed::new(event, self.mouse.modifiers()))
-    }
-
     /// Нажатие `pressed` во вкладке "Клавиши"; `true` - взято, не взятое идёт обычным путём.
     pub(crate) fn keys_pressed(&mut self, pressed: &Pressed) -> bool {
         if !self.chrome.keys_shown() {
             return false;
         }
-        let (modifiers, page) = (self.mouse.modifiers(), self.keys_page());
-        let step = command!(self.chrome, |chrome, _| chrome
-            .keys_press(pressed, modifiers, page));
+        let page = self.keys_page();
+        let step = command!(self.chrome, |chrome, _| chrome.keys_press(pressed, page));
         let taken = step != Some(KeysStep::Passed);
         self.keys_step(step.unwrap_or(KeysStep::Redraw));
 
@@ -134,20 +126,10 @@ mod tests {
         status::BackgroundWork,
     };
     use pepe_ui::keys::{Act, Mods};
-    use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+    use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
     /// Нажатие клавиши `key` на месте `code` с модификаторами `mods` и набранным `text`.
     fn press(app: &mut App, (key, code): (Key, KeyCode), mods: Mods, text: Option<&str>) -> bool {
-        let state = [
-            (Mods::CTRL, ModifiersState::CONTROL),
-            (Mods::ALT, ModifiersState::ALT),
-            (Mods::SHIFT, ModifiersState::SHIFT),
-            (Mods::SUPER, ModifiersState::SUPER),
-        ];
-        let held = (state.into_iter())
-            .filter(|(mods_of, _)| mods.has(*mods_of))
-            .fold(ModifiersState::empty(), |all, (_, held)| all | held);
-        app.mouse.modifiers_changed(held);
         let pressed = Pressed {
             logical: key,
             physical: PhysicalKey::Code(code),
@@ -155,10 +137,8 @@ mod tests {
             repeat: false,
             mods,
         };
-        let taken = app.keys_pressed(&pressed);
-        app.mouse.modifiers_changed(ModifiersState::empty());
 
-        taken
+        app.keys_pressed(&pressed)
     }
 
     fn named(key: NamedKey, code: KeyCode) -> (Key, KeyCode) {

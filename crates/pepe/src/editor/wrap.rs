@@ -29,12 +29,11 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use pepe_core::{Cursor, Motion};
-    use winit::keyboard::ModifiersState;
 
-    use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
+    use crate::{
+        app::tests::with_tab, editor::commands::ScrollAfter, keymap::pressed::press::pressed,
+    };
     use pepe_core::Command;
-    use winit::keyboard::KeyCode;
-    use winit::keyboard::PhysicalKey;
 
     #[test]
     fn alt_z_toggles_the_wrap_of_the_shown_tab_by_the_key_place() {
@@ -42,8 +41,7 @@ mod tests {
         assert!(!app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
         assert_eq!(app.tabs[0].wrap_width(), 0);
-        app.mouse.modifiers_changed(ModifiersState::ALT);
-        assert!(app.wrap_key(PhysicalKey::Code(KeyCode::KeyZ)));
+        assert!(app.wrap_key(&pressed("Alt+Z")));
         assert!(app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
         let width = app.tabs[0].wrap_width();
@@ -65,8 +63,6 @@ mod tests {
         app.toggle_wrap();
         app.lay_wrap(0, 300, 1.0);
         assert_eq!((app.tabs[0].wrap_width(), app.tabs[0].rows()), (0, 1));
-        app.mouse
-            .modifiers_changed(ModifiersState::CONTROL | ModifiersState::ALT);
-        assert!(!app.wrap_key(PhysicalKey::Code(KeyCode::KeyZ)));
+        assert!(!app.wrap_key(&pressed("Ctrl+Alt+Z")));
     }
 }

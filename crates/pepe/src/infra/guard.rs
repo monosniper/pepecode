@@ -64,6 +64,12 @@ pub fn spawn<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> JoinHandle<T> {
     let builder = thread::Builder::new().name(name.to_owned());
+    #[cfg(test)]
+    if dry::skips(name) {
+        // `join` такого потока - `Err`, как у упавшего.
+        let skipped = builder.spawn(|| panic::resume_unwind(Box::new(())));
+        return skipped.expect("поток не запущен");
+    }
     let name = name.to_owned();
     let thread = builder.spawn(move || match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(done) => done,
@@ -74,6 +80,33 @@ pub fn spawn<T: Send + 'static>(
     });
 
     thread.expect("поток не запущен")
+}
+
+/// Тесты без фоновой работы: потоки, запущенные из этого потока теста, не работают, их имена
+/// копятся по порядку запуска.
+#[cfg(test)]
+pub mod dry {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static NAMES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    }
+
+    /// Потоки этого потока теста дальше не запускаются.
+    pub fn start() {
+        NAMES.with_borrow_mut(|names| *names = Some(Vec::new()));
+    }
+
+    /// Имена потоков, не запущенных с прошлого вызова.
+    pub fn taken() -> Vec<String> {
+        NAMES.with_borrow_mut(|names| names.as_mut().map(std::mem::take).unwrap_or_default())
+    }
+
+    pub(super) fn skips(name: &str) -> bool {
+        NAMES
+            .with_borrow_mut(|names| names.as_mut().map(|names| names.push(name.to_owned())))
+            .is_some()
+    }
 }
 
 /// Поток `name`, который после паники начинает `work` заново: рабочий поток очереди не
@@ -109,11 +142,13 @@ impl PanicCounter {
     }
 }
 
-/// Предохранитель цикла событий и ошибка, с которой цикл завершается.
+/// Предохранитель цикла событий, ошибка, с которой цикл завершается, и выход без ошибки:
+/// цикл читает их после каждого события.
 #[derive(Default)]
 pub(crate) struct Fuse {
     panics: PanicCounter,
     error: Option<Box<dyn std::error::Error>>,
+    leaving: bool,
 }
 
 impl Fuse {
@@ -132,6 +167,15 @@ impl Fuse {
     /// Ошибка выхода; первая остаётся.
     pub(crate) fn fail(&mut self, error: Box<dyn std::error::Error>) {
         self.error.get_or_insert(error);
+    }
+
+    /// Окно закрывается после этого события.
+    pub(crate) fn leave(&mut self) {
+        self.leaving = true;
+    }
+
+    pub(crate) fn leaving(&self) -> bool {
+        self.leaving
     }
 
     /// Пора выходить с ошибкой.
@@ -159,7 +203,7 @@ impl crate::app::Component for Fuse {
 
     fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Effects) {}
 
-    /// Счёт паник и ошибка выхода переживают сбой обработчика.
+    /// Счёт паник, ошибка выхода и выход переживают сбой обработчика.
     fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {}
 }
 

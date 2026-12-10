@@ -8,6 +8,7 @@ mod tests {
     use crate::app::App;
     use crate::app::tests::{text, with_tab};
     use crate::editor::commands::ScrollAfter;
+    use crate::keymap::pressed::{Pressed, mods};
     use pepe_core::Command;
     use winit::keyboard::Key;
     use winit::keyboard::KeyCode;
@@ -15,9 +16,15 @@ mod tests {
     use winit::keyboard::PhysicalKey;
 
     fn press(app: &mut App, modifiers: ModifiersState, key: Key, place: KeyCode) -> bool {
-        app.mouse.modifiers_changed(modifiers);
+        let pressed = Pressed {
+            logical: key,
+            physical: PhysicalKey::Code(place),
+            text: None,
+            repeat: false,
+            mods: mods(modifiers),
+        };
 
-        app.caret_key(&key, PhysicalKey::Code(place))
+        app.caret_key(&pressed)
     }
 
     #[test]

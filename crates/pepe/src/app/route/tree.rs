@@ -6,6 +6,7 @@ use std::{
     time::Instant,
 };
 
+use pepe_ui::keys::Mods;
 use winit::{
     event::{MouseScrollDelta, TouchPhase},
     keyboard::{Key, NamedKey},
@@ -20,6 +21,7 @@ use crate::{
     },
     files::files_panel::{SEEK_LEAD, read},
     files::tree_keys::TreeStep,
+    keymap::pressed::Pressed,
     paint,
 };
 
@@ -132,8 +134,8 @@ impl App {
 
     /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
     /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
-    pub(crate) fn browse(&mut self, key: &Key, repeat: bool) {
-        let Key::Named(key) = key else {
+    pub(crate) fn browse(&mut self, pressed: &Pressed) {
+        let (Key::Named(key), shift) = (&pressed.logical, pressed.mods.has(Mods::SHIFT)) else {
             return;
         };
         if self.find.listing() {
@@ -141,24 +143,21 @@ impl App {
                 return;
             }
             return match key {
-                NamedKey::Enter => {
-                    self.open_hit(self.find.hit(), self.mouse.modifiers().shift_key())
-                }
+                NamedKey::Enter => self.open_hit(self.find.hit(), shift),
                 NamedKey::Escape => self.close_listing(),
                 _ => {}
             };
         }
         match key {
             NamedKey::Insert => return self.ask_create(false),
-            NamedKey::F6 if self.mouse.modifiers().shift_key() => return self.ask_rename(),
+            NamedKey::F6 if shift => return self.ask_rename(),
             NamedKey::F2 => return self.ask_rename(),
             // Удержание Delete не считается вторым нажатием.
-            NamedKey::Delete if repeat => return,
+            NamedKey::Delete if pressed.repeat => return,
             NamedKey::Delete => return self.trash(),
             _ => {}
         }
         let page = self.tree_page().floor().max(1.0) as usize;
-        let shift = self.mouse.modifiers().shift_key();
         let step = command!(self.files, |files, _| files.tree_key(*key, shift, page));
         match step.unwrap_or(TreeStep::Nothing) {
             TreeStep::Moved => {}
