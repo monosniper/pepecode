@@ -374,3 +374,18 @@ pub enum Text {
 pub const fn t(key: Text) -> &'static str {
     lang::text(key)
 }
+
+/// Имя действия раскладки.
+pub const fn act(act: crate::keys::Act) -> &'static str {
+    lang::act(act)
+}
+
+/// Имя группы действий раскладки.
+pub const fn group(group: crate::keys::Group) -> &'static str {
+    lang::group(group)
+}
+
+/// Имя контекста раскладки для пояснений: "в редакторе".
+pub const fn context(context: crate::keys::Context) -> &'static str {
+    lang::context(context)
+}

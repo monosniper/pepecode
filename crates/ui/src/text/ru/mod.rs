@@ -1,7 +1,9 @@
 //! Тексты интерфейса на русском.
 
+mod keys;
 mod phrase;
 
+pub(super) use keys::{act, context, group};
 pub(super) use phrase::phrase;
 
 use super::Text;
