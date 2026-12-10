@@ -4,6 +4,8 @@
 #![allow(dead_code)]
 
 mod defaults;
+#[cfg(test)]
+mod outside;
 pub(crate) mod pressed;
 
 pub(crate) use defaults::{Binding, DEFAULTS};
