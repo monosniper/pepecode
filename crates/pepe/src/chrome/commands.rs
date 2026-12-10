@@ -44,6 +44,16 @@ impl Chrome {
         self.modal.take()
     }
 
+    /// Экран настроек.
+    pub(crate) fn setup(&self) -> &crate::chrome::settings_dialog::Setup {
+        &self.setup
+    }
+
+    /// Экран настроек для правки.
+    pub(crate) fn setup_mut(&mut self) -> &mut crate::chrome::settings_dialog::Setup {
+        &mut self.setup
+    }
+
     /// Скрытые виды мест в списке мест.
     pub(crate) fn usages_hidden(&self) -> u8 {
         self.usages_hidden

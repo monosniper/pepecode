@@ -22,6 +22,8 @@ mod project;
 mod prompt;
 mod prompt_lists;
 mod servers;
+mod setup;
+mod setup_rows;
 mod status;
 mod tabs;
 mod text;

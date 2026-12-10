@@ -55,7 +55,6 @@ impl Chrome {
         &self.settings
     }
 
-    #[cfg(test)]
     pub(crate) fn settings_mut(&mut self) -> &mut Settings {
         &mut self.settings
     }
