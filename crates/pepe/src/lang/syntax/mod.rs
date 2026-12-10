@@ -15,6 +15,7 @@ use crate::infra::proxy::Proxy;
 use crate::text::{Phrase, Text, t};
 
 mod own;
+pub(crate) mod pieces;
 mod structure;
 
 use own::{po, twig};
@@ -548,35 +549,16 @@ pub fn start(proxy: Proxy<(PathBuf, u64, Result<ParseResult, String>)>) -> Sende
     )
 }
 
-/// Цвета куска кода `text` языка `language` вне файла, по строкам; вызывать не из UI-потока.
-/// Код PHP без открывающего тега грамматика считает текстом страницы: тег дописывается своей
-/// строкой, её цвета снимаются. Грамматики общие для всех вызовов: собираются один раз.
+/// Цвета строк текста `text` языка `language`, разобранного целиком (код подсказки сервера);
+/// вызывать не из UI-потока. Грамматики общие для всех вызовов: собираются один раз.
 pub fn snippet_colors(language: Language, text: &str) -> Colors {
     static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
-    let php = language == Language::Php;
-    let source = match php {
-        true => format!("<?php\n{text}"),
-        false => text.to_owned(),
-    };
-    let mut colors = (colors(grammars, language, source.as_bytes()).ok())
+
+    (colors(grammars, language, text.as_bytes()).ok())
         .map(|parsed| parsed.colors)
-        .unwrap_or_default();
-    if php && !colors.is_empty() {
-        colors.remove(0);
-    }
-
-    colors
-}
-
-/// Цвета строки кода `text` файла `path`, если модуль его языка включён (`enabled`).
-pub fn line_colors(path: &Path, text: &str, enabled: &[bool]) -> Vec<Span> {
-    let language = Language::of(path).filter(|language| enabled[language.module()]);
-    let colors = language.map(|language| snippet_colors(language, text));
-
-    (colors.and_then(|colors| colors.into_iter().next()))
-        .map_or_else(Vec::new, |line| line.to_vec())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -612,19 +594,6 @@ mod tests {
 
     /// Языки, к грамматикам которых правила Helix не подходят: их красят правила грамматики.
     const HELIX_UNFIT: [Language; 2] = [Language::Xml, Language::Cpp];
-
-    #[test]
-    fn php_snippet_is_colored_without_its_opening_tag() {
-        let enabled = [true; Language::MODULES.len()];
-        let line = line_colors(Path::new("a.php"), "$x = 'a';", &enabled);
-        let variable = Class::of("variable").unwrap();
-        assert_eq!(line.first(), Some(&(0, 2, variable)));
-        assert!(
-            line_colors(Path::new("a.php"), "$x", &[false; Language::MODULES.len()]).is_empty()
-        );
-        let block = snippet_colors(Language::Php, "$x = 1;\n$y = 2;");
-        assert_eq!(block.len(), 2);
-    }
 
     #[test]
     fn every_language_has_a_working_query_and_helix_rules_fit() {

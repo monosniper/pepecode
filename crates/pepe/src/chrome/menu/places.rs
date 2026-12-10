@@ -2,13 +2,14 @@
 
 use crate::app::ChromeEvent;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use pepe_core::Cursor;
 
 use super::{Item, Kind, Menu};
+use crate::lang::syntax::{Colors, pieces};
 use crate::paint;
 use crate::text::{Text, t};
 use crate::{
@@ -87,24 +88,34 @@ pub(crate) fn usage_kinds(before: &str, after: &str) -> u8 {
     kinds
 }
 
-/// Строка кода места, прочитанная в фоне: номер строки списка, текст без отступа, участки
-/// подсветки, найденное имя и виды места использования.
+/// Строка кода места, прочитанная в фоне: номер строки списка, текст без отступа, его место
+/// в строке файла, найденное имя и виды места использования.
 pub struct PlaceLine {
     pub(crate) row: usize,
     pub(crate) text: String,
-    pub(crate) colors: Vec<crate::lang::syntax::Span>,
+    pub(crate) spot: pieces::Spot,
     pub(crate) found: (usize, usize),
     pub(crate) kinds: u8,
 }
 
 impl Menu {
+    /// Файлы мест списка мест номер `id`; другой список - ничего.
+    pub(crate) fn files(&self, id: u64) -> Vec<PathBuf> {
+        match &self.kind {
+            Kind::Places {
+                places, id: open, ..
+            } if *open == id => places.iter().map(|(file, _)| file.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Строки кода мест пришли: встают в свои строки, скрытые обращения через сам объект
     /// уходят из списка.
     pub(crate) fn place_lines(&mut self, lines: Vec<PlaceLine>) {
         for line in lines {
             if let Some(item) = self.all.get_mut(line.row) {
                 item.text = line.text;
-                item.code = Some((line.colors, line.found));
+                item.code = Some((Vec::new(), line.found, line.spot));
                 item.kinds = line.kinds;
             }
         }
@@ -230,7 +241,6 @@ impl App {
             })
             .collect();
         let (places, name) = (places.to_vec(), name.chars().count());
-        let enabled = self.chrome.settings.languages;
         self.proxy.clone().spawn(move || {
             let mut files: std::collections::HashMap<PathBuf, Option<String>> = Default::default();
             let lines = (places.iter().zip(known).enumerate())
@@ -245,7 +255,7 @@ impl App {
                         }
                     };
 
-                    Some(place_line(row, file, &line, place.column, (name, &enabled)))
+                    Some(place_line(row, &line, place.column, name))
                 })
                 .collect();
 
@@ -279,6 +289,30 @@ impl App {
 }
 
 impl crate::chrome::Chrome {
+    /// Цвета строк файла `path` готовы: строки кода его мест в открытом списке
+    /// перекрашиваются. `true` - такие строки есть.
+    pub(crate) fn recolor(&mut self, path: &Path, colors: &Colors) -> bool {
+        let Some(Menu {
+            kind: Kind::Places { places, .. },
+            all,
+            ..
+        }) = &mut self.menu
+        else {
+            return false;
+        };
+        let mut any = false;
+        for ((file, place), item) in places.iter().zip(all) {
+            if let Some((spans, _, spot)) = item.code.as_mut().filter(|_| file == path) {
+                *spans = colors
+                    .get(place.line)
+                    .map_or_else(Vec::new, |line| spot.cut(line));
+                any = true;
+            }
+        }
+
+        any
+    }
+
     /// Строки кода мест списка `id` прочитаны: встают в список, если он ещё открыт. `true` -
     /// встали.
     pub(crate) fn place_lines(&mut self, id: u64, lines: Vec<PlaceLine>) -> bool {
@@ -294,15 +328,9 @@ impl crate::chrome::Chrome {
     }
 }
 
-/// Строка кода места в строке `row` списка: `line` файла `file`, имя длиной `name` символов
-/// в позиции `units` (UTF-16, как считает сервер); подсветка - если модуль языка включён.
-fn place_line(
-    row: usize,
-    file: &std::path::Path,
-    line: &str,
-    units: usize,
-    (name, enabled): (usize, &[bool]),
-) -> PlaceLine {
+/// Строка кода места в строке `row` списка: строка файла `line`, имя длиной `name` символов
+/// в позиции `units` (UTF-16, как считает сервер).
+fn place_line(row: usize, line: &str, units: usize, name: usize) -> PlaceLine {
     let column = crate::lsp::column(line, units);
     let indent = line.chars().take_while(|sign| sign.is_whitespace()).count();
     let text: String = line.chars().skip(indent).take(MAX_CODE).collect::<String>();
@@ -311,9 +339,16 @@ fn place_line(
     let before: String = line.chars().take(column).collect();
     let after: String = line.chars().skip(column + name).collect();
 
+    let from = pepe_ui::util::byte(line, indent);
+    let spot = pieces::Spot {
+        from,
+        to: from + text.len(),
+        at: 0,
+    };
+
     PlaceLine {
         row,
-        colors: crate::lang::syntax::line_colors(file, &text, enabled),
+        spot,
         found: (start, start + name),
         kinds: usage_kinds(&before, &after),
         text,
@@ -353,13 +388,7 @@ mod tests {
         assert_eq!(kinds("$this->tokens->", "();"), read);
         assert_eq!(kinds("myself.", ""), read);
         assert_eq!(kinds("$self.", ""), read);
-        let place = place_line(
-            3,
-            std::path::Path::new("a.txt"),
-            "    $this->revokeAll();",
-            11,
-            (9, &[]),
-        );
+        let place = place_line(3, "    $this->revokeAll();", 11, 9);
         assert_eq!(
             (place.row, place.text.as_str(), place.found, place.kinds),
             (3, "$this->revokeAll();", (7, 16), this | read)
@@ -367,7 +396,7 @@ mod tests {
         // Скрытые виды уходят из списка, набранное фильтрует поверх.
         let row = |sub: &str, kinds| Item {
             sub: sub.into(),
-            code: Some((Vec::new(), (0, 1))),
+            code: Some((Vec::new(), (0, 1), Default::default())),
             kinds,
             ..Item::default()
         };
@@ -386,5 +415,33 @@ mod tests {
         menu.filter = "b".into();
         menu.refilter();
         assert!(menu.origin.is_empty());
+    }
+
+    #[test]
+    fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
+        use crate::app::{Event, LangEvent};
+        let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\n/*\n  $a\n */\n");
+        let file = app.tabs[0].buffer().path().to_owned();
+        let kind = Kind::Places {
+            places: vec![(file, Cursor { line: 2, column: 2 })],
+            method: Places::References,
+            name: "a".into(),
+            id: 7,
+            question: 0,
+        };
+        app.chrome.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
+        let files = app.chrome.menu().unwrap().files(7);
+        assert!(app.chrome.place_lines(7, vec![place_line(0, "  $a", 2, 2)]));
+        app.color_pieces(files);
+        let wait = std::time::Duration::from_secs(10);
+        while let Ok(event) = events.recv_timeout(wait) {
+            if let Event::Lang(event @ LangEvent::FileColored(..)) = event {
+                app.on_lang(event);
+                break;
+            }
+        }
+        let comment = crate::lang::syntax::Class::of("comment").unwrap();
+        let code = app.chrome.menu().unwrap().all[0].code.as_ref().unwrap();
+        assert_eq!(code.0, [(0, 2, comment)]);
     }
 }

@@ -1,6 +1,6 @@
 //! Поиск строк по проекту в фоне: свой проход по файлам из `git ls-files` (без git - по обходу
 //! каталогов), текст файлов не в UTF-8 - в кодировке вкладки или найденной по байтам,
-//! раскраска найденного, догадка об опечатке.
+//! догадка об опечатке.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -19,14 +19,6 @@ use pepe_core::{Encoding, Query};
 
 use super::{AROUND, BIG, LINES, Line};
 use crate::infra::process::LOCAL;
-
-/// Раскрашивает найденные строки по языкам их файлов, если модуль языка включён (`enabled`):
-/// каждая строка разбирается отдельно, без остального файла.
-pub(super) fn tint(lines: &mut [Line], enabled: &[bool]) {
-    for line in lines {
-        line.colors = crate::lang::syntax::line_colors(&line.path, &line.text, enabled);
-    }
-}
 
 /// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
 pub(crate) type Encodings = HashMap<PathBuf, Encoding>;
@@ -231,6 +223,9 @@ pub(super) fn found(
     let from = start.saturating_sub(AROUND);
     let to = start + length + AROUND;
     let mut window: String = text.chars().skip(from).take(to - from).collect();
+    let source_from = pepe_ui::util::byte(source, indent + from);
+    let source_to = source_from + window.len();
+    let at = usize::from(from > 0) * '…'.len_utf8();
     if text.chars().count() > to {
         window.push('…');
     }
@@ -247,6 +242,11 @@ pub(super) fn found(
         text,
         found: (start, start + length),
         colors: Vec::new(),
+        spot: crate::lang::syntax::pieces::Spot {
+            from: source_from,
+            to: source_to,
+            at,
+        },
     }
 }
 

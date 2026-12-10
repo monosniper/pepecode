@@ -1,14 +1,18 @@
 //! Маршрутизация просьб к компонентам: из представлений других компонентов собираются
 //! сообщения, которые компоненту нужны целиком.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor};
 
 use super::{App, component::isolated};
 use crate::{
-    chat::chats::Claude, editor::commands::ScrollAfter, lang::git_facts,
-    search::prompt::PromptKind, vcs::Git,
+    chat::chats::Claude,
+    editor::commands::ScrollAfter,
+    lang::git_facts,
+    lang::syntax::{Colors, Language},
+    search::prompt::PromptKind,
+    vcs::Git,
 };
 
 impl App {
@@ -239,5 +243,43 @@ impl App {
             Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
             None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),
         }
+    }
+
+    /// Кускам кода файлов `files` вне файла (строки поиска по проекту, списка мест) нужны
+    /// цвета разбора всего файла: из подсветки вкладки - сразу, иначе - по приходу разбора
+    /// (`file_colored`). Файл без включённого языка остаётся без цветов.
+    pub(crate) fn color_pieces(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+        let enabled = self.chrome.settings().languages;
+        let mut seen = std::collections::HashSet::new();
+        for file in files.into_iter().filter(|file| seen.insert(file.clone())) {
+            let Some(language) = Language::of(&file).filter(|language| enabled[language.module()])
+            else {
+                continue;
+            };
+            if let Some(colors) = self.lang.file_colors(&file, language) {
+                self.file_colored(&file, &colors);
+            }
+        }
+    }
+
+    /// Цвета строк файла `file` готовы: куски его кода в строках поиска по проекту и списка
+    /// мест перекрашиваются.
+    pub(crate) fn file_colored(&mut self, file: &Path, colors: &Colors) {
+        self.within(
+            |app| &mut app.find,
+            |find, fx| {
+                if find.recolor(file, colors) {
+                    fx.redraw();
+                }
+            },
+        );
+        self.within(
+            |app| &mut app.chrome,
+            |chrome, fx| {
+                if chrome.recolor(file, colors) {
+                    fx.redraw();
+                }
+            },
+        );
     }
 }

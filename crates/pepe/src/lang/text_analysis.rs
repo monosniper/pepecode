@@ -17,11 +17,21 @@ pub(crate) fn highlighter(proxy: &crate::app::Proxy) -> std::sync::mpsc::Sender<
     }))
 }
 
+/// Поток цветов файлов без вкладки, отвечающий событием `FileColored`.
+pub(crate) fn piece_colorer(
+    proxy: &crate::app::Proxy,
+) -> std::sync::mpsc::Sender<syntax::pieces::Ask> {
+    syntax::pieces::start(proxy.map(|(path, colors)| {
+        crate::app::Event::Lang(crate::app::LangEvent::FileColored(path, colors))
+    }))
+}
+
 impl App {
     /// Поставлены грамматики: поток подсветки начинается заново (прежний помнит грамматики,
     /// которых не было), вкладки подсвечиваются снова.
     pub(crate) fn restart_highlighting(&mut self) {
         self.lang.syntax = Some(highlighter(&self.proxy));
+        self.lang.pieces = piece_colorer(&self.proxy);
         for index in 0..self.tabs.len() {
             self.highlight(index);
         }

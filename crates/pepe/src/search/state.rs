@@ -10,6 +10,7 @@ use std::{
 use pepe_core::Cursor;
 
 use crate::editor::scroll::{List, WheelInput};
+use crate::lang::syntax::Colors;
 use crate::paint;
 use crate::search::prompt::{Hit, Prompt, PromptKind, RowTarget};
 use crate::text::{Phrase, Text, t};
@@ -205,6 +206,12 @@ impl Finder {
     /// Поиск по проекту для чтения: найденное, предпросмотр, сроки.
     pub(crate) fn grep(&self) -> &crate::search::project_search::Grep {
         &self.grep
+    }
+
+    /// Цвета строк файла `path` готовы: его строки в найденном по проекту перекрашиваются.
+    /// `true` - такие строки есть.
+    pub(crate) fn recolor(&mut self, path: &std::path::Path, colors: &Colors) -> bool {
+        self.grep.recolor(path, colors)
     }
 
     #[cfg(test)]
