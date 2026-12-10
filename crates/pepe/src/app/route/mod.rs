@@ -2,6 +2,9 @@
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
 mod code_nav;
+mod disk;
+mod file_moves;
+mod file_ops;
 mod find;
 mod grep;
 mod hints;
@@ -11,6 +14,7 @@ mod prompt;
 mod prompt_lists;
 mod servers;
 mod text;
+mod tree;
 mod viewers;
 
 use winit::event_loop::ActiveEventLoop;

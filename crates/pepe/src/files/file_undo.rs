@@ -8,9 +8,9 @@ use std::{
     time::SystemTime,
 };
 
+use crate::files::file_ops::FileOpResult;
 use crate::infra::util::name;
-use crate::text::{Phrase, Text, t};
-use crate::{app::App, files::file_ops::FileOpResult};
+use crate::text::{Phrase, Text};
 
 /// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
 pub type Mark = (SystemTime, u64, u64);
@@ -35,18 +35,18 @@ pub enum Step {
 }
 
 /// Одно действие: как оно называется и шаги его отмены по порядку.
-struct Record {
-    what: String,
-    steps: Vec<Step>,
+pub(crate) struct Record {
+    pub(super) what: String,
+    pub(super) steps: Vec<Step>,
 }
 
 /// История действий с файлами.
 #[derive(Default)]
 pub(crate) struct History {
-    undo: Vec<Record>,
-    redo: Vec<Record>,
+    pub(super) undo: Vec<Record>,
+    pub(super) redo: Vec<Record>,
     /// Отмена или повтор идут на диске.
-    busy: bool,
+    pub(super) busy: bool,
 }
 
 impl History {
@@ -63,87 +63,16 @@ impl History {
 /// Итог отмены (`back`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
 /// шаги и отказ.
 pub struct UndoOutcome {
-    what: String,
-    back: bool,
-    effects: Vec<FileOpResult>,
-    inverse: Vec<Step>,
-    left: Vec<Step>,
-    failed: Option<String>,
-}
-
-impl App {
-    /// Ctrl+Z (`back`) и Ctrl+Shift+Z в дереве.
-    pub(crate) fn undo_files(&mut self, back: bool) {
-        let history = &mut self.file_ops.history;
-        if history.busy {
-            return self.show_notice(t(Text::UndoBusy).into());
-        }
-        let stack = match back {
-            true => &mut history.undo,
-            false => &mut history.redo,
-        };
-        let Some(record) = stack.pop() else {
-            return self.show_notice(match back {
-                true => t(Text::NothingToUndo).into(),
-                false => t(Text::NothingToRedo).into(),
-            });
-        };
-        let dirty = record.steps.iter().find_map(|step| match step {
-            Step::Trash { path, .. } => (self.tabs.iter())
-                .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(path))
-                .then(|| name(path)),
-            _ => None,
-        });
-        if let Some(dirty) = dirty {
-            stack.push(record);
-            return self.show_notice(Phrase::UnsavedIn(&dirty).to_string());
-        }
-        history.busy = true;
-        self.file(move || Ok(FileOpResult::Undone(run(record, back))));
-    }
-
-    /// Отмена или повтор сделаны на диске: дерево и вкладки следуют за каждым шагом, обратные
-    /// шаги ложатся в другую историю, несделанные остаются.
-    pub(crate) fn undone(&mut self, ran: UndoOutcome) {
-        for effect in ran.effects {
-            self.file_op_done(effect);
-        }
-        let history = &mut self.file_ops.history;
-        history.busy = false;
-        let (same, other) = match ran.back {
-            true => (&mut history.undo, &mut history.redo),
-            false => (&mut history.redo, &mut history.undo),
-        };
-        let what = ran.what;
-        if !ran.left.is_empty() {
-            same.push(Record {
-                what: what.clone(),
-                steps: ran.left,
-            });
-        }
-        if !ran.inverse.is_empty() {
-            other.push(Record {
-                what: what.clone(),
-                steps: ran.inverse,
-            });
-        }
-        let back = ran.back;
-        match ran.failed {
-            Some(reason) => self.fail(
-                Phrase::NotDone {
-                    back,
-                    what: &what,
-                    reason: &reason,
-                }
-                .to_string(),
-            ),
-            None => self.show_notice(Phrase::Done { back, what: &what }.to_string()),
-        }
-    }
+    pub(crate) what: String,
+    pub(crate) back: bool,
+    pub(crate) effects: Vec<FileOpResult>,
+    pub(crate) inverse: Vec<Step>,
+    pub(crate) left: Vec<Step>,
+    pub(crate) failed: Option<String>,
 }
 
 /// Делает шаги записи по порядку до первого отказа.
-fn run(record: Record, back: bool) -> UndoOutcome {
+pub(crate) fn run(record: Record, back: bool) -> UndoOutcome {
     let mut ran = UndoOutcome {
         what: record.what,
         back,
@@ -173,7 +102,7 @@ fn run(record: Record, back: bool) -> UndoOutcome {
 
 /// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
 /// с тех пор, не трогается.
-fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
+pub(crate) fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         Step::Move { from, to } => {
@@ -265,6 +194,7 @@ pub(crate) fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::app::Event;
     use crate::app::FileEvent;
     use crate::infra::util::{TempDir, machine_trash};

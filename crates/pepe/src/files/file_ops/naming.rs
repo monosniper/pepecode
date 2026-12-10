@@ -2,183 +2,17 @@
 
 use crate::files::Files;
 use std::{
-    fs::{self, OpenOptions},
     io,
     path::{Path, PathBuf},
 };
 
-use super::FileOpResult;
 use crate::files::FileOps;
+use crate::search::prompt::{Prompt, PromptKind};
 use crate::text::{Phrase, Text, t};
-use crate::{
-    app::App,
-    files::{
-        file_moves::{CollisionPolicy, Job, Transfer},
-        file_undo::{Step, mark},
-    },
-    search::prompt::{Prompt, PromptKind},
-};
-
-impl App {
-    /// Новый файл или папка (`folder`): поле имени в строке дерева под выбранным каталогом
-    /// (каталогом выбранного файла, корнем); свёрнутый каталог раскрывается.
-    pub(crate) fn ask_create(&mut self, folder: bool) {
-        if !self.files.has_project() {
-            return;
-        }
-        self.dismiss();
-        let base = self.files.base();
-        let row = self
-            .files
-            .tree
-            .nodes()
-            .iter()
-            .position(|node| node.path == base);
-        match row {
-            Some(row) => {
-                if !self.files.tree.nodes()[row].open
-                    && let Some(dir) = self.files.tree.toggle(row).map(Path::to_owned)
-                {
-                    self.list(dir, false);
-                }
-                self.files.tree.select(row);
-                // Под каталогом - строки поля и ошибки.
-                self.files.tree.reveal(self.tree_page() - 2.0, 0.0);
-            }
-            None => {
-                self.files
-                    .tree
-                    .scroll(-self.files.tree.top(), self.tree_page());
-            }
-        }
-        (self.file_ops.target, self.file_ops.folder) = (base, folder);
-        self.file_ops.error = None;
-        self.hide_listing();
-        self.open_prompt(Prompt::new(PromptKind::Create, String::new()));
-        self.redraw();
-    }
-
-    /// Shift+F6 в панели файлов: поле нового имени в строке выбранного, имя без расширения
-    /// выделено.
-    pub(crate) fn ask_rename(&mut self) {
-        let node = self
-            .files
-            .tree
-            .selected()
-            .and_then(|row| self.files.tree.nodes().get(row));
-        let Some((path, name, dir)) =
-            node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
-        else {
-            return;
-        };
-        self.dismiss();
-        self.file_ops.target = path;
-        self.file_ops.error = None;
-        let mut prompt = Prompt::new(PromptKind::Rename, name);
-        prompt.field.anchor = Some(0);
-        prompt.field.caret = stem(&prompt.field.text, dir);
-        self.open_prompt(prompt);
-        self.redraw();
-    }
-
-    /// Enter в поле имени: создаёт файл или папку в фоне; имя с косой чертой в конце - папка,
-    /// косая черта внутри - вложенные папки. Занятое имя и негодное - ошибкой под полем.
-    pub(crate) fn create(&mut self) {
-        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
-            return;
-        };
-        let Some(name) = name(&typed, true) else {
-            return self.refuse(&typed);
-        };
-        let (path, dir) = (
-            self.file_ops.target.join(name),
-            self.file_ops.folder || typed.ends_with('/'),
-        );
-        if self.files.in_tree(&path) {
-            return self.refuse_taken(&path);
-        }
-        self.file(move || {
-            let top = (path.ancestors())
-                .take_while(|path| path.symlink_metadata().is_err())
-                .last()
-                .unwrap_or(&path)
-                .to_owned();
-            let made = if dir {
-                fs::create_dir_all(&path)
-            } else {
-                (path.parent().map_or(Ok(()), fs::create_dir_all))
-                    .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
-                    .map(|_| ())
-            };
-
-            made.map(|()| {
-                let mark = mark(&top);
-                FileOpResult::Created(path.clone(), dir, vec![Step::Trash { path: top, mark }])
-            })
-            .map_err(|error| refusal(&path, &error))
-        });
-    }
-
-    /// Enter в поле нового имени: переименование - перенос в ту же папку под новым именем.
-    pub(crate) fn rename(&mut self) {
-        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
-            return;
-        };
-        let Some(name) = name(&typed, false) else {
-            return self.refuse(&typed);
-        };
-        let old = self.file_ops.target.clone();
-        let new = old.with_file_name(name);
-        if new == old {
-            return self.dismiss();
-        }
-        if self.files.in_tree(&new) {
-            return self.refuse_taken(&new);
-        }
-        let jobs = vec![Job {
-            from: old,
-            to: new,
-            take: CollisionPolicy::Free,
-        }];
-        self.relocate(Transfer { copy: false, jobs });
-    }
-
-    /// Сделанное полем имени готово: поле закрывается, если оно ещё открыто.
-    pub(super) fn close_name(&mut self) {
-        if self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
-            self.dismiss();
-        }
-    }
-
-    /// Негодное имя `typed`: ошибка под полем.
-    fn refuse(&mut self, typed: &str) {
-        self.file_ops.error = Some(match typed.is_empty() {
-            true => t(Text::NeedName).into(),
-            false => Phrase::BadName(&typed).to_string(),
-        });
-        self.redraw();
-    }
-
-    fn refuse_taken(&mut self, path: &Path) {
-        let error = io::Error::from(io::ErrorKind::AlreadyExists);
-        self.file_ops.error = Some(refusal(path, &error));
-        self.redraw();
-    }
-
-    /// Отказ создать или переименовать: под полем имени, если оно ещё открыто, иначе - в
-    /// строке статуса.
-    pub(crate) fn refused(&mut self, error: String) {
-        if !self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
-            return self.fail(error);
-        }
-        self.file_ops.error = Some(error);
-        self.redraw();
-    }
-}
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
 /// допустима, только если `nested`. `None` - имя не годится.
-pub(super) fn name(typed: &str, nested: bool) -> Option<&str> {
+pub(crate) fn name(typed: &str, nested: bool) -> Option<&str> {
     let name = typed.strip_suffix('/').filter(|_| nested).unwrap_or(typed);
     let parts = || name.split('/');
     let plain = parts().all(|part| !part.is_empty() && part != "." && part != "..");
@@ -187,7 +21,7 @@ pub(super) fn name(typed: &str, nested: bool) -> Option<&str> {
 }
 
 /// Конец имени без расширения (номер символа); у папки и имени без точки - конец имени.
-pub(super) fn stem(name: &str, dir: bool) -> usize {
+pub(crate) fn stem(name: &str, dir: bool) -> usize {
     let count = name.chars().count();
     match name.rfind('.').filter(|&dot| dot > 0 && !dir) {
         Some(dot) => name[..dot].chars().count(),
@@ -222,7 +56,7 @@ pub(crate) fn tree_edit<'a>(
 }
 
 /// Отказ создать или переименовать в `path` для строки под полем имени.
-fn refusal(path: &Path, error: &io::Error) -> String {
+pub(crate) fn refusal(path: &Path, error: &io::Error) -> String {
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into());

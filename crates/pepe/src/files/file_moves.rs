@@ -9,42 +9,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::paint::{self, Target, Zone};
+use crate::files::file_undo::{Step, mark};
+use crate::paint::{Target, Zone};
 use crate::text::{Phrase, Text, t};
-use crate::{
-    app::App,
-    chrome::status::BackgroundWork,
-    editor::{layout::layout, layout::scale},
-    files::{
-        file_ops::FileOpResult,
-        file_undo::{Step, mark},
-    },
-};
 
 /// Сдвиг призрака перетаскиваемых строк от указателя при масштабе 1.
 pub(crate) const GHOST_SHIFT: f32 = 12.0;
 /// Задержка над свёрнутой папкой, после которой она раскрывается.
 const UNFOLD: Duration = Duration::from_millis(600);
 /// Наибольший учитываемый шаг прокрутки у края, в секундах.
-const SCROLL_STEP: f64 = 0.05;
+pub(crate) const SCROLL_STEP: f64 = 0.05;
 
 /// Строки дерева, нажатые мышью: их можно протянуть в папку.
 pub(crate) struct TreeDrag {
     /// Нажатая строка и точка окна, где её нажали.
-    row: usize,
-    from: (f64, f64),
+    pub(super) row: usize,
+    pub(super) from: (f64, f64),
     /// Нажатая строка была среди нескольких выделенных: одна она выбирается при отпускании
     /// без протяжки.
-    keep: bool,
+    pub(super) keep: bool,
     /// Указатель ушёл от точки нажатия дальше порога: идёт протяжка.
     pub(crate) moving: bool,
-    paths: Vec<PathBuf>,
+    pub(super) paths: Vec<PathBuf>,
     /// Папка, в которую ляжет бросок.
-    target: Option<PathBuf>,
+    pub(super) target: Option<PathBuf>,
     /// Свёрнутая папка под указателем и с какого времени.
-    over: Option<(PathBuf, Instant)>,
+    pub(super) over: Option<(PathBuf, Instant)>,
     /// Время прошлого шага прокрутки у края.
-    scrolled: Option<Instant>,
+    pub(super) scrolled: Option<Instant>,
 }
 
 /// Что делать с занятым или свободным местом назначения.
@@ -161,7 +153,7 @@ fn free_copy(to: &Path, dir: bool) -> PathBuf {
 }
 
 /// Проверка мест назначения на диске: занятое помечается вопросом.
-fn check(mut jobs: Vec<Job>) -> Vec<Job> {
+pub(crate) fn check(mut jobs: Vec<Job>) -> Vec<Job> {
     for job in &mut jobs {
         if job.take == CollisionPolicy::Free && job.to.symlink_metadata().is_ok() {
             job.take = CollisionPolicy::Taken;
@@ -205,7 +197,11 @@ pub(crate) fn move_one(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Делает путь `job`; `Ok(None)` - пропущен, иначе - куда он лёг. Шаги отмены сделанного
 /// дописываются в `undo` в обратном порядке.
-fn transfer_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<PathBuf>, String> {
+pub(crate) fn transfer_one(
+    job: &Job,
+    copy: bool,
+    undo: &mut Vec<Step>,
+) -> Result<Option<PathBuf>, String> {
     let dir = job.from.is_dir();
     let to = match job.take {
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
@@ -252,7 +248,7 @@ fn transfer_one(job: &Job, copy: bool, undo: &mut Vec<Step>) -> Result<Option<Pa
 
 /// Папка, в которую ляжет бросок над `hot` в части окна `zone`: папка строки (у файла - его
 /// папка), над остальной панелью - корень проекта.
-fn drop_dir(tree: &pepe_core::Tree, hot: Target, zone: Zone) -> Option<PathBuf> {
+pub(crate) fn drop_dir(tree: &pepe_core::Tree, hot: Target, zone: Zone) -> Option<PathBuf> {
     match hot {
         Target::Row(row) => {
             let node = tree.nodes().get(row)?;
@@ -267,219 +263,8 @@ fn drop_dir(tree: &pepe_core::Tree, hot: Target, zone: Zone) -> Option<PathBuf> 
 }
 
 /// Бросок `paths` в папку `dir` что-то сделает.
-fn droppable(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
+pub(crate) fn droppable(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
     plan(paths, dir, copy).is_ok_and(|jobs| !jobs.is_empty())
-}
-
-impl App {
-    /// Нажатие строки `row` без Ctrl и Shift: строка выбирается (среди нескольких выделенных -
-    /// при отпускании), выделенное можно протянуть; каталог и файл открываются при отпускании.
-    pub(crate) fn press_row(&mut self, row: usize) {
-        let keep = self.files.tree.is_marked(row) && self.files.tree.marked().len() > 1;
-        if !keep {
-            self.files.tree.select(row);
-        }
-        let paths = (self.files.tree.marked().iter())
-            .map(|node| node.path.clone())
-            .collect();
-        self.files.drag = Some(TreeDrag {
-            row,
-            from: (self.mouse.window().x, self.mouse.window().y),
-            keep,
-            moving: false,
-            paths,
-            target: None,
-            over: None,
-            scrolled: None,
-        });
-    }
-
-    /// Нажатые строки идут за указателем: дальше порога начинается протяжка, папка броска
-    /// следует за указателем.
-    pub(crate) fn pull_tree(&mut self) {
-        let Some(mut drag) = self.files.drag.take() else {
-            return;
-        };
-        let at = self.mouse.window();
-        let far = self.surface.as_ref().map_or(1.0, |surface| {
-            f64::from(scale(surface.window(), self.split)) * crate::editor::panes::TAB_DRAG_START
-        });
-        let still = !drag.moving;
-        drag.moving |= (at.x - drag.from.0).hypot(at.y - drag.from.1) > far;
-        if drag.moving {
-            let copy = self.mouse.modifiers().control_key();
-            let dir = drop_dir(
-                &self.files.tree,
-                self.mouse.hovered_target(),
-                self.mouse.zone(),
-            )
-            .filter(|_| !self.find.listing())
-            .filter(|dir| droppable(&drag.paths, dir, copy));
-            let folded = match self.mouse.hovered_target() {
-                Target::Row(row) => (self.files.tree.nodes().get(row))
-                    .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref()),
-                _ => None,
-            };
-            drag.over = match (folded, drag.over.take()) {
-                (Some(node), Some((path, since))) if node.path == path => Some((path, since)),
-                (Some(node), _) => Some((node.path.clone(), Instant::now())),
-                (None, _) => None,
-            };
-            drag.target = dir;
-            self.redraw();
-        }
-        let begun = still && drag.moving;
-        self.files.drag = Some(drag);
-        if begun {
-            self.update_cursor_icon();
-        }
-    }
-
-    /// Отпускание кнопки: без протяжки нажатая строка раскрывается или открывается, после
-    /// протяжки выделенное ложится в папку под указателем; с Ctrl - копией.
-    pub(crate) fn drop_tree(&mut self) {
-        let Some(drag) = self.files.drag.take() else {
-            return;
-        };
-        if !drag.moving {
-            if drag.row < self.files.tree.nodes().len() {
-                if drag.keep {
-                    self.files.tree.select(drag.row);
-                }
-                self.enter(drag.row);
-            }
-            return self.redraw();
-        }
-        self.update_cursor_icon();
-        self.redraw();
-        if let Some(dir) = drag.target {
-            self.transfer(drag.paths, dir, self.mouse.modifiers().control_key());
-        }
-    }
-
-    /// Esc или уход указателя из окна: протяжка строк отменяется, ничего не переносится.
-    pub(crate) fn cancel_tree_drag(&mut self) -> bool {
-        let moving = self.files.drag.take().is_some_and(|drag| drag.moving);
-        if moving {
-            self.update_cursor_icon();
-            self.redraw();
-        }
-
-        moving
-    }
-
-    /// Шаг прокрутки дерева, пока при протяжке строк указатель у верхнего или нижнего края
-    /// дерева. Возвращает, нужен ли следующий кадр.
-    pub(crate) fn tree_drag_scroll(&mut self, now: Instant) -> bool {
-        let Some(surface) = self.surface.as_ref().filter(|_| self.files.tree_dragging()) else {
-            return false;
-        };
-        let window = surface.window();
-        let scale = scale(window, self.split);
-        let panel = layout(window, self.split).panel;
-        let row = f64::from(paint::row_height(scale) as u32);
-        let page = self.tree_page();
-        let top = (panel.top + self.head_height(scale)) as f64;
-        let (x, y) = (self.mouse.window().x, self.mouse.window().y - top);
-        let inside = (panel.left as f64..(panel.left + panel.width) as f64).contains(&x);
-        let speed = match inside {
-            true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
-            false => 0.0,
-        };
-        let Some(drag) = self.files.drag.as_mut() else {
-            return false;
-        };
-        if speed == 0.0 {
-            drag.scrolled = None;
-            return false;
-        }
-        let Some(before) = drag.scrolled.replace(now) else {
-            return true;
-        };
-        let lines = speed * (now - before).as_secs_f64().min(SCROLL_STEP);
-        self.files.scroller.stop();
-        self.files.tree.scroll(lines, page);
-
-        true
-    }
-
-    /// Ctrl+C и Ctrl+X (`cut`) в дереве: выделенное запоминается до вставки.
-    pub(crate) fn clip_files(&mut self, cut: bool) {
-        let paths: Vec<PathBuf> = (self.files.tree.marked().iter())
-            .map(|node| node.path.clone())
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
-        let count = paths.len();
-        self.file_ops.clip = Some((paths, cut));
-        self.show_notice(Phrase::Clipped { cut, count }.to_string());
-    }
-
-    /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
-    /// папку (папку выбранного файла, корень).
-    pub(crate) fn paste_files(&mut self) {
-        let Some((paths, cut)) = self.file_ops.clip.clone() else {
-            return self.show_notice(t(Text::NothingToPaste).into());
-        };
-        if cut {
-            self.file_ops.clip = None;
-        }
-        let dir = self.files.base();
-        self.transfer(paths, dir, !cut);
-    }
-
-    /// Переносит или копирует (`copy`) пути `from` в папку `dir`: перетаскивание, вставка и
-    /// пункты меню.
-    pub(crate) fn transfer(&mut self, from: Vec<PathBuf>, dir: PathBuf, copy: bool) {
-        match plan(&from, &dir, copy) {
-            Err(refusal) => self.show_notice(refusal.into()),
-            Ok(jobs) if jobs.is_empty() => {}
-            Ok(jobs) => self.relocate(Transfer { copy, jobs }),
-        }
-    }
-
-    /// Проверяет места назначения в фоне; итог приходит событием `FileOpResult::DestinationsChecked`.
-    pub(crate) fn relocate(&mut self, transfer: Transfer) {
-        let Transfer { copy, jobs } = transfer;
-        self.file(move || {
-            Ok(FileOpResult::DestinationsChecked(Transfer {
-                copy,
-                jobs: check(jobs),
-            }))
-        });
-    }
-
-    /// Места проверены или о занятом ответили: следующий вопрос о занятом месте, когда
-    /// вопросов нет - работа в фоне.
-    pub(crate) fn proceed(&mut self, transfer: Transfer) {
-        if transfer.taken().is_some() {
-            return self.ask_taken(transfer);
-        }
-        self.begin(match transfer.copy {
-            true => BackgroundWork::Copying,
-            false => BackgroundWork::Moving,
-        });
-        let Transfer { copy, jobs } = transfer;
-        self.file(move || {
-            let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
-            for job in &jobs {
-                match transfer_one(job, copy, &mut undo) {
-                    Ok(Some(to)) => pairs.push((job.from.clone(), to)),
-                    Ok(None) => {}
-                    Err(error) => failed.push(error),
-                }
-            }
-
-            undo.reverse();
-            Ok(FileOpResult::Transferred {
-                copy,
-                pairs,
-                failed,
-                undo,
-            })
-        });
-    }
 }
 
 impl Files {
@@ -539,7 +324,9 @@ impl crate::app::Component for crate::files::Files {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
     use crate::app::FileEvent;
+    use crate::files::file_ops::FileOpResult;
     use crate::infra::util::TempDir;
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
