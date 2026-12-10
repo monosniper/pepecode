@@ -14,6 +14,7 @@ mod menu_places;
 mod modal;
 mod need;
 mod panes;
+mod pointer;
 mod preview;
 mod problems;
 mod prompt;
@@ -22,6 +23,7 @@ mod servers;
 mod status;
 mod tabs;
 mod text;
+mod text_click;
 mod tree;
 mod viewers;
 

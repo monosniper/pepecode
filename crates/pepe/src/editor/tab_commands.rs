@@ -123,6 +123,39 @@ impl Tabs {
         self.scroller.push(shift, now);
     }
 
+    /// Текст доезжает вбок на `shift` колонок, начиная с `now`.
+    pub(crate) fn glide_across(&mut self, shift: f64, now: std::time::Instant) {
+        self.horizontal_scroller.push(shift, now);
+    }
+
+    /// Доезд текста останавливается.
+    pub(crate) fn stop_glide(&mut self) {
+        self.scroller.stop();
+    }
+
+    /// Доезд текста вбок останавливается.
+    pub(crate) fn stop_glide_across(&mut self) {
+        self.horizontal_scroller.stop();
+    }
+
+    /// Полосу прокрутки тронули к `now`: она видна и угасает от этого времени.
+    pub(crate) fn bar_touched(&mut self, now: std::time::Instant) {
+        self.scrolled = Some(now);
+    }
+
+    /// Пальцы на тачпаде над вкладкой `tab` к `now`; `true` - текст сдвинулся.
+    pub(crate) fn wheel_text(
+        &mut self,
+        tab: usize,
+        wheel: crate::editor::scroll::WheelInput,
+        now: std::time::Instant,
+    ) -> bool {
+        let editor = &mut self.list[tab];
+        let scroll = |lines| editor.apply(pepe_core::Command::Scroll(lines));
+
+        self.scroller.feed(wheel, now, scroll)
+    }
+
     /// Перенос строк файла `path` включён или выключен.
     pub(crate) fn set_wrap(&mut self, path: PathBuf, on: bool) {
         self.wrapped.insert(path, on);
