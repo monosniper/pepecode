@@ -73,11 +73,16 @@ impl Lang {
         self.text_facts.entry(path).or_default()
     }
 
-    /// Цвета файла `path` на языке `language` для кусков его кода вне файла: открытого во
-    /// вкладке - из её подсветки, иначе файл уходит на разбор в фон и цвета приходят событием
-    /// `FileColored`.
-    pub(crate) fn file_colors(&self, path: &Path, language: Language) -> Option<Arc<Colors>> {
-        let known = self.text_facts(path).and_then(|facts| facts.plain.clone());
+    /// Цвета файла `path` на языке `language` для кусков его кода вне файла: из подсветки
+    /// вкладки, если куски из её текста (`tab`), иначе файл с диска уходит на разбор в фон и
+    /// цвета приходят событием `FileColored`.
+    pub(crate) fn file_colors(
+        &self,
+        path: &Path,
+        language: Language,
+        tab: bool,
+    ) -> Option<Arc<Colors>> {
+        let known = (self.text_facts(path).filter(|_| tab)).and_then(|facts| facts.plain.clone());
         if known.is_none() {
             // Поток закрыт - редактор закрывается: цвета никому не нужны.
             let _ = self.pieces.send((path.to_owned(), language));

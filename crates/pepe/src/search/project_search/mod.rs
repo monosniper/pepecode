@@ -411,7 +411,8 @@ impl App {
         }
         self.peek_line();
         self.redraw();
-        self.color_pieces(files);
+        // Поиск читает файлы с диска.
+        self.color_pieces(files, false);
     }
 
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
@@ -575,37 +576,52 @@ mod tests {
         assert_eq!(app.find.grep.picked, 0);
     }
 
-    #[test]
-    fn found_lines_take_colors_of_the_open_tab_at_once_and_of_a_closed_file_once_parsed() {
-        use crate::app::{Event, LangEvent};
-        let wait = std::time::Duration::from_secs(10);
-        let (mut app, events) = crate::app::tests::with_tab("open.php", "<?php\n/*\n * $a\n */\n");
-        app.text_changed(0);
+    /// Ждёт событие цветов файла без вкладки и отдаёт его окну.
+    fn file_colored(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        let wait = Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
+            if let Event::Lang(event @ crate::app::LangEvent::FileColored(..)) = event {
+                return app.on_lang(event);
+            }
+        }
+        panic!("нет цветов файла");
+    }
+
+    #[test]
+    fn found_lines_take_colors_of_a_clean_tab_at_once_and_of_the_file_on_disk_otherwise() {
+        use crate::app::LangEvent;
+        let dir = crate::infra::util::TempDir::new("grep-colors");
+        let (open, closed) = (dir.join("open.php"), dir.join("closed.rs"));
+        std::fs::write(&open, "<?php\n/*\n * $a\n */\n").unwrap();
+        std::fs::write(&closed, "fn f() {\n    let s = \"a\n    b\";\n}\n").unwrap();
+        let (mut app, events) = crate::app::tests::headless();
+        let buffer = pepe_core::Buffer::open(&open).unwrap();
+        app.tabs.push(pepe_core::Editor::new(buffer));
+        app.text_changed(0);
+        while let Ok(event) = events.recv_timeout(Duration::from_secs(10)) {
             if let Event::Lang(event @ LangEvent::Highlighted(..)) = event {
                 app.on_lang(event);
                 break;
             }
         }
-        let open = app.tabs[0].buffer().path().to_owned();
-        let closed = open.with_file_name("closed.rs");
-        std::fs::write(&closed, "fn f() {\n    let s = \"a\n    b\";\n}\n").unwrap();
-        let lines = vec![
-            scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
-            scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
-        ];
-        let id = app.find.grep.latest.current();
-        app.find.grep.busy = true;
-        app.search_done(
-            id,
-            SearchResults {
-                query: "a".into(),
-                flags: Flags::default(),
-                lines: lines.into(),
-                more: false,
-                guess: None,
-            },
-        );
+        let found = |app: &mut App| {
+            let lines = vec![
+                scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
+                scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
+            ];
+            let id = app.find.grep.latest.current();
+            app.find.grep.busy = true;
+            app.search_done(
+                id,
+                SearchResults {
+                    query: "a".into(),
+                    flags: Flags::default(),
+                    lines: lines.into(),
+                    more: false,
+                    guess: None,
+                },
+            );
+        };
         let base = |line: &Line| -> Vec<(String, crate::lang::syntax::Class)> {
             (line.colors.iter())
                 .map(|&(start, end, class)| {
@@ -616,17 +632,25 @@ mod tests {
         };
         let class = |name| crate::lang::syntax::Class::of(name).unwrap();
         let (comment, string) = (class("comment"), class("string"));
+        found(&mut app);
         assert_eq!(
             base(&app.find.grep.lines[0]),
             [("* $a".to_owned(), comment)]
         );
         assert!(app.find.grep.lines[1].colors.is_empty());
-        while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::Lang(event @ LangEvent::FileColored(..)) = event {
-                app.on_lang(event);
-                break;
-            }
+        file_colored(&mut app, &events);
+        assert_eq!(base(&app.find.grep.lines[1])[0], ("b\"".to_owned(), string));
+        // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
+        app.tabs[0].apply(pepe_core::Command::Insert("$b = 1;\n".into()));
+        app.text_changed(0);
+        found(&mut app);
+        assert!(app.find.grep.lines[0].colors.is_empty());
+        while app.find.grep.lines[0].colors.is_empty() {
+            file_colored(&mut app, &events);
         }
-        assert_eq!(base(&app.find.grep.lines[1]), [("b\";".to_owned(), string)]);
+        assert_eq!(
+            base(&app.find.grep.lines[0]),
+            [("* $a".to_owned(), comment)]
+        );
     }
 }

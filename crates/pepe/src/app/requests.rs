@@ -246,9 +246,14 @@ impl App {
     }
 
     /// Кускам кода файлов `files` вне файла (строки поиска по проекту, списка мест) нужны
-    /// цвета разбора всего файла: из подсветки вкладки - сразу, иначе - по приходу разбора
-    /// (`file_colored`). Файл без включённого языка остаётся без цветов.
-    pub(crate) fn color_pieces(&mut self, files: impl IntoIterator<Item = PathBuf>) {
+    /// цвета разбора всего файла: из подсветки вкладки - сразу, иначе - разбора файла с диска
+    /// по приходу (`file_colored`). Вкладка с правками годится, только если куски взяты из
+    /// текста вкладок (`from_tabs`), а не с диска. Файл без включённого языка - без цветов.
+    pub(crate) fn color_pieces(
+        &mut self,
+        files: impl IntoIterator<Item = PathBuf>,
+        from_tabs: bool,
+    ) {
         let enabled = self.chrome.settings().languages;
         let mut seen = std::collections::HashSet::new();
         for file in files.into_iter().filter(|file| seen.insert(file.clone())) {
@@ -256,7 +261,9 @@ impl App {
             else {
                 continue;
             };
-            if let Some(colors) = self.lang.file_colors(&file, language) {
+            let clean =
+                (self.tabs.index_of(&file)).is_some_and(|index| !self.tabs[index].is_dirty());
+            if let Some(colors) = self.lang.file_colors(&file, language, from_tabs || clean) {
                 self.file_colored(&file, &colors);
             }
         }
