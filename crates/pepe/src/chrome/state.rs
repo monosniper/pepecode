@@ -55,7 +55,6 @@ impl Chrome {
         &self.settings
     }
 
-    #[cfg(test)]
     pub(crate) fn settings_mut(&mut self) -> &mut Settings {
         &mut self.settings
     }
@@ -110,7 +109,6 @@ impl Chrome {
         self.opener.take_if(|(_, opened)| *opened == closed);
     }
 
-    #[cfg(test)]
     pub(crate) fn opener(&self) -> Option<(Source, OpenOverlay)> {
         self.opener
     }

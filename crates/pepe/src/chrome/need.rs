@@ -4,23 +4,16 @@
 //! установки действие повторяется само. Отменённое не
 //! спрашивается для того же действия до перезапуска. Что есть на машине - по проверке окружения.
 
-use std::{
-    collections::HashSet,
-    ffi::{OsStr, OsString},
-    path::PathBuf,
-    time::Duration,
-};
+use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 
-use crate::app::{App, ChromeEvent, Event};
-use crate::chrome::{modal::View, status::BackgroundWork};
+use crate::chrome::modal::View;
 use crate::lang::syntax::Language;
-use crate::lsp::registry::{self, Install};
 use crate::paint::{Focus, Role};
 use crate::platform::environment::{self, Kind};
 use crate::text::{Phrase, Text, t};
 
 /// Страница установки Claude Code.
-const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
+pub(crate) const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
 
 /// Срок установки пакета или сборки грамматик.
 const INSTALL: Duration = Duration::from_secs(30 * 60);
@@ -93,9 +86,9 @@ pub(crate) enum Installed {
 
 /// Нехватки окна: отменённые до перезапуска, серверы, которые можно ставить, установщик.
 pub(crate) struct Needs {
-    declined: HashSet<Lack>,
-    allowed: HashSet<&'static str>,
-    install: fn(Missing) -> Installed,
+    pub(super) declined: HashSet<Lack>,
+    pub(super) allowed: HashSet<&'static str>,
+    pub(super) install: fn(Missing) -> Installed,
 }
 
 impl Default for Needs {
@@ -109,12 +102,12 @@ impl Default for Needs {
 }
 
 /// Кнопки окошка: отмена и установка (у Claude Code - ссылка).
-const BACK: usize = 0;
-const GO: usize = 1;
+pub(crate) const BACK: usize = 0;
+pub(crate) const GO: usize = 1;
 
 impl Asked {
     /// Кнопок и кнопка Esc.
-    pub(super) fn shape(&self) -> (usize, usize, Option<usize>) {
+    pub(crate) fn shape(&self) -> (usize, usize, Option<usize>) {
         match self.terminal {
             Some(_) => (0, 1, Some(BACK)),
             None => (0, 2, Some(BACK)),
@@ -181,7 +174,7 @@ fn purpose_text(purpose: Purpose) -> String {
 }
 
 /// Ставит `missing` (системный пакет или грамматики); вызывать из фонового потока.
-fn install(missing: Missing) -> Installed {
+pub(crate) fn install(missing: Missing) -> Installed {
     let home = crate::platform::home().unwrap_or_default();
     let tool = |name: &str| crate::infra::process::tool(name, &home);
     let (command, terminal): (Option<Vec<OsString>>, String) = match missing {
@@ -223,209 +216,9 @@ fn grammars_script() -> Option<PathBuf> {
     script.is_file().then_some(script)
 }
 
-impl App {
-    /// Действию не хватает `lack`: окошко с установкой, если для него не отменено и не открыто
-    /// другое окошко. После установки делается `again`.
-    pub(crate) fn need(&mut self, lack: Lack, again: Again) {
-        if self.chrome.need.declined.contains(&lack) || self.chrome.modal.is_some() {
-            return;
-        }
-        let asked = Asked {
-            lack,
-            again,
-            terminal: None,
-        };
-        self.ask_need(asked, Focus::Button(GO));
-    }
-
-    /// Нет программы `program` по проверке окружения: окошко нехватки её пакета для `purpose`.
-    /// `true` - программы нет.
-    pub(crate) fn lacking(&mut self, program: &str, purpose: Purpose, again: Again) -> bool {
-        let Some(package) = environment::package(program) else {
-            return false;
-        };
-        let lacks = self.chrome.lacks(program) == Some(true);
-        if lacks {
-            let program = environment::program(program).unwrap_or_default();
-            let missing = Missing::Package { program, package };
-            self.need(Lack { missing, purpose }, again);
-        }
-
-        lacks
-    }
-
-    /// Нажата кнопка `button` окошка нехватки `asked`; следом спрашивается следующая нехватка.
-    /// Отмена и окошко команды для терминала больше не спрашивают то же до перезапуска.
-    pub(super) fn need_press(&mut self, asked: Asked, button: usize) {
-        match (button, asked.terminal, asked.lack.missing) {
-            (BACK, ..) => {
-                self.chrome.need.declined.insert(asked.lack);
-            }
-            (GO, None, Missing::Claude) => {
-                if let Err(error) = crate::platform::open(OsStr::new(CLAUDE_SETUP)) {
-                    self.fail(error);
-                }
-            }
-            (GO, None, Missing::Server(name)) => {
-                self.chrome.need.allowed.insert(name);
-                self.again(asked.again);
-            }
-            (GO, None, missing) => {
-                let (lack, again) = (asked.lack, asked.again);
-                let install = self.chrome.need.install;
-                self.begin(BackgroundWork::Installing);
-                self.proxy.clone().spawn(move || {
-                    Event::Chrome(ChromeEvent::Installed(lack, again, install(missing)))
-                });
-            }
-            _ => {}
-        }
-        self.needs_surveyed();
-    }
-
-    /// Установка того, чего не хватало `lack`, закончилась: удачная повторяет `again`.
-    pub(crate) fn installed(&mut self, lack: Lack, again: Again, installed: Installed) {
-        match installed {
-            Installed::Done => {
-                self.chrome.found(lack.missing);
-                self.check_environment();
-                self.again(again);
-            }
-            Installed::Failed(error) => self.fail(Phrase::NotInstalledBecause(&error).to_string()),
-            Installed::Terminal(command) => {
-                if let Some(clipboard) = &self.clipboard {
-                    clipboard.copy(command.clone());
-                }
-                let asked = Asked {
-                    lack,
-                    again,
-                    terminal: Some(command),
-                };
-                self.ask_need(asked, Focus::Button(BACK));
-            }
-        }
-    }
-
-    /// Делает снова действие, которому не хватало установленного.
-    fn again(&mut self, again: Again) {
-        match again {
-            Again::Reread(path) if self.tabs.index_of(&path).is_some() => self.reread_view(path),
-            Again::Unpack(path) => self.unpack_archive(path),
-            Again::Git => {
-                self.outdate_all();
-                self.git(crate::vcs::Git::Heads);
-            }
-            Again::Serve(language) => self.prepare_server(language),
-            Again::Highlight => self.restart_highlighting(),
-            Again::Reread(_) | Again::Nothing => {}
-        }
-    }
-
-    /// Можно ли запускать языковой сервер языка `language`: он не ставится, есть либо его
-    /// разрешено поставить и для установки всё есть. Иначе - окошко нехватки (системного пакета
-    /// сервера или установки редактором); пока окружение не проверено, сервер ждёт проверки.
-    pub(crate) fn server_ready(&mut self, language: Language) -> bool {
-        let module = language.module();
-        let entry = registry::entry(module, &self.chrome.settings().servers);
-        let Some(entry) = entry.filter(|entry| entry.install != Install::Nothing) else {
-            return true;
-        };
-        let Some(needs) = self.chrome.surveyed() else {
-            return false;
-        };
-        let lacking = (needs.iter()).any(|need| {
-            need.kind == Kind::Server
-                && need.found.is_none()
-                && need.name == entry.name
-                && need.modules.contains(&module)
-        });
-        if !lacking {
-            return true;
-        }
-        let (name, again) = (registry::interned(&entry.name), Again::Serve(language));
-        let purpose = Purpose::Server(language.title());
-        if let Install::Package(package) = &entry.install {
-            let program = entry.command.split_whitespace().next().unwrap_or_default();
-            let missing = Missing::Package {
-                program: registry::interned(program),
-                package: registry::interned(package),
-            };
-            self.need(Lack { missing, purpose }, again);
-            return false;
-        }
-        if !self.chrome.need.allowed.contains(name) {
-            let missing = Missing::Server(name);
-            self.need(Lack { missing, purpose }, again);
-            return false;
-        }
-        let purpose = match entry.install {
-            Install::Download { .. } => Purpose::Download,
-            _ => purpose,
-        };
-
-        !(entry.install.tools().iter()).any(|program| self.lacking(program, purpose, again.clone()))
-    }
-
-    /// Открыт файл языка `language`: нет его грамматики - окошко нехватки.
-    pub(crate) fn need_grammar(&mut self, language: Language) {
-        let Some(needs) = self.chrome.surveyed() else {
-            return;
-        };
-        let module = language.module();
-        let grammar = (needs.iter())
-            .filter(|need| need.kind == Kind::Grammar && need.found.is_none())
-            .find(|need| need.modules.contains(&module))
-            .map(|need| need.name.clone());
-        let grammar = grammar.and_then(|missing| {
-            let names = Language::grammars().into_iter().map(|(name, _)| name);
-            names.into_iter().find(|name| *name == missing)
-        });
-        if let Some(name) = grammar {
-            let lack = Lack {
-                missing: Missing::Grammar(name),
-                purpose: Purpose::Highlight(language.title()),
-            };
-            self.need(lack, Again::Highlight);
-        }
-    }
-
-    /// Проект в git, а git нет: окошко нехватки.
-    pub(crate) fn need_git(&mut self) {
-        if self.review.repo() {
-            self.lacking("git", Purpose::Git, Again::Git);
-        }
-    }
-
-    /// Окружение проверено: нехватки открытого проекта и его вкладок спрашиваются.
-    pub(crate) fn needs_surveyed(&mut self) {
-        self.need_git();
-        let open: HashSet<Language> = (0..self.tabs.len())
-            .filter_map(|index| self.language(index))
-            .collect();
-        for language in open {
-            self.need_grammar(language);
-        }
-        self.start_servers_for_open_tabs();
-    }
-
-    /// Ctrl+L: строка сообщения Claude; без Claude Code - окошко со ссылкой на установку.
-    pub(crate) fn ask_chat(&mut self) {
-        let command = self.chrome.settings().claude.clone();
-        let program = command.split_whitespace().next().unwrap_or("claude");
-        if self.chrome.lacks(program) == Some(true) {
-            let lack = Lack {
-                missing: Missing::Claude,
-                purpose: Purpose::Chat,
-            };
-            return self.need(lack, Again::Nothing);
-        }
-        self.ask(crate::search::prompt::PromptKind::Chat);
-    }
-}
-
 impl crate::chrome::Chrome {
     /// Итог проверки окружения; `None` - проверки ещё не было.
-    fn surveyed(&self) -> Option<&[environment::Requirement]> {
+    pub(crate) fn surveyed(&self) -> Option<&[environment::Requirement]> {
         self.setup.needs.as_deref()
     }
 
@@ -437,7 +230,7 @@ impl crate::chrome::Chrome {
     }
 
     /// Поставлено `missing`: в проверке окружения оно найдено до следующей проверки.
-    fn found(&mut self, missing: Missing) {
+    pub(crate) fn found(&mut self, missing: Missing) {
         let Some(needs) = &mut self.setup.needs else {
             return;
         };
@@ -458,7 +251,12 @@ impl crate::chrome::Chrome {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
+    use crate::app::ChromeEvent;
+    use crate::app::Event;
     use crate::chrome::modal::Kind;
+    use crate::chrome::status::BackgroundWork;
+    use crate::lsp::registry;
     use crate::viewers::archive::Format;
     use std::{path::Path, sync::mpsc::Receiver};
 

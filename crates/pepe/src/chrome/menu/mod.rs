@@ -4,13 +4,12 @@
 use std::{ffi::OsStr, path::PathBuf};
 
 use pepe_core::Cursor;
-use winit::keyboard::{Key, NamedKey};
 
 use crate::text::{Phrase, Text, t};
-use crate::{app::App, lang::completion::Completing, lsp::language_servers::Places, paint};
+use crate::{lang::completion::Completing, lsp::language_servers::Places, paint};
 
-mod actions;
-mod places;
+pub(crate) mod actions;
+pub(crate) mod places;
 
 pub(crate) use actions::{Action, TreeAction};
 pub(crate) use places::PlaceLine;
@@ -137,7 +136,7 @@ impl Menu {
     }
 
     /// Тот же список, но у точки `at` от угла окна, поверх панели и вкладок.
-    fn over_window(self) -> Self {
+    pub(crate) fn over_window(self) -> Self {
         Self {
             window: true,
             ..self
@@ -154,7 +153,7 @@ impl Menu {
     }
 
     /// Список использований: у него есть переключатель скрытия обращений через сам объект.
-    fn usages(&self) -> bool {
+    pub(crate) fn usages(&self) -> bool {
         matches!(
             self.kind,
             Kind::Places {
@@ -189,13 +188,13 @@ impl Menu {
     }
 
     /// Номер строки `row` видимого списка среди всех строк; `None` - такой строки нет.
-    fn original(&self, row: usize) -> Option<usize> {
+    pub(crate) fn original(&self, row: usize) -> Option<usize> {
         self.origin.get(row).copied()
     }
 
     /// Строки `rows` вида `kind` вместо прежних: набранное остаётся, выбор - на том же
     /// месте или на последней строке.
-    fn reload(&mut self, rows: Vec<Item>, kind: Kind) {
+    pub(crate) fn reload(&mut self, rows: Vec<Item>, kind: Kind) {
         let picked = self.picked;
         (self.all, self.kind) = (rows, kind);
         self.refilter();
@@ -288,186 +287,6 @@ impl Menu {
     }
 }
 
-impl App {
-    /// Место открытого списка под указателем.
-    pub(crate) fn menu_spot(&self) -> Option<paint::PopupSpot> {
-        match self.mouse.hovered_target() {
-            paint::Target::Popup(spot) if self.chrome.menu.is_some() => Some(spot),
-            _ => None,
-        }
-    }
-
-    /// Строка открытого списка под указателем.
-    pub(crate) fn menu_row(&self) -> Option<usize> {
-        match self.menu_spot()? {
-            paint::PopupSpot::Row(row) => Some(row),
-            paint::PopupSpot::Filter(_) | paint::PopupSpot::Forget(_) | paint::PopupSpot::Name => {
-                None
-            }
-        }
-    }
-
-    /// Указатель над открытым списком.
-    pub(crate) fn over_menu(&self) -> bool {
-        self.chrome.menu.is_some()
-            && (self.menu_spot().is_some() || self.mouse.zone() == paint::Zone::Float)
-    }
-
-    /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
-    pub(crate) fn menu_key(
-        &mut self,
-        key: &Key,
-        text: Option<&str>,
-        (physical, repeat): (winit::keyboard::PhysicalKey, bool),
-    ) {
-        let held = self.mouse.modifiers().control_key() || self.mouse.modifiers().alt_key();
-        let Some(menu) = &mut self.chrome.menu else {
-            return;
-        };
-        // Цифра в списке использований переключает вид мест, а не набирается.
-        let digit = match physical {
-            winit::keyboard::PhysicalKey::Code(code) => {
-                DIGITS.iter().position(|&place| place == code)
-            }
-            _ => None,
-        };
-        if menu.usages()
-            && !held
-            && let Some(bit) = digit
-        {
-            return self.toggle_usage(bit);
-        }
-        // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
-        if *key == Key::Named(NamedKey::Delete)
-            && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
-        {
-            let picked = menu.picked;
-            match &menu.kind {
-                _ if repeat => {}
-                Kind::Projects(_) => self.forget_menu_row(picked),
-                _ => self.choose_menu(None, false),
-            }
-            return;
-        }
-        // Набранное, пока список открыт, - быстрый поиск по его строкам.
-        match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
-                menu.filter.pop();
-                menu.refilter();
-                return self.redraw();
-            }
-            (Key::Named(NamedKey::Escape), _) => return self.close_menu(),
-            (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
-                menu.filter.push_str(text);
-                menu.refilter();
-                return self.redraw();
-            }
-            _ => {}
-        }
-        let count = menu.count();
-        let enter = matches!(key, Key::Named(NamedKey::Enter));
-        let moved = crate::editor::keys::pick(key, menu.picked, (count, FEW), true, |_| false);
-        match key {
-            // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
-            _ if count == 0 => return self.redraw(),
-            _ if let Some(picked) = moved => menu.picked = picked,
-            _ if enter => {
-                let aside = self.mouse.modifiers().shift_key();
-                self.choose_menu(None, aside);
-                return;
-            }
-            _ => return self.close_menu(),
-        }
-        // Выбранная строка остаётся видимой.
-        menu.scroll.show(menu.picked, FEW);
-        self.redraw();
-    }
-
-    /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список
-    /// закрывается. `false` - нажатие мимо списка: оно достаётся тому, что под указателем.
-    pub(crate) fn menu_click(&mut self) -> bool {
-        if self.surface.is_none() {
-            return false;
-        }
-        match self.menu_spot() {
-            Some(paint::PopupSpot::Filter(bit)) => {
-                self.toggle_usage(bit);
-
-                return true;
-            }
-            Some(paint::PopupSpot::Forget(row)) => {
-                self.forget_menu_row(row);
-
-                return true;
-            }
-            Some(paint::PopupSpot::Name) => return true,
-            None if self.over_menu() => return true,
-            _ => {}
-        }
-        let row = self.menu_row();
-        if row.is_none() {
-            self.close_menu();
-
-            return false;
-        }
-        self.choose_menu(row, self.mouse.modifiers().shift_key());
-
-        true
-    }
-
-    /// Открывает список `menu` вместо открытого; место, открывшее прежний, забывается. Ответ
-    /// сервера на прежний вопрос о вариантах ещё нужен, только если новый список - тоже они.
-    pub(crate) fn show_menu(&mut self, menu: Menu) {
-        self.drop_menu(!menu.completing());
-        self.chrome.menu = Some(menu);
-        self.redraw();
-    }
-
-    /// Закрывает открытый список любым путём; место, открывшее его, забывается.
-    pub(crate) fn close_menu(&mut self) {
-        if self.drop_menu(true).is_some() {
-            self.redraw();
-        }
-    }
-
-    /// Список дополнения без вариантов закрывается; ждущий ответ сервера ещё может его открыть.
-    pub(crate) fn fold_completion(&mut self) {
-        if self.chrome.menu.as_ref().is_some_and(Menu::completing) {
-            self.drop_menu(false);
-            self.redraw();
-        }
-    }
-
-    /// Выполняет строку `row` открытого списка (без неё - выбранную): клавиша, щелчок, Enter
-    /// в списке дополнения. Список закрывается.
-    pub(crate) fn choose_menu(&mut self, row: Option<usize>, aside: bool) {
-        if let Some(menu) = self.drop_menu(true) {
-            self.choose_item(menu, row, aside);
-        }
-    }
-
-    /// Убирает открытый список и отдаёт его; место, открывшее его, забывается. `cancel` - ответ
-    /// сервера на прежний вопрос о вариантах список уже не откроет.
-    fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
-        let menu = self.chrome.menu.take()?;
-        let opened = match menu.completing() {
-            true => crate::chrome::toggle_buttons::OpenOverlay::Completion,
-            false => crate::chrome::toggle_buttons::OpenOverlay::Menu,
-        };
-        self.chrome.forget_opener(opened);
-        if cancel && menu.completing() {
-            self.lsp.cancel(|asked| {
-                matches!(
-                    asked,
-                    crate::lsp::language_servers::PendingRequest::Complete(..)
-                )
-            });
-        }
-
-        Some(menu)
-    }
-}
-
 /// Слой всплывающего списка `menu` над редактором.
 pub(crate) fn paint_menu(
     painter: &mut paint::Painter,
@@ -479,7 +298,7 @@ pub(crate) fn paint_menu(
 }
 
 /// Клавиши цифр по месту: переключатели видов мест списка использований.
-const DIGITS: [winit::keyboard::KeyCode; 7] = {
+pub(crate) const DIGITS: [winit::keyboard::KeyCode; 7] = {
     use winit::keyboard::KeyCode::*;
     [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
 };

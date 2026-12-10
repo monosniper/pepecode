@@ -1,30 +1,23 @@
 //! Быстрые исправления сервера у курсора (`textDocument/codeAction`, `quickfix`) по Alt+Enter -
-//! `offer_fixes`; одно - сразу, несколько - списком выбора; правка действия (`WorkspaceEdit`,
+//! `offer_fixes`; списком выбора с лампочкой, даже одно; правка действия (`WorkspaceEdit`,
 //! без неё - `codeAction/resolve`) - тексту вкладки.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use lsp_types::{
     CodeAction, CodeActionContext, CodeActionKind, CodeActionOrCommand, CodeActionParams,
     Diagnostic, DocumentChangeOperation, DocumentChanges, OneOf, PartialResultParams,
     TextDocumentEdit, TextDocumentPositionParams, TextEdit, Uri, WorkDoneProgressParams,
-    WorkspaceEdit, request::CodeActionResolveRequest,
+    WorkspaceEdit,
 };
-use pepe_core::{Command, Cursor};
+use pepe_core::Cursor;
 
-use crate::app::App;
-use crate::chrome::menu::{Item, Kind as MenuKind, Menu};
-use crate::editor::commands::ScrollAfter;
-use crate::lsp::{
-    self,
-    language_servers::{Kind, PendingRequest, Question, send},
-};
-use crate::text::{Text, t};
+use crate::lsp::{self};
 
 /// Быстрое исправление: подпись и само действие сервера.
 pub(crate) struct Fix {
     pub(crate) title: String,
-    action: CodeAction,
+    pub(crate) action: CodeAction,
 }
 
 /// Файл, номер текста и место, о которых спросили исправления.
@@ -53,7 +46,7 @@ pub(crate) fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
 
 /// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
 /// операциями): места в единицах UTF-16 и текст, в порядке сервера.
-fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> {
+pub(crate) fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> {
     let changed = (edit.changes.as_ref()).and_then(|changes| changes.get(uri));
     let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
         Some(DocumentChanges::Edits(list)) => list.iter().collect(),
@@ -87,118 +80,6 @@ fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> 
         .collect()
 }
 
-impl App {
-    /// Alt+Enter: спрашивает у сервера быстрые исправления у курсора показанной вкладки с
-    /// замечаниями сервера под курсором. Сервер их не даёт - подсказка у курсора.
-    pub(crate) fn offer_fixes(&mut self) {
-        let index = self.tabs.active();
-        let Some(editor) = self
-            .tabs
-            .get(index)
-            .filter(|editor| editor.buffer().is_supported())
-        else {
-            return;
-        };
-        let service = (self.language(index))
-            .and_then(|language| Some((language, self.lsp.ready(language, false)?)))
-            .filter(|(_, service)| service.abilities.actions);
-        let Some((language, service)) = service else {
-            return self.nav_tip(t(Text::NothingToFix));
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Fixes(..)));
-        let mut question = Question::at(editor, language, Kind::Fixes(Vec::new()), editor.cursor());
-        let (line, column) = question.position;
-        let problems = (self.lang.problems).served_at(&question.file, Cursor { line, column });
-        question.kind = Kind::Fixes(problems);
-        send(service, question, Some(editor.buffer()));
-    }
-
-    /// Ответ об исправлениях у места `at` файла `file` с номером текста `revision`: одно
-    /// применяется, несколько - список выбора у курсора. Ответ о другом месте или тексте
-    /// отбрасывается.
-    pub(crate) fn answered_fixes(
-        &mut self,
-        (file, revision, at): FixesQuery,
-        result: Vec<CodeActionOrCommand>,
-    ) {
-        if !self.still_at(&file, revision, Some(at)) {
-            return;
-        }
-        let list = fixes(result);
-        if list.is_empty() {
-            return self.nav_tip(t(Text::NothingToFix));
-        }
-        // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
-        let Some(spot) = self.spot(at) else {
-            return;
-        };
-        let rows = (list.iter())
-            .map(|fix| Item {
-                sign: Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb)),
-                ..Item::plain(fix.title.clone(), "")
-            })
-            .collect();
-        let kind = MenuKind::Fixes((file, revision, at), list);
-        self.show_menu(Menu::new(spot, rows, kind));
-    }
-
-    /// Применяет исправление `fix`, спрошенное о месте `asking`; действие без правки сервер
-    /// достраивает (`codeAction/resolve`).
-    pub(crate) fn fix(&mut self, asking: FixesQuery, fix: Fix) {
-        if let Some(edit) = &fix.action.edit {
-            return self.apply_edit(&asking.0, asking.1, edit);
-        }
-        let language = self.language(self.tabs.active());
-        let Some(service) = language.and_then(|language| self.lsp.ready(language, false)) else {
-            return;
-        };
-        let id = (service.server).request::<CodeActionResolveRequest>(fix.action);
-        service
-            .asked
-            .insert(id, PendingRequest::Resolved(asking.0, asking.1));
-    }
-
-    /// Достроенное сервером действие для файла `file` с номером текста `revision`.
-    pub(crate) fn resolved(&mut self, file: PathBuf, revision: u64, action: Option<CodeAction>) {
-        if let Some(edit) = action.and_then(|action| action.edit) {
-            self.apply_edit(&file, revision, &edit);
-        }
-    }
-
-    /// Показан файл `file` с текстом `revision`, а курсор (если `at`) - на том же месте.
-    fn still_at(&self, file: &Path, revision: u64, at: Option<Cursor>) -> bool {
-        self.tabs.shown().is_some_and(|editor| {
-            let buffer = editor.buffer();
-
-            buffer.path() == file
-                && buffer.revision() == revision
-                && at.is_none_or(|at| editor.cursor() == at)
-        })
-    }
-
-    /// Правки `edit` показанного файла `file` с текстом `revision` - одним шагом отмены; правки
-    /// других файлов не применяются.
-    fn apply_edit(&mut self, file: &Path, revision: u64, edit: &WorkspaceEdit) {
-        if !self.still_at(file, revision, None) {
-            return;
-        }
-        let Some(editor) = self.tabs.shown() else {
-            return;
-        };
-        let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);
-        let mut edits: Vec<(usize, (Cursor, Cursor, String))> = (text_edits(edit, &lsp::uri(file)))
-            .into_iter()
-            .map(|(start, end, text)| (chars(start), chars(end), text))
-            .enumerate()
-            .collect();
-        // С конца к началу: правки на одном месте идут в порядке сервера.
-        edits.sort_by_key(|(order, (start, ..))| std::cmp::Reverse((*start, *order)));
-        let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        self.apply_silently(Command::Amend(edits), ScrollAfter::Stay);
-        self.redraw();
-    }
-}
-
 /// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с
 /// замечаниями сервера `problems` у него.
 pub(crate) fn params(
@@ -223,6 +104,10 @@ pub(crate) fn params(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chrome::menu::Kind as MenuKind;
+    use crate::editor::commands::ScrollAfter;
+    use crate::lsp::language_servers::PendingRequest;
+    use pepe_core::Command;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {

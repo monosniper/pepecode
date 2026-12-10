@@ -15,12 +15,12 @@ use crate::text::{Text, t};
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
-pub(super) const PHRASE: &str = t(Text::PhraseKind);
+pub(crate) const PHRASE: &str = t(Text::PhraseKind);
 /// Сокращение фразы - от двух до стольких букв.
 const ABBREVIATION: usize = 6;
 
 /// Для чего найдены фразы: файл, ревизия текста, строка и набранное.
-type PhraseKey = (PathBuf, u64, usize, String);
+pub(crate) type PhraseKey = (PathBuf, u64, usize, String);
 
 /// Фразы строк текста: фраза, отступ строки и сколько раз она так встретилась.
 type Table = HashMap<String, HashMap<usize, usize>>;
@@ -51,6 +51,33 @@ pub(crate) struct PhraseCache {
 /// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
 /// берутся из `phrasing` и считаются заново, только когда их текст изменился, фразы активной -
 /// когда курсор ушёл на другую строку или число строк изменилось.
+impl crate::lang::Lang {
+    /// Слова строк вокруг курсора `editor`, продолжающие `prefix`.
+    pub(crate) fn near_words(&mut self, editor: &Editor, prefix: &str) -> Vec<Item> {
+        words(editor, prefix, &mut self.phrasing.words)
+    }
+
+    /// Фразы кода показанной вкладки `tabs`, которые сокращает набранное `prefix` после
+    /// `before`; на тот же текст, строку и набор (`key`) - без пересчёта.
+    pub(crate) fn phrases(
+        &mut self,
+        tabs: &crate::editor::Tabs,
+        key: PhraseKey,
+        before: &str,
+        prefix: &str,
+    ) -> Vec<Item> {
+        if let Some((known, found)) = &self.phrasing.last
+            && *known == key
+        {
+            return found.clone();
+        }
+        let found = phrases(tabs, tabs.active(), &mut self.phrasing, before, prefix);
+        self.phrasing.last = Some((key, found.clone()));
+
+        found
+    }
+}
+
 pub(crate) fn phrases(
     tabs: &[Editor],
     active: usize,

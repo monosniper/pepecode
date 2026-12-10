@@ -1,51 +1,18 @@
 //! Клавиши нескольких курсоров: Alt+J, Shift+Alt+J, Ctrl+Alt+Shift+J, Ctrl+Alt+стрелки, Esc.
 
-use pepe_core::Command;
-use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
-
-use crate::{app::App, editor::commands::ScrollAfter};
-
-impl App {
-    /// Клавиша `key` на месте `place` для нескольких курсоров в показанном тексте; `true` -
-    /// клавиша взята. J - по месту клавиши: сочетание не зависит от раскладки.
-    pub(super) fn caret_key(&mut self, key: &Key, place: PhysicalKey) -> bool {
-        let busy = self.chrome.setup_shown()
-            || crate::project::welcome::is_welcome(&self.files, &self.tabs)
-            || self.busy.opening()
-            || self.files.browsing()
-            || self.find.listing();
-        let Some(editor) = self.tabs.shown().filter(|_| !busy) else {
-            return false;
-        };
-        let modifiers = self.mouse.modifiers();
-        let (ctrl, alt, shift) = (
-            modifiers.control_key(),
-            modifiers.alt_key(),
-            modifiers.shift_key(),
-        );
-        let j = alt && place == PhysicalKey::Code(KeyCode::KeyJ);
-        let command = match key {
-            _ if j && ctrl && shift => Command::SelectEvery,
-            _ if j && !ctrl && shift => Command::DropLast,
-            _ if j && !ctrl => Command::SelectNext,
-            Key::Named(NamedKey::ArrowUp) if ctrl && alt => Command::CaretLine(-1),
-            Key::Named(NamedKey::ArrowDown) if ctrl && alt => Command::CaretLine(1),
-            Key::Named(NamedKey::Escape) if editor.caret_count() > 1 => Command::SingleCaret,
-            _ => return false,
-        };
-        self.apply_silently(command, ScrollAfter::Reveal);
-
-        true
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pepe_core::Cursor;
     use winit::keyboard::ModifiersState;
 
-    use super::*;
+    use crate::app::App;
     use crate::app::tests::{text, with_tab};
+    use crate::editor::commands::ScrollAfter;
+    use pepe_core::Command;
+    use winit::keyboard::Key;
+    use winit::keyboard::KeyCode;
+    use winit::keyboard::NamedKey;
+    use winit::keyboard::PhysicalKey;
 
     fn press(app: &mut App, modifiers: ModifiersState, key: Key, place: KeyCode) -> bool {
         app.mouse.modifiers_changed(modifiers);

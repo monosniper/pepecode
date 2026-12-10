@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
-use crate::paint::{Button, EmptyItem, HeadSpot, Target, Zone};
-use crate::{app::App, search::prompt::PromptKind};
+use crate::paint::{Button, EmptyItem, HeadSpot, Target};
+use crate::search::prompt::PromptKind;
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Clone, Copy, PartialEq)]
@@ -47,83 +47,8 @@ pub(crate) fn closes(
     }
 }
 
-impl App {
-    /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
-    pub(crate) fn opened_now(&self) -> Option<OpenOverlay> {
-        match () {
-            _ if let Some(menu) = &self.chrome.menu => match menu.completing() {
-                true => Some(OpenOverlay::Completion),
-                false => Some(OpenOverlay::Menu),
-            },
-            _ if let Some(prompt) = self.find.prompt() => Some(OpenOverlay::Prompt(prompt.ask)),
-            _ if self.chrome.setup.shown.is_some() => Some(OpenOverlay::Setup),
-            _ if self.find.listing() => Some(OpenOverlay::Listing),
-            _ => None,
-        }
-    }
-
-    /// Нажатие `act` по месту под указателем: если это место открыло то, что открыто сейчас,
-    /// оно закрывается вместо нажатия; если нажатие что-то открыло - место запоминается.
-    pub(crate) fn toggling(&mut self, act: impl FnOnce(&mut Self)) {
-        self.toggling_from(source_under(self.mouse.hovered_target()), act);
-    }
-
-    /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
-    /// закрывает открытое им меню.
-    pub(crate) fn right_press(&mut self) {
-        match self.mouse.zone() {
-            Zone::Tabs => self.toggling(Self::tab_menu),
-            Zone::Panel => self.toggling(Self::tree_menu),
-            Zone::Pane if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
-                self.recent_menu()
-            }
-            Zone::Pane if self.chrome.setup.shown.is_none() => {
-                // Место в тексте не важно: повторное нажатие в текст закрывает меню.
-                let source = (self.mouse.hovered_target() == Target::Text).then_some(Source::Text);
-                self.toggling_from(source, Self::open_menu);
-            }
-            _ => {}
-        }
-    }
-
-    /// `toggling` для нажатия на место `source`.
-    fn toggling_from(&mut self, source: Option<Source>, act: impl FnOnce(&mut Self)) {
-        let before = self.opened_now();
-        if closes(self.chrome.opener, source, before) {
-            self.chrome.opener = None;
-            if let Some(opened) = before {
-                self.close_opened(opened);
-            }
-            return;
-        }
-        let opener = self.chrome.opener;
-        act(self);
-        let after = self.opened_now();
-        // Открытое заменили тем же видом (другое меню): прежнее место забыто при замене.
-        let replaced = self.chrome.opener != opener;
-        self.chrome.opener = match (source, after) {
-            (Some(source), Some(after)) if Some(after) != before || replaced => {
-                Some((source, after))
-            }
-            (_, after) if after == before => self.chrome.opener,
-            _ => None,
-        };
-    }
-
-    /// Закрывает открытое `opened`.
-    fn close_opened(&mut self, opened: OpenOverlay) {
-        match opened {
-            OpenOverlay::Menu | OpenOverlay::Completion => self.close_menu(),
-            OpenOverlay::Prompt(_) => self.dismiss(),
-            OpenOverlay::Setup => self.close_setup(),
-            OpenOverlay::Listing => self.close_listing(),
-        }
-        self.redraw();
-    }
-}
-
 /// Нажимаемое место под указателем, которое может что-то открыть.
-fn source_under(hot: Target) -> Option<Source> {
+pub(crate) fn source_under(hot: Target) -> Option<Source> {
     match hot {
         Target::Title(button) => Some(Source::Title(button)),
         Target::Head(spot) => Some(Source::Head(spot)),
@@ -140,6 +65,7 @@ fn source_under(hot: Target) -> Option<Source> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paint::Zone;
 
     #[test]
     fn the_same_button_closes_what_it_opened() {

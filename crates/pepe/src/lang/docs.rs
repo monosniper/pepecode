@@ -6,33 +6,29 @@
 
 use std::sync::Arc;
 
-use pepe_core::{Buffer, Command, Editor};
+use pepe_core::{Buffer, Editor};
 
-use crate::{app::App, editor::commands::ScrollAfter};
-use crate::{
-    lang::{docblock, syntax::Language},
-    paint,
-};
+use crate::{lang::docblock, paint};
 
 /// Докблоки файла и их вид.
 #[derive(Default)]
 pub(crate) struct Docs {
     /// Номер текста, по которому найдены блоки.
-    revision: Option<u64>,
+    pub(crate) revision: Option<u64>,
     pub(crate) blocks: Arc<Vec<paint::DocBlock>>,
     /// Весь файл показан исходным текстом.
-    raw: bool,
+    pub(crate) raw: bool,
     /// Блоки оформлены после открытия или возврата к оформленному виду.
-    started: bool,
+    pub(crate) started: bool,
     /// Ширина области, масштаб, размер кода (по нему кегль блока) и номер текста, при которых
     /// посчитаны высоты блоков.
-    laid: Option<(usize, u32, u32, u64)>,
+    pub(crate) laid: Option<(usize, u32, u32, u64)>,
     /// Ширина области и масштаб прошлого кадра: по ним считается высота блока при щелчке.
-    room: Option<(usize, f32)>,
+    pub(crate) room: Option<(usize, f32)>,
 }
 
 /// Докблоки текста `buffer` с их разметкой.
-fn blocks(buffer: &Buffer) -> Vec<paint::DocBlock> {
+pub(crate) fn blocks(buffer: &Buffer) -> Vec<paint::DocBlock> {
     let line = |index| buffer.line(index, 0..buffer.line_len(index));
     let found = docblock::find((0..buffer.line_count()).map(line));
 
@@ -50,124 +46,10 @@ fn blocks(buffer: &Buffer) -> Vec<paint::DocBlock> {
 }
 
 /// Показан ли блок `block` оформленным в редакторе `editor`.
-fn rendered(editor: &Editor, block: &paint::DocBlock) -> bool {
+pub(crate) fn rendered(editor: &Editor, block: &paint::DocBlock) -> bool {
     (editor.folds())
         .iter()
         .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
-}
-
-impl App {
-    /// Оформляются ли докблоки вкладки `index`: файл чужой библиотеки на языке с докблоками.
-    fn documented(&self, index: usize) -> bool {
-        let languages = [
-            Language::Php,
-            Language::JavaScript,
-            Language::TypeScript,
-            Language::Tsx,
-        ];
-        let library = pepe_core::is_outside_project(
-            self.tabs[index].buffer().path(),
-            self.files.tree().root(),
-        );
-
-        library && (self.language(index)).is_some_and(|language| languages.contains(&language))
-    }
-
-    /// Перед кадром: докблоки вкладки `index` найдены по нынешнему тексту, высоты оформленных
-    /// посчитаны по ширине области `width`; после открытия оформляются все, кроме блока под
-    /// курсором.
-    pub(crate) fn lay_docs(&mut self, index: usize, width: usize, scale: f32) {
-        if index >= self.tabs.len() || !self.documented(index) {
-            return;
-        }
-        let zoom = self.chrome.settings().code_zoom().to_bits();
-        let editor = &mut self.tabs[index];
-        let revision = editor.buffer().revision();
-        let known = self
-            .lang
-            .text_facts
-            .entry(editor.buffer().path().to_owned());
-        let docs = &mut known.or_default().docs;
-        if docs.revision != Some(revision) {
-            docs.blocks = Arc::new(blocks(editor.buffer()));
-            docs.revision = Some(revision);
-        }
-        docs.room = Some((width, scale));
-        let key = (width, scale.to_bits(), zoom, revision);
-        if docs.raw || (docs.started && docs.laid == Some(key)) {
-            return;
-        }
-        let start = !std::mem::replace(&mut docs.started, true);
-        docs.laid = Some(key);
-        let cursor = editor.cursor().line;
-        for block in docs.blocks.iter() {
-            let open = (block.head + 1..=block.last).contains(&cursor);
-            if (start && !open) || rendered(editor, block) {
-                let rows = self.painter.doc_rows(editor, block, width, scale);
-                let (head, last) = (block.head, block.last);
-                editor.apply(Command::Tall { head, last, rows });
-            }
-        }
-    }
-
-    /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
-    /// показывается исходным текстом, исходный - оформленным.
-    pub(crate) fn toggle_doc(&mut self, line: usize) {
-        let Some(editor) = self.tabs.get(self.tabs.active()) else {
-            return;
-        };
-        let Some(docs) =
-            (self.lang.text_facts.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
-        else {
-            return;
-        };
-        let Some(block) = docs.blocks.iter().find(|block| block.head == line).cloned() else {
-            return;
-        };
-        let Some((width, scale)) = docs.room else {
-            return;
-        };
-        // Один блок оформленным - файл больше не весь текстом; высоты остальных не пересчитаны.
-        (docs.raw, docs.started, docs.laid) = (false, true, None);
-        let command = match rendered(editor, &block) {
-            true => Command::Fold(block.head, block.last),
-            false => Command::Tall {
-                head: block.head,
-                last: block.last,
-                rows: self.painter.doc_rows(editor, &block, width, scale),
-            },
-        };
-        self.apply_silently(command, ScrollAfter::Stay);
-    }
-
-    /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
-    pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
-        let editor = self.tabs.shown()?;
-        let docs = &self.lang.text_facts.get(editor.buffer().path())?.docs;
-
-        (self.documented(self.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
-    }
-
-    /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
-    pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.tabs.shown_mut() else {
-            return;
-        };
-        let Some(docs) =
-            (self.lang.text_facts.get_mut(editor.buffer().path())).map(|known| &mut known.docs)
-        else {
-            return;
-        };
-        (docs.raw, docs.started, docs.laid) = (raw, false, None);
-        if raw {
-            for block in docs.blocks.iter() {
-                if rendered(editor, block) {
-                    editor.apply(Command::Fold(block.head, block.last));
-                }
-            }
-        }
-        self.redraw();
-    }
 }
 
 #[cfg(test)]
@@ -177,10 +59,14 @@ mod tests {
     use pepe_core::{Cursor, Motion};
 
     use super::*;
+    use crate::app::App;
+    use crate::editor::commands::ScrollAfter;
+    use crate::lang::syntax::Language;
     use crate::{
         app::tests::{text, with_tab},
         lang::code_nav::LinkTarget,
     };
+    use pepe_core::Command;
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 

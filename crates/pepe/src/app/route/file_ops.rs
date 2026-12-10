@@ -1,0 +1,471 @@
+//! Маршрутизация к действиям с файлами: создание, переименование, корзина, итоги.
+
+use std::{
+    fs,
+    fs::OpenOptions,
+    io,
+    path::{Path, PathBuf},
+};
+
+use pepe_core::{Buffer, Command, Editor};
+
+use crate::{
+    app::{App, Event, FileEvent},
+    chrome::settings,
+    files::{
+        file_moves::{CollisionPolicy, Job, Transfer},
+        file_ops::{
+            FileOpResult,
+            naming::{name, refusal, stem},
+        },
+        file_undo::{Step, about, mark},
+        save::Stamp,
+    },
+    infra::{util, util::moved},
+    search::prompt::{Prompt, PromptKind},
+    text::{Phrase, Text, t},
+    vcs::Git,
+};
+
+impl App {
+    /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
+    /// попадает сделанное вне его: в терминале или другой программой.
+    pub(crate) fn sync(&mut self) {
+        if self.files.has_project() {
+            let open = self.files.tree().nodes().iter().filter(|node| node.open);
+            let dirs = std::iter::once(self.files.tree().root().to_owned())
+                .chain(open.map(|node| node.path.clone()))
+                .collect();
+            self.list_all(dirs);
+        }
+        let tabs: Vec<usize> = (0..self.tabs.len()).collect();
+        self.recheck_all(&tabs);
+        self.git(Git::Heads);
+        self.git(Git::StatusSoon);
+    }
+
+    /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
+    /// не правили и несохранённых правок в ней нет.
+    /// С `force` текст заменяется и при несохранённых правках: их выбрали стереть.
+    pub(crate) fn reloaded(
+        &mut self,
+        buffer: Buffer,
+        state: u64,
+        stamp: Option<Stamp>,
+        force: bool,
+    ) {
+        let Some(index) = self.tabs.index_of(buffer.path()) else {
+            return;
+        };
+        let editor = &self.tabs[index];
+        let kept = editor.state() != state || editor.is_dirty();
+        if kept && !force {
+            return;
+        }
+        self.file_ops.forget_disk(buffer.path());
+        // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
+        // сохранении предупредит, что файл изменён.
+        self.file_ops.set_stamp(buffer.path(), stamp);
+        // Тот же текст (`touch`, форматтер без перемен) история отмены и свёртки переживают.
+        if self.tabs[index].buffer().same_text(&buffer) {
+            return;
+        }
+        // Вкладка остаётся с прежним текстом, а отметка новая: файл не перечитывается на каждое
+        // событие диска.
+        if !buffer.is_supported() {
+            let name = buffer.path().display();
+
+            return self.show_notice(Phrase::NoLongerText(&name).to_string());
+        }
+        log!("перечитан с диска {}", buffer.path().display());
+        self.tabs[index].apply(Command::Reload(buffer));
+        self.text_changed(index);
+        self.ask_blame(index);
+        if settings::path().as_deref() == Some(self.tabs[index].buffer().path()) {
+            self.configure(index);
+        }
+        if index == self.tabs.active() {
+            // Вхождения поиска относились к прежнему тексту.
+            if self.find.asking(&[PromptKind::Find]) {
+                self.dismiss();
+            }
+            self.painter.forget_rows();
+            self.redraw();
+        }
+    }
+
+    /// Delete в панели файлов: окошко спрашивает, убрать ли выбранное в корзину. Файл с
+    /// несохранёнными правками не удаляется.
+    pub(crate) fn trash(&mut self) {
+        let node = self
+            .files
+            .tree()
+            .selected()
+            .and_then(|row| self.files.tree().nodes().get(row));
+        let Some((path, name, dir)) =
+            node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
+        else {
+            return;
+        };
+        let dirty = self
+            .tabs
+            .iter()
+            .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(&path));
+        if dirty {
+            return self.show_notice(Phrase::UnsavedIn(&name).to_string());
+        }
+        self.ask_trash(path, dir);
+    }
+
+    /// Убирает `path` в корзину в фоновом потоке.
+    pub(crate) fn trash_now(&mut self, path: PathBuf) {
+        self.file(move || {
+            let id = crate::platform::trash(&path)?;
+            let undo = id.map(|id| Step::Restore {
+                path: path.clone(),
+                id,
+            });
+            Ok(FileOpResult::Trashed(path, undo.into_iter().collect()))
+        });
+    }
+
+    /// Выполняет работу с диском в фоновом потоке; итог приходит событием `FileOp`.
+    pub(crate) fn file(
+        &mut self,
+        work: impl FnOnce() -> Result<FileOpResult, String> + Send + 'static,
+    ) {
+        let proxy = self.proxy.clone();
+        proxy.spawn(move || Event::File(FileEvent::FileOp(work())));
+        self.redraw();
+    }
+
+    /// Читает заново ближайший показанный в дереве каталог над `path`: после создания,
+    /// переименования или удаления. Новые промежуточные каталоги лежат под ним.
+    pub(crate) fn reread_parent_dir(&mut self, path: &Path) {
+        let root = self.files.tree().root();
+        let shown = |dir: &Path| {
+            dir == root
+                || (self.files.tree().nodes().iter()).any(|node| node.open && node.path == dir)
+        };
+        let nearest = (path.ancestors().skip(1))
+            .take_while(|dir| dir.starts_with(root))
+            .find(|dir| shown(dir));
+        if let Some(dir) = nearest.map(Path::to_owned) {
+            self.list_all(vec![dir]);
+        }
+    }
+
+    /// Работа с диском завершена: дерево и вкладки приводятся к новому состоянию диска.
+    pub(crate) fn file_op_done(&mut self, filed: FileOpResult) {
+        match filed {
+            FileOpResult::Created(path, dir, undo) => {
+                log!("создан {}", path.display());
+                let what = Phrase::Act {
+                    act: Text::ActCreating,
+                    name: &util::name(&path),
+                }
+                .to_string();
+                self.file_ops.record(what, undo);
+                self.close_name();
+                self.reread_parent_dir(&path);
+                self.files.choose(path.clone());
+                if !dir {
+                    self.go(path, None);
+                }
+            }
+            FileOpResult::DestinationsChecked(transfer) => self.proceed(transfer),
+            FileOpResult::Transferred {
+                copy,
+                pairs,
+                failed,
+                undo,
+            } => {
+                let what = match (copy, &pairs[..]) {
+                    (true, _) => about(Text::ActCopying, &pairs),
+                    (false, [(old, new)]) if old.parent() == new.parent() => {
+                        about(Text::ActRenaming, &pairs)
+                    }
+                    (false, _) => about(Text::ActMoving, &pairs),
+                };
+                self.file_ops.record(what, undo);
+                for (old, new) in &pairs {
+                    match copy {
+                        true => log!("скопирован {} в {}", old.display(), new.display()),
+                        false => {
+                            log!("перенесён {} в {}", old.display(), new.display());
+                            self.follow_move(old, new);
+                            self.reread_parent_dir(old);
+                        }
+                    }
+                    self.reread_parent_dir(new);
+                }
+                // Открытый поиск файла по имени ищет уже среди новых путей.
+                if !pairs.is_empty() && self.find.asking(&[PromptKind::File]) {
+                    self.index();
+                }
+                self.files
+                    .choose_all(pairs.into_iter().map(|(_, new)| new).collect());
+                match failed.is_empty() {
+                    true => self.close_name(),
+                    false => self.refused(failed.join("; ")),
+                }
+            }
+            FileOpResult::Undone(ran) => self.undone(ran),
+            FileOpResult::Trashed(path, undo) => {
+                log!("убран в корзину {}", path.display());
+                let what = Phrase::Act {
+                    act: Text::ActDeleting,
+                    name: &util::name(&path),
+                }
+                .to_string();
+                self.file_ops.record(what, undo);
+                // Вкладка, в которой за время удаления появились правки, остаётся: её текст
+                // больше нигде не лежит.
+                let gone = |editor: &Editor| {
+                    !editor.is_dirty() && editor.buffer().path().starts_with(&path)
+                };
+                let doomed: Vec<PathBuf> = (self.tabs.iter())
+                    .filter(|editor| gone(editor))
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .collect();
+                if !doomed.is_empty() {
+                    self.drop_tabs(&doomed);
+                }
+                self.reread_parent_dir(&path);
+            }
+        }
+        self.redraw();
+    }
+
+    /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
+    /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
+    pub(crate) fn follow_move(&mut self, old: &Path, new: &Path) {
+        self.history.moved(old, new);
+        self.session.places_moved(old, new);
+        (self.files).moved(old, new, |path| moved(path, old, new));
+        // Найденное в панели ведёт к новому пути.
+        self.find.hits_moved(|path| moved(path, old, new));
+        for index in 0..self.tabs.len() {
+            let path = self.tabs[index].buffer().path().to_owned();
+            let Some(moved) = moved(&path, old, new) else {
+                continue;
+            };
+            // Вид и отметка диска переезжают на новый путь, остальное о прежнем
+            // забывается и для нового считается заново.
+            self.viewers.moved(&path, moved.clone());
+            self.file_ops.move_stamp(&path, moved.clone());
+            self.forget_path(&path);
+            // Замечания проверок прежнего пути снимаются: новый путь проверяется
+            // заново из `text_changed`.
+            self.lang.forget_checked_file(&path);
+            self.remap_problems(&path);
+            self.tabs[index].apply(Command::Retarget(moved));
+            self.text_changed(index);
+            self.ask_blame(index);
+            self.ask_diff(index);
+        }
+    }
+
+    /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
+    pub(crate) fn saved(
+        &mut self,
+        saved: Vec<(PathBuf, Result<u64, crate::files::save::SaveError>)>,
+    ) -> Option<String> {
+        let (written, asked, failure) = crate::chrome::status::tally(saved);
+        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
+        // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
+        for (path, refused) in asked {
+            match refused {
+                crate::files::save::SaveError::Unencodable(sign) => self.unencodable(path, sign),
+                _ => {
+                    let changed = crate::files::disk_changes::DiskChange::Changed;
+                    self.file_ops.disk_changed(path, changed);
+                }
+            }
+        }
+        let mut clean = Vec::new();
+        for (path, state) in written {
+            // Вкладку закрыли, пока файл писался.
+            let Some(index) = self.tabs.index_of(&path) else {
+                continue;
+            };
+            self.tabs[index].apply(Command::Saved(state));
+            log!("записан {}", path.display());
+            // Записанный текст и есть файл на диске: вопрос о нём снят.
+            self.file_ops.forget_disk(&path);
+            self.check_soon(index);
+            // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
+            self.review.stale(Some(std::slice::from_ref(&path)));
+            self.git(Git::StatusSoon);
+            self.ask_blame(index);
+            // Правка, набранная за время записи, на диск не попала: настройки применит её
+            // сохранение.
+            let written = !self.tabs[index].is_dirty();
+            if written && settings::path().as_deref() == Some(&path) {
+                self.configure(index);
+            }
+            if written {
+                clean.push(path);
+            }
+        }
+        self.project(crate::project::welcome::Project::Rescue(
+            crate::project::rescue::Rescue::Saved(clean),
+        ));
+        self.redraw();
+
+        failure
+    }
+}
+
+impl App {
+    /// Новый файл или папка (`folder`): поле имени в строке дерева под выбранным каталогом
+    /// (каталогом выбранного файла, корнем); свёрнутый каталог раскрывается.
+    pub(crate) fn ask_create(&mut self, folder: bool) {
+        if !self.files.has_project() {
+            return;
+        }
+        self.dismiss();
+        let base = self.files.base();
+        let row = self
+            .files
+            .tree()
+            .nodes()
+            .iter()
+            .position(|node| node.path == base);
+        match row {
+            Some(row) => {
+                if !self.files.tree().nodes()[row].open
+                    && let Some(dir) = self.files.fold(row)
+                {
+                    self.list(dir, false);
+                }
+                self.files.select(row);
+                // Под каталогом - строки поля и ошибки.
+                let page = self.tree_page();
+                self.files.reveal(page - 2.0, 0.0);
+            }
+            None => {
+                let (top, page) = (self.files.tree().top(), self.tree_page());
+                self.files.scroll_rows(-top, page);
+            }
+        }
+        self.file_ops.name_in(base, folder);
+        self.hide_listing();
+        self.open_prompt(Prompt::new(PromptKind::Create, String::new()));
+        self.redraw();
+    }
+
+    /// Shift+F6 в панели файлов: поле нового имени в строке выбранного, имя без расширения
+    /// выделено.
+    pub(crate) fn ask_rename(&mut self) {
+        let node = self
+            .files
+            .tree()
+            .selected()
+            .and_then(|row| self.files.tree().nodes().get(row));
+        let Some((path, name, dir)) =
+            node.map(|node| (node.path.clone(), node.name().into_owned(), node.dir))
+        else {
+            return;
+        };
+        self.dismiss();
+        self.file_ops.name_in(path, false);
+        let mut prompt = Prompt::new(PromptKind::Rename, name);
+        prompt.field.anchor = Some(0);
+        prompt.field.caret = stem(&prompt.field.text, dir);
+        self.open_prompt(prompt);
+        self.redraw();
+    }
+
+    /// Enter в поле имени: создаёт файл или папку в фоне; имя с косой чертой в конце - папка,
+    /// косая черта внутри - вложенные папки. Занятое имя и негодное - ошибкой под полем.
+    pub(crate) fn create(&mut self) {
+        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
+            return;
+        };
+        let Some(name) = name(&typed, true) else {
+            return self.refuse(&typed);
+        };
+        let (target, folder) = self.file_ops.naming();
+        let (path, dir) = (target.join(name), folder || typed.ends_with('/'));
+        if self.files.in_tree(&path) {
+            return self.refuse_taken(&path);
+        }
+        self.file(move || {
+            let top = (path.ancestors())
+                .take_while(|path| path.symlink_metadata().is_err())
+                .last()
+                .unwrap_or(&path)
+                .to_owned();
+            let made = if dir {
+                fs::create_dir_all(&path)
+            } else {
+                (path.parent().map_or(Ok(()), fs::create_dir_all))
+                    .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
+                    .map(|_| ())
+            };
+
+            made.map(|()| {
+                let mark = mark(&top);
+                FileOpResult::Created(path.clone(), dir, vec![Step::Trash { path: top, mark }])
+            })
+            .map_err(|error| refusal(&path, &error))
+        });
+    }
+
+    /// Enter в поле нового имени: переименование - перенос в ту же папку под новым именем.
+    pub(crate) fn rename(&mut self) {
+        let Some(typed) = self.find.prompt().map(|prompt| prompt.field.text.clone()) else {
+            return;
+        };
+        let Some(name) = name(&typed, false) else {
+            return self.refuse(&typed);
+        };
+        let old = self.file_ops.naming().0.to_owned();
+        let new = old.with_file_name(name);
+        if new == old {
+            return self.dismiss();
+        }
+        if self.files.in_tree(&new) {
+            return self.refuse_taken(&new);
+        }
+        let jobs = vec![Job {
+            from: old,
+            to: new,
+            take: CollisionPolicy::Free,
+        }];
+        self.relocate(Transfer { copy: false, jobs });
+    }
+
+    /// Сделанное полем имени готово: поле закрывается, если оно ещё открыто.
+    pub(crate) fn close_name(&mut self) {
+        if self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
+            self.dismiss();
+        }
+    }
+
+    /// Негодное имя `typed`: ошибка под полем.
+    pub(crate) fn refuse(&mut self, typed: &str) {
+        self.file_ops.name_error(Some(match typed.is_empty() {
+            true => t(Text::NeedName).into(),
+            false => Phrase::BadName(&typed).to_string(),
+        }));
+        self.redraw();
+    }
+
+    pub(crate) fn refuse_taken(&mut self, path: &Path) {
+        let error = io::Error::from(io::ErrorKind::AlreadyExists);
+        self.file_ops.name_error(Some(refusal(path, &error)));
+        self.redraw();
+    }
+
+    /// Отказ создать или переименовать: под полем имени, если оно ещё открыто, иначе - в
+    /// строке статуса.
+    pub(crate) fn refused(&mut self, error: String) {
+        if !self.find.asking(&[PromptKind::Create, PromptKind::Rename]) {
+            return self.fail(error);
+        }
+        self.file_ops.name_error(Some(error));
+        self.redraw();
+    }
+}

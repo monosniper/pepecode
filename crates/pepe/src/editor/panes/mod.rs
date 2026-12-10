@@ -4,18 +4,7 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use pepe_core::Cursor;
-
-use crate::paint;
-use crate::{
-    app::App,
-    editor::{
-        layout::layout,
-        layout::{other_layout, scale},
-    },
-};
-
-mod tab_drag;
+pub(crate) mod tab_drag;
 
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
@@ -244,132 +233,6 @@ impl Panes {
     }
 }
 
-impl App {
-    /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
-    pub(crate) fn halve(&mut self) {
-        let other = (self.tabs.panes.shown_other()).and_then(|other| self.tabs.list.get(other));
-        self.split.halves = other.map(|_| paint::PaneSplit {
-            share: self.tabs.panes.share,
-            right: self.tabs.panes.right(self.tabs.active),
-        });
-        self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
-        self.split.other_crumbs =
-            (self.tabs.panes.shown_other()).is_some_and(|other| self.has_crumbs(other));
-        if let Some(halves) = self.split.halves {
-            self.painter.side(halves.right);
-        }
-    }
-
-    /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
-    pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
-        let Some(other) = self.tabs.panes.shown_other() else {
-            return;
-        };
-        if right.is_some_and(|right| right == self.tabs.panes.right(self.tabs.active)) {
-            return;
-        }
-        self.switch_tab(other);
-    }
-
-    /// Переносит вкладку `index` в другую панель (`to` - в правую или левую, `None` - в
-    /// соседнюю); клавиши переходят к ней.
-    pub(crate) fn move_tab_to_other_pane(&mut self, index: usize, to: Option<bool>) {
-        self.move_tab(|panes, tabs, active| panes.move_to_other_pane(tabs, active, index, to));
-    }
-
-    /// Единственный путь перестановки вкладок между панелями и внутри них: `step` меняет
-    /// порядок, панели и показанные; затем призрак остаётся у своей вкладки, сдвиги соседей
-    /// обнуляются, клавиши уходят редактору, раскладка панелей и ряды - по новому порядку.
-    /// `false` - `step` ничего не изменил.
-    fn move_tab(
-        &mut self,
-        step: impl FnOnce(&mut Panes, &mut Vec<pepe_core::Editor>, &mut usize) -> bool,
-    ) -> bool {
-        let ghost = (self.tabs.tab_animation.ghost).and_then(|(index, at)| {
-            Some((self.tabs.list.get(index)?.buffer().path().to_owned(), at))
-        });
-        if !step(
-            &mut self.tabs.panes,
-            &mut self.tabs.list,
-            &mut self.tabs.active,
-        ) {
-            return false;
-        }
-        self.tabs.tab_animation.shifts.fill((0.0, 0.0));
-        self.tabs.tab_animation.ghost =
-            ghost.and_then(|(path, at)| Some((self.tabs.index_of(&path)?, at)));
-        self.focus(false);
-        self.reset_for_shown_file();
-        self.arrange();
-
-        true
-    }
-
-    /// Показывает файл `path` в соседней панели с курсором на месте `place` (`utf16` - место из
-    /// ответа языкового сервера): открытый в той же панели переезжает, ещё не открытый встанет
-    /// в соседнюю, когда прочитается.
-    pub(crate) fn go_aside(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
-        let how = crate::editor::jump::JumpOptions {
-            utf16,
-            aside: true,
-            skip_history: false,
-        };
-        self.go_to(path, place, how);
-    }
-
-    /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
-    /// же, где клавиши, - вкладка переезжает. Номер вкладки после этого.
-    pub(crate) fn aside_open(&mut self, index: usize) -> usize {
-        let path = self.tabs.list[index].buffer().path().to_owned();
-        let asked = self
-            .tabs
-            .panes
-            .aside
-            .take_if(|aside| *aside == path)
-            .is_some();
-        if asked && self.tabs.panes.right(index) == self.tabs.panes.right(self.tabs.active) {
-            self.move_tab_to_other_pane(index, None);
-        }
-
-        self.tabs.index_of(&path).unwrap_or(index)
-    }
-
-    /// Раскладка вслед за сменой показанной вкладки или панели: колонки, предпросмотр, ряды
-    /// вкладок и место под указателем.
-    pub(crate) fn arrange(&mut self) {
-        self.derive();
-        self.point();
-        self.update_cursor_icon();
-    }
-
-    /// Граница между панелями ведёт к точке `x` окна.
-    pub(crate) fn pull_panes(&mut self, x: f64) {
-        let Some(window) = self.surface.as_ref().map(|surface| surface.window()) else {
-            return;
-        };
-        let layout = layout(window, self.split);
-        let (own, other) = (layout.own, layout.other);
-        let gap = paint::pane_gap(&layout).map_or(0, |(_, gap)| gap) as f64;
-        let left = own.left.min(other.left) as f64;
-        let room = (own.width + other.width) as f64;
-        let share = ((x - left - gap / 2.0) / room.max(1.0)) as f32;
-        self.tabs.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
-        window.request_redraw();
-    }
-
-    /// Ширина левой панели при масштабе 1 для подписи у границы.
-    pub(crate) fn left_pane_width(&self) -> Option<usize> {
-        let window = self.screen()?;
-        let layout = layout(window, self.split);
-        let left = match layout.own.left < layout.other.left {
-            true => layout.own,
-            false => other_layout(window, self.split)?.own,
-        };
-
-        Some((left.width as f32 / scale(window, self.split)).round() as usize)
-    }
-}
-
 /// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
 /// та же, что была, а после закрытия показанной - её правая соседка или последняя.
 fn after_close(active: usize, closed: usize, left: usize) -> usize {
@@ -419,6 +282,8 @@ impl crate::editor::Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
+    use crate::paint;
 
     /// Окно без дисплея с вкладками файлов `names` по порядку.
     fn with_tabs(names: &[&str]) -> App {

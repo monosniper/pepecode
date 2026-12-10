@@ -168,6 +168,35 @@ impl Lang {
         }
     }
 
+    /// Подсказки в коде включены или выключены: известные забываются.
+    pub(crate) fn forget_inlays(&mut self) {
+        for known in self.text_facts.values_mut() {
+            known.inlays = crate::lang::inlays::Inlays::default();
+        }
+    }
+
+    /// Потоки подсветки и цветов кусков - новые (поставлены грамматики).
+    pub(crate) fn restart_parsing(&mut self, syntax: Sender<Request>, pieces: Sender<pieces::Ask>) {
+        (self.syntax, self.pieces) = (Some(syntax), pieces);
+    }
+
+    /// Текст - потоку подсветки; `false` - поток завершён паникой (она уже в логе): новые
+    /// просьбы не шлются, а прежние цвета и знаки снимаются, иначе разошлись бы с текстом.
+    pub(crate) fn parse(&mut self, request: Request) -> bool {
+        let Some(syntax) = self.syntax.as_ref() else {
+            return true;
+        };
+        if syntax.send(request).is_ok() {
+            return true;
+        }
+        self.syntax = None;
+        self.text_facts.values_mut().for_each(|parsed| {
+            parsed.forget_syntax();
+        });
+
+        false
+    }
+
     /// Вкладки файла `path` больше нет: всё известное о его тексте забывается. Замечания своих
     /// проверок остаются: они о файле на диске.
     pub(crate) fn forget_file(&mut self, path: &Path) {

@@ -26,7 +26,7 @@ pub(crate) type Encodings = HashMap<PathBuf, Encoding>;
 /// Строки проекта `root`, где есть искомое, и есть ли их больше показанных. Текст открытых
 /// файлов не в UTF-8 читается в кодировке вкладки (`encodings`).
 /// `stale` - поиск устарел: работа бросается.
-pub(super) fn search(
+pub(crate) fn search(
     root: &Path,
     query: &Query,
     encodings: &Encodings,
@@ -39,7 +39,7 @@ pub(super) fn search(
 
 /// Файлы проекта `root` для поиска, пути от корня: в репозитории git - отслеживаемые
 /// и неотслеживаемые не из `.gitignore`, без git - обход каталогов.
-pub(super) fn project_files(root: &Path, stale: &(dyn Fn() -> bool + Sync)) -> Vec<PathBuf> {
+pub(crate) fn project_files(root: &Path, stale: &(dyn Fn() -> bool + Sync)) -> Vec<PathBuf> {
     let listed = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
     let Ok(listed) = crate::vcs::git::output(root, &listed, LOCAL) else {
         let mut files = Vec::new();
@@ -108,7 +108,7 @@ pub(super) fn look_all(
 /// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
 /// знака. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
 /// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
-pub(super) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
+pub(crate) fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
     let word = pepe_core::is_word;
     let length = text.chars().count();
     if length < 4 || !text.chars().all(word) {

@@ -1,5 +1,6 @@
 //! Файлы: запись на диск, кодировка, панель файлов, создание, перенос, удаление, отмена действий с файлами, изменения на диске.
 
+pub(crate) mod commands;
 pub(crate) mod disk_changes;
 pub(crate) mod encodings;
 pub(crate) mod file_moves;

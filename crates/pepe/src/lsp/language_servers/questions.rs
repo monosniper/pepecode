@@ -29,7 +29,7 @@ pub(crate) fn ask(service: &mut Service) {
 
 /// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
 /// отменяется и у сервера: ответ устарел бы.
-pub(super) fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
+pub(crate) fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
     if service.legend.is_empty() {
         return;
     }
@@ -47,7 +47,7 @@ pub(super) fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
 
 /// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
 /// отменяется и у сервера.
-pub(super) fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
+pub(crate) fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
     if !service.abilities.symbols {
         return;
     }

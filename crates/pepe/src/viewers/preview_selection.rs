@@ -3,9 +3,9 @@
 
 use std::{path::PathBuf, time::Instant};
 
+use crate::editor::pointer::Clicks;
 use crate::paint::MarkdownSpot;
 use crate::viewers::Viewers;
-use crate::{app::App, editor::pointer::Clicks, viewers::preview::Preview};
 
 /// Выделение предпросмотра справа.
 #[derive(Default)]
@@ -20,119 +20,66 @@ pub(crate) struct Selection {
     clicks: Clicks<MarkdownSpot>,
 }
 
-impl App {
-    /// Выделение в предпросмотре показанной вкладки.
-    pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
-        let (path, from, to) = self.viewers.selection.range.as_ref()?;
-
-        (Some(path.as_path()) == self.tabs.shown_path()).then_some((*from, *to))
+impl Viewers {
+    /// Выделение в предпросмотре: файл, начало и конец.
+    pub(crate) fn preview_range(&self) -> Option<&(PathBuf, MarkdownSpot, MarkdownSpot)> {
+        self.selection.range.as_ref()
     }
 
-    /// Показан ли справа предпросмотр Markdown.
-    fn markdown_shown(&self) -> bool {
-        let known = self
-            .tabs
-            .shown_path()
-            .and_then(|path| self.lang.text_facts(path));
-
-        matches!(
-            known.and_then(|known| known.preview.as_ref()),
-            Some(Preview::Markdown(_))
-        )
+    /// Нажатие в предпросмотре на месте `spot`: которое подряд.
+    pub(crate) fn preview_clicks(&mut self, spot: MarkdownSpot, now: Instant) -> usize {
+        self.selection.clicks.press(now, spot)
     }
 
-    /// Нажатие левой кнопки над предпросмотром Markdown: место под указателем, слово (второе
-    /// нажатие подряд) или абзац (третье); с одиночного нажатия начинается протяжка. `false` -
-    /// справа не Markdown.
-    pub(crate) fn preview_press(&mut self) -> bool {
-        let window = (self.mouse.window().x, self.mouse.window().y);
-        let (true, Some(path)) = (
-            self.markdown_shown(),
-            self.tabs.shown_path().map(PathBuf::from),
-        ) else {
-            return false;
-        };
-        let Some(spot) = self.painter.markdown_spot(window) else {
-            return false;
-        };
-        let link = match self.mouse.hovered_target() {
-            crate::paint::Target::Link(index) => {
-                self.painter.link(index).map(|link| link.url.clone())
-            }
-            _ => None,
-        };
-        let selection = &mut self.viewers.selection;
-        let clicks = selection.clicks.press(Instant::now(), spot);
-        let (from, to) = match clicks {
-            1 => (spot, spot),
-            2 => self.painter.markdown_word(spot),
-            _ => self.painter.markdown_paragraph(spot),
-        };
+    /// Выделено от `from` до `to` в предпросмотре файла `path` нажатием номер `clicks` подряд;
+    /// `link` - адрес ссылки под нажатием.
+    pub(crate) fn preview_select(
+        &mut self,
+        (path, from, to): (PathBuf, MarkdownSpot, MarkdownSpot),
+        clicks: usize,
+        link: Option<String>,
+    ) {
+        let selection = &mut self.selection;
         selection.range = Some((path, from, to));
         selection.focused = true;
         selection.dragging = clicks == 1;
         selection.link = link.filter(|_| clicks == 1);
-        self.redraw();
-
-        true
     }
 
-    /// Указатель двинулся при протяжке в предпросмотре: конец выделения идёт за ним, ссылка под
-    /// нажатием уже не откроется.
-    pub(crate) fn preview_drag(&mut self) {
-        if !self.viewers.selection.dragging {
-            return;
-        }
-        let window = (self.mouse.window().x, self.mouse.window().y);
-        let Some(spot) = self.painter.markdown_spot(window) else {
-            return;
+    /// Идёт протяжка в предпросмотре.
+    pub(crate) fn preview_dragging(&self) -> bool {
+        self.selection.dragging
+    }
+
+    /// Конец выделения - к `spot`, ссылка под нажатием уже не откроется; `true` - сдвинулся.
+    pub(crate) fn preview_drag_to(&mut self, spot: MarkdownSpot) -> bool {
+        let selection = &mut self.selection;
+        let Some((_, from, to)) = &mut selection.range else {
+            return false;
         };
-        let selection = &mut self.viewers.selection;
-        if let Some((_, from, to)) = &mut selection.range
-            && *to != spot
-        {
-            *to = spot;
-            if *from != spot {
-                selection.link = None;
-            }
-            self.redraw();
-        }
-    }
-
-    /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
-    pub(crate) fn preview_release(&mut self) {
-        if let Some(url) = self.viewers.preview_released() {
-            self.open_url(&url);
-        }
-    }
-
-    /// Нажатие мимо предпросмотра снимает выделение в нём и забирает у него Ctrl+C.
-    pub(crate) fn preview_leave(&mut self) {
-        let selection = &mut self.viewers.selection;
-        selection.focused = false;
-        if selection.range.take().is_some() {
-            self.redraw();
-        }
-    }
-
-    /// Ctrl+C после нажатия в предпросмотре: выделенный в нём текст - в буфер обмена. `false` -
-    /// Ctrl+C не о предпросмотре.
-    pub(crate) fn preview_copy(&mut self) -> bool {
-        if !self.viewers.selection.focused {
+        if *to == spot {
             return false;
         }
-        let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
-        if let (Some(clipboard), Some(text)) =
-            (&self.clipboard, text.filter(|text| !text.is_empty()))
-        {
-            clipboard.copy(text);
+        *to = spot;
+        if *from != spot {
+            selection.link = None;
         }
 
         true
     }
-}
 
-impl Viewers {
+    /// Нажатие мимо предпросмотра: выделение снимается; `true` - оно было.
+    pub(crate) fn preview_leave(&mut self) -> bool {
+        self.selection.focused = false;
+
+        self.selection.range.take().is_some()
+    }
+
+    /// Последнее нажатие было в предпросмотре: Ctrl+C - его.
+    pub(crate) fn preview_focused(&self) -> bool {
+        self.selection.focused
+    }
+
     /// Протяжка кончилась: адрес ссылки, нажатой без протяжки.
     pub(crate) fn preview_released(&mut self) -> Option<String> {
         let selection = &mut self.selection;

@@ -2,32 +2,22 @@
 //! перечитать файл с правками в другой кодировке, знак вне кодировки файла при записи, нехватка
 //! программы; клавиши и нажатия всех окошек, включая вопрос о файле на диске.
 
-mod drag;
+pub(crate) mod drag;
 
 use std::path::{Path, PathBuf};
 
-use winit::{
-    event_loop::ActiveEventLoop,
-    keyboard::{Key, NamedKey},
-};
+use winit::keyboard::{Key, NamedKey};
 
 pub(crate) use drag::ModalDrag;
 
-use crate::paint::{self, Focus, ModalSpot, Role};
-use crate::project::{rescue::Rescue, welcome::Project};
+use crate::files::file_moves::Transfer;
+use crate::paint::{self, Focus, Role};
 use crate::text::{Phrase, Text, t};
-use crate::{
-    app::App,
-    files::{
-        file_moves::{CollisionPolicy, Transfer},
-        save_and_close::AfterSave,
-    },
-};
 
 /// Кнопки окошка несохранённых правок.
 const DISCARD: usize = 0;
 const CANCEL: usize = 1;
-const SAVE: usize = 2;
+pub(crate) const SAVE: usize = 2;
 
 /// О чём спрашивает окошко.
 pub(crate) enum Kind {
@@ -60,16 +50,16 @@ pub(crate) struct Unencodable {
 
 /// Кнопки окошек с отменой слева: отмена и действие.
 const BACK: usize = 0;
-const GO: usize = 1;
+pub(crate) const GO: usize = 1;
 
 /// Кнопки окошка правок после сбоя.
-const DROP_RESCUED: usize = 0;
-const RESTORE: usize = 1;
+pub(crate) const DROP_RESCUED: usize = 0;
+pub(crate) const RESTORE: usize = 1;
 
 /// Кнопки окошка занятого места и отмена всего переноса по Esc.
-const REPLACE: usize = 0;
-const SKIP: usize = 1;
-const BOTH: usize = 2;
+pub(crate) const REPLACE: usize = 0;
+pub(crate) const SKIP: usize = 1;
+pub(crate) const BOTH: usize = 2;
 const ABORT: usize = 3;
 
 pub(crate) struct Modal {
@@ -193,7 +183,7 @@ pub(crate) fn key(
 
 /// Что выбрано в окошке несохранённых правок.
 #[derive(Debug, PartialEq)]
-enum Decision {
+pub(crate) enum Decision {
     Cancel,
     /// Правки всех файлов пропадают.
     Discard,
@@ -201,7 +191,7 @@ enum Decision {
     Save(Vec<PathBuf>, Vec<PathBuf>),
 }
 
-fn modal_decision(files: &[(PathBuf, bool)], button: usize) -> Decision {
+pub(crate) fn modal_decision(files: &[(PathBuf, bool)], button: usize) -> Decision {
     let (on, off): (Vec<_>, Vec<_>) = files.iter().partition(|(_, on)| *on);
     let paths =
         |files: Vec<&(PathBuf, bool)>| files.into_iter().map(|(path, _)| path.clone()).collect();
@@ -239,7 +229,7 @@ fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
 
 impl Modal {
     /// Строк списка, кнопок и кнопка Esc.
-    fn shape(&self) -> (usize, usize, Option<usize>) {
+    pub(crate) fn shape(&self) -> (usize, usize, Option<usize>) {
         match &self.kind {
             Kind::Unsaved { files, .. } => (files.len(), 3, Some(CANCEL)),
             Kind::Trash(..) => (0, 2, Some(0)),
@@ -374,192 +364,6 @@ impl Modal {
                     focus: self.focus,
                 }
             }
-        }
-    }
-}
-
-impl App {
-    /// Окошко о несохранённых правках файлов `paths` при закрытии окна (`exit`) или вкладок.
-    pub(crate) fn ask_unsaved(&mut self, exit: bool, paths: Vec<PathBuf>) {
-        // Повторное закрытие окна не сбрасывает уже отмеченное.
-        if exit
-            && matches!(
-                &self.chrome.modal,
-                Some(Modal {
-                    kind: Kind::Unsaved { exit: true, .. },
-                    ..
-                })
-            )
-        {
-            return;
-        }
-        let files = paths.into_iter().map(|path| (path, true)).collect();
-        self.open_modal(Kind::Unsaved { exit, files }, Focus::Button(SAVE));
-    }
-
-    /// Окошко удаления `path` в корзину.
-    pub(crate) fn ask_trash(&mut self, path: PathBuf, dir: bool) {
-        self.open_modal(Kind::Trash(path, dir), Focus::Button(1));
-    }
-
-    /// Окошко о первом занятом месте переноса или копирования `transfer`.
-    pub(crate) fn ask_taken(&mut self, transfer: Transfer) {
-        self.open_modal(Kind::Taken(transfer, false), Focus::Button(BOTH));
-    }
-
-    /// Окошко: перечитать файл `path` с правками в кодировке `encoding`.
-    pub(crate) fn ask_reread(&mut self, path: PathBuf, encoding: pepe_core::Encoding) {
-        self.open_modal(Kind::Reread(path, encoding), Focus::Button(GO));
-    }
-
-    /// Окошко о знаке, которого нет в кодировке файла.
-    pub(crate) fn ask_unencodable(&mut self, asked: Unencodable) {
-        self.open_modal(Kind::Unencodable(asked), Focus::Button(GO));
-    }
-
-    /// Окошко правок, найденных после сбоя.
-    pub(crate) fn ask_rescued(&mut self, found: Vec<crate::project::rescue_files::RescuedFile>) {
-        self.open_modal(Kind::Rescued(found), Focus::Button(RESTORE));
-    }
-
-    /// Окошко нехватки программы.
-    pub(crate) fn ask_need(&mut self, asked: super::need::Asked, focus: Focus) {
-        self.open_modal(Kind::Need(asked), focus);
-    }
-
-    fn open_modal(&mut self, kind: Kind, focus: Focus) {
-        self.close_menu();
-        self.chrome.modal = Some(Modal { kind, focus });
-        self.redraw();
-    }
-
-    /// Закрывает окошко окна любым путём и отдаёт его.
-    fn close_modal(&mut self) -> Option<Modal> {
-        let modal = self.chrome.modal.take()?;
-        self.redraw();
-
-        Some(modal)
-    }
-
-    /// Окошко для отрисовки: окна либо вопрос о файле показанной вкладки.
-    pub(crate) fn modal_view(&self) -> Option<View> {
-        self.chrome
-            .modal
-            .as_ref()
-            .map(|modal| modal.view(self.files.tree().root()))
-    }
-
-    /// Клавиша при открытом окошке окна.
-    pub(crate) fn modal_key(&mut self, pressed: &Key, event_loop: &ActiveEventLoop) {
-        let Some(modal) = &self.chrome.modal else {
-            return;
-        };
-        let shift = self.mouse.modifiers().shift_key();
-        match key(modal.focus, pressed, shift, modal.shape()) {
-            ModalAction::Stay => {}
-            ModalAction::Moved(focus) => {
-                if let Some(modal) = &mut self.chrome.modal {
-                    modal.focus = focus;
-                }
-                self.redraw();
-            }
-            ModalAction::Press(button) => self.modal_press(button, event_loop),
-            ModalAction::Toggle(row) => self.modal_toggle(row),
-        }
-    }
-
-    /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.
-    pub(crate) fn modal_click(&mut self, spot: ModalSpot, event_loop: &ActiveEventLoop) {
-        if spot == ModalSpot::Head {
-            return self.head_press(ModalDrag::Dialog);
-        }
-        if self.chrome.modal.is_none() {
-            if let ModalSpot::Button(button) = spot {
-                self.answer(button, event_loop);
-            }
-            return;
-        }
-        match spot {
-            ModalSpot::Button(button) => self.modal_press(button, event_loop),
-            ModalSpot::Check(row) => self.modal_toggle(row),
-            // Крестик - то же, что кнопка Esc.
-            ModalSpot::Close => {
-                match self.chrome.modal.as_ref().and_then(|modal| modal.shape().2) {
-                    Some(cancel) => self.modal_press(cancel, event_loop),
-                    None => drop(self.close_modal()),
-                }
-            }
-            ModalSpot::Head => {}
-        }
-    }
-
-    fn modal_toggle(&mut self, row: usize) {
-        match &mut self.chrome.modal {
-            Some(Modal {
-                kind: Kind::Unsaved { files, .. },
-                ..
-            }) => {
-                if let Some((_, on)) = files.get_mut(row) {
-                    *on = !*on;
-                }
-            }
-            Some(Modal {
-                kind: Kind::Taken(_, all),
-                ..
-            }) => *all = !*all,
-            _ => {}
-        }
-        self.redraw();
-    }
-
-    fn modal_press(&mut self, button: usize, event_loop: &ActiveEventLoop) {
-        let Some(modal) = self.close_modal() else {
-            return;
-        };
-        match modal.kind {
-            Kind::Trash(path, _) if button == 1 => self.trash_now(path),
-            Kind::Trash(..) => {}
-            Kind::Rescued(found) if button == RESTORE => {
-                self.project(Project::Rescue(Rescue::Restore(found)));
-            }
-            Kind::Rescued(_) if button == DROP_RESCUED => {
-                self.project(Project::Rescue(Rescue::Discard));
-            }
-            Kind::Rescued(_) => {}
-            Kind::Reread(path, encoding) if button == GO => self.reread(path, encoding),
-            Kind::Unencodable(asked) if button == GO => {
-                self.save_in(asked.path, pepe_core::Encoding::UTF8);
-            }
-            Kind::Reread(..) | Kind::Unencodable(_) => {}
-            Kind::Need(asked) => self.need_press(asked, button),
-            Kind::Taken(mut transfer, all) => {
-                let take = match button {
-                    REPLACE => CollisionPolicy::Replace,
-                    SKIP => CollisionPolicy::Skip,
-                    BOTH => CollisionPolicy::Copy,
-                    _ => return,
-                };
-                transfer.answer(take, all);
-                self.proceed(transfer);
-            }
-            Kind::Unsaved { exit, files } => match (modal_decision(&files, button), exit) {
-                (Decision::Cancel, _) => {}
-                (Decision::Discard, true) => self.follow(AfterSave::Exit, event_loop),
-                (Decision::Discard, false) => {
-                    let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
-                    self.drop_tabs(&paths);
-                }
-                (Decision::Save(on, _), true) => {
-                    let next = self.guard.quit(on);
-                    self.follow(next, event_loop);
-                }
-                (Decision::Save(on, off), false) => {
-                    self.drop_tabs(&off);
-                    self.tabs.close_after_save(&on);
-                    let next = self.guard.save(Some(on));
-                    self.follow(next, event_loop);
-                }
-            },
         }
     }
 }

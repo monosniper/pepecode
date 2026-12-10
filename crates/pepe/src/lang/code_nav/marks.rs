@@ -14,7 +14,6 @@ use pepe_core::Cursor;
 use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
 use crate::lang::text_analysis::MethodMark;
 use crate::text::Phrase;
-use crate::{app::App, lsp::language_servers::Places};
 
 /// Смысл знака у метода: куда ведёт и что о нём сказать.
 struct Meaning {
@@ -191,24 +190,5 @@ impl crate::lang::Lang {
         parsed.method_signs = Arc::new(signs);
 
         steps
-    }
-}
-
-impl App {
-    /// Щелчок по знаку у метода: одно место - переход к нему, несколько - список мест у точки
-    /// `at`. Места - из ответов сервера, в единицах UTF-16.
-    pub(crate) fn go_to_marked(&mut self, mark: MethodMark, at: Option<(f64, f64)>) {
-        match mark.targets.as_slice() {
-            [] => {}
-            [(file, place)] => self.go_served(file.clone(), *place),
-            _ => {
-                let method = match mark.up {
-                    true => Places::Definition,
-                    false => Places::Implementation,
-                };
-                // Список не обновляется ответом сервера: номера вопроса у него нет.
-                self.choose_place(mark.targets, (method, mark.name, u64::MAX), at);
-            }
-        }
     }
 }

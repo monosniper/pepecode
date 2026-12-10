@@ -5,7 +5,7 @@ use pepe_core::is_word;
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use crate::{paint::Target, search::fuzzy::byte};
+use crate::search::fuzzy::byte;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -31,55 +31,6 @@ pub(crate) enum KeyOutcome {
     Copy(bool),
     /// Ctrl+V: текст из буфера обмена - на место выделения.
     Paste,
-}
-
-impl crate::app::App {
-    /// Символ открытой строки ввода в поле `id` у указателя: по месту поля в карте кадра,
-    /// за краями поля - ближайший.
-    fn field_point(&mut self, id: usize) -> Option<usize> {
-        let spot = self.painter.field_spot(id)?;
-        let scale = self.pane_frame()?.1;
-        let input = self.find.prompt()?.field(id).input();
-        let point = (self.mouse.window().x, self.mouse.window().y);
-
-        self.painter.field_hit(scale, spot, input, point)
-    }
-
-    /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
-    /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
-    pub(crate) fn input_click(&mut self) -> bool {
-        let Target::Field(id) = self.mouse.hovered_target() else {
-            return false;
-        };
-        let Some(at) = self.field_point(id) else {
-            return false;
-        };
-        let count = self.mouse.input_press(id, at);
-        let extend = self.mouse.modifiers().shift_key();
-        if let Some(prompt) = self.find.prompt_mut() {
-            prompt.field_mut(id).press(at, count, extend);
-            prompt.on_replace = id == 1 && prompt.replace.is_some();
-        }
-        // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.find.unfocus_peek();
-        self.find_keys(false);
-        self.redraw();
-
-        true
-    }
-
-    /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
-    pub(crate) fn input_pull(&mut self) {
-        let Some(id) = self.mouse.input_drag() else {
-            return;
-        };
-        if let Some(at) = self.field_point(id)
-            && let Some(prompt) = self.find.prompt_mut()
-        {
-            prompt.field_mut(id).place(at, true);
-            self.redraw();
-        }
-    }
 }
 
 /// Поле ввода: текст, курсор и другой конец выделения. Позиции - номера символов.

@@ -1,16 +1,7 @@
 //! Порядок записи файлов и закрытия окна: правки не теряются молча.
 
-use crate::app::FileEvent;
 use std::path::PathBuf;
-use std::time::Instant;
 
-use pepe_core::Editor;
-use winit::event_loop::ActiveEventLoop;
-
-use crate::app::{App, Event};
-use crate::chrome::status::BackgroundWork;
-use crate::files::save;
-use crate::project::session;
 use crate::text::{Text, t};
 
 const CLOSING: &str = t(Text::WindowClosesAfterSave);
@@ -139,66 +130,6 @@ impl Guard {
     /// Сообщение, которое занимает строку статуса целиком.
     pub(crate) fn notice(&self) -> Option<&'static str> {
         self.quitting.as_ref().map(|_| CLOSING)
-    }
-}
-
-impl App {
-    /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
-    /// или закрывает окно.
-    pub(crate) fn follow(&mut self, next: AfterSave, event_loop: &ActiveEventLoop) {
-        match next {
-            AfterSave::Save(only) => self.write_files(only),
-            AfterSave::Ask => {
-                let dirty = (self.tabs.iter())
-                    .filter(|editor| editor.is_dirty())
-                    .map(|editor| editor.buffer().path().to_owned())
-                    .collect();
-                self.ask_unsaved(true, dirty);
-            }
-            AfterSave::Exit => {
-                self.keep(session::SaveTiming::Exit);
-                event_loop.exit();
-            }
-            AfterSave::Stay => {}
-        }
-    }
-
-    /// Пишет файлы `paths` с несохранёнными правками, как Ctrl+S: идущая запись дожидается.
-    pub(crate) fn save_files(&mut self, paths: Vec<PathBuf>) {
-        if let AfterSave::Save(only) = self.guard.save(Some(paths)) {
-            self.write_files(only);
-        }
-    }
-
-    /// Пишет файлы `only` с несохранёнными правками в фоновом потоке. Идущая запись настроек и
-    /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут события `SettingsWritten`.
-    fn write_files(&mut self, only: Scope) {
-        if self.busy.has(BackgroundWork::SavingSettings) {
-            return self.chrome.save_after_settings_write(only);
-        }
-        self.begin(BackgroundWork::Saving);
-        let chosen = |editor: &Editor| {
-            only.as_ref()
-                .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
-        };
-        let dirty = (self.tabs.iter_mut()).filter(|editor| editor.is_dirty() && chosen(editor));
-        let jobs: Vec<save::Job> = dirty
-            .map(|editor| save::Job {
-                known: self.file_ops.stamps.get(editor.buffer().path()).copied(),
-                snapshot: editor.snapshot(),
-                state: editor.state(),
-            })
-            .collect();
-        let now = Instant::now();
-        for job in &jobs {
-            let path = job.snapshot.path().to_owned();
-            self.file_ops.writing.insert(path, now);
-        }
-        let proxy = self.proxy.map(|written| match written {
-            save::SaveEvent::Stamped(path, stamp) => Event::File(FileEvent::StampRead(path, stamp)),
-            save::SaveEvent::Saved(saved) => Event::File(FileEvent::Saved(saved)),
-        });
-        self.saver = Some(save::spawn(jobs, proxy));
     }
 }
 

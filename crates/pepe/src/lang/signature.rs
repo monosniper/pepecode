@@ -10,8 +10,6 @@ use lsp_types::{
 };
 use pepe_core::Cursor;
 
-use crate::app::App;
-use crate::lsp::language_servers::{Kind, PendingRequest, Question, send};
 use crate::text::Phrase;
 
 /// Вид вопроса о параметрах: как он вызван.
@@ -74,6 +72,60 @@ pub(crate) struct SignatureAnchor {
     help: Help,
 }
 
+impl crate::lang::Lang {
+    /// Ответ о параметрах у места `at` файла `file`: подсказка, без вызова - никакой.
+    pub(crate) fn show_signature(
+        &mut self,
+        file: PathBuf,
+        at: Cursor,
+        result: Option<SignatureHelp>,
+    ) {
+        self.signature = (result.and_then(Help::of)).map(|help| SignatureAnchor { file, at, help });
+    }
+
+    /// Подсказка параметров файла `file` для кадра: подпись, текущий параметр, номер
+    /// перегрузки и место, о котором ответ.
+    pub(crate) fn signature_tip(
+        &self,
+        file: &std::path::Path,
+    ) -> Option<(String, Option<Range<usize>>, String, Cursor)> {
+        let shown = self.signature.as_ref().filter(|shown| shown.file == file)?;
+        let (label, active) = shown.help.shown();
+        let count = shown.help.list.len();
+        let hint = match count > 1 {
+            true => Phrase::Overload(shown.help.chosen + 1, count).to_string(),
+            false => String::new(),
+        };
+
+        Some((label.to_owned(), active, hint, shown.at))
+    }
+
+    /// Подсказка параметров гаснет; `true` - была видна.
+    pub(crate) fn hide_signature(&mut self) -> bool {
+        self.signature.take().is_some()
+    }
+
+    /// Видна подсказка параметров.
+    pub(crate) fn signature_shown(&self) -> bool {
+        self.signature.is_some()
+    }
+
+    /// Видна подсказка с несколькими перегрузками.
+    pub(crate) fn overloads_shown(&self) -> bool {
+        (self.signature.as_ref()).is_some_and(|shown| shown.help.list.len() > 1)
+    }
+
+    /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу; `true` - она видна.
+    pub(crate) fn turn_signature(&mut self, step: isize) -> bool {
+        let Some(shown) = self.signature.as_mut() else {
+            return false;
+        };
+        shown.help.next_overload(step);
+
+        true
+    }
+}
+
 impl Help {
     /// Ответ сервера; `None` - вызова у курсора нет.
     pub(crate) fn of(result: SignatureHelp) -> Option<Self> {
@@ -106,7 +158,7 @@ impl Help {
     }
 }
 
-fn signature(value: SignatureInformation) -> Signature {
+pub(crate) fn signature(value: SignatureInformation) -> Signature {
     let label = value.label;
     let parameters = (value.parameters.iter().flatten())
         .filter_map(|it| parameter(&label, it))
@@ -142,122 +194,11 @@ fn parameter(label: &str, value: &ParameterInformation) -> Option<Range<usize>> 
     }
 }
 
-impl App {
-    /// Набран текст `typed`: знак вызова сервера спрашивает параметры (видимая подсказка
-    /// следует за правкой и так, `signature_moved`).
-    pub(crate) fn signature_typed(&mut self, typed: &str) {
-        let Some(last) = typed.chars().last() else {
-            return;
-        };
-        let language = self.language(self.tabs.active());
-        let triggered = (language.and_then(|language| self.lsp.ready(language, false)))
-            .and_then(|service| service.abilities.signature.as_ref())
-            .is_some_and(|triggers| triggers.contains(&last));
-        if triggered {
-            self.ask_signature(Call::Typed(last));
-        }
-    }
-
-    /// Курсор или текст показанной вкладки сдвинулись: видимая подсказка спрашивается заново
-    /// (сервер скажет, что вызова больше нет, и она погаснет).
-    pub(crate) fn signature_moved(&mut self) {
-        if self.lang.signature.is_some() {
-            self.ask_signature(Call::Moved);
-        }
-    }
-
-    /// Спрашивает у сервера параметры вызова у курсора показанной вкладки; прежний вопрос
-    /// отменяется.
-    pub(crate) fn ask_signature(&mut self, call: Call) {
-        let index = self.tabs.active();
-        let Some(editor) = self
-            .tabs
-            .get(index)
-            .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
-        else {
-            return self.hide_signature();
-        };
-        let Some(language) = self.language(index) else {
-            return self.hide_signature();
-        };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return self.hide_signature();
-        };
-        if service.abilities.signature.is_none() {
-            return self.hide_signature();
-        }
-        service.cancel(|asked| matches!(asked, PendingRequest::Signature(..)));
-        let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
-        send(service, question, Some(editor.buffer()));
-    }
-
-    /// Ответ о параметрах у места `at` файла `file` с номером текста `revision`: о нынешнем
-    /// месте показанной вкладки - подсказка, без вызова - подсказка гаснет.
-    pub(crate) fn answered_signature(
-        &mut self,
-        (file, revision, at): (PathBuf, u64, Cursor),
-        result: Option<SignatureHelp>,
-    ) {
-        let Some(editor) = self.tabs.shown() else {
-            return;
-        };
-        let buffer = editor.buffer();
-        if buffer.path() != file || buffer.revision() != revision || editor.cursor() != at {
-            return;
-        }
-        let shown = (result.and_then(Help::of)).map(|help| SignatureAnchor { file, at, help });
-        self.lang.signature = shown;
-        self.redraw();
-    }
-
-    /// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
-    /// перегрузки и точка места, о котором ответ.
-    pub(crate) fn signature_at(&mut self) -> Option<Tip> {
-        let shown = self.lang.signature.as_ref()?;
-        let file = self.tabs.shown()?.buffer().path();
-        if shown.file != file {
-            return None;
-        }
-        let (label, active) = shown.help.shown();
-        let count = shown.help.list.len();
-        let hint = match count > 1 {
-            true => Phrase::Overload(shown.help.chosen + 1, count).to_string(),
-            false => String::new(),
-        };
-        let (label, at) = (label.to_owned(), shown.at);
-
-        Some((label, active, hint, self.spot(at)?))
-    }
-
-    /// Подсказка параметров гаснет.
-    pub(crate) fn hide_signature(&mut self) {
-        if self.lang.signature.take().is_some() {
-            self.redraw();
-        }
-    }
-
-    /// Видна подсказка параметров.
-    pub(crate) fn signature_shown(&self) -> bool {
-        self.lang.signature.is_some()
-    }
-
-    /// Видна подсказка с несколькими перегрузками: стрелки вверх и вниз выбирают перегрузку.
-    pub(crate) fn overloads_shown(&self) -> bool {
-        (self.lang.signature.as_ref()).is_some_and(|shown| shown.help.list.len() > 1)
-    }
-
-    /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу.
-    pub(crate) fn turn_signature(&mut self, step: isize) {
-        if let Some(shown) = self.lang.signature.as_mut() {
-            shown.help.next_overload(step);
-            self.redraw();
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
+    use crate::lsp::language_servers::PendingRequest;
     use serde_json::{Value, json};
 
     fn help(answer: Value) -> Option<SignatureHelp> {

@@ -3,10 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::Command;
-use winit::keyboard::{KeyCode, PhysicalKey};
-
-use crate::{app::App, editor::Tabs};
+use crate::editor::Tabs;
 
 impl Tabs {
     /// Переносятся ли строки вкладки файла `path`; `default` - настройка для вкладок, у которых
@@ -29,61 +26,15 @@ impl Tabs {
     }
 }
 
-impl App {
-    /// Перед кадром: строки вкладки `index` переносятся по ширине области `width`, если перенос
-    /// у неё включён, иначе не переносятся.
-    pub(crate) fn lay_wrap(&mut self, index: usize, width: usize, scale: f32) {
-        let Some(editor) = self.tabs.list.get(index) else {
-            return;
-        };
-        let on = (self.tabs).wraps(editor.buffer().path(), self.chrome.settings().wrap);
-        // Ячейка справа остаётся курсору в конце ряда.
-        let columns = match on {
-            true => (self.painter.text_columns(width, scale, editor) as usize - 1).max(1),
-            false => 0,
-        };
-        if editor.wrap_width() != columns {
-            self.tabs.list[index].apply(Command::Wrap(columns));
-        }
-    }
-
-    /// Alt+Z по месту клавиши; `true` - клавиша взята.
-    pub(super) fn wrap_key(&mut self, place: PhysicalKey) -> bool {
-        let modifiers = self.mouse.modifiers();
-        let alt = modifiers.alt_key() && !modifiers.control_key() && !modifiers.shift_key();
-        if !alt || place != PhysicalKey::Code(KeyCode::KeyZ) || self.tabs.shown().is_none() {
-            return false;
-        }
-        self.toggle_wrap();
-
-        true
-    }
-
-    /// Перенос строк показанной вкладки включается или выключается; помнится в сеансе.
-    pub(crate) fn toggle_wrap(&mut self) {
-        let Some(path) = self.tabs.shown_path().map(Path::to_owned) else {
-            return;
-        };
-        let on = self.tabs.wraps(&path, self.chrome.settings().wrap);
-        self.tabs.wrapped.insert(path, !on);
-        self.session.touch();
-        self.redraw();
-    }
-
-    /// Переносятся ли строки показанной вкладки.
-    pub(crate) fn shown_wraps(&self) -> bool {
-        (self.tabs.shown_path())
-            .is_some_and(|path| (self.tabs).wraps(path, self.chrome.settings().wrap))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use pepe_core::{Cursor, Motion};
     use winit::keyboard::ModifiersState;
 
-    use super::*;
     use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
+    use pepe_core::Command;
+    use winit::keyboard::KeyCode;
+    use winit::keyboard::PhysicalKey;
 
     #[test]
     fn alt_z_toggles_the_wrap_of_the_shown_tab_by_the_key_place() {

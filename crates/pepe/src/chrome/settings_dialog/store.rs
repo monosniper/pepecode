@@ -1,123 +1,13 @@
 //! Запись выбора в файл настроек в фоне и применение прочитанных настроек.
 
-use crate::app::ChromeEvent;
 use std::{fs, io, path::Path};
 
 use crate::chrome::settings;
-use crate::text::{Phrase, Text, t};
-use crate::{
-    app::{App, Event},
-    chrome::status::BackgroundWork,
-};
-
-impl App {
-    /// Записывает значение в файл настроек в фоновом потоке; новый текст файла приходит
-    /// событием `SettingsWritten`.
-    pub(super) fn store(&mut self, key: String, value: String) {
-        self.store_all(vec![(key, Some(value))]);
-    }
-
-    /// Запись вкладок кончилась: ждавшие её значения настроек пишутся.
-    pub(crate) fn store_pending(&mut self) {
-        if !self.chrome.setup.pending.is_empty() {
-            let pending = std::mem::take(&mut self.chrome.setup.pending);
-            self.store_all(pending);
-        }
-    }
-
-    /// Записывает несколько значений в файл настроек одной записью; `None` удаляет строки
-    /// ключа.
-    pub(crate) fn store_all(&mut self, values: Vec<(String, Option<String>)>) {
-        // Прошлая запись настроек или запись вкладок ещё идёт: новая прочла бы файл без неё
-        // или затёрла бы записанное вкладкой. Значения ждут её конца.
-        if self.busy.has(BackgroundWork::SavingSettings) || self.busy.has(BackgroundWork::Saving) {
-            return self.chrome.setup.pending.extend(values);
-        }
-        let Some(path) = settings::path() else {
-            return self.fail(t(Text::NoSettingsDir).into());
-        };
-        let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::SavingSettings);
-        self.chrome.setup.settings_writer = Some(crate::infra::guard::spawn(
-            "запись настроек",
-            move || {
-                let written = write_settings(&path, &values);
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Chrome(ChromeEvent::SettingsWritten(written)));
-            },
-        ));
-    }
-
-    /// Файл настроек записан: его текст применяется, открытая вкладка файла перечитывается.
-    pub(crate) fn settings_written(&mut self, written: Result<String, String>) {
-        let pending = std::mem::take(&mut self.chrome.setup.pending);
-        if !pending.is_empty() {
-            self.store_all(pending);
-        }
-        match written {
-            Ok(text) => {
-                let (settings, problems) = settings::parse(&text);
-                self.apply_settings(settings, problems);
-                self.chrome.setup.applied = text;
-                let tab = settings::path().and_then(|path| self.tabs.index_of(&path));
-                if let Some(index) = tab {
-                    self.recheck(index);
-                }
-            }
-            Err(error) => self.fail(error),
-        }
-    }
-
-    /// Применяет настройки; первая из строк `problems` о том, что в них не разобрано,
-    /// показывается в строке статуса.
-    pub(crate) fn apply_settings(&mut self, settings: settings::Settings, problems: Vec<String>) {
-        let checks = (
-            self.chrome.settings.checks.clone(),
-            self.chrome.settings.whole_project,
-        );
-        let inlays = self.chrome.settings.inlays;
-        let servers = std::mem::replace(&mut self.chrome.settings, settings.clone()).servers;
-        let languages = self.chrome.settings.languages;
-        // Проверки или их область сменились: замечания собираются заново.
-        if checks != (settings.checks.clone(), settings.whole_project) {
-            self.lang.forget_checked();
-            self.remerge_all();
-            self.check_scope();
-        }
-        self.painter.set_theme(settings.theme);
-        self.painter.set_keys(settings.keymap.labels());
-        if self.chrome.setup.shown.is_some() {
-            self.chrome.card_styles();
-        }
-        self.split.zoom = settings.zoom;
-        self.painter.set_code_zoom(self.chrome.settings.code_zoom());
-        // Модуль со сменённой командой сервера готовит её заново.
-        let forgotten = servers != settings.servers;
-        self.lsp.commands_changed(&servers, &settings.servers);
-        let retired = self.stop_unneeded(&settings.languages);
-        if languages != settings.languages {
-            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.tabs.len()).for_each(|index| self.text_changed(index));
-        }
-        if inlays != settings.inlays {
-            self.inlays_switched();
-        }
-        if forgotten || retired || languages != settings.languages {
-            self.start_servers_for_open_tabs();
-        }
-        for problem in problems.iter().skip(1) {
-            log!("{problem}");
-        }
-        match problems.into_iter().next() {
-            Some(problem) => self.show_notice(problem),
-            None => self.redraw(),
-        }
-    }
-}
+use crate::text::Phrase;
 
 /// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
 /// новый текст файла.
-pub(super) fn write_settings(
+pub(crate) fn write_settings(
     path: &Path,
     values: &[(String, Option<String>)],
 ) -> Result<String, String> {

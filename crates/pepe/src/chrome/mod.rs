@@ -1,6 +1,7 @@
 //! Обвязка окна: меню, модальные окошки, нехватка программ, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
 
 pub(crate) mod busy;
+mod commands;
 pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod need;

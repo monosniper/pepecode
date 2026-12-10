@@ -1,0 +1,411 @@
+//! Маршрутизация мыши в тексте: щелчки, выделение, Ctrl+щелчок.
+
+use std::{path::Path, time::Instant};
+
+use pepe_core::{Command, Cursor};
+use winit::event::{MouseScrollDelta, TouchPhase};
+
+use crate::{
+    app::App,
+    editor::{
+        commands::ScrollAfter,
+        pointer::wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
+        scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
+    },
+    lsp::language_servers::Places,
+    paint,
+    paint::Zone,
+};
+
+impl App {
+    /// Место в тексте под указателем мыши, стоящим на высоте `y`.
+    pub(crate) fn pointed(&self, y: f64) -> Option<Cursor> {
+        let (area, scale) = self.pane_frame()?;
+        let at = (self.mouse.at().x, y);
+
+        (self.painter).locate(at.0, at.1, area.height, scale, self.tabs.shown()?)
+    }
+
+    /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
+    /// в то же место выделяет слово. Клавиши переходят к тексту. Возвращает, начинается ли протяжка.
+    pub(crate) fn click(&mut self) -> bool {
+        if self.sign_click() {
+            self.mouse.reset_clicks();
+
+            return false;
+        }
+        let Some(cursor) = self.pointed(self.mouse.at().y) else {
+            self.mouse.reset_clicks();
+
+            return false;
+        };
+        // Щелчок в текст забирает клавиши у строки поиска в файле, она остаётся открытой.
+        self.find_keys(true);
+        // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
+        let clicks = self.mouse.text_press(cursor, Instant::now());
+
+        self.click_text(cursor, self.under_pointer(), clicks)
+    }
+
+    /// Нажатие `clicks`-е подряд в текст показанной вкладки - в редакторе и в предпросмотре
+    /// поиска: в место `cursor` над буквой `letter`, с Shift - с выделением, второе выделяет
+    /// слово, третье - строку; Ctrl+щелчок ведёт по ссылке или к определению, Alt+щелчок
+    /// добавляет или убирает курсор. Возвращает, начинается ли протяжка.
+    pub(crate) fn click_text(
+        &mut self,
+        cursor: Cursor,
+        letter: Option<Cursor>,
+        clicks: usize,
+    ) -> bool {
+        let double = clicks > 1;
+        // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
+        if self.mouse.modifiers().alt_key() && !double {
+            self.apply_silently(Command::ToggleCaret(cursor), ScrollAfter::Stay);
+
+            return false;
+        }
+        let select = self.mouse.modifiers().shift_key();
+        match (double, letter) {
+            (true, _) if clicks >= 3 => self.select_line(cursor.line),
+            (true, Some(letter)) => {
+                self.apply_silently(Command::SelectWord(letter), ScrollAfter::Reveal)
+            }
+            // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
+            // тут же выделила бы соседний символ.
+            _ => self.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay),
+        }
+        // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
+        if self.mouse.modifiers().control_key() && !double && !self.busy.opening() {
+            // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
+            if self.find.grepping()
+                && let Some(path) = self.tabs.shown_path().map(Path::to_owned)
+            {
+                self.leave_grep(path, cursor, false);
+            }
+            self.follow_link();
+
+            return false;
+        }
+
+        !double
+    }
+
+    /// Нажатие на знак у номера строки или на плашку свёрнутого: знак у метода с родителем или
+    /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
+    /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
+    pub(crate) fn sign_click(&mut self) -> bool {
+        let Some(editor) = self.tabs.shown() else {
+            return false;
+        };
+        let decor = self.signs(editor);
+        let folded = |line| {
+            let folds = editor.folds();
+            let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
+
+            Some((folds[at].head, folds[at].last))
+        };
+        let foldable = |line| {
+            let at = (decor.foldable)
+                .binary_search_by_key(&line, |fold| fold.0)
+                .ok()?;
+
+            decor.foldable.get(at).copied()
+        };
+        match self.mouse.hovered_target() {
+            paint::Target::Sign(line) if decor.method_sign(line).is_some() => {
+                let parsed = self.lang.text_facts(editor.buffer().path());
+                let mark = parsed.and_then(|parsed| {
+                    (parsed.method_marks.iter())
+                        .find(|mark| mark.line == line)
+                        .cloned()
+                });
+                if let Some(mark) = mark {
+                    let at = self.below_pointer();
+                    self.go_to_marked(mark, Some(at));
+                }
+            }
+            paint::Target::Sign(line) => {
+                let at = decor.contracts.partition_point(|mark| mark.line < line);
+                let Some(mark) = decor.contracts.get(at).filter(|mark| mark.line == line) else {
+                    return false;
+                };
+                let cursor = Cursor {
+                    line: mark.line,
+                    column: mark.column,
+                };
+                self.apply_silently(
+                    Command::Place {
+                        cursor,
+                        select: false,
+                    },
+                    ScrollAfter::Stay,
+                );
+                let at = self.below_pointer();
+                self.define(Places::Implementation, Some(at));
+            }
+            paint::Target::Fold(line) => {
+                let Some((head, last)) = folded(line).or_else(|| foldable(line)) else {
+                    return false;
+                };
+                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
+            }
+            paint::Target::Doc(line) => self.toggle_doc(line),
+            paint::Target::Plate(line) => {
+                let Some((head, last)) = folded(line) else {
+                    return false;
+                };
+                self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
+            }
+            _ => return false,
+        }
+
+        true
+    }
+
+    /// Точка списка мест, открытого знаком у номера строки: под указателем на полстроки ниже.
+    pub(crate) fn below_pointer(&self) -> (f64, f64) {
+        let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+
+        (
+            self.mouse.at().x,
+            self.mouse.at().y + paint::line_height(scale) as f64 / 2.0,
+        )
+    }
+
+    /// Выделяет строку `line` целиком; курсор встаёт в её конец.
+    pub(crate) fn select_line(&mut self, line: usize) {
+        let Some(editor) = self.tabs.shown() else {
+            return;
+        };
+        let end = Cursor {
+            line,
+            column: editor.buffer().line_len(line),
+        };
+        let start = Cursor { line, column: 0 };
+        self.apply_silently(
+            Command::Place {
+                cursor: start,
+                select: false,
+            },
+            ScrollAfter::Stay,
+        );
+        self.apply_silently(
+            Command::Place {
+                cursor: end,
+                select: true,
+            },
+            ScrollAfter::Stay,
+        );
+    }
+
+    /// Символ под указателем мыши.
+    pub(crate) fn under_pointer(&self) -> Option<Cursor> {
+        let ((area, scale), at) = (self.pane_frame()?, self.mouse.at());
+
+        (self.painter).cell(at.x, at.y, area.height, scale, self.tabs.shown()?)
+    }
+}
+
+impl App {
+    /// Кому достаётся колесо. Над предпросмотром окошка поиска по проекту оно листает
+    /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
+    pub(crate) fn wheel_target(&mut self) -> WheelTarget {
+        // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
+        let pane = matches!(self.mouse.zone(), Zone::Pane | Zone::Float);
+        let long_menu =
+            (self.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+        let zone = self.mouse.zone();
+        let view = (self.tabs.get(self.pane_under()))
+            .and_then(|editor| self.viewers.view(editor.buffer().path()));
+        let picture = view.is_some_and(|view| view.as_picture().is_some());
+        let archive = view.is_some_and(|view| view.as_archive().is_some());
+        let pdf = view.is_some_and(|view| view.as_pdf().is_some());
+        // Ряды вкладок другой панели держат её показанную вкладку на виду и не листаются.
+        let other_tabs = zone == Zone::Other && self.over_other_tabs();
+        match zone {
+            // Модалка настроек листается и над затемнением.
+            _ if self.chrome.setup_shown() => WheelTarget::Setup,
+            _ if self.find.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if long_menu && self.over_menu() => WheelTarget::Menu,
+            _ if self.find.listing_modal() && pane => WheelTarget::Hits,
+            Zone::Panel => WheelTarget::Panel,
+            Zone::Tabs => WheelTarget::Tabs,
+            Zone::Other if other_tabs => WheelTarget::Nothing,
+            Zone::Bar | Zone::Rail => WheelTarget::Nothing,
+            Zone::Float if self.find.branch_popup() => WheelTarget::Hits,
+            _ if crate::project::welcome::is_welcome(&self.files, &self.tabs) => {
+                WheelTarget::Nothing
+            }
+            Zone::Pane if picture => WheelTarget::Picture,
+            // Над SVG в предпросмотре колесо - его масштаб.
+            Zone::Aside if self.picture_zoom().is_some() => WheelTarget::Picture,
+            // Масштаб картинки - у панели с клавишами.
+            Zone::Other if picture => WheelTarget::Nothing,
+            Zone::Pane | Zone::Other if archive => WheelTarget::Archive,
+            Zone::Pane | Zone::Other if pdf => WheelTarget::Pdf,
+            _ => WheelTarget::Text,
+        }
+    }
+
+    /// Указатель над рядами вкладок другой панели.
+    pub(crate) fn over_other_tabs(&self) -> bool {
+        let Some(tabs) = (self.surface.as_ref())
+            .and_then(|surface| crate::editor::layout::other_layout(surface.window(), self.split))
+            .map(|parts| parts.tabs)
+        else {
+            return false;
+        };
+        let (x, y) = (self.mouse.window().x, self.mouse.window().y);
+
+        (tabs.left as f64..(tabs.left + tabs.width) as f64).contains(&x)
+            && (tabs.top as f64..(tabs.top + tabs.height) as f64).contains(&y)
+    }
+
+    /// Колесо мыши или жест тачпада.
+    pub(crate) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        let target = self.wheel_target();
+        // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
+        if self.mouse.modifiers().control_key() && target == WheelTarget::Text {
+            let lines = match self.wheel(delta, phase) {
+                WheelInput::Push(lines) => lines.signum() * ZOOM_LINES,
+                WheelInput::Drag(lines) => lines,
+                WheelInput::Release => {
+                    self.mouse.zoom_swipe_end();
+                    return;
+                }
+            };
+            let steps = self.mouse.zoom_swipe(lines, ZOOM_LINES);
+            if steps != 0.0 {
+                // Колесо от себя (вверх) - крупнее.
+                self.zoom_code(Some(-steps as i32));
+            }
+            return;
+        }
+        match target {
+            WheelTarget::Grep => {
+                let wheel = self.wheel(delta, phase);
+                let page = self.finder_page();
+                if self.find.wheel_grep(wheel, Instant::now(), page) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Menu => {
+                let wheel = self.wheel(delta, phase);
+                if let Some(menu) = self.chrome.menu_mut()
+                    && menu.scroll.wheel(
+                        wheel,
+                        Instant::now(),
+                        menu.count(),
+                        crate::chrome::menu::FEW,
+                    )
+                {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Hits => {
+                let wheel = self.wheel(delta, phase);
+                let page = self.hits_page();
+                if self.find.wheel_hits(wheel, Instant::now(), page) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Panel => self.scroll_tree(delta, phase),
+            WheelTarget::Tabs => self.scroll_tabs(delta, phase),
+            WheelTarget::Picture => {
+                if let WheelInput::Push(lines) | WheelInput::Drag(lines) = self.wheel(delta, phase)
+                {
+                    self.zoom_wheel(lines);
+                }
+            }
+            WheelTarget::Archive => {
+                let wheel = self.wheel(delta, phase);
+                if self.archive_wheel(self.pane_under(), wheel) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Pdf => {
+                let tab = self.pane_under();
+                let (wheel, part) = (self.wheel(delta, phase), self.pdf_part_under(tab));
+                if self.pdf_scroll(tab, part, wheel) {
+                    self.redraw();
+                }
+            }
+            WheelTarget::Text => self.wheel_text(delta, phase),
+            WheelTarget::Setup => {
+                let wheel = self.wheel(delta, phase).times(self.line_px());
+                self.setup_wheel(wheel);
+            }
+            WheelTarget::Nothing => {}
+        }
+    }
+
+    /// Колесо над текстом панели под указателем: прокрутка по вертикали и по горизонтали.
+    pub(crate) fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        // Текст сдвинется под указателем: подсказка о слове уже не о том.
+        self.hide_info();
+        let (tab, active) = (self.pane_under(), self.tabs.active());
+        if tab >= self.tabs.len() {
+            return;
+        }
+        self.tabs
+            .set_scroll_target(Some(tab).filter(|&tab| tab != active));
+        let now = Instant::now();
+        let sideways = self.mouse.modifiers().shift_key();
+        match delta {
+            // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
+            MouseScrollDelta::LineDelta(across, along) => {
+                let (across, along) = if sideways {
+                    (across + along, 0.0)
+                } else {
+                    (across, along)
+                };
+                if along != 0.0 {
+                    self.tabs.glide_by(-f64::from(along) * WHEEL_LINES, now);
+                    self.redraw();
+                }
+                if across != 0.0 {
+                    self.tabs
+                        .glide_across(-f64::from(across) * WHEEL_LINES, now);
+                    self.redraw();
+                }
+            }
+            // Жест идёт по той оси, по которой пальцы сдвинулись дальше.
+            MouseScrollDelta::PixelDelta(pixels)
+                if phase != TouchPhase::Ended && pixels.x.abs() > pixels.y.abs() =>
+            {
+                let Some((_, scale)) = self.sheet(tab) else {
+                    return;
+                };
+                let cell = f64::from(self.painter.cell_width(scale));
+                self.tabs.stop_glide_across();
+                if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
+                    self.redraw();
+                }
+            }
+            MouseScrollDelta::PixelDelta(_) => {
+                let Some((_, scale)) = self.sheet(tab) else {
+                    return;
+                };
+                let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);
+                if self.tabs.wheel_text(tab, wheel, now) {
+                    self.redraw();
+                }
+            }
+        }
+    }
+
+    /// Щипок тачпада над текстом меняет кегль, как Ctrl+колесо.
+    pub(crate) fn pinch(&mut self, delta: f64, phase: TouchPhase) {
+        if phase != TouchPhase::Moved {
+            self.mouse.pinch_end();
+            return;
+        }
+        if self.wheel_target() != WheelTarget::Text {
+            return;
+        }
+        let steps = self.mouse.pinch_by(delta, PINCH_STEP);
+        if steps != 0.0 {
+            self.zoom_code(Some(steps as i32));
+        }
+    }
+}
