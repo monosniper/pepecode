@@ -360,7 +360,7 @@ impl App {
 
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопросы о семантических токенах и подсказках в коде.
-    fn send_after_pause(&mut self, path: &Path) {
+    pub(crate) fn send_after_pause(&mut self, path: &Path) {
         let Some(index) = self.tabs.index_of(path) else {
             return;
         };
@@ -384,20 +384,6 @@ impl App {
         ask_tokens(service, path, revision);
         ask_symbols(service, path, revision);
         self.ask_inlays(index);
-    }
-
-    /// Срабатывают наступившие паузы набора; возвращает ближайший оставшийся срок.
-    pub(crate) fn flush_typing_pauses(&mut self, now: Instant) -> Option<Instant> {
-        let ripe: Vec<PathBuf> = (self.lsp.due.iter())
-            .filter(|&(_, &at)| at <= now)
-            .map(|(path, _)| path.clone())
-            .collect();
-        for path in ripe {
-            self.lsp.due.remove(&path);
-            self.send_after_pause(&path);
-        }
-
-        self.lsp.due.values().min().copied()
     }
 }
 
@@ -632,9 +618,11 @@ pub(crate) mod tests {
         let now = Instant::now();
         app.lsp.due.insert(typed.clone(), now);
         app.lsp.due.insert(other.clone(), now + TYPING);
-        assert_eq!(app.flush_typing_pauses(now), Some(now + TYPING));
+        app.deadlines(now);
+        let next = crate::app::Component::next_deadline(&app.lsp);
+        assert_eq!(next, Some(now + TYPING));
         assert!(!app.lsp.due.contains_key(&typed) && app.lsp.due.contains_key(&other));
-        assert_eq!(app.flush_typing_pauses(now + TYPING), None);
+        app.deadlines(now + TYPING);
         assert!(app.lsp.due.is_empty());
     }
 }
@@ -664,5 +652,32 @@ mod indexing_tests {
         indexing.note(Some(lsp::Progress::End));
         indexing.note_share(Some(&lsp::Progress::End), "a".into(), None);
         assert_eq!(indexing.share(), None);
+    }
+}
+
+impl crate::app::Component for Servers {
+    fn name(&self) -> &'static str {
+        "lsp"
+    }
+
+    /// Ближайшая пауза набора, после которой текст уходит серверу.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.due.values().min().copied()
+    }
+
+    fn on_deadline(&mut self, now: Instant, fx: &mut crate::app::Effects) {
+        let ripe: Vec<PathBuf> = (self.due.iter())
+            .filter(|&(_, &at)| at <= now)
+            .map(|(path, _)| path.clone())
+            .collect();
+        for path in ripe {
+            self.due.remove(&path);
+            fx.push(crate::app::Effect::SendText(path));
+        }
+    }
+
+    /// Отложенный вопрос о местах забывается; серверы работают дальше.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.deferred_places = None;
     }
 }

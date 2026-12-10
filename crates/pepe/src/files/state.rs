@@ -193,3 +193,20 @@ impl Files {
         }
     }
 }
+
+impl crate::app::Component for FileOps {
+    fn name(&self) -> &'static str {
+        "file_ops"
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+
+    /// Ошибка поля имени и выбор кнопки вопроса забываются; отметки диска и отмена остаются.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        (self.error, self.answer_at) = (None, None);
+    }
+}

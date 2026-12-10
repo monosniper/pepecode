@@ -152,3 +152,23 @@ impl Chrome {
         self.dialog_shift = shift;
     }
 }
+
+impl crate::app::Component for Chrome {
+    fn name(&self) -> &'static str {
+        "chrome"
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+
+    /// Окошки, меню и экран настроек закрываются; настройки остаются.
+    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+        (self.menu, self.modal, self.opener, self.moving) = (None, None, None, None);
+        self.dialog_shift = (0.0, 0.0);
+        self.setup.shown = None;
+        fx.redraw();
+    }
+}

@@ -10,12 +10,7 @@ use std::{
 
 use pepe_core::{Command, Editor};
 
-use crate::{
-    app::{App, BLINK},
-    chrome::menu,
-    viewers,
-    viewers::pdf_viewer,
-};
+use crate::{app::App, chrome::menu, viewers, viewers::pdf_viewer};
 use crate::{
     editor::scroll::Scroller,
     paint::{self, Canvas, Painter},
@@ -100,7 +95,8 @@ impl App {
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        self.caret = self.caret_drawn() && caret(self.focused, now - self.blink_start);
+        let drawn = self.caret_drawn();
+        self.blink.frame(drawn, now);
         let spun = self.busy.spinner_frame().map(|(frame, _)| frame);
         self.busy.spin_drawn(spun);
         self.derive();
@@ -132,6 +128,14 @@ impl App {
         if self.bar(now) == 0 {
             self.tabs.scrolled = None;
         }
+        // Полоса начинает гаснуть через `BAR_HOLD` после прокрутки, если её не держит указатель;
+        // кадры угасания просит сам кадр.
+        let held = self.mouse.hovered() || self.mouse.thumb_grab_offset().is_some();
+        let text = (self.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
+        self.tabs.fade_due = (self.tabs.scrolled)
+            .filter(|_| text && !held)
+            .map(|at| at + BAR_HOLD)
+            .filter(|&at| at > now);
 
         gliding
     }
@@ -249,12 +253,6 @@ pub(crate) fn paint_views(
     }
 }
 
-/// Виден ли курсор спустя `elapsed` после последнего действия с ним:
-/// в окне без фокуса он не мигает.
-pub(crate) fn caret(focused: bool, elapsed: Duration) -> bool {
-    !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
-}
-
 /// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
 /// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
 pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
@@ -272,10 +270,7 @@ pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 mod tests {
     use super::*;
     use crate::search::prompt::PromptKind;
-    use crate::{
-        app::{next_wake, tests::with_tab},
-        search::prompt::Prompt,
-    };
+    use crate::{app::tests::with_tab, search::prompt::Prompt};
 
     #[test]
     fn caret_blinks_only_where_it_is_drawn() {
@@ -286,23 +281,6 @@ mod tests {
         app.chrome.set_setup(None);
         app.open_prompt(Prompt::new(PromptKind::Grep, String::new()));
         assert!(app.find.grepping() && !app.caret_drawn());
-        let now = Instant::now();
-        let later = now + Duration::from_secs(5);
-        assert_eq!(next_wake(now, None, None, Some(later)), Some(later));
-        assert_eq!(next_wake(now, None, Some(now), None), None);
-        assert_eq!(
-            next_wake(now, Some(now), None, Some(later)),
-            Some(now + BLINK)
-        );
-    }
-
-    #[test]
-    fn caret_blinks_only_in_a_focused_window() {
-        assert!(caret(true, Duration::ZERO));
-        assert!(caret(true, BLINK - Duration::from_millis(1)));
-        assert!(!caret(true, BLINK));
-        assert!(caret(true, BLINK * 2));
-        assert!(caret(false, BLINK));
     }
 
     #[test]

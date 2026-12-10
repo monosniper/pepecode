@@ -527,7 +527,7 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
         (at(0, 0), at(0, 3)),
         (at(2, 1), at(2, 4)),
     ]));
-    app.focused = true;
+    app.blink.set_focused(true);
     let (_, list) = frame(&mut app);
     let text = Place::from(layout(screen(&app), app.split).pane);
     let rects = |name: &str| -> Vec<Place> {

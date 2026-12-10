@@ -43,6 +43,8 @@ pub(crate) struct Tabs {
     pub(super) shown: f64,
     /// Время последней прокрутки или ухода указателя с полосы прокрутки; `None`, когда она погасла.
     pub(super) scrolled: Option<Instant>,
+    /// Когда нужен кадр угасания полосы прокрутки.
+    pub(super) fade_due: Option<Instant>,
     /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
     pub(super) resumed: Option<PathBuf>,
     /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
@@ -74,6 +76,7 @@ impl Default for Tabs {
             scroll_target: None,
             shown: 0.0,
             scrolled: None,
+            fade_due: None,
             resumed: None,
             order: Vec::new(),
             order_cut: None,
@@ -145,11 +148,6 @@ impl Tabs {
         self.list.get_mut(self.active)
     }
 
-    /// Время последней прокрутки; `None` - полоса прокрутки погасла.
-    pub(crate) fn scrolled(&self) -> Option<Instant> {
-        self.scrolled
-    }
-
     /// Вкладки файлов `paths` закроются, когда их файлы запишутся.
     pub(crate) fn close_after_save(&mut self, paths: &[PathBuf]) {
         self.closing.extend(paths.iter().cloned());
@@ -184,5 +182,30 @@ impl Tabs {
     pub(crate) fn index_of(&self, path: &std::path::Path) -> Option<usize> {
         self.iter()
             .position(|editor| editor.buffer().path() == path)
+    }
+}
+
+impl crate::app::Component for Tabs {
+    fn name(&self) -> &'static str {
+        "tabs"
+    }
+
+    /// Начало угасания полосы прокрутки.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.fade_due
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        self.fade_due = None;
+        fx.redraw();
+    }
+
+    /// Протяжка вкладки и доезды останавливаются; тексты вкладок остаются.
+    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+        (self.drag, self.scroll_target, self.fade_due) = (None, None, None);
+        self.tab_animation = TabDragAnimation::default();
+        self.scroller.stop();
+        self.horizontal_scroller.stop();
+        fx.redraw();
     }
 }

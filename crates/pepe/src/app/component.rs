@@ -36,6 +36,11 @@ impl Effects {
         self.0.push_back(effect);
     }
 
+    /// Эффекты из одного `effect`.
+    pub(crate) fn one(effect: Effect) -> Self {
+        Self(VecDeque::from([effect]))
+    }
+
     pub(crate) fn redraw(&mut self) {
         self.push(Effect::Redraw);
     }
@@ -90,7 +95,7 @@ impl App {
 
     /// Планировщик сроков: наступившие сроки всех компонентов срабатывают, каждый под своей
     /// границей паник; возвращает ближайший оставшийся.
-    pub(super) fn deadlines(&mut self, now: Instant) -> Option<Instant> {
+    pub(crate) fn deadlines(&mut self, now: Instant) -> Option<Instant> {
         let mut outcomes = Vec::new();
         for component in self.components() {
             if component.next_deadline().is_some_and(|at| at <= now) {

@@ -30,15 +30,15 @@ pub(super) fn editor(
     };
     let mut pane = sheet.pixels.canvas(area);
     let animation = (scene.animated.as_ref())
-        .filter(|(path, _)| behind.is_some_and(|editor| editor.buffer().path() == path))
-        .map(|(_, index)| *index);
+        .filter(|(path, ..)| behind.is_some_and(|editor| editor.buffer().path() == path))
+        .map(|&(_, index, due)| (index, due));
     viewers.frame_drawn(animation);
     let shown_picture = behind.and_then(|editor| viewers.picture(editor.buffer().path()));
     let room = (area.width, area.height);
     let shot = shown_picture.map(|view| paint::ImageView {
         picture: &view.picture,
         zoom: view.zoom_in(room),
-        frame: animation.unwrap_or(0),
+        frame: animation.map_or(0, |(index, _)| index),
         video: view.video.is_some(),
     });
     painter.pane(

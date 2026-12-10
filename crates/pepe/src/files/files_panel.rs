@@ -197,7 +197,7 @@ impl App {
         // Клавиши показывают выбранную строку: оставшийся доезд колеса её не уносит.
         self.files.scroller.stop();
         self.files.tree.reveal(self.tree_page(), 0.0);
-        self.blink_start = Instant::now();
+        self.blink.restart();
         self.redraw();
     }
 
@@ -325,7 +325,7 @@ impl App {
             self.files.found = None;
         }
         if std::mem::replace(&mut self.files.browsing, browsing) != browsing {
-            self.blink_start = Instant::now();
+            self.blink.restart();
             self.redraw();
         }
     }

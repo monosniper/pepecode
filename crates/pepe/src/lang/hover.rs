@@ -86,13 +86,6 @@ impl App {
         }
     }
 
-    /// Указатель простоял на слове: о нём спрашивается языковой сервер.
-    pub(crate) fn request_hover(&mut self) {
-        if let Some(word) = self.lang.hint.hovered_word {
-            self.ask_info(word);
-        }
-    }
-
     /// Ответ сервера о слове `word` файла `file` в состоянии текста `revision`: строки
     /// подсказки готовятся в фоновом потоке. Ответ о другом тексте отбрасывается.
     pub(crate) fn answered_info(

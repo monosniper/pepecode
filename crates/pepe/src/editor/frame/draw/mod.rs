@@ -72,7 +72,7 @@ struct Scene {
     head: status::PanelHead,
     authors: Option<Arc<crate::vcs::git::Blames>>,
     pdf_frame: Option<Frame>,
-    animated: Option<(std::path::PathBuf, usize)>,
+    animated: Option<(std::path::PathBuf, usize, std::time::Instant)>,
     heading: (String, String),
     info_at: Option<(f64, f64)>,
     nav_hint: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
@@ -138,7 +138,7 @@ impl App {
             files,
             review,
             mouse,
-            caret,
+            blink,
             ..
         } = self;
         let mut buffer = None;
@@ -178,7 +178,7 @@ impl App {
             find,
             files,
             review,
-            caret: *caret,
+            caret: blink.visible(),
         };
         backdrop(painter, &mut sheet, &parts);
         let folders = chrome.settings().changed_folders;

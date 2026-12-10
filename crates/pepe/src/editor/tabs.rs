@@ -6,7 +6,6 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
-    time::Instant,
 };
 
 use pepe_core::{Buffer, Editor};
@@ -351,7 +350,7 @@ impl App {
         self.ask_preview();
 
         self.slide_tabs(0, true);
-        self.blink_start = Instant::now();
+        self.blink.restart();
         self.redraw();
     }
 

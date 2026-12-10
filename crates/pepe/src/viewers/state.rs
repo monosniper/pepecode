@@ -6,7 +6,10 @@ use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::mpsc::Sender,
+    time::Instant,
 };
+
+use crate::app::{Component, Effects};
 
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
@@ -15,8 +18,8 @@ use crate::viewers::{View, ViewKind, archive_viewer::ArchiveView, pdf_viewer::Pd
 pub(crate) struct Viewers {
     /// Виды вкладок по пути файла.
     pub(super) views: HashMap<PathBuf, View>,
-    /// Нарисованный кадр анимации картинки.
-    shown_frame: Option<usize>,
+    /// Нарисованный кадр анимации картинки и когда сменится следующий.
+    shown_frame: Option<(usize, Instant)>,
     /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
     preview_shown: bool,
     /// Очередь потока разбора для предпросмотра справа.
@@ -33,6 +36,29 @@ impl Default for Viewers {
             preview_queue: None,
             selection: Default::default(),
         }
+    }
+}
+
+impl Component for Viewers {
+    fn name(&self) -> &'static str {
+        "viewers"
+    }
+
+    /// Смена кадра анимации показанной картинки.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.shown_frame.map(|(_, due)| due)
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut Effects) {
+        self.shown_frame = None;
+        fx.redraw();
+    }
+
+    /// Выделение в предпросмотре снимается; виды вкладок - данные файлов, они остаются.
+    fn reset_after_panic(&mut self, fx: &mut Effects) {
+        self.selection = Default::default();
+        self.shown_frame = None;
+        fx.redraw();
     }
 }
 
@@ -73,13 +99,8 @@ impl Viewers {
         }
     }
 
-    /// Кадр анимации `frame` ещё не нарисован.
-    pub(crate) fn frame_due(&self, frame: usize) -> bool {
-        self.shown_frame != Some(frame)
-    }
-
-    /// Нарисован кадр анимации `frame`; `None` - анимации на экране нет.
-    pub(crate) fn frame_drawn(&mut self, frame: Option<usize>) {
+    /// Нарисован кадр анимации и время смены его следующим; `None` - анимации на экране нет.
+    pub(crate) fn frame_drawn(&mut self, frame: Option<(usize, Instant)>) {
         self.shown_frame = frame;
     }
 

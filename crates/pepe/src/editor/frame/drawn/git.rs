@@ -130,8 +130,8 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
             _ => continue,
         }
     }
-    let due = app.review.status_at().expect("вопрос назначен");
-    app.status_due(due);
+    let due = crate::app::Component::next_deadline(&app.review).expect("вопрос назначен");
+    app.deadlines(due);
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
     let modified = color(&app, "modified");
@@ -139,5 +139,5 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
         drawn::text_color(&in_tabs(&app, &list), "a.rs"),
         Some(modified)
     );
-    assert!(app.review.status_at().is_none());
+    assert!(crate::app::Component::next_deadline(&app.review).is_none());
 }

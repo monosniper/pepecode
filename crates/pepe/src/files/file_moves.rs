@@ -368,34 +368,6 @@ impl App {
         moving
     }
 
-    /// Свёрнутая папка, над которой указатель простоял `UNFOLD`, раскрывается; возвращает,
-    /// когда проснуться ради неё.
-    pub(crate) fn unfold_due(&mut self, now: Instant) -> Option<Instant> {
-        let drag = self.files.drag.as_mut().filter(|drag| drag.moving)?;
-        let (path, since) = drag.over.as_ref()?;
-        let due = *since + UNFOLD;
-        if due > now {
-            return Some(due);
-        }
-        let path = path.clone();
-        drag.over = None;
-        let row = self
-            .files
-            .tree
-            .nodes()
-            .iter()
-            .position(|node| node.path == path);
-        if let Some(dir) = row
-            .and_then(|row| self.files.tree.toggle(row))
-            .map(Path::to_owned)
-        {
-            self.list(dir, false);
-        }
-        self.redraw();
-
-        None
-    }
-
     /// Шаг прокрутки дерева, пока при протяжке строк указатель у верхнего или нижнего края
     /// дерева. Возвращает, нужен ли следующий кадр.
     pub(crate) fn tree_drag_scroll(&mut self, now: Instant) -> bool {
@@ -531,6 +503,36 @@ impl Files {
         let first = drag.paths.first()?;
 
         Some((crate::infra::util::name(first), drag.paths.len()))
+    }
+}
+
+impl crate::app::Component for crate::files::Files {
+    fn name(&self) -> &'static str {
+        "files"
+    }
+
+    /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
+    fn next_deadline(&self) -> Option<Instant> {
+        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
+
+        drag.over.as_ref().map(|(_, since)| *since + UNFOLD)
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
+            return;
+        };
+        let row = (self.tree.nodes().iter()).position(|node| node.path == path);
+        if let Some(dir) = row.and_then(|row| self.tree.toggle(row)) {
+            fx.push(crate::app::Effect::ListDir(dir.to_owned()));
+        }
+        fx.redraw();
+    }
+
+    /// Протяжка строк отменяется.
+    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+        (self.drag, self.seek) = (None, None);
+        fx.redraw();
     }
 }
 

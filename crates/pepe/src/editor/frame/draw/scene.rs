@@ -59,7 +59,9 @@ impl App {
         // Кадр анимации картинки показанной вкладки.
         let animated = self.tabs.shown().and_then(|editor| {
             let path = editor.buffer().path();
-            Some((path.to_owned(), self.frame_now(path)?.0))
+            let (frame, left) = self.frame_now(path)?;
+
+            Some((path.to_owned(), frame, std::time::Instant::now() + left))
         });
         let heading = self.heading();
         // Подсказка о слове и ошибка под указателем встают под начало слова.

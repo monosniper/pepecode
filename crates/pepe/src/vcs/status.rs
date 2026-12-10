@@ -39,13 +39,6 @@ impl App {
         }
     }
 
-    /// Срок вопроса о состояниях наступил к `now`: вопрос уходит.
-    pub(crate) fn status_due(&mut self, now: Instant) {
-        if self.review.status_due.is_some_and(|at| at <= now) {
-            self.git_status();
-        }
-    }
-
     /// Спрашивает у git в фоновом потоке состояния файлов проекта; ответ приходит событием
     /// `Statuses`: известный - сразу, свежий - следом, если другой.
     pub(crate) fn git_status(&mut self) {
@@ -84,13 +77,6 @@ impl App {
             self.review.statuses = statuses;
             self.redraw();
         }
-    }
-}
-
-impl super::Vcs {
-    /// Срок вопроса о состояниях файлов: к нему цикл событий проснётся.
-    pub(crate) fn status_at(&self) -> Option<Instant> {
-        self.status_due
     }
 }
 
@@ -139,6 +125,27 @@ pub(super) fn of_letter(letter: &str) -> GitStatus {
         Some(b'R' | b'C') => GitStatus::Renamed,
         Some(b'U') => GitStatus::Conflict,
         _ => GitStatus::Modified,
+    }
+}
+
+impl crate::app::Component for super::Vcs {
+    fn name(&self) -> &'static str {
+        "vcs"
+    }
+
+    /// Вопрос о состояниях файлов: изменения подряд сливаются в один.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.status_due
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        self.status_due = None;
+        fx.push(crate::app::Effect::GitStatus);
+    }
+
+    /// Ожидание списка изменённых файлов и отложенный вопрос забываются.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        (self.listing_review, self.status_due) = (false, None);
     }
 }
 

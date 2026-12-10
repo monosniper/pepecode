@@ -212,11 +212,6 @@ impl Finder {
         self.hits.push(hit);
     }
 
-    /// Срок поиска по мере набора наступил к `now`: он снимается.
-    pub(crate) fn grep_due(&mut self, now: Instant) -> bool {
-        self.grep.due.take_if(|at| *at <= now).is_some()
-    }
-
     /// Шаг доезда прокрутки списков найденного и поиска по проекту; `true` - доезд идёт.
     pub(crate) fn animate_list_scroll(
         &mut self,
@@ -272,6 +267,30 @@ impl Finder {
                 *path = new;
             }
         }
+    }
+}
+
+impl crate::app::Component for Finder {
+    fn name(&self) -> &'static str {
+        "find"
+    }
+
+    /// Поиск по проекту после паузы набора.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.grep.due
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        self.grep.due = None;
+        fx.push(crate::app::Effect::Grep);
+    }
+
+    /// Строка ввода закрывается, ответы на начатые поиски отбрасываются.
+    fn reset_after_panic(&mut self, fx: &mut crate::app::Effects) {
+        (self.prompt, self.peek_at, self.grep.due) = (None, None, None);
+        self.searched.next();
+        self.ranked += 1;
+        fx.redraw();
     }
 }
 

@@ -235,6 +235,23 @@ fn landing_top(row: usize, rows: usize, page: usize, top: f64, center: bool) -> 
     (middle != top).then_some(middle)
 }
 
+impl crate::app::Component for History {
+    fn name(&self) -> &'static str {
+        "history"
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+
+    /// Ждущий открытия файла переход забывается; история остаётся.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.jump_target = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;

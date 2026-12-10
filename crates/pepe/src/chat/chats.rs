@@ -1,6 +1,6 @@
 //! Чаты с Claude Code: сообщения из строки ввода, стенограмма во вкладке, запросы разрешений.
 
-use crate::app::ClaudeEvent;
+use crate::app::{ClaudeEvent, Effect, Effects};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
@@ -151,7 +151,8 @@ impl App {
                 self.redraw();
             }
             ChatUpdate::Done => {
-                self.rehighlight_transcripts();
+                let written = self.talk.take_written();
+                self.run_effects(Effects::one(Effect::Retext(written)));
                 if let Some((_, turns)) = self.talk.chats.get_mut(script) {
                     *turns = turns.saturating_sub(1);
                 }
@@ -187,16 +188,6 @@ impl App {
         self.talk
             .rehighlight_at
             .get_or_insert(Instant::now() + RETEXT);
-    }
-
-    /// Дописанные стенограммы уходят в подсветку, предпросмотр и проверку.
-    pub(crate) fn rehighlight_transcripts(&mut self) {
-        self.talk.rehighlight_at = None;
-        for script in std::mem::take(&mut self.talk.written) {
-            if let Some(index) = self.tabs.index_of(&script) {
-                self.text_changed(index);
-            }
-        }
     }
 
     /// Останавливает чат со стенограммой `script`; `false` - такого чата не было.
@@ -285,6 +276,13 @@ impl Talk {
         self.chats.contains_key(path)
     }
 
+    /// Стенограммы, дописанные после их последней подсветки: срок их переписи снимается.
+    pub(crate) fn take_written(&mut self) -> Vec<PathBuf> {
+        self.rehighlight_at = None;
+
+        std::mem::take(&mut self.written).into_iter().collect()
+    }
+
     /// Вкладки файла `path` больше нет: чат, ждавший её, не начнётся.
     pub(crate) fn forget_waiting(&mut self, path: &Path) {
         self.waiting.remove(path);
@@ -293,11 +291,6 @@ impl Talk {
     /// Первый запрос разрешения Claude.
     pub(crate) fn permit(&self) -> Option<&PermissionRequest> {
         self.permits.front()
-    }
-
-    /// Срок переписи текста чатов.
-    pub(crate) fn retext_at(&self) -> Option<Instant> {
-        self.rehighlight_at
     }
 }
 
@@ -334,6 +327,27 @@ impl Talk {
     pub(crate) fn permit_line(&self) -> Option<String> {
         self.permit()
             .map(|permit| crate::text::Phrase::ClaudeAsks(&permit.about).to_string())
+    }
+}
+
+impl crate::app::Component for Talk {
+    fn name(&self) -> &'static str {
+        "talk"
+    }
+
+    /// Перепись текста дописанных стенограмм.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.rehighlight_at
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        fx.push(crate::app::Effect::Retext(self.take_written()));
+    }
+
+    /// Готовящиеся и ждущие вкладки чаты забываются; работающие остаются.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.launching.clear();
+        self.waiting.clear();
     }
 }
 

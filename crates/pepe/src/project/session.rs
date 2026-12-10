@@ -424,6 +424,26 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
+impl crate::app::Component for Session {
+    fn name(&self) -> &'static str {
+        "session"
+    }
+
+    /// Отложенная проверка состояния окна и сеанса.
+    fn next_deadline(&self) -> Option<Instant> {
+        self.keep_due()
+    }
+
+    fn on_deadline(&mut self, _: Instant, fx: &mut crate::app::Effects) {
+        self.keep_due = false;
+        fx.push(crate::app::Effect::Keep);
+    }
+
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.keep_due = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
 

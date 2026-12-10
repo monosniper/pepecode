@@ -202,6 +202,23 @@ impl App {
     }
 }
 
+impl crate::app::Component for Guard {
+    fn name(&self) -> &'static str {
+        "guard"
+    }
+
+    fn next_deadline(&self) -> Option<std::time::Instant> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: std::time::Instant, _: &mut crate::app::Effects) {}
+
+    /// Ожидание записи перед закрытием окна снимается: окно остаётся открытым.
+    fn reset_after_panic(&mut self, _: &mut crate::app::Effects) {
+        self.quitting = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

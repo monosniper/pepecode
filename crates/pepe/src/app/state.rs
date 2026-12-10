@@ -4,7 +4,6 @@ use std::{
     error::Error,
     path::{Path, PathBuf},
     thread::JoinHandle,
-    time::{Duration, Instant},
 };
 
 use pepe_core::Cursor;
@@ -32,8 +31,6 @@ pub(crate) const EMPTY: paint::Input = paint::Input {
     caret: Some(0),
     selection: None,
 };
-/// Время, которое мигающий курсор виден и на которое затем скрыт.
-pub(crate) const BLINK: Duration = Duration::from_millis(530);
 /// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
 pub(crate) const PANEL_WIDTH: f32 = 272.0;
 /// Ширина колонки авторов строк в пикселях до масштабирования.
@@ -97,11 +94,8 @@ pub(crate) struct App {
     /// Вкладки: открытые файлы, показанная, панели, ряды полосы и прокрутка текста.
     pub(crate) tabs: crate::editor::Tabs,
     pub(crate) split: Split,
-    pub(crate) focused: bool,
-    /// Время последнего действия с курсором: от него отсчитывается мигание.
-    pub(crate) blink_start: Instant,
-    /// Виден ли курсор по расчёту последнего кадра.
-    pub(crate) caret: bool,
+    /// Мигание курсора текста и фокус окна.
+    pub(crate) blink: crate::editor::blink::Blink,
     pub(crate) guard: Guard,
     /// Поток, пишущий файл.
     pub(crate) saver: Option<JoinHandle<()>>,
@@ -122,7 +116,10 @@ macro_rules! components {
     };
 }
 
-components!(busy, mouse);
+components!(
+    history, talk, find, mouse, lsp, file_ops, session, review, busy, chrome, lang, viewers, files,
+    tabs, guard, blink,
+);
 
 impl App {
     pub(super) fn new(settings: settings::Settings, proxy: Proxy) -> Self {
@@ -167,9 +164,7 @@ impl App {
                 other_viewer: false,
                 other_crumbs: false,
             },
-            focused: false,
-            blink_start: Instant::now(),
-            caret: true,
+            blink: Default::default(),
             guard: Guard::default(),
             saver: None,
             proxy,
