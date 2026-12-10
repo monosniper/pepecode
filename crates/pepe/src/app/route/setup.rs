@@ -6,22 +6,20 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::{
     app::{App, ChromeEvent, Event},
+    chrome::setting_change::Change,
     chrome::{
         settings,
         settings_dialog::{
             CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, RowAction, SECTIONS, code_size, form_frame,
-            rows::script,
         },
         status::BackgroundWork,
     },
     editor::scroll::WheelInput,
-    lang::syntax::Language,
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
     search::prompt::{Prompt, PromptKind},
     text::Phrase,
-    theme,
 };
 
 impl App {
@@ -206,78 +204,25 @@ impl App {
         let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
             return;
         };
-        let now = self.chrome.settings();
-        let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
-        // Следующее (или выбранное карточкой) имя из списка `names` после нынешнего `now`.
-        let next = |names: &[&str], now: &str| {
-            let at = names.iter().position(|name| *name == now).unwrap_or(0);
-            let next = (at as isize + step).rem_euclid(names.len() as isize) as usize;
-
-            names[card.unwrap_or(next)].to_owned()
-        };
-        let (key, value) = match act {
-            RowAction::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
-            RowAction::Style => {
-                let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
-
-                ("syntax".to_owned(), next(&names, &now.syntax_name))
-            }
-            RowAction::FontSize | RowAction::CodeSize => {
-                let (key, now) = match act {
-                    RowAction::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
-                    _ => ("code_size", now.code_size()),
-                };
-                let size = now + step as f32;
-                let size = size.clamp(*settings::FONT_SIZES.start(), *settings::FONT_SIZES.end());
-
-                (key.into(), size.to_string())
-            }
-            RowAction::OpenSettings => return self.open_settings(),
-            RowAction::Wrap => ("wrap".into(), switch(now.wrap)),
-            RowAction::Inlays => ("inlay_hints".into(), switch(now.inlays)),
-            RowAction::ChangedFolders => ("changed_folders".into(), switch(now.changed_folders)),
-            RowAction::Language(module) => (
-                format!("language.{}", Language::MODULES[module]),
-                switch(now.languages[module]),
-            ),
-            RowAction::Gitlab => return self.edit(PromptKind::Gitlab, now.gitlab.clone()),
-            RowAction::Connectors => return self.connectors(),
-            RowAction::Scope => {
-                let whole = card.map_or(!now.whole_project, |segment| segment == 1);
-                let scope = if whole { "project" } else { "changed" };
-
-                ("checks.scope".into(), scope.into())
-            }
-            RowAction::CheckSwitch(number) => {
-                let check = &now.checks[number];
-
-                (
-                    format!("check.{}.enabled", check.name),
-                    switch(check.enabled),
-                )
-            }
-            RowAction::CheckCode(number) => {
+        match self.chrome.setting_change(act, step, card) {
+            Change::Store(key, value) => self.store(key, value),
+            Change::OpenSettings => self.open_settings(),
+            Change::Edit(ask, text) => self.edit(ask, text),
+            Change::Connectors => self.connectors(),
+            Change::CheckCode(Some(path)) => {
+                // Проверка запускается в каталоге проекта: относительный путь - от него.
                 let home = crate::platform::home().unwrap_or_default();
-                return match script(&now.checks[number].command) {
-                    Some(path) => {
-                        // Проверка запускается в каталоге проекта: относительный путь - от него.
-                        let path = self
-                            .files
-                            .tree()
-                            .root()
-                            .join(crate::infra::dirs::expand_home(&path, &home));
-                        self.close_setup();
-                        self.load(path, None);
-                    }
-                    None => self.open_settings(),
-                };
+                let root = self.files.tree().root();
+                let path = root.join(crate::infra::dirs::expand_home(&path, &home));
+                self.close_setup();
+                self.load(path, None);
             }
-            RowAction::AddCheck => return self.add_check(),
-            RowAction::Survey => return self.check_environment(),
-            RowAction::Copy(index) => return self.copy_need(index),
-            RowAction::Nothing => return,
-        };
-        self.store(key, value);
+            Change::CheckCode(None) => self.open_settings(),
+            Change::AddCheck => self.add_check(),
+            Change::Survey => self.check_environment(),
+            Change::Copy(index) => self.copy_need(index),
+            Change::Nothing => {}
+        }
     }
 
     /// Новая своя проверка: образец её кода во вкладке и строки в настройках.
