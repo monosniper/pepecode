@@ -220,7 +220,9 @@ impl App {
         line.items.push(editor.buffer().encoding().name());
         line.items.push(format!("{ending} · {indent}"));
         let cursor = editor.cursor();
-        line.position = format!("{}:{}", cursor.line + 1, cursor.column + 1);
+        // Колонка - ячейка: таб до своей ячейки, широкий знак - две.
+        let column = editor.cell_column(cursor);
+        line.position = format!("{}:{}", cursor.line + 1, column + 1);
 
         line
     }

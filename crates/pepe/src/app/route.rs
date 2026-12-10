@@ -178,6 +178,10 @@ impl App {
                 self.painter.favicon(picture);
                 self.redraw();
             }
+            ChromeEvent::Fonts(fonts) => {
+                self.painter.system_fonts(fonts);
+                self.redraw();
+            }
             ChromeEvent::PlaceLines(id, lines) => {
                 let files = (self.chrome.menu()).map_or_else(Vec::new, |menu| menu.files(id));
                 self.within(

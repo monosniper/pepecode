@@ -1,5 +1,6 @@
 //! Службы рабочего стола крейтами, без внешних программ: выбор папки (`rfd`), открыть файл или
-//! ссылку программой по умолчанию (`open`), корзина и возврат из неё (`trash`).
+//! ссылку программой по умолчанию (`open`), корзина и возврат из неё (`trash`), шрифты системы
+//! (`fontdb` из `cosmic-text`).
 
 use std::{
     ffi::{OsStr, OsString},
@@ -18,6 +19,15 @@ pub fn choose_folder() -> Option<PathBuf> {
         .pick_folder()?;
 
     fs::canonicalize(chosen).ok().filter(|path| path.is_dir())
+}
+
+/// Шрифты системы - каталоги шрифтов ОС по правилам `fontdb`: читает заголовки всех файлов
+/// шрифтов, вызывать не из UI-потока.
+pub fn system_fonts() -> pepe_ui::paint::FontBase {
+    let mut fonts = pepe_ui::paint::FontBase::new();
+    fonts.load_system_fonts();
+
+    fonts
 }
 
 /// Открывает `target` (файл или ссылку) программой по умолчанию, не ожидая её.

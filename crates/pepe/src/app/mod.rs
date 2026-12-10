@@ -80,6 +80,16 @@ impl App {
                 let _ = proxy.send_event(Event::Chrome(ChromeEvent::Favicon(picture)));
             }
         });
+        // Запасные шрифты системы (эмодзи, CJK) собираются в фоне: до их готовности такие знаки
+        // рисуются заглушкой, запуск их не ждёт.
+        let proxy = self.proxy.clone();
+        crate::infra::guard::spawn("шрифты системы", move || {
+            let started = std::time::Instant::now();
+            let fonts = crate::platform::system_fonts();
+            log!("шрифты системы: {} за {:?}", fonts.len(), started.elapsed());
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Chrome(ChromeEvent::Fonts(fonts)));
+        });
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {

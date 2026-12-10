@@ -3,6 +3,7 @@
 use super::{Editor, Motion};
 use crate::{
     buffer::Cursor,
+    cells,
     word::{Kind, count, word},
 };
 
@@ -67,17 +68,18 @@ impl Editor {
             (Motion::Right | Motion::WordRight, _) if column == self.len(line) && line < last => {
                 (line + 1, 0)
             }
-            (Motion::Left, _) => (line, column.saturating_sub(1)),
-            (Motion::Right, _) => (line, (column + 1).min(self.len(line))),
+            // Шаг - графема: курсор не встаёт внутрь эмодзи или знака с ударением.
+            (Motion::Left, _) => (line, self.snap(line, column.saturating_sub(1), false)),
+            (Motion::Right, _) => (line, self.snap(line, column + 1, true)),
             (Motion::WordLeft, _) => {
                 let before = self.buffer.content(line).chars_at(column).reversed();
 
-                (line, column - word(before))
+                (line, self.snap(line, column - word(before), false))
             }
             (Motion::WordRight, _) => {
                 let after = self.buffer.content(line).chars_at(column);
 
-                (line, column + word(after))
+                (line, self.snap(line, column + word(after), true))
             }
             (Motion::Lines(lines), _) => {
                 // Шаг идёт по рядам экрана: свёрнутое курсор перешагивает, высокую строку
@@ -101,6 +103,30 @@ impl Editor {
         };
 
         Cursor { line, column }
+    }
+
+    /// Граница графем строки `line` у символа `column` (`cells::boundary`): сам он, если он на
+    /// границе, иначе начало его графемы (`forward` - конец).
+    pub(super) fn snap(&self, line: usize, column: usize, forward: bool) -> usize {
+        // ponytail: графемы ищутся в окне вокруг места; в цепочке флагов длиннее окна граница
+        // может сдвинуться на символ.
+        const WINDOW: usize = 64;
+        let len = self.len(line);
+        let column = column.min(len);
+        let from = column.saturating_sub(WINDOW);
+        let text = self.buffer.line(line, from..(column + WINDOW).min(len));
+
+        from + cells::boundary(&text, column - from, forward)
+    }
+
+    /// Место `cursor` внутри файла и не внутри графемы.
+    pub(super) fn settle(&self, cursor: Cursor) -> Cursor {
+        let Cursor { line, column } = self.clamp(cursor);
+
+        Cursor {
+            line,
+            column: self.snap(line, column, false),
+        }
     }
 }
 
@@ -332,5 +358,58 @@ mod tests {
         assert!(!editor.apply(Command::SelectAll));
         assert!(!editor.apply(Command::SelectWord(Cursor { line: 0, column: 0 })));
         assert_eq!(editor.selection(), None);
+    }
+
+    #[test]
+    fn cursor_steps_over_whole_graphemes_and_keeps_its_cell_across_lines() {
+        // Ячейки строки 0: "a" 0, "👍🏽" 1-2, "b" 3, "漢" 4-5.
+        let mut editor = Editor::new(buffer("graphemes", "a👍\u{1f3fd}b漢\ne\u{301}x\nabcdefg"));
+
+        assert_eq!(moved(&mut editor, Motion::Right), (0, 1));
+        assert_eq!(moved(&mut editor, Motion::Right), (0, 3));
+        assert_eq!(moved(&mut editor, Motion::Right), (0, 4));
+        assert_eq!(moved(&mut editor, Motion::Right), (0, 5));
+        assert_eq!(editor.cell_column(editor.cursor()), 6);
+        assert_eq!(moved(&mut editor, Motion::Left), (0, 4));
+        assert_eq!(moved(&mut editor, Motion::Left), (0, 3));
+        assert_eq!(moved(&mut editor, Motion::Left), (0, 1));
+        // Место внутри графемы - её начало.
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 0, column: 2 },
+            select: false,
+        });
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        editor.apply(Command::Move {
+            motion: Motion::Right,
+            select: false,
+        });
+        // Ячейка 3: в строке "éx" из двух ячеек - её конец, ниже - снова ячейка 3.
+        assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 3));
+        assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 3));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 2, column: 5 },
+            select: false,
+        });
+        // Ячейка 5 - вторая половина "漢": курсор встаёт перед ним.
+        assert_eq!(moved(&mut editor, Motion::Lines(-2)), (0, 4));
+    }
+
+    #[test]
+    fn backspace_and_delete_remove_a_whole_grapheme() {
+        let mut editor = Editor::new(buffer("erase", "a👍\u{1f3fd}b\ne\u{301}x"));
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 0, column: 3 },
+            select: false,
+        });
+
+        assert!(editor.apply(Command::Delete(Motion::Left)));
+        assert_eq!(text(&editor), "ab\ne\u{301}x");
+        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        editor.apply(Command::Place {
+            cursor: Cursor { line: 1, column: 0 },
+            select: false,
+        });
+        assert!(editor.apply(Command::Delete(Motion::Right)));
+        assert_eq!(text(&editor), "ab\nx");
     }
 }

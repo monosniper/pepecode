@@ -8,6 +8,7 @@
 //! - открыть файл или ссылку программой по умолчанию - крейт `open` (`open`);
 //! - корзина и возврат из неё - крейт `trash`: на Linux корзина freedesktop, на Windows
 //!   системная; macOS возврата не даёт (`trash`, `restore`);
+//! - шрифты системы - `fontdb`: каталоги шрифтов каждой ОС (`system_fonts`);
 //! - слежка за каталогами - inotify (`Watcher`, `Change`);
 //! - низкий приоритет запуска - `nice` (`low_priority`); своя группа процессов и её
 //!   убийство - `process_group`, `kill` (`own_group`, `kill_group`);
@@ -40,7 +41,7 @@ use other as system;
 
 use std::path::PathBuf;
 
-pub use desktop::{choose_folder, open, restore, trash};
+pub use desktop::{choose_folder, open, restore, system_fonts, trash};
 pub use system::{
     SYSTEM, Watcher, bytes, cache, config, data, data_home, home, kill_group, low_priority, os_str,
     os_string, own_group, owner_only, sha256, state, symlink, uuid,

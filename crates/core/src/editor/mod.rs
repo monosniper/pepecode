@@ -21,7 +21,6 @@ mod wrap;
 use carets::Caret;
 use history::Edit;
 pub use inlays::Inlay;
-pub use wrap::TAB_WIDTH;
 
 /// Число правок во всех редакторах: номер состояния текста не повторяется у файла, закрытого
 /// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
@@ -247,7 +246,7 @@ impl Editor {
         self.written_in = self.buffer.encoding;
         self.compared.set(None);
         let cursor = self.clamp(self.cursor);
-        (self.cursor, self.anchor, self.goal) = (cursor, cursor, cursor.column);
+        (self.cursor, self.anchor) = (cursor, cursor);
         self.others.clear();
         self.folds.clear();
         self.top = self.top.min((self.buffer.line_count() - 1) as f64);
@@ -400,7 +399,7 @@ impl Editor {
 
                 self.each(|editor, _| editor.put(editor.target(motion, select), select, vertical))
             }
-            Command::Place { cursor, select } => self.put(self.clamp(cursor), select, false),
+            Command::Place { cursor, select } => self.put(self.settle(cursor), select, false),
             Command::SelectWord(cursor) => self.select_word(cursor),
             Command::SelectAll => {
                 let end = self.buffer.cursor(self.buffer.text.len_chars());
@@ -455,7 +454,7 @@ impl Editor {
             Command::Delete(motion) => self.each(|editor, _| editor.delete(motion)),
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
-            Command::ToggleCaret(at) => self.toggle_caret(self.clamp(at)),
+            Command::ToggleCaret(at) => self.toggle_caret(self.settle(at)),
             Command::CaretLine(step) => self.caret_line(step),
             Command::SelectNext => self.select_next(),
             Command::DropLast => self.drop_last(),
@@ -502,11 +501,8 @@ impl Editor {
         changed
     }
 
-    /// При переносе строк каждый курсор стремится к своей колонке на экране.
+    /// Каждый курсор стремится к своей ячейке в ряду на экране.
     fn refresh_goal_columns(&mut self) {
-        if self.wraps.width == 0 {
-            return;
-        }
         self.goal = self.row_column(self.cursor);
         let goals: Vec<usize> = (self.others.iter())
             .map(|caret| self.row_column(caret.cursor))

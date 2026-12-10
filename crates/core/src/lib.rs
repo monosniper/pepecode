@@ -2,6 +2,7 @@
 //! команды, поиск, дерево файлов проекта.
 
 mod buffer;
+pub mod cells;
 mod editor;
 mod encoding;
 mod search;
@@ -9,7 +10,8 @@ mod tree;
 mod word;
 
 pub use buffer::{Buffer, Change, Cursor, LARGEST, Snapshot, Spot};
-pub use editor::{Command, Editor, Fold, Inlay, Motion, TAB_WIDTH};
+pub use cells::TAB_WIDTH;
+pub use editor::{Command, Editor, Fold, Inlay, Motion};
 pub use encoding::{Encoding, decode};
 pub use search::{BadPattern, Flags, Problem, Query};
 pub use tree::{Entry, Node, Tree, is_outside_project};

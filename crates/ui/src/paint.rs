@@ -35,6 +35,8 @@ pub use chrome::status::{Job, Status, Tone};
 pub(crate) use chrome::title::title_height;
 pub use chrome::title::{Button, Heading};
 pub use chrome::welcome::welcome_fit;
+/// База шрифтов системы: приложение собирает её в фоне и отдаёт `Painter::system_fonts`.
+pub use cosmic_text::fontdb::Database as FontBase;
 pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};

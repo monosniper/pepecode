@@ -48,21 +48,17 @@ pub(super) fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, u
     if inlays.is_empty() {
         return seek(chunks, cell);
     }
-    let tab = TAB_WIDTH as usize;
+    let line = editor.buffer().line(index, 0..usize::MAX);
     let (mut at, mut extra) = ((0, 0), 0);
     let mut next = inlays.iter().peekable();
-    for sign in chunks.flat_map(str::chars) {
+    for sign in pepe_core::cells::walk(&line, 0) {
         if at.1 + extra >= cell {
             break;
         }
         while let Some(inlay) = next.next_if(|inlay| inlay.at.column <= at.0) {
             extra += inlay.cells();
         }
-        let end = match sign {
-            '\t' => (at.1 / tab + 1) * tab,
-            _ => at.1 + 1,
-        };
-        at = (at.0 + 1, end);
+        at = (sign.next(), sign.end);
     }
 
     (at.0, at.1 + extra)

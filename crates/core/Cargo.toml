@@ -9,3 +9,5 @@ encoding_rs = { version = "0.8", default-features = false, features = ["alloc"] 
 chardetng = { version = "1", default-features = false }
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 regex-syntax = { version = "0.8", default-features = false, features = ["std", "unicode"] }
+unicode-segmentation = { version = "1.13", default-features = false }
+unicode-width = { version = "0.2", default-features = false }
