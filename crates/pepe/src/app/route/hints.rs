@@ -3,10 +3,7 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc, time::Instant};
 
-use lsp_types::{
-    DocumentSymbolResponse, Hover, InlayHint, InlayHintParams, Position, SignatureHelp,
-    TextDocumentIdentifier, WorkDoneProgressParams, request::InlayHintRequest,
-};
+use lsp_types::{DocumentSymbolResponse, Hover, InlayHint, SignatureHelp};
 use pepe_core::{Command, Cursor};
 
 use crate::{
@@ -20,8 +17,7 @@ use crate::{
         signature::{Call, Tip},
         syntax::Language,
     },
-    lsp,
-    lsp::language_servers::{Kind, PendingRequest, Question, send},
+    lsp::language_servers::{Kind, Question},
     paint,
 };
 
@@ -106,9 +102,8 @@ impl App {
             return;
         };
         let language = self.language(self.tabs.active());
-        let triggered = (language.and_then(|language| self.lsp.ready(language, false)))
-            .and_then(|service| service.abilities.signature.as_ref())
-            .is_some_and(|triggers| triggers.contains(&last));
+        let triggered =
+            language.is_some_and(|language| self.lsp.triggers_signature(language, last));
         if triggered {
             self.ask_signature(Call::Typed(last));
         }
@@ -136,15 +131,10 @@ impl App {
         let Some(language) = self.language(index) else {
             return self.hide_signature();
         };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return self.hide_signature();
-        };
-        if service.abilities.signature.is_none() {
-            return self.hide_signature();
-        }
-        service.cancel(|asked| matches!(asked, PendingRequest::Signature(..)));
         let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
-        send(service, question, Some(editor.buffer()));
+        if !self.lsp.put(question, editor.buffer(), false) {
+            self.hide_signature();
+        }
     }
 
     /// Ответ о параметрах у места `at` файла `file` с номером текста `revision`: о нынешнем
@@ -218,26 +208,15 @@ impl App {
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
         let seen = editor.line_at(top)..editor.line_at((top + page).min(editor.rows() - 1)) + 1;
-        let covered = self.lang.inlays_covered(file, revision, &seen);
-        let service = self.lsp.ready(language, false);
-        let Some(service) = service.filter(|service| service.abilities.inlays && !covered) else {
-            return;
-        };
-        if service.opened.get(file).map(|&(known, _)| known) != Some(revision) {
+        if self.lang.inlays_covered(file, revision, &seen)
+            || !self.lsp.inlays_ready(language, file, revision)
+        {
             return;
         }
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
         self.lang
             .inlays_asked(file.to_owned(), revision, lines.clone());
-        service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
-        let edge = |line: usize| Position::new(line as u32, 0);
-        let params = InlayHintParams {
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            text_document: TextDocumentIdentifier::new(lsp::uri(file)),
-            range: lsp_types::Range::new(edge(lines.start), edge(lines.end)),
-        };
-        let id = service.server.request::<InlayHintRequest>(params);
-        (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
+        self.lsp.ask_inlays(language, (file, revision), lines);
     }
 
     /// Подсказки `result` строк `lines` текста `revision` файла `file` от сервера; ответ

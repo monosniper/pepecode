@@ -17,10 +17,8 @@ use crate::{
     lsp::{
         Server,
         language_servers::{
-            Indexing, PendingRequest, Service, TYPING,
-            questions::{ask_symbols, ask_tokens},
+            Indexing, PendingRequest, Service,
             replies::{Answer, Reply},
-            sync::send_text,
         },
     },
     text::{Phrase, Text, t},
@@ -34,33 +32,10 @@ impl App {
         let Some(language) = self.language(index) else {
             return;
         };
-        let editor = &self.tabs[index];
-        let Some(service) = self.lsp.ready(language, false) else {
-            return;
-        };
-        if !editor.buffer().is_supported() {
-            return;
+        let buffer = self.tabs[index].buffer();
+        if buffer.is_supported() && self.lsp.sync(language, buffer) {
+            self.ask_inlays(index);
         }
-        let (file, revision) = (editor.buffer().path(), editor.buffer().revision());
-        match service.opened.get(file) {
-            Some(&(known, _)) if known == revision => {}
-            Some(_) => {
-                let file = file.to_owned();
-                self.lsp.send_later(file, Instant::now() + TYPING);
-            }
-            None => {
-                send_text(
-                    service,
-                    file.to_owned(),
-                    language,
-                    editor.buffer().snapshot(),
-                    None,
-                );
-                ask_tokens(service, file, revision);
-                ask_symbols(service, file, revision);
-            }
-        }
-        self.ask_inlays(index);
     }
 
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
@@ -72,23 +47,9 @@ impl App {
         let Some(language) = self.language(index) else {
             return;
         };
-        let editor = &self.tabs[index];
-        let Some(service) = self.lsp.ready(language, false) else {
-            return;
-        };
-        let revision = editor.buffer().revision();
-        if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
-            send_text(
-                service,
-                path.to_owned(),
-                language,
-                editor.buffer().snapshot(),
-                Some(editor.buffer()),
-            );
+        if self.lsp.send_paused(language, self.tabs[index].buffer()) {
+            self.ask_inlays(index);
         }
-        ask_tokens(service, path, revision);
-        ask_symbols(service, path, revision);
-        self.ask_inlays(index);
     }
 }
 

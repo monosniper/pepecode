@@ -18,12 +18,13 @@ use crate::{
 };
 
 pub(crate) mod answers;
+mod asks;
 pub(crate) mod lifecycle;
 pub(crate) mod questions;
 pub(crate) mod replies;
 pub(crate) mod sync;
 
-pub(crate) use questions::{ask, send};
+pub(crate) use questions::ask;
 use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
@@ -314,7 +315,7 @@ pub(crate) struct Servers {
 
 impl Servers {
     /// Запущенный сервер языка `language`.
-    pub(crate) fn of(&mut self, language: Language) -> Option<&mut Service> {
+    fn of(&mut self, language: Language) -> Option<&mut Service> {
         let command = self.provided.get(&language.module())?;
 
         self.services.get_mut(command)

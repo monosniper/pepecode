@@ -21,7 +21,7 @@ use crate::{
         syntax::Language,
         text_analysis::MethodMark,
     },
-    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot, send},
+    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot},
     text::{Phrase, Text, t},
 };
 
@@ -127,16 +127,12 @@ impl App {
         else {
             return;
         };
-        let Some(service) = self.lsp.ready(language, true) else {
-            return;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Info(..)));
         let cursor = Cursor {
             line: word.0,
             column: word.1,
         };
         let question = Question::at(editor, language, Kind::Info(word), cursor);
-        send(service, question, Some(editor.buffer()));
+        self.lsp.put(question, editor.buffer(), true);
     }
 
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
@@ -150,14 +146,9 @@ impl App {
         let Some(language) = self.language(self.tabs.active()) else {
             return false;
         };
-        let Some(service) = self.lsp.ready(language, false) else {
-            return false;
-        };
-        service.cancel(|asked| matches!(asked, PendingRequest::Complete(..)));
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
-        send(service, question, Some(editor.buffer()));
 
-        true
+        self.lsp.put(question, editor.buffer(), false)
     }
 
     /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
@@ -377,9 +368,7 @@ impl App {
         self.lsp
             .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
         // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        if let Some(service) = self.lsp.ready(language, true) {
-            send(service, question, Some(editor.buffer()));
-        }
+        self.lsp.put(question, editor.buffer(), true);
     }
 
     /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
