@@ -84,6 +84,8 @@ pub(crate) struct Prompt {
     pub(crate) replace: Option<Field>,
     /// Клавиши у поля замены, а не у поля поиска.
     pub(crate) on_replace: bool,
+    /// Клавиши у текста редактора, строка поиска в файле открыта: меняет `App::find_keys`.
+    pub(crate) in_text: bool,
     /// Номер строки ввода, свой у каждой открытой: по нему ответ буфера обмена находит ту,
     /// что его просила.
     pub(crate) id: u64,
@@ -99,6 +101,7 @@ impl Prompt {
             field: Field::new(text),
             replace: None,
             on_replace: false,
+            in_text: false,
             id: NEXT.fetch_add(1, Ordering::Relaxed),
         }
     }
@@ -205,6 +208,19 @@ impl App {
             .filter(|_| matches!(ask, Ask::Find | Ask::Grep))
             .filter(one_line)
             .and_then(|editor| editor.selected_text());
+        // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
+        // подставляется в него, без выделения искомое прежнее.
+        if ask == Ask::Find
+            && let Some(prompt) = (self.find.prompt.as_mut()).filter(|prompt| prompt.ask == ask)
+        {
+            if let Some(text) = selected {
+                prompt.field.set(text);
+            }
+            prompt.on_replace = false;
+            self.find_keys(false);
+
+            return self.refresh();
+        }
         // Поиск по проекту без выделения открывается с прежним искомым и его списком.
         let selected = match (selected, ask) {
             (Some(text), _) => text,

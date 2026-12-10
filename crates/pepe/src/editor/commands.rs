@@ -131,6 +131,7 @@ impl App {
         }
         if edited {
             self.text_changed(self.tabs.active);
+            self.find_edited();
         }
         if edited || moved {
             self.signature_moved();

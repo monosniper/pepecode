@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use super::{frame, hit, project};
-use crate::app::{Event, SearchEvent};
+use super::{color, frame, hit, project};
+use crate::app::{App, Event, SearchEvent};
 use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
@@ -74,4 +74,27 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     app.check_file(0);
     let (_, list) = frame(&mut app);
     assert!(icons_in(&list, &hit(&app, Target::Check(0))).is_empty());
+}
+
+#[test]
+fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_back() {
+    let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo\nbar\n");
+    app.ask(crate::search::prompt::Ask::Find);
+    let ringed = |app: &mut App| {
+        let (_, list) = frame(app);
+        let (field, accent) = (hit(app, Target::Field(0)), color(app, "accent"));
+        (list.iter()).any(|drawn| {
+            drawn.kind == Kind::Rect && drawn.color == accent && drawn.place.meets(&field)
+        })
+    };
+    assert!(ringed(&mut app));
+    let text = hit(&app, Target::Text);
+    let point = (f64::from(text.left) + 80.0, f64::from(text.bottom) - 20.0);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(point.0, point.1));
+    app.click();
+    assert!(app.find.prompt().is_some() && !app.find.typing());
+    assert!(!ringed(&mut app));
+    app.ask(crate::search::prompt::Ask::Find);
+    assert!(app.find.typing());
+    assert!(ringed(&mut app));
 }

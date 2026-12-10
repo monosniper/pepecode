@@ -39,6 +39,8 @@ pub struct FindView<'a> {
     /// Поле замены, если строка замены открыта; клавиши у него, а не у поля поиска - `on_replace`.
     pub replace: Option<crate::paint::Input<'a>>,
     pub on_replace: bool,
+    /// Клавиши у окошка: у поля с клавишами - кольцо фокуса и курсор.
+    pub focus: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],
     /// Номер выделенного вхождения от нуля, если оно выделено, и число вхождений; `None` -
@@ -208,7 +210,7 @@ impl Painter {
             };
             let look = Look {
                 id,
-                focus: view.on_replace == (id == 1),
+                focus: view.focus && view.on_replace == (id == 1),
                 error: false,
             };
             self.input_field(canvas, scale, spot, input, look);
@@ -294,6 +296,7 @@ mod tests {
             input,
             replace: None,
             on_replace: false,
+            focus: true,
             switches: [false; 3],
             counter: None,
             bad: None,
@@ -354,6 +357,7 @@ mod tests {
             input: input("a"),
             replace: Some(input("b")),
             on_replace: true,
+            focus: true,
             switches: [true, false, true],
             counter: Some((None, 3)),
             bad: None,

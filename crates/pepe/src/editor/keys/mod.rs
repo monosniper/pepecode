@@ -141,20 +141,7 @@ impl App {
         if completing && self.completion_key(&event.logical_key, plain) {
             return;
         }
-        let route = route(Keys {
-            modal: self.chrome.modal_shown(),
-            menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
-            asking: self.question().is_some(),
-            ctrl,
-            // Место клавиши, а не её символ: сочетание не зависит от раскладки.
-            panel: self.mouse.modifiers().alt_key()
-                && event.physical_key == PhysicalKey::Code(KeyCode::Digit1),
-            key: &event.logical_key,
-            permits: self.talk.permit().is_some(),
-            peeking: self.find.peeking(),
-            prompt: self.find.prompt().is_some(),
-        });
-        match route {
+        match self.route(&event.logical_key, event.physical_key) {
             Route::Menu => {
                 let text = event.text.as_deref();
 
@@ -239,7 +226,10 @@ impl App {
         {
             return;
         }
-        if self.archive_key(&event.logical_key, event.repeat) || self.pdf_key(&event.logical_key) {
+        if self.archive_key(&event.logical_key, event.repeat)
+            || self.pdf_key(&event.logical_key)
+            || self.find_key(&event.logical_key)
+        {
             return;
         }
         match event.logical_key {
@@ -312,6 +302,22 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Кто забирает клавишу `key` на месте `place` при нынешнем состоянии.
+    fn route(&self, key: &Key, place: PhysicalKey) -> Route {
+        route(Keys {
+            modal: self.chrome.modal_shown(),
+            menu: self.chrome.menu().is_some_and(|menu| !menu.completing()),
+            asking: self.question().is_some(),
+            ctrl: self.mouse.modifiers().control_key(),
+            // Место клавиши, а не её символ: сочетание не зависит от раскладки.
+            panel: self.mouse.modifiers().alt_key() && place == PhysicalKey::Code(KeyCode::Digit1),
+            key,
+            permits: self.talk.permit().is_some(),
+            peeking: self.find.peeking(),
+            prompt: self.find.typing(),
+        })
     }
 
     /// Сочетание Ctrl с буквой `letter`, кроме записи по Ctrl+S.
@@ -461,7 +467,7 @@ struct Keys<'a> {
     permits: bool,
     /// Открыт предпросмотр поиска по проекту с редактором.
     peeking: bool,
-    /// Открыта строка ввода.
+    /// Клавиши у открытой строки ввода (`Finder::typing`).
     prompt: bool,
 }
 
@@ -498,7 +504,7 @@ fn route(keys: Keys) -> Route {
         _ if keys.panel => Route::Panel,
         Some(allowed) => Route::Permit(allowed),
         None if keys.peeking && *keys.key == Key::Named(NamedKey::Escape) => Route::Dismiss,
-        None if keys.prompt && !keys.peeking => Route::Prompt,
+        None if keys.prompt => Route::Prompt,
         None => Route::Rest,
     }
 }
@@ -507,6 +513,77 @@ fn route(keys: Keys) -> Route {
 mod tests {
     use super::*;
     use crate::app::tests::{text, with_tab};
+
+    /// Ждёт ответа на поиск в файле и отдаёт его приложению.
+    fn found(app: &mut App, events: &std::sync::mpsc::Receiver<crate::app::Event>) {
+        use crate::app::{Event, SearchEvent};
+        loop {
+            let event = events.recv_timeout(std::time::Duration::from_secs(20));
+            if let Event::Search(SearchEvent::Found(id, revision, found)) = event.unwrap() {
+                return app.found(id, revision, found);
+            }
+        }
+    }
+
+    #[test]
+    fn keys_go_to_the_text_under_an_open_search_and_ctrl_f_returns_them() {
+        use winit::keyboard::ModifiersState;
+        let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
+        let (clipboard, copied) = crate::infra::clipboard::Clipboard::fake();
+        app.clipboard = Some(clipboard);
+        app.ask(Ask::Find);
+        app.find.prompt_mut().unwrap().field.set("foo".into());
+        app.refresh();
+        found(&mut app, &events);
+        let at = |line, column| pepe_core::Cursor { line, column };
+        let place = |app: &mut App, cursor| {
+            let select = false;
+            app.apply_silently(Command::Place { cursor, select }, Follow::Stay);
+        };
+        let x = Key::Character("x".into());
+        let x_place = PhysicalKey::Code(KeyCode::KeyX);
+        app.mouse.modifiers_changed(ModifiersState::CONTROL);
+        assert_eq!(app.route(&x, x_place), Route::Prompt);
+        // Щелчок в текст: клавиши у редактора, строка поиска открыта.
+        app.find_keys(true);
+        assert_eq!(app.route(&x, x_place), Route::Rest);
+        place(&mut app, at(1, 0));
+        app.chord('x', false, false);
+        assert_eq!(text(&app), "foo\nfoo\n");
+        assert!(matches!(
+            copied.try_recv(),
+            Ok(crate::infra::clipboard::Request::Copy(_))
+        ));
+        // Подсветка идёт за правкой, курсор остаётся на месте.
+        found(&mut app, &events);
+        assert_eq!(*app.find.found(), [(0, 0, 3), (1, 0, 3)]);
+        assert_eq!(app.tabs[0].cursor(), at(1, 0));
+        app.mouse.modifiers_changed(ModifiersState::empty());
+        let z = Key::Character("z".into());
+        assert_eq!(app.route(&z, PhysicalKey::Code(KeyCode::KeyZ)), Route::Rest);
+        app.apply_silently(Command::Type("z".into()), Follow::Reveal);
+        assert_eq!(text(&app), "foo\nzfoo\n");
+        assert!(app.find.asking(&[Ask::Find]));
+        found(&mut app, &events);
+        assert_eq!(*app.find.found(), [(0, 0, 3), (1, 1, 4)]);
+        // F3 из текста - к следующему найденному.
+        place(&mut app, at(0, 0));
+        assert!(app.find_key(&Key::Named(NamedKey::F3)));
+        assert_eq!(app.tabs[0].selection(), Some((at(1, 1), at(1, 4))));
+        // Ctrl+F возвращает клавиши в поле, выделенное - в поиск.
+        place(&mut app, at(1, 0));
+        app.apply_silently(Command::SelectWord(at(1, 0)), Follow::Stay);
+        app.chord('f', false, false);
+        assert_eq!(
+            app.route(&z, PhysicalKey::Code(KeyCode::KeyZ)),
+            Route::Prompt
+        );
+        assert_eq!(app.find.prompt().unwrap().field.text, "zfoo");
+        // Esc из текста закрывает строку поиска.
+        app.find_keys(true);
+        assert!(app.find_key(&Key::Named(NamedKey::Escape)));
+        assert!(app.find.prompt().is_none());
+    }
 
     #[test]
     fn list_keys_stop_at_the_edges_page_and_step_over_skipped_rows() {
@@ -691,10 +768,10 @@ mod tests {
             ..idle
         };
         assert_eq!(route(typed), Route::Prompt);
-        // У предпросмотра поиска Esc закрывает окошко, остальное правит текст.
+        // У предпросмотра поиска Esc закрывает окошко, остальное правит текст: клавиши не
+        // у строки ввода.
         let peek = Keys {
             peeking: true,
-            prompt: true,
             ..idle
         };
         assert_eq!(

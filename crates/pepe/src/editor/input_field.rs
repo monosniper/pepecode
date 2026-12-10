@@ -60,8 +60,9 @@ impl crate::app::App {
             prompt.field_mut(id).press(at, count, extend);
             prompt.on_replace = id == 1 && prompt.replace.is_some();
         }
-        // Клавиши - у поля, а не у редактора предпросмотра.
+        // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.find.unfocus_peek();
+        self.find_keys(false);
         self.redraw();
 
         true
