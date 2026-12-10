@@ -115,7 +115,7 @@ mod tests {
         let edit = tree_edit(app.find.prompt(), &app.file_ops, &app.files.tree).unwrap();
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
-        assert!(app.status_prompt().is_none());
+        assert!(app.find.status_prompt(app.chrome.setup_shown()).is_none());
         app.find.type_in("a.rs");
         app.create();
         assert_eq!(

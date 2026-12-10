@@ -1,11 +1,13 @@
 //! Меню по правой кнопке: пункты текста, вкладки, дерева и проектов, открытие меню и выбор
 //! пункта.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pepe_ui::keys::Act;
 
+use super::{FEW, Item};
 use crate::infra::util;
+use crate::paint;
 use crate::text::{Text, t};
 
 /// Действие меню по правой кнопке.
@@ -177,6 +179,39 @@ impl TreeAction {
             Self::Path(form) => form.label(),
         }
     }
+}
+
+/// Строки меню проекта: недавние проекты `recent`, кроме открытого `root`, и выбор папки
+/// с клавишей `open`; пути недавних по порядку строк.
+pub(crate) fn project_rows(
+    recent: &[(PathBuf, String)],
+    root: &Path,
+    open: &str,
+) -> (Vec<Item>, Vec<PathBuf>) {
+    let recent = (recent.iter()).filter(|(path, _)| path != root).take(FEW);
+    let (mut rows, projects): (Vec<_>, Vec<_>) = recent
+        .map(|(path, label)| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            let item = Item {
+                text: name.unwrap_or_else(|| label.clone()),
+                sub: label.clone(),
+                sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
+                forget: true,
+                ..Item::default()
+            };
+
+            (item, path.clone())
+        })
+        .unzip();
+    rows.push(Item {
+        sub: t(Text::InNewWindow).into(),
+        sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
+        ..Item::plain(t(Text::OpenFolderDots), open)
+    });
+
+    (rows, projects)
 }
 
 /// Пункт меню и подсказка: убрать проект из недавних.

@@ -228,7 +228,7 @@ mod tests {
         assert_eq!(chrome.menu_key(press(&delete, None)), MenuStep::Forget(0));
         let escape = Key::Named(NamedKey::Escape);
         assert_eq!(chrome.menu_key(press(&escape, None)), MenuStep::Close);
-        chrome.take_menu();
+        chrome.drop_menu();
         assert_eq!(chrome.menu_key(press(&escape, None)), MenuStep::Nothing);
     }
 }

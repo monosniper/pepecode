@@ -11,7 +11,7 @@ use crate::{
         layout::{layout, other_layout, scale},
         panes::{
             Panes,
-            tab_drag::{Strip, TAB_DRAG_START, TabDrop},
+            tab_drag::{Strip, TAB_DRAG_START},
         },
     },
     paint,
@@ -140,7 +140,7 @@ impl App {
         let sheet = layout(window, self.split).sheet;
         let (scale, painter) = (scale(window, self.split), &mut self.painter);
         let target =
-            |tabs: &Tabs, index| tab_target(tabs, &strips, at, scale, painter, sheet, index);
+            |tabs: &Tabs, index| tabs.drop_target(&strips, at, scale, painter, sheet, index);
         match self.tabs.pull_drag(at, far, target) {
             Some(true) => self.update_cursor_icon(),
             Some(false) => {}
@@ -209,29 +209,4 @@ impl App {
             self.redraw();
         }
     }
-}
-
-/// Куда встанет вкладка `index`, если бросить её в точке `at`: в ряд полосы под ней или, при
-/// одной панели, на правую половину листа `sheet` - в новую панель.
-fn tab_target(
-    tabs: &Tabs,
-    strips: &[Strip],
-    at: (f64, f64),
-    scale: f32,
-    painter: &mut paint::Painter,
-    sheet: paint::Area,
-    index: usize,
-) -> Option<TabDrop> {
-    let len = tabs.len();
-    if let Some((right, slot)) =
-        (tabs.slot_under(strips, at, scale, painter, index)).filter(|_| len > 0)
-    {
-        return Some(TabDrop::Row { right, slot });
-    }
-    let (x, y) = at;
-    let inside = (sheet.left as f64..(sheet.left + sheet.width) as f64).contains(&x)
-        && (sheet.top as f64..(sheet.top + sheet.height) as f64).contains(&y);
-    let half = sheet.left as f64 + sheet.width as f64 / 2.0;
-    (tabs.panes().cut.is_none() && len > 1 && index < len && inside && x >= half)
-        .then_some(TabDrop::Split)
 }

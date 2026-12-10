@@ -132,15 +132,7 @@ impl Keymap {
 
     /// Сочетания действия: первые - в подписях.
     pub(crate) fn strokes(&self, act: Act) -> Vec<Stroke> {
-        let table = self.table();
-        let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
-        let context = first.map(|bound| bound.context);
-
-        table
-            .iter()
-            .filter(|bound| bound.act == act && Some(bound.context) == context)
-            .map(|bound| bound.stroke)
-            .collect()
+        strokes_in(&self.table(), act)
     }
 
     /// Изменено ли действие пользователем.
@@ -277,6 +269,19 @@ impl Keymap {
             first.map(|stroke| (act, stroke))
         }))
     }
+}
+
+/// Сочетания действия по таблице раскладки (`Keymap::table`): в первом его перенастраиваемом
+/// контексте.
+pub(crate) fn strokes_in(table: &[Bound], act: Act) -> Vec<Stroke> {
+    let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
+    let context = first.map(|bound| bound.context);
+
+    table
+        .iter()
+        .filter(|bound| bound.act == act && Some(bound.context) == context)
+        .map(|bound| bound.stroke)
+        .collect()
 }
 
 /// Действие по id файла настроек.

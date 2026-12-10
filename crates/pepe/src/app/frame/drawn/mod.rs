@@ -20,6 +20,8 @@ mod search;
 
 mod git;
 
+mod keys;
+
 mod lang;
 
 mod need;

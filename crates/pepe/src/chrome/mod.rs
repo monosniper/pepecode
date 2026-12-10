@@ -2,6 +2,7 @@
 
 pub(crate) mod busy;
 mod commands;
+pub(crate) mod keys_commands;
 pub(crate) mod menu;
 pub(crate) mod modal;
 pub(crate) mod need;

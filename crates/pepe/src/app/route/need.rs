@@ -158,24 +158,10 @@ impl App {
 
     /// Открыт файл языка `language`: нет его грамматики - окошко нехватки.
     pub(crate) fn need_grammar(&mut self, language: Language) {
-        let Some(needs) = self.chrome.surveyed() else {
-            return;
-        };
-        let module = language.module();
-        let grammar = (needs.iter())
-            .filter(|need| need.kind == Kind::Grammar && need.found.is_none())
-            .find(|need| need.modules.contains(&module))
-            .map(|need| need.name.clone());
-        let grammar = grammar.and_then(|missing| {
-            let names = Language::grammars().into_iter().map(|(name, _)| name);
-            names.into_iter().find(|name| *name == missing)
-        });
-        if let Some(name) = grammar {
-            let lack = Lack {
-                missing: Missing::Grammar(name),
-                purpose: Purpose::Highlight(language.title()),
-            };
-            self.need(lack, Again::Highlight);
+        if let Some(name) = self.chrome.lacking_grammar(language) {
+            let missing = Missing::Grammar(name);
+            let purpose = Purpose::Highlight(language.title());
+            self.need(Lack { missing, purpose }, Again::Highlight);
         }
     }
 

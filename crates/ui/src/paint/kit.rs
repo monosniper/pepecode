@@ -22,6 +22,8 @@ mod hits;
 mod icons;
 /// Клавиша-подсказка (`kbd`).
 mod kbd;
+/// Плашка сочетания вкладки "Клавиши" (`key_chip`).
+mod key_chip;
 /// Кэш разложенных подписей интерфейса.
 mod labels;
 /// Список: каркас, строка (`list_row`) и её кнопка (`row_button`), пустой список, строка кода
@@ -44,6 +46,8 @@ pub use hits::{
 pub(crate) use hits::{Layer, TipWait};
 pub(in crate::paint) use icons::{BADGE, Rasters};
 pub use icons::{Icon, Size, file as file_icon};
+pub use key_chip::ChipLook;
+pub(in crate::paint) use key_chip::{KEY_CHIP, KeyChip};
 pub(in crate::paint) use labels::{Labels, label};
 pub(in crate::paint) use list::{
     FOOT, ListRow, ListSurface, Mark, NOTHING, ROW_BUTTON_ROOM, list_part, visible_rows,

@@ -12,7 +12,7 @@ impl App {
     /// Тексты строки статуса. При строке ввода слева - только её подпись (поле рисуется
     /// следом), справа - фоновая работа.
     pub(crate) fn status_line(&self) -> StatusLine {
-        if let Some(prompt) = self.status_prompt() {
+        if let Some(prompt) = self.find.status_prompt(self.chrome.setup_shown()) {
             return StatusLine {
                 text: format!("{}: ", prompt.ask.label()),
                 ..StatusLine::default()

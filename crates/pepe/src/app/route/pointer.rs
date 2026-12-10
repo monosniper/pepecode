@@ -105,6 +105,8 @@ impl App {
         let now = Instant::now();
         match self.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
+            // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
+            Zone::Float if self.chrome.setup_shown() => self.setup_click(),
             // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => {}
             Zone::AsideGrip => self.mouse.start_sizing(Sizing::Aside),

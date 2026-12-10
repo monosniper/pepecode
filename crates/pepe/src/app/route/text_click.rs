@@ -9,7 +9,10 @@ use crate::{
     app::App,
     editor::{
         commands::ScrollAfter,
-        pointer::wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
+        pointer::{
+            text_click,
+            wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
+        },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
     },
     lsp::language_servers::Places,
@@ -103,9 +106,11 @@ impl App {
                 self.method_sign_click(line);
             }
             paint::Target::Sign(line) => return self.contract_click(&decor, line),
-            paint::Target::Fold(line) => return self.fold_click(fold_span(editor, &decor, line)),
+            paint::Target::Fold(line) => {
+                return self.fold_click(text_click::fold_span(editor, &decor, line));
+            }
             paint::Target::Doc(line) => self.toggle_doc(line),
-            paint::Target::Plate(line) => return self.fold_click(folded(editor, line)),
+            paint::Target::Plate(line) => return self.fold_click(text_click::folded(editor, line)),
             _ => return false,
         }
 
@@ -394,29 +399,4 @@ impl App {
             self.zoom_code(Some(steps as i32));
         }
     }
-}
-
-/// Свёрнутое с первой строкой `line` в тексте `editor`.
-fn folded(editor: &pepe_core::Editor, line: usize) -> Option<(usize, usize)> {
-    let folds = editor.folds();
-    let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
-
-    Some((folds[at].head, folds[at].last))
-}
-
-/// Свёрнутое или сворачиваемое с первой строкой `line`.
-fn fold_span(
-    editor: &pepe_core::Editor,
-    decor: &paint::TextDecorations,
-    line: usize,
-) -> Option<(usize, usize)> {
-    let foldable = || {
-        let at = (decor.foldable)
-            .binary_search_by_key(&line, |fold| fold.0)
-            .ok()?;
-
-        decor.foldable.get(at).copied()
-    };
-
-    folded(editor, line).or_else(foldable)
 }

@@ -225,24 +225,6 @@ impl App {
         Some((self.query()?, with))
     }
 
-    /// Замены вхождений строки `line` показанного файла: места и тексты.
-    pub(crate) fn swaps_in_line(
-        &self,
-        (query, with): (&pepe_core::Query, &str),
-        line: usize,
-    ) -> Vec<(Cursor, Cursor, String)> {
-        let Some(editor) = self.tabs.shown() else {
-            return Vec::new();
-        };
-        let buffer = editor.buffer();
-        let text = buffer.line(line, 0..buffer.line_len(line));
-        let at = |column| Cursor { line, column };
-
-        (query.swaps(&text, with).into_iter())
-            .map(|(start, end, swap)| (at(start), at(end), swap))
-            .collect()
-    }
-
     /// Заменяет выделенное вхождение и ищет заново: выделится следующее. Без выделенного
     /// вхождения выделяет ближайшее.
     pub(crate) fn replace_one(&mut self) {
@@ -253,7 +235,7 @@ impl App {
             return;
         };
         let (line, start, end) = self.find.found()[at];
-        let mut swaps = self.swaps_in_line((&query, &with), line);
+        let mut swaps = self.tabs.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
         if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
@@ -268,7 +250,7 @@ impl App {
         let mut lines: Vec<usize> = self.find.found().iter().map(|&(line, ..)| line).collect();
         lines.dedup();
         let mut swaps: Vec<_> = (lines.into_iter())
-            .flat_map(|line| self.swaps_in_line((&query, &with), line))
+            .flat_map(|line| self.tabs.swaps_in_line((&query, &with), line))
             .collect();
         swaps.reverse();
         let count = swaps.len();

@@ -45,6 +45,8 @@ pub(crate) enum PasteTarget {
     Editor(Place),
     /// Строка ввода с этим номером.
     Prompt(u64),
+    /// Поле поиска вкладки "Клавиши".
+    Keys,
 }
 
 pub(crate) struct App {

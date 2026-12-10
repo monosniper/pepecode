@@ -298,6 +298,21 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
             plural(classes, ["классе", "классах", "классах"])
         ),
         Phrase::Overload(at, of) => write!(f, "{at} из {of}"),
+        Phrase::ChangedActs(count) => write!(f, "Изменённые · {count}"),
+        Phrase::KeyErrors(count) => write!(f, "Ошибки · {count}"),
+        Phrase::NothingOn(stroke) => write!(f, "На {stroke} ничего нет"),
+        Phrase::StrokeOf(act) => write!(f, "Уже у \"{act}\""),
+        Phrase::WorksHere { context, act } => {
+            write!(f, "{context} работает это, в остальных местах - \"{act}\"")
+        }
+        Phrase::WorksThere { context, act } => {
+            write!(f, "{context} работает \"{act}\", в остальных местах - это")
+        }
+        Phrase::OverlappedBy { context, act } => write!(f, "{context} перекрыто: \"{act}\""),
+        Phrase::TakenBy(act) => write!(f, "занято: \"{act}\""),
+        Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
+        Phrase::TakenFrom { stroke, act } => write!(f, "{stroke} снято с \"{act}\""),
+        Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {
             write!(f, "нет грамматики {name}; {}", text(Text::InstallGrammars))

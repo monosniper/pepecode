@@ -270,11 +270,14 @@ impl App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.mouse.modifiers_changed(modifiers.state());
                 self.point_link();
+                self.keys_held();
             }
             WindowEvent::Focused(focused) => {
                 self.blink.focus(focused);
                 if focused {
                     self.sync();
+                } else {
+                    self.keys_unfocused();
                 }
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),

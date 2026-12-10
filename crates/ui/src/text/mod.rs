@@ -362,6 +362,23 @@ pub enum Text {
     SaveInUtf8,
     UnencodableHint,
     CloseFind,
+    SectionKeys,
+    FindAct,
+    PressStroke,
+    Recording,
+    SearchByPress,
+    AllActs,
+    ResetAll,
+    AddStroke,
+    ResetStroke,
+    FreeStroke,
+    AlreadySet,
+    Assign,
+    RecordAgain,
+    ResetAllQuestion,
+    TypesText,
+    SystemTakes,
+    UnknownKey,
 }
 
 /// Текст `key` на языке интерфейса.

@@ -263,6 +263,42 @@ impl Tabs {
         self.iter()
             .position(|editor| editor.buffer().path() == path)
     }
+
+    /// Замены вхождений строки `line` показанного файла: места и тексты.
+    pub(crate) fn swaps_in_line(
+        &self,
+        (query, with): (&pepe_core::Query, &str),
+        line: usize,
+    ) -> Vec<(pepe_core::Cursor, pepe_core::Cursor, String)> {
+        let Some(editor) = self.shown() else {
+            return Vec::new();
+        };
+        let buffer = editor.buffer();
+        let text = buffer.line(line, 0..buffer.line_len(line));
+        let at = |column| pepe_core::Cursor { line, column };
+
+        (query.swaps(&text, with).into_iter())
+            .map(|(start, end, swap)| (at(start), at(end), swap))
+            .collect()
+    }
+
+    /// Строки кода мест `places` из текста открытых вкладок; `None` - файл не открыт или
+    /// строки в нём нет.
+    pub(crate) fn known_lines(
+        &self,
+        places: &[(std::path::PathBuf, pepe_core::Cursor)],
+    ) -> Vec<Option<String>> {
+        (places.iter())
+            .map(|(file, place)| {
+                let buffer = self.get(self.index_of(file)?)?.buffer();
+                (place.line < buffer.line_count()).then(|| {
+                    buffer
+                        .line(place.line, 0..buffer.line_len(place.line))
+                        .into_owned()
+                })
+            })
+            .collect()
+    }
 }
 
 impl crate::app::Component for Tabs {

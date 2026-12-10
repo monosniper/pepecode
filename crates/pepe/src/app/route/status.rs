@@ -7,7 +7,6 @@ use crate::{
         toggle_buttons::{OpenOverlay, Source, closes, source_under},
     },
     paint::{Target, Tone, Zone},
-    search::prompt::{Prompt, PromptKind},
     text::{Text, t},
 };
 
@@ -46,25 +45,6 @@ impl App {
             on: usize::from(self.find.listing()),
             add: !reviewed && !self.find.listing(),
         }
-    }
-
-    /// Строка ввода на месте строки статуса: все, кроме окошек поиска в файле, по проекту,
-    /// файлов и символов и поля имени в дереве.
-    pub(crate) fn status_prompt(&self) -> Option<&Prompt> {
-        let modal = self.find.asking(&[
-            PromptKind::Grep,
-            PromptKind::Find,
-            PromptKind::File,
-            PromptKind::Checkout,
-            PromptKind::Branch,
-        ]);
-        // Имя нового и новое имя правятся в строке дерева.
-        let tree = self.find.asking(&[PromptKind::Create, PromptKind::Rename]);
-
-        // Значение настройки правится в поле на экране настроек.
-        let inline = self.chrome.setup_shown() && self.find.asking(&[PromptKind::Gitlab]);
-
-        self.find.prompt().filter(|_| !modal && !inline && !tree)
     }
 
     /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.

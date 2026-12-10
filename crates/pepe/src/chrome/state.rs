@@ -159,6 +159,7 @@ impl crate::app::Component for Chrome {
         (self.menu, self.modal, self.opener, self.moving) = (None, None, None, None);
         self.dialog_shift = (0.0, 0.0);
         self.setup.shown = None;
+        self.setup.keys.leave();
         fx.redraw();
     }
 }

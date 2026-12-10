@@ -17,6 +17,7 @@ impl Chrome {
     pub(crate) fn open_setup(&mut self, section: usize, row: usize) {
         self.setup.shown = Some((section, row));
         self.setup.scroll.reset();
+        self.setup.keys.leave();
         self.card_styles();
     }
 
@@ -27,6 +28,7 @@ impl Chrome {
 
     /// Экран настроек закрывается; `true` - он был открыт.
     pub(crate) fn close_setup(&mut self) -> bool {
+        self.setup.keys.leave();
         self.setup.shown.take().is_some()
     }
 

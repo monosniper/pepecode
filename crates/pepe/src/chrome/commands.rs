@@ -19,9 +19,16 @@ impl Chrome {
         self.menu = Some(menu);
     }
 
-    /// Закрывает всплывающий список и отдаёт его.
-    pub(crate) fn take_menu(&mut self) -> Option<Menu> {
-        self.menu.take()
+    /// Убирает открытый список и отдаёт его; место, открывшее его, забывается.
+    pub(crate) fn drop_menu(&mut self) -> Option<Menu> {
+        let menu = self.menu.take()?;
+        let opened = match menu.completing() {
+            true => OpenOverlay::Completion,
+            false => OpenOverlay::Menu,
+        };
+        self.forget_opener(opened);
+
+        Some(menu)
     }
 
     /// Открытое модальное окошко.

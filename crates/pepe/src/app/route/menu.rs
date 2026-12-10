@@ -9,13 +9,13 @@ use winit::keyboard::Key;
 use crate::{
     app::{App, command},
     chrome::menu::{
-        FEW, Item, Kind, Menu,
-        actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction},
+        Item, Kind, Menu,
+        actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction, project_rows},
         keys::{MenuKey, MenuStep},
     },
     editor::{commands::ScrollAfter, layout::layout},
     paint,
-    text::{Phrase, Text, t},
+    text::Phrase,
 };
 
 impl App {
@@ -135,12 +135,7 @@ impl App {
     /// Убирает открытый список и отдаёт его; место, открывшее его, забывается. `cancel` - ответ
     /// сервера на прежний вопрос о вариантах список уже не откроет.
     pub(crate) fn drop_menu(&mut self, cancel: bool) -> Option<Menu> {
-        let menu = self.chrome.take_menu()?;
-        let opened = match menu.completing() {
-            true => crate::chrome::toggle_buttons::OpenOverlay::Completion,
-            false => crate::chrome::toggle_buttons::OpenOverlay::Menu,
-        };
-        self.chrome.forget_opener(opened);
+        let menu = self.chrome.drop_menu()?;
         if cancel && menu.completing() {
             self.lsp.cancel(|asked| {
                 matches!(
@@ -224,36 +219,9 @@ impl App {
 
     /// Строки меню проекта: недавние проекты, кроме текущего, и выбор папки.
     pub(crate) fn project_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
-        let root = self.files.tree().root();
-        let recent = self
-            .session
-            .recent()
-            .iter()
-            .filter(|(path, _)| path != root)
-            .take(FEW);
-        let (mut rows, projects): (Vec<_>, Vec<_>) = recent
-            .map(|(path, label)| {
-                let name = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
-                let item = Item {
-                    text: name.unwrap_or_else(|| label.clone()),
-                    sub: label.clone(),
-                    sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
-                    forget: true,
-                    ..Item::default()
-                };
+        let (recent, root) = (self.session.recent(), self.files.tree().root());
 
-                (item, path.clone())
-            })
-            .unzip();
-        rows.push(Item {
-            sub: t(Text::InNewWindow).into(),
-            sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-            ..Item::plain(t(Text::OpenFolderDots), self.painter.key(Act::ProjectOpen))
-        });
-
-        (rows, projects)
+        project_rows(recent, root, self.painter.key(Act::ProjectOpen))
     }
 
     /// Открытое меню проекта вслед за списком недавних.

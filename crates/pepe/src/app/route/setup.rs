@@ -10,7 +10,8 @@ use crate::{
     chrome::{
         settings,
         settings_dialog::{
-            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, RowAction, SECTIONS, code_size, form_frame,
+            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, code_size,
+            form_frame,
         },
         status::BackgroundWork,
     },
@@ -52,7 +53,7 @@ impl App {
             .collect();
         let last = acts.len().saturating_sub(1);
         let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
-            acts[row] == RowAction::Nothing
+            acts.get(row) == Some(&RowAction::Nothing)
         });
         self.chrome.open_setup(section, first);
         self.focus(false);
@@ -107,8 +108,13 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (_, view) = self.painter.form_extent(scale, (&rows, 0), area);
-        if let Some((from, to)) = self.painter.form_span(scale, (&rows, 0, picked), area) {
+        let (_, view) = self.setup_extent(scale, &rows, area);
+        let span = match section {
+            KEYS => (self.keys_view())
+                .and_then(|view| self.painter.keys_span(scale, &view, view.picked?)),
+            _ => self.painter.form_span(scale, (&rows, 0, picked), area),
+        };
+        if let Some((from, to)) = span {
             (self.chrome).reveal_setup(f64::from(from), f64::from(to), f64::from(view));
         }
     }
@@ -120,9 +126,22 @@ impl App {
         };
         let (area, scale) = form_frame(surface.window(), self.split);
         let rows = self.setup_rows(section);
-        let (total, view) = self.painter.form_extent(scale, (&rows, 0), area);
+        let (total, view) = self.setup_extent(scale, &rows, area);
 
         Some(f64::from(total - view))
+    }
+
+    /// Высота колонки раздела со строками `rows` (или вкладки "Клавиши") и её видимой части.
+    fn setup_extent(
+        &mut self,
+        scale: f32,
+        rows: &[paint::Field<RowAction>],
+        area: paint::Area,
+    ) -> (f32, f32) {
+        match self.keys_view() {
+            Some(keys) => self.painter.keys_extent(scale, &keys, area),
+            None => self.painter.form_extent(scale, (rows, 0), area),
+        }
     }
 
     /// Сколько строк 32 входит в видимую часть колонки: страница PgUp и PgDn.
@@ -171,7 +190,14 @@ impl App {
         if self.find.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
-        match self.setup_spot() {
+        // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
+        let spot = self.setup_spot();
+        let float = self.mouse.zone() == paint::Zone::Float;
+        if !float && !matches!(spot, Some(Spot::Keys(_))) && self.chrome.keys_miss() {
+            self.redraw();
+        }
+        match spot {
+            Some(Spot::Keys(spot)) => self.keys_click(spot),
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
                 self.chrome.pick_setup_row(section, row);

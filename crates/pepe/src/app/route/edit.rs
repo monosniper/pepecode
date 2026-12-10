@@ -366,12 +366,13 @@ impl App {
 }
 
 impl App {
-    /// Символ открытой строки ввода в поле `id` у указателя: по месту поля в карте кадра,
-    /// за краями поля - ближайший.
+    /// Символ открытой строки ввода (или поля поиска вкладки "Клавиши") в поле `id` у
+    /// указателя: по месту поля в карте кадра, за краями поля - ближайший.
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
-        let input = self.find.prompt()?.field(id).input();
+        let field = (self.chrome.keys_field()).or_else(|| Some(self.find.prompt()?.field(id)))?;
+        let input = field.input();
         let point = (self.mouse.window().x, self.mouse.window().y);
 
         self.painter.field_hit(scale, spot, input, point)
@@ -388,7 +389,9 @@ impl App {
         };
         let count = self.mouse.input_press(id, at);
         let extend = self.mouse.modifiers().shift_key();
-        self.find.press_field(id, at, count, extend);
+        if !self.chrome.keys_field_press(at, count, extend) {
+            self.find.press_field(id, at, count, extend);
+        }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.find.unfocus_peek();
         self.find_keys(false);
@@ -403,7 +406,7 @@ impl App {
             return;
         };
         if let Some(at) = self.field_point(id)
-            && self.find.pull_field(id, at)
+            && (self.chrome.keys_field_pull(at) || self.find.pull_field(id, at))
         {
             self.redraw();
         }

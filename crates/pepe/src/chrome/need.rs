@@ -222,6 +222,17 @@ impl crate::chrome::Chrome {
         self.setup.needs.as_deref()
     }
 
+    /// Имя грамматики языка `language`, которой нет по проверке окружения.
+    pub(crate) fn lacking_grammar(&self, language: Language) -> Option<&'static str> {
+        let module = language.module();
+        let missing = (self.surveyed()?.iter())
+            .filter(|need| need.kind == Kind::Grammar && need.found.is_none())
+            .find(|need| need.modules.contains(&module))?;
+        let names = Language::grammars().into_iter().map(|(name, _)| name);
+
+        names.into_iter().find(|name| *name == missing.name)
+    }
+
     /// Нет ли программы `name` по проверке окружения; `None` - проверки ещё не было.
     pub(crate) fn lacks(&self, name: &str) -> Option<bool> {
         let needs = self.surveyed()?;

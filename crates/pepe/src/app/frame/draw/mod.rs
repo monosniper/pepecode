@@ -98,12 +98,14 @@ struct Scene {
 type Branches = (f32, Vec<(String, Option<bool>)>);
 /// Подпись у границы: ширина и подсказка.
 type GripTip = (String, String);
-/// Экран настроек: раздел, строка, строки раздела и путь файла настроек.
+/// Экран настроек: раздел, строка, строки раздела, путь файла настроек и вид вкладки
+/// "Клавиши", когда показана она.
 type Setup = (
     usize,
     usize,
     Vec<paint::Field<crate::chrome::settings_dialog::RowAction>>,
     String,
+    Option<paint::KeysView>,
 );
 
 impl App {

@@ -139,20 +139,19 @@ impl App {
         };
         match modal.kind {
             Kind::Trash(path, _) if button == 1 => self.trash_now(path),
-            Kind::Trash(..) => {}
             Kind::Rescued(found) if button == RESTORE => {
                 self.project(Project::Rescue(Rescue::Restore(found)));
             }
             Kind::Rescued(_) if button == DROP_RESCUED => {
                 self.project(Project::Rescue(Rescue::Discard));
             }
-            Kind::Rescued(_) => {}
             Kind::Reread(path, encoding) if button == GO => self.reread(path, encoding),
             Kind::Unencodable(asked) if button == GO => {
                 self.save_in(asked.path, pepe_core::Encoding::UTF8);
             }
-            Kind::Reread(..) | Kind::Unencodable(_) => {}
+            Kind::Trash(..) | Kind::Rescued(_) | Kind::Reread(..) | Kind::Unencodable(_) => {}
             Kind::Need(asked) => self.need_press(asked, button),
+            Kind::ResetKeys(_) => self.keys_reset_all(button),
             Kind::Taken(mut transfer, all) => {
                 let take = match button {
                     REPLACE => CollisionPolicy::Replace,
