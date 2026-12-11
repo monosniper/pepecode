@@ -49,7 +49,6 @@ impl App {
         self.git(crate::vcs::Git::Project(root.clone()));
         // Свои проверки проходят по области из настроек.
         self.check_scope();
-        self.survey_project();
         self.send(welcome::Project::Opened(root));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.parts.files.title());

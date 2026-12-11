@@ -12,6 +12,8 @@ pub(crate) enum ParseMsg {
     Highlighted(PathBuf, u64, Result<ParseResult, String>),
     /// Семантические токены от `Servers`.
     Tokens(PathBuf, u64, Vec<Token>),
+    /// Поставлены грамматики: подсветка заново.
+    Restart,
 }
 
 impl Message for ParseMsg {

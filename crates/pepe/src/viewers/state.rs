@@ -11,8 +11,12 @@ use std::{
     time::Instant,
 };
 
+use crate::app::ask::Pending;
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
-use crate::chrome::need::{Again, Purpose};
+use crate::chrome::need::{
+    Need,
+    msg::{NeedMsg, Purpose},
+};
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
 use crate::viewers::{
@@ -48,6 +52,8 @@ pub(crate) struct Viewers {
     pan: Option<(f64, f64)>,
     /// Предпросмотр справа открытых текстов.
     pub(super) previews: HashMap<PathBuf, super::preview::Previewed>,
+    /// Вопросы `Need` о недостающей программе.
+    asked: Pending<Retry>,
 }
 
 impl Default for Viewers {
@@ -66,6 +72,7 @@ impl Default for Viewers {
             frames: HashMap::new(),
             pan: None,
             previews: HashMap::new(),
+            asked: Pending::default(),
         }
     }
 }
@@ -111,6 +118,7 @@ impl crate::app::Component for Viewers {
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone());
             }
+            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -126,8 +134,8 @@ impl crate::app::Component for Viewers {
         }
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, _: &mut Fx<Self>) {}
@@ -158,6 +166,7 @@ impl crate::app::Component for Viewers {
         self.pdfs.clear();
         self.frames.clear();
         self.pan = None;
+        self.asked = Pending::default();
         self.selection = Default::default();
         (self.shown_frame, self.glide) = (None, None);
         (self.shown, self.other) = (None, None);
@@ -179,6 +188,13 @@ impl Viewers {
 
     pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
         self.views.get(path)?.as_archive()
+    }
+
+    /// Файл открытой вкладки `path` изменился на диске: его вид читается заново.
+    pub(crate) fn reread(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
+        if self.reads(&path) {
+            self.read(path, fx);
+        }
     }
 
     /// Вид файла `path` есть или читается: вкладка открыта.
@@ -278,19 +294,30 @@ impl Viewers {
     }
 }
 
-/// Вопрос `Need` о первой недостающей из программ `programs` для `purpose`; есть все - распаковка
-/// начинается сразу, вид не перечитывается.
-fn lacking(programs: &[&'static str], purpose: Purpose, again: Again, fx: &mut Fx<Viewers>) {
-    let programs = programs.to_vec();
-    // мост: Т7б
-    fx.legacy("нехватка", move |app| {
-        let lacks =
-            (programs.into_iter()).any(|program| app.lacking(program, purpose, again.clone()));
-        if !lacks && matches!(again, Again::Unpack(_)) {
-            app.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| viewers.again(again, fx),
-            );
-        }
-    });
+/// Что сделать по ответу `Need` о недостающей программе.
+#[derive(Debug)]
+enum Retry {
+    /// Прочитать заново вид файла (архив, видео) после установки.
+    Reread(PathBuf),
+    /// Распаковать архив.
+    Unpack(PathBuf),
+}
+
+impl Viewers {
+    /// Вопрос `Need` о первой недостающей из программ `programs` для `purpose`: ответ - `retry`.
+    fn lacking(
+        &mut self,
+        programs: Vec<&'static str>,
+        purpose: Purpose,
+        retry: Retry,
+        fx: &mut Fx<Viewers>,
+    ) {
+        let (ticket, asker) = fx.ask::<Need>();
+        self.asked.wait(ticket, retry);
+        fx.to(NeedMsg::Lacking {
+            programs,
+            purpose,
+            asker,
+        });
+    }
 }

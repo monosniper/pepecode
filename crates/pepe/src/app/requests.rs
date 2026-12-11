@@ -9,7 +9,6 @@ use super::App;
 use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
-    chat::chats::Claude,
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::syntax::{Colors, Language},
@@ -65,65 +64,6 @@ impl App {
                 at: None,
                 how,
             });
-        }
-    }
-
-    /// Сообщение компоненту чатов.
-    pub(crate) fn claude(&mut self, message: Claude) {
-        self.send(message);
-    }
-
-    /// Enter в строке сообщения: текст - чату показанной стенограммы или новому чату в
-    /// каталоге проекта.
-    pub(crate) fn tell(&mut self) {
-        let text = (self.take_prompt())
-            .map(|prompt| prompt.field.text)
-            .unwrap_or_default();
-        self.redraw();
-        let shown = self.parts.texts.shown().map(|editor| {
-            let buffer = editor.buffer();
-            let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
-
-            (buffer.path().to_owned(), first)
-        });
-        let root = self.parts.files.tree().root().to_owned();
-        let command = self.parts.config.settings().claude.clone();
-        self.claude(Claude::Tell {
-            text,
-            shown,
-            root,
-            command,
-        });
-    }
-
-    /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
-    pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::msg::Hit>) {
-        if self.parts.prompt.line().is_some() {
-            return;
-        }
-        if chats.is_empty() {
-            return self.show_notice(crate::text::t(crate::text::Text::NoSavedChats).into());
-        }
-        self.offer(chats);
-        self.focus(true);
-        self.redraw();
-    }
-
-    /// Дописывает текст во вкладку стенограммы `script`. Вид, в котором был виден её конец,
-    /// идёт за текстом; курсор и выделение остаются на местах.
-    pub(super) fn transcribe(&mut self, script: &std::path::Path, text: String) {
-        let Some(index) = self.parts.panes.index_of(script) else {
-            return;
-        };
-        let shown = index == self.parts.panes.active();
-        let page = (self.surface.as_ref())
-            .filter(|_| shown)
-            .map(|surface| derive::rows(&self.parts, surface.window()) as f64);
-        self.parts
-            .texts
-            .append(&self.parts.panes[index], text, page);
-        if page.is_some() {
-            self.redraw();
         }
     }
 

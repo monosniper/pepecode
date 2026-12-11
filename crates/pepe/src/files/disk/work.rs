@@ -353,11 +353,22 @@ impl Component for Disk {
                 force,
             } => self.read(path, revision, read, force, fx),
             DiskMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            DiskMsg::Recheck(path) => {
+                // мост: Т5
+                fx.legacy("сверка с диском", move |app| {
+                    if let Some(index) = app.parts.panes.index_of(&path) {
+                        app.recheck(index);
+                    }
+                });
+            }
+            DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
+            DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
         }
     }
 
     /// Копии открытых текстов и показанного; закрытый: отметка диска и неспрошенное забыты;
-    /// сброшенный спрашивающий: его запись настроек - без ответа, его меню - забыты.
+    /// сброшенный спрашивающий: его запись настроек - без ответа, его меню - забыты; сброшенный
+    /// `Talk` - стенограммы его чатов.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
         self.copy(fact);
         match fact {
@@ -366,6 +377,11 @@ impl Component for Disk {
             Fact::Resynced(state) => {
                 self.stamps.retain(|path, _| state.has(path));
                 self.asked.retain(|path, _| state.has(path));
+            }
+            // Стенограммы чатов сброшенного `Talk` снова сверяются с диском.
+            Fact::Reset(Part::Talk) => {
+                self.forget_asker(Part::Talk);
+                self.live.clear();
             }
             Fact::Reset(part) => self.forget_asker(*part),
             _ => {}

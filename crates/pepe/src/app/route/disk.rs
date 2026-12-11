@@ -4,7 +4,6 @@ use std::{path::PathBuf, time::Instant};
 
 use crate::{
     app::{App, Event, FileEvent},
-    chrome::need::Again,
     files::disk::{
         changes::{
             Action, DiskChange, DiskCheck, DiskEventBatch, OWN, ReloadedText, action,
@@ -116,7 +115,7 @@ impl App {
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.parts.talk.has_chat(path)
+                    && !self.parts.disk.live(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
@@ -163,7 +162,10 @@ impl App {
             }
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
                 self.parts.disk.set_stamp(&path, stamp);
-                return self.again(Again::Reread(path));
+                return self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| viewers.reread(path, fx),
+                );
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };

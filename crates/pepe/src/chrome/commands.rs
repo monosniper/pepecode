@@ -1,5 +1,4 @@
-//! Команды обвязки окна: протяжка экрана настроек, место, открывшее открытое, ответы окошек
-//! нехватки.
+//! Команды обвязки окна: протяжка экрана настроек, место, открывшее открытое.
 
 use std::time::Instant;
 
@@ -8,7 +7,6 @@ use winit::dpi::PhysicalPosition;
 use crate::chrome::{
     Chrome,
     modal::drag::pulled,
-    need::{Installed, Lack, Missing},
     toggle_buttons::{OpenOverlay, Source},
 };
 
@@ -46,30 +44,5 @@ impl Chrome {
         self.setup.shift = pulled(self.setup.shift, from, to);
 
         true
-    }
-
-    /// Пропуск окошка нехватки `lack` выбран раньше.
-    pub(crate) fn need_declined(&self, lack: &Lack) -> bool {
-        self.need.declined.contains(lack)
-    }
-
-    /// Окошко нехватки `lack` больше не показывается.
-    pub(crate) fn decline(&mut self, lack: Lack) {
-        self.need.declined.insert(lack);
-    }
-
-    /// Установка сервера `name` разрешена.
-    pub(crate) fn allow(&mut self, name: &'static str) {
-        self.need.allowed.insert(name);
-    }
-
-    /// Установка сервера `name` разрешена раньше.
-    pub(crate) fn allowed(&self, name: &str) -> bool {
-        self.need.allowed.contains(name)
-    }
-
-    /// Чем ставить недостающее.
-    pub(crate) fn installer(&self) -> fn(Missing) -> Installed {
-        self.need.install
     }
 }

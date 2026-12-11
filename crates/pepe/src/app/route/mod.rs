@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod need;
 mod panes;
 mod pointer;
 mod preview;
@@ -30,13 +29,8 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{
-    App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
-};
-use crate::{
-    chat::chats::Claude,
-    project::{rescue::Rescue, welcome::Project},
-};
+use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
     /// Событие файлов: чтение, перемены на диске, действия с файлами.
@@ -100,23 +94,7 @@ impl App {
         }
     }
 
-    /// Событие чатов Claude: сохранённые чаты, событие чата, запуск.
-    pub(crate) fn on_claude(&mut self, event: ClaudeEvent) {
-        match event {
-            ClaudeEvent::Chats(chats) => self.chats_listed(chats),
-            ClaudeEvent::Chat(script, told) => self.claude(Claude::Update(script, told)),
-            ClaudeEvent::Launched(script, launch) => {
-                let open = self.parts.panes.index_of(&script).is_some();
-                self.claude(Claude::Launched {
-                    script,
-                    launch,
-                    open,
-                });
-            }
-        }
-    }
-
-    /// Событие обвязки окна: вставка, настройки, окружение, значок, места, ошибки потоков.
+    /// Событие обвязки окна: вставка, настройки, значок, места, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
@@ -127,10 +105,6 @@ impl App {
                     fx.redraw();
                 },
             ),
-            ChromeEvent::EnvironmentChecked(needs) => self.environment_checked(needs),
-            ChromeEvent::Installed(lack, again, installed) => {
-                self.installed(lack, again, installed);
-            }
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();

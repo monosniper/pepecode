@@ -30,7 +30,7 @@ pub(crate) mod changes;
 pub(crate) mod encodings;
 pub(crate) mod msg;
 pub(crate) mod save;
-mod view;
+pub(crate) mod view;
 mod work;
 
 /// Поток перечитывания в трассе.
@@ -91,6 +91,8 @@ pub(crate) struct Disk {
     running: Option<Running>,
     /// Меню кодировки, окошки о знаке вне кодировки и о перечитывании: что спрошено по билету.
     popped: Pending<Popped>,
+    /// Стенограммы идущих чатов (`DiskMsg::Live` от `Talk`).
+    live: HashSet<PathBuf>,
 }
 
 impl Disk {

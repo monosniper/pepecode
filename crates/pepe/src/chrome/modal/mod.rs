@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use pepe_ui::keys::Act;
 
 use crate::app::ask::Asker;
-use crate::chrome::need::Asked;
 use crate::chrome::popup::{Popup, msg::Question};
 use crate::files::file_moves::Transfer;
 use crate::paint::{self, Focus, Role};
@@ -24,8 +23,6 @@ pub(crate) enum Ask {
     Trash(PathBuf),
     /// Занятое место переноса или копирования.
     Taken(Transfer),
-    /// Нехватка программы.
-    Need(Asked),
     /// Сбросить все сочетания вкладки "Клавиши".
     ResetKeys,
 }
