@@ -185,7 +185,13 @@ impl App {
     /// вопросов нет - работа в фоне.
     pub(crate) fn proceed(&mut self, transfer: Transfer) {
         if transfer.taken().is_some() {
-            return self.ask_taken(transfer);
+            let question = crate::chrome::modal::taken(&transfer);
+            let ask = crate::chrome::modal::Ask::Taken(transfer);
+            let focus = crate::paint::Focus::Button(crate::chrome::modal::BOTH);
+            return self.within(
+                |parts| &mut parts.popup,
+                |popup, fx| popup.ask(question, focus, ask, fx),
+            );
         }
         self.begin(match transfer.copy {
             true => BackgroundWork::Copying,

@@ -283,6 +283,13 @@ mod tests {
     use crate::app::App;
     use crate::app::LspEvent;
 
+    /// Окошко о несохранённых правках поверх.
+    fn unsaved() -> crate::guard::msg::GuardMsg {
+        let paths = vec![PathBuf::from("/x")];
+
+        crate::guard::msg::GuardMsg::Unsaved { paths, exit: false }
+    }
+
     /// Открытый список дополнения и ждущий вопрос о вариантах у сервера-заглушки.
     fn completing() -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php fo");
@@ -344,7 +351,7 @@ mod tests {
         assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Окошко поверх списка.
         let mut app = completing();
-        app.ask_trash(PathBuf::from("/x"), false);
+        app.send(unsaved());
         assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Другое меню вместо списка.
         let mut app = completing();
@@ -364,7 +371,7 @@ mod tests {
             |app| {
                 crate::app::tests::press(app, "Esc");
             },
-            |app| app.ask_trash(PathBuf::from("/x"), false),
+            |app| app.send(unsaved()),
         ];
         for close in ways {
             let mut app = completing();

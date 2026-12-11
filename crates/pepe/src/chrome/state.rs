@@ -1,12 +1,8 @@
-//! Состояние обвязки окна: экран настроек, модальное окошко и его сдвиг, место, открывшее
-//! открытое.
+//! Состояние обвязки окна: экран настроек и его протяжка, место, открывшее открытое.
 
 use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
-    modal::{Kind, Modal, ModalDrag},
-    msg::{ChromeMsg, Question},
-    popup::msg::{PopupAnswer, PopupMsg},
     settings_dialog::Setup,
     toggle_buttons::{OpenOverlay, Source},
 };
@@ -18,16 +14,12 @@ pub(crate) struct Chrome {
     pub(super) setup: Setup,
     /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
     pub(super) need: super::need::Needs,
-    /// Модальное окошко окна: несохранённые правки, удаление в корзину.
-    pub(super) modal: Option<Modal>,
-    /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
-    pub(super) dialog_shift: (f32, f32),
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(super) opener: Option<(Source, OpenOverlay)>,
-    /// Окошко, которое тянут за шапку, и прошлая точка указателя.
-    pub(super) moving: Option<(ModalDrag, PhysicalPosition<f64>)>,
-    /// Нажатия по шапке окошка: двойное возвращает его на место.
-    pub(super) head_clicks: Clicks<ModalDrag>,
+    /// Прошлая точка указателя, пока экран настроек тянут за шапку.
+    pub(super) moving: Option<PhysicalPosition<f64>>,
+    /// Нажатия по шапке экрана настроек: двойное возвращает его на место.
+    pub(super) head_clicks: Clicks<()>,
 }
 
 impl Chrome {
@@ -35,8 +27,6 @@ impl Chrome {
         Self {
             setup: Setup::default(),
             need: Default::default(),
-            modal: None,
-            dialog_shift: (0.0, 0.0),
             opener: None,
             moving: None,
             head_clicks: Clicks::default(),
@@ -102,98 +92,41 @@ impl Chrome {
         self.opener = Some((source, opened));
     }
 
-    pub(crate) fn modal_shown(&self) -> bool {
-        self.modal.is_some()
-    }
-
-    /// Окошко тянут за шапку.
+    /// Экран настроек тянут за шапку.
     pub(crate) fn moving(&self) -> bool {
         self.moving.is_some()
     }
 
-    /// Кнопку мыши отпустили: окошко больше не тянут. `true` - тянули.
+    /// Кнопку мыши отпустили: экран настроек больше не тянут. `true` - тянули.
     pub(crate) fn stop_moving(&mut self) -> bool {
         self.moving.take().is_some()
-    }
-
-    /// Сдвиг окошка от места посреди.
-    pub(crate) fn dialog_shift(&self) -> (f32, f32) {
-        self.dialog_shift
-    }
-
-    /// Окошко нарисовано со сдвигом `shift`, подправленным под окно; окошка нет - сдвиг пропадает.
-    pub(crate) fn dialog_drawn(&mut self, shift: (f32, f32)) {
-        self.dialog_shift = shift;
     }
 }
 
 impl crate::app::Component for Chrome {
     const PART: crate::app::Part = crate::app::Part::Chrome;
-    type Msg = ChromeMsg;
-    type Answer = PopupAnswer;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = crate::app::ask::Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        match msg {
-            ChromeMsg::Ask {
-                question: Question::Unsaved(paths),
-                focus,
-                asker,
-            } => {
-                // Окошко снимает открытое меню: до Т19б окошко - у `Chrome`, меню - у `Popup`.
-                fx.to(PopupMsg::Close);
-                if let Some(Modal {
-                    kind:
-                        Kind::Unsaved {
-                            asker: Some(asked), ..
-                        },
-                    ..
-                }) = self.modal.take()
-                {
-                    fx.answer(asked, PopupAnswer::Dismissed);
-                }
-                let files = paths.into_iter().map(|path| (path, true)).collect();
-                let asker = Some(asker);
-                let kind = Kind::Unsaved {
-                    exit: false,
-                    files,
-                    asker,
-                };
-                self.modal = Some(Modal { kind, focus });
-                fx.redraw();
-            }
-        }
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
     }
 
-    /// Окошко сброшенного спросившего снимается без ответа.
     fn on_fact(
         &mut self,
-        fact: &crate::app::Fact,
+        _: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
+        _: &mut crate::app::Fx<Self>,
     ) {
-        let crate::app::Fact::Reset(part) = fact else {
-            return;
-        };
-        if let Some(Modal {
-            kind: Kind::Unsaved {
-                asker: Some(asker), ..
-            },
-            ..
-        }) = &self.modal
-            && asker.is_from(*part)
-        {
-            self.modal = None;
-            fx.redraw();
-        }
     }
 
     fn layers(&self) -> crate::app::Layers {
         use crate::app::{Layer, Layers};
         let mut layers = Layers::default();
-        let on = |layers: Layers, on: bool, layer| if on { layers.with(layer) } else { layers };
-        layers = on(layers, self.modal.is_some(), Layer::Modal);
-        layers = on(layers, self.setup.shown.is_some(), Layer::Setup);
-        if self.keys_shown() && self.modal.is_none() {
+        if self.setup.shown.is_some() {
+            layers = layers.with(Layer::Setup);
+        }
+        if self.keys_shown() {
             let keys = &self.setup.keys;
             let taking = keys.recording() || keys.by_press().is_some() || keys.popup().is_some();
             layers = layers.with(if taking {
@@ -224,10 +157,9 @@ impl crate::app::Component for Chrome {
     ) {
     }
 
-    /// Окошки и экран настроек закрываются.
+    /// Экран настроек закрывается.
     fn reset_after_panic(&mut self) {
-        (self.modal, self.opener, self.moving) = (None, None, None);
-        self.dialog_shift = (0.0, 0.0);
+        (self.opener, self.moving) = (None, None);
         self.setup.shown = None;
         self.setup.keys.leave();
     }

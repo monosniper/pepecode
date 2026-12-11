@@ -77,9 +77,11 @@ impl Dispatch for Keymap {
     fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) {
         for (at, &(layer, context, up)) in LAYERS.iter().enumerate() {
             // Строка ввода молчит, пока клавиши у предпросмотра поиска по проекту.
+            // Запись сочетания молчит под окошком.
             let quiet = matches!(layer, Layer::Prompt | Layer::PromptList)
                 && layers.has(Layer::Peek)
-                || layer == Layer::Welcome && cx.split.project;
+                || layer == Layer::Welcome && cx.split.project
+                || layer == Layer::KeysRecording && layers.has(Layer::Modal);
             if !layers.has(layer) || quiet {
                 continue;
             }
@@ -126,9 +128,10 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Modal | Layer::Prompt => {
+        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Prompt => {
             old(Some(layer), press, below, fx)
         }
+        Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek | Layer::PromptList | Layer::Signature if cancel => {
             old(Some(layer), press, below, fx)
@@ -178,6 +181,15 @@ fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
         held: press.held(Mods::CTRL) || press.held(Mods::ALT),
         shift: press.held(Mods::SHIFT),
     }));
+
+    true
+}
+
+/// Клавиша открытого окошка - ему; остальные слои её не видят.
+fn modal(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    if let Some(act) = press.act {
+        fx.to(PopupMsg::ModalKey(act));
+    }
 
     true
 }

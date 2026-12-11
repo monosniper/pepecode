@@ -145,7 +145,13 @@ impl App {
         if dirty {
             return self.show_notice(Phrase::UnsavedIn(&name).to_string());
         }
-        self.ask_trash(path, dir);
+        let question = crate::chrome::modal::trash(&path, dir);
+        let ask = crate::chrome::modal::Ask::Trash(path);
+        let focus = crate::paint::Focus::Button(crate::chrome::modal::GO);
+        self.within(
+            |parts| &mut parts.popup,
+            |popup, fx| popup.ask(question, focus, ask, fx),
+        );
     }
 
     /// Убирает `path` в корзину в фоновом потоке.

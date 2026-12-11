@@ -12,11 +12,11 @@
 | `Reload` | `ticket: Ticket, items: Vec<Item>` (открыто меню этого билета - строки заменены; иначе ничего; `filter` нет: отметки вида в шапке `Popup` переключает сам, отвечая `Filter`) | Session, Nav | C24, C10 |
 | `Key` | `MenuKey { act: Option<Act>, stroke: Option<Stroke>, text: Option<String>, repeat: bool, held: bool, shift: bool }` (`stroke` - цифра вида мест, И77) | Keymap (слой `Menu`/`Completion`) | C24 |
 | `Press` | `spot: PopupSpot, aside: bool` (`aside` - Shift, Р1) | Mouse | C24 |
-| `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints; Session (меню недавнего после `Forget`, И76); Chrome (окошко до Т19б, И76) | C24 |
+| `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints; Session (меню недавнего после `Forget`, И76) | C24 |
 | `Wheel` | `WheelInput` | Mouse | C24 |
 | `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |
-| `Ask` | `question: Question { title: String, text: String, rows: Vec<(String, bool)>, buttons: Vec<String>, cancel: Option<usize>, paths_under: Option<PathBuf> }, focus: Focus, asker: Asker<Popup>` | Guard, Disk, FileOps, Session, Need, Setup | C25 (и C3, C4, C5, C7, C20, C22, C23) |
-| `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий | C25 |
+| `Ask` | `question: Box<Question { title: String, name: String, text: String, rows: Vec<(String, bool)>, paths: bool, buttons: Vec<(String, Role)>, cancel: Option<usize>, width: f32, warning: bool, save: Option<(usize, bool)> }>, focus: Focus, asker: Asker<Popup>` (`paths` - строки - пути от корня проекта; `save` - надпись кнопки по отмеченным строкам, И78) | Guard, Session; Disk, FileOps, Need, Setup - старым путём до своих задач (И78) | C25 (и C3, C4, C5, C7, C20, C22, C23) |
+| `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий (первый - `Guard`, Т4б) | C25 |
 | `ModalKey` | `Act` (`FocusNext/Prev`, `ChoicePrev/Next`, `ButtonPress`, `CommonCancel`) | Keymap | C25 |
 | `ModalPress` | `ModalSpot` | Mouse | C25 |
 | `HeadPress` | `at: (f64, f64)` | Mouse | C25 |

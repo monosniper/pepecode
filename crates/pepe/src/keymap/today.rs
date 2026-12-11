@@ -219,7 +219,7 @@ mod tests {
     fn modal(fixture: &Fixture) -> App {
         let mut app = typed(editor(fixture), &["X"]);
         let paths = vec![fixture.path("a.txt")];
-        app.send(crate::guard::msg::GuardMsg::Unsaved { paths });
+        app.send(crate::guard::msg::GuardMsg::Unsaved { paths, exit: false });
 
         app
     }

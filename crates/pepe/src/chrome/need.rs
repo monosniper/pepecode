@@ -6,9 +6,9 @@
 
 use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 
-use crate::chrome::modal::View;
+use crate::chrome::popup::msg::Question;
 use crate::lang::syntax::Language;
-use crate::paint::{Focus, Role};
+use crate::paint::Role;
 use crate::platform::environment::{self, Kind};
 use crate::text::{Phrase, Text, t};
 
@@ -112,15 +112,8 @@ pub(crate) const BACK: usize = 0;
 pub(crate) const GO: usize = 1;
 
 impl Asked {
-    /// Кнопок и кнопка Esc.
-    pub(crate) fn shape(&self) -> (usize, usize, Option<usize>) {
-        match self.terminal {
-            Some(_) => (0, 1, Some(BACK)),
-            None => (0, 2, Some(BACK)),
-        }
-    }
-
-    pub(super) fn view(&self, focus: Focus) -> View {
+    /// Вид окошка нехватки.
+    pub(crate) fn question(&self) -> Question {
         let Lack { missing, purpose } = self.lack;
         let what = match missing {
             Missing::Package { program, .. } => program.to_owned(),
@@ -149,7 +142,7 @@ impl Asked {
             ],
         };
 
-        View {
+        Question {
             width: 480.0,
             warning: false,
             title: Phrase::NeedFor {
@@ -157,12 +150,13 @@ impl Asked {
                 what: &what,
             }
             .to_string(),
-            close: true,
             name,
-            text,
-            checks: Vec::new(),
+            text: text.into(),
+            rows: Vec::new(),
+            paths: false,
             buttons,
-            focus,
+            cancel: Some(BACK),
+            save: None,
         }
     }
 }
@@ -271,9 +265,9 @@ mod tests {
     use crate::app::App;
     use crate::app::ChromeEvent;
     use crate::app::Event;
-    use crate::chrome::modal::Kind;
     use crate::chrome::status::BackgroundWork;
     use crate::lsp::registry;
+    use crate::paint::ModalSpot;
     use crate::viewers::archive::Format;
     use std::{path::Path, sync::mpsc::Receiver};
 
@@ -288,12 +282,14 @@ mod tests {
         app.parts.chrome.setup.needs = Some(needs);
     }
 
-    /// Открытое окошко нехватки, закрытое для ответа.
-    fn asked(app: &mut App) -> Option<Asked> {
-        match app.parts.chrome.modal.take()?.kind {
-            Kind::Need(asked) => Some(asked),
-            _ => None,
-        }
+    /// Заголовок открытого окошка.
+    fn title(app: &App) -> Option<String> {
+        crate::app::tests::modal(app).map(|view| view.title)
+    }
+
+    /// Нажата кнопка `button` открытого окошка.
+    fn press(app: &mut App, button: usize) {
+        crate::app::tests::modal_press(app, ModalSpot::Button(button));
     }
 
     /// Архив `.7z` во вкладке без программы `7z`.
@@ -312,16 +308,11 @@ mod tests {
     fn missing_program_asks_at_the_action_and_cancel_keeps_quiet_until_restart() {
         let (mut app, _events, archive) = seven_z();
         app.unpack_archive(archive.clone());
-        let asked = asked(&mut app).expect("окошко нехватки");
-        let missing = Missing::Package {
-            program: "7z",
-            package: "p7zip-full",
-        };
-        assert_eq!(asked.lack.missing, missing);
+        assert!(title(&app).expect("окошко нехватки").contains("7z"));
         assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
-        app.need_press(asked, BACK);
+        press(&mut app, BACK);
         app.unpack_archive(archive.clone());
-        assert!(app.parts.chrome.modal.is_none());
+        assert!(title(&app).is_none());
         assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
     }
 
@@ -330,8 +321,8 @@ mod tests {
         let (mut app, events, archive) = seven_z();
         app.parts.chrome.need.install = |_| Installed::Done;
         app.unpack_archive(archive.clone());
-        let asked = asked(&mut app).expect("окошко нехватки");
-        app.need_press(asked, GO);
+        assert!(title(&app).is_some());
+        press(&mut app, GO);
         let wait = Duration::from_secs(10);
         let (lack, again, installed) = loop {
             match events.recv_timeout(wait) {
@@ -353,15 +344,14 @@ mod tests {
         app.parts.files.open_project(PathBuf::from("/pepe-absent"));
         // Пока окружение не проверено, сервер ждёт.
         app.prepare_server(Language::Php);
-        assert!(app.parts.chrome.modal.is_none() && !app.parts.busy.has(BackgroundWork::Providing));
+        assert!(title(&app).is_none() && !app.parts.busy.has(BackgroundWork::Providing));
         surveyed(&mut app, &["phpantom_lsp"]);
         app.prepare_server(Language::Php);
         assert!(!app.parts.busy.has(BackgroundWork::Providing));
-        let asked = asked(&mut app).expect("окошко нехватки");
-        assert_eq!(asked.lack.missing, Missing::Server("PHPantom"));
-        app.need_press(asked, BACK);
+        assert!(title(&app).expect("окошко нехватки").contains("PHPantom"));
+        press(&mut app, BACK);
         app.prepare_server(Language::Php);
-        assert!(app.parts.chrome.modal.is_none() && !app.parts.busy.has(BackgroundWork::Providing));
+        assert!(title(&app).is_none() && !app.parts.busy.has(BackgroundWork::Providing));
     }
 
     #[test]
@@ -377,8 +367,11 @@ mod tests {
         };
         let command = "sudo apt install p7zip-full".to_owned();
         app.installed(lack, Again::Nothing, Installed::Terminal(command.clone()));
-        let view = app.modal_view().expect("окошко");
-        assert_eq!((view.name, view.text), (command, t(Text::RunInTerminal)));
+        let view = crate::app::tests::modal(&app).expect("окошко");
+        assert_eq!(
+            (view.name, view.text.as_str()),
+            (command, t(Text::RunInTerminal))
+        );
         assert_eq!(view.buttons.len(), 1);
     }
 }

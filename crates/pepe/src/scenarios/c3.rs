@@ -1,8 +1,7 @@
 //! C3 "Закрыть вкладку": `PanesMsg::Close` -> `TextsMsg::Close` -> `Fact::Closed`; правки -
-//! вопрос `Guard`. Ctrl+W - `Keymap` (C26), окошко - старый путь (`legacy("клавиша")`; нажатия
-//! мыши в обвязке нет до Т21а, кнопку окошка выбирают клавиши), показ соседней вкладки -
-//! `Fact::Shown` (C2) с мостами его получателей. Окошки - пока `Chrome` (`Popup` протокола -
-//! Т24б).
+//! вопрос `Guard` окошком `Popup` (C25). Ctrl+W - `Keymap` (C26); нажатия мыши в обвязке нет до
+//! Т21а, кнопку окошка выбирают клавиши (`ModalKey`); показ соседней вкладки - `Fact::Shown`
+//! (C2) с мостами его получателей.
 
 #[cfg(test)]
 mod tests {
@@ -31,9 +30,6 @@ mod tests {
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    ///   - ..
     /// - legacy("поиск в файле")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
@@ -44,15 +40,14 @@ mod tests {
   - to(Keymap, Panes, "Close")
     - to(Panes, Texts, "Close")
       - to(Texts, Guard, "Unsaved")
-        - to(Guard, Chrome, "Ask")
-          - to(Chrome, Popup, "Close")
+        - to(Guard, Popup, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "ModalKey")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Chrome, Guard, "Answered")
+  - to(Keymap, Popup, "ModalKey")
+    - to(Popup, Guard, "Answered")
       - to(Guard, Texts, "Drop")
         - fact(Texts, "Closed")
           - fact(Panes, "Shown")

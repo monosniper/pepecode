@@ -9,6 +9,7 @@ use crate::{
     chrome::{
         menu::{Kind, Menu},
         modal,
+        modal::Ask,
         modal::ModalAction,
         popup::msg::{Anchor, Item, MenuView, RowSign},
         status::BackgroundWork,
@@ -295,7 +296,10 @@ impl App {
                 .filter(|editor| editor.is_dirty())
                 .map(|editor| editor.buffer().path().to_owned())
                 .collect();
-                self.ask_unsaved(dirty);
+                self.send(crate::guard::msg::GuardMsg::Unsaved {
+                    paths: dirty,
+                    exit: true,
+                });
             }
             AfterSave::Exit => {
                 self.keep(session::SaveTiming::Exit);
@@ -399,10 +403,16 @@ impl App {
         let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        match self.parts.texts[&self.parts.panes[index]].is_dirty() {
-            true => self.ask_reread(path, encoding),
-            false => self.reread(path, encoding),
+        if !self.parts.texts[&self.parts.panes[index]].is_dirty() {
+            return self.reread(path, encoding);
         }
+        let question = modal::reread(&path, encoding);
+        let ask = Ask::Reread(path, encoding);
+        let focus = Focus::Button(modal::GO);
+        self.within(
+            |parts| &mut parts.popup,
+            |popup, fx| popup.ask(question, focus, ask, fx),
+        );
     }
 
     /// Перечитывает файл `path` с диска в кодировке `encoding`: текст вкладки заменяется,
@@ -452,10 +462,11 @@ impl App {
         let encoding = self.parts.texts[&self.parts.panes[index]]
             .buffer()
             .encoding();
-        self.ask_unencodable(modal::Unencodable {
-            path,
-            sign,
-            encoding,
-        });
+        let question = modal::unencodable(&path, sign, encoding);
+        let (ask, focus) = (Ask::Unencodable(path), Focus::Button(modal::GO));
+        self.within(
+            |parts| &mut parts.popup,
+            |popup, fx| popup.ask(question, focus, ask, fx),
+        );
     }
 }

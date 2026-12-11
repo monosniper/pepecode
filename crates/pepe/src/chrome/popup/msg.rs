@@ -1,4 +1,4 @@
-//! Сообщения `Popup` (всплывающий список) и ответы окошек и меню спросившему.
+//! Сообщения `Popup` (всплывающий список и окошко-вопрос) и ответы окошек и меню спросившему.
 
 use pepe_ui::keys::{Act, Context, Stroke};
 
@@ -32,6 +32,51 @@ pub(crate) enum PopupMsg {
     Press { spot: paint::PopupSpot, aside: bool },
     /// Меню снято без выбора; спросившему - `Dismissed`.
     Close,
+    /// Окошко-вопрос вместо открытого (прежнему спросившему - `Dismissed`), меню снято: ответ -
+    /// `Pressed` или `Dismissed` по `asker`.
+    Ask {
+        question: Box<Question>,
+        focus: paint::Focus,
+        asker: Asker<Popup>,
+    },
+    /// Спросивший снимает своё окошко без ответа; окошко другого вопроса остаётся.
+    #[expect(
+        dead_code,
+        reason = "снятие вопроса спросившим - Т4б (Guard при записи)"
+    )]
+    Dismiss(Ticket),
+    /// Клавиша при открытом окошке (слой `Modal`).
+    ModalKey(Act),
+    /// Нажатие в окошке у места `ModalSpot`.
+    ModalPress(paint::ModalSpot),
+    /// Нажата шапка окошка в точке окна `at`: протяжка, двойное нажатие - окошко на место.
+    HeadPress { at: (f64, f64) },
+    /// Указатель в точке окна `at`: протягиваемое окошко едет за ним.
+    HeadPull { at: (f64, f64) },
+    /// Кнопка мыши отпущена: окошко больше не тянут.
+    Release,
+}
+
+/// Вид окошка-вопроса без данных спросившего: они - у него, ответ - номер кнопки и флажки.
+#[derive(Debug)]
+pub(crate) struct Question {
+    pub(crate) title: String,
+    /// Имя плашкой в начале пояснения: файл, команда; пустое - без плашки.
+    pub(crate) name: String,
+    pub(crate) text: String,
+    /// Строки с флажками.
+    pub(crate) rows: Vec<(String, bool)>,
+    /// Строки - пути: видны именем и папкой от корня проекта.
+    pub(crate) paths: bool,
+    pub(crate) buttons: Vec<(String, paint::Role)>,
+    /// Кнопка Esc и крестика; без неё крестик снимает окошко ответом `Dismissed`.
+    pub(crate) cancel: Option<usize>,
+    /// Ширина при масштабе 1.
+    pub(crate) width: f32,
+    /// Значок предупреждения перед заголовком.
+    pub(crate) warning: bool,
+    /// Надпись кнопки - по отмеченным строкам-путям: сохранить отмеченные (`true` - и выйти).
+    pub(crate) save: Option<(usize, bool)>,
 }
 
 /// Клавиша открытого списка: действие раскладки, сочетание и набранный текст.
