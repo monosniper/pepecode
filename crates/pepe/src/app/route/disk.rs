@@ -11,6 +11,7 @@ use crate::{
         modal,
         modal::Ask,
         modal::ModalAction,
+        need::Again,
         popup::msg::{Anchor, Item, MenuView, RowSign},
         status::BackgroundWork,
     },
@@ -176,8 +177,9 @@ impl App {
                 self.within(|parts| &mut parts.disk, deleted);
                 return self.redraw();
             }
-            DiskCheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
-                return self.reread_view(path);
+            DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
+                self.parts.disk.set_stamp(&path, stamp);
+                return self.again(Again::Reread(path));
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };

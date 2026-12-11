@@ -19,12 +19,11 @@ use crate::{
             server::items,
             shifted, trigger,
         },
-        parse::facts::PreviewAsk,
         parse::text_analysis::piece_colorer,
         syntax::Language,
     },
     text::{Text, t},
-    viewers::ViewKind,
+    viewers::{ViewKind, preview::PreviewAsk},
 };
 
 impl App {
@@ -52,7 +51,7 @@ impl App {
         {
             return;
         }
-        match self.parts.parse.ask_preview(buffer) {
+        match self.parts.viewers.ask_preview(buffer) {
             PreviewAsk::Asked => {}
             PreviewAsk::TooLarge => self.redraw(),
             PreviewAsk::Parse => self
@@ -65,7 +64,7 @@ impl App {
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
         if self.parts.panes.index_of(&path).is_some() {
-            self.parts.parse.previewed(path, ready);
+            self.parts.viewers.previewed(path, ready);
         }
         self.redraw();
     }

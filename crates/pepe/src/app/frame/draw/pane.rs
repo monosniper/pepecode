@@ -152,7 +152,7 @@ pub(super) fn preview(
     painter: &mut Painter,
     sheet: &mut Sheet,
     scene: &Scene,
-    parts: &ReadOnlyOwners,
+    (parts, viewers): (&ReadOnlyOwners, &crate::viewers::Viewers),
 ) {
     let area = sheet.layout.preview;
     let Some(editor) = parts.texts.shown().filter(|_| area.width > 0) else {
@@ -160,7 +160,7 @@ pub(super) fn preview(
     };
     let scale = sheet.scale;
     let mut aside = sheet.pixels.canvas(area);
-    let ready = parts.parse.text_facts(editor.buffer().path());
+    let ready = viewers.previewed_of(editor.buffer().path());
     match ready.and_then(|parsed| parsed.preview.clone()) {
         Some(Preview::Table(shape)) => painter.table(&mut aside, scale, editor, &shape),
         Some(Preview::Markdown(blocks)) => {

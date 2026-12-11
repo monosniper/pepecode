@@ -37,8 +37,6 @@ pub enum Event {
     Lang(LangEvent),
     /// Git: ветки, просмотр ветки, авторы и изменённые строки.
     Vcs(VcsEvent),
-    /// Просмотрщики: картинки, видео, PDF, архивы.
-    View(ViewEvent),
     /// Языковые серверы.
     Lsp(LspEvent),
     /// Чаты Claude.
@@ -129,14 +127,6 @@ pub enum VcsEvent {
     BlameReady(PathBuf, u64, Blames),
 }
 
-/// Просмотрщики старого пути: картинки, видео.
-pub enum ViewEvent {
-    /// Картинка из файла декодирована, либо текст ошибки.
-    PictureDecoded(PathBuf, Result<Picture, String>),
-    /// Видео: кадр-превью и строка сведений о нём.
-    Video(PathBuf, Result<Picture, String>, String),
-}
-
 /// Языковые серверы.
 pub enum LspEvent {
     /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
@@ -195,7 +185,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         Event::Chrome(ChromeEvent::EnvironmentChecked(_)) => {
             Some(BackgroundWork::CheckingEnvironment)
         }
-        Event::View(ViewEvent::Video(..)) => Some(BackgroundWork::ReadingVideoFrame),
         Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
         Event::Search(SearchEvent::Files(..)) | Event::Claude(ClaudeEvent::Chats(_)) => {
             Some(BackgroundWork::Searching)

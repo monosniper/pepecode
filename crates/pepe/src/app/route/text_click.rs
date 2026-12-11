@@ -246,6 +246,9 @@ impl App {
         let pdf = view.is_some_and(|view| view.as_pdf().is_some());
         // Ряды вкладок другой панели держат её показанную вкладку на виду и не листаются.
         let other_tabs = zone == Zone::Other && self.over_other_tabs();
+        let zoomed = screen(&self.surface)
+            .and_then(|window| derive::zoom_spot(&self.parts, window))
+            .is_some();
         match zone {
             // Модалка настроек листается и над затемнением.
             _ if self.parts.chrome.setup_shown() => WheelTarget::Setup,
@@ -267,7 +270,7 @@ impl App {
             }
             Zone::Pane if picture => WheelTarget::Picture,
             // Над SVG в предпросмотре колесо - его масштаб.
-            Zone::Aside if self.picture_zoom().is_some() => WheelTarget::Picture,
+            Zone::Aside if zoomed => WheelTarget::Picture,
             // Масштаб картинки - у панели с клавишами.
             Zone::Other if picture => WheelTarget::Nothing,
             Zone::Pane | Zone::Other if archive => WheelTarget::Archive,
@@ -320,13 +323,14 @@ impl App {
             }
             WheelTarget::Panel => self.scroll_tree(delta, phase),
             WheelTarget::Tabs => self.scroll_tabs(delta, phase),
-            WheelTarget::Picture => {
-                if let WheelInput::Push(lines) | WheelInput::Drag(lines) = self.wheel(delta, phase)
-                {
-                    self.zoom_wheel(lines);
-                }
+            WheelTarget::Picture => self.wheel_viewer(Pane::Own, delta, phase),
+            WheelTarget::Archive | WheelTarget::Pdf => {
+                let pane = match self.pane_under() == self.parts.panes.active() {
+                    true => Pane::Own,
+                    false => Pane::Other,
+                };
+                self.wheel_viewer(pane, delta, phase);
             }
-            WheelTarget::Archive | WheelTarget::Pdf => self.wheel_viewer(delta, phase),
             WheelTarget::Text => self.wheel_text(delta, phase),
             WheelTarget::Setup => {
                 let wheel = self
@@ -338,12 +342,8 @@ impl App {
         }
     }
 
-    /// Колесо над архивом или PDF вкладки под указателем.
-    fn wheel_viewer(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let pane = match self.pane_under() == self.parts.panes.active() {
-            true => Pane::Own,
-            false => Pane::Other,
-        };
+    /// Колесо над видом панели `pane`: картинка, SVG предпросмотра, архив, PDF.
+    fn wheel_viewer(&mut self, pane: Pane, delta: MouseScrollDelta, phase: TouchPhase) {
         let (at, wheel) = (self.parts.mouse.window(), self.wheel(delta, phase));
         let at = (at.x, at.y);
         self.send(ViewersMsg::Wheel { pane, at, wheel });

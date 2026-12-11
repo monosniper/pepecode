@@ -5,9 +5,9 @@
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
 | `Act` | `Act` (`ViewZoomIn/Out/Toggle`, `ArchiveUnpack`, `Caret*`/`List*` для прокрутки) | Keymap | C30 |
-| `Press` | `target: ViewTarget (Play / Zoom(ZoomButton) / Picture / Unpack / Thumb(usize) / Player), at: (f64, f64)` | Mouse | C30 |
-| `Pan` | `at: (f64, f64)` | Mouse (протяжка картинки) | C30 |
-| `Wheel` | `pane: Pane (Own / Other - панель `Shown.path` / `Shown.other`), at: (f64, f64), wheel: WheelInput, ctrl: bool` | Mouse | C30, C27 |
+| `Press` | `target: ViewTarget (Play / Zoom(ZoomButton) / Picture / Unpack / Thumb(usize) / Player), at: (f64, f64)` (точка окна) | Mouse | C30 |
+| `Pan` | `at: (f64, f64)` (точка окна; сдвиг - от прошлой точки у `Viewers`) | Mouse (протяжка картинки) | C30 |
+| `Wheel` | `pane: Pane (Own / Other - панель `Shown.path` / `Shown.other`), at: (f64, f64), wheel: WheelInput` | Mouse | C30, C27 |
 | `PreviewPress` | `at: (f64, f64), link: Option<usize>, clicks: usize` | Mouse | C30 |
 | `PreviewDrag` | `at: (f64, f64)` | Mouse | C30 |
 | `Release`, `PreviewLeave` | - | Mouse | C30, C37 |

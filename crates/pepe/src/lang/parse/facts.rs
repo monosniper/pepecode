@@ -1,13 +1,12 @@
 //! Известное о тексте: копии открытых текстов и сдвиг вслед за их правками, разбор у потока
-//! подсветки и его итоги, токены, предпросмотр, масштаб картинки предпросмотра. Текст вкладки
-//! вне копий приносит маршрутизатор аргументом.
+//! подсветки и его итоги, токены.
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use pepe_core::{Buffer, Change};
+use pepe_core::Change;
 
 use crate::{
     app::Fx,
@@ -22,24 +21,9 @@ use crate::{
         },
         syntax::{self, Language, ParseResult, Request, follow},
     },
-    paint::Zoom,
     text::{Text, t},
-    viewers::{
-        ViewKind,
-        preview::{self, Preview},
-    },
+    viewers::ViewKind,
 };
-
-/// Что делать с предпросмотром нового текста.
-#[derive(Debug, PartialEq)]
-pub(crate) enum PreviewAsk {
-    /// О нём уже спросили.
-    Asked,
-    /// Файл крупнее порога: вместо предпросмотра - надпись.
-    TooLarge,
-    /// Текст уходит на разбор.
-    Parse,
-}
 
 impl Parse {
     /// Копия открытого текста: разбор.
@@ -212,60 +196,8 @@ impl Parse {
         (self.text_facts.get_mut(path)).is_some_and(TextFacts::forget_syntax)
     }
 
-    // Т16в: предпросмотр и его масштаб - у `Viewers` (issues И8).
-    /// Предпросмотр текста `buffer` спрошен.
-    pub(crate) fn ask_preview(&mut self, buffer: &Buffer) -> PreviewAsk {
-        let parsed = self.text_facts_entry(buffer.path().to_owned());
-        if parsed.preview_asked == Some(buffer.revision()) {
-            return PreviewAsk::Asked;
-        }
-        parsed.preview_asked = Some(buffer.revision());
-        if buffer.len_bytes() > preview::LIMIT {
-            parsed.preview = Some(preview::too_large());
-            return PreviewAsk::TooLarge;
-        }
-
-        PreviewAsk::Parse
-    }
-
-    /// Предпросмотр файла `path` разобран.
-    pub(crate) fn previewed(&mut self, path: PathBuf, ready: Preview) {
-        let known = self.text_facts_entry(path);
-        known.preview = Some(preview::keep_last(known.preview.as_ref(), ready));
-    }
-
-    /// Масштаб картинки предпросмотра файла `path`.
-    pub(crate) fn set_zoom(&mut self, path: &std::path::Path, zoom: Option<Zoom>) {
-        if let Some(known) = self.text_facts.get_mut(path) {
-            known.zoom = zoom;
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn know(&mut self, path: PathBuf) {
-        self.text_facts_entry(path);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::app::tests::with_tab;
-
-    #[test]
-    fn preview_is_asked_once_per_text() {
-        let (mut app, _events) = with_tab("a.md", "# a");
-        assert_eq!(
-            app.parts
-                .parse
-                .ask_preview(app.parts.texts[&app.parts.panes[0]].buffer()),
-            PreviewAsk::Parse
-        );
-        assert_eq!(
-            app.parts
-                .parse
-                .ask_preview(app.parts.texts[&app.parts.panes[0]].buffer()),
-            PreviewAsk::Asked
-        );
+        self.text_facts.entry(path).or_default();
     }
 }

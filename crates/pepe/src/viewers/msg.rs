@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::Act, picture::Picture};
+use pepe_ui::{keys::Act, paint::ZoomButton, picture::Picture};
 
 use crate::app::ask::{Message, Ticket};
 use crate::editor::pointer::msg::WheelInput;
@@ -10,15 +10,29 @@ use crate::editor::pointer::msg::WheelInput;
 /// Сообщение просмотрщикам.
 #[derive(Debug)]
 pub(crate) enum ViewersMsg {
-    /// Действие слоя `Viewer` у показанного вида: распаковка архива, листание архива и PDF.
+    /// Действие слоя `Viewer` у показанного вида: масштаб картинки, распаковка архива, листание
+    /// архива и PDF.
     Act(Act),
-    /// Нажатие на цель вида показанной вкладки.
-    Press { target: ViewTarget },
+    /// Нажатие на цель вида показанной вкладки; `at` - точка окна.
+    Press { target: ViewTarget, at: (f64, f64) },
+    /// Картинку тянут: указатель в точке окна `at`.
+    Pan { at: (f64, f64) },
     /// Колесо над видом вкладки панели `pane`; `at` - точка окна.
     Wheel {
         pane: Pane,
         at: (f64, f64),
         wheel: WheelInput,
+    },
+    /// Картинка прочитана либо текст ошибки.
+    Decoded {
+        path: PathBuf,
+        picture: Result<Picture, String>,
+    },
+    /// Кадр-превью видео и строка сведений о нём либо текст ошибки.
+    Video {
+        path: PathBuf,
+        frame: Result<Picture, String>,
+        info: String,
     },
     /// PDF разобран чтением номер `read`: размеры страниц в пунктах либо текст ошибки.
     PdfOpened {
@@ -56,6 +70,14 @@ impl Message for ViewersMsg {
 /// Цель вида под нажатием.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum ViewTarget {
+    /// Кнопка проигрывателя на кадре видео.
+    Play,
+    /// Кнопка проигрывателя в полосе над видом.
+    Player,
+    /// Кнопка масштаба картинки.
+    Zoom(ZoomButton),
+    /// Сама картинка: начало протяжки.
+    Picture,
     /// Кнопка распаковки архива.
     Unpack,
     /// Миниатюра страницы PDF.

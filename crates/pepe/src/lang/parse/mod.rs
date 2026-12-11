@@ -51,11 +51,6 @@ impl Parse {
         self.text_facts.get(path)
     }
 
-    /// Запись о тексте файла `path` для правки своей части; записи нет - она заводится.
-    fn text_facts_entry(&mut self, path: PathBuf) -> &mut TextFacts {
-        self.text_facts.entry(path).or_default()
-    }
-
     /// Цвета файла `path` на языке `language` для кусков его кода вне файла: из подсветки
     /// вкладки, если куски из её текста (`tab`), иначе файл с диска уходит на разбор в фон и
     /// цвета приходят событием `FileColored`.

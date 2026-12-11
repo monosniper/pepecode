@@ -18,7 +18,7 @@ impl App {
             .parts
             .panes
             .shown()
-            .and_then(|path| self.parts.parse.text_facts(path));
+            .and_then(|path| self.parts.viewers.previewed_of(path));
 
         matches!(
             known.and_then(|known| known.preview.as_ref()),

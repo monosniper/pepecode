@@ -330,11 +330,6 @@ impl<C: Listed> Fx<C> {
         self.effect(effect);
     }
 
-    /// Итог работы: ошибка - в строку статуса, без неё - новый кадр.
-    pub(crate) fn report(&mut self, failure: Option<String>) {
-        self.effect(failure.map_or(Effect::Redraw, Effect::Fail));
-    }
-
     /// Поток, который отвечает событием цикла, без `lost`: уходит с переводом своей цепочки.
     pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
         let job = Job {

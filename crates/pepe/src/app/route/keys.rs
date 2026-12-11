@@ -51,7 +51,7 @@ impl App {
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в, Т6а, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
-            // мост: Т16б, Т16в
+            // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
             // мост: Т9а
             Some(Layer::Signature) => {
@@ -249,14 +249,13 @@ impl App {
         true
     }
 
-    /// Картинка, архив, PDF и выделение в предпросмотре; `false` - нажатие не их.
+    /// Выделение в предпросмотре и показанный вид (масштаб картинки, архив, PDF); `false` -
+    /// нажатие не их.
     fn viewer_key(&mut self, press: &Press) -> bool {
         match press.act {
             Some(Act::EditCopy) => !press.held(Mods::SHIFT) && self.preview_copy(),
-            Some(act @ (Act::ViewZoomIn | Act::ViewZoomOut | Act::ViewZoomToggle)) => {
-                // `)` на месте нуля - не масштаб.
-                !(act == Act::ViewZoomToggle && press.held(Mods::SHIFT)) && self.zoom_key(act)
-            }
+            // `)` на месте нуля - не масштаб.
+            Some(Act::ViewZoomToggle) if press.held(Mods::SHIFT) => false,
             Some(act) if self.parts.viewers.takes(act) => {
                 // Удержание Enter не распаковывает снова.
                 if !(press.repeat && act == Act::ArchiveUnpack) {

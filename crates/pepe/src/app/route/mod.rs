@@ -32,7 +32,6 @@ mod viewers;
 
 use super::{
     App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
-    ViewEvent,
 };
 use crate::{
     chat::chats::Claude,
@@ -112,17 +111,6 @@ impl App {
             ),
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
-        }
-    }
-
-    /// Событие просмотрщиков старого пути: картинки, видео.
-    pub(crate) fn on_view(&mut self, event: ViewEvent) {
-        match event {
-            ViewEvent::PictureDecoded(path, pictured) => self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| fx.report(viewers.picture_decoded(path, pictured)),
-            ),
-            ViewEvent::Video(path, frame, info) => self.video(path, frame, info),
         }
     }
 

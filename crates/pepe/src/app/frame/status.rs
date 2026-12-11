@@ -2,7 +2,7 @@
 //! язык и сервер, кодировка и концы строк.
 
 use crate::{
-    app::App,
+    app::{App, screen},
     chrome::status::{StatusLine, server_name},
     paint::Tone,
     text::{CountNoun, Phrase, Text, t},
@@ -106,7 +106,9 @@ impl App {
         }
         if !editor.buffer().is_supported() {
             let view = self.parts.viewers.picture(editor.buffer().path());
-            let percent = self.picture_zoom().map(|zoom| zoom.scale * 100.0);
+            let percent = (screen(&self.surface))
+                .and_then(|window| crate::frame::derive::zoom_spot(&self.parts, window))
+                .map(|spot| spot.zoom.scale * 100.0);
             return Some(view.map_or(String::new(), |view| {
                 let percent = percent.map_or(String::new(), |percent| format!(" · {percent:.0}%"));
                 let video =

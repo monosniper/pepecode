@@ -15,7 +15,7 @@ use crate::{
     frame::derive::{self, layout, other_layout, scale},
     layout::view::PANEL_WIDTH,
     paint::{self, Zone},
-    viewers::view::pdf_frame,
+    viewers::view::{self, pdf_frame},
 };
 
 impl App {
@@ -113,9 +113,12 @@ impl App {
             None => self.parts.texts.shown().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
-        let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
-        let pill = behind_path.as_deref().and_then(|path| self.info_pill(path));
-        let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
+        let (viewers, disk) = (&self.parts.viewers, &self.parts.disk);
+        let root = self.parts.files.tree().root();
+        let behind = behind_path.as_deref();
+        let notice = behind.and_then(|path| view::notice(viewers, path, disk.bytes(path)));
+        let pill = behind.and_then(|path| view::info_pill(viewers, path, disk.bytes(path)));
+        let bar_texts = behind.map(|path| view::bar_texts(viewers, path, root, disk.bytes(path)));
         let chosen = self.preview_chosen();
         let crumbs = (!self.parts.prompt.grepping())
             .then(|| self.crumbs(self.parts.panes.active()))
@@ -198,13 +201,14 @@ impl App {
             let path = self.parts.panes[*index].to_owned();
             let cell = self.painter.cell_width(other_scale);
             let frame = pdf_frame(parts.pane, other_scale, cell);
+            let (viewers, bytes) = (&self.parts.viewers, self.parts.disk.bytes(&path));
             OtherPane {
                 decor: self.decor(&self.parts.texts[&self.parts.panes[*index]]),
-                notice: self.notice_of(&path),
-                pill: self.info_pill(&path),
-                bar: self.bar_texts(&path),
+                notice: view::notice(viewers, &path, bytes),
+                pill: view::info_pill(viewers, &path, bytes),
+                bar: view::bar_texts(viewers, &path, self.parts.files.tree().root(), bytes),
                 crumbs: self.crumbs(*index),
-                bytes: self.parts.disk.bytes(&path),
+                bytes,
                 frame,
             }
         });

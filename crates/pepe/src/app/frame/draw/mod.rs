@@ -47,7 +47,6 @@ struct ReadOnlyOwners<'a> {
     panes: &'a crate::editor::Panes,
     /// Тексты вкладок по порядку.
     tabs: Vec<&'a pepe_core::Editor>,
-    parse: &'a crate::lang::parse::Parse,
     diag: &'a crate::lang::diag::Diag,
     hints: &'a crate::lang::hints::Hints,
     file_ops: &'a crate::files::file_ops::FileOps,
@@ -147,7 +146,6 @@ impl App {
                 crate::app::Parts {
                     texts,
                     panes,
-                    parse,
                     diag,
                     hints,
                     viewers,
@@ -201,7 +199,6 @@ impl App {
             texts,
             panes,
             tabs: texts.ordered(panes.tabs()),
-            parse,
             diag,
             hints,
             file_ops,
@@ -217,7 +214,7 @@ impl App {
         let folders = config.settings().changed_folders;
         painter.names(files.tree().root(), review.statuses(), folders);
         pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, popup));
-        pane::preview(painter, &mut sheet, &scene, &parts);
+        pane::preview(painter, &mut sheet, &scene, (&parts, viewers));
         bars::tabs(painter, &mut sheet, (&scene, &parts), (viewers, mouse));
         bars::panel(painter, &mut sheet, &scene, &parts);
         bars::edges(painter, &mut sheet, &scene);

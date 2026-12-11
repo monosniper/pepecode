@@ -1,5 +1,5 @@
 //! Что известно о тексте вкладки из разбора: подсветка, токены сервера, свёртки, знаки
-//! интерфейсов, предпросмотр; всё это едет вслед за правками до нового ответа.
+//! интерфейсов; всё это едет вслед за правками до нового ответа.
 
 use std::sync::Arc;
 
@@ -49,13 +49,6 @@ pub(crate) struct TextFacts {
     pub(crate) foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у них знак реализаций.
     pub(crate) contracts: Arc<Contracts>,
-    // Т16в: предпросмотр справа - у `Viewers` (issues И8).
-    /// Готовое для предпросмотра справа (Markdown, таблица, SVG), разобранное в фоне.
-    pub(crate) preview: Option<crate::viewers::preview::Preview>,
-    /// Номер текста, разбор которого для предпросмотра уже спрошен.
-    pub(crate) preview_asked: Option<u64>,
-    /// Масштаб картинки SVG в предпросмотре; `None` - вписана целиком.
-    pub(crate) zoom: Option<crate::paint::Zoom>,
     /// Номер текста, к которому относятся строки свёрток и знаков интерфейсов; `None` - текста
     /// ещё не было.
     pub(crate) marks_at: Option<u64>,
@@ -206,19 +199,6 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-
-    #[test]
-    fn large_file_gets_a_note_instead_of_a_preview() {
-        let text = "слово ".repeat(crate::viewers::preview::LIMIT / 10);
-        let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
-        app.parts.viewers.set_preview(true);
-        app.ask_preview();
-        let path = app.parts.texts[&app.parts.panes[0]].buffer().path();
-        assert!(
-            app.parts.parse.text_facts[path].preview.is_some()
-                && !app.parts.viewers.preview_started()
-        );
-    }
 
     #[test]
     fn forgotten_syntax_leaves_no_signs_and_no_colors() {
