@@ -1,8 +1,8 @@
 //! C24 "Меню": владелец места строит меню по своим данным - меню с данными (`PopupMsg::Show` с
 //! вопросом, выбор - ответ спросившему) или меню действий (`PopupMsg::Offer`, выбор -
 //! `KeymapMsg::Act`, дальше таблица клавиш). Нажатия мыши в обвязке нет до Т21а: правую кнопку
-//! заменяет сообщение владельцу места от имени `Mouse`, выбор пункта - клавиши меню (старый путь
-//! `legacy("клавиша")` до Т19в); пункт меню вкладки и действие меню - старым путём до Т19в.
+//! заменяет сообщение владельцу места от имени `Mouse`, выбор пункта - клавиши меню; копия пути
+//! вкладки - старым путём до Т18б, действие меню текста - строкой клавиш старого пути.
 
 #[cfg(test)]
 mod tests {
@@ -13,13 +13,8 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Popup, "Key")
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Popup, "Key")
-    ///     - ..
-    /// - legacy("пункт меню вкладки")
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
+    /// - legacy("копия пути вкладки")
     ///   - to(Panes, Board, "Copy")
     ///     - to(Board, Panes, "Answered")
     ///       - to(Panes, Notice, "Done")
@@ -28,23 +23,16 @@ mod tests {
   - to(Panes, Popup, "Show")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "Key")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "Key")
     - to(Popup, Panes, "Answered")
-      - legacy("пункт меню вкладки")
+      - legacy("копия пути вкладки")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
     /// - legacy("клавиша")
-    ///   - to(Keymap, Popup, "Key")
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Popup, "Key")
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Popup, "Key")
-    ///     - ..
-    /// - legacy("пункт меню")
     ///   - to(Keymap, Texts, "Exchange")
     ///     - to(Texts, Board, "Copy")
     ///       - to(Board, Texts, "Answered")
@@ -58,15 +46,15 @@ mod tests {
   - to(Texts, Popup, "Offer")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "Key")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "Key")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Popup, "Key")
     - to(Popup, Keymap, "Act")
-      - legacy("пункт меню")
+      - legacy("клавиша")
 "#;
 
     /// Показан `.txt`: язык не определён, без серверов, git, проверок.

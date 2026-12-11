@@ -18,16 +18,7 @@ const VELOCITY_DECAY: f64 = 0.04;
 /// Остаток доезда в строках, меньше которого движение завершается.
 const REST_END: f64 = 0.02;
 
-/// Что сделали колесо или тачпад, в строках.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WheelInput {
-    /// Щелчок колеса: путь доезда.
-    Push(f64),
-    /// Движение пальцев: путь сразу.
-    Drag(f64),
-    /// Пальцы оторваны: дальше - инерция.
-    Release,
-}
+pub use crate::editor::pointer::msg::WheelInput;
 
 impl WheelInput {
     /// Путь в `unit` раз длиннее: строки в пиксели у списка строк разной высоты.

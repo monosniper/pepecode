@@ -470,6 +470,7 @@ fn offer(at: (f64, f64), acts: Vec<Act>, fx: &mut Fx<Files>) {
     fx.to(PopupMsg::Offer {
         menu: MenuView::window(at),
         acts,
+        on: Vec::new(),
         context: Context::Tree,
     });
 }

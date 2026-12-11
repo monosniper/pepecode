@@ -447,12 +447,18 @@ pub(crate) mod tests {
         app.key(pressed);
     }
 
-    /// Выбрана строка `row` видимого списка (без неё - выбранная), как щелчком или Enter.
+    /// Выбрана строка `row` видимого списка щелчком (без неё - выбранная).
     pub(crate) fn choose_row(app: &mut App, row: Option<usize>) {
-        app.within(
-            |parts| &mut parts.popup,
-            |popup, fx| popup.choose(row, false, fx),
-        );
+        match row {
+            Some(row) => app.send(crate::chrome::popup::msg::PopupMsg::Press {
+                spot: crate::paint::PopupSpot::Row(row),
+                aside: false,
+            }),
+            None => app.within(
+                |parts| &mut parts.popup,
+                |popup, fx| popup.choose(None, false, fx),
+            ),
+        }
     }
 
     /// Открытый список снят без выбора, как Esc.
@@ -616,7 +622,9 @@ pub(crate) mod tests {
                 let tip = self.parts.lang.signature_tip(editor.buffer().path())?;
                 Some(format!("{} {}", tip.0, tip.2))
             });
-            let archive = self.shown_archive().map(|(_, view)| view.unpacking);
+            let archive = (self.parts.panes.shown())
+                .and_then(|path| self.parts.viewers.archive(path))
+                .map(|view| view.unpacking);
             let some = |value: Option<String>| value.unwrap_or_default();
 
             vec![

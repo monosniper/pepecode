@@ -11,6 +11,7 @@ use winit::{
 
 use crate::{
     app::{App, screen},
+    chrome::popup::msg::PopupMsg,
     editor::panes::msg::Pick,
     editor::pointer::{
         commands::Sizing,
@@ -22,6 +23,7 @@ use crate::{
     paint,
     paint::Zone,
     search::{msg::SearchMsg, prompt::msg::PromptMsg},
+    viewers::msg::{ViewTarget, ViewersMsg},
 };
 
 impl App {
@@ -68,18 +70,37 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
+        let view = match self.parts.mouse.hovered_target() {
+            paint::Target::Unpack => Some(ViewTarget::Unpack),
+            paint::Target::Thumb(page) => Some(ViewTarget::Thumb(page)),
+            _ => None,
+        };
         if self.input_click()
             || self.branch_click()
             || self.find_press()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
             || self.bar_click()
-            || self.archive_click()
-            || self.thumb_click()
+            || view.is_some_and(|target| {
+                self.send(ViewersMsg::Press { target });
+                true
+            })
             || self.picture_press()
-            || (self.parts.popup.menu().is_some() && self.menu_click())
         {
             return true;
+        }
+        // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
+        // достаётся тому, что под указателем.
+        if self.parts.popup.menu().is_some() && self.surface.is_some() {
+            match self.parts.mouse.hovered_target() {
+                paint::Target::Popup(spot) => {
+                    let aside = self.parts.mouse.modifiers().shift_key();
+                    self.send(PopupMsg::Press { spot, aside });
+                    return true;
+                }
+                _ if self.parts.mouse.zone() == Zone::Float => return true,
+                _ => self.send(PopupMsg::Close),
+            }
         }
         if self.parts.mouse.zone() == Zone::Aside && self.preview_press() {
             return true;

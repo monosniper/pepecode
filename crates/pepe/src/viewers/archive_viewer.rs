@@ -6,7 +6,7 @@ use crate::text::{CountNoun, Phrase, Text, t};
 use crate::{
     editor::scroll::List,
     paint,
-    viewers::archive::{Format, Listing},
+    viewers::msg::{Format, Listing},
 };
 
 /// Открытый архив: формат, содержимое (`None` - ещё читается), прокрутка списка и идёт ли
@@ -96,7 +96,8 @@ impl super::Viewers {
         target: String,
     ) {
         if let Some(view) = self.archive_mut(path) {
-            (view.listing, view.target) = (Some(listing), Some(target));
+            (view.listing, view.target) =
+                (Some(listing), Some(target).filter(|name| !name.is_empty()));
         }
     }
 }

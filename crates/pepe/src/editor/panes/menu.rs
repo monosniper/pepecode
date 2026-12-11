@@ -7,7 +7,12 @@ use crate::chrome::popup::{
     Popup,
     msg::{Item, MenuView, PopupAnswer, PopupMsg},
 };
-use crate::editor::panes::Panes;
+use crate::editor::panes::{
+    Panes,
+    msg::{Closing, Keys},
+    sides::Sides,
+};
+use crate::editor::texts::msg::TextsMsg;
 
 impl Panes {
     /// Правая кнопка на вкладке `index` у точки окна `at`: меню вкладки.
@@ -53,9 +58,31 @@ impl Panes {
         let (Some(index), Some(&action)) = (self.index_of(&path), TabAction::ALL.get(item)) else {
             return;
         };
-        // мост: Т19в
-        fx.legacy("пункт меню вкладки", move |app| {
-            app.tab_action(index, Some(action))
-        });
+        match action {
+            TabAction::Carry => {
+                let carry = |sides: &mut Sides, tabs: &mut Vec<_>, active: &mut usize| {
+                    sides.move_to_other_pane(tabs, active, index, None)
+                };
+                if self.rearrange(carry, fx) {
+                    self.focus(Keys::Editor, fx);
+                }
+            }
+            TabAction::Path(form) => {
+                // мост: Т18б
+                fx.legacy("копия пути вкладки", move |app| {
+                    app.copy_paths(&[path], form)
+                });
+            }
+            // Вкладки закрываются в панели той, что под меню.
+            action => {
+                let Some(action) = action.close() else {
+                    return;
+                };
+                let paths = self.closing(Closing::Menu { path, action });
+                if !paths.is_empty() {
+                    fx.to(TextsMsg::Close { paths });
+                }
+            }
+        }
     }
 }

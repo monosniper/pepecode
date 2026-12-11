@@ -13,7 +13,7 @@ const ALLOWED: &[(&str, usize)] = &[
     ("crates/pepe/src/app/route/file_moves.rs", 2),
     ("crates/pepe/src/app/route/grep.rs", 1),
     ("crates/pepe/src/app/route/hints.rs", 1),
-    ("crates/pepe/src/app/route/menu.rs", 1),
+    ("crates/pepe/src/app/route/pointer.rs", 1),
     ("crates/pepe/src/app/route/prompt_lists.rs", 1),
     ("crates/pepe/src/app/route/text_click.rs", 5),
     ("crates/pepe/src/app/route/tree.rs", 3),

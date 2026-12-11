@@ -20,6 +20,7 @@ use crate::{
     lsp::language_servers::Places,
     paint,
     paint::Zone,
+    viewers::msg::{Pane, ViewersMsg},
 };
 
 impl App {
@@ -325,7 +326,7 @@ impl App {
                     self.zoom_wheel(lines);
                 }
             }
-            WheelTarget::Archive | WheelTarget::Pdf => self.wheel_viewer(target, delta, phase),
+            WheelTarget::Archive | WheelTarget::Pdf => self.wheel_viewer(delta, phase),
             WheelTarget::Text => self.wheel_text(delta, phase),
             WheelTarget::Setup => {
                 let wheel = self
@@ -338,18 +339,14 @@ impl App {
     }
 
     /// Колесо над архивом или PDF вкладки под указателем.
-    fn wheel_viewer(&mut self, target: WheelTarget, delta: MouseScrollDelta, phase: TouchPhase) {
-        let (tab, wheel) = (self.pane_under(), self.wheel(delta, phase));
-        let moved = match target {
-            WheelTarget::Pdf => {
-                let part = self.pdf_part_under(tab);
-                self.pdf_scroll(tab, part, wheel)
-            }
-            _ => self.archive_wheel(tab, wheel),
+    fn wheel_viewer(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        let pane = match self.pane_under() == self.parts.panes.active() {
+            true => Pane::Own,
+            false => Pane::Other,
         };
-        if moved {
-            self.redraw();
-        }
+        let (at, wheel) = (self.parts.mouse.window(), self.wheel(delta, phase));
+        let at = (at.x, at.y);
+        self.send(ViewersMsg::Wheel { pane, at, wheel });
     }
 
     /// Ctrl+колесо над текстом: размер кода, как в IDEA.

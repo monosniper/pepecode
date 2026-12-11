@@ -15,6 +15,7 @@ use crate::{
     frame::derive::{self, layout, other_layout, scale},
     layout::view::PANEL_WIDTH,
     paint::{self, Zone},
+    viewers::view::pdf_frame,
 };
 
 impl App {
@@ -72,7 +73,11 @@ impl App {
                 self.parts.texts.shown(),
                 &self.parts.lang,
             ),
-            self.pdf_frame(),
+            {
+                let area = layout(&self.parts, screen).pane;
+                let cell = self.painter.cell_width(scale_now);
+                Some(pdf_frame(area, scale_now, cell))
+            },
         );
         // Кадр анимации картинки показанной вкладки.
         let animated = self.parts.texts.shown().and_then(|editor| {
@@ -195,7 +200,8 @@ impl App {
         let other_scale = scale(&self.parts, screen);
         let other = other_parts.as_ref().map(|(parts, index)| {
             let path = self.parts.panes[*index].to_owned();
-            let frame = self.pdf_frame_of(parts.pane, other_scale);
+            let cell = self.painter.cell_width(other_scale);
+            let frame = pdf_frame(parts.pane, other_scale, cell);
             OtherPane {
                 decor: self.decor(&self.parts.texts[&self.parts.panes[*index]]),
                 notice: self.notice_of(&path),
