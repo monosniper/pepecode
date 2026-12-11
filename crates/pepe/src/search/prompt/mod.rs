@@ -224,13 +224,6 @@ impl Prompt {
         self.line.as_mut()
     }
 
-    /// Текст поля открытой строки ввода становится `text`.
-    pub(crate) fn set_text(&mut self, text: String) {
-        if let Some(line) = &mut self.line {
-            line.field.set(text);
-        }
-    }
-
     /// Список найденного показан в панели файлов.
     pub(crate) fn listing(&self) -> bool {
         self.listing

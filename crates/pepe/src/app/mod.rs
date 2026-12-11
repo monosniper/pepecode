@@ -21,9 +21,7 @@ use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
-pub use event::{
-    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent,
-};
+pub use event::{ChromeEvent, Event, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent};
 pub(crate) use state::{App, EMPTY, Outcome};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -41,6 +39,7 @@ use winit::{
 use crate::text::{Text, t};
 use crate::{
     config::settings,
+    files::disk::msg::DiskMsg,
     infra::proxy::EventLoopClosed,
     keymap::pressed::Pressed,
     paint::Zone,
@@ -58,9 +57,9 @@ impl App {
         let attributes = session::kept_window(attributes);
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
-        // Файлы меняют и другие программы: ядро сообщает об изменениях каталогов проекта.
+        // Файлы меняют и другие программы: ядро сообщает `Disk` об изменениях каталогов проекта.
         let proxy = self.proxy.map(|changed| match changed {
-            Ok((paths, lost)) => Event::File(FileEvent::Disk(paths, lost)),
+            Ok((changes, lost)) => Event::Reply(Msg::Disk(DiskMsg::Changes { changes, lost })),
             Err(failed) => Event::Chrome(ChromeEvent::Failed(failed)),
         });
         match crate::platform::Watcher::start(proxy) {
@@ -192,7 +191,6 @@ impl App {
             self.redraw();
         }
         match event {
-            Event::File(event) => self.on_file(event),
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
@@ -275,9 +273,8 @@ impl App {
             }
             WindowEvent::Focused(focused) => {
                 self.parts.blink.focus(focused);
-                if focused {
-                    self.sync();
-                } else {
+                self.focused(focused);
+                if !focused {
                     self.keys_unfocused();
                 }
             }
@@ -557,6 +554,17 @@ pub(crate) mod tests {
                 if last {
                     return;
                 }
+            }
+        }
+    }
+
+    /// Ждёт, пока поток "сервер языка" пришлёт команду сервера, и отдаёт её приложению.
+    pub(crate) fn command_ready(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        let wait = std::time::Duration::from_secs(20);
+        loop {
+            match events.recv_timeout(wait).expect("команда сервера") {
+                Event::Lsp(event @ LspEvent::CommandReady(..)) => return app.on_lsp(event),
+                _ => continue,
             }
         }
     }

@@ -1,7 +1,4 @@
-//! Чтение `Disk` для кадра, тестов и старого пути сверки с диском (Т5): вопрос о файле
-//! показанного текста, стенограммы идущих чатов.
-
-use std::path::Path;
+//! Чтение `Disk` для кадра и тестов: вопрос о файле показанного текста.
 
 use crate::files::disk::Disk;
 use crate::files::disk::changes::{Question, ask};
@@ -19,10 +16,5 @@ impl Disk {
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     pub(crate) fn answer_at(&self) -> Option<usize> {
         self.answer_at
-    }
-
-    /// Стенограмму `path` ведёт идущий чат: она с диском не сверяется.
-    pub(crate) fn live(&self, path: &Path) -> bool {
-        self.live.contains(path)
     }
 }

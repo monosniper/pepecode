@@ -9,24 +9,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Cursor, Query, Snapshot};
+use pepe_core::{Query, Snapshot};
 
 use super::{BIG, Grep, Line};
+use crate::search::msg::ReplaceResult;
 use crate::text::Phrase;
-
-/// Правки текста одной командой `Command::Replace`: места и тексты.
-type TextEdits = Vec<(Cursor, Cursor, String)>;
-
-/// Итог замены по проекту в фоне.
-#[derive(Default)]
-pub struct ReplaceResult {
-    /// Правки открытых вкладок: файл, номер текста, в котором они найдены, и правки.
-    pub(crate) tabs: Vec<(PathBuf, u64, TextEdits)>,
-    /// Сколько замен в каждом записанном файле.
-    pub(crate) written: Vec<usize>,
-    /// Не записанные файлы: путь от корня и ошибка.
-    pub(crate) failed: Vec<String>,
-}
 
 impl Grep {
     /// Найденная строка `line` в списке; при замене шаблоном `with` на месте найденного -
@@ -130,6 +117,7 @@ pub(crate) fn replace_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::msg::SearchMsg;
     use pepe_core::Command;
     use pepe_core::{Buffer, Editor, Flags};
     use pepe_ui::syntax::Class;
@@ -145,6 +133,7 @@ mod tests {
         app.parts.files.open_project(root.to_path_buf());
         let open = root.join("open.txt");
         crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&open).unwrap()));
+        crate::app::tests::opened(&mut app, 0);
         let flags = Flags {
             regex: true,
             ..Flags::default()
@@ -155,7 +144,7 @@ mod tests {
         let skipped = HashSet::from([root.join("skipped.txt")]);
         let files = ["open.txt", "closed.txt", "skipped.txt"].map(PathBuf::from);
         let replaced = replace_files(&root, &files, (&query, "n$1"), (&tabs, &skipped));
-        app.replaced(replaced);
+        app.send(SearchMsg::Replaced(replaced));
 
         assert_eq!(crate::app::tests::text(&app), "n1 n2\n");
         assert!(crate::app::tests::tab(&app, 0).is_dirty());
@@ -193,6 +182,7 @@ mod tests {
     #[test]
     fn tab_changed_while_replacing_is_left_alone_and_reported() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "id\n");
+        crate::app::tests::opened(&mut app, 0);
         let query = Query::new("id", Flags::default()).unwrap();
         let path = app.parts.panes[0].to_owned();
         let tabs = HashMap::from([(path, crate::app::tests::tab(&app, 0).buffer().snapshot())]);
@@ -208,7 +198,7 @@ mod tests {
         app.parts
             .texts
             .apply(app.parts.panes.get(0), Command::Type("!".into()));
-        app.replaced(replaced);
+        app.send(SearchMsg::Replaced(replaced));
         assert_eq!(crate::app::tests::text(&app), "!id\n");
     }
 

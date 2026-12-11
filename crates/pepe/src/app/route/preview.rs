@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use crate::{app::App, paint::MarkdownSpot, viewers::preview::Preview};
+use crate::{
+    app::App, chrome::notice::msg::NoticeMsg, paint::MarkdownSpot, text::Phrase,
+    viewers::preview::Preview,
+};
 
 impl App {
     /// Выделение в предпросмотре показанной вкладки.
@@ -75,10 +78,15 @@ impl App {
         }
     }
 
-    /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
+    /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её
+    /// браузером, редактор его не ждёт.
     pub(crate) fn preview_release(&mut self) {
-        if let Some(url) = self.parts.viewers.preview_released() {
-            self.send(crate::infra::url::open(&url));
+        let Some(url) = self.parts.viewers.preview_released() else {
+            return;
+        };
+        match crate::platform::open(std::ffi::OsStr::new(&url)) {
+            Ok(()) => self.send(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
+            Err(error) => self.send(NoticeMsg::Fail(error)),
         }
     }
 

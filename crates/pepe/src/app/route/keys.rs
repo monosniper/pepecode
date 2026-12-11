@@ -12,8 +12,7 @@ use crate::{
         texts::msg::{Exchange, ScrollAfter, TextsMsg},
     },
     keymap::msg::{KeymapMsg, Press},
-    lsp::language_servers::Places,
-    search::prompt::msg::{PromptKind, PromptMsg},
+    search::prompt::msg::PromptKind,
     text::{Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -50,6 +49,7 @@ impl App {
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
+            // мост: Т11в
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -68,17 +68,8 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б
+            // мост: Т12а
             Some(Act::FindFile) => self.ask(PromptKind::File),
-            Some(Act::FindProject) => self.ask(PromptKind::Grep),
-            // Окошко поиска по проекту сразу с полем замены.
-            Some(Act::ReplaceProject) => {
-                self.ask(PromptKind::Grep);
-                let bare = (self.parts.prompt.line()).is_some_and(|line| line.replace.is_none());
-                if self.parts.prompt.grepping() && bare {
-                    self.send(PromptMsg::ToggleReplace);
-                }
-            }
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -93,39 +84,31 @@ impl App {
         true
     }
 
-    /// Действия показанного текста старым путём.
+    /// Страница в предпросмотре поиска по проекту - его высота.
     fn editor_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            // мост: Т8
-            Some(Act::CodeDefinition) => self.follow_link(),
-            Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
-            Some(Act::CodeUsages) => self.define(Places::References, None),
-            // мост: Т10
-            Some(Act::CodeFixes) => self.offer_fixes(),
-            // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
-            Some(
-                act @ (Act::CaretPageUp
-                | Act::CaretPageDown
-                | Act::CaretPageUpSelect
-                | Act::CaretPageDownSelect),
-            ) => {
-                let Some((page, _)) = self.peek_view() else {
-                    return true;
-                };
-                let sign = match act {
-                    Act::CaretPageUp | Act::CaretPageUpSelect => -1,
-                    _ => 1,
-                };
-                let lines = sign * page as isize;
-                let select = matches!(act, Act::CaretPageUpSelect | Act::CaretPageDownSelect);
-                let motion = pepe_core::Motion::Lines(lines);
-                self.edit_shown(
-                    Command::Move { motion, select },
-                    ScrollAfter::Glide(lines as f64),
-                );
-            }
-            _ => {}
-        }
+        let page = [
+            Act::CaretPageUp,
+            Act::CaretPageDown,
+            Act::CaretPageUpSelect,
+            Act::CaretPageDownSelect,
+        ];
+        let Some(act) = press.act.filter(|act| page.contains(act)) else {
+            return true;
+        };
+        let Some((rows, _)) = self.peek_view() else {
+            return true;
+        };
+        let sign = match act {
+            Act::CaretPageUp | Act::CaretPageUpSelect => -1,
+            _ => 1,
+        };
+        let lines = sign * rows as isize;
+        let select = matches!(act, Act::CaretPageUpSelect | Act::CaretPageDownSelect);
+        let motion = pepe_core::Motion::Lines(lines);
+        self.edit_shown(
+            Command::Move { motion, select },
+            ScrollAfter::Glide(lines as f64),
+        );
 
         true
     }

@@ -358,6 +358,46 @@ impl Hints {
 /// Имя срока в трассе.
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
+impl Hints {
+    /// Щелчок по ссылке `link` карточки подсказки или оформленного докблока, `at` - точка под
+    /// строкой щелчка (C10 шаг 11): адрес и ссылка карточки открываются браузером; имя кода из
+    /// докблока - переход к определению по месту имени в тексте блока показанного текста.
+    fn open_link(&mut self, link: crate::paint::Link, at: (f64, f64), fx: &mut Fx<Self>) {
+        let web = ["http://", "https://", "file://"];
+        let Some(head) = (link.doc).filter(|_| !web.iter().any(|web| link.url.starts_with(web)))
+        else {
+            return match crate::platform::open(std::ffi::OsStr::new(&link.url)) {
+                Ok(()) => fx.to(crate::chrome::notice::msg::NoticeMsg::Show(
+                    crate::text::Phrase::Opening(&link.url).to_string(),
+                )),
+                Err(error) => fx.to(crate::chrome::notice::msg::NoticeMsg::Fail(error)),
+            };
+        };
+        let from = self.shown.as_ref().and_then(|path| {
+            let text = &self.docs.get(path)?.doc.snapshot;
+            let docs = &self.known(path)?.docs;
+            let block = docs.blocks.iter().find(|block| block.head == head)?;
+            let lines = (head..=block.last).map(|line| text.line(line));
+            let (line, column) = docblock::reference_at(lines, &link.url)?;
+
+            Some(Cursor {
+                line: head + line,
+                column,
+            })
+        });
+        match from {
+            Some(from) => fx.to(crate::lang::nav::msg::NavMsg::Define {
+                method: crate::lsp::language_servers::Places::Definition,
+                at: Some(at),
+                from: Some(from),
+            }),
+            None => fx.to(crate::lang::nav::msg::NavMsg::Tip(
+                crate::text::t(crate::text::Text::NothingFound).into(),
+            )),
+        }
+    }
+}
+
 impl crate::app::Component for Hints {
     const PART: Part = Part::Hints;
     type Msg = HintsMsg;
@@ -388,6 +428,10 @@ impl crate::app::Component for Hints {
             HintsMsg::Docs { raw } => self.docs_raw(raw, fx),
             HintsMsg::Crumb(part) => {
                 self.crumb(part, fx);
+                false
+            }
+            HintsMsg::OpenLink { link, at } => {
+                self.open_link(link, at, fx);
                 false
             }
         };

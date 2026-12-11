@@ -1,7 +1,7 @@
 //! Вход `Disk`: очередь записей (тексты - `Write`, файл настроек - `WriteSettings`; по одному
 //! заданию, запись вкладки файла настроек и запись значений не затирают одна другую), меню
-//! кодировки и окошко о знаке вне кодировки, вопрос о диске и перечитывание (`question`), копии
-//! фактов открытых текстов.
+//! кодировки и окошко о знаке вне кодировки, вопрос о диске и перечитывание (`question`),
+//! перемены на диске и сверка (`changes`), копии фактов открытых текстов.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -32,12 +32,16 @@ use crate::text::{Text, t};
 const FILES_THREAD: &str = "запись файлов";
 /// Поток записи файла настроек в трассе.
 const SETTINGS_THREAD: &str = "запись настроек";
+/// Срок полной сверки после сброса в трассе.
+const RESYNC_DEADLINE: &str = "сверка";
 
 /// Меню кодировки - над ней в строке статуса, поверх всего окна.
 const ENCODING: MenuView = MenuView {
     at: Anchor::Encoding,
     over_window: true,
     tall: false,
+    places: None,
+    filter: None,
 };
 
 impl Disk {
@@ -353,14 +357,13 @@ impl Component for Disk {
                 force,
             } => self.read(path, revision, read, force, fx),
             DiskMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
-            DiskMsg::Recheck(path) => {
-                // мост: Т5
-                fx.legacy("сверка с диском", move |app| {
-                    if let Some(index) = app.parts.panes.index_of(&path) {
-                        app.recheck(index);
-                    }
-                });
-            }
+            DiskMsg::Changes { changes, lost } => self.changes(changes, lost, cx, fx),
+            DiskMsg::Checked {
+                path,
+                revision,
+                outcome,
+            } => self.checked(path, revision, outcome, fx),
+            DiskMsg::Recheck(path) => self.check(vec![path], fx),
             DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
             DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
         }
@@ -368,10 +371,11 @@ impl Component for Disk {
 
     /// Копии открытых текстов и показанного; закрытый: отметка диска и неспрошенное забыты;
     /// сброшенный спрашивающий: его запись настроек - без ответа, его меню - забыты; сброшенный
-    /// `Talk` - стенограммы его чатов.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+    /// `Talk` - стенограммы его чатов. Фокус окна и смена ветки - сверка всех открытых.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         self.copy(fact);
         match fact {
+            Fact::Focused(true) | Fact::Resync => self.check_all(fx),
             Fact::Closed { path, .. } => self.forget(path),
             Fact::Shown { path, .. } => self.shown = path.clone(),
             Fact::Resynced(state) => {
@@ -402,21 +406,28 @@ impl Component for Disk {
 
     fn replay(&self, _: &mut Fx<Self>) {}
 
+    /// Полная сверка после сброса.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
+        self.resync.map(|at| (at, RESYNC_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
+    /// Перемены, на которых `Disk` упал, потеряны: то же, что пачка с потерей событий.
+    fn on_deadline(&mut self, _: Instant, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if self.resync.take().is_some() {
+            self.changes(Vec::new(), true, cx, fx);
+        }
+    }
 
     /// Выбор кнопки, меню кодировки и очередь записей забываются (`Guard` больше не ждёт
     /// записи): ответ живого потока записи придёт без задания и будет отброшен. Вопросы о диске,
     /// отметки и копии текстов остаются; пути вопросов `Texts` снимает на `Reset(Disk)` - текст
-    /// под вопросом правится.
+    /// под вопросом правится. Перемены пачки потеряны - полная сверка по сроку "сейчас".
     fn reset_after_panic(&mut self) {
         self.answer_at = None;
         self.queue.clear();
         self.running = None;
         self.popped = Pending::default();
+        self.resync = Some(crate::app::clock());
     }
 }
 

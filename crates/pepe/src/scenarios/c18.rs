@@ -1,8 +1,9 @@
 //! C18 "Git": показ текста из репозитория - `Fact::Shown` -> `Vcs` спрашивает авторов строк своим
 //! потоком; переход на ветку - `VcsMsg::Prompt(Checkout)` -> строка у `Prompt` по вопросу и список
 //! веток (`PromptMsg::Offer`) по ответам потоков веток и текущей ветки; Enter - ответ `Typed` ->
-//! поток `git checkout` -> `Fact::Resync` (дерево перечитывается; сверка с диском `Disk` и ответы
-//! серверов - мосты Т5, Т7а). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`, Т12а).
+//! поток `git checkout` -> `Fact::Resync` (дерево перечитывается, `Disk` сверяет открытые с
+//! диском; ответы серверов - мост Т7а). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`,
+//! Т12а).
 
 #[cfg(test)]
 mod tests {
@@ -22,7 +23,6 @@ mod tests {
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("предпросмотр")
-    /// - legacy("замечания")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
@@ -41,7 +41,6 @@ mod tests {
       - spawn(Vcs, "авторы строк")
     - legacy("указатель")
     - legacy("предпросмотр")
-  - legacy("замечания")
   - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Vcs, "Done")
@@ -52,7 +51,6 @@ mod tests {
     ///   - to(Keymap, Prompt, "Key")
     ///     - ..
     /// - legacy("ответы серверов устарели")
-    /// - legacy("сверка с диском")
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
   - to(Vcs, Prompt, "Ask")
@@ -77,8 +75,8 @@ mod tests {
   - spawn(Vcs, "текущая ветка")
   - fact(Vcs, "Resync")
     - spawn(Files, "чтение каталогов")
+    - spawn(Disk, "сверка с диском")
   - legacy("ответы серверов устарели")
-  - legacy("сверка с диском")
   - to(Vcs, Notice, "Done")
 "#;
 

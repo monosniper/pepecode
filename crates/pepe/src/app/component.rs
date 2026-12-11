@@ -367,6 +367,14 @@ impl App {
         self.run_looped(Step::Effect(Effect::Fact(acted, Audience::All)));
     }
 
+    /// Окно получило (`true`) или потеряло фокус: факт `Focused` и всё, что он вызвал.
+    pub(crate) fn focused(&mut self, focused: bool) {
+        self.run_looped(Step::Effect(Effect::Fact(
+            Fact::Focused(focused),
+            Audience::All,
+        )));
+    }
+
     /// Шаг `step` от цикла событий и всё, что он вызвал.
     fn run_looped(&mut self, step: Step) {
         #[cfg(not(test))]

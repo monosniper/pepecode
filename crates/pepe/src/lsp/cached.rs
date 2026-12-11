@@ -129,8 +129,9 @@ mod tests {
     /// Вопрос об использованиях места `from` показанного файла; номер вопроса и номер сервера.
     fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64) {
         use crate::lsp::language_servers::{PendingRequest, Places};
-        let from = pepe_core::Cursor { line: 1, column: 9 };
-        app.define_at(Places::References, None, from);
+        let from = Some(pepe_core::Cursor { line: 1, column: 9 });
+        let (method, at) = (Places::References, None);
+        app.send(crate::lang::nav::msg::NavMsg::Define { method, at, from });
         let service = app.parts.lsp.service(command).unwrap();
         let mut asked = service.asked.iter();
         let id = asked.find(|(_, asked)| matches!(asked, PendingRequest::Places(..)));
@@ -166,12 +167,12 @@ mod tests {
             let place = json!({"line": line, "character": 0});
             json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
         };
-        let lines = |app: &crate::app::App| match &app.parts.popup.menu().unwrap().kind {
-            crate::chrome::menu::Kind::Places { places, .. } => places
-                .iter()
-                .map(|(_, place)| place.line)
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
+        crate::app::tests::opened(&mut app, 0);
+        let lines = |app: &crate::app::App| {
+            let all = &app.parts.popup.menu().unwrap().all;
+            (all.iter())
+                .filter_map(|item| item.place.as_ref().map(|(_, line)| *line))
+                .collect::<Vec<_>>()
         };
         let (id, server) = ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "первый вопрос ждёт сервер");
@@ -197,9 +198,11 @@ mod tests {
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert!(app.parts.popup.menu().is_none());
         // Правка файла: ответы о проекте устарели.
-        app.parts
-            .texts
-            .apply(app.parts.panes.get(0), pepe_core::Command::Type(" ".into()));
+        app.send(crate::editor::texts::msg::TextsMsg::Apply {
+            on: crate::editor::texts::msg::On::Shown,
+            command: pepe_core::Command::Type(" ".into()),
+            scroll: crate::editor::texts::msg::ScrollAfter::Stay,
+        });
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "после правки - вопрос серверу");
     }
@@ -209,6 +212,7 @@ mod tests {
         let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
         let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+        crate::app::tests::opened(&mut app, 0);
         let (id, server) = ask_usages(&mut app, &command);
         app.server_replied(server, json!({"id": id, "result": []}));
         ask_usages(&mut app, &command);
@@ -221,7 +225,11 @@ mod tests {
             path: other,
             presence: false,
         };
-        app.disk_changed(vec![change], false);
+        let changes = vec![change];
+        app.send(crate::files::disk::msg::DiskMsg::Changes {
+            changes,
+            lost: false,
+        });
         ask_usages(&mut app, &command);
         assert!(
             cached(&events).is_none(),

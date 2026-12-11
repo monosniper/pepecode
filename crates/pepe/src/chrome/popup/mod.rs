@@ -27,8 +27,6 @@ pub(crate) struct Popup {
     pub(super) menu: Option<Menu>,
     /// Номер открытого списка: у каждого нового - следующий.
     opened: u64,
-    /// Скрытые виды мест списка использований.
-    pub(super) usages_hidden: u8,
     /// Окошко-вопрос.
     modal: Option<Modal>,
     /// Окошки других спрашивающих, пришедшие при открытом: по очереди, после него.
@@ -112,6 +110,11 @@ impl Component for Popup {
             PopupMsg::HeadPress { at } => self.head_press(at, cx, fx),
             PopupMsg::HeadPull { at } => self.head_pull(at, fx),
             PopupMsg::Release => self.moving = None,
+            PopupMsg::Recolor { path, colors } => {
+                if self.recolor(&path, &colors) {
+                    fx.redraw();
+                }
+            }
         }
     }
 
@@ -156,7 +159,7 @@ impl Component for Popup {
         false
     }
 
-    /// Список и окошко закрываются, протяжка кончается; скрытые виды мест остаются.
+    /// Список и окошко закрываются, протяжка кончается.
     fn reset_after_panic(&mut self) {
         (self.menu, self.modal, self.moving) = (None, None, None);
         self.waiting.clear();
@@ -222,8 +225,7 @@ impl Popup {
                     });
                 }
             }
-            (kind, Some(item)) => old_list(kind, item, aside, fx),
-            (_, None) => {}
+            (Kind::Acts { .. }, None) => {}
         }
     }
 
@@ -251,10 +253,17 @@ impl Popup {
         }
     }
 
-    /// Вид мест `bit` в списке использований скрыт или возвращён.
+    /// Вид мест `bit` в списке использований скрыт или возвращён: спросившему - какой
+    /// (он помнит скрытые виды для следующих списков).
     fn filter(&mut self, bit: usize, fx: &mut Fx<Self>) {
-        if self.toggle_usage(bit) {
-            fx.redraw();
+        let Some(menu) = self.menu.as_mut().filter(|menu| menu.usages) else {
+            return;
+        };
+        menu.hidden ^= 1 << bit;
+        menu.refilter();
+        fx.redraw();
+        if let Kind::Asked(asker) = &menu.kind {
+            fx.update(asker, PopupAnswer::Filter(bit as u8));
         }
     }
 
@@ -435,29 +444,6 @@ fn pressed_old(ask: Ask, button: usize, fx: &mut Fx<Popup>) {
             });
         }
         Ask::Asker(_) => {}
-    }
-}
-
-/// Выбрана строка `item` списка старого пути: место, исправление.
-fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
-    match kind {
-        Kind::Places { mut places, .. } if item < places.len() => {
-            let (path, place) = places.swap_remove(item);
-            // мост: Т8
-            fx.legacy("место списка", move |app| {
-                app.open_place(path, place, aside)
-            });
-        }
-        Kind::Fixes(asking, mut list) if item < list.len() => {
-            let fix = list.swap_remove(item);
-            // мост: Т10
-            fx.legacy("исправление", move |app| app.fix(asking, fix));
-        }
-        Kind::Places { .. }
-        | Kind::Fixes(..)
-        | Kind::Acts { .. }
-        | Kind::Asked(_)
-        | Kind::Completion(_) => {}
     }
 }
 

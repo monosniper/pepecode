@@ -48,9 +48,7 @@ impl App {
                 blink: Default::default(),
                 busy: Default::default(),
                 notice: Default::default(),
-                parse: crate::lang::parse::Parse::new(
-                    crate::lang::parse::text_analysis::piece_colorer(&proxy),
-                ),
+                parse: Default::default(),
                 diag: Default::default(),
                 hints: Default::default(),
                 nav: Default::default(),

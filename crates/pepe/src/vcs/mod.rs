@@ -30,6 +30,7 @@ use crate::{
         notice::msg::NoticeMsg,
     },
     editor::texts::msg::Held,
+    files::disk::msg::DiskEventBatch,
     infra::{
         answers::{Key, Shared},
         guard::NOTICE,
@@ -76,11 +77,24 @@ impl Vcs {
         fx.legacy("ответы серверов устарели", |app| {
             app.parts.lsp.stale(None)
         });
-        // мост: Т5
-        fx.legacy("сверка с диском", |app| {
-            let tabs: Vec<usize> = (0..app.parts.panes.len()).collect();
-            app.recheck_all(&tabs);
-        });
+    }
+
+    /// Перемены на диске `batch`; `lost` - события потеряны: ответы git о изменённых файлах
+    /// устарели (потеря событий, сам git - все, смена области - и о проекте); состояния файлов -
+    /// скоро, при потере - и ветки.
+    fn disk_changed(&mut self, batch: &DiskEventBatch, lost: bool, fx: &mut Fx<Vcs>) {
+        if lost || batch.git() {
+            self.stale(None);
+        } else {
+            self.stale(Some(&batch.tabs));
+            if batch.scope {
+                self.stale(None);
+            }
+        }
+        if lost {
+            self.heads(fx);
+        }
+        self.status_soon();
     }
 
     /// Открыт проект `root`: другой корень - ветки и состояния файлов спрашиваются, вопрос о

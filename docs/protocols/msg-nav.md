@@ -19,10 +19,10 @@
 | `MarkClick` | `line: usize, at: Option<(f64, f64)>` | Mouse (знак у метода) | переход по знаку родителя/наследника |
 | `Pointer` | `at: (f64, f64), pointed: Option<Cursor>, held: bool` | Mouse (движение, смена модификаторов) | ссылка или слово под указателем с Ctrl; подсказка о переходе гаснет, если указатель ушёл дальше дрожания |
 | `Tip` | `Cow<'static, str>` | Diag, Hints | короткая подсказка о переходе у курсора |
-| `Outlined` | `file: PathBuf, revision: u64, types: Vec<Type>` | Hints | структура файла: типы для иерархии |
+| `Outlined` | `file: PathBuf, revision: u64, types: Vec<Type>` (`Type { name, class: bool, range, at, methods }` в `nav/msg.rs`, без `lsp_types::SymbolKind`: К13, И95) | Hints | структура файла: типы для иерархии |
 | `PlaceLines` | `id: u64, lines: Vec<PlaceLine>` | поток "строки мест" (свой; `lost` - без строк) | строки мест для меню (C10) |
 | `ServersReady` | - | Servers | сервер закончил скан: знаки у методов всех вкладок заново |
-| `Answered` | `Ticket, Answer` | Servers (`Places`, `Target`, `Hierarchy`, `Deferred`, `Refused`), Popup (`Chosen { item, aside }`, `Filter(bit)`, `Dismissed`) | ответы сервера; выбор места |
+| `Answered` | `Ticket, Answer` | Servers (`Places`, `Target`, `Hierarchy`, `Deferred`, `Refused`), Popup (`Chosen { item, aside }`, `Filter(bit)`, `Dismissed`) | ответы сервера (места и шаги иерархии - с правом второго ответа, И95); выбор места; `Filter` - вид мест скрыт или возвращён: `Nav` помнит его для следующих списков, список уже отфильтровал `Popup` |
 
 Срок: подсказка о переходе гаснет сама (`TOLD`).
 Слушает: `Opened`, `Edited`, `Closed`, `Moved`, `Resynced` (копии текстов, 3.10), `Shown`, `Caret`, `DiskChanged` (`forget_hierarchy`), `Acted` (нажатие, кнопка, колесо гасят подсказку), `Configured` (`languages` - язык копий заново, знаки у методов файла без языка разбора сняты; issues И82), `ProjectOpened`, `Reset`.

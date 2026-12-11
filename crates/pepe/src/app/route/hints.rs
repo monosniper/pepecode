@@ -1,7 +1,8 @@
-//! Маршрутизация к подсказкам языка: место под указателем - переходам и подсказкам.
+//! Маршрутизация к подсказкам языка: место под указателем, щелчок по ссылке.
 
 use crate::{
-    app::App,
+    app::{App, screen},
+    frame::derive,
     lang::{hints::msg::HintsMsg, nav::msg::NavMsg},
     paint,
 };
@@ -38,5 +39,21 @@ impl App {
             calm,
             over_card,
         });
+    }
+
+    /// Щелчок по ссылке кадра с номером `index` (карточка подсказки, оформленный докблок):
+    /// ссылка из карты прошлого кадра и точка под строкой щелчка - `Hints`.
+    pub(crate) fn link_press(&mut self, index: usize) {
+        let Some(link) = self.painter.link(index).cloned() else {
+            return;
+        };
+        let active = self.parts.panes.active();
+        let scale = derive::sheet(&self.parts, screen(&self.surface), active);
+        let line = paint::line_height(scale.map_or(1.0, |(_, scale)| scale)) as f64;
+        let at = (
+            self.parts.mouse.at().x,
+            self.parts.mouse.at().y + line / 2.0,
+        );
+        self.send(HintsMsg::OpenLink { link, at });
     }
 }

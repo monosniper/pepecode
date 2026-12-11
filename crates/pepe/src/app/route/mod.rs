@@ -1,8 +1,6 @@
 //! Маршрутизация событий фоновых потоков: группа события - её компоненту. Ответ, который
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
-mod code_nav;
-mod disk;
 mod edit;
 mod file_moves;
 mod file_ops;
@@ -11,10 +9,8 @@ mod hints;
 mod keys;
 mod keys_tab;
 mod menu;
-mod menu_places;
 mod pointer;
 mod preview;
-mod problems;
 mod project;
 mod prompt;
 mod prompt_lists;
@@ -28,19 +24,11 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
-    /// Событие файлов: перемены на диске, сверка открытого.
-    pub(crate) fn on_file(&mut self, event: FileEvent) {
-        match event {
-            FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
-            FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
-        }
-    }
-
     /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {
@@ -56,21 +44,17 @@ impl App {
         }
     }
 
-    /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту, итог замены.
+    /// Событие поиска: файлы проекта и их ранжирование.
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
             SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
-            SearchEvent::ProjectSearchDone(id, found) => self.search_done(id, found),
-            SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }
     }
 
-    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
-            LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }
@@ -84,7 +68,7 @@ impl App {
         }
     }
 
-    /// Событие обвязки окна: вставка, настройки, значок, места, ошибки потоков.
+    /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::ConnectionsReport(report) => self.within(
@@ -101,19 +85,6 @@ impl App {
             ChromeEvent::Fonts(fonts) => {
                 self.painter.system_fonts(fonts);
                 self.redraw();
-            }
-            ChromeEvent::PlaceLines(id, lines) => {
-                let files = (self.parts.popup.menu()).map_or_else(Vec::new, |menu| menu.files(id));
-                self.within(
-                    |parts| &mut parts.popup,
-                    |popup, fx| {
-                        if popup.place_lines(id, lines) {
-                            fx.redraw();
-                        }
-                    },
-                );
-                // Строки мест открытых файлов читаются из текста вкладок.
-                self.color_pieces(files, true);
             }
             ChromeEvent::Failed(message) => self.send(NoticeMsg::Fail(message)),
             ChromeEvent::ThreadPanicked(thread) => {

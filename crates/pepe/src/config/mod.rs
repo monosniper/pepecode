@@ -85,14 +85,9 @@ impl Config {
         match written {
             Ok(text) => {
                 self.apply(text, fx);
-                let file = self.file.clone();
-                // мост: Т5
-                fx.legacy("сверка вкладки настроек", move |app| {
-                    let tab = file.and_then(|file| app.parts.panes.index_of(&file));
-                    if let Some(index) = tab {
-                        app.recheck(index);
-                    }
-                });
+                if let Some(tab) = &self.tab {
+                    fx.to(DiskMsg::Recheck(tab.path.clone()));
+                }
             }
             Err(error) => fx.to(NoticeMsg::Fail(error)),
         }
@@ -317,8 +312,8 @@ mod tests {
         app.parts.lsp.provide(php, vec!["phpantom".into()]);
         app.parts.lsp.provide(rust, vec!["rust-analyzer".into()]);
         crate::app::tests::settings_on_disk(&mut app, "server.rust = ra-custom\n");
-        assert!(app.parts.lsp.server_command(php).is_some());
-        assert!(app.parts.lsp.server_command(rust).is_none());
+        assert!(app.parts.lsp.command(php).is_some());
+        assert!(app.parts.lsp.command(rust).is_none());
     }
 
     #[test]

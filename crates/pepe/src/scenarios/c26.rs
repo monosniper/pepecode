@@ -22,13 +22,11 @@ mod tests {
       - legacy("дополнение")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Search, "Open")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Search, "Open")
+    - to(Search, Prompt, "Ask")
 "#;
 
     /// Показан `.txt`: язык не определён, без серверов, git, проверок, строк ввода, подсказок.

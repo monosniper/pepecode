@@ -44,8 +44,8 @@ impl Component for Vcs {
         self.receive(msg, fx);
     }
 
-    /// Копии открытых текстов, показанное и курсор; открытый проект; сброшенный `Need` на
-    /// вопрос о git не ответит, сброшенный `Prompt` строку закрыл.
+    /// Копии открытых текстов, показанное и курсор; открытый проект; перемены на диске и фокус
+    /// окна; сброшенный `Need` на вопрос о git не ответит, сброшенный `Prompt` строку закрыл.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Reset(part) => {
@@ -56,6 +56,12 @@ impl Component for Vcs {
                 }
             }
             Fact::ProjectOpened(root) => self.project(root, fx),
+            Fact::DiskChanged(batch, lost) => self.disk_changed(batch, *lost, fx),
+            // Окно получило фокус: в git могли что-то сделать вне редактора.
+            Fact::Focused(true) => {
+                self.heads(fx);
+                self.status_soon();
+            }
             fact => self.texts_fact(fact, fx),
         }
     }
@@ -98,12 +104,6 @@ impl Vcs {
                 fx.redraw();
             }
             VcsMsg::JumpToChange(step) => self.jump(step, fx),
-            VcsMsg::Stale { heads } => {
-                if heads {
-                    self.heads(fx);
-                }
-                self.status_soon();
-            }
             VcsMsg::Done(event) => self.done(event, fx),
             VcsMsg::Answered(ticket, Answer::Need(answer)) => {
                 self.need_answered(ticket, *answer, fx);

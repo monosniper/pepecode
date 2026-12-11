@@ -54,8 +54,8 @@ impl App {
         if self.overlay_press() || self.target_press() || self.zone_press(event_loop) {
             return;
         }
-        if self.mark_click() {
-            return;
+        if let paint::Target::Mark(line) = self.parts.mouse.hovered_target() {
+            return self.send(crate::lang::diag::msg::DiagMsg::MarkClick(line));
         }
         if self.parts.mouse.over_bar() {
             self.hover(true);
@@ -93,12 +93,7 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        if self.input_click()
-            || self.find_press()
-            || (self.parts.prompt.grepping() && self.grep_click())
-            || self.list_click()
-            || self.view_press()
-        {
+        if self.input_click() || self.find_press() || self.list_click() || self.view_press() {
             return true;
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
@@ -122,22 +117,21 @@ impl App {
         false
     }
 
-    /// Нажатие на кнопку окошка поиска в файле или по проекту: шаг по найденному, закрытие,
-    /// поле замены, замена, переключатели, флажки файлов. `true` - нажатие досталось кнопке.
+    /// Нажатие на окошко поиска: кнопки, переключатели, флажки; остальное при окошке поиска по
+    /// проекту - `grep_press`. `true` - нажатие взято.
     fn find_press(&mut self) -> bool {
         use paint::{FindButton, Target};
+        let grepping = self.parts.prompt.grepping();
         match self.parts.mouse.hovered_target() {
             Target::Find(FindButton::Previous) => self.send(SearchMsg::Jump(-1)),
             Target::Find(FindButton::Next) => self.send(SearchMsg::Jump(1)),
             Target::Find(FindButton::Close) => self.dismiss(),
             Target::Find(FindButton::Expand) => self.send(PromptMsg::ToggleReplace),
             Target::Find(FindButton::Replace) => self.send(SearchMsg::ReplaceOne),
-            Target::Find(FindButton::ReplaceAll) if self.parts.prompt.grepping() => {
-                self.replace_project();
-            }
             Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
             Target::Switch(switch) => self.switch_search(switch),
-            Target::Check(row) => self.check_file(row),
+            Target::Check(row) => self.send(SearchMsg::Check(row)),
+            _ if grepping => return self.grep_press(),
             _ => return false,
         }
 
@@ -147,7 +141,7 @@ impl App {
     /// Нажатие на элемент окна вне зон: ссылка, окошко, сообщение, кодировка, крошка.
     fn target_press(&mut self) -> bool {
         match self.parts.mouse.hovered_target() {
-            paint::Target::Link(index) => self.open_link(index),
+            paint::Target::Link(index) => self.link_press(index),
             paint::Target::Modal(paint::ModalSpot::Head) => {
                 let at = self.parts.mouse.window();
                 self.send(PopupMsg::HeadPress { at: (at.x, at.y) });
@@ -377,7 +371,7 @@ impl App {
         } else if !self.parts.mouse.dragging() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
-            self.point_problem();
+            self.tell_problem();
             self.tell_pointer(true);
         }
         self.peek_drag();

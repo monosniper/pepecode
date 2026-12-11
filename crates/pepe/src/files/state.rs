@@ -336,20 +336,29 @@ impl crate::app::Component for Files {
     }
 
     /// Каталог открытого текста отслеживается: изменения файла на диске сразу доходят до
-    /// вкладки; каталог закрытого текста без других открытых - больше нет. Сменилась ветка -
-    /// дерево перечитывается.
+    /// вкладки; каталог закрытого текста без других открытых - больше нет. Сменилась ветка,
+    /// потеряны события диска, окно получило фокус - дерево перечитывается; путь появился или
+    /// пропал - его показанный каталог.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.copying.forget(*part);
             }
-            // Всё на диске могло смениться (ветка): корень и раскрытые каталоги - заново.
-            Fact::Resync if self.has_project() => {
+            // Всё на диске могло смениться (ветка, потеря событий, работа вне окна): корень и
+            // раскрытые каталоги - заново.
+            Fact::Resync | Fact::Focused(true) | Fact::DiskChanged(_, true)
+                if self.has_project() =>
+            {
                 let open = (self.tree.nodes().iter()).filter(|node| node.open);
                 let dirs = std::iter::once(self.tree.root().to_owned())
                     .chain(open.map(|node| node.path.clone()))
                     .collect();
+                self.list_all(dirs, fx);
+            }
+            // Путь появился или пропал: показанный каталог с ним - заново.
+            Fact::DiskChanged(batch, false) if !batch.foreign.is_empty() => {
+                let dirs = self.shown_parents(&batch.moved);
                 self.list_all(dirs, fx);
             }
             Fact::Opened(doc) => {

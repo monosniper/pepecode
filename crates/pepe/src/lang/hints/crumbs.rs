@@ -13,6 +13,7 @@ use pepe_core::{Cursor, Snapshot};
 use crate::app::Fx;
 use crate::editor::texts::msg::TextsMsg;
 use crate::lang::hints::{Asked, Hints};
+use crate::lang::nav::msg::{NavMsg, Type};
 use crate::lsp::msg::Kind;
 
 /// Часть структуры файла: имя и место от начала до конца (в символах).
@@ -114,14 +115,15 @@ impl Hints {
         else {
             return;
         };
-        let found = symbols(result.clone(), &held.doc.snapshot);
+        let types = Type::all(result.as_ref());
+        let found = symbols(result, &held.doc.snapshot);
         self.symbols
             .insert(file.clone(), (revision, Arc::new(found)));
         fx.redraw();
-        // мост: Т8
-        fx.legacy("иерархия", move |app| {
-            let types = crate::lang::nav::code_nav::types(result.as_ref());
-            app.tab_outlined(file, types);
+        fx.to(NavMsg::Outlined {
+            file,
+            revision,
+            types,
         });
     }
 

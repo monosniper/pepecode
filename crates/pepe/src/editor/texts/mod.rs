@@ -472,6 +472,8 @@ impl Texts {
             at: Anchor::Point(at),
             over_window: false,
             tall: false,
+            places: None,
+            filter: None,
         };
         let on = match self.wraps(&path, cx.settings.wrap) {
             true => vec![Act::ViewWrap],

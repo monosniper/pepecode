@@ -733,7 +733,6 @@ mod bench {
 
         fn legacy_event(&mut self, event: Event) {
             let kind = match &event {
-                Event::File(_) => "File",
                 Event::Project(_) => "Project",
                 Event::Search(_) => "Search",
                 Event::Lang(_) => "Lang",
@@ -865,6 +864,28 @@ mod bench {
         pub fn key(&mut self, stroke: &str) {
             let pressed = crate::keymap::pressed::press::pressed(stroke);
             self.event(None, |app| app.key(&pressed));
+        }
+
+        /// Слежка за диском сообщила о переменах файлов проекта `changed` (путь и появился ли он
+        /// или пропал; `lost` - часть событий потеряна): корень `reply(Disk, "Changes")`, как
+        /// ответ потока.
+        pub fn disk(&mut self, changed: &[(&str, bool)], lost: bool) {
+            let changes = (changed.iter())
+                .map(|&(path, presence)| crate::platform::Change {
+                    path: self.path(path),
+                    presence,
+                })
+                .collect();
+            let msg = Msg::from(crate::files::disk::msg::DiskMsg::Changes { changes, lost });
+            if let Some(rig) = &mut self.rig {
+                rig.reply = Some(format!("{msg:?}"));
+            }
+            self.event(Some("reply(Disk, \"Changes\")".into()), |app| app.send(msg));
+        }
+
+        /// Окно получило фокус: корень `fact(Цикл, "Focused")`.
+        pub fn focus(&mut self) {
+            self.event(None, |app| app.focused(true));
         }
 
         /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.
@@ -2181,7 +2202,7 @@ mod bench {
         }
 
         #[test]
-        fn key_and_frame_go_the_old_way_under_their_roots() {
+        fn frame_goes_the_old_way_and_a_key_through_keymap() {
             let mut h = Scene::new()
                 .project(&[("a.txt", "один")])
                 .open("a.txt")
@@ -2191,7 +2212,8 @@ mod bench {
             let trace = h.trace();
             let frame = "- legacy(\"кадр\")\n  - fact(Исполнитель, \"Frame\")\n";
             assert!(trace.starts_with(frame), "{trace}");
-            assert!(trace.contains("- legacy(\"клавиша\")\n"), "{trace}");
+            // Клавиша идёт входом Keymap: Acted и Key от цикла.
+            assert!(trace.contains("- to(Цикл, Keymap, \"Key\")\n"), "{trace}");
         }
 
         #[test]
