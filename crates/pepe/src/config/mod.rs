@@ -335,12 +335,12 @@ mod tests {
         let text = "theme = нет-такой\n";
         let (mut app, _events) = crate::app::tests::headless();
         crate::app::tests::settings_on_disk(&mut app, text);
-        assert!(app.parts.notice.text().is_some());
-        app.parts.notice.clear();
+        assert!(crate::app::tests::notice(&app).is_some());
+        app.send(crate::chrome::notice::msg::NoticeMsg::Clear);
         crate::app::tests::settings_on_disk(&mut app, text);
-        assert_eq!(app.parts.notice.text(), None);
+        assert_eq!(crate::app::tests::notice(&app), None);
         crate::app::tests::settings_on_disk(&mut app, &format!("{text}wrap = on\n"));
-        assert!(app.parts.notice.text().is_some());
+        assert!(crate::app::tests::notice(&app).is_some());
     }
 
     #[test]

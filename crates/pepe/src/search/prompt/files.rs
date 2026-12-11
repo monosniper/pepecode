@@ -209,7 +209,7 @@ mod tests {
             Cursor { line: 1, column: 2 }
         );
         // Переход в уже открытом файле - в истории, как обычный.
-        app.go_back_or_forward(true);
+        crate::app::tests::press(&mut app, "Alt+Left");
         assert_eq!(
             crate::app::tests::tab(&app, 0).cursor(),
             Cursor { line: 0, column: 0 }

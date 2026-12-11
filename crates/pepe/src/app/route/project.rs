@@ -1,5 +1,6 @@
 //! Маршрутизация к проекту и сеансу: смена проекта, запись и чтение сеанса.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::PathBuf;
 
 use crate::{
@@ -19,7 +20,9 @@ impl App {
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
         if self.parts.texts.any_dirty() {
             let save = self.painter.key(pepe_ui::keys::Act::FileSave);
-            return self.show_notice(Phrase::SaveBeforeProject(&save).to_string());
+            return self.send(NoticeMsg::Show(
+                Phrase::SaveBeforeProject(&save).to_string(),
+            ));
         }
         self.keep(crate::project::session::SaveTiming::Now);
         let all = self.parts.panes.tabs().to_vec();

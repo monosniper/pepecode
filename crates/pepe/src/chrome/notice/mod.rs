@@ -5,6 +5,7 @@ use crate::paint::Tone;
 use msg::NoticeMsg;
 
 pub(crate) mod msg;
+pub(crate) mod view;
 
 #[derive(Debug, Default)]
 pub(crate) struct Notice {
@@ -13,23 +14,14 @@ pub(crate) struct Notice {
 }
 
 impl Notice {
-    pub(crate) fn show(&mut self, text: String, tone: Tone) {
+    fn show(&mut self, text: String, tone: Tone) {
         log!("сообщение: {text}");
         (self.text, self.tone) = (Some(text), tone);
     }
 
     /// Сообщение снято действием; `true` - оно было.
-    pub(crate) fn clear(&mut self) -> bool {
+    fn clear(&mut self) -> bool {
         self.text.take().is_some()
-    }
-
-    pub(crate) fn get(&self) -> Option<(&str, Tone)> {
-        self.text.as_deref().map(|text| (text, self.tone))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn text(&self) -> Option<&str> {
-        self.text.as_deref()
     }
 }
 
@@ -81,5 +73,26 @@ impl crate::app::Component for Notice {
 
     fn reset_after_panic(&mut self) {
         self.text = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+
+    /// `Notice` упал на сообщении: прежнее и упавшее сообщения сняты, в строке - сообщение
+    /// исполнителя о сбое.
+    #[test]
+    fn reset_after_panic_on_fail_shows_the_failure() {
+        let fall = |h: &mut Harness| {
+            h.send(Part::Texts, NoticeMsg::Show("было".into()));
+            h.panic_in(Part::Notice, Step::Msg("Fail"));
+            h.send(Part::Texts, NoticeMsg::Fail("упало".into()));
+        };
+        let h = scenario!(Notice, scene: |s: Scene| s, steps: fall);
+        let failure = (crate::infra::guard::NOTICE, Tone::Error);
+        assert_eq!(h.view::<Notice>().get(), Some(failure));
+        h.copies_agree();
     }
 }

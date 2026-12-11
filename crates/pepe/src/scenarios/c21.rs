@@ -92,7 +92,7 @@ mod tests {
   - legacy("клавиша")
     - to(Цикл, Panes, "Cover")
       - fact(Panes, "Shown")
-    - to(Цикл, Busy, "Start")
+    - to(Цикл, Busy, "Begin")
 "#;
 
     /// Файл настроек есть, вкладок нет, экран закрыт.

@@ -79,11 +79,11 @@ mod tests {
         let far = read("far.txt");
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
         app.send(HistoryMsg::Left(there.0.clone(), there.1));
-        app.go_back_or_forward(true);
+        crate::app::tests::press(&mut app, "Alt+Left");
         crate::app::tests::loaded(&mut app, far);
         assert_eq!(app.parts.history.forward(), std::slice::from_ref(&here));
         assert!(app.parts.history.back().is_empty());
-        app.go_back_or_forward(false);
+        crate::app::tests::press(&mut app, "Alt+Right");
         assert_eq!(app.parts.panes.active, 0);
         assert_eq!(app.parts.history.back(), [there]);
         assert!(app.parts.history.forward().is_empty());
@@ -129,9 +129,9 @@ mod tests {
         app.send(VcsMsg::Done(changed));
         app.send(VcsMsg::JumpToChange(1));
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
-        app.go_back_or_forward(true);
+        crate::app::tests::press(&mut app, "Alt+Left");
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 0);
-        app.go_back_or_forward(false);
+        crate::app::tests::press(&mut app, "Alt+Right");
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
     }
 

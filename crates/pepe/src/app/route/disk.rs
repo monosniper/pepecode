@@ -1,5 +1,6 @@
 //! Маршрутизация к переменам на диске и сверке открытых текстов с диском.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{path::PathBuf, time::Instant};
 
 use crate::{
@@ -174,13 +175,13 @@ impl App {
                 if let Some(stamp) = stamp {
                     self.parts.disk.set_stamp(&path, Some(stamp));
                 }
-                self.fail(
+                self.send(NoticeMsg::Fail(
                     Phrase::NotRead {
                         path: &path.display(),
                         error: &error,
                     }
                     .to_string(),
-                );
+                ));
             }
             _ => {}
         }

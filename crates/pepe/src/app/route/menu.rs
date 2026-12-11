@@ -1,5 +1,6 @@
 //! Маршрутизация к всплывающим спискам: свёртка дополнения, копирование путей.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::PathBuf;
 
 use crate::{
@@ -24,6 +25,8 @@ impl App {
         let root = self.parts.files.tree().root();
         let lines: Vec<String> = paths.iter().map(|path| form.of(path, root)).collect();
         self.parts.board.copy(lines.join("\n"));
-        self.done(Phrase::CopiedText(&lines.join(", ")).to_string());
+        self.send(NoticeMsg::Done(
+            Phrase::CopiedText(&lines.join(", ")).to_string(),
+        ));
     }
 }

@@ -35,10 +35,12 @@ pub(crate) enum BusyMsg {
     Begin { work: BackgroundWork, by: By },
     /// Работа заказчика `by` кончилась.
     End { work: BackgroundWork, by: By },
-    /// Началась работа старого пути: её снимает событие потока.
-    Start(BackgroundWork),
-    /// Работа старого пути идёт или нет.
-    Set(BackgroundWork, bool),
+    /// Работа заказчика `by` идёт (`on`) или нет: индексация, ответ сервера.
+    Set {
+        work: BackgroundWork,
+        on: bool,
+        by: By,
+    },
 }
 
 impl Message for BusyMsg {

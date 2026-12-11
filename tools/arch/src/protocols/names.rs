@@ -135,13 +135,19 @@ impl Protocols<'_> {
     /// 1. Сообщения: варианты таблиц `msg-*.md`, упоминания `<X>Msg::V` и трассы.
     pub(super) fn messages(&mut self) {
         let input = self.set("Ввод");
+        // Ввод и службы не спрашивают: ответов им не бывает.
+        let services = self.set("Службы");
         let row = re(r"(?m)^\|([^|\n]+)\|([^|\n]*)\|([^|\n]*)\|");
         let tick = re(r"`(\w+)`");
         for doc in &self.msgs {
             let comp = comp_of(&doc.path);
             let cap = capitalize(&comp);
             let mut vs = BTreeSet::new();
-            if !(input.contains(&cap) || comp == "keymap" || comp == "mouse") {
+            if !(input.contains(&cap)
+                || services.contains(&cap)
+                || comp == "keymap"
+                || comp == "mouse")
+            {
                 vs.insert("Answered".to_string());
             }
             let text = doc.text.replace("\\|", "/");
