@@ -208,7 +208,7 @@ impl crate::app::Component for Diag {
     type Msg = DiagMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: DiagMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: DiagMsg, _: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             DiagMsg::Diagnosed {
                 server,
@@ -243,7 +243,6 @@ impl crate::app::Component for Diag {
                 self.checks.checked.remove(&from);
                 self.closed(&from, fx);
             }
-            DiagMsg::DiskChanged { foreign, scope } => self.disk_changed(foreign, scope, cx, fx),
             DiagMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
@@ -269,6 +268,10 @@ impl crate::app::Component for Diag {
             Fact::Saved { path, clean, .. } => {
                 follow::saved(&mut self.docs, path, *clean);
                 self.check_soon(&cx.settings.checks, path, cx.now);
+            }
+            // Чужие перемены на диске: проверки изменённых файлов или всей области.
+            Fact::DiskChanged(batch, lost) if *lost || !batch.foreign.is_empty() => {
+                self.disk_changed(&batch.foreign, batch.scope, cx, fx);
             }
             Fact::Shown { path, .. } => self.shown = path.clone(),
             Fact::Caret(caret) => self.caret = Some(spot(caret)),

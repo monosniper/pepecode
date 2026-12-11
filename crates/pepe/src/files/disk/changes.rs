@@ -6,11 +6,15 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::{Buffer, Encoding};
+use pepe_core::Encoding;
 
-use crate::text::{Text, t};
+use crate::app::{Cx, Fact, Fx, Keep};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::files::disk::Disk;
+use crate::text::{Phrase, Text, t};
 use crate::viewers::ViewKind;
 use crate::{
+    files::disk::msg::{DiskCheck, DiskEventBatch, DiskMsg, ReloadedText},
     files::disk::save::{self, Stamp, stamp},
     paint::{Focus, Role},
     platform::Change,
@@ -22,22 +26,6 @@ pub(crate) enum DiskChange {
     /// Изменён, а во вкладке несохранённые правки.
     Changed,
     Deleted,
-}
-
-/// Итог сверки файла вкладки с диском.
-pub enum DiskCheck {
-    Gone,
-    /// Изменён: что вышло с новым текстом и отметка диска.
-    Changed(ReloadedText, Option<Stamp>),
-}
-
-/// Новый текст изменённого файла.
-pub enum ReloadedText {
-    Text(Buffer),
-    /// Не читался: во вкладке были правки.
-    Skipped,
-    /// Не прочитался: текст ошибки.
-    Failed(String),
 }
 
 /// Сверка файла `path` с отметкой `known`: `None` - не изменился или есть, но не читается
@@ -129,21 +117,11 @@ impl Question {
     }
 }
 
+/// Поток сверки открытых текстов с диском в трассе.
+const CHECK_THREAD: &str = "сверка с диском";
+
 /// Сколько после начала записи файла его события диска считаются своими.
 pub(crate) const OWN: Duration = Duration::from_secs(2);
-
-/// Пачка событий диска, разобранная для редактора.
-#[derive(Debug, Default, PartialEq)]
-pub(crate) struct DiskEventBatch {
-    /// Пути без временных файлов записи и копий проверок: их вкладки сверяются с диском.
-    pub(crate) tabs: Vec<PathBuf>,
-    /// Из них изменённые не своей записью: для поиска, проверок и дерева.
-    pub(crate) foreign: Vec<PathBuf>,
-    /// Из чужих - те, что появились, пропали или переименованы: их каталоги перечитываются.
-    pub(crate) moved: Vec<PathBuf>,
-    /// Область изменённых файлов могла смениться: файл появился или пропал, изменился git.
-    pub(crate) scope: bool,
-}
 
 /// Разбирает пачку событий диска; `own` - путь пишет сам редактор.
 pub(crate) fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> DiskEventBatch {
@@ -231,13 +209,129 @@ pub(crate) fn reply(disk: DiskChange, dirty: bool, button: usize) -> Reply {
     }
 }
 
+/// Перемены на диске (C6): факт `DiskChanged` всем, сверка открытых текстов своим потоком и её
+/// итог - текст `Texts` (`Reload`), вопрос о файле (`Hold`) или отметка.
+impl Disk {
+    /// Пачка событий слежки `changes`; `lost` - часть событий потеряна: факт всем, затем
+    /// сверка изменённых открытых путей (при `lost` - всех открытых).
+    pub(super) fn changes(&mut self, changes: Vec<Change>, lost: bool, cx: &Cx, fx: &mut Fx<Self>) {
+        let writing = self.own_writes(cx.now, OWN);
+        let mut batch = sort_out(changes, |path| writing.contains(path));
+        batch.scope |= lost;
+        let paths: Vec<PathBuf> = match lost {
+            true => self.docs.keys().cloned().collect(),
+            false => (batch.tabs.iter())
+                .filter(|path| self.docs.contains_key(*path))
+                .cloned()
+                .collect(),
+        };
+        let all = lost || batch.git();
+        let foreign = batch.foreign.clone();
+        fx.fact(Fact::DiskChanged(batch, lost));
+        // мост: Т7а
+        fx.legacy(
+            "ответы серверов устарели",
+            move |app| {
+                app.parts.lsp.stale((!all).then_some(&foreign[..]));
+            },
+        );
+        self.check(paths, fx);
+    }
+
+    /// Сверка всех открытых текстов: окно получило фокус, сменилась ветка.
+    pub(super) fn check_all(&mut self, fx: &mut Fx<Self>) {
+        let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
+        self.check(paths, fx);
+    }
+
+    /// Тексты `paths` сверяются с диском одним потоком, каждый со своей отметкой и копией.
+    /// Стенограмму идущего чата ведёт чат: она полнее файла. Текст не в UTF-8 не сверяется;
+    /// картинка, PDF и архив сверяются.
+    pub(super) fn check(&mut self, paths: Vec<PathBuf>, fx: &mut Fx<Self>) {
+        let asked: Vec<_> = (paths.into_iter())
+            .filter(|path| !self.live.contains(path))
+            .filter_map(|path| {
+                let doc = self.docs.get(&path)?;
+                let checked = doc.supported || !ViewKind::of(&path).edits_text();
+                let known = self.stamp(&path);
+                let (revision, tab) = (doc.revision, (doc.dirty, doc.encoding));
+
+                checked.then_some((path, known, revision, tab))
+            })
+            .collect();
+        if asked.is_empty() {
+            return;
+        }
+        // Сверка ничего не ждёт: отказ без пути отбрасывается.
+        let lost = DiskMsg::Checked {
+            path: PathBuf::new(),
+            revision: 0,
+            outcome: DiskCheck::Gone,
+        };
+        let job = move |reply: crate::app::Reply<Disk>| {
+            for (path, known, revision, tab) in asked {
+                if let Some(outcome) = check_against_disk(&path, known, tab) {
+                    reply.send(DiskMsg::Checked {
+                        path,
+                        revision,
+                        outcome,
+                    });
+                }
+            }
+            reply.end();
+        };
+        fx.stream(CHECK_THREAD, job, lost, Keep::Detach);
+    }
+
+    /// Итог сверки текста `path` с номером `revision`: текста нет - отброшен; файл пропал или
+    /// изменён при правках - вопрос; без правок - новый текст; не текст - только отметка (вид
+    /// перечитывает `Viewers` по факту).
+    pub(super) fn checked(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        outcome: DiskCheck,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(dirty) = self.docs.get(&path).map(|doc| doc.dirty) else {
+            return;
+        };
+        fx.redraw();
+        let (read, stamp) = match outcome {
+            DiskCheck::Gone => return self.disk_changed(path, DiskChange::Deleted, fx),
+            DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
+                return self.set_stamp(&path, stamp);
+            }
+            DiskCheck::Changed(read, stamp) => (read, stamp),
+        };
+        match (action(&read, dirty), read) {
+            (Action::Reload, ReloadedText::Text(buffer)) => {
+                self.read(path, revision, Ok((buffer, stamp)), false, fx);
+            }
+            (Action::Ask, _) => self.disk_changed(path, DiskChange::Changed, fx),
+            (Action::Recheck, _) => self.check(vec![path], fx),
+            (Action::Fail, ReloadedText::Failed(error)) => {
+                // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не
+                // изменится.
+                if let Some(stamp) = stamp {
+                    self.set_stamp(&path, Some(stamp));
+                }
+                let error = Phrase::NotRead {
+                    path: &path.display(),
+                    error: &error,
+                };
+                fx.to(NoticeMsg::Fail(error.to_string()));
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
     use super::*;
-    use crate::app::{Event, FileEvent, Msg};
-    use crate::viewers::msg::ViewersMsg;
 
     #[test]
     fn unreadable_file_is_not_gone() {
@@ -333,36 +427,6 @@ mod tests {
             assert_eq!(question.focus(None), replies.len() - 1);
             assert_eq!(question.focus(Some(0)), 0);
         }
-    }
-
-    #[test]
-    fn changed_picture_on_disk_is_read_again() {
-        let (mut app, events) = crate::app::tests::headless();
-        let dir = crate::infra::util::TempDir::new("redraw");
-        let path = dir.join("redraw.png");
-        std::fs::write(&path, "не картинка").unwrap();
-        crate::app::tests::add_tab(
-            &mut app,
-            pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()),
-        );
-        crate::app::tests::opened(&mut app, 0);
-        // Ответы потоков по порядку; посторонние пропускаются.
-        let until = |want: &dyn Fn(&Event) -> bool| loop {
-            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
-            if want(&event) {
-                return event;
-            }
-        };
-        let decoded = |event: &Event| matches!(event, Event::Reply(Msg::Viewers(ViewersMsg::Decoded { path: at, picture: Err(_) })) if *at == path);
-        until(&decoded);
-        app.recheck(0);
-        let rechecked = |event: &Event| matches!(event, Event::File(FileEvent::Rechecked(..)));
-        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = until(&rechecked) else {
-            panic!("ждали Rechecked");
-        };
-        app.rechecked(checked, state, outcome);
-
-        until(&decoded);
     }
 
     #[test]

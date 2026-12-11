@@ -1,7 +1,6 @@
 //! Маршрутизация событий фоновых потоков: группа события - её компоненту. Ответ, который
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
-mod disk;
 mod edit;
 mod file_moves;
 mod file_ops;
@@ -25,19 +24,11 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
-    /// Событие файлов: перемены на диске, сверка открытого.
-    pub(crate) fn on_file(&mut self, event: FileEvent) {
-        match event {
-            FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
-            FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
-        }
-    }
-
     /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {

@@ -433,7 +433,7 @@ impl Diag {
     /// изменённых файлов - вся область.
     pub(super) fn disk_changed(
         &mut self,
-        foreign: Vec<PathBuf>,
+        foreign: &[PathBuf],
         scope: bool,
         cx: &Cx,
         fx: &mut Fx<Self>,
@@ -445,9 +445,12 @@ impl Diag {
             return self.check_scope(cx, fx);
         }
         // Удалённые файлы отсеет поток проверок: диск - не в обработчике.
-        let targets: Vec<Target> = (foreign.into_iter())
-            .filter(|path| !self.docs.contains_key(path))
-            .map(|path| Target { path, text: None })
+        let targets: Vec<Target> = (foreign.iter())
+            .filter(|path| !self.docs.contains_key(*path))
+            .map(|path| Target {
+                path: path.clone(),
+                text: None,
+            })
             .collect();
         if !targets.is_empty() {
             self.run_checks((targets, false), cx, fx);

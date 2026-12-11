@@ -225,7 +225,11 @@ mod tests {
             path: other,
             presence: false,
         };
-        app.disk_changed(vec![change], false);
+        let changes = vec![change];
+        app.send(crate::files::disk::msg::DiskMsg::Changes {
+            changes,
+            lost: false,
+        });
         ask_usages(&mut app, &command);
         assert!(
             cached(&events).is_none(),

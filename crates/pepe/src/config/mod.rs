@@ -85,14 +85,9 @@ impl Config {
         match written {
             Ok(text) => {
                 self.apply(text, fx);
-                let file = self.file.clone();
-                // мост: Т5
-                fx.legacy("сверка вкладки настроек", move |app| {
-                    let tab = file.and_then(|file| app.parts.panes.index_of(&file));
-                    if let Some(index) = tab {
-                        app.recheck(index);
-                    }
-                });
+                if let Some(tab) = &self.tab {
+                    fx.to(DiskMsg::Recheck(tab.path.clone()));
+                }
             }
             Err(error) => fx.to(NoticeMsg::Fail(error)),
         }

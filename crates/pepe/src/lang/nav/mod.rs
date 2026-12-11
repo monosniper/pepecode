@@ -105,7 +105,7 @@ impl Nav {
     /// Файлы `paths` изменились на диске, `lost` - события потеряны и изменилось что угодно
     /// (C14 шаг 7): их типы (у открытых текстов типы - из текста) и вся иерархия забываются;
     /// было что - знаки всех текстов заново.
-    pub(crate) fn disk_changed(&mut self, paths: &[PathBuf], lost: bool, fx: &mut Fx<Self>) {
+    fn disk_changed(&mut self, paths: &[PathBuf], lost: bool, fx: &mut Fx<Self>) {
         let known = &mut self.defs.hierarchy;
         let declared: Vec<PathBuf> = match lost {
             true => known.files.keys().cloned().collect(),
@@ -315,6 +315,7 @@ impl crate::app::Component for Nav {
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
             Fact::Caret(caret) => self.caret = Some(caret.clone()),
+            Fact::DiskChanged(batch, lost) => self.disk_changed(&batch.tabs, *lost, fx),
             Fact::Acted {
                 input:
                     crate::app::InputKind::Key

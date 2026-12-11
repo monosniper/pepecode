@@ -19,9 +19,6 @@ pub(crate) enum VcsMsg {
     ToggleBlame,
     /// F7, Shift+F7: курсор к следующему (1) или предыдущему (-1) изменённому месту показанного.
     JumpToChange(isize),
-    /// Старый путь до `Fact::DiskChanged` (Т5) и `Fact::Focused` (Т25а): состояния файлов -
-    /// спросить скоро; `heads` - и ветки перечитать.
-    Stale { heads: bool },
     /// Итог фонового вопроса git.
     Done(VcsEvent),
     /// Ответ по билету: строка ввода, вопрос о программе git.

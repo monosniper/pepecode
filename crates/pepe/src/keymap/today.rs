@@ -13,7 +13,7 @@ mod tests {
         chrome::menu::Menu,
         config::settings::Settings,
         editor::texts::msg::ScrollAfter,
-        files::disk::changes::DiskCheck,
+        files::disk::msg::{DiskCheck, DiskMsg},
         infra::{guard, util::TempDir},
         keymap::pressed::press::{of, pressed},
         lang::hints::completion::{Completing, Item},
@@ -231,7 +231,11 @@ mod tests {
 
     fn question(fixture: &Fixture) -> App {
         let mut app = typed(editor(fixture), &["X"]);
-        app.rechecked(fixture.path("a.txt"), 0, DiskCheck::Gone);
+        app.send(DiskMsg::Checked {
+            path: fixture.path("a.txt"),
+            revision: 0,
+            outcome: DiskCheck::Gone,
+        });
 
         app
     }
