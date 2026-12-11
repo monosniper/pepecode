@@ -1,34 +1,10 @@
-//! Старый путь за файлами: сверка с диском по фокусу окна, открытое - за перенесённым путём.
+//! Старый путь за файлами: открытое - за перенесённым путём.
 
 use std::path::Path;
 
-use crate::{app::App, infra::util::moved};
+use crate::{app::App, infra::util::moved, lang::diag::msg::DiagMsg};
 
 impl App {
-    /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
-    /// попадает сделанное вне его: в терминале или другой программой.
-    pub(crate) fn sync(&mut self) {
-        if self.parts.files.has_project() {
-            let open = self
-                .parts
-                .files
-                .tree()
-                .nodes()
-                .iter()
-                .filter(|node| node.open);
-            let dirs = std::iter::once(self.parts.files.tree().root().to_owned())
-                .chain(open.map(|node| node.path.clone()))
-                .collect();
-            self.within(
-                |parts| &mut parts.files,
-                |files, fx| files.list_all(dirs, fx),
-            );
-        }
-        let tabs: Vec<usize> = (0..self.parts.panes.len()).collect();
-        self.recheck_all(&tabs);
-        self.send(crate::vcs::msg::VcsMsg::Stale { heads: true });
-    }
-
     /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
     /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
     pub(crate) fn follow_move(&mut self, old: &Path, new: &Path) {
@@ -47,19 +23,14 @@ impl App {
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
-            self.parts.diag.problems_closed(&path);
             self.rest();
             self.parts.parse.forget_file(&path);
-            self.parts.diag.forget_file(&path);
+            self.send(DiagMsg::Moved(path.clone()));
             self.parts.hints.forget_file(&path);
             self.parts.nav.forget_file(&path);
             self.parts.review.forget_lines(&path);
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);
-            // Замечания проверок прежнего пути снимаются: новый путь проверяется
-            // заново по `Edited` нового пути.
-            self.parts.diag.forget_checked_file(&path);
-            self.remap_problems(&path);
             let to = moved.clone();
             let retarget = |texts: &mut crate::editor::Texts, fx: &mut _| {
                 texts.retarget(&path, to, fx);

@@ -47,7 +47,7 @@ impl Popup {
             }
             _ => None,
         };
-        if menu.usages()
+        if menu.usages
             && !held
             && let Some(bit) = digit
         {
@@ -138,38 +138,6 @@ impl Popup {
         };
         let count = menu.count();
         menu.scroll.step(count, FEW, now)
-    }
-
-    /// Строки открытого списка - `rows` вида `kind`; выбор встаёт на строку `row` исходного
-    /// порядка, если она осталась.
-    pub(crate) fn reload_menu(
-        &mut self,
-        rows: Vec<crate::chrome::popup::msg::Item>,
-        kind: Kind,
-        row: Option<usize>,
-    ) {
-        let Some(menu) = &mut self.menu else {
-            return;
-        };
-        menu.kind = kind;
-        menu.reload(rows);
-        if let Some(row) = row.and_then(|row| menu.origin.iter().position(|&at| at == row)) {
-            menu.picked = row;
-            menu.scroll.show(row, FEW);
-        }
-    }
-
-    /// В открытом списке использований скрыты или возвращены места вида `bit`; выбор помнится
-    /// до закрытия редактора. `false` - списка нет.
-    pub(crate) fn toggle_usage(&mut self, bit: usize) -> bool {
-        let Some(menu) = &mut self.menu else {
-            return false;
-        };
-        menu.hidden ^= 1 << bit;
-        menu.refilter();
-        self.usages_hidden = menu.hidden;
-
-        true
     }
 
     #[cfg(test)]

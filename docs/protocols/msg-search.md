@@ -10,9 +10,9 @@
 | `Found` | `id: u64, revision: u64, found: Vec<(usize, usize, usize)>` | поток (свой) | C15 |
 | `Jump` | `isize` | Keymap, Mouse (`Find(Previous/Next)`) | C15 |
 | `Switch` | `SearchToggle` | Mouse, Keymap | C15, C16 |
-| `ReplaceOne` | - | Mouse (`Find(Replace)`), Prompt (Enter в поле замены строки `Find`, И95) | C15 |
+| `ReplaceOne` | - | Mouse (`Find(Replace)`), Prompt (Enter в поле замены строки `Find`, И98) | C15 |
 | `ReplaceAll` | - | Mouse (`Find(ReplaceAll)`) | C15, C16 |
-| `SelectFound` | - | Prompt (Alt+Enter в поле поиска строки `Find`, И95) | C15 |
+| `SelectFound` | - | Prompt (Alt+Enter в поле поиска строки `Find`, И98) | C15 |
 | `GrepDone` | `id: u64, found: SearchResults` | поток (свой) | C16 |
 | `Replaced` | `ReplaceResult` | поток (свой) | C16 |
 | `Line` | `Act` (список окошка) | Keymap (слой `Peek`) | C16 |

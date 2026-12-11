@@ -260,24 +260,6 @@ impl Texts {
     pub(crate) fn any_dirty(&self) -> bool {
         self.iter().any(Editor::is_dirty)
     }
-
-    /// Строки кода мест `places` из открытых текстов; `None` - файл не открыт или строки в нём
-    /// нет.
-    pub(crate) fn known_lines(
-        &self,
-        places: &[(PathBuf, pepe_core::Cursor)],
-    ) -> Vec<Option<String>> {
-        (places.iter())
-            .map(|(file, place)| {
-                let buffer = self.get(file)?.buffer();
-                (place.line < buffer.line_count()).then(|| {
-                    buffer
-                        .line(place.line, 0..buffer.line_len(place.line))
-                        .into_owned()
-                })
-            })
-            .collect()
-    }
 }
 
 impl Texts {
@@ -473,6 +455,8 @@ impl Texts {
             at: Anchor::Point(at),
             over_window: false,
             tall: false,
+            places: None,
+            filter: None,
         };
         let on = match self.wraps(&path, cx.settings.wrap) {
             true => vec![Act::ViewWrap],

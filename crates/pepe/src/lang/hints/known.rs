@@ -243,13 +243,6 @@ impl Hints {
         let panes = [(self.shown.clone(), Some(own)), (self.other.clone(), other)];
         let zoom = cx.settings.code_zoom().to_bits();
         for (path, pane) in panes {
-            eprintln!(
-                "DBG lay {:?} {:?} root {:?} docs {:?}",
-                path,
-                pane.map(|p| p.right() - p.left),
-                cx.root,
-                path.as_ref().map(|p| self.docs.contains_key(p))
-            );
             let (Some(path), Some(pane)) = (path, pane) else {
                 continue;
             };

@@ -4,7 +4,10 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, EDITS, Keymap, LAYERS, below, chord, edit, found, msg::Press};
+use super::{
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, below, chord, edit, found, msg::Press,
+    prompt_layer, typed,
+};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -16,11 +19,14 @@ use crate::{
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
     history::msg::HistoryMsg,
+    lang::diag::msg::DiagMsg,
     lang::hints::msg::{Call, HintsMsg},
+    lang::nav::msg::NavMsg,
+    lsp::language_servers::Places,
     paint::SearchToggle,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
-    search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
+    search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
 };
@@ -186,6 +192,30 @@ fn signature(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Ctrl+B: ссылка под курсором, пространство имён PHP или определение.
+fn follow(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(NavMsg::FollowLink);
+
+    true
+}
+
+/// Alt+B, Alt+F7: реализации и использования того, что под курсором.
+fn define(method: Places, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(NavMsg::Define {
+        method,
+        at: None,
+        from: None,
+    });
+
+    true
+}
+
+fn fixes(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(DiagMsg::OfferFixes);
+
+    true
+}
+
 fn docs(raw: bool, fx: &mut Fx<Keymap>) -> bool {
     fx.to(HintsMsg::Docs { raw });
 
@@ -282,48 +312,21 @@ fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-/// Клавиша строки ввода (C17). Строка поиска в файле (слой `Search`) и по проекту (`Peek`):
-/// открывшее её сочетание закрывает её, сочетание замены - поле замены, Alt с буквой -
-/// переключатели поиска, стрелки и F3 в поле поиска в файле - ход по найденному. Копия и вставка
-/// в поле, Enter и Esc над экраном настроек (поле значения настройки) - старым путём; сочетание
-/// окна с Ctrl и Alt+1, которых нет у поля, - слоям ниже; остальное - строке.
+/// Клавиша строки ввода (C17): строка слоя - `prompt_layer`.
 fn prompt(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
-    let global = found(press, Context::Global, false, cx);
-    let (find, grep) = (layers.has(Layer::Search), layers.has(Layer::Peek));
-    let ctrl = press.held(Mods::CTRL);
-    let window = global.is_some_and(|act| ctrl || act == Act::PanelFiles);
-    match (press.act, global) {
-        (_, Some(Act::FindInFile)) if find => dismiss(fx),
-        (_, Some(Act::FindProject)) if grep => dismiss(fx),
-        (_, Some(Act::ReplaceInFile)) if find => toggle_replace(fx),
-        (_, Some(Act::ReplaceProject)) if grep => toggle_replace(fx),
-        (Some(act @ (Act::FindCase | Act::FindWord | Act::FindRegex)), _)
-            if (find || grep) && !ctrl =>
-        {
-            search_switch(act, fx)
-        }
-        (Some(Act::ListDown | Act::FindNext), _) if find => jump(1, fx),
-        (Some(Act::ListUp | Act::FindPrev), _) if find => jump(-1, fx),
-        (Some(Act::EditCopy | Act::EditCut | Act::EditPaste), _) => {
-            old(Some(Layer::Prompt), press, below, fx)
-        }
-        (Some(Act::CommonCancel | Act::ListAccept | Act::ListOpenAside), _)
-            if layers.has(Layer::Setup) =>
-        {
-            old(Some(Layer::Prompt), press, below, fx)
-        }
-        (None | Some(Act::FindCase | Act::FindWord | Act::FindRegex), _) if window => false,
-        _ => prompt_key(press, fx),
+    match prompt_layer(press, layers, cx) {
+        PromptLayer::Dismiss => dismiss(fx),
+        PromptLayer::ToggleReplace => toggle_replace(fx),
+        PromptLayer::Switch(switch) => search_switch(switch, fx),
+        PromptLayer::Jump(step) => jump(step, fx),
+        PromptLayer::Old => old(Some(Layer::Prompt), press, below, fx),
+        PromptLayer::Pass => false,
+        PromptLayer::Key => prompt_key(press, fx),
     }
 }
 
 fn prompt_key(press: &Press, fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PromptMsg::Key(PromptKey {
-        act: press.act,
-        text: press.text.clone(),
-        repeat: press.repeat,
-        mods: press.mods(),
-    }));
+    fx.to(PromptMsg::Key(typed(press)));
 
     true
 }
@@ -334,12 +337,7 @@ fn toggle_replace(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-fn search_switch(act: Act, fx: &mut Fx<Keymap>) -> bool {
-    let switch = match act {
-        Act::FindCase => SearchToggle::Case,
-        Act::FindWord => SearchToggle::Word,
-        _ => SearchToggle::Regex,
-    };
+fn search_switch(switch: SearchToggle, fx: &mut Fx<Keymap>) -> bool {
     fx.to(SearchMsg::Switch(switch));
 
     true
@@ -510,6 +508,14 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::CodeNextChange) => return change(1, fx),
         Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
+        // Удержание клавиши перехода его не повторяет.
+        Some(Act::CodeDefinition | Act::CodeImplementation | Act::CodeUsages) if press.repeat => {
+            return true;
+        }
+        Some(Act::CodeDefinition) => return follow(fx),
+        Some(Act::CodeImplementation) => return define(Places::Implementation, fx),
+        Some(Act::CodeUsages) => return define(Places::References, fx),
+        Some(Act::CodeFixes) => return fixes(fx),
         Some(Act::NavBack) => return walk(true, fx),
         Some(Act::NavForward) => return walk(false, fx),
         Some(Act::DocsRaw) => return docs(true, fx),
@@ -532,7 +538,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         }
         Some(act) => match edit(act, ctrl) {
             Some(command) => command,
-            None if EDITOR_OLD.contains(&act) && !(press.repeat && REPEATLESS.contains(&act)) => {
+            None if EDITOR_OLD.contains(&act) => {
                 return old(Some(Layer::Editor), press, layers, fx);
             }
             None => return true,
@@ -553,23 +559,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 8] = [
-    Act::EditCopy,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::ViewWrap,
-    Act::CodeDefinition,
-    Act::CodeImplementation,
-    Act::CodeUsages,
-    Act::CodeFixes,
-];
-
-/// Удержание клавиши их не повторяет.
-const REPEATLESS: [Act; 3] = [
-    Act::CodeDefinition,
-    Act::CodeImplementation,
-    Act::CodeUsages,
-];
+const EDITOR_OLD: [Act; 4] = [Act::EditCopy, Act::EditCut, Act::EditPaste, Act::ViewWrap];
 
 /// Шаг по истории переходов назад (`backward`) или вперёд.
 fn walk(backward: bool, fx: &mut Fx<Keymap>) -> bool {

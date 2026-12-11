@@ -21,6 +21,7 @@ use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     config::{msg::SettingsDiff, settings::Settings},
     editor::texts::msg::{Caret, Doc, Placement, TextsState},
+    files::disk::msg::DiskEventBatch,
     layout::msg::Split,
     search::prompt::msg::Hit,
 };
@@ -102,6 +103,8 @@ pub(crate) enum Fact {
         other: Option<PathBuf>,
         covered: bool,
     },
+    /// Перемены на диске разобраны; `bool` - часть событий потеряна, всё могло смениться.
+    DiskChanged(DiskEventBatch, bool),
     /// Открыт проект с этим корнем.
     ProjectOpened(PathBuf),
     /// Всё на диске могло смениться (переключена ветка, поставлен git): ответы устарели,
@@ -117,6 +120,8 @@ pub(crate) enum Fact {
     Laid(Split),
     /// Пользователь что-то сделал: нажал клавишу, кнопку, повернул колесо, сдвинул указатель.
     Acted { input: InputKind },
+    /// Окно получило (`true`) или потеряло фокус.
+    Focused(bool),
     /// Такт исполнителя перед кадром: компоненты раскладывают своё под своими границами.
     Frame,
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему

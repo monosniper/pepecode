@@ -2,13 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::{
-    chrome::{menu, status},
-    files::disk::changes as disk_changes,
-    lang::diag::checks,
-    project::session,
-    viewers::picture::Picture,
-};
+use crate::{chrome::status, project::session, viewers::picture::Picture};
 use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -16,8 +10,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 
 /// Результат работы фонового потока.
 pub enum Event {
-    /// Файлы: чтение, запись, диск.
-    File(FileEvent),
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
     /// Поиск: файлы проекта.
@@ -30,14 +22,6 @@ pub enum Event {
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
     Reply(crate::app::Msg),
-}
-
-/// Файлы: чтение, запись, диск.
-pub enum FileEvent {
-    /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
-    Disk(Vec<crate::platform::Change>, bool),
-    /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
-    Rechecked(PathBuf, u64, disk_changes::DiskCheck),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
@@ -63,8 +47,6 @@ pub enum SearchEvent {
 
 /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
 pub enum LangEvent {
-    /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
-    Checked(checks::CheckResults),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),
@@ -80,12 +62,10 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Обвязка окна: буфер обмена, настройки, значок, шрифты, места, ошибки потоков.
+/// Обвязка окна: буфер обмена, настройки, значок, шрифты, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     PasteReply(Result<Option<String>, String>),
-    /// Строки кода мест всплывающего списка: номер списка и строки.
-    PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Текст отчёта о подключениях.
     ConnectionsReport(String),
     /// Значок приложения для заголовка окна прочитан.

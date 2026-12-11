@@ -9,7 +9,7 @@ use std::{
 };
 
 use lsp_types::{
-    DocumentSymbol, DocumentSymbolResponse, SymbolKind, TypeHierarchyItem,
+    SymbolKind, TypeHierarchyItem,
     request::{
         DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
@@ -17,76 +17,19 @@ use lsp_types::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
-use crate::lsp::{self};
+use crate::app::Fx;
+use crate::lang::nav::msg::Type;
+use crate::lsp::{
+    self,
+    language_servers::Servers,
+    msg::{Kind, Question, ServersMsg},
+};
 
 /// Глубже стольких звеньев иерархия не проходится: защита от петли.
 pub(crate) const DEPTH: usize = 32;
 
 /// Тип в ответе сервера: файл и место имени (строка и позиция в единицах UTF-16).
 pub(crate) type TypeKey = (PathBuf, Cursor);
-
-/// Виды частей структуры файла: типы с методами и методы.
-const TYPES: [SymbolKind; 2] = [SymbolKind::CLASS, SymbolKind::INTERFACE];
-const METHODS: [SymbolKind; 3] = [
-    SymbolKind::METHOD,
-    SymbolKind::CONSTRUCTOR,
-    SymbolKind::FUNCTION,
-];
-
-/// Тип файла из структуры от сервера: имя, вид, место от начала до конца, место имени и методы
-/// с местами имён. Места - в единицах UTF-16.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Type {
-    pub(crate) name: String,
-    pub(crate) kind: SymbolKind,
-    pub(crate) range: (Cursor, Cursor),
-    pub(crate) at: Cursor,
-    pub(crate) methods: Vec<(String, Cursor)>,
-}
-
-impl Type {
-    /// Место имени метода `name`.
-    pub(super) fn method(&self, name: &str) -> Option<Cursor> {
-        let (_, at) = self.methods.iter().find(|(known, _)| known == name)?;
-
-        Some(*at)
-    }
-}
-
-/// Типы с методами из ответа `result` на `documentSymbol`. Плоский список (`SymbolInformation`)
-/// не подчиняет методы типам: из него типов нет.
-pub(crate) fn types(result: Option<&DocumentSymbolResponse>) -> Vec<Type> {
-    let mut found = Vec::new();
-    if let Some(DocumentSymbolResponse::Nested(tree)) = result {
-        collect(tree, &mut found);
-    }
-
-    found
-}
-
-pub(crate) fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
-    for symbol in symbols {
-        let children = symbol.children.as_deref().unwrap_or_default();
-        if TYPES.contains(&symbol.kind) {
-            let methods = (children.iter())
-                .filter(|child| METHODS.contains(&child.kind))
-                .map(|method| (bare(&method.name), lsp::point(method.selection_range.start)));
-            found.push(Type {
-                name: symbol.name.clone(),
-                kind: symbol.kind,
-                range: (lsp::point(symbol.range.start), lsp::point(symbol.range.end)),
-                at: lsp::point(symbol.selection_range.start),
-                methods: methods.collect(),
-            });
-        }
-        collect(children, found);
-    }
-}
-
-/// Имя метода без списка параметров: часть серверов называет метод `run(x)`.
-fn bare(name: &str) -> String {
-    name.split('(').next().unwrap_or_default().trim().to_owned()
-}
 
 /// Вопрос серверу об иерархии типов.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,13 +65,13 @@ pub(crate) struct Hierarchy {
 }
 
 impl crate::lang::nav::Nav {
-    /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ.
-    pub(crate) fn hierarchy_answered(&mut self, step: Step, result: Value) {
+    /// Ответ `result` сервера на вопрос `step` об иерархии (C14 шаг 5); ошибка - пустой ответ.
+    pub(in crate::lang::nav) fn hierarchy_answered(&mut self, step: Step, result: Value) {
         let known = &mut self.defs.hierarchy;
         match step {
             Step::Outline(file) => {
                 let answer = lsp::parse::<DocumentSymbolRequest>(result).flatten();
-                known.files.insert(file, Some(types(answer.as_ref())));
+                known.files.insert(file, Some(Type::all(answer.as_ref())));
             }
             Step::Prepare(file, at) => {
                 let answer = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
@@ -157,43 +100,66 @@ impl crate::lang::nav::Nav {
         }
     }
 
-    /// Структура текста вкладки `file` от сервера: о родителях и наследниках её классов
-    /// спросят заново.
-    pub(crate) fn outlined(&mut self, file: PathBuf, found: Vec<Type>) {
+    /// Структура текста `revision` файла `file` от сервера (C14 шаг 1): копии нет или она
+    /// новее - отброшена; иначе о родителях и наследниках его классов спросят заново.
+    pub(in crate::lang::nav) fn outlined(
+        &mut self,
+        file: PathBuf,
+        revision: u64,
+        found: Vec<Type>,
+        fx: &mut Fx<Self>,
+    ) {
+        if !(self.docs.get(&file)).is_some_and(|held| held.doc.revision <= revision) {
+            return;
+        }
         let known = &mut self.defs.hierarchy;
         known.forget_file(&file);
-        known.files.insert(file, Some(found));
+        known.files.insert(file.clone(), Some(found));
+        self.resolve(&file, fx);
     }
 
-    /// Спрашивает сервер `service` о недостающем `steps`.
-    /// Вопросы `steps` об иерархии отмечены заданными; что спросить у сервера.
-    pub(crate) fn ask_hierarchy(
-        &mut self,
-        steps: Vec<Step>,
-    ) -> Vec<(Step, Option<TypeHierarchyItem>)> {
-        self.defs.hierarchy.asked(steps)
-    }
-
-    /// Файлы `paths` изменились на диске: их типы (кроме открытых `texts`, их типы -
-    /// из текста) и вся иерархия забываются. `true` - было что забыть.
-    pub(crate) fn forget_hierarchy<'a>(
-        &mut self,
-        paths: impl IntoIterator<Item = &'a Path>,
-        texts: &crate::editor::Texts,
-    ) -> bool {
-        let known = &mut self.defs.hierarchy;
-        let stale = (paths.into_iter())
-            .filter(|path| texts.get(path).is_none())
-            .filter(|path| known.files.remove(*path).is_some())
-            .count();
-        if stale == 0 {
-            return false;
+    /// Знаки у методов текста `path` по тому, что известно об иерархии, и вопросы серверу о
+    /// недостающем (C14 шаги 2, 3): язык есть и текст поддержан - по вопросу на шаг с правом
+    /// второго ответа (свежий после ответа из кэша); сервер, не готовый к иерархии, отказывает -
+    /// шаг спросят снова.
+    fn resolve(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        if !self.docs.contains_key(path) {
+            return;
         }
-        known.items.clear();
-        known.supers.clear();
-        known.subs.clear();
+        let root = self.root.clone().unwrap_or_else(|| Path::new("").into());
+        let steps = self.raise(path, &root);
+        fx.redraw();
+        let Some(held) = self.docs.get(path) else {
+            return;
+        };
+        let Some(language) = held.doc.parsed_as().filter(|_| held.doc.supported) else {
+            return;
+        };
+        let text = held.doc.snapshot.clone();
+        for (step, item) in self.defs.hierarchy.asked(steps) {
+            let item = item.and_then(|item| serde_json::to_value(item).ok());
+            let kind = Kind::Hierarchy(step.clone(), item.unwrap_or_default());
+            let question =
+                Question::of(text.clone(), language, kind, Cursor { line: 0, column: 0 });
+            let (ticket, asker) = fx.ask::<Servers>();
+            let (second, fresh) = fx.ask::<Servers>();
+            fx.to(ServersMsg::Ask {
+                question: Box::new(question),
+                scan: true,
+                asker,
+                fresh: Some(fresh),
+            });
+            let asked = |fresh| crate::lang::nav::Asked::Step(step.clone(), fresh);
+            self.asked.wait(ticket, asked(false));
+            self.asked.wait(second, asked(true));
+        }
+    }
 
-        true
+    /// Знаки у методов всех текстов заново (C14 шаги 4, 5, 7).
+    pub(in crate::lang::nav) fn resolve_all(&mut self, fx: &mut Fx<Self>) {
+        let mut open: Vec<PathBuf> = self.docs.keys().cloned().collect();
+        open.sort();
+        open.iter().for_each(|path| self.resolve(path, fx));
     }
 }
 
@@ -280,6 +246,33 @@ impl Hierarchy {
         asks
     }
 
+    /// Вопрос `step` без ответа забыт: его зададут снова.
+    pub(in crate::lang::nav) fn unask(&mut self, step: &Step) {
+        match step {
+            Step::Outline(file) => {
+                if matches!(self.files.get(file), Some(None)) {
+                    self.files.remove(file);
+                }
+            }
+            Step::Prepare(file, at) => {
+                let key = (file.clone(), *at);
+                if matches!(self.items.get(&key), Some(None)) {
+                    self.items.remove(&key);
+                }
+            }
+            Step::Supers(key) => {
+                if matches!(self.supers.get(key), Some(None)) {
+                    self.supers.remove(key);
+                }
+            }
+            Step::Subs(key) => {
+                if matches!(self.subs.get(key), Some(None)) {
+                    self.subs.remove(key);
+                }
+            }
+        }
+    }
+
     /// Вопросы без ответа забываются: их зададут снова.
     pub(crate) fn forget_unanswered(&mut self) {
         self.files.retain(|_, known| known.is_some());
@@ -302,6 +295,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::{Event, LspEvent};
+    use crate::lang::nav::msg::NavMsg;
     use crate::lsp::language_servers::{PendingRequest, ServerCapabilities};
     use serde_json::json;
     use std::sync::mpsc::Receiver;
@@ -600,7 +594,7 @@ pub(crate) mod tests {
             },
         ));
         app.parts.nav.defs.hierarchy.subs.insert(key, Some(subs));
-        app.resolve(&file);
+        app.send(NavMsg::ServersReady);
         let facts = &app.parts.nav.marks[&file];
         assert_eq!(facts.method_marks[0].targets, [(root.join("D.php"), at(2))]);
     }
@@ -623,20 +617,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn click_on_an_override_goes_to_the_ancestor_method_and_on_heirs_lists_them() {
+    fn click_on_a_sign_goes_to_the_only_method_and_on_several_lists_them() {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
         std::fs::create_dir_all(&root).unwrap();
-        let b = root.join("B.php");
-        std::fs::write(&b, "<?php\nclass B\n{\n\n\n    function stop() {}\n}\n").unwrap();
-        let buffer = pepe_core::Buffer::open(&b).unwrap();
+        let d = root.join("D.php");
+        std::fs::write(&d, "<?php\nclass D\n{\n    function own() {}\n}\n").unwrap();
+        let buffer = pepe_core::Buffer::open(&d).unwrap();
         crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
-        let mut mark = app.parts.nav.marks[&file].method_marks[1].clone();
-        mark.targets.truncate(1);
-        app.go_to_marked(mark, None);
-        assert_eq!(app.parts.panes.shown(), Some(b.as_path()));
-        assert_eq!(app.parts.texts.shown().unwrap().cursor(), at(5));
+        crate::app::tests::switch(&mut app, 0);
+        // `own` переопределён только в `D`: переход к нему.
+        app.send(NavMsg::MarkClick { line: 5, at: None });
+        assert_eq!(app.parts.panes.shown(), Some(d.as_path()));
+        assert_eq!(app.parts.texts.shown().unwrap().cursor(), at(3));
         crate::app::tests::switch(&mut app, 0);
         crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
@@ -644,19 +638,21 @@ pub(crate) mod tests {
             factor: 1.0,
             maximized: false,
         });
-        let mark = app.parts.nav.marks[&file].method_marks[2].clone();
-        let mut heirs = mark.clone();
-        heirs.targets.push((root.join("E.php"), at(2)));
-        app.go_to_marked(heirs, Some((10.0, 10.0)));
-        let menu = app.parts.popup.menu().expect("список наследников");
-        let crate::chrome::menu::Kind::Places { places, method, .. } = &menu.kind else {
-            panic!("не список мест");
-        };
-        assert_eq!(places.len(), 2);
+        // `run` - у предка, интерфейса и двух наследников: список мест.
+        app.send(NavMsg::MarkClick {
+            line: 3,
+            at: Some((10.0, 10.0)),
+        });
+        let menu = app.parts.popup.menu().expect("список мест");
+        assert_eq!(menu.all.len(), 4);
         assert_eq!(
-            *method,
-            crate::lsp::language_servers::Places::Implementation
+            menu.places,
+            Some((
+                crate::lsp::language_servers::Places::Definition,
+                "run".into()
+            ))
         );
+        assert_eq!(app.parts.nav.marks[&file].method_marks[0].targets.len(), 4);
     }
 
     #[test]
@@ -664,7 +660,11 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
-        app.forget_hierarchy([root.join("Other.php").as_path()]);
+        let other = [root.join("Other.php")];
+        app.within(
+            |parts| &mut parts.nav,
+            |nav, fx| nav.disk_changed(&other, false, fx),
+        );
         assert!(!app.parts.nav.defs.hierarchy.items.is_empty());
         let mut changed: Vec<Fake> = Vec::new();
         for fake in TYPES {
@@ -674,7 +674,11 @@ pub(crate) mod tests {
             };
             changed.push(Fake { methods, ..*fake });
         }
-        app.forget_hierarchy([root.join("B.php").as_path()]);
+        let parent = [root.join("B.php")];
+        app.within(
+            |parts| &mut parts.nav,
+            |nav, fx| nav.disk_changed(&parent, false, fx),
+        );
         serve((&mut app, &events), &command, &root, &changed);
         let targets = &app.parts.nav.marks[&file].method_marks[0].targets;
         assert_eq!(targets[0], (root.join("B.php"), at(9)));

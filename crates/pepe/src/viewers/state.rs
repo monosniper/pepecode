@@ -91,7 +91,8 @@ impl crate::app::Component for Viewers {
     }
 
     /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт; новый
-    /// текст файла с предпросмотром - разбор заново; после сброса виды открытых читаются заново.
+    /// текст файла с предпросмотром - разбор заново; после сброса виды открытых читаются заново;
+    /// файл вида изменился на диске - тоже.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         if let Fact::Opened(doc) | Fact::Edited { doc, .. } = fact
             && self.preview_shown
@@ -117,6 +118,17 @@ impl crate::app::Component for Viewers {
             }
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone());
+            }
+            // Файл вида изменился на диске (потеряны события - любой): вид читается заново.
+            Fact::DiskChanged(batch, lost) => {
+                let paths: std::collections::BTreeSet<PathBuf> = match lost {
+                    true => (self.views.keys())
+                        .chain(self.pdfs.keys())
+                        .cloned()
+                        .collect(),
+                    false => batch.tabs.iter().cloned().collect(),
+                };
+                paths.into_iter().for_each(|path| self.reread(path, fx));
             }
             Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
@@ -191,7 +203,7 @@ impl Viewers {
     }
 
     /// Файл открытой вкладки `path` изменился на диске: его вид читается заново.
-    pub(crate) fn reread(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
+    fn reread(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         if self.reads(&path) {
             self.read(path, fx);
         }

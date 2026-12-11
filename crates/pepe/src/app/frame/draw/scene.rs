@@ -98,6 +98,10 @@ impl App {
         let told = derive::told(parts).and_then(|(text, at)| Some((text, spot(at)?)));
         let signature = derive::signature(parts)
             .and_then(|(label, active, hint, at)| Some((label, active, hint, spot(at)?)));
+        let menu_at = match parts.popup.menu().map(|menu| menu.at) {
+            Some(crate::chrome::popup::msg::Anchor::Text(at)) => spot(at),
+            _ => None,
+        };
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (
             self.parts.prompt.grepping(),
@@ -173,6 +177,7 @@ impl App {
             chosen,
             crumbs,
             menu_off: derive::menu_off(&self.parts),
+            menu_at,
         }
     }
 

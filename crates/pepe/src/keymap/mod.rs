@@ -18,6 +18,8 @@ pub(crate) use defaults::{
 };
 
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part, ask::Never};
+use crate::paint::SearchToggle;
+use crate::search::prompt::msg::PromptKey;
 use msg::{KeymapMsg, Press};
 use pepe_ui::keys::{Act, Context, Mods};
 
@@ -134,6 +136,68 @@ fn edit(act: pepe_ui::keys::Act, ctrl: bool) -> Option<pepe_core::Command> {
         Act::CaretAddBelow => Some(Command::CaretLine(1)),
         Act::CaretSingle => Some(Command::SingleCaret),
         _ => None,
+    }
+}
+
+/// Что слой `Prompt` делает с нажатием (C17, таблица C26).
+enum PromptLayer {
+    Dismiss,
+    ToggleReplace,
+    Switch(SearchToggle),
+    Jump(isize),
+    /// Старым путём: копия и вставка в поле, Enter и Esc поля значения настройки.
+    Old,
+    /// Слоям ниже.
+    Pass,
+    Key,
+}
+
+/// Строка слоя `Prompt`. Строка поиска в файле (слой `Search`) и по проекту (`Peek`): открывшее
+/// её сочетание закрывает её, сочетание замены - поле замены, Alt с буквой - переключатели
+/// поиска, стрелки и F3 в поле поиска в файле - ход по найденному. Копия и вставка в поле, Enter
+/// и Esc над экраном настроек (поле значения настройки) - старым путём; сочетание окна с Ctrl и
+/// Alt+1, которых нет у поля, - слоям ниже; остальное - строке.
+fn prompt_layer(press: &Press, layers: Layers, cx: &Cx) -> PromptLayer {
+    let global = found(press, Context::Global, false, cx);
+    let (find, grep) = (layers.has(Layer::Search), layers.has(Layer::Peek));
+    let ctrl = press.held(Mods::CTRL);
+    let window = global.is_some_and(|act| ctrl || act == Act::PanelFiles);
+    match (press.act, global) {
+        (_, Some(Act::FindInFile)) if find => PromptLayer::Dismiss,
+        (_, Some(Act::FindProject)) if grep => PromptLayer::Dismiss,
+        (_, Some(Act::ReplaceInFile)) if find => PromptLayer::ToggleReplace,
+        (_, Some(Act::ReplaceProject)) if grep => PromptLayer::ToggleReplace,
+        (Some(Act::FindCase), _) if (find || grep) && !ctrl => {
+            PromptLayer::Switch(SearchToggle::Case)
+        }
+        (Some(Act::FindWord), _) if (find || grep) && !ctrl => {
+            PromptLayer::Switch(SearchToggle::Word)
+        }
+        (Some(Act::FindRegex), _) if (find || grep) && !ctrl => {
+            PromptLayer::Switch(SearchToggle::Regex)
+        }
+        (Some(Act::ListDown | Act::FindNext), _) if find => PromptLayer::Jump(1),
+        (Some(Act::ListUp | Act::FindPrev), _) if find => PromptLayer::Jump(-1),
+        (Some(Act::EditCopy | Act::EditCut | Act::EditPaste), _) => PromptLayer::Old,
+        (Some(Act::CommonCancel | Act::ListAccept | Act::ListOpenAside), _)
+            if layers.has(Layer::Setup) =>
+        {
+            PromptLayer::Old
+        }
+        (None | Some(Act::FindCase | Act::FindWord | Act::FindRegex), _) if window => {
+            PromptLayer::Pass
+        }
+        _ => PromptLayer::Key,
+    }
+}
+
+/// Нажатие для поля строки ввода.
+fn typed(press: &Press) -> PromptKey {
+    PromptKey {
+        act: press.act,
+        text: press.text.clone(),
+        repeat: press.repeat,
+        mods: press.mods(),
     }
 }
 

@@ -26,6 +26,17 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
 /// Сообщение открытым файлам против диска.
 #[derive(Debug)]
 pub(crate) enum DiskMsg {
+    /// Перемены путей на диске от слежки; `lost` - часть событий потеряна, сверяется всё.
+    Changes {
+        changes: Vec<crate::platform::Change>,
+        lost: bool,
+    },
+    /// Ответ потока сверки: итог сверки файла `path` с номером текста `revision` при запуске.
+    Checked {
+        path: PathBuf,
+        revision: u64,
+        outcome: DiskCheck,
+    },
     /// Отметка диска файла `path`: снятая до его чтения или после своей записи; `None` - файла
     /// нет.
     Stamp { path: PathBuf, stamp: Option<Stamp> },
@@ -60,7 +71,7 @@ pub(crate) enum DiskMsg {
     },
     /// Ответ меню кодировки или окошка о знаке вне кодировки.
     Answered(Ticket, crate::app::Answer),
-    /// Файл `path` изменил чат: его вкладка сверяется с диском.
+    /// Файл `path` изменил чат или запись настроек: его текст сверяется с диском.
     Recheck(PathBuf),
     /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
     /// не сверяется - вкладка полнее файла.
@@ -87,5 +98,43 @@ pub(crate) enum SaveError {
     Changed,
     /// Знака нет в кодировке файла: запись потеряла бы его.
     Unencodable(char),
+    Failed(String),
+}
+
+/// Пачка событий диска, разобранная для редактора.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct DiskEventBatch {
+    /// Пути без временных файлов записи и копий проверок: их вкладки сверяются с диском.
+    pub(crate) tabs: Vec<PathBuf>,
+    /// Из них изменённые не своей записью: для поиска, проверок и дерева.
+    pub(crate) foreign: Vec<PathBuf>,
+    /// Из чужих - те, что появились, пропали или переименованы: их каталоги перечитываются.
+    pub(crate) moved: Vec<PathBuf>,
+    /// Область изменённых файлов могла смениться: файл появился или пропал, изменился git.
+    pub(crate) scope: bool,
+}
+
+impl DiskEventBatch {
+    /// Перемены коснулись самого git (не своей записью): всё, что знает git, устарело.
+    pub(crate) fn git(&self) -> bool {
+        (self.foreign.iter()).any(|path| path.components().any(|part| part.as_os_str() == ".git"))
+    }
+}
+
+/// Итог сверки файла текста с диском.
+#[derive(Debug)]
+pub(crate) enum DiskCheck {
+    Gone,
+    /// Изменён: что вышло с новым текстом и отметка диска.
+    Changed(ReloadedText, Option<Stamp>),
+}
+
+/// Новый текст изменённого файла.
+#[derive(Debug)]
+pub(crate) enum ReloadedText {
+    Text(Buffer),
+    /// Не читался: в тексте были правки.
+    Skipped,
+    /// Не прочитался: текст ошибки.
     Failed(String),
 }

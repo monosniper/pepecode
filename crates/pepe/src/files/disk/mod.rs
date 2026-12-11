@@ -1,5 +1,5 @@
-//! Открытые файлы против диска: отметки диска (какими файлы прочитаны и записаны), сверка с
-//! диском (`changes`), вопрос о перемене на диске и перечитывание, очередь записей, меню
+//! Открытые файлы против диска: отметки диска (какими файлы прочитаны и записаны), перемены на
+//! диске и сверка с ним (`changes`), вопрос о перемене на диске и перечитывание, очередь записей, меню
 //! кодировки и знак вне кодировки (`work`), запись файлов (`save`).
 
 use std::{
@@ -93,6 +93,8 @@ pub(crate) struct Disk {
     popped: Pending<Popped>,
     /// Стенограммы идущих чатов (`DiskMsg::Live` от `Talk`).
     live: HashSet<PathBuf>,
+    /// Срок полной сверки после сброса: перемены пачки, на которой он упал, потеряны.
+    resync: Option<Instant>,
 }
 
 impl Disk {
@@ -153,7 +155,7 @@ impl Disk {
     }
 
     /// Файлы, записанные редактором меньше `own` назад к `now`.
-    pub(crate) fn own_writes(&mut self, now: Instant, own: Duration) -> HashSet<PathBuf> {
+    fn own_writes(&mut self, now: Instant, own: Duration) -> HashSet<PathBuf> {
         self.writing
             .retain(|_, &mut at| now.duration_since(at) < own);
 

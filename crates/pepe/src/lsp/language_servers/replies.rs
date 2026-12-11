@@ -1,11 +1,12 @@
-//! Сообщение языкового сервера: замечания, ход индексации или ответ на запрос редактора -
-//! разобранным по виду ответом, который маршрутизатор передаёт его месту.
+//! Сообщение языкового сервера: замечания - `Diag`, ход индексации или ответ на запрос
+//! редактора - разобранным по виду ответом, который маршрутизатор передаёт его месту.
 
 use std::{ops::Range, path::PathBuf};
 
 use lsp_types::{
-    CodeAction, CodeActionOrCommand, CompletionResponse, DocumentSymbolResponse, Hover,
-    InitializedParams, InlayHint, PublishDiagnosticsParams, SemanticTokensResult, SignatureHelp,
+    CodeAction, CodeActionOrCommand, CompletionResponse, Diagnostic, DiagnosticSeverity,
+    DocumentSymbolResponse, Hover, InitializedParams, InlayHint, NumberOrString, Position,
+    PublishDiagnosticsParams, SemanticTokensResult, SignatureHelp,
     notification::{Initialized, Notification, PublishDiagnostics},
     request::{
         CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
@@ -17,12 +18,13 @@ use pepe_core::Cursor;
 use serde_json::Value;
 
 use super::{
-    PendingRequest, Places, ProgressUpdate, Servers, Service, Spot,
+    PendingRequest, Places, ProgressUpdate, Servers, Service,
     answers::{legend, offers_hierarchy, places},
-    ask,
 };
 use crate::{
     app::Fx,
+    lang::diag::msg::{Code, DiagMsg, PROBLEMS, Problem},
+    lang::nav::msg::NavMsg,
     lang::{nav::code_nav::Step, parse::semantic_tokens::Token},
     lsp::{
         self,
@@ -33,8 +35,6 @@ use crate::{
 
 /// Что пришло от сервера.
 pub(crate) enum Reply {
-    /// Замечания к файлу.
-    Diagnostics(PublishDiagnosticsParams),
     /// Сменилась подпись хода индексации.
     Progress,
     /// Сменилась работа сервера; `true` - первый скан закончился.
@@ -60,10 +60,10 @@ pub(crate) enum Answer {
     Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
     Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),
     Hierarchy(Step, Value),
-    /// Места: файл, текст и номер вопроса, вид мест, точка списка и место вопроса.
+    /// Места: файл и номер его текста, вид мест и место вопроса.
     Places(
-        (PathBuf, u64, u64),
-        (Places, Spot, Cursor),
+        (PathBuf, u64),
+        (Places, Cursor),
         Result<Vec<(PathBuf, usize, usize)>, String>,
     ),
 }
@@ -82,16 +82,21 @@ impl Servers {
         let method = message.get("method").and_then(Value::as_str);
         if method == Some(PublishDiagnostics::METHOD) {
             let params = message.get_mut("params").map(Value::take);
-            return match serde_json::from_value(params.unwrap_or_default()) {
-                Ok(params) => Some(Reply::Diagnostics(params)),
-                Err(error) => {
-                    log!("замечания не по протоколу: {error}");
-                    None
-                }
-            };
+            match serde_json::from_value::<PublishDiagnosticsParams>(params.unwrap_or_default()) {
+                Ok(params) => diagnosed(id, params, fx),
+                Err(error) => log!("замечания не по протоколу: {error}"),
+            }
+            return None;
         }
         if method.is_some() {
-            return self.progress(id, &message);
+            let progress = self.progress(id, &message);
+            self.ask_wanted();
+            // Знаки у методов всех текстов пересчитываются один раз - когда первый скан
+            // закончился.
+            if let Some(Reply::Rested(true)) = progress {
+                fx.to(NavMsg::ServersReady);
+            }
+            return progress;
         }
         let (command, service) = self.by_id(id)?;
         let number = message.get("id").and_then(Value::as_u64);
@@ -121,7 +126,8 @@ impl Servers {
             return Some(Reply::Answer(Answer::Refused(failure.clone())));
         }
         let (_, service) = self.by_id(id)?;
-        let answer = answer(service, asked, failure, result, key.1);
+        let answer = answer(service, asked, failure, result);
+        self.ask_wanted();
         let asker = (self.askers.remove(&key)).or_else(|| self.freshers.remove(&key));
         let Some(asker) = asker else {
             return answer.map(Reply::Answer);
@@ -151,9 +157,6 @@ impl Servers {
             ProgressUpdate::Other => return None,
             ProgressUpdate::Changed => {}
         }
-        ask(service);
-        // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
-        // закончился.
         let ready = scanning && !service.scanning();
         self.note_indexed(done, busy);
 
@@ -161,13 +164,73 @@ impl Servers {
     }
 }
 
-/// Ответ `result` (или отказ `failure`) на запрос `asked` с номером `question`.
+/// Замечания `params` сервера с номером запуска `server` - `Diag`; файл не по адресу -
+/// отброшены.
+fn diagnosed(server: u64, params: PublishDiagnosticsParams, fx: &mut Fx<Servers>) {
+    let Some(file) = lsp::path(params.uri.as_str()) else {
+        return;
+    };
+    let problems = problems(params.diagnostics);
+    fx.to(DiagMsg::Diagnosed {
+        server,
+        file,
+        problems,
+    });
+}
+
+/// Предел строки и столбца из уведомления сервера: дальше - "до конца".
+const FAR: usize = 1 << 24;
+
+/// Предел сообщения замечания в знаках: длиннее - обрезается многоточием.
+const MESSAGE: usize = 1000;
+
+/// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
+fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
+    let point = |at: Position| Cursor {
+        line: (at.line as usize).min(FAR),
+        column: (at.character as usize).min(FAR),
+    };
+    let problem = |value: Diagnostic| {
+        // Без важности - ошибка.
+        let error = match value.severity.unwrap_or(DiagnosticSeverity::ERROR) {
+            DiagnosticSeverity::ERROR => true,
+            DiagnosticSeverity::WARNING => false,
+            _ => return None,
+        };
+        let code = value.code.map(|code| match code {
+            NumberOrString::Number(number) => Code::Number(number),
+            NumberOrString::String(text) => Code::Text(text),
+        });
+
+        Some(Problem {
+            start: point(value.range.start),
+            end: point(value.range.end),
+            error,
+            message: truncate_message(value.message.lines().next().unwrap_or_default()),
+            code,
+        })
+    };
+
+    list.into_iter()
+        .filter_map(problem)
+        .take(PROBLEMS)
+        .collect()
+}
+
+/// Сообщение не длиннее `MESSAGE` знаков.
+fn truncate_message(message: &str) -> String {
+    match message.char_indices().nth(MESSAGE) {
+        Some((at, _)) => format!("{}…", &message[..at]),
+        None => message.to_owned(),
+    }
+}
+
+/// Ответ `result` (или отказ `failure`) на запрос `asked`.
 fn answer(
     service: &mut Service,
     asked: PendingRequest,
     failure: Option<String>,
     result: Value,
-    question: u64,
 ) -> Option<Answer> {
     let ok = failure.is_none();
     let why = failure.clone().unwrap_or_default();
@@ -240,12 +303,12 @@ fn answer(
             Answer::Signature((file, revision, at), help.flatten().flatten())
         }
         PendingRequest::Hierarchy(step) => Answer::Hierarchy(step, result),
-        PendingRequest::Places(file, revision, method, at, from) => {
+        PendingRequest::Places(file, revision, method, from) => {
             let answer = match failure {
                 Some(failure) => Err(failure),
                 None => Ok(lsp::locations(places(method, result))),
             };
-            Answer::Places((file, revision, question), (method, at, from), answer)
+            Answer::Places((file, revision), (method, from), answer)
         }
     })
 }
@@ -262,5 +325,60 @@ fn started(service: &mut Service, result: Value) {
         ..super::ServerCapabilities::of(&capabilities)
     };
     (service.server).notify::<Initialized>(InitializedParams {}, None);
-    ask(service);
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn diagnostics(params: Value) -> Vec<Diagnostic> {
+        let params: PublishDiagnosticsParams = serde_json::from_value(params).unwrap();
+
+        params.diagnostics
+    }
+
+    /// Важность - ошибка, предупреждение, сведение, совет или её нет; код - строка или число.
+    #[test]
+    fn errors_and_warnings_are_kept_hints_dropped() {
+        let range = |line| json!({"start": {"line": line, "character": 8}, "end": {"line": line, "character": 13}});
+        let params = json!({"uri": "file:///a.php", "diagnostics": [
+            {"range": range(49), "severity": 4, "message": "Unused variable $x"},
+            {"range": range(50), "severity": 1, "message": "Unexpected token ';'"},
+            {"range": range(51), "severity": 2, "message": "Method nope() not found\nmore"},
+            {"range": range(52), "severity": 3, "message": "Sniff", "code": 7},
+            {"range": range(53), "message": "No severity", "code": 7},
+        ]});
+        let found = problems(diagnostics(params));
+        assert_eq!(found.len(), 3);
+        assert!(found[0].error && found[2].error);
+        assert_eq!(found[2].code, Some(Code::Number(7)));
+        assert_eq!(found[1].message, "Method nope() not found");
+        assert_eq!(
+            found[1].start,
+            Cursor {
+                line: 51,
+                column: 8
+            }
+        );
+        // Конец "до конца файла" огромным числом не раздувает подчёркивания.
+        let endless = json!({"uri": "file:///a.php", "diagnostics": [{"severity": 1,
+            "message": "x", "range": {"start": {"line": 0, "character": u32::MAX},
+            "end": {"line": u32::MAX, "character": 0}}}]});
+        let found = problems(diagnostics(endless));
+        assert_eq!((found[0].start.column, found[0].end.line), (FAR, FAR));
+    }
+
+    #[test]
+    fn flood_of_problems_is_cut() {
+        let one = json!({"severity": 1, "message": "я".repeat(MESSAGE + 5), "range": {
+            "start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}});
+        let found = problems(diagnostics(json!({"uri": "file:///a.php",
+            "diagnostics": vec![one; PROBLEMS + 1]})));
+
+        assert_eq!(found.len(), PROBLEMS);
+        assert_eq!(found[0].message.chars().count(), MESSAGE + 1);
+        assert!(found[0].message.ends_with('…'));
+    }
 }
