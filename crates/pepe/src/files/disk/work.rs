@@ -188,6 +188,7 @@ impl Disk {
             Fact::Closed { path, .. } => {
                 self.docs.remove(path);
             }
+            Fact::Moved(old, _) => self.docs.retain(|path, _| !path.starts_with(old)),
             Fact::Resynced(state) => {
                 self.docs = (state.docs.iter())
                     .map(|doc| (doc.path.clone(), doc.clone()))
@@ -378,6 +379,7 @@ impl Component for Disk {
         match fact {
             Fact::Focused(true) | Fact::Resync => self.check_all(fx),
             Fact::Closed { path, .. } => self.forget(path),
+            Fact::Moved(old, new) => self.moved(old, new),
             Fact::Shown { path, .. } => self.shown = path.clone(),
             Fact::Resynced(state) => {
                 self.stamps.retain(|path, _| state.has(path));

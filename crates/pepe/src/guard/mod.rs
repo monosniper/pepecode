@@ -232,6 +232,14 @@ impl Guard {
             Fact::Closed { path, .. } => {
                 self.docs.remove(path);
             }
+            Fact::Moved(old, new) => {
+                self.docs.retain(|path, _| !path.starts_with(old));
+                for closing in &mut self.closing {
+                    if let Some(moved) = crate::infra::util::moved(closing, old, new) {
+                        *closing = moved;
+                    }
+                }
+            }
             Fact::Resynced(state) => {
                 self.docs = (state.docs.iter())
                     .map(|doc| (doc.path.clone(), doc.clone()))

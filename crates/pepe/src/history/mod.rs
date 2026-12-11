@@ -116,12 +116,12 @@ impl crate::app::Component for History {
         match msg {
             HistoryMsg::Left(path, cursor) => self.record((path, cursor)),
             HistoryMsg::Step { backward } => self.walk(backward, fx),
-            HistoryMsg::Moved(old, new) => self.moved(&old, &new),
             HistoryMsg::Answered(..) => {}
         }
     }
 
-    /// Копия места показанного текста; проект закрыт - история пуста.
+    /// Копия места показанного текста; путь переехал - места под ним по новому; проект закрыт -
+    /// история пуста.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
         match fact {
             Fact::Shown { path, .. } => self.shown.clone_from(path),
@@ -129,6 +129,7 @@ impl crate::app::Component for History {
             Fact::Resynced(state) => {
                 self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
             }
+            Fact::Moved(old, new) => self.moved(old, new),
             Fact::ProjectClosing => {
                 self.back.clear();
                 self.forward.clear();

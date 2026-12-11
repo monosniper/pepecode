@@ -5,12 +5,17 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use pepe_ui::keys::Act;
+
 use crate::app::ask::{Pending, Ticket};
-use crate::app::{Fact, Part};
+use crate::app::{Cx, Fact, Fx, Part};
 use crate::chrome::busy::msg::BackgroundWork;
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::text::Phrase;
 
 pub(crate) mod msg;
 pub(crate) mod naming;
+pub(crate) mod view;
 mod work;
 
 pub(crate) use naming::tree_edit;
@@ -54,31 +59,24 @@ pub(crate) struct FileOps {
 
 impl FileOps {
     /// В дереве есть скопированное или вырезанное до вставки.
-    pub(crate) fn clipped(&self) -> bool {
+    fn clipped(&self) -> bool {
         self.clip.is_some()
     }
 
-    /// Вырезанное до вставки.
-    pub(crate) fn cut(&self) -> &[PathBuf] {
-        match &self.clip {
-            Some((paths, true)) => paths,
-            _ => &[],
+    /// Ctrl+C и Ctrl+X (`cut`): пути `paths` запомнены до вставки, подсказка - как вставить.
+    fn clip(&mut self, paths: Vec<PathBuf>, cut: bool, cx: &Cx, fx: &mut Fx<Self>) {
+        if paths.is_empty() {
+            return;
         }
-    }
-
-    /// Ctrl+C и Ctrl+X (`cut`) в дереве: пути запомнены до вставки.
-    pub(crate) fn clip(&mut self, paths: Vec<PathBuf>, cut: bool) {
+        let count = paths.len();
         self.clip = Some((paths, cut));
-    }
-
-    /// Ctrl+V: запомненное; вырезанное забывается.
-    pub(crate) fn take_clip(&mut self) -> Option<(Vec<PathBuf>, bool)> {
-        let (paths, cut) = self.clip.clone()?;
-        if cut {
-            self.clip = None;
-        }
-
-        Some((paths, cut))
+        let paste = cx.measure.key(Act::EditPaste);
+        let clipped = Phrase::Clipped {
+            cut,
+            count,
+            paste: &paste,
+        };
+        fx.to(NoticeMsg::Show(clipped.to_string()));
     }
 
     /// Копия открытых текстов и их правок по факту `fact`.
@@ -93,6 +91,7 @@ impl FileOps {
                 }
             }
             Fact::Closed { path, .. } => _ = self.dirty.remove(path),
+            Fact::Moved(old, _) => self.dirty.retain(|path, _| !path.starts_with(old)),
             Fact::Resynced(state) => {
                 self.dirty = (state.docs.iter())
                     .map(|doc| (doc.path.clone(), doc.dirty))

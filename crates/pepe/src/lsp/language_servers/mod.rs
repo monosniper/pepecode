@@ -913,6 +913,12 @@ impl crate::app::Component for Servers {
                 self.close_file(path);
                 self.unserved(fx);
             }
+            // Сервер забывает текст старого пути; новый получит по разрыву `Edited`.
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.close_file(&path);
+                }
+            }
             Fact::Saved { path, clean, .. } => {
                 if let Some(held) = self.docs.get_mut(path) {
                     held.mark(!clean);

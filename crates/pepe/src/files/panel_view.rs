@@ -5,7 +5,7 @@ use std::path::Path;
 use pepe_core::{Editor, Tree};
 
 use crate::{
-    files::file_ops::{self, FileOps},
+    files::file_ops::{self, view::TreeView},
     paint::{self, Canvas, Painter},
     search::prompt::Prompt,
 };
@@ -15,7 +15,7 @@ pub(crate) fn paint_panel(
     painter: &mut Painter,
     (pixels, stride, layout): (&mut [u32], usize, &paint::Layout),
     scale: f32,
-    (prompt, tree, file_ops): (&Prompt, &Tree, &FileOps),
+    (prompt, tree, file_ops): (&Prompt, &Tree, &TreeView),
     head: paint::Head,
     (editor, found, browsing, drop_row): (Option<&Editor>, Option<&Path>, bool, Option<usize>),
 ) {
@@ -45,7 +45,7 @@ pub(crate) fn paint_panel(
             found,
             focused: browsing,
             drop: drop_row,
-            cut: file_ops.cut(),
+            cut: &file_ops.cut,
         };
         painter.tree(&mut panel, scale, (tree, edit), marks);
     }

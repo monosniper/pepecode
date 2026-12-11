@@ -270,7 +270,8 @@ impl App {
         if self.parts.mouse.take_tab_press() {
             self.send(PanesMsg::DragTab(TabDragStep::Drop));
         }
-        self.drop_tree();
+        let copy = self.parts.mouse.modifiers().control_key();
+        self.send(crate::files::msg::FilesMsg::Release { copy });
         if pane_sized {
             self.redraw();
         }

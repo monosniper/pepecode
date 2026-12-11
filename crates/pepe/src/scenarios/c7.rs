@@ -1,7 +1,7 @@
 //! C7 "Действия с файлами": клавиша дерева -> `FilesMsg::Step` -> `FileOpsMsg::AskRename` ->
 //! строка имени у `Prompt` по вопросу; Enter - ответ `Typed` -> поток проверки места -> поток
-//! переноса -> дерево перечитывает каталоги и выбирает новый путь, строка закрыта. Открытое за
-//! путём - мост `legacy("перенос")` к `follow_move` (Т6б, `Fact::Moved`).
+//! переноса -> `Fact::Moved` (открытое и держатели копий - за путём) -> дерево перечитывает
+//! каталоги и выбирает новый путь, строка закрыта.
 
 #[cfg(test)]
 mod tests {
@@ -12,9 +12,6 @@ mod tests {
     const TRANSFER: &str = "перенос";
     const LIST: &str = "чтение каталогов";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("перенос")
-    ///   - fact(FileOps, "Moved")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -35,8 +32,7 @@ mod tests {
   - spawn(FileOps, "перенос")
 - reply(FileOps, "Done")
   - to(FileOps, Busy, "End")
-  - legacy("перенос")
-    - to(Цикл, History, "Moved")
+  - fact(FileOps, "Moved")
   - to(FileOps, Files, "Reread")
     - spawn(Files, "чтение каталогов")
   - to(FileOps, Files, "Reread")
@@ -75,6 +71,17 @@ mod tests {
         let moving = crate::chrome::busy::msg::BackgroundWork::Moving;
         assert!(!h.view::<crate::chrome::busy::Busy>().has(moving));
         assert!(h.view::<crate::search::prompt::Prompt>().line().is_none());
+    }
+
+    /// Открытый файл переименован: вкладка и текст на новом пути, копии держателей сошлись с
+    /// текстами в обоих порядках получателей `Moved`.
+    #[test]
+    fn renamed_open_file_takes_its_tab_and_the_copies_along() {
+        let scene = |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt").tree("a.txt");
+        let h = scenario!(C7, scene: scene, steps: renamed);
+        let tabs = h.view::<crate::editor::Panes>().tabs().to_vec();
+        assert_eq!(tabs, [h.path("b.txt")]);
+        h.copies_agree();
     }
 
     /// Каталог перечитан дважды: ответ первого чтения после второго - устаревший, отброшен.

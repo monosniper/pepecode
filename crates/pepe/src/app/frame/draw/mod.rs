@@ -55,7 +55,7 @@ struct ReadOnlyOwners<'a> {
     /// Подсказка у слова под указателем и текст замечаний под ним.
     info: Option<crate::lang::hints::msg::Info>,
     tip: Option<crate::lang::diag::problems::Tip>,
-    file_ops: &'a crate::files::file_ops::FileOps,
+    file_ops: crate::files::file_ops::view::TreeView,
     disk: &'a crate::files::disk::Disk,
     session: &'a crate::session::state::Session,
     prompt: &'a crate::search::prompt::Prompt,
@@ -156,6 +156,7 @@ impl App {
             hints.hint_info().cloned(),
             diag.problem_tip().cloned(),
         );
+        let file_ops = Has::<crate::files::file_ops::FileOps>::part(&self.parts).tree_view();
         let App {
             painter,
             surface,
@@ -164,7 +165,6 @@ impl App {
                     texts,
                     panes,
                     viewers,
-                    file_ops,
                     disk,
                     session,
                     setup,

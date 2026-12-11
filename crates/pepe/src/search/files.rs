@@ -314,11 +314,16 @@ impl Search {
         fx.to(PromptMsg::Offer { to, seq, hits });
     }
 
-    /// Файлы появились, пропали или переименованы, строка поиска файла открыта - файлы
-    /// проекта заново.
-    pub(super) fn files_moved(&mut self, batch: &DiskEventBatch, cx: &Cx, fx: &mut Fx<Self>) {
+    /// Файлы появились, пропали или переименованы (`batch` - на диске, `None` - перенос в
+    /// дереве), строка поиска файла открыта - файлы проекта заново.
+    pub(super) fn files_moved(
+        &mut self,
+        batch: Option<&DiskEventBatch>,
+        cx: &Cx,
+        fx: &mut Fx<Self>,
+    ) {
         if let Some(root) = cx.root.as_deref()
-            && !batch.moved.is_empty()
+            && batch.is_none_or(|batch| !batch.moved.is_empty())
             && self.file_ticket().is_some()
         {
             self.index(root, fx);

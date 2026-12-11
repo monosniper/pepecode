@@ -511,6 +511,10 @@ impl crate::app::Component for Session {
                 let docs = state.docs.iter();
                 self.dirty = docs.map(|doc| (doc.path.clone(), doc.dirty)).collect();
             }
+            Fact::Moved(old, new) => {
+                self.dirty.retain(|path, _| !path.starts_with(old));
+                self.places_moved(old, new);
+            }
             Fact::ProjectClosing => {
                 (self.root, self.leaving, self.session_read) = (PathBuf::new(), true, false);
                 self.forget_places();

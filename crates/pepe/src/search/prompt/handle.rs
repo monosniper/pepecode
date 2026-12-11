@@ -23,7 +23,8 @@ impl crate::app::Component for Prompt {
     }
 
     /// Строка и список сброшенного спросившего закрываются без ответа; проект закрывается -
-    /// строка закрыта (спросившему `Dismissed`), список забыт.
+    /// строка закрыта (спросившему `Dismissed`), список забыт; путь переехал - строки
+    /// найденного под ним ведут к новому.
     fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             crate::app::Fact::Reset(part) => {
@@ -34,6 +35,7 @@ impl crate::app::Component for Prompt {
                 self.dismiss(fx);
                 self.forget_project(fx);
             }
+            crate::app::Fact::Moved(old, new) => self.hits_moved(old, new),
             _ => {}
         }
     }

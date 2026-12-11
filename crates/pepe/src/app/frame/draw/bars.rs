@@ -124,7 +124,7 @@ pub(super) fn panel(
         painter,
         (&mut *sheet.pixels.frame, sheet.pixels.stride, &sheet.layout),
         scale,
-        (parts.prompt, files.tree(), parts.file_ops),
+        (parts.prompt, files.tree(), &parts.file_ops),
         scene.head.view(),
         (
             editor,

@@ -241,7 +241,7 @@ impl Servers {
 
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла и
     /// читают его с диска, вопрос о нём отменяется.
-    pub(crate) fn close_file(&mut self, file: &Path) {
+    pub(super) fn close_file(&mut self, file: &Path) {
         self.docs.remove(file);
         self.due.remove(file);
         for service in self.services.values_mut() {

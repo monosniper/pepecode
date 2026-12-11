@@ -195,6 +195,10 @@ mod tests {
         (dir, app, events)
     }
 
+    fn file_ops(app: &App) -> &crate::files::file_ops::FileOps {
+        crate::app::component::Has::part(&app.parts)
+    }
+
     /// Ctrl+Z (`back`) или Ctrl+Shift+Z в дереве.
     fn undo(app: &mut App, back: bool) {
         app.send(FileOpsMsg::Undo { back });
@@ -204,7 +208,11 @@ mod tests {
     fn undone_move_brings_the_file_and_its_tab_back_and_redo_moves_again() {
         let (dir, mut app, events) = project();
         let (home, moved) = (dir.join("a.rs"), dir.join("box/a.rs"));
-        app.transfer(vec![home.clone()], dir.join("box"), false);
+        app.send(FileOpsMsg::Transfer {
+            paths: vec![home.clone()],
+            dir: dir.join("box"),
+            copy: false,
+        });
         settle(&mut app, &events);
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         undo(&mut app, true);
@@ -225,7 +233,7 @@ mod tests {
         settle(&mut app, &events);
         assert!(moved.exists());
         assert_eq!(fs::read_to_string(&home).unwrap(), "new");
-        assert_eq!(app.parts.file_ops.history.undo.len(), 1);
+        assert_eq!(file_ops(&app).history.undo.len(), 1);
         undo(&mut app, false);
         assert_eq!(
             crate::app::tests::notice(&app),
@@ -239,11 +247,15 @@ mod tests {
             return;
         }
         let (dir, mut app, events) = project();
-        app.transfer(vec![dir.join("a.rs")], dir.join("box"), true);
+        app.send(FileOpsMsg::Transfer {
+            paths: vec![dir.join("a.rs")],
+            dir: dir.join("box"),
+            copy: true,
+        });
         settle(&mut app, &events);
         let copy = dir.join("box/a.rs");
         assert!(copy.exists());
-        let record = &app.parts.file_ops.history.undo[0];
+        let record = &file_ops(&app).history.undo[0];
         assert!(matches!(&record.steps[..], [Step::Trash { path, .. }] if *path == copy));
         // Копия с несохранённой правкой во вкладке не убирается.
         let mut edited = Editor::new(Buffer::open(&copy).unwrap());

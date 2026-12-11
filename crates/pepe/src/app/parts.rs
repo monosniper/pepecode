@@ -143,7 +143,7 @@ components!(
     pub(crate) setup: Setup,
     pub(crate) popup: Popup,
     pub(crate) files: Files,
-    pub(crate) file_ops: FileOps,
+    file_ops: FileOps,
     pub(crate) disk: Disk,
     pub(crate) prompt: Prompt,
     pub(crate) search: Search,
