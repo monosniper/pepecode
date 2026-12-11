@@ -21,9 +21,9 @@ pub(crate) mod peek;
 pub(crate) mod replace;
 pub(crate) mod scan;
 
-use crate::lang::syntax::{Colors, pieces::Spot};
+use crate::lang::syntax::Colors;
+use crate::search::msg::{Line, SearchResults};
 pub(crate) use peek::PreviewTab;
-pub use replace::ReplaceResult;
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
@@ -33,35 +33,6 @@ pub(crate) const TYPING_PAUSE: Duration = Duration::from_millis(120);
 const AROUND: usize = 200;
 /// Файл крупнее этого не просматривается.
 pub(crate) const BIG: u64 = 2 << 20;
-
-/// Найденная строка.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line {
-    pub(crate) path: PathBuf,
-    /// Путь от корня проекта.
-    pub(crate) name: String,
-    pub(crate) line: usize,
-    /// Столбец начала найденного в строке файла, в символах.
-    pub(crate) column: usize,
-    /// Строка без отступа и где в ней найденное: начало и конец в символах.
-    pub(crate) text: String,
-    pub(crate) found: (usize, usize),
-    /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
-    pub(crate) colors: Vec<crate::lang::syntax::Span>,
-    /// Где `text` лежит в строке файла: по нему режутся цвета разбора файла.
-    pub(crate) spot: Spot,
-}
-
-/// Найденное поиском: искомое с переключателями, строки, было ли их больше и близкое имя из
-/// проекта, если не нашлось ничего.
-#[derive(Clone, PartialEq)]
-pub struct SearchResults {
-    pub(crate) query: String,
-    pub(crate) flags: Flags,
-    pub(crate) lines: Arc<[Line]>,
-    pub(crate) more: bool,
-    pub(crate) guess: Option<String>,
-}
 
 /// Состояние окошка поиска по проекту.
 #[derive(Debug, Default)]
@@ -92,6 +63,8 @@ pub(crate) struct Grep {
     latest: crate::infra::work_queue::Latest,
     /// Срок, когда затих набор и поиск искомого `pending` начинается.
     pub(crate) due: Option<Instant>,
+    /// Срок следующего шага доезда прокрутки списка: список едет, кадр нужен.
+    pub(crate) glide: Option<Instant>,
     /// Предпросмотр, пока окошко открыто.
     pub(crate) peek: Option<PreviewTab>,
     /// Файлы, открытые предпросмотром и ещё читающиеся: вкладкой встанет только тот, что к
@@ -99,6 +72,8 @@ pub(crate) struct Grep {
     pub(crate) loading: HashSet<PathBuf>,
     /// Ничего не нашлось, а в проекте есть близкое имя: возможно, искали его.
     pub(crate) guess: Option<String>,
+    /// Набранное в окошке: искомое и замена (`None` - поле замены закрыто).
+    pub(crate) typed: (String, Option<String>),
 }
 
 /// Строка списка окошка: файл (номер его первой найденной строки и сколько их) или
@@ -236,8 +211,10 @@ impl Grep {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::App;
-    use crate::app::Event;
+    use crate::app::{App, Event, Msg};
+    use crate::lang::parse::msg::ParseMsg;
+    use crate::lang::syntax::pieces::Spot;
+    use crate::search::msg::SearchMsg;
 
     #[test]
     fn status_tells_what_the_search_found() {
@@ -303,29 +280,33 @@ mod tests {
         };
         let id = app.parts.search.grep.latest.current();
         app.parts.search.grep.busy = true;
-        app.search_done(id, found(&[1, 2]));
+        app.send(SearchMsg::GrepDone {
+            id,
+            found: found(&[1, 2]),
+        });
         app.parts.search.grep.picked = 1;
-        app.search_done(id, found(&[1, 2, 3]));
+        app.send(SearchMsg::GrepDone {
+            id,
+            found: found(&[1, 2, 3]),
+        });
         assert_eq!(app.parts.search.grep.lines.len(), 3);
         assert_eq!(app.parts.search.grep.picked, 1);
         // Другое искомое - список сначала.
         app.parts.search.grep.busy = true;
-        app.search_done(
-            id,
-            SearchResults {
-                query: "b".into(),
-                ..found(&[5])
-            },
-        );
+        let found = SearchResults {
+            query: "b".into(),
+            ..found(&[5])
+        };
+        app.send(SearchMsg::GrepDone { id, found });
         assert_eq!(app.parts.search.grep.picked, 0);
     }
 
-    /// Ждёт событие цветов файла без вкладки и отдаёт его окну.
+    /// Ждёт ответ потока цветов файла с диска и отдаёт его `Parse`.
     fn file_colored(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
         let wait = Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::Lang(event @ crate::app::LangEvent::FileColored(..)) = event {
-                return app.on_lang(event);
+            if let Event::Reply(msg @ Msg::Parse(ParseMsg::FileColored(..))) = event {
+                return app.send(msg);
             }
         }
         panic!("нет цветов файла");
@@ -349,16 +330,14 @@ mod tests {
             ];
             let id = app.parts.search.grep.latest.current();
             app.parts.search.grep.busy = true;
-            app.search_done(
-                id,
-                SearchResults {
-                    query: "a".into(),
-                    flags: Flags::default(),
-                    lines: lines.into(),
-                    more: false,
-                    guess: None,
-                },
-            );
+            let found = SearchResults {
+                query: "a".into(),
+                flags: Flags::default(),
+                lines: lines.into(),
+                more: false,
+                guess: None,
+            };
+            app.send(SearchMsg::GrepDone { id, found });
         };
         let base = |line: &Line| -> Vec<(String, crate::lang::syntax::Class)> {
             (line.colors.iter())
@@ -370,29 +349,21 @@ mod tests {
         };
         let class = |name| crate::lang::syntax::Class::of(name).unwrap();
         let (comment, string) = (class("comment"), class("string"));
+        let line = |app: &App, index: usize| app.parts.search.grep.lines[index].clone();
         found(&mut app);
-        assert_eq!(
-            base(&app.parts.search.grep.lines[0]),
-            [("* $a".to_owned(), comment)]
-        );
-        assert!(app.parts.search.grep.lines[1].colors.is_empty());
+        assert_eq!(base(&line(&app, 0)), [("* $a".to_owned(), comment)]);
+        assert!(line(&app, 1).colors.is_empty());
         file_colored(&mut app, &events);
-        assert_eq!(
-            base(&app.parts.search.grep.lines[1])[0],
-            ("b\"".to_owned(), string)
-        );
+        assert_eq!(base(&line(&app, 1))[0], ("b\"".to_owned(), string));
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
         crate::app::tests::tab_mut(&mut app, 0)
             .apply(pepe_core::Command::Insert("$b = 1;\n".into()));
         crate::app::tests::edited(&mut app, 0);
         found(&mut app);
-        assert!(app.parts.search.grep.lines[0].colors.is_empty());
-        while app.parts.search.grep.lines[0].colors.is_empty() {
+        assert!(line(&app, 0).colors.is_empty());
+        while line(&app, 0).colors.is_empty() {
             file_colored(&mut app, &events);
         }
-        assert_eq!(
-            base(&app.parts.search.grep.lines[0]),
-            [("* $a".to_owned(), comment)]
-        );
+        assert_eq!(base(&line(&app, 0)), [("* $a".to_owned(), comment)]);
     }
 }

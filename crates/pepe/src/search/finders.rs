@@ -74,7 +74,7 @@ pub(crate) fn paint_finders(
             on_replace: prompt.line().is_some_and(|line| line.on_replace),
             switches: search.switches(),
             bad: bad.is_some(),
-            focus: !(search.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
+            focus: prompt.typing(),
             count: entries.len(),
             row_at: &row,
             top: search.grep.scroll.top(),
@@ -93,7 +93,7 @@ pub(crate) fn paint_finders(
             .get(search.grep.picked)
             .map(|line| line.path.as_path());
         if let Some(editor) = editor.filter(|editor| Some(editor.buffer().path()) == picked) {
-            let caret = caret && search.grep.peek.as_ref().is_some_and(|peek| peek.focused);
+            let caret = caret && !prompt.typing();
             painter.peek(pane, scale, (editor, decor), caret);
         }
     }

@@ -112,6 +112,11 @@ impl Component for Popup {
             PopupMsg::HeadPress { at } => self.head_press(at, cx, fx),
             PopupMsg::HeadPull { at } => self.head_pull(at, fx),
             PopupMsg::Release => self.moving = None,
+            PopupMsg::Recolor { path, colors } => {
+                if self.recolor(&path, &colors) {
+                    fx.redraw();
+                }
+            }
         }
     }
 

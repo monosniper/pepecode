@@ -134,7 +134,6 @@ impl crate::search::Search {
         self.grep.peek.get_or_insert_with(|| PreviewTab {
             from,
             temporary: None,
-            focused: false,
             dragging: false,
             clicks: Clicks::default(),
         });
@@ -175,7 +174,6 @@ impl crate::search::Search {
         end: Cursor,
     ) -> Option<Option<PathBuf>> {
         let peek = self.grep.peek.as_mut()?;
-        peek.focused = false;
         let stale = peek.temporary.take_if(|temporary| *temporary != path);
         self.peek_at = Some((path.to_owned(), start, end));
 
@@ -198,10 +196,9 @@ impl crate::search::Search {
         (self.peek_at).take_if(|(path, ..)| Some(path.as_path()) == shown)
     }
 
-    /// Нажатие в предпросмотре на `cursor` к `now`: клавиши - ему; которое подряд.
+    /// Нажатие в предпросмотре на `cursor` к `now`: которое подряд.
     pub(crate) fn peek_press(&mut self, cursor: Cursor, now: Instant) -> Option<usize> {
         let peek = self.grep.peek.as_mut()?;
-        peek.focused = true;
 
         Some(peek.clicks.press(now, cursor))
     }
@@ -242,10 +239,5 @@ impl crate::search::Search {
         }
 
         Some((grep.matcher.clone()?, grep.skipped.clone()))
-    }
-
-    /// Окошко поиска по проекту закрыто: поиск остаётся без получателя.
-    pub(crate) fn reset_grep(&mut self) {
-        self.grep.reset();
     }
 }

@@ -14,7 +14,7 @@ use crate::text::{Text, t};
 mod grep;
 mod grep_head;
 
-pub use grep::{GrepRow, GrepView};
+pub use grep::{GrepRow, GrepView, grep_rows};
 
 /// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
 /// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.

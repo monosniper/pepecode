@@ -6,7 +6,7 @@ use std::path::Path;
 
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
-    app::{App, Event, SearchEvent},
+    app::{App, Event, SearchEvent, screen},
     chrome::status::BackgroundWork,
     frame::derive,
     paint,
@@ -186,7 +186,16 @@ impl App {
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
         if self.parts.prompt.listing_modal() {
-            return self.finder_page();
+            let Some((area, scale)) = derive::sheet(
+                &self.parts,
+                screen(&self.surface),
+                self.parts.panes.active(),
+            ) else {
+                return 1;
+            };
+            let count = self.parts.prompt.hits().len();
+
+            return self.painter.finder_page(scale, area, (true, count));
         }
         if self.parts.prompt.branch_popup() {
             let Some(surface) = &self.surface else {

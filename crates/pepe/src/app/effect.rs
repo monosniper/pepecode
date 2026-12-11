@@ -397,8 +397,6 @@ pub(crate) enum Effect {
     Spawn(&'static str, Job, Keep),
     Window(WindowOp),
     Paint(PaintOp),
-    /// Искать по проекту набранное в окошке.
-    Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// Открыть проект в этом окне.
@@ -432,7 +430,6 @@ impl App {
                 paint(&mut self.painter, op);
                 self.redraw();
             }
-            Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::Listed(hits) => {

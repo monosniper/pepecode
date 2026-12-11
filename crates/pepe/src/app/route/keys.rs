@@ -15,7 +15,7 @@ use crate::{
     },
     keymap::msg::{KeymapMsg, Press},
     lsp::language_servers::Places,
-    search::prompt::msg::{PromptKind, PromptMsg},
+    search::prompt::msg::PromptKind,
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -72,17 +72,8 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б
+            // мост: Т12а
             Some(Act::FindFile) => self.ask(PromptKind::File),
-            Some(Act::FindProject) => self.ask(PromptKind::Grep),
-            // Окошко поиска по проекту сразу с полем замены.
-            Some(Act::ReplaceProject) => {
-                self.ask(PromptKind::Grep);
-                let bare = (self.parts.prompt.line()).is_some_and(|line| line.replace.is_none());
-                if self.parts.prompt.grepping() && bare {
-                    self.send(PromptMsg::ToggleReplace);
-                }
-            }
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -284,8 +275,7 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.parts.panes.browsing()
-                    && !(self.parts.prompt.typing()
-                        && !(self.parts.search).peeking(self.parts.prompt.grepping())) =>
+                    && !self.parts.prompt.typing() =>
             {
                 let command = match asked.3 {
                     None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
