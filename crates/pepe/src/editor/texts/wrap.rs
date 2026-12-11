@@ -69,8 +69,11 @@ impl Texts {
                 fit_wrap(editor, columns);
             }
         }
+        let Some(path) = self.shown.clone().filter(|_| peeked) else {
+            return;
+        };
         let (_, width) = cx.measure.peek_area();
-        if let (true, Some(path), true) = (peeked, self.shown.clone(), width > 0.0) {
+        if width > 0.0 {
             let on = self.wraps(&path, cx.settings.wrap);
             let cell = cx.measure.cell_width(scale);
             if let Some(editor) = self.get_mut(&path) {
