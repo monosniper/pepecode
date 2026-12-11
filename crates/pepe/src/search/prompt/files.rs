@@ -176,13 +176,14 @@ mod tests {
     #[test]
     fn shift_click_in_quick_open_opens_aside_and_closes_the_window() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let dir = crate::infra::util::TempDir::new("prompt");
         let other = dir.join("b.txt");
         fs::write(&other, "b").unwrap();
-        app.parts.tabs.push(pepe_core::Editor::new(
-            pepe_core::Buffer::open(&other).unwrap(),
-        ));
+        crate::app::tests::add_tab(
+            &mut app,
+            pepe_core::Editor::new(pepe_core::Buffer::open(&other).unwrap()),
+        );
         app.parts.find.prompt = Some(Prompt::new(PromptKind::File, String::new()));
         app.parts.find.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
         app.parts
@@ -192,8 +193,8 @@ mod tests {
         assert!(app.list_click());
         assert!(app.parts.find.prompt.is_none());
         // Файл уехал в соседнюю панель, как по Shift+Enter.
-        let index = app.parts.tabs.index_of(&path).unwrap();
-        assert!(app.parts.tabs.panes().right(index) != app.parts.tabs.panes().right(1 - index));
+        let index = app.parts.panes.index_of(&path).unwrap();
+        assert!(app.parts.panes.sides().right(index) != app.parts.panes.sides().right(1 - index));
     }
 
     #[test]
@@ -221,7 +222,7 @@ mod tests {
 
     /// Окошко поиска файла с набранным `typed` и одной строкой - файлом вкладки `0`.
     fn quick_open(app: &mut App, typed: &str) {
-        let path = app.parts.tabs[0]
+        let path = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
             .to_string_lossy()
@@ -239,17 +240,26 @@ mod tests {
         assert_eq!(row.place, Some(Cursor { line: 1, column: 2 }));
         app.open_hit(0, false);
         assert!(app.parts.find.prompt.is_none());
-        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 1, column: 2 });
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).cursor(),
+            Cursor { line: 1, column: 2 }
+        );
         // Переход в уже открытом файле - в истории, как обычный.
         app.go_back_or_forward(true);
-        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 0, column: 0 });
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).cursor(),
+            Cursor { line: 0, column: 0 }
+        );
         // Колонка за концом строки - конец строки; строка за концом файла - последняя.
         quick_open(&mut app, "a.txt:1:99");
         app.open_hit(0, false);
-        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 0, column: 3 });
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).cursor(),
+            Cursor { line: 0, column: 3 }
+        );
         quick_open(&mut app, "a.txt:99");
         app.open_hit(0, false);
-        assert_eq!(app.parts.tabs[0].cursor().line, 3);
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 3);
     }
 
     #[test]
@@ -267,7 +277,7 @@ mod tests {
         app.open_hit(0, false);
         app.show(pepe_core::Buffer::open(&path).unwrap());
         assert_eq!(
-            app.parts.tabs[app.parts.tabs.active()].cursor(),
+            crate::app::tests::tab(&app, app.parts.panes.active()).cursor(),
             Cursor { line: 2, column: 0 }
         );
     }
@@ -281,7 +291,7 @@ mod tests {
             .mouse
             .set_hot(paint::Target::Head(paint::HeadSpot::Segment(0)));
         app.pick();
-        assert!(!app.parts.find.listing && !app.parts.files.browsing());
+        assert!(!app.parts.find.listing && !app.parts.panes.browsing());
     }
 
     #[test]
@@ -308,7 +318,7 @@ mod tests {
     #[test]
     fn foreign_path_with_line_opens_the_project_file_there() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "one\ntwo\nthree\n");
-        let path = app.parts.tabs[0]
+        let path = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
             .to_string_lossy()
@@ -320,7 +330,10 @@ mod tests {
         app.parts.find.ranked += 1;
         app.ranked(app.parts.find.ranked, vec![path]);
         app.open_hit(0, false);
-        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 1, column: 0 });
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).cursor(),
+            Cursor { line: 1, column: 0 }
+        );
     }
 
     #[test]

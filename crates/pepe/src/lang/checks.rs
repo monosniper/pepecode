@@ -400,12 +400,12 @@ impl crate::lang::Lang {
 
     /// Замечания проверок пришли: у каждого проверенного файла они заменяют прежние, если
     /// этот итог не старше уже показанного для файла. Итог проверки всей области снимает
-    /// замечания с файлов, которые из неё выпали, кроме открытых во вкладках `tabs`.
+    /// замечания с файлов, которые из неё выпали, кроме открытых `texts`.
     /// Возвращает файлы, чьи замечания сменились.
     pub(crate) fn checked(
         &mut self,
         checked: CheckResults,
-        tabs: &crate::editor::Tabs,
+        texts: &crate::editor::Texts,
     ) -> Vec<PathBuf> {
         let CheckResults {
             found,
@@ -421,7 +421,7 @@ impl crate::lang::Lang {
         let mut touched = Vec::new();
         if whole {
             let gone: Vec<PathBuf> = (own.checked.keys())
-                .filter(|path| !checked.contains(*path) && tabs.index_of(path).is_none())
+                .filter(|path| !checked.contains(*path) && texts.get(path).is_none())
                 .filter(|path| fresh(&own.seen, path))
                 .cloned()
                 .collect();
@@ -430,7 +430,7 @@ impl crate::lang::Lang {
                 touched.push(path);
             }
             // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
-            let open: HashSet<&Path> = tabs.iter().map(|editor| editor.buffer().path()).collect();
+            let open: HashSet<&Path> = texts.iter().map(|editor| editor.buffer().path()).collect();
             (own.seen).retain(|path, &mut seen| {
                 seen > generation || checked.contains(path) || open.contains(path.as_path())
             });

@@ -273,9 +273,7 @@ mod tests {
         let entries = vec![entry("src", true), entry("b.rs", false)];
         crate::app::tests::listed(&mut app, &dir, entries);
         for path in [dir.join("src/a.rs"), outside.join("c.rs")] {
-            app.parts
-                .tabs
-                .push(Editor::new(Buffer::open(&path).unwrap()));
+            crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
         }
         let tabs = |kind: &Kind| match kind {
             Kind::Tab(_) => TabAction::ALL.to_vec(),

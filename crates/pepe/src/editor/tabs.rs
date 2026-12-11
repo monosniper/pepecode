@@ -104,7 +104,7 @@ pub(crate) fn slot<'a>(
 pub(crate) fn tab_row(
     painter: &mut paint::Painter,
     scale: f32,
-    tabs: &[Editor],
+    tabs: &[&Editor],
     width: usize,
     shown: usize,
 ) -> (usize, Option<usize>) {

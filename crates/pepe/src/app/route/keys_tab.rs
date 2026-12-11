@@ -208,7 +208,7 @@ mod tests {
             Mods::CTRL,
             None
         ));
-        assert_eq!(app.parts.tabs.len(), 1);
+        assert_eq!(app.parts.panes.len(), 1);
         assert!(app.parts.chrome.keys_shown());
         let view = app.keys_view().unwrap();
         let shown = view.popup.unwrap();
@@ -283,7 +283,7 @@ mod tests {
         assert!(app.parts.chrome.setup().keys.capturing());
         // Нажатие не выполняется: Ctrl+W не закрывает вкладку.
         press(&mut app, letter("w", KeyCode::KeyW), Mods::CTRL, None);
-        assert_eq!(app.parts.tabs.len(), 1);
+        assert_eq!(app.parts.panes.len(), 1);
         press(&mut app, letter("d", KeyCode::KeyD), Mods::CTRL, None);
         let acts: Vec<Act> = app
             .parts

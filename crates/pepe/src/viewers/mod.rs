@@ -261,7 +261,7 @@ mod tests {
                 frames: Vec::new(),
             })
         };
-        let open = app.parts.tabs[0].buffer().path().to_owned();
+        let open = app.parts.panes[0].to_owned();
         app.video(PathBuf::from("/closed.mp4"), frame(), String::new());
         assert!(app.parts.viewers.views.is_empty());
         app.video(open.clone(), frame(), "1 с".into());

@@ -518,7 +518,7 @@ impl App {
         let Some(dir) = self.parts.session.rescue_dir() else {
             return;
         };
-        let dirty = (self.parts.tabs).dirty_snapshots(|editor| editor.buffer().is_supported());
+        let dirty = (self.parts.texts).dirty_snapshots(|editor| editor.buffer().is_supported());
         for (snapshot, _) in dirty {
             let path = snapshot.path().display();
             match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
@@ -581,7 +581,7 @@ mod tests {
     fn panicking_router_command_resets_only_its_component() {
         let (mut app, _events) = with_tab("a.rs", "fn main() {}");
         app.begin(BackgroundWork::Saving);
-        let shown = app.parts.tabs.len();
+        let shown = app.parts.panes.len();
         let done: Option<()> = command!(app.mouse, |mouse, fx| {
             mouse.start_panning();
             fx.redraw();

@@ -63,11 +63,11 @@ mod tests {
             Command::Carets(vec![(at(0), at(0)), (at(2), at(2))]),
             ScrollAfter::Stay,
         );
-        app.copy_line(app.parts.tabs.list[0].line_text(), true);
+        app.copy_line(crate::app::tests::tab(&app, 0).line_text(), true);
         assert_eq!(text(&app), "2\n4");
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("1\n3\n".into())));
         assert_eq!(text(&app), "1\n2\n3\n4");
     }
@@ -75,14 +75,14 @@ mod tests {
     #[test]
     fn paste_after_edit_is_dropped() {
         let (mut app, _events) = with_tab("paste.txt", "abc");
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("P".into())));
         assert_eq!(text(&app), "Pabc");
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.apply_silently(Command::Type("x".into()), ScrollAfter::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
@@ -92,23 +92,23 @@ mod tests {
     #[test]
     fn line_cut_is_pasted_above_only_as_the_same_text() {
         let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
-        app.copy_line(app.parts.tabs.list[0].line_text(), true);
+        app.copy_line(crate::app::tests::tab(&app, 0).line_text(), true);
         assert_eq!(text(&app), "два\n");
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nдва\n");
         // Другой текст и вставка вместо выделения ложатся на место курсора.
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("x".into())));
         assert_eq!(text(&app), "раз\nxдва\n");
         app.apply_silently(Command::SelectAll, ScrollAfter::Reveal);
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\n");
     }
@@ -123,10 +123,10 @@ mod tests {
             },
             ScrollAfter::Reveal,
         );
-        app.copy_line(app.parts.tabs.list[0].line_text(), false);
+        app.copy_line(crate::app::tests::tab(&app, 0).line_text(), false);
         assert_eq!(text(&app), "раз\nдва\n");
         assert_eq!(
-            app.parts.tabs.list[0].selected_text().as_deref(),
+            crate::app::tests::tab(&app, 0).selected_text().as_deref(),
             Some("раз")
         );
         app.apply_silently(
@@ -136,9 +136,9 @@ mod tests {
             },
             ScrollAfter::Reveal,
         );
-        app.parts
-            .board
-            .wait_paste(PasteTarget::Editor(place(&app.parts.tabs.list[0])));
+        app.parts.board.wait_paste(PasteTarget::Editor(place(
+            &app.parts.texts[&app.parts.panes[0]],
+        )));
         app.pasted(Ok(Some("раз\n".into())));
         assert_eq!(text(&app), "раз\nраз\nдва\n");
     }

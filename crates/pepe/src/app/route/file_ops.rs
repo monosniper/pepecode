@@ -47,7 +47,7 @@ impl App {
                 |files, fx| files.list_all(dirs, fx),
             );
         }
-        let tabs: Vec<usize> = (0..self.parts.tabs.len()).collect();
+        let tabs: Vec<usize> = (0..self.parts.panes.len()).collect();
         self.recheck_all(&tabs);
         self.git(Git::Heads);
         self.git(Git::StatusSoon);
@@ -63,10 +63,10 @@ impl App {
         stamp: Option<Stamp>,
         force: bool,
     ) {
-        let Some(index) = self.parts.tabs.index_of(buffer.path()) else {
+        let Some(index) = self.parts.panes.index_of(buffer.path()) else {
             return;
         };
-        let editor = &self.parts.tabs[index];
+        let editor = &self.parts.texts[&self.parts.panes[index]];
         let kept = editor.state() != state || editor.is_dirty();
         if kept && !force {
             return;
@@ -76,7 +76,10 @@ impl App {
         // сохранении предупредит, что файл изменён.
         self.parts.file_ops.set_stamp(buffer.path(), stamp);
         // Тот же текст (`touch`, форматтер без перемен) история отмены и свёртки переживают.
-        if self.parts.tabs[index].buffer().same_text(&buffer) {
+        if self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .same_text(&buffer)
+        {
             return;
         }
         // Вкладка остаётся с прежним текстом, а отметка новая: файл не перечитывается на каждое
@@ -87,13 +90,17 @@ impl App {
             return self.show_notice(Phrase::NoLongerText(&name).to_string());
         }
         log!("перечитан с диска {}", buffer.path().display());
-        self.parts.tabs.apply(index, Command::Reload(buffer));
+        self.parts
+            .texts
+            .apply(self.parts.panes.get(index), Command::Reload(buffer));
         self.text_changed(index);
         self.ask_blame(index);
-        if settings::path().as_deref() == Some(self.parts.tabs[index].buffer().path()) {
+        if settings::path().as_deref()
+            == Some(self.parts.texts[&self.parts.panes[index]].buffer().path())
+        {
             self.configure(index);
         }
-        if index == self.parts.tabs.active() {
+        if index == self.parts.panes.active() {
             // Вхождения поиска относились к прежнему тексту.
             if self.parts.find.asking(&[PromptKind::Find]) {
                 self.dismiss();
@@ -119,7 +126,7 @@ impl App {
         };
         let dirty = self
             .parts
-            .tabs
+            .texts
             .iter()
             .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(&path));
         if dirty {
@@ -255,10 +262,14 @@ impl App {
         // нигде не лежит.
         let gone =
             |editor: &Editor| !editor.is_dirty() && editor.buffer().path().starts_with(&path);
-        let doomed: Vec<PathBuf> = (self.parts.tabs.iter())
-            .filter(|editor| gone(editor))
-            .map(|editor| editor.buffer().path().to_owned())
-            .collect();
+        let doomed: Vec<PathBuf> = (self
+            .parts
+            .texts
+            .ordered(self.parts.panes.tabs())
+            .into_iter())
+        .filter(|editor| gone(editor))
+        .map(|editor| editor.buffer().path().to_owned())
+        .collect();
         if !doomed.is_empty() {
             self.drop_tabs(&doomed);
         }
@@ -273,8 +284,8 @@ impl App {
         (self.parts.files).moved(old, new, |path| moved(path, old, new));
         // Найденное в панели ведёт к новому пути.
         self.parts.find.hits_moved(|path| moved(path, old, new));
-        for index in 0..self.parts.tabs.len() {
-            let path = self.parts.tabs[index].buffer().path().to_owned();
+        for index in 0..self.parts.panes.len() {
+            let path = self.parts.panes[index].to_owned();
             let Some(moved) = moved(&path, old, new) else {
                 continue;
             };
@@ -287,7 +298,8 @@ impl App {
             // заново из `text_changed`.
             self.parts.lang.forget_checked_file(&path);
             self.remap_problems(&path);
-            self.parts.tabs.apply(index, Command::Retarget(moved));
+            self.parts.texts.retarget(&path, moved.clone());
+            self.parts.panes.retarget(index, moved);
             self.text_changed(index);
             self.ask_blame(index);
             self.ask_diff(index);
@@ -314,10 +326,12 @@ impl App {
         let mut clean = Vec::new();
         for (path, state) in written {
             // Вкладку закрыли, пока файл писался.
-            let Some(index) = self.parts.tabs.index_of(&path) else {
+            let Some(index) = self.parts.panes.index_of(&path) else {
                 continue;
             };
-            self.parts.tabs.apply(index, Command::Saved(state));
+            self.parts
+                .texts
+                .apply(self.parts.panes.get(index), Command::Saved(state));
             log!("записан {}", path.display());
             // Записанный текст и есть файл на диске: вопрос о нём снят.
             self.parts.file_ops.forget_disk(&path);
@@ -328,7 +342,7 @@ impl App {
             self.ask_blame(index);
             // Правка, набранная за время записи, на диск не попала: настройки применит её
             // сохранение.
-            let written = !self.parts.tabs[index].is_dirty();
+            let written = !self.parts.texts[&self.parts.panes[index]].is_dirty();
             if written && settings::path().as_deref() == Some(&path) {
                 self.configure(index);
             }

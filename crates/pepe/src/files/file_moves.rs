@@ -419,7 +419,7 @@ mod tests {
         app.parts.files.tree.list(&dir, entries);
         let mut editor = Editor::new(Buffer::open(&dir.join("a.rs")).unwrap());
         editor.apply(Command::Insert("x".into()));
-        app.parts.tabs.push(editor);
+        crate::app::tests::add_tab(&mut app, editor);
 
         (dir, app, events)
     }
@@ -460,8 +460,8 @@ mod tests {
         let moved = dir.join("box/a.rs");
         assert!(moved.exists() && !dir.join("a.rs").exists());
         // Вкладка едет за путём с несохранённой правкой.
-        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
-        assert!(app.parts.tabs[0].is_dirty());
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
+        assert!(crate::app::tests::tab(&app, 0).is_dirty());
     }
 
     #[test]
@@ -491,7 +491,10 @@ mod tests {
         assert!(app.parts.file_ops.clip.is_none());
         settle(&mut app, &events);
         assert!(dir.join("box/a.rs").exists());
-        assert_eq!(app.parts.tabs[0].buffer().path(), dir.join("box/a.rs"));
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).buffer().path(),
+            dir.join("box/a.rs")
+        );
         // Выбранная папка - место вставки: в неё саму папку не вставить.
         app.parts.files.tree.choose(dir.join("box"));
         app.clip_files(false);
@@ -520,9 +523,10 @@ mod tests {
         fs::create_dir(&inner).unwrap();
         fs::write(inner.join("b.rs"), "b").unwrap();
         fs::create_dir(dir.join("dest")).unwrap();
-        app.parts
-            .tabs
-            .push(Editor::new(Buffer::open(&inner.join("b.rs")).unwrap()));
+        crate::app::tests::add_tab(
+            &mut app,
+            Editor::new(Buffer::open(&inner.join("b.rs")).unwrap()),
+        );
         let folder = |name: &str| Entry {
             name: name.into(),
             dir: true,
@@ -539,7 +543,7 @@ mod tests {
         settle(&mut app, &events);
         let moved = dir.join("dest/box/inner/b.rs");
         assert!(moved.exists());
-        assert_eq!(app.parts.tabs[1].buffer().path(), moved);
+        assert_eq!(crate::app::tests::tab(&app, 1).buffer().path(), moved);
         // Раскрытые папки раскроются по новому пути, выбор - на перенесённой папке.
         assert!(app.parts.files.unfold.contains(&dir.join("dest/box")));
         assert!(app.parts.files.unfold.contains(&dir.join("dest/box/inner")));

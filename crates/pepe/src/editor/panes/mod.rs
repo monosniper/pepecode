@@ -1,282 +1,359 @@
-//! Две панели редактора рядом: вкладки левой панели стоят в общем ряду первыми, правой - за
-//! ними. Какая панель принимает клавиши, видно по показанной вкладке (`App::active`); у другой
-//! панели своя показанная вкладка.
+//! Раскладка основной области: вкладки в общем ряду (вкладки левой панели - первыми), какая
+//! показана и принимает клавиши, панели и их доля, ряды полос вкладок и их прокрутка, протяжка
+//! вкладки, раскладка вкладок прошлого сеанса, куда идут клавиши - редактору или дереву.
+//! Тексты вкладок - у `Texts`: раскладке полос они приходят аргументом.
 
-use std::{ops::Range, path::PathBuf};
+use crate::app::ask::Never;
+use std::{
+    ops::Index,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 mod glide;
+mod sides;
 pub(crate) mod tab_drag;
 
+pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-/// Раскладка вкладок по панелям.
-#[derive(Clone, Debug, PartialEq)]
+use crate::editor::tabs::slot;
+
+/// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
+#[derive(Debug)]
 pub(crate) struct Panes {
-    /// Вкладок в левой панели; `None` - панель одна.
-    pub(crate) cut: Option<usize>,
-    /// Показанная вкладка панели, которая не принимает клавиши.
-    pub(crate) other: usize,
-    /// Доля левой панели в месте под редактор; её меняют, таская границу.
-    pub(crate) share: f32,
-    /// Верхний видимый ряд вкладок панели, которая не принимает клавиши.
-    pub(crate) other_top: usize,
-    /// Файл, который откроется в соседней панели, когда прочитается.
-    pub(crate) aside: Option<PathBuf>,
+    /// Файлы вкладок по порядку; вкладки левой панели - первыми.
+    pub(super) tabs: Vec<PathBuf>,
+    /// Номер показанной вкладки, которая принимает клавиши.
+    pub(super) active: usize,
+    /// Две панели редактора: где кончается левая, что показано в другой.
+    pub(super) sides: Sides,
+    /// Верхний видимый ряд вкладок.
+    pub(super) top: usize,
+    /// Путь пальцев над вкладками, ещё не набравший на ряд.
+    pub(super) pending_swipe: f64,
+    /// Вкладки во время протяжки: сдвиги соседей и призрак.
+    pub(super) tab_animation: TabDragAnimation,
+    /// Нажатая мышью вкладка: её можно протянуть.
+    pub(super) drag: Option<TabDrag>,
+    /// Вкладка прошлого сеанса, которая станет показанной, когда его вкладки откроются.
+    pub(super) resumed: Option<PathBuf>,
+    /// Вкладки прошлого сеанса по порядку: прочитанная встаёт на своё место среди них.
+    pub(super) order: Vec<PathBuf>,
+    /// Сколько первых вкладок `order` - в левой панели; `None` - панель была одна.
+    pub(super) order_cut: Option<usize>,
+    /// Вкладка, показанная в другой панели прошлого сеанса.
+    pub(super) order_other: Option<PathBuf>,
+    /// Клавиши у панели файлов, а не у редактора.
+    pub(super) browsing: bool,
 }
 
 impl Default for Panes {
     fn default() -> Self {
         Self {
-            cut: None,
-            other: 0,
-            share: 0.5,
-            other_top: 0,
-            aside: None,
+            tabs: Vec::new(),
+            active: 0,
+            sides: Sides::default(),
+            top: 0,
+            pending_swipe: 0.0,
+            tab_animation: TabDragAnimation::default(),
+            drag: None,
+            resumed: None,
+            order: Vec::new(),
+            order_cut: None,
+            order_other: None,
+            browsing: false,
         }
     }
 }
 
-/// Доля левой панели, ближе к краю которой граница не встаёт.
-pub(crate) const SHARE_MIN: f32 = 0.15;
+impl Index<usize> for Panes {
+    type Output = Path;
+
+    fn index(&self, index: usize) -> &Path {
+        &self.tabs[index]
+    }
+}
+
+/// Раскладка вкладок прошлого сеанса.
+pub(crate) struct SavedTabLayout {
+    /// Вкладка, которая станет показанной, когда вкладки откроются.
+    pub(crate) shown: Option<PathBuf>,
+    /// Сколько первых вкладок - в левой панели; `None` - панель была одна.
+    pub(crate) cut: Option<usize>,
+    /// Вкладка, показанная в другой панели.
+    pub(crate) other: Option<PathBuf>,
+    /// Доля левой панели.
+    pub(crate) share: Option<f32>,
+}
 
 impl Panes {
-    /// Стоит ли вкладка `index` в правой панели.
-    pub(crate) fn right(&self, index: usize) -> bool {
-        self.cut.is_some_and(|cut| index >= cut)
+    /// Файлы вкладок по порядку.
+    pub(crate) fn tabs(&self) -> &[PathBuf] {
+        &self.tabs
     }
 
-    /// Вкладки левой (`right` - правой) панели среди `len` вкладок; при одной панели - все.
-    pub(crate) fn span(&self, right: bool, len: usize) -> Range<usize> {
-        match (self.cut, right) {
-            (None, _) => 0..len,
-            (Some(cut), false) => 0..cut.min(len),
-            (Some(cut), true) => cut.min(len)..len,
+    pub(crate) fn len(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.tabs.is_empty()
+    }
+
+    /// Файл вкладки `index`.
+    pub(crate) fn get(&self, index: usize) -> Option<&Path> {
+        self.tabs.get(index).map(PathBuf::as_path)
+    }
+
+    pub(crate) fn index_of(&self, path: &Path) -> Option<usize> {
+        self.tabs.iter().position(|tab| tab == path)
+    }
+
+    /// Номер показанной вкладки, которая принимает клавиши.
+    pub(crate) fn active(&self) -> usize {
+        self.active
+    }
+
+    /// Файл показанной вкладки, которая принимает клавиши.
+    pub(crate) fn shown(&self) -> Option<&Path> {
+        self.get(self.active)
+    }
+
+    /// Файл показанной вкладки другой панели.
+    pub(crate) fn shown_other(&self) -> Option<&Path> {
+        self.get(self.sides.shown_other()?)
+    }
+
+    pub(crate) fn sides(&self) -> &Sides {
+        &self.sides
+    }
+
+    /// Верхний видимый ряд вкладок своей панели.
+    pub(crate) fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Вкладки во время протяжки и после неё.
+    pub(crate) fn tab_animation(&self) -> &TabDragAnimation {
+        &self.tab_animation
+    }
+
+    /// Нажатая мышью вкладка.
+    pub(crate) fn tab_drag(&self) -> Option<&TabDrag> {
+        self.drag.as_ref()
+    }
+
+    /// Клавиши у панели файлов.
+    pub(crate) fn browsing(&self) -> bool {
+        self.browsing
+    }
+
+    /// Клавиши переходят к панели файлов (`browsing`) или к редактору; `true` - сменилось.
+    pub(crate) fn set_browsing(&mut self, browsing: bool) -> bool {
+        std::mem::replace(&mut self.browsing, browsing) != browsing
+    }
+
+    /// Вкладки `order` прошлого сеанса откроются по порядку и встанут в раскладку `layout`.
+    pub(crate) fn resume(&mut self, order: Vec<PathBuf>, layout: SavedTabLayout) {
+        self.resumed = layout.shown;
+        self.order_cut = layout.cut;
+        self.order_other = layout.other;
+        if let Some(share) = layout.share {
+            self.sides.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
         }
+        self.order = order;
     }
 
-    /// Вкладки панели, в которой стоит вкладка `active`.
-    pub(crate) fn own(&self, active: usize, len: usize) -> Range<usize> {
-        self.span(self.right(active), len)
+    /// Файл `path` не открылся: в соседнюю панель его больше не ждут.
+    pub(crate) fn forget_aside(&mut self, path: &Path) {
+        self.sides.aside.take_if(|aside| aside == path);
     }
 
-    /// Показанная вкладка другой панели, если панелей две.
-    pub(crate) fn shown_other(&self) -> Option<usize> {
-        self.cut.map(|_| self.other)
+    /// Файл `path` просили в соседнюю панель; просьба снята.
+    pub(crate) fn take_aside(&mut self, path: &Path) -> bool {
+        self.sides.aside.take_if(|aside| aside == path).is_some()
     }
 
-    /// Показывает вкладку `index`: из другой панели - вместе с переходом клавиш в неё, а прежняя
-    /// показанная остаётся показанной в покинутой панели.
-    pub(crate) fn focus(&mut self, active: &mut usize, index: usize) {
-        if self.cut.is_some() && self.right(index) != self.right(*active) {
-            self.other = *active;
-        }
-        *active = index;
-    }
-
-    /// Новая вкладка встала на место `at` в левую (`right` - в правую) панель; до неё вкладок
-    /// было `len`. Правая панель у одной появляется, только если есть что оставить слева.
-    pub(crate) fn opened(&mut self, active: &mut usize, at: usize, right: bool, len: usize) {
-        self.cut = match self.cut {
-            None if right && len > 0 => Some(len),
-            Some(cut) if !right => Some(cut + 1),
-            cut => cut,
-        };
-        let shift = |index: &mut usize| {
-            if *index >= at && len > 0 {
-                *index += 1;
-            }
-        };
-        shift(active);
-        shift(&mut self.other);
-    }
-
-    /// Место новой вкладки в конце панели, соседней с той, где вкладка `active`: при одной
-    /// панели - справа, она появится. `true` - вкладка встанет в правую панель.
-    pub(crate) fn aside_slot(&self, active: usize, len: usize) -> (usize, bool) {
-        match self.cut {
-            Some(cut) if self.right(active) => (cut, false),
-            _ => (len, true),
-        }
-    }
-
-    /// Вкладка `index` убрана, вкладок осталось `len`. Показанная вкладка, которую убрали,
-    /// уступает место соседке в своей панели; опустевшая панель закрывается.
-    pub(crate) fn closed(&mut self, active: &mut usize, index: usize, len: usize) {
-        let Some(cut) = self.cut else {
-            *active = after_close(*active, index, len);
-            return;
-        };
-        let gone = index >= cut;
-        let cut = if gone { cut } else { cut - 1 };
-        let fix = |shown: usize| if shown > index { shown - 1 } else { shown };
-        if cut == 0 || cut == len {
-            // Опустела панель показанной вкладки - показанной становится вкладка другой.
-            let kept = match (*active >= cut + usize::from(!gone)) == gone {
-                true => self.other,
-                false => *active,
-            };
-            (*active, self.cut) = (fix(kept), None);
-            return;
-        }
-        let pane = if gone { cut..len } else { 0..cut };
-        let fix = |shown: usize| match shown == index {
-            true => index.clamp(pane.start, pane.end - 1),
-            false => fix(shown),
-        };
-        (*active, self.other) = (fix(*active), fix(self.other));
-        self.cut = Some(cut);
-    }
-
-    /// Переносит вкладку `index` из ряда `tabs` в другую панель (`to` - в правую или левую;
-    /// `None` - в соседнюю): она встаёт в её конец и показывается, клавиши переходят к ней.
-    /// При одной панели появляется вторая; панель, из которой ушла последняя вкладка,
-    /// закрывается. `false` - переносить некуда.
-    pub(crate) fn move_to_other_pane<T>(
-        &mut self,
-        tabs: &mut Vec<T>,
-        active: &mut usize,
-        index: usize,
-        to: Option<bool>,
-    ) -> bool {
-        let len = tabs.len();
-        let from = self.right(index);
-        let right = match (self.cut, to) {
-            (_, _) if index >= len => return false,
-            (None, _) if len < 2 => return false,
-            (None, to) => to.unwrap_or(true),
-            (Some(_), Some(to)) if to == from => return false,
-            (Some(_), _) => !from,
-        };
-        // Показанная вкладка панели, из которой уходит вкладка.
-        let source = match self.cut.is_none() || self.right(*active) == from {
-            true => *active,
-            false => self.other,
-        };
-        let (left, rest): (Vec<usize>, Vec<usize>) = match self.cut {
-            // При одной панели остальные вкладки остаются по другую сторону от перенесённой.
-            None if right => ((0..len).filter(|&at| at != index).collect(), Vec::new()),
-            None => (Vec::new(), (0..len).filter(|&at| at != index).collect()),
-            Some(cut) => (
-                (0..cut).filter(|&at| at != index).collect(),
-                (cut..len).filter(|&at| at != index).collect(),
-            ),
-        };
-        let stay = if right { &left } else { &rest };
-        let source = match source == index {
+    /// Новая вкладка файла `path`: в соседней панели, если её туда просили, иначе в своей, на
+    /// месте из порядка прошлого сеанса. Номер вкладки.
+    pub(crate) fn open_tab(&mut self, path: PathBuf) -> usize {
+        let len = self.tabs.len();
+        let (at, right) = match self.sides.aside.as_deref() == Some(&path) {
             true => {
-                let place = stay.partition_point(|&at| at < index);
-                stay.get(place.min(stay.len().saturating_sub(1))).copied()
-            }
-            false => Some(source),
-        };
-        let (left_len, order) = match right {
-            true => {
-                let mut order = left.clone();
-                order.extend(rest.iter().copied().chain([index]));
-                (left.len(), order)
+                self.sides.aside = None;
+                self.sides.aside_slot(self.active, len)
             }
             false => {
-                let mut order = left.clone();
-                order.push(index);
-                order.extend(rest.iter().copied());
-                (left.len() + 1, order)
+                let own = self.sides.own(self.active, len);
+                let paths = self.tabs[own.clone()].iter().map(PathBuf::as_path);
+                let at = own.start + slot(&self.order, paths, &path);
+
+                (at, self.sides.right(self.active))
             }
         };
-        let place = |old: usize| order.iter().position(|&at| at == old).unwrap_or(0);
-        let mut slots: Vec<Option<T>> = tabs.drain(..).map(Some).collect();
-        tabs.extend(order.iter().filter_map(|&at| slots[at].take()));
-        self.cut = Some(left_len).filter(|&cut| cut > 0 && cut < len);
-        self.other = source.map_or(0, place);
-        *active = place(index);
+        self.tabs.insert(at, path);
+        self.sides.opened(&mut self.active, at, right, len);
 
-        true
+        at
     }
 
-    /// Бросок вкладки `index` в ряд правой (`right`) или левой панели перед вкладкой `slot`
-    /// общего ряда (`slot` - конец панели): внутри панели меняется порядок, в другую панель
-    /// вкладка переезжает; при одной панели бросок в правую создаёт её. Вкладка показывается,
-    /// клавиши переходят к ней. `false` - ничего не изменилось.
-    pub(crate) fn drop_tab<T>(
-        &mut self,
-        tabs: &mut Vec<T>,
-        active: &mut usize,
-        index: usize,
-        right: bool,
-        slot: usize,
-    ) -> bool {
-        if index >= tabs.len() {
-            return false;
+    /// Вкладка, которая была показана в прошлом сеансе, если она уже открыта.
+    pub(crate) fn resumed_index(&self) -> Option<usize> {
+        self.resumed.as_ref().and_then(|shown| self.index_of(shown))
+    }
+
+    /// Файл вкладки `index` переехал в `to`.
+    pub(crate) fn retarget(&mut self, index: usize, to: PathBuf) {
+        self.tabs[index] = to;
+    }
+
+    /// Вкладки прошлого сеанса открыты: его порядок больше не нужен.
+    pub(crate) fn forget_resume(&mut self) {
+        self.resumed = None;
+        self.order.clear();
+        (self.order_cut, self.order_other) = (None, None);
+    }
+
+    /// Показывает вкладку `index`; `true` - клавиши перешли в другую панель (ряды полос
+    /// поменялись местами).
+    pub(crate) fn focus_tab(&mut self, index: usize) -> bool {
+        let right = self.sides.right(self.active);
+        self.sides.focus(&mut self.active, index);
+        let crossed = self.sides.cut.is_some() && self.sides.right(self.active) != right;
+        if crossed {
+            std::mem::swap(&mut self.top, &mut self.sides.other_top);
         }
-        // Место вкладки в ряду без неё.
-        let place = slot - usize::from(index < slot);
-        let moved = match self.cut.is_some() && self.right(index) != right {
-            true if self.move_to_other_pane(tabs, active, index, Some(right)) => *active,
-            true => return false,
-            false if self.cut.is_none() && right => {
-                return self.move_to_other_pane(tabs, active, index, Some(true));
-            }
-            false if place == index => return false,
-            false => index,
-        };
-        let tab = tabs.remove(moved);
-        tabs.insert(place, tab);
-        let shift = |at: usize| match at == moved {
-            true => place,
-            false => {
-                let at = at - usize::from(at > moved);
-                at + usize::from(at >= place)
-            }
-        };
-        (*active, self.other) = (shift(*active), shift(self.other));
-        self.focus(active, place);
 
-        true
+        crossed
     }
-}
 
-/// Показанная вкладка после закрытия вкладки `closed`, когда вкладок осталось `left`:
-/// та же, что была, а после закрытия показанной - её правая соседка или последняя.
-fn after_close(active: usize, closed: usize, left: usize) -> usize {
-    if closed < active || active == left {
-        active.saturating_sub(1)
-    } else {
-        active
+    /// Вкладка своей панели на `step` дальше по кругу.
+    pub(crate) fn cycled(&self, step: isize) -> Option<usize> {
+        let own = self.sides.own(self.active, self.tabs.len());
+        let count = own.len() as isize;
+        let at = (self.active - own.start) as isize + step;
+
+        (count > 0).then(|| own.start + at.rem_euclid(count) as usize)
     }
-}
 
-impl crate::editor::Tabs {
+    /// Убирает вкладку `index`; номер показанной пересчитывается. Файл убранной вкладки.
+    pub(crate) fn remove_tab(&mut self, index: usize) -> PathBuf {
+        let closed = self.tabs.remove(index);
+        let len = self.tabs.len();
+        self.sides.closed(&mut self.active, index, len);
+
+        closed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push(&mut self, path: PathBuf) {
+        self.tabs.push(path);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pop(&mut self) -> PathBuf {
+        self.tabs.pop().expect("вкладка есть")
+    }
+
+    /// Вкладок нет: панель одна, показанная - первая.
+    pub(crate) fn reset_panes(&mut self) {
+        (self.active, self.sides.cut) = (0, None);
+    }
+
+    /// Верхний ряд полосы своей панели - `top`; `true` - сдвинулся.
+    pub(crate) fn set_top(&mut self, top: usize) -> bool {
+        std::mem::replace(&mut self.top, top) != top
+    }
+
+    /// Протяжка вкладки.
+    pub(crate) fn set_tab_drag(&mut self, drag: Option<TabDrag>) {
+        self.drag = drag;
+    }
+
+    /// Протяжка вкладки кончилась: какой она была.
+    pub(crate) fn take_tab_drag(&mut self) -> Option<TabDrag> {
+        self.drag.take()
+    }
+
+    /// Путь пальцев по полосе `lines`; столько целых рядов набралось.
+    pub(crate) fn swipe(&mut self, lines: f64) -> f64 {
+        self.pending_swipe += lines;
+        let rows = self.pending_swipe.trunc();
+        self.pending_swipe -= rows;
+
+        rows
+    }
+
+    /// Пальцы отпущены: путь по полосе забыт.
+    pub(crate) fn swipe_end(&mut self) {
+        self.pending_swipe = 0.0;
+    }
+
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
     /// свою панель, показанные остаются показанными.
     pub(crate) fn regroup(&mut self) {
         let Some(cut) = self.order_cut else {
             return;
         };
-        let path_of = |index: Option<usize>| {
-            index
-                .and_then(|index| self.list.get(index))
-                .map(|editor| editor.buffer().path().to_owned())
-        };
-        let shown = path_of(Some(self.active));
-        let other = self
-            .order_other
-            .clone()
-            .or_else(|| path_of(self.panes.shown_other()));
+        let shown = self.shown().map(Path::to_owned);
+        let other = (self.order_other.clone()).or_else(|| self.shown_other().map(Path::to_owned));
         let order = &self.order;
-        let left = |editor: &pepe_core::Editor| {
-            let rank = order.iter().position(|path| path == editor.buffer().path());
+        let left = |path: &PathBuf| {
+            let rank = order.iter().position(|known| known == path);
             rank.is_none_or(|rank| rank < cut)
         };
-        self.list.sort_by_key(|editor| !left(editor));
+        self.tabs.sort_by_key(|path| !left(path));
         let (len, count) = (
-            self.list.len(),
-            self.list.iter().filter(|editor| left(editor)).count(),
+            self.tabs.len(),
+            self.tabs.iter().filter(|path| left(path)).count(),
         );
-        self.panes.cut = Some(count).filter(|&count| count > 0 && count < len);
+        self.sides.cut = Some(count).filter(|&count| count > 0 && count < len);
         self.active = shown.and_then(|path| self.index_of(&path)).unwrap_or(0);
-        let span = self.panes.span(!self.panes.right(self.active), len);
-        self.panes.other = (other.and_then(|path| self.index_of(&path)))
+        let span = self.sides.span(!self.sides.right(self.active), len);
+        self.sides.other = (other.and_then(|path| self.index_of(&path)))
             .filter(|index| span.contains(index))
             .unwrap_or(span.start);
+    }
+}
+
+impl crate::app::Component for Panes {
+    const PART: crate::app::Part = crate::app::Part::Panes;
+    type Msg = crate::app::Silent<Self>;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+        msg.never()
+    }
+
+    fn on_fact(
+        &mut self,
+        _: &crate::app::Fact,
+        _: &mut crate::app::Cx,
+        _: &mut crate::app::Fx<Self>,
+    ) {
+    }
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        None
+    }
+
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
+
+    /// Протяжка вкладки снята; вкладки и панели остаются.
+    fn reset_after_panic(&mut self) {
+        self.drag = None;
+        self.tab_animation = TabDragAnimation::default();
     }
 }
 
@@ -294,33 +371,33 @@ mod tests {
             let path = dir.join(name);
             std::fs::write(&path, name).unwrap();
             let buffer = pepe_core::Buffer::open(&path).unwrap();
-            app.parts.tabs.list.push(pepe_core::Editor::new(buffer));
+            crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
         }
 
         app
     }
 
     fn names(app: &App) -> Vec<String> {
-        (app.parts.tabs.list.iter())
-            .map(|editor| crate::infra::util::name(editor.buffer().path()))
+        (app.parts.panes.tabs.iter())
+            .map(|path| crate::infra::util::name(path))
             .collect()
     }
 
     #[test]
     fn session_tabs_return_to_their_panes_and_carried_tabs_close_their_pane() {
         let mut app = with_tabs(&["c", "a", "b"]);
-        let path = |app: &App, index: usize| app.parts.tabs.list[index].buffer().path().to_owned();
-        app.parts.tabs.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
+        let path = |app: &App, index: usize| app.parts.panes.tabs[index].clone();
+        app.parts.panes.order = vec![path(&app, 1), path(&app, 2), path(&app, 0)];
         // Слева были a и b, справа c; показана a, в правой - c.
-        (app.parts.tabs.order_cut, app.parts.tabs.order_other) = (Some(2), Some(path(&app, 0)));
-        app.parts.tabs.active = 1;
-        app.parts.tabs.regroup();
+        (app.parts.panes.order_cut, app.parts.panes.order_other) = (Some(2), Some(path(&app, 0)));
+        app.parts.panes.active = 1;
+        app.parts.panes.regroup();
         assert_eq!(names(&app), ["a", "b", "c"]);
         assert_eq!(
             (
-                app.parts.tabs.panes.cut,
-                app.parts.tabs.active,
-                app.parts.tabs.panes.other
+                app.parts.panes.sides.cut,
+                app.parts.panes.active,
+                app.parts.panes.sides.other
             ),
             (Some(2), 0, 2)
         );
@@ -329,31 +406,31 @@ mod tests {
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(
             (
-                app.parts.tabs.panes.cut,
-                app.parts.tabs.active,
-                app.parts.tabs.panes.other
+                app.parts.panes.sides.cut,
+                app.parts.panes.active,
+                app.parts.panes.sides.other
             ),
             (Some(1), 2, 0)
         );
         // Ctrl+Tab листает только свою панель.
         app.cycle(1);
-        assert_eq!(app.parts.tabs.active, 1);
+        assert_eq!(app.parts.panes.active, 1);
         // Закрыта последняя вкладка левой панели: панель одна.
         app.remove_tab(0);
         assert_eq!(
-            (app.parts.tabs.panes.cut, names(&app)),
+            (app.parts.panes.sides.cut, names(&app)),
             (None, vec!["c".into(), "a".into()])
         );
-        assert_eq!(app.parts.tabs.active, 0);
+        assert_eq!(app.parts.panes.active, 0);
     }
 
     #[test]
     fn every_tab_move_leaves_the_ghost_with_its_tab_and_the_panes_in_one_state() {
         let state = |app: &App| {
-            let ghost = app.parts.tabs.tab_animation.ghost.map(|(index, _)| index);
+            let ghost = app.parts.panes.tab_animation.ghost.map(|(index, _)| index);
             let shifted = app
                 .parts
-                .tabs
+                .panes
                 .tab_animation
                 .shifts
                 .iter()
@@ -361,8 +438,8 @@ mod tests {
             let halves = app.split.halves.map(|halves| halves.right);
             (
                 names(app),
-                app.parts.tabs.panes.clone(),
-                app.parts.tabs.active,
+                app.parts.panes.sides.clone(),
+                app.parts.panes.active,
                 ghost,
                 shifted,
                 halves,
@@ -371,32 +448,32 @@ mod tests {
         // Бросок b на правую половину редактора и перенос b клавишами - одно состояние.
         let mut dropped = with_tabs(&["a", "b", "c"]);
         dropped.activate(1);
-        dropped.parts.tabs.drag = Some(TabDrag {
+        dropped.parts.panes.drag = Some(TabDrag {
             index: 1,
             from: (0.0, 0.0),
             spot: (0.0, 0.0),
             moving: true,
             target: Some(TabDrop::Split),
         });
-        dropped.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        dropped.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
         dropped.drop_dragged_tab();
         let mut carried = with_tabs(&["a", "b", "c"]);
         carried.activate(1);
-        carried.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        carried.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
         carried.move_tab_to_other_pane(1, Some(true));
         assert_eq!(state(&dropped), state(&carried));
         assert_eq!(names(&carried), ["a", "c", "b"]);
         assert_eq!(
             (
-                carried.parts.tabs.active,
+                carried.parts.panes.active,
                 carried.split.halves.map(|h| h.right)
             ),
             (2, Some(true))
         );
         // Призрак брошенной b ещё едет, а a уходит в правую панель: призрак остаётся у b.
         let mut app = with_tabs(&["a", "b", "c"]);
-        app.parts.tabs.tab_animation.ghost = Some((1, (0.0, 0.0)));
-        app.parts.tabs.tab_animation.shifts = vec![(4.0, 0.0); 3];
+        app.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
+        app.parts.panes.tab_animation.shifts = vec![(4.0, 0.0); 3];
         app.move_tab_to_other_pane(0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(state(&app).3, Some(0));
@@ -407,27 +484,27 @@ mod tests {
     fn focusing_a_pane_keeps_every_pane_its_tabs_rows_and_shown_tab() {
         let mut app = with_tabs(&["a", "b", "c", "d", "e", "f"]);
         (
-            app.parts.tabs.panes.cut,
-            app.parts.tabs.panes.other,
-            app.parts.tabs.active,
+            app.parts.panes.sides.cut,
+            app.parts.panes.sides.other,
+            app.parts.panes.active,
         ) = (Some(3), 5, 1);
         app.halve();
         // Левая панель прокручена на ряд и в ней два ряда, правая - на два ряда и их три.
-        (app.parts.tabs.top, app.split.tab_rows) = (1, 2);
-        (app.parts.tabs.panes.other_top, app.split.other_rows) = (2, 3);
+        (app.parts.panes.top, app.split.tab_rows) = (1, 2);
+        (app.parts.panes.sides.other_top, app.split.other_rows) = (2, 3);
         // Ряды левой и правой панели: верхний ряд, число рядов, показанная вкладка.
         let sides = |app: &App| {
             let own = (
-                app.parts.tabs.top,
+                app.parts.panes.top,
                 app.split.tab_rows,
-                app.parts.tabs.active,
+                app.parts.panes.active,
             );
             let other = (
-                app.parts.tabs.panes.other_top,
+                app.parts.panes.sides.other_top,
                 app.split.other_rows,
-                app.parts.tabs.panes.other,
+                app.parts.panes.sides.other,
             );
-            match app.parts.tabs.panes.right(app.parts.tabs.active) {
+            match app.parts.panes.sides.right(app.parts.panes.active) {
                 false => (own, other),
                 true => (other, own),
             }
@@ -435,96 +512,22 @@ mod tests {
         let before = (names(&app), sides(&app));
         for right in [true, false, false, true, true] {
             app.focus_pane(Some(right));
-            assert_eq!(app.parts.tabs.panes.right(app.parts.tabs.active), right);
+            assert_eq!(app.parts.panes.sides.right(app.parts.panes.active), right);
             assert_eq!(app.split.halves.map(|halves| halves.right), Some(right));
             assert_eq!((names(&app), sides(&app)), before);
         }
     }
 
-    fn split(cut: usize, other: usize) -> Panes {
-        Panes {
-            cut: Some(cut),
-            other,
-            ..Panes::default()
-        }
-    }
-
-    #[test]
-    fn panes_take_their_spans_of_the_common_row() {
-        let panes = split(2, 0);
-        assert_eq!(panes.span(false, 5), 0..2);
-        assert_eq!(panes.span(true, 5), 2..5);
-        assert_eq!(panes.own(3, 5), 2..5);
-        assert!(panes.right(2) && !panes.right(1));
-        assert_eq!(Panes::default().own(3, 5), 0..5);
-        assert_eq!(Panes::default().shown_other(), None);
-    }
-
-    #[test]
-    fn focus_moves_to_the_pane_of_the_shown_tab_and_the_left_one_keeps_its_tab() {
-        let (mut panes, mut active) = (split(2, 3), 1);
-        panes.focus(&mut active, 0);
-        assert_eq!((active, panes.other), (0, 3));
-        panes.focus(&mut active, 4);
-        assert_eq!((active, panes.other), (4, 0));
-    }
-
-    #[test]
-    fn opened_tab_takes_its_pane_and_shifts_the_shown_ones() {
-        // Слева две вкладки, справа три; новая встаёт в конец левой.
-        let (mut panes, mut active) = (split(2, 0), 3);
-        panes.opened(&mut active, 2, false, 5);
-        assert_eq!((panes.cut, active, panes.other), (Some(3), 4, 0));
-        // При одной панели вкладка в соседнюю встаёт справа, и панелей становится две.
-        let (mut panes, mut active) = (Panes::default(), 1);
-        assert_eq!(panes.aside_slot(active, 3), (3, true));
-        panes.opened(&mut active, 3, true, 3);
-        assert_eq!((panes.cut, active), (Some(3), 1));
-        // Из правой панели соседняя - левая: вкладка встаёт в её конец.
-        assert_eq!(split(2, 0).aside_slot(3, 5), (2, false));
-        // Первая вкладка второй панели не делает.
-        let (mut panes, mut active) = (Panes::default(), 0);
-        panes.opened(&mut active, 0, true, 0);
-        assert_eq!((panes.cut, active), (None, 0));
-    }
-
-    #[test]
-    fn closing_keeps_each_pane_its_shown_tab_and_the_last_tab_closes_the_pane() {
-        // Закрыта показанная правой панели: её место занимает правая соседка.
-        let (mut panes, mut active) = (split(2, 1), 3);
-        panes.closed(&mut active, 3, 4);
-        assert_eq!((panes.cut, active, panes.other), (Some(2), 3, 1));
-        // Закрыта вкладка левой панели левее её показанной.
-        let (mut panes, mut active) = (split(2, 1), 3);
-        panes.closed(&mut active, 0, 4);
-        assert_eq!((panes.cut, active, panes.other), (Some(1), 2, 0));
-        // Закрыта последняя вкладка правой панели с клавишами: остаётся левая с её вкладкой.
-        let (mut panes, mut active) = (split(2, 1), 2);
-        panes.closed(&mut active, 2, 2);
-        assert_eq!((panes.cut, active), (None, 1));
-        // Закрыта последняя вкладка левой панели без клавиш: показанная правой остаётся.
-        let (mut panes, mut active) = (split(1, 0), 2);
-        panes.closed(&mut active, 0, 2);
-        assert_eq!((panes.cut, active), (None, 1));
-        // Одна панель: закрыта показанная - её место занимает правая соседка, у последней -
-        // левая; закрыта другая - показан тот же файл.
-        assert_eq!(after_close(1, 1, 3), 1);
-        assert_eq!(after_close(3, 3, 3), 2);
-        assert_eq!(after_close(2, 0, 3), 1);
-        assert_eq!(after_close(1, 3, 3), 1);
-        assert_eq!(after_close(0, 0, 0), 0);
-    }
-
     #[test]
     fn dropped_tabs_go_without_a_question_and_the_rest_stay_shown() {
         let mut app = with_tabs(&["a", "b", "c"]);
-        let edited = app.parts.tabs.list[1].buffer().path().to_owned();
-        app.parts.tabs.list[1].apply(pepe_core::Command::Insert("x".into()));
-        app.parts.tabs.active = 2;
+        let edited = app.parts.panes.tabs[1].clone();
+        app.parts.texts[&edited].apply(pepe_core::Command::Insert("x".into()));
+        app.parts.panes.active = 2;
         let doomed = [edited.clone(), PathBuf::from("/nowhere")];
         app.drop_tabs(&doomed);
         assert_eq!(names(&app), ["a", "c"]);
-        assert_eq!(app.parts.tabs.active, 1);
+        assert_eq!(app.parts.panes.active, 1);
     }
 
     #[test]
@@ -533,77 +536,15 @@ mod tests {
         app.focus(true);
         app.cycle(1);
         assert_eq!(
-            (app.parts.tabs.active, app.parts.files.browsing()),
+            (app.parts.panes.active, app.parts.panes.browsing()),
             (1, false)
         );
         app.focus(true);
         app.parts.mouse.set_hot(paint::Target::Tab(0, false));
         app.tab();
         assert_eq!(
-            (app.parts.tabs.active, app.parts.files.browsing()),
+            (app.parts.panes.active, app.parts.panes.browsing()),
             (0, false)
         );
-    }
-
-    #[test]
-    fn carried_tab_goes_to_the_end_of_the_other_pane_and_takes_the_keys() {
-        // Одна панель: показанная вкладка уходит в новую правую, слева показана соседка.
-        let (mut tabs, mut panes, mut active) = (vec!['a', 'b', 'c'], Panes::default(), 1);
-        assert!(panes.move_to_other_pane(&mut tabs, &mut active, 1, None));
-        assert_eq!(tabs, ['a', 'c', 'b']);
-        assert_eq!((panes.cut, active, panes.other), (Some(2), 2, 1));
-        // Обратно: правая панель пустеет и закрывается.
-        assert!(panes.move_to_other_pane(&mut tabs, &mut active, 2, None));
-        assert_eq!(tabs, ['a', 'c', 'b']);
-        assert_eq!((panes.cut, active), (None, 2));
-        // В новую левую панель.
-        let (mut tabs, mut panes, mut active) = (vec!['a', 'b', 'c'], Panes::default(), 0);
-        assert!(panes.move_to_other_pane(&mut tabs, &mut active, 2, Some(false)));
-        assert_eq!(tabs, ['c', 'a', 'b']);
-        assert_eq!((panes.cut, active, panes.other), (Some(1), 0, 1));
-        // Вкладка левой панели без клавиш - в правую; правая сохраняет свою показанную.
-        let (mut tabs, mut panes, mut active) = (vec!['a', 'b', 'c', 'd'], split(2, 0), 3);
-        assert!(panes.move_to_other_pane(&mut tabs, &mut active, 1, None));
-        assert_eq!(tabs, ['a', 'c', 'd', 'b']);
-        assert_eq!((panes.cut, active, panes.other), (Some(1), 3, 0));
-        // В ту же сторону и из одной вкладки переносить некуда.
-        assert!(!panes.move_to_other_pane(&mut tabs, &mut active, 3, Some(true)));
-        let (mut tabs, mut panes, mut active) = (vec!['a'], Panes::default(), 0);
-        assert!(!panes.move_to_other_pane(&mut tabs, &mut active, 0, None));
-    }
-
-    #[test]
-    fn dropped_tab_takes_its_slot_in_its_own_or_the_other_pane() {
-        // Одна панель: вкладка a встаёт за c, показанной остаётся она.
-        let (mut tabs, mut panes, mut active) = (vec!['a', 'b', 'c', 'd'], Panes::default(), 0);
-        assert!(panes.drop_tab(&mut tabs, &mut active, 0, false, 3));
-        assert_eq!(tabs, ['b', 'c', 'a', 'd']);
-        assert_eq!((panes.cut, active), (None, 2));
-        // Влево, в начало ряда; бросок на своё же место ничего не меняет.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 3, false, 0));
-        assert_eq!(tabs, ['d', 'b', 'c', 'a']);
-        assert_eq!(active, 0);
-        assert!(!panes.drop_tab(&mut tabs, &mut active, 1, false, 1));
-        assert!(!panes.drop_tab(&mut tabs, &mut active, 1, false, 2));
-        // Бросок на правую часть при одной панели: вкладка одна в новой правой.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 1, true, 4));
-        assert_eq!(tabs, ['d', 'c', 'a', 'b']);
-        assert_eq!((panes.cut, active, panes.other), (Some(3), 3, 0));
-        // Из левой в правую перед b: правая показывает её, левая - свою d.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 1, true, 3));
-        assert_eq!(tabs, ['d', 'a', 'c', 'b']);
-        assert_eq!((panes.cut, active, panes.other), (Some(2), 2, 0));
-        // Порядок внутри правой панели не трогает левую.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 3, true, 2));
-        assert_eq!(tabs, ['d', 'a', 'b', 'c']);
-        assert_eq!((panes.cut, active, panes.other), (Some(2), 2, 0));
-        // Из правой в левую на её начало: клавиши уходят в левую, правая показывает c.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 2, false, 0));
-        assert_eq!(tabs, ['b', 'd', 'a', 'c']);
-        assert_eq!((panes.cut, active, panes.other), (Some(3), 0, 3));
-        // Последняя вкладка правой в середину левой: правая закрывается.
-        assert!(panes.drop_tab(&mut tabs, &mut active, 3, false, 1));
-        assert_eq!(tabs, ['b', 'c', 'd', 'a']);
-        assert_eq!((panes.cut, active), (None, 1));
     }
 }

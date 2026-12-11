@@ -65,7 +65,7 @@ impl App {
                 || *dir == self.parts.files.tree().root().join(".git")
                 || (self.parts.files.tree().nodes().iter())
                     .any(|node| node.open && node.path == dir)
-                || (self.parts.tabs.iter())
+                || (self.parts.texts.iter())
                     .any(|editor| editor.buffer().path().parent() == Some(dir))
         };
         let gone: Vec<&PathBuf> = dirs.iter().filter(|dir| !shown(dir)).collect();
@@ -92,7 +92,7 @@ impl App {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.
             let tabs: Vec<usize> = (sorted.tabs.iter())
-                .filter_map(|path| self.parts.tabs.index_of(path))
+                .filter_map(|path| self.parts.panes.index_of(path))
                 .collect();
             self.recheck_all(&tabs);
         }
@@ -124,7 +124,7 @@ impl App {
         }
         // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
         let targets: Vec<_> = (sorted.foreign.iter())
-            .filter(|path| self.parts.tabs.index_of(path).is_none())
+            .filter(|path| self.parts.panes.index_of(path).is_none())
             .map(|path| crate::lang::checks::Target {
                 path: path.clone(),
                 text: None,
@@ -144,7 +144,7 @@ impl App {
     /// Сверяет файлы вкладок `indexes` с диском одним фоновым потоком.
     pub(crate) fn recheck_all(&self, indexes: &[usize]) {
         let asked: Vec<_> = (indexes.iter())
-            .map(|&index| &self.parts.tabs[index])
+            .map(|&index| &self.parts.texts[&self.parts.panes[index]])
             // Стенограмму работающего чата ведёт сам чат: её вкладка полнее файла на диске.
             // Файл не в UTF-8 не перечитывается; картинка, PDF и архив сверяются.
             .filter(|editor| {
@@ -183,10 +183,10 @@ impl App {
 
     /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
     pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: DiskCheck) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        let dirty = self.parts.tabs[index].is_dirty();
+        let dirty = self.parts.texts[&self.parts.panes[index]].is_dirty();
         let (read, stamp) = match outcome {
             DiskCheck::Gone => {
                 self.parts.file_ops.disk_changed(path, DiskChange::Deleted);
@@ -226,7 +226,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.parts.tabs.shown()?;
+        let editor = self.parts.texts.at(self.parts.panes.shown())?;
         let disk = self.parts.file_ops.disk(editor.buffer().path())?;
 
         let name = editor
@@ -258,7 +258,7 @@ impl App {
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
     pub(crate) fn answer(&mut self, button: usize) {
-        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let path = editor.buffer().path().to_owned();
@@ -296,10 +296,14 @@ impl App {
         match next {
             AfterSave::Save(only) => self.write_files(only),
             AfterSave::Ask => {
-                let dirty = (self.parts.tabs.iter())
-                    .filter(|editor| editor.is_dirty())
-                    .map(|editor| editor.buffer().path().to_owned())
-                    .collect();
+                let dirty = (self
+                    .parts
+                    .texts
+                    .ordered(self.parts.panes.tabs())
+                    .into_iter())
+                .filter(|editor| editor.is_dirty())
+                .map(|editor| editor.buffer().path().to_owned())
+                .collect();
                 self.ask_unsaved(true, dirty);
             }
             AfterSave::Exit => {
@@ -328,7 +332,9 @@ impl App {
             only.as_ref()
                 .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
         };
-        let jobs: Vec<save::Job> = (self.parts.tabs.dirty_snapshots(chosen).into_iter())
+        let mut snapshots = self.parts.texts.dirty_snapshots(chosen);
+        snapshots.sort_by_key(|(snapshot, _)| self.parts.panes.index_of(snapshot.path()));
+        let jobs: Vec<save::Job> = (snapshots.into_iter())
             .map(|(snapshot, state)| save::Job {
                 known: self.parts.file_ops.stamp(snapshot.path()),
                 snapshot,
@@ -351,7 +357,7 @@ impl App {
 impl App {
     /// Щелчок по кодировке в строке статуса: меню "перечитать" и "сохранить" над ней.
     pub(crate) fn encoding_menu(&mut self) {
-        let Some(path) = self.parts.tabs.shown_path().map(PathBuf::from) else {
+        let Some(path) = self.parts.panes.shown().map(PathBuf::from) else {
             return;
         };
         let rows = [Text::RereadInEncoding, Text::SaveInEncoding]
@@ -363,10 +369,12 @@ impl App {
     /// Строка меню кодировки: список кодировок, в которые файл `path` перечитывается
     /// (`reread`) или сохраняется; нынешняя выбрана и отмечена галочкой.
     pub(crate) fn encodings_menu(&mut self, path: PathBuf, reread: bool) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        let mut now = self.parts.tabs[index].buffer().encoding();
+        let mut now = self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .encoding();
         let list: Vec<Encoding> = match reread {
             true => {
                 now = now.without_bom();
@@ -405,10 +413,10 @@ impl App {
 
     /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.
     pub(crate) fn reread_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        match self.parts.tabs[index].is_dirty() {
+        match self.parts.texts[&self.parts.panes[index]].is_dirty() {
             true => self.ask_reread(path, encoding),
             false => self.reread(path, encoding),
         }
@@ -417,10 +425,13 @@ impl App {
     /// Перечитывает файл `path` с диска в кодировке `encoding`: текст вкладки заменяется,
     /// правки пропадают. Байты, которые в ней не читаются, - отказ, вкладка остаётся как была.
     pub(crate) fn reread(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        let (state, proxy) = (self.parts.tabs[index].state(), self.proxy.clone());
+        let (state, proxy) = (
+            self.parts.texts[&self.parts.panes[index]].state(),
+            self.proxy.clone(),
+        );
         proxy.spawn(move || {
             let read = crate::infra::util::regular(&path, crate::infra::util::WHOLE)
                 .and_then(|()| Buffer::open_in(&path, Some(encoding)))
@@ -440,20 +451,24 @@ impl App {
     /// Сохраняет файл `path` в кодировке `encoding`: пункт меню кодировки и ответ на вопрос
     /// о знаке, которого нет в кодировке файла.
     pub(crate) fn save_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        self.parts.tabs.apply(index, Command::Encode(encoding));
+        self.parts
+            .texts
+            .apply(self.parts.panes.get(index), Command::Encode(encoding));
         self.save_files(vec![path]);
         self.redraw();
     }
 
     /// Запись файла `path` отказалась: знака `sign` нет в кодировке файла.
     pub(crate) fn unencodable(&mut self, path: PathBuf, sign: char) {
-        let Some(index) = self.parts.tabs.index_of(&path) else {
+        let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
-        let encoding = self.parts.tabs[index].buffer().encoding();
+        let encoding = self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .encoding();
         self.ask_unencodable(modal::Unencodable {
             path,
             sign,

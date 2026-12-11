@@ -43,6 +43,8 @@ pub(crate) struct Guard {
     pub(super) failure: Option<String>,
     /// Поток, пишущий файлы.
     writer: Option<std::thread::JoinHandle<()>>,
+    /// Вкладки, которые закроются после записи их файлов.
+    closing: Vec<PathBuf>,
 }
 
 /// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
@@ -58,6 +60,26 @@ fn merge(before: Scope, after: Scope) -> Scope {
 }
 
 impl Guard {
+    /// Вкладки файлов `paths` закроются, когда их файлы запишутся.
+    pub(crate) fn close_after_save(&mut self, paths: &[PathBuf]) {
+        self.closing.extend(paths.iter().cloned());
+    }
+
+    /// Вкладки, ждущие записи, чтобы закрыться.
+    pub(crate) fn take_closing(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.closing)
+    }
+
+    /// Вкладки `paths` закроются после записи.
+    pub(crate) fn close_after(&mut self, paths: Vec<PathBuf>) {
+        self.closing = paths;
+    }
+
+    /// Вкладки, ждавшие записи, больше не ждут: начата правка.
+    pub(crate) fn clear_closing(&mut self) {
+        self.closing.clear();
+    }
+
     /// Запись файлов идёт в потоке `writer`.
     pub(crate) fn writing(&mut self, writer: std::thread::JoinHandle<()>) {
         self.writer = Some(writer);

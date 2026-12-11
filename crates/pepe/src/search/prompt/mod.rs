@@ -195,8 +195,8 @@ mod tests {
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Type("b".into()));
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
         app.prompt_key(&pressed("X"));
         // Ctrl+Z в русской раскладке: Я на месте Z.

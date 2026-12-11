@@ -22,7 +22,7 @@ mod tests {
     #[test]
     fn link_under_cursor_is_found_for_ctrl_b_and_ctrl_click() {
         let (app, _events) = crate::app::tests::with_tab("a.md", "see https://example.com/x now");
-        let at = |column| link_at(&app.parts.tabs[0], Cursor { line: 0, column });
+        let at = |column| link_at(crate::app::tests::tab(&app, 0), Cursor { line: 0, column });
         assert_eq!(
             at(8).map(|(_, address)| address).as_deref(),
             Some("https://example.com/x")

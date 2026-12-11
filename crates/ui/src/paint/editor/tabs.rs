@@ -52,7 +52,7 @@ pub fn tab_row_top(row: usize, scale: f32) -> usize {
 
 impl Painter {
     /// Ширины вкладок: имя файла с отступами и местом знака закрытия.
-    pub(in crate::paint) fn tab_sizes(&mut self, scale: f32, tabs: &[Editor]) -> Vec<f32> {
+    pub(in crate::paint) fn tab_sizes(&mut self, scale: f32, tabs: &[&Editor]) -> Vec<f32> {
         let around = (TAB_LEFT + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale + Size::S16.width(scale);
 
         (tabs.iter())
@@ -65,7 +65,7 @@ impl Painter {
     pub fn tab_places(
         &mut self,
         scale: f32,
-        tabs: &[Editor],
+        tabs: &[&Editor],
         width: usize,
     ) -> Vec<(usize, f32, f32)> {
         let all = self.laid(scale, tabs, width, (None, None));
@@ -78,7 +78,7 @@ impl Painter {
     fn laid(
         &mut self,
         scale: f32,
-        tabs: &[Editor],
+        tabs: &[&Editor],
         width: usize,
         (dragged, gap): (Option<usize>, Option<(usize, f32)>),
     ) -> Vec<Option<(usize, f32, f32)>> {
@@ -116,7 +116,7 @@ impl Painter {
     pub fn tab_spread(
         &mut self,
         scale: f32,
-        tabs: &[Editor],
+        tabs: &[&Editor],
         width: usize,
         dragged: Option<usize>,
         gap: Option<(usize, f32)>,
@@ -142,7 +142,7 @@ impl Painter {
         &mut self,
         (x, y): (f64, f64),
         scale: f32,
-        tabs: &[Editor],
+        tabs: &[&Editor],
         (width, top): (usize, usize),
         dragged: Option<usize>,
     ) -> usize {
@@ -167,7 +167,7 @@ impl Painter {
     /// левый верх - `at`.
     pub fn tab_ghost(&mut self, canvas: &mut Canvas, scale: f32, editor: &Editor, at: (f32, f32)) {
         let theme = self.theme;
-        let width = self.tab_sizes(scale, std::slice::from_ref(editor))[0];
+        let width = self.tab_sizes(scale, &[editor])[0];
         let tab = crate::paint::size(TAB, scale);
         let place = Rect {
             left: at.0,
@@ -280,7 +280,7 @@ impl Painter {
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
-        tabs: &[Editor],
+        tabs: &[&Editor],
         (active, top, first): (usize, usize, usize),
         focused: bool,
         (shifts, hidden): (&[(f32, f32)], Option<usize>),
@@ -404,6 +404,7 @@ mod tests {
     fn dropped_tab_slot_is_before_the_tab_whose_middle_is_right_of_the_pointer() {
         let mut painter = Painter::new();
         let tabs = [editor("a", ""), editor("b", ""), editor("c", "")];
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         let places = painter.tab_places(1.0, &tabs, 5000);
         let (left, right) = (places[1].1, places[1].2);
         let slot = |painter: &mut Painter, x: f32, dragged| {
@@ -440,6 +441,7 @@ mod tests {
             editor("c", ""),
             editor("d", ""),
         ];
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         let wide = painter.tab_places(1.0, &tabs, 5000);
         let size: Vec<f32> = wide.iter().map(|&(_, left, right)| right - left).collect();
         let most = size.iter().copied().fold(0.0, f32::max);
@@ -485,6 +487,7 @@ mod tests {
                 .collect()
         };
         let tabs = named(&(0..9).collect::<Vec<_>>());
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         let wide = painter.tab_places(1.0, &tabs, 5000);
         let most = (wide.iter())
             .map(|&(_, left, right)| right - left)
@@ -494,7 +497,7 @@ mod tests {
         let width = (2.0 * pad + 3.0 * most + 3.0) as usize;
         let tab = crate::paint::size(TAB, 1.0) as f32;
         // Открытое место шириной вкладки "f9".
-        let spare = painter.tab_places(1.0, &named(&[9]), 5000)[0];
+        let spare = painter.tab_places(1.0, &[&named(&[9])[0]], 5000)[0];
         let room = spare.2 - spare.1;
         let shown = painter.tab_places(1.0, &tabs, width);
         for from in 0..3 {
@@ -509,7 +512,8 @@ mod tests {
                     let at = order.iter().position(|&index| index >= slot);
                     order.insert(at.unwrap_or(order.len()), 9);
                 }
-                let laid = painter.tab_places(1.0, &named(&order), width);
+                let laid = named(&order);
+                let laid = painter.tab_places(1.0, &laid.iter().collect::<Vec<_>>(), width);
                 let gap = slot.map(|slot| (slot, room));
                 let moved = painter.tab_spread(1.0, &tabs, width, Some(dragged), gap);
                 for (at, &index) in order.iter().enumerate().filter(|(_, index)| **index < 9) {
@@ -544,6 +548,7 @@ mod tests {
     fn rows_fill_in_order_whatever_row_the_shown_tab_is_in() {
         let mut painter = Painter::new();
         let tabs: Vec<_> = (0..8).map(|name| editor(&format!("f{name}"), "")).collect();
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         let wide = painter.tab_places(1.0, &tabs, 5000);
         let most = (wide.iter())
             .map(|&(_, left, right)| right - left)
@@ -600,6 +605,7 @@ mod tests {
     fn tab_is_found_by_the_width_of_its_name() {
         let mut painter = Painter::new();
         let tabs = [editor("ab.rs", ""), editor("c", "")];
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         // Имена файлов теста начинаются с общего префикса: ширина считается по полному имени.
         let name = tabs[0]
             .buffer()
@@ -679,6 +685,7 @@ mod tests {
     fn only_the_tab_under_the_pointer_gets_the_tip() {
         let mut painter = Painter::new();
         let tabs = [editor("a.rs", ""), editor("b.rs", "")];
+        let tabs: Vec<&Editor> = tabs.iter().collect();
         let area = Area {
             left: 0,
             top: 0,

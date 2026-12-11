@@ -79,9 +79,8 @@ pub(super) fn modals(
     if let Some(menu) = chrome.menu().filter(|menu| menu.window) {
         menu::paint_menu(painter, &mut whole, scale, menu);
     }
-    let tabs = parts.tabs;
-    if let Some((index, at)) = tabs.tab_animation().ghost
-        && let Some(editor) = tabs.get(index)
+    if let Some((index, at)) = parts.panes.tab_animation().ghost
+        && let Some(editor) = parts.tabs.get(index)
     {
         painter.tab_ghost(&mut whole, scale, editor, at);
     }

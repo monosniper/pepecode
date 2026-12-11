@@ -132,7 +132,9 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
     let text = color(&app, "text");
     assert_eq!(drawn::text_color(&in_tabs(&app, &list), "a.rs"), Some(text));
 
-    app.parts.tabs.apply(0, Command::Type("y".into()));
+    app.parts
+        .texts
+        .apply(app.parts.panes.get(0), Command::Type("y".into()));
     app.save_files(vec![dir.join("a.rs")]);
     loop {
         match events.recv_timeout(Duration::from_secs(5)).unwrap() {

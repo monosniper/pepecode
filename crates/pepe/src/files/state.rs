@@ -41,6 +41,9 @@ pub(crate) struct FileOps {
     pub(super) clip: Option<(Vec<PathBuf>, bool)>,
     /// Отмена и повтор действий с файлами.
     pub(super) history: crate::files::file_undo::History,
+    /// Кодировки вкладок прошлого сеанса: файл читается в ней.
+    // Т1ж: кодировки чтения - `Disk`.
+    pub(super) encodings: HashMap<PathBuf, pepe_core::Encoding>,
 }
 
 impl FileOps {
@@ -65,6 +68,16 @@ impl FileOps {
         self.stamps.remove(path);
     }
 
+    /// Кодировка, в которой открывается файл `path` вкладки прошлого сеанса; забывается.
+    pub(crate) fn resumed_encoding(&mut self, path: &Path) -> Option<pepe_core::Encoding> {
+        self.encodings.remove(path)
+    }
+
+    /// Кодировки вкладок прошлого сеанса.
+    pub(crate) fn resume_encodings(&mut self, encodings: HashMap<PathBuf, pepe_core::Encoding>) {
+        self.encodings = encodings;
+    }
+
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     pub(crate) fn answer_at(&self) -> Option<usize> {
         self.answer_at
@@ -83,8 +96,6 @@ impl FileOps {
 pub(crate) struct Files {
     /// Дерево файлов проекта; с пустым корнем проект не открыт и показан стартовый экран.
     pub(super) tree: Tree,
-    /// Клавиши принимает панель файлов, а не редактор.
-    pub(super) browsing: bool,
     /// Доезд и инерция прокрутки дерева.
     pub(super) scroller: Scroller,
     /// Ширина, с которой спрятанная панель покажется снова.
@@ -109,7 +120,6 @@ impl Default for Files {
     fn default() -> Self {
         Self {
             tree: Tree::new(PathBuf::new()),
-            browsing: false,
             scroller: Scroller::new(Instant::now()),
             restore_width: PANEL_WIDTH,
             drag: None,
@@ -126,11 +136,6 @@ impl Default for Files {
 impl Files {
     pub(crate) fn tree(&self) -> &Tree {
         &self.tree
-    }
-
-    /// Клавиши принимает панель файлов.
-    pub(crate) fn browsing(&self) -> bool {
-        self.browsing
     }
 
     /// Путь, показанный в дереве по просьбе: его строка видна выбранной без фокуса панели.

@@ -352,9 +352,10 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("redraw");
         let path = dir.join("redraw.png");
         std::fs::write(&path, "не картинка").unwrap();
-        app.parts
-            .tabs
-            .push(pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()));
+        crate::app::tests::add_tab(
+            &mut app,
+            pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()),
+        );
         app.recheck(0);
         let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
         let Event::File(FileEvent::Rechecked(checked, state, outcome)) = rechecked else {

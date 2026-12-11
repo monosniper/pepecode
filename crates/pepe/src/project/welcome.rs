@@ -8,7 +8,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::app::{Effect, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
     chrome::{busy::msg::BusyMsg, status::BackgroundWork},
-    editor::Tabs,
+    editor::Panes,
     files::Files,
     paint,
     project::{
@@ -184,6 +184,6 @@ impl Session {
 }
 
 /// На месте редактора стартовый экран: нет ни проекта, ни открытых файлов.
-pub(crate) fn is_welcome(files: &Files, tabs: &Tabs) -> bool {
-    !files.has_project() && tabs.is_empty()
+pub(crate) fn is_welcome(files: &Files, panes: &Panes) -> bool {
+    !files.has_project() && panes.is_empty()
 }

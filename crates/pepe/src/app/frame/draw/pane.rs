@@ -21,11 +21,11 @@ pub(super) fn editor(
     (viewers, chrome): (&mut Viewers, &Chrome),
 ) {
     let (scale, area) = (sheet.scale, sheet.layout.pane);
-    let tabs = parts.tabs;
-    let editor = tabs.get(tabs.active());
+    let (tabs, panes) = (&parts.tabs, parts.panes);
+    let editor = tabs.get(panes.active()).copied();
     let grepping = scene.grepping;
     let behind = match scene.from {
-        Some(index) => tabs.get(index),
+        Some(index) => tabs.get(index).copied(),
         None => editor.filter(|_| !grepping),
     };
     let mut pane = sheet.pixels.canvas(area);
@@ -147,9 +147,12 @@ pub(super) fn preview(
     scene: &Scene,
     parts: &ReadOnlyOwners,
 ) {
-    let tabs = parts.tabs;
     let area = sheet.layout.preview;
-    let Some(editor) = tabs.get(tabs.active()).filter(|_| area.width > 0) else {
+    let Some(editor) = parts
+        .texts
+        .at(parts.panes.shown())
+        .filter(|_| area.width > 0)
+    else {
         return;
     };
     let scale = sheet.scale;

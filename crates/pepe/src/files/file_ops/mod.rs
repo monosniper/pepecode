@@ -68,19 +68,19 @@ mod tests {
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
         let mut app = project();
-        app.parts.files.browsing = true;
+        app.parts.panes.set_browsing(true);
         app.file_op_done(FileOpResult::Created(
             PathBuf::from("/p/new.rs"),
             false,
             Vec::new(),
         ));
-        assert!(!app.parts.files.browsing);
+        assert!(!app.parts.panes.browsing());
     }
 
     #[test]
     fn moved_directory_takes_its_tabs_along() {
         let (mut app, _events) = crate::app::tests::with_tab("moved.rs", "fn a() {}\n");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.parts.file_ops.stamps.insert(path.clone(), (None, 7));
@@ -92,7 +92,7 @@ mod tests {
             undo: Vec::new(),
         });
         let moved = new.join(path.file_name().unwrap());
-        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         assert_eq!(app.parts.file_ops.stamps.get(&moved), Some(&(None, 7)));
         assert!(!app.parts.file_ops.stamps.contains_key(&path));
         assert!(app.parts.lang.text_facts(&path).is_none());
@@ -105,15 +105,13 @@ mod tests {
         let (clean, other) = (dir.join("gone.rs"), dir.join("edited.rs"));
         fs::write(&clean, "a\n").unwrap();
         fs::write(&other, "a\n").unwrap();
-        app.parts
-            .tabs
-            .push(Editor::new(Buffer::open(&clean).unwrap()));
+        crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&clean).unwrap()));
         let mut edited = Editor::new(Buffer::open(&other).unwrap());
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
-        app.parts.tabs.push(edited);
+        crate::app::tests::add_tab(&mut app, edited);
         app.file_op_done(FileOpResult::Trashed(dir.to_path_buf(), Vec::new()));
-        assert_eq!(app.parts.tabs.len(), 1);
-        assert_eq!(app.parts.tabs[0].buffer().path(), other);
+        assert_eq!(app.parts.panes.len(), 1);
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), other);
     }
 }

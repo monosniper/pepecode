@@ -174,9 +174,7 @@ mod tests {
     #[test]
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
-        app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Insert("b".into()));
+        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("b".into()));
         let chosen = Some(PathBuf::from("/pepe-chosen"));
         app.project(welcome::Project::Chosen {
             chosen,
@@ -184,7 +182,7 @@ mod tests {
         });
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
         assert!(!app.parts.files.has_project());
-        assert_eq!(app.parts.tabs.len(), 1);
+        assert_eq!(app.parts.panes.len(), 1);
     }
 
     /// Окно без проекта со стартовым экраном недавних `/a`, `/b`, `/c`; выбран `/b`.

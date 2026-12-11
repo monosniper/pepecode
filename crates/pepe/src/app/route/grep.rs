@@ -113,7 +113,7 @@ impl App {
             self.parts.files.tree().root().to_owned(),
             self.proxy.clone(),
         );
-        let encodings: scan::Encodings = (self.parts.tabs.iter())
+        let encodings: scan::Encodings = (self.parts.texts.iter())
             .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
             .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
             .map(|(path, encoding)| (path.to_owned(), encoding))
@@ -237,7 +237,7 @@ impl App {
 impl App {
     /// Окошко открылось: запоминается показанная вкладка.
     pub(crate) fn start_peek(&mut self) {
-        let from = self.parts.tabs.shown_path().map(Path::to_owned);
+        let from = self.parts.panes.shown().map(Path::to_owned);
         self.parts.find.start_peek(from);
     }
 
@@ -255,7 +255,7 @@ impl App {
         match peek
             .from
             .as_ref()
-            .and_then(|path| self.parts.tabs.index_of(path))
+            .and_then(|path| self.parts.panes.index_of(path))
         {
             Some(index) => self.show_tab(index),
             None => self.reset_for_shown_file(),
@@ -274,7 +274,7 @@ impl App {
         if let Some(stale) = stale {
             self.drop_if_clean(&stale);
         }
-        match self.parts.tabs.index_of(&path) {
+        match self.parts.panes.index_of(&path) {
             Some(index) => {
                 self.show_tab(index);
                 self.place_peek();
@@ -291,7 +291,7 @@ impl App {
 
     /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
     pub(crate) fn place_peek(&mut self) {
-        let shown = self.parts.tabs.shown_path().map(Path::to_owned);
+        let shown = self.parts.panes.shown().map(Path::to_owned);
         let Some((_, start, end)) = self.parts.find.take_peek_at(shown.as_deref()) else {
             return;
         };
@@ -310,13 +310,16 @@ impl App {
             ScrollAfter::Stay,
         );
         let rows = self.peek_rows() as f64;
-        if let Some(editor) = self.parts.tabs.shown() {
+        if let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) {
             let row = editor.row_at(start) as f64;
             let (top, left) = (editor.top(), editor.left());
+            self.parts.texts.apply(
+                self.parts.panes.shown(),
+                Command::Scroll(row - (rows / 3.0).floor() - top),
+            );
             self.parts
-                .tabs
-                .apply_shown(Command::Scroll(row - (rows / 3.0).floor() - top));
-            self.parts.tabs.apply_shown(Command::Shift(-left));
+                .texts
+                .apply(self.parts.panes.shown(), Command::Shift(-left));
         }
         self.redraw();
     }
@@ -365,7 +368,7 @@ impl App {
         let mut found = || {
             let scale = self.pane_frame()?.1;
             let peek = self.painter.hits().find(Target::Peek)?.rect;
-            let editor = self.parts.tabs.get(self.parts.tabs.active())?;
+            let editor = self.parts.texts.at(self.parts.panes.shown())?;
             let (x, y) = (
                 self.parts.mouse.window().x - f64::from(peek.left),
                 self.parts.mouse.window().y - f64::from(peek.top),
@@ -430,7 +433,7 @@ impl App {
         };
         let with = with.to_owned();
         let root = self.parts.files.tree().root().to_owned();
-        let open: HashMap<PathBuf, Snapshot> = (self.parts.tabs.iter())
+        let open: HashMap<PathBuf, Snapshot> = (self.parts.texts.iter())
             .map(|editor| editor.buffer())
             .filter(|buffer| buffer.is_supported() && ViewKind::of(buffer.path()).edits_text())
             .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
@@ -455,15 +458,23 @@ impl App {
         } = replaced;
         let (mut count, mut files) = (written.iter().sum::<usize>(), written.len());
         for (path, revision, swaps) in tabs {
-            let index = (self.parts.tabs.index_of(&path))
-                .filter(|&index| self.parts.tabs[index].buffer().revision() == revision);
+            let index = (self.parts.panes.index_of(&path)).filter(|&index| {
+                self.parts.texts[&self.parts.panes[index]]
+                    .buffer()
+                    .revision()
+                    == revision
+            });
             let Some(index) = index else {
                 let name = crate::infra::util::relative(&path, self.parts.files.tree().root());
                 failed.push(format!("{}: {}", name.display(), t(Text::ChangedMeanwhile)));
                 continue;
             };
             let swapped = swaps.len();
-            if self.parts.tabs.apply(index, Command::Replace(swaps)) {
+            if self
+                .parts
+                .texts
+                .apply(self.parts.panes.get(index), Command::Replace(swaps))
+            {
                 self.text_changed(index);
                 (count, files) = (count + swapped, files + 1);
             }

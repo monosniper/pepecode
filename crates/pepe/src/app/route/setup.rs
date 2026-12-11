@@ -347,7 +347,10 @@ impl App {
 
     /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
     pub(crate) fn configure(&mut self, index: usize) {
-        let text = self.parts.tabs[index].buffer().snapshot().text();
+        let text = self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .snapshot()
+            .text();
         if text == self.parts.chrome.setup().applied {
             return;
         }

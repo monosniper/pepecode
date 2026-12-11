@@ -39,7 +39,7 @@ impl App {
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
         self.parts.find.loaded(&path);
-        if let Some(index) = self.parts.tabs.index_of(&path) {
+        if let Some(index) = self.parts.panes.index_of(&path) {
             return self.activate(index);
         }
         self.begin(BackgroundWork::Opening);
@@ -48,7 +48,7 @@ impl App {
             self.begin(BackgroundWork::ReadingVideoFrame);
         }
         let proxy = self.proxy.clone();
-        let encoding = self.parts.tabs.resumed_encoding(&path);
+        let encoding = self.parts.file_ops.resumed_encoding(&path);
         crate::infra::guard::spawn("открытие файла", move || {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
@@ -94,7 +94,7 @@ impl App {
     /// которого это была, без вкладки не работает.
     pub(crate) fn not_loaded(&mut self, path: &Path, message: String) {
         self.parts.history.forget_target();
-        self.parts.tabs.forget_aside(path);
+        self.parts.panes.forget_aside(path);
         self.parts.history.unskip(path);
         self.claude(Claude::TabClosed(path.to_owned()));
         self.fail(message);
@@ -112,7 +112,7 @@ impl App {
             .as_ref()
             .and_then(|peek| peek.temporary.as_deref());
         let peeked = peeked == Some(path);
-        if self.parts.find.loaded(path) && !peeked && self.parts.tabs.index_of(path).is_none() {
+        if self.parts.find.loaded(path) && !peeked && self.parts.panes.index_of(path).is_none() {
             let path = path.to_owned();
             self.forget_path(&path);
             return;
@@ -130,7 +130,7 @@ impl App {
         if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
             self.parts.files.watch(&dir);
         }
-        let index = match self.parts.tabs.index_of(buffer.path()) {
+        let index = match self.parts.panes.index_of(buffer.path()) {
             Some(index) => index,
             None => self.open_tab(buffer),
         };
@@ -140,12 +140,13 @@ impl App {
     /// Прочитанный файл `buffer` встаёт новой вкладкой: место прошлого открытия, разбор,
     /// авторы строк, изменённые строки, замечания, кадр видео. Номер вкладки.
     fn open_tab(&mut self, buffer: Buffer) -> usize {
-        let at = self.parts.tabs.open_tab(Editor::new(buffer));
+        let at = self.parts.panes.open_tab(buffer.path().to_owned());
+        self.parts.texts.add(Editor::new(buffer));
         self.recall_placement(at);
         self.text_changed(at);
         self.ask_blame(at);
         self.ask_diff(at);
-        let path = self.parts.tabs[at].buffer().path().to_owned();
+        let path = self.parts.panes[at].to_owned();
         self.remap_problems(&path);
         if ViewKind::of(&path) == ViewKind::Video {
             self.parts.viewers.await_frame(path);
@@ -157,7 +158,7 @@ impl App {
     /// Файл вкладки `index` прочитан: сохранённое после сбоя, грамматика и сервер языка,
     /// показ, курсор на месте перехода, чат стенограммы, вкладка прошлого сеанса.
     fn shown_loaded(&mut self, index: usize) {
-        let path = self.parts.tabs[index].buffer().path().to_owned();
+        let path = self.parts.panes[index].to_owned();
         self.project(crate::project::welcome::Project::Rescue(
             crate::project::rescue::Rescue::Take(path),
         ));
@@ -167,7 +168,7 @@ impl App {
             self.prepare_server(language);
         }
         // Переход по истории и вкладки сеанса в историю не пишутся.
-        let path = self.parts.tabs[index].buffer().path().to_owned();
+        let path = self.parts.panes[index].to_owned();
         match self.parts.history.unskip(&path) {
             true => self.show_tab(index),
             false => self.activate(index),
@@ -175,22 +176,22 @@ impl App {
         self.place_caret_at_target();
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
-        let path = self.parts.tabs[index].buffer().path().to_owned();
+        let path = self.parts.panes[index].to_owned();
         let command = self.parts.chrome.settings().claude.clone();
         self.claude(Claude::ScriptShown(path, command));
         // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
         // была показана.
-        if let Some(shown) = self.parts.tabs.resumed_index() {
+        if let Some(shown) = self.parts.panes.resumed_index() {
             self.show_tab(shown);
         }
-        self.parts.tabs.regroup();
+        self.parts.panes.regroup();
         if !self.parts.busy.opening() {
-            self.parts.tabs.forget_resume();
+            self.parts.panes.forget_resume();
         }
     }
 
     pub(crate) fn activate(&mut self, index: usize) {
-        if index != self.parts.tabs.active() {
+        if index != self.parts.panes.active() {
             self.trace();
         }
         self.show_tab(index);
@@ -208,7 +209,7 @@ impl App {
     /// уходят в другую панель вместе с её рядами вкладок: прокрутка и число рядов каждой панели
     /// остаются при ней, раскладка - сразу по новой панели.
     pub(crate) fn show_tab(&mut self, index: usize) {
-        if self.parts.tabs.focus_tab(index) {
+        if self.parts.panes.focus_tab(index) {
             std::mem::swap(&mut self.split.tab_rows, &mut self.split.other_rows);
             self.halve();
         }
@@ -219,14 +220,14 @@ impl App {
 
     /// Следующая (`step` 1) или предыдущая (-1) вкладка своей панели по кругу.
     pub(crate) fn cycle(&mut self, step: isize) {
-        if let Some(index) = self.parts.tabs.cycled(step) {
+        if let Some(index) = self.parts.panes.cycled(step) {
             self.switch_tab(index);
         }
     }
 
     /// Закрывает вкладку; о файле с несохранёнными правками спрашивает окошко.
     pub(crate) fn close(&mut self, index: usize) {
-        if index < self.parts.tabs.len() {
+        if index < self.parts.panes.len() {
             self.close_tabs(|other| other == index);
         }
     }
@@ -234,13 +235,13 @@ impl App {
     /// Закрывает вкладки, номера которых подходят под `closes`. О вкладках с несохранёнными
     /// правками спрашивает окошко.
     pub(crate) fn close_tabs(&mut self, closes: impl Fn(usize) -> bool) {
-        let doomed: Vec<usize> = (0..self.parts.tabs.len())
+        let doomed: Vec<usize> = (0..self.parts.panes.len())
             .filter(|&index| closes(index))
             .collect();
         let mut dirty = Vec::new();
         for &index in doomed.iter().rev() {
-            match self.parts.tabs[index].is_dirty() {
-                true => dirty.push(self.parts.tabs[index].buffer().path().to_owned()),
+            match self.parts.texts[&self.parts.panes[index]].is_dirty() {
+                true => dirty.push(self.parts.panes[index].to_owned()),
                 false => self.remove_tab(index),
             }
         }
@@ -255,7 +256,7 @@ impl App {
     /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
     pub(crate) fn drop_tabs(&mut self, paths: &[PathBuf]) {
         for path in paths {
-            if let Some(index) = self.parts.tabs.index_of(path) {
+            if let Some(index) = self.parts.panes.index_of(path) {
                 self.remove_tab(index);
             }
         }
@@ -265,17 +266,17 @@ impl App {
     /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
     /// записи вкладки остаются.
     pub(crate) fn close_saved(&mut self, failed: bool) {
-        let closing = self.parts.tabs.take_closing();
+        let closing = self.parts.guard.take_closing();
         if failed {
             return;
         }
         let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
             self.parts
-                .tabs
+                .panes
                 .index_of(path)
-                .is_some_and(|index| !self.parts.tabs[index].is_dirty())
+                .is_some_and(|index| !self.parts.texts[&self.parts.panes[index]].is_dirty())
         });
-        self.parts.tabs.close_after(dirty);
+        self.parts.guard.close_after(dirty);
         if !clean.is_empty() {
             self.drop_tabs(&clean);
         }
@@ -284,7 +285,12 @@ impl App {
     /// Убирает вкладку `index` и всё, что помнилось о её файле, без вопроса о правках:
     /// вызывающий проверил. Номер показанной вкладки пересчитывается.
     pub(crate) fn remove_tab(&mut self, index: usize) {
-        let closed = self.parts.tabs.remove_tab(index);
+        let path = self.parts.panes.remove_tab(index);
+        let closed = self
+            .parts
+            .texts
+            .remove(&path)
+            .expect("текст вкладки открыт");
         let placement = crate::project::places::Placement::of(&closed);
         let path = closed.buffer().path().to_owned();
         self.project(crate::project::welcome::Project::Remember(path, placement));
@@ -308,14 +314,14 @@ impl App {
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
     pub(crate) fn reset_for_shown_file(&mut self) {
-        self.parts.tabs.stop_scrolling();
+        self.parts.texts.stop_scrolling();
         self.parts.mouse.reset_for_shown_file();
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
         if self.parts.find.asking(&[PromptKind::Find]) {
             self.dismiss();
         }
         self.parts.guard.acted();
-        self.parts.tabs.shown_changed();
+        self.parts.texts.shown_changed(self.parts.panes.shown());
         let over = self.parts.mouse.over_bar();
         self.parts.mouse.hover_bar(over);
         self.update_cursor_icon();
@@ -336,37 +342,32 @@ impl App {
             return false;
         };
         let scale = scale(window, self.split);
-        let len = self.parts.tabs.len();
+        let len = self.parts.panes.len();
+        let tabs = self.parts.texts.ordered(self.parts.panes.tabs());
         // Ширина полосы вкладок от числа их рядов не зависит.
         if let Some(other) = other_layout(window, self.split) {
-            let panes = self.parts.tabs.panes();
-            let span = panes.span(!panes.right(self.parts.tabs.active()), len);
+            let panes = self.parts.panes.sides();
+            let span = panes.span(!panes.right(self.parts.panes.active()), len);
             let shown = panes.other.saturating_sub(span.start);
             let (rows, row) = tab_row(
                 &mut self.painter,
                 scale,
-                &self.parts.tabs[span],
+                &tabs[span],
                 other.tabs.width,
                 shown,
             );
             let page = rows.min(paint::TAB_ROWS);
-            let top = tab_top(self.parts.tabs.panes().other_top, 0, rows, page, row);
-            self.parts.tabs.set_other_top(top);
+            let top = tab_top(self.parts.panes.sides().other_top, 0, rows, page, row);
+            self.parts.panes.set_other_top(top);
             self.split.other_rows = page;
         }
         let width = layout(window, self.split).tabs.width;
-        let own = self.parts.tabs.panes().own(self.parts.tabs.active(), len);
-        let shown = self.parts.tabs.active().saturating_sub(own.start);
-        let (rows, row) = tab_row(
-            &mut self.painter,
-            scale,
-            &self.parts.tabs[own],
-            width,
-            shown,
-        );
+        let own = self.parts.panes.sides().own(self.parts.panes.active(), len);
+        let shown = self.parts.panes.active().saturating_sub(own.start);
+        let (rows, row) = tab_row(&mut self.painter, scale, &tabs[own], width, shown);
         let page = rows.min(paint::TAB_ROWS);
         let top = tab_top(
-            self.parts.tabs.top(),
+            self.parts.panes.top(),
             shift,
             rows,
             page,
@@ -374,7 +375,7 @@ impl App {
         );
         self.split.tab_rows = page;
 
-        self.parts.tabs.set_top(top)
+        self.parts.panes.set_top(top)
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
@@ -393,9 +394,9 @@ impl App {
                         (hit.rect.left, hit.rect.top as f32)
                     });
                 self.switch_tab(index);
-                let index = self.parts.tabs.active();
+                let index = self.parts.panes.active();
                 self.parts
-                    .tabs
+                    .panes
                     .set_tab_drag(Some(crate::editor::panes::TabDrag {
                         index,
                         from: at,
@@ -415,9 +416,9 @@ impl App {
             // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
             crate::editor::scroll::WheelInput::Push(lines) if lines != 0.0 => lines.signum(),
             crate::editor::scroll::WheelInput::Push(_) => 0.0,
-            crate::editor::scroll::WheelInput::Drag(lines) => self.parts.tabs.swipe(lines),
+            crate::editor::scroll::WheelInput::Drag(lines) => self.parts.panes.swipe(lines),
             crate::editor::scroll::WheelInput::Release => {
-                self.parts.tabs.swipe_end();
+                self.parts.panes.swipe_end();
                 0.0
             }
         };

@@ -21,8 +21,8 @@ impl App {
         }
         let text = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|editor| editor.buffer().is_supported());
         if (ask == PromptKind::Find && !text)
             || (ask != PromptKind::Find && !self.parts.files.has_project())
@@ -30,7 +30,7 @@ impl App {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.
-        let selected = (self.parts.tabs.shown())
+        let selected = (self.parts.texts.at(self.parts.panes.shown()))
             .filter(|_| matches!(ask, PromptKind::Find | PromptKind::Grep))
             .and_then(one_line_selection);
         // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
@@ -201,7 +201,7 @@ impl App {
         let picked = self.picked_branch();
         self.dismiss();
         if let Some((name, remote)) = picked {
-            let dirty = self.parts.tabs.any_dirty();
+            let dirty = self.parts.texts.any_dirty();
             self.git(Git::Checkout {
                 name,
                 remote,

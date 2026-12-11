@@ -323,7 +323,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
         app.parts.viewers.set_preview(true);
         app.ask_preview();
-        let path = app.parts.tabs[0].buffer().path();
+        let path = app.parts.texts[&app.parts.panes[0]].buffer().path();
         assert!(
             app.parts.lang.text_facts[path].preview.is_some()
                 && !app.parts.viewers.preview_started()
@@ -333,7 +333,7 @@ mod tests {
     #[test]
     fn forgotten_syntax_leaves_no_signs_and_no_colors() {
         let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let known = app.parts.lang.text_facts.entry(path.clone()).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([])]));
         known.foldable = Arc::new(vec![(0, 1)]);
@@ -345,7 +345,7 @@ mod tests {
         }]);
         known.changes = Arc::new(vec![1]);
         assert!(known.forget_syntax() && !known.forget_syntax());
-        let decor = app.decor(&app.parts.tabs[0]);
+        let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert!(
             decor.foldable.is_empty()
                 && decor.contracts.is_empty()
@@ -357,9 +357,9 @@ mod tests {
     #[test]
     fn colors_below_an_edit_that_moves_lines_follow_their_text() {
         let (mut app, _events) = crate::app::tests::with_tab("follow.php", "<?php\n$a;\n$b;\n");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let class = |line: usize| syntax::Class(line as u8);
-        let buffer = app.parts.tabs[0].buffer();
+        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
         let known = app.parts.lang.text_facts.entry(path).or_default();
         let spans = (0..4).map(|line| Arc::from([(0, 2, class(line))]));
         (known.plain, known.plain_at) = (Some(Arc::new(spans.collect())), buffer.revision());
@@ -375,7 +375,7 @@ mod tests {
             tokens: tokens.collect(),
         });
         let line = |app: &App, line: usize| {
-            let decor = app.decor(&app.parts.tabs[0]);
+            let decor = app.decor(crate::app::tests::tab(app, 0));
             let tint = decor.tints.unwrap()[line].first().map(|span| span.2);
             let tokens = decor.tokens.expect("токены сдвинуты, а не сняты");
             let token = tokens.iter().find(|token| token.line == line);
@@ -383,7 +383,7 @@ mod tests {
             (tint, token.map(|token| token.class))
         };
         let apply = |app: &mut App, command| {
-            app.parts.tabs.apply(0, command);
+            crate::app::tests::tab_mut(app, 0).apply(command);
             app.text_changed(0);
         };
         let place = |line, column| pepe_core::Command::Place {
@@ -406,7 +406,7 @@ mod tests {
     fn line_marks_below_an_inserted_line_follow_their_text() {
         let source = "<?php\ninterface A\n{\n    function a();\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let at = |line, column| syntax::Place { line, column };
         let blame = Arc::new(crate::vcs::git::Blame {
             author: "А".into(),
@@ -414,7 +414,7 @@ mod tests {
             summary: String::new(),
             label: "А".into(),
         });
-        let old = app.parts.tabs[0].buffer().revision();
+        let old = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         let known = app.parts.lang.text_facts.entry(path.clone()).or_default();
         known.marks_at = Some(old);
         known.foldable = Arc::new(vec![(2, 4)]);
@@ -439,25 +439,27 @@ mod tests {
         app.parts.lang.problems.served.insert(1, served);
         app.remap_problems(&path);
         app.parts.review.set_blaming(true);
-        app.parts.tabs.apply(
-            0,
-            pepe_core::Command::Place {
-                cursor: pepe_core::Cursor { line: 0, column: 5 },
-                select: false,
-            },
-        );
-        app.parts.tabs.apply(0, pepe_core::Command::NewLine);
+        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Place {
+            cursor: pepe_core::Cursor { line: 0, column: 5 },
+            select: false,
+        });
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::NewLine);
         app.text_changed(0);
 
-        let decor = app.decor(&app.parts.tabs[0]);
+        let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert_eq!(*decor.foldable, [(3, 5)]);
         assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
         let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
         assert_eq!((signs, &*decor.changed), (vec![4], &vec![4]));
         assert_eq!(app.parts.lang.text_facts[&path].method_marks[0].line, 4);
-        let authors =
-            crate::lang::git_facts::authors(&app.parts.review, &app.parts.tabs, &app.parts.lang)
-                .expect("авторы сдвинуты, а не сняты");
+        let authors = crate::lang::git_facts::authors(
+            &app.parts.review,
+            app.parts.texts.at(app.parts.panes.shown()),
+            &app.parts.lang,
+        )
+        .expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
         let (underlines, starts) = &app.parts.lang.problems.underlined[&path];
         assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);
@@ -479,24 +481,22 @@ mod tests {
     #[test]
     fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
         let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let known = app.parts.lang.text_facts.entry(path).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([]); 3]));
-        let buffer = app.parts.tabs[0].buffer();
+        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
         known.tokens = Some(Tokens {
             revision: buffer.revision(),
             lines: buffer.line_count(),
             tokens: Arc::from([]),
         });
-        let tokens = |app: &App| app.decor(&app.parts.tabs[0]).tokens.is_some();
+        let tokens = |app: &App| app.decor(crate::app::tests::tab(app, 0)).tokens.is_some();
         assert!(tokens(&app));
         app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Type("b".into()));
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::Type("b".into()));
         assert!(tokens(&app));
-        app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Insert("\n".into()));
+        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("\n".into()));
         assert!(!tokens(&app));
     }
 }

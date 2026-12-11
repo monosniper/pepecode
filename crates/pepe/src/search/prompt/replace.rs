@@ -16,7 +16,7 @@ mod tests {
         app.parts.find.type_in(find);
         app.parts.find.type_replacement(with);
         let query = app.query().unwrap();
-        let snapshot = app.parts.tabs[0].buffer().snapshot();
+        let snapshot = app.parts.texts[&app.parts.panes[0]].buffer().snapshot();
         app.parts.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
         app.parts.find.found_in = snapshot.revision();
 
@@ -29,7 +29,7 @@ mod tests {
         app.switch(paint::SearchToggle::Regex);
         assert!(app.parts.find.flags.regex);
         let query = app.query().unwrap();
-        let snapshot = app.parts.tabs[0].buffer().snapshot();
+        let snapshot = app.parts.texts[&app.parts.panes[0]].buffer().snapshot();
         app.parts.find.found = Arc::new(snapshot.find(&query, || true).unwrap());
         app.replace_all();
         assert_eq!(crate::app::tests::text(&app), "<1> <2>\nb\n<3>\n");

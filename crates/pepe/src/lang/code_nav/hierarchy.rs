@@ -174,16 +174,16 @@ impl crate::lang::Lang {
         self.defs.hierarchy.asked(steps)
     }
 
-    /// Файлы `paths` изменились на диске: их типы (кроме открытых во вкладках `tabs`, их типы -
+    /// Файлы `paths` изменились на диске: их типы (кроме открытых `texts`, их типы -
     /// из текста) и вся иерархия забываются. `true` - было что забыть.
     pub(crate) fn forget_hierarchy<'a>(
         &mut self,
         paths: impl IntoIterator<Item = &'a Path>,
-        tabs: &crate::editor::Tabs,
+        texts: &crate::editor::Texts,
     ) -> bool {
         let known = &mut self.defs.hierarchy;
         let stale = (paths.into_iter())
-            .filter(|path| tabs.index_of(path).is_none())
+            .filter(|path| texts.get(path).is_none())
             .filter(|path| known.files.remove(*path).is_some())
             .count();
         if stale == 0 {
@@ -411,7 +411,7 @@ pub(crate) mod tests {
     /// `abilities`, которому вкладка уже сообщена.
     fn tab(abilities: ServerCapabilities) -> (App, Receiver<Event>, lsp::Program, PathBuf) {
         let (mut app, events) = crate::app::tests::with_tab("C.php", "<?php\n");
-        let root = app.parts.tabs[0]
+        let root = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
             .parent()
@@ -631,12 +631,21 @@ pub(crate) mod tests {
         let b = root.join("B.php");
         std::fs::write(&b, "<?php\nclass B\n{\n\n\n    function stop() {}\n}\n").unwrap();
         let buffer = pepe_core::Buffer::open(&b).unwrap();
-        app.parts.tabs.push(pepe_core::Editor::new(buffer));
+        app.parts
+            .panes
+            .push(app.parts.texts.push(pepe_core::Editor::new(buffer)));
         let mut mark = app.parts.lang.text_facts[&file].method_marks[1].clone();
         mark.targets.truncate(1);
         app.go_to_marked(mark, None);
-        assert_eq!(app.parts.tabs.shown_path(), Some(b.as_path()));
-        assert_eq!(app.parts.tabs.shown().unwrap().cursor(), at(5));
+        assert_eq!(app.parts.panes.shown(), Some(b.as_path()));
+        assert_eq!(
+            app.parts
+                .texts
+                .at(app.parts.panes.shown())
+                .unwrap()
+                .cursor(),
+            at(5)
+        );
         app.switch_tab(0);
         app.split.screen = Some(crate::editor::layout::Screen {
             width: 1000,

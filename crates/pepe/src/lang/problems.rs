@@ -8,9 +8,9 @@ use std::{
 };
 
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position};
-use pepe_core::Cursor;
+use pepe_core::{Cursor, Editor};
 
-use crate::{editor::Tabs, lang::text_analysis::moved};
+use crate::{editor::Texts, lang::text_analysis::moved};
 use crate::{lsp, paint::Start};
 
 impl crate::lang::Lang {
@@ -20,11 +20,11 @@ impl crate::lang::Lang {
     pub(crate) fn remerge_many<'a>(
         &mut self,
         files: impl IntoIterator<Item = &'a Path>,
-        tabs: &Tabs,
+        texts: &Texts,
     ) {
         let mut changed = false;
         for file in files {
-            changed |= self.merge(file, tabs);
+            changed |= self.merge(file, texts);
         }
         if changed {
             self.problems.flagged = Arc::new(flagged(&self.problems.merged));
@@ -35,8 +35,8 @@ impl crate::lang::Lang {
     /// хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его тексту;
     /// закрытому нужны только строки - для отметок в дереве. `true` - файл вошёл в список файлов
     /// с замечаниями, вышел или сменил худший уровень.
-    fn merge(&mut self, file: &Path, tabs: &Tabs) -> bool {
-        let buffer = tabs.index_of(file).map(|index| tabs[index].buffer());
+    fn merge(&mut self, file: &Path, texts: &Texts) -> bool {
+        let buffer = texts.get(file).map(Editor::buffer);
         let served = (self.problems.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
@@ -57,17 +57,17 @@ impl crate::lang::Lang {
         } else {
             self.problems.merged.insert(file.to_owned(), all);
         }
-        self.underline(file, tabs);
+        self.underline(file, texts);
 
         was != now
     }
 
     /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
     /// вкладки, по её тексту.
-    fn underline(&mut self, file: &Path, tabs: &Tabs) {
-        let index = tabs.index_of(file);
-        let lines = (index.zip(self.problems.merged.get(file))).map(|(index, problems)| {
-            let last = tabs[index].buffer().line_count().saturating_sub(1);
+    fn underline(&mut self, file: &Path, texts: &Texts) {
+        let editor = texts.get(file);
+        let lines = (editor.zip(self.problems.merged.get(file))).map(|(editor, problems)| {
+            let last = editor.buffer().line_count().saturating_sub(1);
 
             (underlines(problems, last), starts(problems, last))
         });
@@ -83,7 +83,7 @@ impl crate::lang::Lang {
         &mut self,
         file: &Path,
         moves: &[pepe_core::Change],
-        tabs: &Tabs,
+        texts: &Texts,
     ) -> bool {
         if moves.is_empty() {
             return false;
@@ -112,20 +112,20 @@ impl crate::lang::Lang {
             found = true;
         }
         if found {
-            self.remerge_many([file], tabs);
+            self.remerge_many([file], texts);
         }
 
         found
     }
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
-    pub(crate) fn remerge_all(&mut self, tabs: &Tabs) {
+    pub(crate) fn remerge_all(&mut self, texts: &Texts) {
         let files: HashSet<PathBuf> = (self.problems.merged.keys())
             .chain(self.problems.served.values().flat_map(HashMap::keys))
             .chain(self.checks.checked.keys())
             .cloned()
             .collect();
-        self.remerge_many(files.iter().map(PathBuf::as_path), tabs);
+        self.remerge_many(files.iter().map(PathBuf::as_path), texts);
     }
 
     /// Ошибки файла `file` от сервера с номером запуска `server` заменяют прежние ошибки этого
@@ -135,7 +135,7 @@ impl crate::lang::Lang {
         server: u64,
         file: &Path,
         problems: Vec<Problem>,
-        tabs: &Tabs,
+        texts: &Texts,
     ) {
         let served = self.problems.served.entry(server).or_default();
         if problems.is_empty() {
@@ -143,7 +143,7 @@ impl crate::lang::Lang {
         } else {
             served.insert(file.to_owned(), problems);
         }
-        self.remerge_many([file], tabs);
+        self.remerge_many([file], texts);
     }
 
     /// Начало первой ошибки (иначе - предупреждения) на строке `line` файла `file` с

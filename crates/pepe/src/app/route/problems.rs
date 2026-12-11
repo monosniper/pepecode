@@ -32,7 +32,7 @@ impl App {
 
     /// Сводит ошибки файлов `files`.
     pub(crate) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
-        self.parts.lang.remerge_many(files, &self.parts.tabs);
+        self.parts.lang.remerge_many(files, &self.parts.texts);
         self.redraw();
     }
 
@@ -41,7 +41,7 @@ impl App {
         if self
             .parts
             .lang
-            .follow_problems(file, moves, &self.parts.tabs)
+            .follow_problems(file, moves, &self.parts.texts)
         {
             self.redraw();
         }
@@ -49,7 +49,7 @@ impl App {
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(crate) fn remerge_all(&mut self) {
-        self.parts.lang.remerge_all(&self.parts.tabs);
+        self.parts.lang.remerge_all(&self.parts.texts);
         self.redraw();
     }
 
@@ -62,7 +62,7 @@ impl App {
         let problems = problems(params.diagnostics);
         self.parts
             .lang
-            .diagnosed(server, &file, problems, &self.parts.tabs);
+            .diagnosed(server, &file, problems, &self.parts.texts);
         self.redraw();
     }
 
@@ -72,7 +72,7 @@ impl App {
         let Target::Mark(line) = self.parts.mouse.hovered_target() else {
             return false;
         };
-        let editor = &self.parts.tabs[self.parts.tabs.active()];
+        let editor = &self.parts.texts[&self.parts.panes[self.parts.panes.active()]];
         let last = editor.buffer().line_count().saturating_sub(1);
         let Some(start) = self
             .parts
@@ -97,7 +97,7 @@ impl App {
             .pointed(self.parts.mouse.at().y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
-                let editor = self.parts.tabs.shown()?;
+                let editor = self.parts.texts.at(self.parts.panes.shown())?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
                 // там рисуется волна замечания к ней.
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
@@ -116,7 +116,7 @@ impl App {
 impl App {
     /// Текст вкладки `index` изменился или она открыта: проверка пойдёт, когда набор затихнет.
     pub(crate) fn check_soon(&mut self, index: usize) {
-        let Some(editor) = self.parts.tabs.get(index) else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.get(index)) else {
             return;
         };
         let path = editor.buffer().path();
@@ -128,7 +128,8 @@ impl App {
     pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
         let targets: Vec<checks::Target> = (paths.into_iter())
             .filter_map(|path| {
-                let editor = &self.parts.tabs[self.parts.tabs.index_of(&path)?];
+                let editor =
+                    &self.parts.texts[&self.parts.panes[self.parts.panes.index_of(&path)?]];
                 let text = editor.is_dirty().then(|| editor.buffer().snapshot());
                 Some(checks::Target { path, text })
             })
@@ -145,13 +146,17 @@ impl App {
         if self.parts.chrome.settings().checks.is_empty() || !self.parts.files.has_project() {
             return;
         }
-        let dirty: Vec<checks::Target> = (self.parts.tabs.iter())
-            .filter(|editor| editor.is_dirty())
-            .map(|editor| checks::Target {
-                path: editor.buffer().path().to_owned(),
-                text: Some(editor.buffer().snapshot()),
-            })
-            .collect();
+        let dirty: Vec<checks::Target> = (self
+            .parts
+            .texts
+            .ordered(self.parts.panes.tabs())
+            .into_iter())
+        .filter(|editor| editor.is_dirty())
+        .map(|editor| checks::Target {
+            path: editor.buffer().path().to_owned(),
+            text: Some(editor.buffer().snapshot()),
+        })
+        .collect();
         self.run_checks(dirty, true);
     }
 
@@ -171,7 +176,7 @@ impl App {
 
     /// Замечания проверок пришли: файлы, чьи замечания сменились, сводятся заново.
     pub(crate) fn checked(&mut self, checked: CheckResults) {
-        let touched = self.parts.lang.checked(checked, &self.parts.tabs);
+        let touched = self.parts.lang.checked(checked, &self.parts.texts);
         self.remerge_many(touched.iter().map(PathBuf::as_path));
     }
 }
@@ -180,11 +185,11 @@ impl App {
     /// Alt+Enter: спрашивает у сервера быстрые исправления у курсора показанной вкладки с
     /// замечаниями сервера под курсором. Сервер их не даёт - подсказка у курсора.
     pub(crate) fn offer_fixes(&mut self) {
-        let index = self.parts.tabs.active();
+        let index = self.parts.panes.active();
         let Some(editor) = self
             .parts
-            .tabs
-            .get(index)
+            .texts
+            .at(self.parts.panes.get(index))
             .filter(|editor| editor.buffer().is_supported())
         else {
             return;
@@ -238,7 +243,7 @@ impl App {
         if let Some(edit) = &fix.action.edit {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
-        if let Some(language) = self.language(self.parts.tabs.active()) {
+        if let Some(language) = self.language(self.parts.panes.active()) {
             self.parts
                 .lsp
                 .resolve_fix(language, fix.action, (asking.0, asking.1));
@@ -254,13 +259,16 @@ impl App {
 
     /// Показан файл `file` с текстом `revision`, а курсор (если `at`) - на том же месте.
     pub(crate) fn still_at(&self, file: &Path, revision: u64, at: Option<Cursor>) -> bool {
-        self.parts.tabs.shown().is_some_and(|editor| {
-            let buffer = editor.buffer();
+        self.parts
+            .texts
+            .at(self.parts.panes.shown())
+            .is_some_and(|editor| {
+                let buffer = editor.buffer();
 
-            buffer.path() == file
-                && buffer.revision() == revision
-                && at.is_none_or(|at| editor.cursor() == at)
-        })
+                buffer.path() == file
+                    && buffer.revision() == revision
+                    && at.is_none_or(|at| editor.cursor() == at)
+            })
     }
 
     /// Правки `edit` показанного файла `file` с текстом `revision` - одним шагом отмены; правки
@@ -269,7 +277,7 @@ impl App {
         if !self.still_at(file, revision, None) {
             return;
         }
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);

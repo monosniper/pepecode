@@ -25,7 +25,12 @@ impl App {
         (method, name, question): (Places, String, u64),
         at: Spot,
     ) {
-        let Some(cursor) = self.parts.tabs.shown().map(pepe_core::Editor::cursor) else {
+        let Some(cursor) = self
+            .parts
+            .texts
+            .at(self.parts.panes.shown())
+            .map(pepe_core::Editor::cursor)
+        else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
@@ -89,7 +94,7 @@ impl App {
     /// Читает в фоне строки кода мест `places` списка `id` (открытые во вкладках - из их
     /// текста): они приходят событием `PlaceLines`.
     pub(crate) fn read_places(&mut self, id: u64, places: &[(PathBuf, Cursor)], name: &str) {
-        let known = self.parts.tabs.known_lines(places);
+        let known = self.parts.texts.known_lines(places);
         let (places, name) = (places.to_vec(), name.chars().count());
         self.proxy.clone().spawn(move || {
             crate::app::Event::Chrome(ChromeEvent::PlaceLines(
@@ -103,7 +108,7 @@ impl App {
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (screen, editor) = (
             self.screen()?,
-            self.parts.tabs.get(self.parts.tabs.active())?,
+            self.parts.texts.at(self.parts.panes.shown())?,
         );
         let scale = scale(screen, self.split);
         let column = editor.row_column(cursor) as f64 - editor.left();

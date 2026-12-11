@@ -26,7 +26,13 @@ impl App {
         let (area, scale) = self.pane_frame()?;
         let at = (self.parts.mouse.at().x, y);
 
-        (self.painter).locate(at.0, at.1, area.height, scale, self.parts.tabs.shown()?)
+        (self.painter).locate(
+            at.0,
+            at.1,
+            area.height,
+            scale,
+            self.parts.texts.at(self.parts.panes.shown())?,
+        )
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
@@ -81,7 +87,7 @@ impl App {
         if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
             if self.parts.find.grepping()
-                && let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned)
+                && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
                 self.leave_grep(path, cursor, false);
             }
@@ -97,7 +103,7 @@ impl App {
     /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     pub(crate) fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return false;
         };
         let decor = self.signs(editor);
@@ -119,7 +125,7 @@ impl App {
 
     /// Знак у метода строки `line`: список методов родителя или наследников.
     fn method_sign_click(&mut self, line: usize) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let parsed = self.parts.lang.text_facts(editor.buffer().path());
@@ -179,7 +185,7 @@ impl App {
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(crate) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let end = Cursor {
@@ -207,7 +213,13 @@ impl App {
     pub(crate) fn under_pointer(&self) -> Option<Cursor> {
         let ((area, scale), at) = (self.pane_frame()?, self.parts.mouse.at());
 
-        (self.painter).cell(at.x, at.y, area.height, scale, self.parts.tabs.shown()?)
+        (self.painter).cell(
+            at.x,
+            at.y,
+            area.height,
+            scale,
+            self.parts.texts.at(self.parts.panes.shown())?,
+        )
     }
 }
 
@@ -220,7 +232,7 @@ impl App {
         let long_menu =
             (self.parts.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
         let zone = self.parts.mouse.zone();
-        let view = (self.parts.tabs.get(self.pane_under()))
+        let view = (self.parts.texts.at(self.parts.panes.get(self.pane_under())))
             .and_then(|editor| self.parts.viewers.view(editor.buffer().path()));
         let picture = view.is_some_and(|view| view.as_picture().is_some());
         let archive = view.is_some_and(|view| view.as_archive().is_some());
@@ -238,7 +250,7 @@ impl App {
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.parts.find.branch_popup() => WheelTarget::Hits,
-            _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) => {
+            _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 WheelTarget::Nothing
             }
             Zone::Pane if picture => WheelTarget::Picture,
@@ -345,19 +357,18 @@ impl App {
     pub(crate) fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         // Текст сдвинется под указателем: подсказка о слове уже не о том.
         self.hide_info();
-        let (tab, active) = (self.pane_under(), self.parts.tabs.active());
-        if tab >= self.parts.tabs.len() {
+        let (tab, active) = (self.pane_under(), self.parts.panes.active());
+        if tab >= self.parts.panes.len() {
             return;
         }
-        self.parts
-            .tabs
-            .set_scroll_target(Some(tab).filter(|&tab| tab != active));
+        let rolled = (tab != active).then(|| &self.parts.panes[tab]);
+        self.parts.texts.set_scroll_target(rolled);
         let now = Instant::now();
         let sideways = self.parts.mouse.modifiers().shift_key();
         match delta {
             // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
             MouseScrollDelta::LineDelta(across, along) => {
-                if self.parts.tabs.wheel_lines(across, along, sideways, now) {
+                if self.parts.texts.wheel_lines(across, along, sideways, now) {
                     self.redraw();
                 }
             }
@@ -369,7 +380,7 @@ impl App {
                     return;
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
-                self.parts.tabs.stop_glide_across();
+                self.parts.texts.stop_glide_across();
                 if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
                     self.redraw();
                 }
@@ -379,7 +390,11 @@ impl App {
                     return;
                 };
                 let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);
-                if self.parts.tabs.wheel_text(tab, wheel, now) {
+                if self
+                    .parts
+                    .texts
+                    .wheel_text(&self.parts.panes[tab], wheel, now)
+                {
                     self.redraw();
                 }
             }

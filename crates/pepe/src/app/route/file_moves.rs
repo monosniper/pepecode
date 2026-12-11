@@ -216,9 +216,9 @@ impl App {
 impl App {
     /// Ctrl+Z (`back`) и Ctrl+Shift+Z в дереве.
     pub(crate) fn undo_files(&mut self, back: bool) {
-        let tabs = &self.parts.tabs;
+        let texts = &self.parts.texts;
         let dirty = |path: &Path| {
-            (tabs.iter())
+            (texts.iter())
                 .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(path))
         };
         let record = match self.parts.file_ops.pick_undo(back, dirty) {

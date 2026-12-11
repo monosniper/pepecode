@@ -7,10 +7,9 @@ use pepe_core::Cursor;
 use crate::{
     app::App,
     editor::{
-        Tabs,
         layout::{layout, other_layout, scale},
         panes::{
-            Panes,
+            Panes, Sides,
             tab_drag::{Strip, TAB_DRAG_START},
         },
     },
@@ -20,15 +19,15 @@ use crate::{
 impl App {
     /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
     pub(crate) fn halve(&mut self) {
-        let other =
-            (self.parts.tabs.panes().shown_other()).and_then(|other| self.parts.tabs.get(other));
+        let other = (self.parts.panes.sides().shown_other())
+            .and_then(|other| self.parts.texts.at(self.parts.panes.get(other)));
         self.split.halves = other.map(|_| paint::PaneSplit {
-            share: self.parts.tabs.panes().share,
-            right: self.parts.tabs.panes().right(self.parts.tabs.active()),
+            share: self.parts.panes.sides().share,
+            right: self.parts.panes.sides().right(self.parts.panes.active()),
         });
         self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
         self.split.other_crumbs =
-            (self.parts.tabs.panes().shown_other()).is_some_and(|other| self.has_crumbs(other));
+            (self.parts.panes.sides().shown_other()).is_some_and(|other| self.has_crumbs(other));
         if let Some(halves) = self.split.halves {
             self.painter.side(halves.right);
         }
@@ -36,11 +35,11 @@ impl App {
 
     /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
     pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
-        let Some(other) = self.parts.tabs.panes().shown_other() else {
+        let Some(other) = self.parts.panes.sides().shown_other() else {
             return;
         };
         if right
-            .is_some_and(|right| right == self.parts.tabs.panes().right(self.parts.tabs.active()))
+            .is_some_and(|right| right == self.parts.panes.sides().right(self.parts.panes.active()))
         {
             return;
         }
@@ -59,9 +58,9 @@ impl App {
     /// `false` - `step` ничего не изменил.
     pub(crate) fn move_tab(
         &mut self,
-        step: impl FnOnce(&mut Panes, &mut Vec<pepe_core::Editor>, &mut usize) -> bool,
+        step: impl FnOnce(&mut Sides, &mut Vec<PathBuf>, &mut usize) -> bool,
     ) -> bool {
-        if !self.parts.tabs.rearrange(step) {
+        if !self.parts.panes.rearrange(step) {
             return false;
         }
         self.focus(false);
@@ -86,16 +85,16 @@ impl App {
     /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
     /// же, где клавиши, - вкладка переезжает. Номер вкладки после этого.
     pub(crate) fn aside_open(&mut self, index: usize) -> usize {
-        let path = self.parts.tabs[index].buffer().path().to_owned();
-        let asked = self.parts.tabs.take_aside(&path);
+        let path = self.parts.panes[index].to_owned();
+        let asked = self.parts.panes.take_aside(&path);
         if asked
-            && self.parts.tabs.panes().right(index)
-                == self.parts.tabs.panes().right(self.parts.tabs.active())
+            && self.parts.panes.sides().right(index)
+                == self.parts.panes.sides().right(self.parts.panes.active())
         {
             self.move_tab_to_other_pane(index, None);
         }
 
-        self.parts.tabs.index_of(&path).unwrap_or(index)
+        self.parts.panes.index_of(&path).unwrap_or(index)
     }
 
     /// Раскладка вслед за сменой показанной вкладки или панели: колонки, предпросмотр, ряды
@@ -117,7 +116,7 @@ impl App {
         let left = own.left.min(other.left) as f64;
         let room = (own.width + other.width) as f64;
         let share = ((x - left - gap / 2.0) / room.max(1.0)) as f32;
-        self.parts.tabs.set_share(share);
+        self.parts.panes.set_share(share);
         window.request_redraw();
     }
 
@@ -145,9 +144,11 @@ impl App {
         let (at, strips) = (self.pointer(), self.strips());
         let sheet = layout(window, self.split).sheet;
         let (scale, painter) = (scale(window, self.split), &mut self.painter);
-        let target =
-            |tabs: &Tabs, index| tabs.drop_target(&strips, at, scale, painter, sheet, index);
-        match self.parts.tabs.pull_drag(at, far, target) {
+        let texts = self.parts.texts.ordered(self.parts.panes.tabs());
+        let target = |panes: &Panes, index| {
+            panes.drop_target((&texts, &strips), at, scale, painter, sheet, index)
+        };
+        match self.parts.panes.pull_drag(at, far, target) {
             Some(true) => self.update_cursor_icon(),
             Some(false) => {}
             None => return,
@@ -167,21 +168,21 @@ impl App {
             return Vec::new();
         };
         let (len, right) = (
-            self.parts.tabs.len(),
-            self.parts.tabs.panes().right(self.parts.tabs.active()),
+            self.parts.panes.len(),
+            self.parts.panes.sides().right(self.parts.panes.active()),
         );
         let own = (
             layout(window, self.split).tabs,
             right,
-            self.parts.tabs.panes().span(right, len),
-            self.parts.tabs.top(),
+            self.parts.panes.sides().span(right, len),
+            self.parts.panes.top(),
         );
         let other = other_layout(window, self.split).map(|other| {
             (
                 other.tabs,
                 !right,
-                self.parts.tabs.panes().span(!right, len),
-                self.parts.tabs.panes().other_top,
+                self.parts.panes.sides().span(!right, len),
+                self.parts.panes.sides().other_top,
             )
         });
 
@@ -193,14 +194,13 @@ impl App {
         let scale = self.screen().map(|window| scale(window, self.split));
         let (strips, at) = (self.strips(), self.pointer());
 
-        self.parts
-            .tabs
-            .glide_tabs(now, &strips, scale, &mut self.painter, at)
+        let texts = self.parts.texts.ordered(self.parts.panes.tabs());
+        (self.parts.panes).glide_tabs(&texts, now, &strips, scale, &mut self.painter, at)
     }
 
     /// Отпускание кнопки бросает протянутую вкладку в цель.
     pub(crate) fn drop_dragged_tab(&mut self) {
-        let Some((index, right, slot, targeted)) = self.parts.tabs.dropped() else {
+        let Some((index, right, slot, targeted)) = self.parts.panes.dropped() else {
             return;
         };
         let moved = targeted
@@ -216,7 +216,7 @@ impl App {
     pub(crate) fn cancel_tab_drag(&mut self) {
         if self
             .parts
-            .tabs
+            .panes
             .take_tab_drag()
             .is_some_and(|drag| drag.moving)
         {

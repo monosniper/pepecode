@@ -265,9 +265,9 @@ mod tests {
         // Новый вопрос отменяет прежний.
         app.ask_signature(Call::Invoked);
         assert_eq!(asked(&mut app), 1);
-        let buffer = app.parts.tabs[0].buffer();
+        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
         let (file, revision) = (buffer.path().to_owned(), buffer.revision());
-        let cursor = app.parts.tabs[0].cursor();
+        let cursor = app.parts.texts[&app.parts.panes[0]].cursor();
         let answer = || help(json!({"signatures": [{"label": "f($a)"}]}));
         app.answered_signature((file.clone(), revision + 1, cursor), answer());
         assert!(app.parts.lang.signature.is_none(), "ответ о другом тексте");

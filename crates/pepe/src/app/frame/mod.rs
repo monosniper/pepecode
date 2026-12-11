@@ -72,13 +72,19 @@ impl App {
             .map(|(_, word)| word);
         let shown = self
             .parts
-            .tabs
-            .get(self.parts.tabs.active())
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.parts.find.found();
-            decor.note = crate::lang::git_facts::note(&self.parts.tabs, &self.parts.lang);
-            decor.changed = crate::lang::git_facts::changed(&self.parts.tabs, &self.parts.lang);
+            decor.note = crate::lang::git_facts::note(
+                self.parts.texts.at(self.parts.panes.shown()),
+                &self.parts.lang,
+            );
+            decor.changed = crate::lang::git_facts::changed(
+                self.parts.texts.at(self.parts.panes.shown()),
+                &self.parts.lang,
+            );
         }
 
         decor
@@ -89,11 +95,11 @@ impl App {
     pub(crate) fn caret_drawn(&self) -> bool {
         let text = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|editor| editor.buffer().is_supported());
 
-        text && !self.parts.files.browsing()
+        text && !self.parts.panes.browsing()
             && !self.parts.chrome.setup_shown()
             && (!self.parts.find.grepping() || self.parts.find.peeking())
     }
@@ -110,19 +116,24 @@ impl App {
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.animate_tabs(now);
-        let rolled = self.parts.tabs.rolled();
+        let (shown, other) = (self.parts.panes.shown(), self.parts.panes.shown_other());
+        let rolled = self.parts.texts.rolled(shown, other);
+        let rolled = rolled.as_deref();
         // Сколько колонок вкладки уходит за край: столько можно листать вбок.
-        let room = self.sheet(rolled).and_then(|(area, scale)| {
-            let editor = self.parts.tabs.get(rolled)?;
-            let visible = self.painter.text_columns(area.width, scale, editor);
+        let index = rolled.and_then(|path| self.parts.panes.index_of(path));
+        let room = index
+            .and_then(|index| self.sheet(index))
+            .and_then(|(area, scale)| {
+                let editor = self.parts.texts.at(rolled)?;
+                let visible = self.painter.text_columns(area.width, scale, editor);
 
-            Some(editor.buffer().longest_line() as f64 - visible)
-        });
+                Some(editor.buffer().longest_line() as f64 - visible)
+            });
         let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
-        let text = (self.parts.tabs.shown()).is_some_and(|editor| editor.buffer().is_supported());
-        self.parts
-            .tabs
-            .glide(now, (rolled, room), (held, text), bar_alpha);
+        let shown = self.parts.panes.shown();
+        let text =
+            (self.parts.texts.at(shown)).is_some_and(|editor| editor.buffer().is_supported());
+        (self.parts.texts).glide(now, (rolled, room), (shown, held, text), bar_alpha);
 
         gliding
     }
@@ -130,25 +141,28 @@ impl App {
     /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
     /// ряды вкладок.
     pub(crate) fn derive(&mut self) {
-        let blamed =
-            crate::lang::git_facts::authors(&self.parts.review, &self.parts.tabs, &self.parts.lang)
-                .is_some();
+        let blamed = crate::lang::git_facts::authors(
+            &self.parts.review,
+            self.parts.texts.at(self.parts.panes.shown()),
+            &self.parts.lang,
+        )
+        .is_some();
         self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
         // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
         let previewed = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview =
             self.parts.viewers.preview_shown() && previewed && !self.parts.find.grepping();
         self.split.viewer = self.viewing();
         self.split.crumbs =
-            !self.parts.find.grepping() && self.has_crumbs(self.parts.tabs.active());
+            !self.parts.find.grepping() && self.has_crumbs(self.parts.panes.active());
         self.split.island = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|editor| crate::viewers::preview::is_table(editor.buffer().path()));
         self.halve();
         self.slide_tabs(0, false);
@@ -156,12 +170,12 @@ impl App {
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     pub(crate) fn bar(&self, now: Instant) -> u32 {
-        if self.parts.tabs.shown().is_none() {
+        if self.parts.texts.at(self.parts.panes.shown()).is_none() {
             return 0;
         }
         let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
 
-        bar_alpha(held, self.parts.tabs.scrolled().map(|at| now - at))
+        bar_alpha(held, self.parts.texts.scrolled().map(|at| now - at))
     }
 
     /// Кадр анимации картинки `path` сейчас и сколько ему ещё стоять; `None` - не анимация.

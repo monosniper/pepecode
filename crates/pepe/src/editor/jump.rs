@@ -271,8 +271,8 @@ mod tests {
     fn travel_to_closed_file_and_back() {
         let (mut app, _events) = with_tab("here.txt", "x\n");
         let here = (
-            app.parts.tabs.list[0].buffer().path().to_owned(),
-            app.parts.tabs.list[0].cursor(),
+            app.parts.panes[0].to_owned(),
+            crate::app::tests::tab(&app, 0).cursor(),
         );
         let far = read("far.txt");
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(app.parts.history.forward, vec![here.clone()]);
         assert!(app.parts.history.back.is_empty());
         app.go_back_or_forward(false);
-        assert_eq!(app.parts.tabs.active, 0);
+        assert_eq!(app.parts.panes.active, 0);
         assert_eq!(app.parts.history.back, vec![there]);
         assert!(app.parts.history.forward.is_empty());
     }
@@ -293,26 +293,31 @@ mod tests {
         let far = read("far.txt");
         let path = far.path().to_owned();
         app.go_aside(path.clone(), Some(Cursor { line: 2, column: 0 }), false);
-        assert!(app.parts.tabs.panes.aside.is_some() && app.parts.history.jump_target.is_some());
+        assert!(app.parts.panes.sides.aside.is_some() && app.parts.history.jump_target.is_some());
         // Тот же файл открыт из дерева, пока прежний переход ещё читается.
         app.open_file(path.clone());
-        assert!(app.parts.tabs.panes.aside.is_none() && app.parts.history.jump_target.is_none());
+        assert!(app.parts.panes.sides.aside.is_none() && app.parts.history.jump_target.is_none());
         app.show(far);
-        assert_eq!(app.parts.tabs.list[app.parts.tabs.active].cursor().line, 0);
-        assert!(!app.parts.files.browsing());
+        assert_eq!(
+            crate::app::tests::tab(&app, app.parts.panes.active)
+                .cursor()
+                .line,
+            0
+        );
+        assert!(!app.parts.panes.browsing());
     }
 
     #[test]
     fn changed_line_hop_is_a_jump_back_and_forth() {
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
-        let path = app.parts.tabs.list[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         app.parts.lang.changed_lines(path, vec![2]);
         app.jump_to_change(1);
-        assert_eq!(app.parts.tabs.list[0].cursor().line, 2);
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
         app.go_back_or_forward(true);
-        assert_eq!(app.parts.tabs.list[0].cursor().line, 0);
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 0);
         app.go_back_or_forward(false);
-        assert_eq!(app.parts.tabs.list[0].cursor().line, 2);
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
     }
 
     #[test]
@@ -334,7 +339,7 @@ mod tests {
         });
         app.show(a);
         app.show(b);
-        assert_eq!(app.parts.tabs.active, 0);
+        assert_eq!(app.parts.panes.active, 0);
         assert!(app.parts.history.back.is_empty());
     }
 
@@ -364,12 +369,12 @@ mod tests {
         app.show(a);
         let tabs: Vec<_> = app
             .parts
-            .tabs
-            .list
+            .panes
+            .tabs()
             .iter()
-            .map(|tab| tab.buffer().path())
+            .map(PathBuf::as_path)
             .collect();
         assert_eq!(tabs, paths);
-        assert_eq!(app.parts.tabs.active, 1);
+        assert_eq!(app.parts.panes.active, 1);
     }
 }

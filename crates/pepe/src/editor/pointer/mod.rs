@@ -48,18 +48,6 @@ impl<T: PartialEq> Clicks<T> {
     }
 }
 
-impl crate::editor::Tabs {
-    /// Доезды прокрутки листают вкладку другой панели `rolled` (`None` - вкладку с клавишами);
-    /// доезд, начатый в другой вкладке, прерывается.
-    pub(crate) fn set_scroll_target(&mut self, rolled: Option<usize>) {
-        if self.scroll_target != rolled {
-            self.scroller.stop();
-            self.horizontal_scroller.stop();
-            self.scroll_target = rolled;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

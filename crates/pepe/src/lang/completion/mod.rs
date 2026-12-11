@@ -290,7 +290,7 @@ mod tests {
         });
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
         let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
-        let file = app.parts.tabs[0].buffer().path().to_owned();
+        let file = app.parts.panes[0].to_owned();
         let service = crate::lsp::language_servers::Service {
             server,
             ready: true,

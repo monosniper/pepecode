@@ -32,7 +32,7 @@ impl App {
     /// которых не было), вкладки подсвечиваются снова.
     pub(crate) fn restart_highlighting(&mut self) {
         (self.parts.lang).restart_parsing(highlighter(&self.proxy), piece_colorer(&self.proxy));
-        for index in 0..self.parts.tabs.len() {
+        for index in 0..self.parts.panes.len() {
             self.highlight(index);
         }
     }
@@ -40,7 +40,7 @@ impl App {
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let language = Language::of(buffer.path())
             .filter(|language| self.parts.chrome.settings().languages[language.module()]);
 
@@ -51,7 +51,7 @@ impl App {
     /// потоку подсветки (цвета приходят событием `Highlighted`; файл выключенного языка и файл
     /// больше порога остаются без цветов), языковому серверу и на проверку.
     pub(crate) fn text_changed(&mut self, index: usize) {
-        if !ViewKind::of(self.parts.tabs[index].buffer().path()).edits_text() {
+        if !ViewKind::of(self.parts.texts[&self.parts.panes[index]].buffer().path()).edits_text() {
             return;
         }
         self.follow_text(index);
@@ -65,7 +65,7 @@ impl App {
     /// замечания, авторы, изменённые строки, подсказки в коде) едет вслед за правками до ответов
     /// о нём.
     pub(crate) fn follow_text(&mut self, index: usize) {
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let path = buffer.path().to_owned();
         let moves = self.parts.lang.follow(buffer);
         self.follow_problems(&path, &moves);
@@ -78,8 +78,8 @@ impl App {
     pub(crate) fn ask_preview(&mut self) {
         let Some(buffer) = self
             .parts
-            .tabs
-            .get(self.parts.tabs.active())
+            .texts
+            .at(self.parts.panes.shown())
             .map(pepe_core::Editor::buffer)
         else {
             return;
@@ -103,7 +103,7 @@ impl App {
 
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
-        if self.parts.tabs.index_of(&path).is_some() {
+        if self.parts.panes.index_of(&path).is_some() {
             self.parts.lang.previewed(path, ready);
         }
         self.redraw();
@@ -112,10 +112,10 @@ impl App {
     /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
     /// разбором.
     pub(crate) fn highlight(&mut self, index: usize) {
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let Some(language) = self.language(index) else {
             let had = self.parts.lang.forget_syntax(buffer.path());
-            if had && index == self.parts.tabs.active() {
+            if had && index == self.parts.panes.active() {
                 self.redraw();
             }
             return;
@@ -138,7 +138,7 @@ impl App {
         // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
         let Some(index) = self
             .parts
-            .tabs
+            .panes
             .index_of(&path)
             .filter(|&index| self.language(index).is_some())
         else {
@@ -146,11 +146,13 @@ impl App {
         };
         match colored {
             Ok(parsed) => {
-                self.parts
-                    .lang
-                    .colored(self.parts.tabs[index].buffer(), revision, parsed);
+                self.parts.lang.colored(
+                    self.parts.texts[&self.parts.panes[index]].buffer(),
+                    revision,
+                    parsed,
+                );
                 self.follow_text(index);
-                if index == self.parts.tabs.active() {
+                if index == self.parts.panes.active() {
                     self.redraw();
                 }
             }
@@ -166,11 +168,13 @@ impl App {
         tokens: Vec<crate::lang::semantic_tokens::Token>,
     ) {
         let Some(index) =
-            (self.parts.tabs.index_of(&file)).filter(|&index| self.language(index).is_some())
+            (self.parts.panes.index_of(&file)).filter(|&index| self.language(index).is_some())
         else {
             return;
         };
-        let lines = self.parts.tabs[index].buffer().line_count();
+        let lines = self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .line_count();
         let tokens = Tokens {
             revision,
             lines,
@@ -178,7 +182,7 @@ impl App {
         };
         self.parts.lang.tokens_arrived(file, tokens);
         self.follow_text(index);
-        if index == self.parts.tabs.active() {
+        if index == self.parts.panes.active() {
             self.redraw();
         }
     }
@@ -199,8 +203,8 @@ impl App {
             .is_some_and(|menu| menu.completing());
         let Some(editor) = self
             .parts
-            .tabs
-            .get(self.parts.tabs.active())
+            .texts
+            .at(self.parts.panes.shown())
             .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
         else {
             return self.close_completion();
@@ -209,7 +213,7 @@ impl App {
         let typing = TypedPrefix::of(editor);
         let (before, prefix) = (&typing.before, &typing.prefix);
         let dot =
-            self.language(self.parts.tabs.active()) != Some(crate::lang::syntax::Language::Php);
+            self.language(self.parts.panes.active()) != Some(crate::lang::syntax::Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
         // Ввод без слова перед курсором и без знака обращения к члену список закрывает.
         if prefix.is_empty() && !triggered || typed.is_none() && !open {
@@ -221,8 +225,10 @@ impl App {
         // слова файла.
         let mut items = self.parts.chrome.take_completion_items(&file, cursor.line);
         if !asked {
-            items =
-                (self.parts.lang).near_words(&self.parts.tabs[self.parts.tabs.active()], prefix);
+            items = (self.parts.lang).near_words(
+                &self.parts.texts[&self.parts.panes[self.parts.panes.active()]],
+                prefix,
+            );
         }
         self.show_completion(file, items, typing);
     }
@@ -234,7 +240,7 @@ impl App {
         revision: u64,
         result: Option<CompletionResponse>,
     ) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -262,7 +268,7 @@ impl App {
         mut items: Vec<Item>,
         typing: TypedPrefix,
     ) {
-        let editor = &self.parts.tabs[self.parts.tabs.active()];
+        let editor = &self.parts.texts[&self.parts.panes[self.parts.panes.active()]];
         let cursor = editor.cursor();
         let TypedPrefix {
             before,
@@ -278,10 +284,15 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = self
-            .parts
-            .lang
-            .phrases(&self.parts.tabs, key, &before, &prefix);
+        let found = self.parts.lang.phrases(
+            (
+                &self.parts.texts.ordered(self.parts.panes.tabs()),
+                self.parts.panes.active(),
+            ),
+            key,
+            &before,
+            &prefix,
+        );
         let items: Vec<Item> = found.into_iter().chain(items).collect();
         let line = cursor.line;
         let at = self.spot(Cursor {
@@ -331,7 +342,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let Some(insertion) = insertion(editor, &completing, item) else {
