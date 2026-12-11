@@ -218,7 +218,7 @@ pub(crate) fn caret_drawn(parts: &Parts) -> bool {
 
     text && !parts.panes.browsing()
         && !parts.chrome.setup_shown()
-        && (!parts.prompt.grepping() || parts.search.peeking(true))
+        && (!parts.prompt.grepping() || !parts.prompt.typing())
 }
 
 /// Счётчик окошка поиска в файле: номер выделенного вхождения (от нуля) и число вхождений.
@@ -323,6 +323,11 @@ pub(crate) fn left_pane_width(parts: &Parts, screen: Screen) -> Option<usize> {
     };
 
     Some((left.width as f32 / scale(parts, screen)).round() as usize)
+}
+
+/// Строк списка окошка поиска по проекту: оно посреди области текста панели с клавишами.
+pub(crate) fn finder_page(geometry: &Geometry) -> usize {
+    paint::grep_rows(geometry.scale as f32, geometry.pane.0.height)
 }
 
 /// Строк дерева в панели файлов: её высота без шапки (`head` - она есть) и подвала.

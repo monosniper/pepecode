@@ -158,11 +158,9 @@ impl App {
 
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
     pub(crate) fn animate_lists(&mut self, now: Instant) -> bool {
-        let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
         let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
-        gliding |= self.parts.search.animate_grep(now, page);
         gliding |= self.parts.popup.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
         gliding | self.parts.files.animate_scroll(now, tree_page)

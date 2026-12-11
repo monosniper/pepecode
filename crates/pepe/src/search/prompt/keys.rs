@@ -166,9 +166,12 @@ impl Prompt {
         true
     }
 
-    /// Клавиши строки поиска в файле - у текста (`text`) или у её поля; `true` - сменились.
+    /// Клавиши строки поиска в файле или окошка поиска по проекту - у текста под ней или
+    /// предпросмотра (`text`) или у её поля; `true` - сменились.
     pub(super) fn keys_in_text(&mut self, text: bool) -> bool {
-        let Some(prompt) = (self.line_mut()).filter(|prompt| prompt.ask == PromptKind::Find) else {
+        let Some(prompt) = (self.line_mut())
+            .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
+        else {
             return false;
         };
 

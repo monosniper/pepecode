@@ -96,7 +96,6 @@ impl App {
         if self.input_click()
             || self.branch_click()
             || self.find_press()
-            || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
             || self.view_press()
         {
@@ -123,22 +122,33 @@ impl App {
         false
     }
 
-    /// Нажатие на кнопку окошка поиска в файле или по проекту: шаг по найденному, закрытие,
-    /// поле замены, замена, переключатели, флажки файлов. `true` - нажатие досталось кнопке.
+    /// Нажатие на окошко поиска: кнопки, переключатели, флажки, строки списка, предпросмотр,
+    /// поле; мимо окошка по проекту - оно закрыто, нажатие идёт дальше. `true` - взято.
     fn find_press(&mut self) -> bool {
         use paint::{FindButton, Target};
+        let grepping = self.parts.prompt.grepping();
         match self.parts.mouse.hovered_target() {
             Target::Find(FindButton::Previous) => self.send(SearchMsg::Jump(-1)),
             Target::Find(FindButton::Next) => self.send(SearchMsg::Jump(1)),
             Target::Find(FindButton::Close) => self.dismiss(),
             Target::Find(FindButton::Expand) => self.send(PromptMsg::ToggleReplace),
             Target::Find(FindButton::Replace) => self.send(SearchMsg::ReplaceOne),
-            Target::Find(FindButton::ReplaceAll) if self.parts.prompt.grepping() => {
-                self.replace_project();
-            }
             Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
             Target::Switch(switch) => self.switch_search(switch),
-            Target::Check(row) => self.check_file(row),
+            Target::Check(row) => self.send(SearchMsg::Check(row)),
+            Target::Peek if grepping => return self.peek_click(),
+            Target::Line(row) if grepping => {
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::KeysTo { field: true });
+                self.send(SearchMsg::LinePress { row, shift });
+            }
+            _ if grepping && self.parts.mouse.zone() == Zone::Float => {
+                self.send(PromptMsg::KeysTo { field: true });
+            }
+            _ if grepping => {
+                self.dismiss();
+                return false;
+            }
             _ => return false,
         }
 

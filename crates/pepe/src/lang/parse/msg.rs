@@ -1,11 +1,14 @@
-//! Сообщения `Parse`: ответы о тексте файла с номером.
+//! Сообщения `Parse`: ответы о тексте файла с номером, цвета кусков кода файлов.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::app::ask::{Message, Ticket};
-use crate::lang::{parse::semantic_tokens::Token, syntax::ParseResult};
+use crate::lang::{
+    parse::semantic_tokens::Token,
+    syntax::{Colors, ParseResult},
+};
 
-/// Сообщение `Parse`: ответы о тексте файла с номером.
+/// Сообщение `Parse`: ответы о тексте файла с номером, цвета кусков кода файлов.
 #[derive(Debug)]
 pub(crate) enum ParseMsg {
     /// Цвета от своего потока подсветки либо текст ошибки.
@@ -14,6 +17,14 @@ pub(crate) enum ParseMsg {
     Tokens(PathBuf, u64, Vec<Token>),
     /// Поставлены грамматики: подсветка заново.
     Restart,
+    /// Кускам кода файлов `files` вне файла (строки поиска по проекту, списка мест) нужны
+    /// цвета разбора всего файла; `from_tabs` - куски взяты из открытых текстов, а не с диска.
+    Color {
+        files: Vec<PathBuf>,
+        from_tabs: bool,
+    },
+    /// Свой поток цветов: цвета строк файла на диске.
+    FileColored(PathBuf, Arc<Colors>),
 }
 
 impl Message for ParseMsg {

@@ -14,8 +14,6 @@ pub(crate) struct PreviewTab {
     pub(crate) from: Option<PathBuf>,
     /// Временная вкладка предпросмотра: файл, который открыл предпросмотр.
     pub(crate) temporary: Option<PathBuf>,
-    /// Клавиши у редактора предпросмотра, а не у строки ввода.
-    pub(crate) focused: bool,
     /// Идёт протяжка выделения в предпросмотре.
     pub(crate) dragging: bool,
     /// Нажатия подряд в одно место предпросмотра.
@@ -23,10 +21,6 @@ pub(crate) struct PreviewTab {
 }
 
 impl crate::search::Search {
-    /// Клавиши у редактора предпросмотра; `grepping` - окошко поиска по проекту открыто.
-    pub(crate) fn peeking(&self, grepping: bool) -> bool {
-        grepping && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
-    }
     /// Кнопка мыши отпущена: протяжка в предпросмотре закончена.
     pub(crate) fn peek_release(&mut self) {
         if let Some(peek) = &mut self.grep.peek {
@@ -52,7 +46,7 @@ mod tests {
             found(b.clone(), "b.txt".into(), 0, "b", 0, 1),
         ]
         .into();
-        app.start_peek();
+        app.parts.search.start_peek(None);
         app.peek_line();
         app.parts.search.grep.picked = 1;
         app.peek_line();

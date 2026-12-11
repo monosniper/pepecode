@@ -177,7 +177,6 @@ impl App {
             self.parts.prompt.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.parts.search.unfocus_peek();
         self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: true });
         self.redraw();
 

@@ -403,8 +403,6 @@ pub(crate) enum Effect {
     Done(String),
     /// Фоновой работе в строке статуса.
     Busy(crate::chrome::busy::msg::BusyMsg),
-    /// Искать по проекту набранное в окошке.
-    Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// Открытая строка ввода одного из этих видов пересобирает свой список.
@@ -459,7 +457,6 @@ impl App {
             Effect::Fail(notice) => self.fail(notice),
             Effect::Done(notice) => self.done(notice),
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
-            Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::RefreshPrompt(asks) => {
                 if self.parts.prompt.asking(asks) {

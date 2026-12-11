@@ -14,7 +14,7 @@ use crate::{
     },
     keymap::msg::{KeymapMsg, Press},
     lsp::language_servers::Places,
-    search::prompt::msg::{PromptKind, PromptMsg},
+    search::prompt::msg::PromptKind,
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -71,17 +71,8 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б, Т13
+            // мост: Т12а, Т13
             Some(Act::FindFile) => self.ask(PromptKind::File),
-            Some(Act::FindProject) => self.ask(PromptKind::Grep),
-            // Окошко поиска по проекту сразу с полем замены.
-            Some(Act::ReplaceProject) => {
-                self.ask(PromptKind::Grep);
-                let bare = (self.parts.prompt.line()).is_some_and(|line| line.replace.is_none());
-                if self.parts.prompt.grepping() && bare {
-                    self.send(PromptMsg::ToggleReplace);
-                }
-            }
             Some(Act::GitBranches) => self.ask(PromptKind::Branch),
             Some(Act::GitCheckout) => self.ask(PromptKind::Checkout),
             // В окне просмотра сочетание возвращает список изменённых файлов.
@@ -298,8 +289,7 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.parts.panes.browsing()
-                    && !(self.parts.prompt.typing()
-                        && !(self.parts.search).peeking(self.parts.prompt.grepping())) =>
+                    && !self.parts.prompt.typing() =>
             {
                 let command = match asked.3 {
                     None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),

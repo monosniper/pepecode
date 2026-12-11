@@ -20,23 +20,13 @@ impl App {
     /// Открывает строку ввода старым путём; поиск в файле - `SearchMsg::Open`. Нужен проект.
     pub(crate) fn ask(&mut self, ask: PromptKind) {
         // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
-        if self.parts.prompt.grepping() && ask != PromptKind::Grep {
+        if self.parts.prompt.grepping() {
             self.dismiss();
         }
         if !self.parts.files.has_project() {
             return;
         }
-        // Поиск по проекту начинается с выделенного текста, если он в одну строку, иначе - с
-        // прежнего искомого и его списка.
-        let selected = (self.parts.texts.shown())
-            .filter(|_| ask == PromptKind::Grep)
-            .and_then(one_line_selection);
-        let selected = match (selected, ask) {
-            (Some(text), _) => text,
-            (None, PromptKind::Grep) => self.parts.search.grep().query.clone(),
-            (None, _) => String::new(),
-        };
-        self.open_prompt(Line::new(ask, selected));
+        self.open_prompt(Line::new(ask, String::new()));
         match ask {
             PromptKind::File => self.index(),
             PromptKind::Branch => self.git(Git::Branches),
@@ -55,12 +45,6 @@ impl App {
         let keymap = &self.parts.config.settings().keymap;
         let global = (press.stroke).and_then(|stroke| keymap.find(stroke, &[Context::Global]));
         let act = press.act;
-        if self.parts.prompt.grepping() {
-            let page = self.finder_page();
-            if self.grep_key(act, press.held(Mods::SHIFT), page) {
-                return true;
-            }
-        }
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
         let listed =
             self.parts
@@ -127,22 +111,18 @@ impl App {
             .ask_paste(crate::app::PasteTarget::Prompt(id));
     }
 
-    /// Переключатель поиска сменился: поиск в файле - у `Search`, по проекту идёт заново.
+    /// Переключатель поиска сменился: поиск - у `Search`.
     pub(crate) fn switch_search(&mut self, switch: crate::paint::SearchToggle) {
         self.send(SearchMsg::Switch(switch));
-        if self.parts.prompt.grepping() {
-            self.grep();
-        }
     }
 
-    /// Текст в строке ввода изменился: поиск в файле, по проекту и список файлов идут за ним.
+    /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
     pub(crate) fn refresh(&mut self) {
         match self.parts.prompt.line().map(|prompt| prompt.ask) {
-            Some(PromptKind::Find) => {
+            Some(PromptKind::Find | PromptKind::Grep) => {
                 self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
             }
             Some(PromptKind::File | PromptKind::Branch | PromptKind::Checkout) => self.filter(),
-            Some(PromptKind::Grep) => self.grep(),
             Some(PromptKind::Create | PromptKind::Rename) => self.parts.file_ops.clear_error(),
             _ => {}
         }
@@ -152,7 +132,6 @@ impl App {
     /// Enter в строке ввода; `back` - с Shift.
     pub(crate) fn submit(&mut self, back: bool) {
         match self.parts.prompt.line().map(|prompt| prompt.ask) {
-            Some(PromptKind::Grep) => self.open_line(self.parts.search.grep().picked, back),
             // С Shift файл открывается в соседней панели.
             Some(PromptKind::File) => self.open_hit(self.parts.prompt.hit(), back),
             Some(PromptKind::Branch) => self.submit_branch(),
@@ -161,7 +140,7 @@ impl App {
             Some(PromptKind::Gitlab) => self.typed_setting(),
             Some(PromptKind::Create) => self.create(),
             Some(PromptKind::Rename) => self.rename(),
-            Some(PromptKind::Find | PromptKind::Chat) | None => {}
+            Some(PromptKind::Find | PromptKind::Grep | PromptKind::Chat) | None => {}
         }
     }
 
@@ -213,14 +192,10 @@ impl App {
         }
     }
 
-    /// Закрывает строку ввода: список файлов уступает дереву, идущий поиск по проекту остаётся
-    /// без получателя; строку по вопросу закрывает `Prompt`.
+    /// Закрывает строку ввода: список файлов уступает дереву; строку по вопросу закрывает
+    /// `Prompt`.
     pub(crate) fn dismiss(&mut self) {
         if let Some(prompt) = self.take_prompt() {
-            self.parts.search.reset_grep();
-            if prompt.ask == PromptKind::Grep {
-                self.end_peek(false);
-            }
             if matches!(
                 prompt.ask,
                 PromptKind::File | PromptKind::Branch | PromptKind::Checkout
@@ -261,13 +236,4 @@ impl App {
             self.send(PromptMsg::Dismiss);
         }
     }
-}
-
-/// Выделенный текст `editor`, если он в одну строку.
-fn one_line_selection(editor: &pepe_core::Editor) -> Option<String> {
-    let (start, end) = editor.selection()?;
-
-    (start.line == end.line)
-        .then(|| editor.selected_text())
-        .flatten()
 }
