@@ -1,6 +1,6 @@
 //! Вход `Texts`: обработчик сообщений и фактов, повтор и сброс; открытие текста - цель перехода,
 //! поток чтения, восстановленный после сбоя текст, место прошлого закрытия, курсор на цели;
-//! переход к месту показанного, копия показа.
+//! команда тексту и отказ в ней, переход к месту показанного, копия показа.
 
 use std::{
     path::{Path, PathBuf},
@@ -50,7 +50,10 @@ impl Texts {
         if let Some(aim) = at {
             self.aim(&path, aim);
             match self.shown.as_ref() == Some(&path) && !how.aside {
-                true => self.show_caret(&path, aim.center, cx),
+                true => {
+                    self.show_caret(&path, aim.center, cx);
+                    self.tell_caret(CaretCause::Command, cx, fx);
+                }
                 false => self.reveal = Some((path.clone(), aim.center)),
             }
         }
@@ -223,19 +226,27 @@ impl Texts {
 
     /// Восстановленный после сбоя текст `text` файла `path`: открытый - заменяется, иначе ждёт
     /// чтения.
-    fn rescue(&mut self, path: PathBuf, text: String, fx: &mut Fx<Self>) {
+    fn rescue(&mut self, path: PathBuf, text: String, cx: &Cx, fx: &mut Fx<Self>) {
         if self.get(&path).is_none() {
             self.rescued.insert(path, text);
             return;
         }
         if self.replace_text(&path, text) {
             self.announce(&[path], fx);
+            self.tell_caret(CaretCause::Command, cx, fx);
             fx.redraw();
         }
     }
 
     /// Место прошлого закрытия только что открытого текста; цель перехода важнее его курсора.
-    fn place(&mut self, path: &Path, revision: u64, placement: &Placement) {
+    fn place(
+        &mut self,
+        path: &Path,
+        revision: u64,
+        placement: &Placement,
+        cx: &Cx,
+        fx: &mut Fx<Self>,
+    ) {
         let Some((_, _, at)) =
             (self.fresh).take_if(|(fresh, known, _)| fresh == path && *known == revision)
         else {
@@ -251,6 +262,7 @@ impl Texts {
         if let Some(aim) = at {
             self.aim(path, aim);
         }
+        self.tell_caret(CaretCause::Command, cx, fx);
     }
 
     /// Открытие предпросмотра поиска с путём `under` или под ним отменено.
@@ -307,10 +319,7 @@ impl Texts {
             }
             None => self.show_caret(&path, center, cx),
         }
-        if let Some(caret) = self.caret(cx, CaretCause::Command) {
-            self.last_caret = Some(caret.clone());
-            fx.fact(Fact::Caret(caret));
-        }
+        self.tell_caret(CaretCause::Command, cx, fx);
         fx.redraw();
     }
 
@@ -407,10 +416,7 @@ impl Texts {
         }
         self.seen_top = self.shown().map_or(0.0, Editor::top);
         self.scrolled = None;
-        self.last_caret = self.caret(cx, CaretCause::Command);
-        if let Some(caret) = self.last_caret.clone() {
-            fx.fact(Fact::Caret(caret));
-        }
+        self.tell_caret(CaretCause::Command, cx, fx);
     }
 
     /// Все открытые тексты и курсор показанного.
@@ -442,8 +448,17 @@ impl crate::app::Component for Texts {
                 path,
                 revision,
                 placement,
-            } => self.place(&path, revision, &placement),
-            TextsMsg::Rescued { path, text } => self.rescue(path, text, fx),
+            } => self.place(&path, revision, &placement, cx, fx),
+            TextsMsg::Rescued { path, text } => self.rescue(path, text, cx, fx),
+            TextsMsg::Apply {
+                on,
+                command,
+                scroll,
+            } => self.edit(on, command, scroll, None, cx, fx),
+            TextsMsg::Hold { path, hold } => match hold {
+                true => _ = self.held.insert(path),
+                false => _ = self.held.remove(&path),
+            },
             select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
             TextsMsg::Drop(paths) => {
@@ -467,8 +482,17 @@ impl crate::app::Component for Texts {
 
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         self.languages = cx.settings.languages;
-        if let Fact::Shown { path, other, .. } = fact {
-            self.shown_changed(path, other, cx, fx);
+        match fact {
+            Fact::Shown {
+                path,
+                other,
+                covered,
+            } => {
+                self.covered = *covered;
+                self.shown_changed(path, other, cx, fx);
+            }
+            Fact::Reset(crate::app::Part::Disk) => self.held.clear(),
+            _ => {}
         }
     }
 

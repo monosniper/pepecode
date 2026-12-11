@@ -208,7 +208,7 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::tests::{text, with_tab};
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::keymap::pressed::press::pressed;
     use crate::search::prompt::PromptKind;
     use pepe_core::Command;
@@ -237,7 +237,7 @@ mod tests {
         let at = |line, column| pepe_core::Cursor { line, column };
         let place = |app: &mut App, cursor| {
             let select = false;
-            app.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay);
+            app.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay);
         };
         assert_eq!(app.route(&pressed("Ctrl+X")), KeyOwner::Prompt);
         // Щелчок в текст: клавиши у редактора, строка поиска открыта.
@@ -255,7 +255,7 @@ mod tests {
         assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 0, 3)]);
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 0));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Rest);
-        app.apply_silently(Command::Type("z".into()), ScrollAfter::Reveal);
+        app.edit_shown(Command::Type("z".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "foo\nzfoo\n");
         assert!(app.parts.prompt.asking(&[PromptKind::Find]));
         found(&mut app, &events);
@@ -269,7 +269,7 @@ mod tests {
         );
         // Ctrl+F возвращает клавиши в поле, выделенное - в поиск.
         place(&mut app, at(1, 0));
-        app.apply_silently(Command::SelectWord(at(1, 0)), ScrollAfter::Stay);
+        app.edit_shown(Command::SelectWord(at(1, 0)), ScrollAfter::Stay);
         app.ctrl_letter('f', &pressed("Ctrl+F"));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Prompt);
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "zfoo");
@@ -319,28 +319,24 @@ mod tests {
     #[test]
     fn hidden_tab_is_not_edited_under_setup() {
         let (mut app, _events) = with_tab("setup.txt", "abc");
-        assert!(app.apply(Command::Type("x".into()), ScrollAfter::Reveal));
-        assert!(!app.apply(
-            Command::Move {
-                motion: Motion::Right,
-                select: false
-            },
-            ScrollAfter::Reveal
-        ));
+        assert!(app.edit_at(Command::Type("x".into()), ScrollAfter::Reveal));
+        let right = Command::Move {
+            motion: Motion::Right,
+            select: false,
+        };
+        assert!(!app.edit_at(right, ScrollAfter::Reveal));
         assert_eq!(text(&app), "xabc");
-        assert!(app.editable());
-        app.parts.chrome.set_setup(Some((0, 0)));
-        assert!(!app.editable());
-        assert!(!app.apply(Command::Type("y".into()), ScrollAfter::Reveal));
+        app.open_setup(0);
+        assert!(!app.edit_at(Command::Type("y".into()), ScrollAfter::Reveal));
         for letter in ['z', 'y', 'd', 'x', 'v', 'a'] {
             app.ctrl_letter(letter, &pressed(&format!("Ctrl+{letter}")));
         }
-        app.apply_silently(Command::Type("y".into()), ScrollAfter::Reveal);
+        app.edit_shown(Command::Type("y".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "xabc");
         assert_eq!(app.parts.panes.len(), 1);
         app.ctrl_letter('w', &pressed("Ctrl+W"));
         assert_eq!(app.parts.panes.len(), 1);
-        app.parts.chrome.set_setup(None);
+        app.close_setup();
         app.ctrl_letter('z', &pressed("Ctrl+Z"));
         assert_eq!(text(&app), "abc");
     }
@@ -348,7 +344,7 @@ mod tests {
     #[test]
     fn ctrl_letters_edit_an_ordinary_php_tab() {
         let (mut app, _events) = with_tab("dup.php", "<?php\n$a = 1;\n");
-        app.apply_silently(
+        app.edit_shown(
             Command::Move {
                 motion: Motion::Lines(1),
                 select: false,

@@ -60,7 +60,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::lang::syntax::Language;
     use crate::{
         app::tests::{text, with_tab},
@@ -123,7 +123,7 @@ mod tests {
         let mut app = library();
         // Переход на строку внутри блока раскрывает его.
         let inside = Cursor { line: 6, column: 8 };
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: inside,
                 select: false,
@@ -136,7 +136,7 @@ mod tests {
         // Правка в первой строке оформленного блока раскрывает его, текст правится.
         app.toggle_doc(3);
         let head = Cursor { line: 3, column: 0 };
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: head,
                 select: false,
@@ -144,14 +144,14 @@ mod tests {
             ScrollAfter::Reveal,
         );
         assert!(rendered(&app));
-        app.apply_silently(Command::Type("x".into()), ScrollAfter::Reveal);
+        app.edit_shown(Command::Type("x".into()), ScrollAfter::Reveal);
         assert!(!rendered(&app));
         assert!(text(&app).contains("x    /**"));
         // Курсор проходит оформленный блок одним шагом.
-        app.apply_silently(Command::Undo, ScrollAfter::Reveal);
+        app.edit_shown(Command::Undo, ScrollAfter::Reveal);
         app.toggle_doc(3);
         let above = Cursor { line: 2, column: 0 };
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: above,
                 select: false,
@@ -162,8 +162,8 @@ mod tests {
             motion: Motion::Lines(1),
             select: false,
         };
-        app.apply_silently(step(), ScrollAfter::Reveal);
-        app.apply_silently(step(), ScrollAfter::Reveal);
+        app.edit_shown(step(), ScrollAfter::Reveal);
+        app.edit_shown(step(), ScrollAfter::Reveal);
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 8);
         assert!(rendered(&app));
     }

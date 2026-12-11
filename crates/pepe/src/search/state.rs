@@ -12,6 +12,7 @@ use pepe_core::Cursor;
 
 use crate::editor::scroll::WheelInput;
 use crate::lang::syntax::Colors;
+use crate::search::prompt::PromptKind;
 use crate::text::Phrase;
 
 /// Поиск: в показанном файле, по проекту, файла по имени.
@@ -25,8 +26,9 @@ pub(crate) struct Search {
     pub(super) flags: pepe_core::Flags,
     /// Ошибка в выражении строки поиска: искать нечего.
     pub(super) bad: Option<pepe_core::BadPattern>,
-    /// Ответ на последний запрос поиска в файле выделяет ближайшее вхождение.
-    pub(super) select: bool,
+    /// Идёт поиск в файле (правка показанного текста ищет заново): ответ на последний запрос
+    /// выделяет ближайшее вхождение (`Some(true)`) или оставляет выделение.
+    pub(super) select: Option<bool>,
     /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
     pub(super) searched: crate::infra::work_queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
@@ -128,12 +130,32 @@ impl crate::app::Component for Search {
         msg.never()
     }
 
+    /// Показанный текст сменился при поиске в файле (`Edited`, после сброса `Texts` - `Resynced`):
+    /// вхождения ищутся заново, курсор и выделение остаются.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        use crate::app::Fact;
+        let path = match fact {
+            Fact::Edited { doc, .. } => Some(doc.path.clone()),
+            Fact::Resynced(_) => None,
+            _ => return,
+        };
+        if self.select.is_none() {
+            return;
+        }
+        // мост: Т11а
+        fx.legacy("поиск заново", move |app| {
+            let shown = app.parts.texts.shown().map(|editor| editor.buffer().path());
+            let find = app.parts.prompt.asking(&[PromptKind::Find]);
+            if find && (path.is_none() || shown == path.as_deref()) {
+                app.parts.search.select_found(false);
+                app.search_file();
+            }
+        });
     }
 
     fn layers(&self) -> crate::app::Layers {

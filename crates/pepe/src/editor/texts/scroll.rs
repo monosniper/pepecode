@@ -84,13 +84,6 @@ impl Texts {
             .filter(|&at| at > now);
     }
 
-    /// Прокрутка текста останавливается: доезд, вбок и цель.
-    pub(crate) fn stop_scrolling(&mut self) {
-        self.scroller.stop();
-        self.horizontal_scroller.stop();
-        self.scroll_target = None;
-    }
-
     /// Текст доезжает на `shift` строк, начиная с `now`.
     pub(crate) fn glide_by(&mut self, shift: f64, now: Instant) {
         self.scroller.push(shift, now);

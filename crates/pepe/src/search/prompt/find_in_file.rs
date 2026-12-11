@@ -19,7 +19,7 @@ pub(crate) fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: is
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::search::prompt::PromptKind;
     use pepe_core::Command;
     use pepe_core::Cursor;
@@ -41,7 +41,7 @@ mod tests {
     #[test]
     fn alt_enter_puts_a_caret_on_every_match_and_closes_the_search() {
         let (mut app, _events) = crate::app::tests::with_tab("every.txt", "foo\nx foo\nfoo");
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: Cursor { line: 1, column: 0 },
                 select: false,

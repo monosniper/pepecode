@@ -3,7 +3,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::paint;
     use crate::search::prompt::PromptKind;
     use pepe_core::Command;
@@ -33,7 +33,7 @@ mod tests {
         app.parts.search.found = Arc::new(snapshot.find(&query, || true).unwrap());
         app.replace_all();
         assert_eq!(crate::app::tests::text(&app), "<1> <2>\nb\n<3>\n");
-        assert!(app.apply(Command::Undo, ScrollAfter::Stay));
+        assert!(app.edit_at(Command::Undo, ScrollAfter::Stay));
         assert_eq!(crate::app::tests::text(&app), "a1 a2\nb\na3\n");
     }
 

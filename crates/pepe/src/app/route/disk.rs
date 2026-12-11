@@ -172,7 +172,10 @@ impl App {
         let dirty = self.parts.texts[&self.parts.panes[index]].is_dirty();
         let (read, stamp) = match outcome {
             DiskCheck::Gone => {
-                self.parts.disk.disk_changed(path, DiskChange::Deleted);
+                let deleted = |disk: &mut crate::files::disk::Disk, fx: &mut _| {
+                    disk.disk_changed(path, DiskChange::Deleted, fx);
+                };
+                self.within(|parts| &mut parts.disk, deleted);
                 return self.redraw();
             }
             DiskCheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
@@ -185,7 +188,10 @@ impl App {
                 self.reloaded(buffer, state, stamp, false)
             }
             (Action::Ask, _) => {
-                self.parts.disk.disk_changed(path, DiskChange::Changed);
+                let changed = |disk: &mut crate::files::disk::Disk, fx: &mut _| {
+                    disk.disk_changed(path, DiskChange::Changed, fx);
+                };
+                self.within(|parts| &mut parts.disk, changed);
             }
             (Action::Recheck, _) => self.recheck(index),
             (Action::Fail, ReloadedText::Failed(error)) => {
@@ -258,7 +264,10 @@ impl App {
                 });
             }
             Reply::Overwrite => {
-                self.parts.disk.forget_disk(&path);
+                self.within(
+                    |parts| &mut parts.disk,
+                    |disk, fx| disk.forget_disk(&path, fx),
+                );
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.parts.disk.set_stamp(&path, None);
                 let next = self.parts.guard.save(Some(vec![path]));

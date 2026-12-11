@@ -72,7 +72,11 @@ impl App {
         if kept && !force {
             return;
         }
-        self.parts.disk.forget_disk(buffer.path());
+        let path = buffer.path().to_owned();
+        self.within(
+            |parts| &mut parts.disk,
+            |disk, fx| disk.forget_disk(&path, fx),
+        );
         // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
         // сохранении предупредит, что файл изменён.
         self.parts.disk.set_stamp(buffer.path(), stamp);
@@ -346,7 +350,10 @@ impl App {
                 }
                 _ => {
                     let changed = crate::files::disk::changes::DiskChange::Changed;
-                    self.parts.disk.disk_changed(path, changed);
+                    let asked = |disk: &mut crate::files::disk::Disk, fx: &mut _| {
+                        disk.disk_changed(path, changed, fx);
+                    };
+                    self.within(|parts| &mut parts.disk, asked);
                 }
             }
         }
@@ -361,7 +368,10 @@ impl App {
                 .apply(self.parts.panes.get(index), Command::Saved(state));
             log!("записан {}", path.display());
             // Записанный текст и есть файл на диске: вопрос о нём снят.
-            self.parts.disk.forget_disk(&path);
+            self.within(
+                |parts| &mut parts.disk,
+                |disk, fx| disk.forget_disk(&path, fx),
+            );
             let checks = &self.parts.config.settings().checks;
             (self.parts.lang).check_soon(checks, &path, std::time::Instant::now());
             // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.

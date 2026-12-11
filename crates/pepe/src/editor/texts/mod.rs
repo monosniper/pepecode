@@ -3,7 +3,7 @@
 //! тексты - копия его факта `Shown`.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     ops::{Index, IndexMut},
     path::{Path, PathBuf},
     sync::Arc,
@@ -22,6 +22,7 @@ mod edit;
 pub(crate) mod msg;
 mod open;
 mod scroll;
+mod view;
 mod wrap;
 
 /// Открытые тексты. Порядка вкладок у них нет: его держит `Panes`.
@@ -64,6 +65,10 @@ pub(crate) struct Texts {
     languages: [bool; Language::MODULES.len()],
     /// Номер текста в прошлом факте о нём (`Opened`, `Edited`): от него - правки `Edited`.
     told: HashMap<PathBuf, u64>,
+    /// Основная область закрыта экраном настроек - копия `Shown.covered`.
+    covered: bool,
+    /// Пути под вопросом `Disk` о диске (`Hold`).
+    held: HashSet<PathBuf>,
 }
 
 /// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
@@ -94,6 +99,8 @@ impl Default for Texts {
             last_caret: None,
             languages: [true; Language::MODULES.len()],
             told: HashMap::new(),
+            covered: false,
+            held: HashSet::new(),
         }
     }
 }
@@ -120,7 +127,7 @@ impl Texts {
             .find(|editor| editor.buffer().path() == path)
     }
 
-    pub(crate) fn get_mut(&mut self, path: &Path) -> Option<&mut Editor> {
+    fn get_mut(&mut self, path: &Path) -> Option<&mut Editor> {
         (self.list.iter_mut()).find(|editor| editor.buffer().path() == path)
     }
 
@@ -196,6 +203,7 @@ impl Texts {
             }
         }
         self.told.remove(from);
+        self.held.remove(from);
         self.apply(Some(from), Command::Retarget(to.clone()));
         self.announce(&[to], fx);
     }
@@ -295,6 +303,7 @@ impl Texts {
             return;
         };
         self.told.remove(path);
+        self.held.remove(path);
         let dir = path.parent();
         let dir_still_open = self
             .iter()
@@ -341,12 +350,81 @@ impl Texts {
             peek: false,
         })
     }
+
+    /// Курсор, выделение или видимые строки показанного текста сменились с прошлого факта
+    /// `Caret` - он пишется с причиной `cause`.
+    pub(crate) fn tell_caret(&mut self, cause: CaretCause, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(caret) = self.caret(cx, cause) else {
+            self.last_caret = None;
+            return;
+        };
+        if (self.last_caret.as_ref()).is_some_and(|last| last.same(&caret)) {
+            return;
+        }
+        self.last_caret = Some(caret.clone());
+        fx.fact(Fact::Caret(caret));
+    }
+
+    /// Правится ли текст `path`: открыт, вид файла - текст, не стенограмма чата, не под
+    /// вопросом о диске.
+    fn edits(&self, path: &Path) -> bool {
+        self.get(path).is_some()
+            && !self.held.contains(path)
+            && !crate::chat::chats::is_script(path)
+            && crate::viewers::ViewKind::of(path).edits_text()
+    }
+
+    /// Прокрутка текста останавливается: доезд, вбок и цель.
+    fn stop_scrolling(&mut self) {
+        self.scroller.stop();
+        self.horizontal_scroller.stop();
+        self.scroll_target = None;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::chrome::notice::Notice;
+    use crate::editor::texts::msg::{On, ScrollAfter, TextsMsg};
     use crate::editor::{Panes, Texts};
+    use crate::text::{Text, t};
+
+    /// Правка извне текста под вопросом о диске отклонена с причиной в строке статуса.
+    #[test]
+    fn held_text_refuses_an_outside_edit_with_a_reason() {
+        let edit = |h: &mut Harness| {
+            let path = h.path("a.txt");
+            let hold = TextsMsg::Hold {
+                path: path.clone(),
+                hold: true,
+            };
+            h.send(Part::Disk, hold);
+            let revision = h.view::<Texts>()[path.as_path()].buffer().revision();
+            let on = On::At { path, revision };
+            let command = pepe_core::Command::Type("x".into());
+            let scroll = ScrollAfter::Stay;
+            h.send(
+                Part::Lang,
+                TextsMsg::Apply {
+                    on,
+                    command,
+                    scroll,
+                },
+            );
+        };
+        let h = scenario!(
+            Texts,
+            scene: |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt"),
+            steps: edit,
+        );
+        assert_eq!(h.view::<Notice>().text(), Some(t(Text::EditNotEditable)));
+        let texts = h.view::<Texts>();
+        assert_eq!(
+            texts.iter().next().map(|e| e.buffer().snapshot().text()),
+            Some("а".into())
+        );
+    }
 
     #[test]
     fn reset_after_panic_on_close_keeps_the_texts_and_their_tabs() {

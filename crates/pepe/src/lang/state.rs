@@ -11,7 +11,8 @@ use std::{
     time::Instant,
 };
 
-use crate::editor::texts::msg::Held;
+use crate::editor::texts::msg::{Caret, CaretCause, Held};
+use crate::lang::signature::Call;
 use crate::lang::{
     checks::{Checks, Target},
     code_nav::Definitions,
@@ -214,6 +215,39 @@ impl Lang {
     }
 }
 
+impl Lang {
+    /// Курсор показанного текста сменился: видна подсказка параметров его файла - вопрос
+    /// серверу заново (не при прокрутке: курсор на месте); набор - дополнение и знак вызова
+    /// языка текста, стирание - открытое дополнение сужается.
+    fn caret_moved(&self, caret: &Caret, fx: &mut Fx<Self>) {
+        let signed = (self.signature.as_ref()).is_some_and(|shown| shown.file == caret.path);
+        let moved = signed && !matches!(caret.cause, CaretCause::Scroll);
+        let typed = match &caret.cause {
+            CaretCause::Typed(typed) => Some(typed.clone()),
+            _ => None,
+        };
+        let language = (self.docs.get(&caret.path)).and_then(|held| held.doc.language);
+        let call = typed.clone().flatten().filter(|_| language.is_some());
+        if moved || call.is_some() {
+            // мост: Т9а
+            fx.legacy("подсказка параметров", move |app| {
+                if moved {
+                    app.ask_signature(Call::Moved);
+                }
+                if let Some(call) = call {
+                    app.signature_typed(&call);
+                }
+            });
+        }
+        if let Some(typed) = typed {
+            // мост: Т9б
+            fx.legacy("дополнение", move |app| {
+                app.complete(typed.as_deref())
+            });
+        }
+    }
+}
+
 /// Имя срока в трассе.
 const HOVER_DEADLINE: &str = "подсказка у слова";
 /// Имя срока в трассе.
@@ -248,6 +282,7 @@ impl crate::app::Component for Lang {
                 fx.redraw();
             }
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
+            Fact::Caret(caret) => self.caret_moved(caret, fx),
             Fact::Configured(settings, diff) if diff.languages => {
                 self.relanguage(&settings.languages, fx);
             }

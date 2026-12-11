@@ -179,7 +179,7 @@ impl Mouse {
     }
 
     /// Текст под указателем сменился: протяжка выделения кончается.
-    pub(crate) fn stop_dragging(&mut self) {
+    fn stop_dragging(&mut self) {
         self.dragging = false;
     }
 
@@ -270,12 +270,20 @@ impl crate::app::Component for Mouse {
         msg.never()
     }
 
+    /// Курсор показанного текста сменили набор или команда: начатая протяжка текста прервана -
+    /// продолженная, она выделила бы не то, что тянули.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         _: &mut crate::app::Fx<Self>,
     ) {
+        use crate::editor::texts::msg::CaretCause;
+        if let crate::app::Fact::Caret(caret) = fact
+            && matches!(caret.cause, CaretCause::Typed(_) | CaretCause::Command)
+        {
+            self.stop_dragging();
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

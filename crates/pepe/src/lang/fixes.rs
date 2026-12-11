@@ -106,7 +106,7 @@ pub(crate) fn params(
 mod tests {
     use super::*;
     use crate::chrome::menu::Kind as MenuKind;
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::lsp::language_servers::PendingRequest;
     use pepe_core::Command;
     use serde_json::{Value, json};
@@ -308,7 +308,7 @@ mod tests {
             factor: 1.0,
             maximized: false,
         });
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: Cursor { line: 1, column: 4 },
                 select: false,

@@ -1,49 +1,102 @@
-//! Команды текстам: команда показанному тексту с ведением области просмотра за курсором,
-//! дописывание текста, снимки несохранённых правок. Раскладку приносит маршрутизатор.
+//! Команды текстам: команда тексту и отказ в ней, ведение области просмотра за курсором,
+//! дописывание текста, снимки несохранённых правок.
 
 use std::{path::Path, time::Instant};
 
 use pepe_core::{Command, Editor, Snapshot};
 
 use crate::{
-    app::Fx,
+    app::{Cx, Fx},
+    chrome::notice::msg::NoticeMsg,
     editor::{
-        commands::{ScrollAfter, follow_cursor, reveal},
+        commands::{follow_cursor, reveal},
         texts::Texts,
+        texts::msg::{CaretCause, On, ScrollAfter},
     },
     paint,
+    text::{Text, t},
 };
-
-/// Что сделала команда показанному тексту.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Applied {
-    /// Что-то изменилось: нужен кадр.
-    pub(crate) changed: bool,
-    pub(crate) moved: bool,
-    pub(crate) edited: bool,
-}
 
 /// Область текста для ведения за курсором: масштаб, ширина в пикселях, строк на страницу,
 /// ширина символа.
 pub(crate) type Room = (f32, usize, usize, f32);
 
 impl Texts {
-    /// Команда `command` показанному тексту; область просмотра ведётся за курсором по `follow`
-    /// в области `room` (`None` - окна нет, вид не следует); сменился текст - `Edited`.
+    /// Команда `command` тексту `on`: отказ - текста нет или номер не нынешний (молча), область
+    /// закрыта экраном настроек, правка текста, который не правится (у `At` - с причиной в
+    /// строке статуса); иначе строка статуса гаснет, доезд стоит, команда идёт с областью
+    /// `room` (`None` - области показанного по `Cx`), сменился курсор показанного - `Caret`.
+    pub(crate) fn edit(
+        &mut self,
+        on: On,
+        command: Command,
+        scroll: ScrollAfter,
+        room: Option<Room>,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let (path, outside) = match on {
+            On::Shown => (self.shown.clone(), false),
+            On::At { path, revision } => {
+                let now = self.get(&path).map(|editor| editor.buffer().revision());
+                ((now == Some(revision)).then_some(path), true)
+            }
+        };
+        let Some(path) = path.filter(|path| self.get(path).is_some()) else {
+            return;
+        };
+        let refusal = match () {
+            _ if self.covered => Some(Text::EditInSettings),
+            _ if command.changes_text() && !self.edits(&path) => Some(Text::EditNotEditable),
+            _ => None,
+        };
+        if let Some(refusal) = refusal {
+            if outside && command.changes_text() {
+                fx.to(NoticeMsg::Show(t(refusal).into()));
+            }
+            return;
+        }
+        fx.to(NoticeMsg::Clear);
+        self.stop_scrolling();
+        let shown = self.shown.as_ref() == Some(&path);
+        let room = room.or_else(|| shown.then(|| self.room(cx)).flatten());
+        let cause = CaretCause::of(&command);
+        if self.run(Some(&path), command, scroll, room, fx) {
+            fx.redraw();
+        }
+        if shown {
+            self.tell_caret(cause, cx, fx);
+        }
+    }
+
+    /// Область показанного текста по `Cx`; окна нет (тесты без окна) - `None`, вид не следует.
+    fn room(&self, cx: &mut Cx) -> Option<Room> {
+        let (scale, pane) = (cx.geometry.scale as f32, cx.geometry.pane.0);
+        let page = crate::paint::page(pane.height, scale);
+        let width = (pane.right() - pane.left) as usize;
+
+        (cx.screen.width > 0).then(|| (scale, width, page, cx.measure.cell_width(scale)))
+    }
+
+    /// Команда `command` тексту `path` (`None` - показанному); область просмотра ведётся за
+    /// курсором по `follow` в области `room` (`None` - вид не следует); сменился текст -
+    /// `Edited`. `true` - что-то изменилось, нужен кадр.
     pub(crate) fn run(
         &mut self,
+        path: Option<&Path>,
         command: Command,
         follow: ScrollAfter,
         room: Option<Room>,
         fx: &mut Fx<Self>,
-    ) -> Applied {
-        let shown = self.shown.clone();
-        let Some(editor) = self.at_mut(shown.as_deref()) else {
-            return Applied::default();
+    ) -> bool {
+        let Some(path) = path.map(Path::to_owned).or_else(|| self.shown.clone()) else {
+            return false;
         };
-        let (before, caret) = (editor.state(), editor.cursor());
+        let Some(editor) = self.get_mut(&path) else {
+            return false;
+        };
+        let before = editor.state();
         let changed = editor.apply(command);
-        let moved = editor.cursor() != caret;
         let edited = editor.state() != before;
         let page = room.map_or(1, |(_, _, page, _)| page);
         let shift = |editor: &Editor, glide| {
@@ -80,15 +133,11 @@ impl Texts {
         if let Some(shift) = glide {
             self.glide_by(shift, Instant::now());
         }
-        if let Some(path) = shown.filter(|_| edited) {
+        if edited {
             self.announce(&[path], fx);
         }
 
-        Applied {
-            changed: changed || scrolled || slid,
-            moved,
-            edited,
-        }
+        changed || scrolled || slid
     }
 
     /// Текст `text` дописывается в конец текста `path`; у показанного (`page` - строк на

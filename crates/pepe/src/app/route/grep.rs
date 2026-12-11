@@ -15,8 +15,8 @@ use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
     editor::{
-        commands::ScrollAfter,
         panes::msg::PanesMsg,
+        texts::msg::ScrollAfter,
         texts::msg::{Aim, How, TextsMsg},
     },
     frame::derive,
@@ -322,14 +322,14 @@ impl App {
         let Some((_, start, end)) = self.parts.search.take_peek_at(shown.as_deref()) else {
             return;
         };
-        self.apply_silently(
+        self.edit_shown(
             Command::Place {
                 cursor: start,
                 select: false,
             },
             ScrollAfter::Stay,
         );
-        self.apply_silently(
+        self.edit_shown(
             Command::Place {
                 cursor: end,
                 select: true,
@@ -343,7 +343,7 @@ impl App {
             let scroll = Command::Scroll(row - (rows / 3.0).floor() - top);
             for command in [scroll, Command::Shift(-left)] {
                 let run = |texts: &mut crate::editor::Texts, fx: &mut _| {
-                    texts.run(command, ScrollAfter::Stay, None, fx);
+                    texts.run(None, command, ScrollAfter::Stay, None, fx);
                 };
                 self.within(|parts| &mut parts.texts, run);
             }
@@ -448,7 +448,7 @@ impl App {
             return;
         }
         if let (Some(cursor), _) = self.peek_spot() {
-            self.apply_silently(
+            self.edit_shown(
                 Command::Place {
                     cursor,
                     select: true,

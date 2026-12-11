@@ -9,12 +9,12 @@ use crate::{
     app::App,
     app::screen,
     editor::{
-        commands::ScrollAfter,
         pointer::{
             text_click,
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
+        texts::msg::ScrollAfter,
     },
     frame::derive,
     lsp::language_servers::Places,
@@ -69,7 +69,7 @@ impl App {
         let double = clicks > 1;
         // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
         if self.parts.mouse.modifiers().alt_key() && !double {
-            self.apply_silently(Command::ToggleCaret(cursor), ScrollAfter::Stay);
+            self.edit_shown(Command::ToggleCaret(cursor), ScrollAfter::Stay);
 
             return false;
         }
@@ -77,11 +77,11 @@ impl App {
         match (double, letter) {
             (true, _) if clicks >= 3 => self.select_line(cursor.line),
             (true, Some(letter)) => {
-                self.apply_silently(Command::SelectWord(letter), ScrollAfter::Reveal)
+                self.edit_shown(Command::SelectWord(letter), ScrollAfter::Reveal)
             }
             // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
             // тут же выделила бы соседний символ.
-            _ => self.apply_silently(Command::Place { cursor, select }, ScrollAfter::Stay),
+            _ => self.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
         if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
@@ -150,7 +150,7 @@ impl App {
             line: mark.line,
             column: mark.column,
         };
-        self.apply_silently(
+        self.edit_shown(
             Command::Place {
                 cursor,
                 select: false,
@@ -168,7 +168,7 @@ impl App {
         let Some((head, last)) = span else {
             return false;
         };
-        self.apply_silently(Command::Fold(head, last), ScrollAfter::Stay);
+        self.edit_shown(Command::Fold(head, last), ScrollAfter::Stay);
 
         true
     }
@@ -198,14 +198,14 @@ impl App {
             column: editor.buffer().line_len(line),
         };
         let start = Cursor { line, column: 0 };
-        self.apply_silently(
+        self.edit_shown(
             Command::Place {
                 cursor: start,
                 select: false,
             },
             ScrollAfter::Stay,
         );
-        self.apply_silently(
+        self.edit_shown(
             Command::Place {
                 cursor: end,
                 select: true,

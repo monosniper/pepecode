@@ -36,7 +36,7 @@ mod tests {
     use pepe_core::{Cursor, Motion};
 
     use crate::{
-        app::tests::with_tab, editor::commands::ScrollAfter, keymap::pressed::press::pressed,
+        app::tests::with_tab, editor::texts::msg::ScrollAfter, keymap::pressed::press::pressed,
     };
     use pepe_core::Command;
 
@@ -56,7 +56,7 @@ mod tests {
         assert!(crate::app::tests::tab(&app, 0).wrap_width() < width);
         // Курсор идёт по рядам строки.
         let motion = Motion::Lines(1);
-        app.apply_silently(
+        app.edit_shown(
             Command::Move {
                 motion,
                 select: false,

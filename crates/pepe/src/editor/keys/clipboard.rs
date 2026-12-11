@@ -51,7 +51,7 @@ mod tests {
     use super::*;
     use crate::app::PasteTarget;
     use crate::app::tests::{text, with_tab};
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use pepe_core::Command;
     use pepe_core::Motion;
 
@@ -59,7 +59,7 @@ mod tests {
     fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
         let (mut app, _events) = with_tab("lines.txt", "1\n2\n3\n4");
         let at = |line| pepe_core::Cursor { line, column: 0 };
-        app.apply_silently(
+        app.edit_shown(
             Command::Carets(vec![(at(0), at(0)), (at(2), at(2))]),
             ScrollAfter::Stay,
         );
@@ -83,7 +83,7 @@ mod tests {
         app.parts.board.wait_paste(PasteTarget::Editor(place(
             &app.parts.texts[&app.parts.panes[0]],
         )));
-        app.apply_silently(Command::Type("x".into()), ScrollAfter::Reveal);
+        app.edit_shown(Command::Type("x".into()), ScrollAfter::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
         assert_eq!(app.parts.notice.text(), Some(PASTE_DROPPED));
@@ -105,7 +105,7 @@ mod tests {
         )));
         app.pasted(Ok(Some("x".into())));
         assert_eq!(text(&app), "раз\nxдва\n");
-        app.apply_silently(Command::SelectAll, ScrollAfter::Reveal);
+        app.edit_shown(Command::SelectAll, ScrollAfter::Reveal);
         app.parts.board.wait_paste(PasteTarget::Editor(place(
             &app.parts.texts[&app.parts.panes[0]],
         )));
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn copied_line_stays_selected_and_is_pasted_above() {
         let (mut app, _events) = with_tab("line.txt", "раз\nдва\n");
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor: pepe_core::Cursor { line: 0, column: 1 },
                 select: false,
@@ -129,7 +129,7 @@ mod tests {
             crate::app::tests::tab(&app, 0).selected_text().as_deref(),
             Some("раз")
         );
-        app.apply_silently(
+        app.edit_shown(
             Command::Move {
                 motion: Motion::Lines(1),
                 select: false,

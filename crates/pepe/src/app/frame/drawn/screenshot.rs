@@ -112,9 +112,9 @@ fn screenshot() {
                 .contains("fn load(")
         })
         .unwrap();
-    app.apply_silently(
+    app.edit_shown(
         Command::Scroll(load as f64 - 6.0),
-        crate::editor::commands::ScrollAfter::Stay,
+        crate::editor::texts::msg::ScrollAfter::Stay,
     );
     let place = Command::Place {
         cursor: Cursor {
@@ -123,7 +123,7 @@ fn screenshot() {
         },
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
+    app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
     settle(&mut app, &events, &dirs);
     let (pixels, _) = frame(&mut app);
     let out = root.join("docs/screenshot.png");

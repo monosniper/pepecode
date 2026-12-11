@@ -10,12 +10,14 @@ use winit::{
 };
 
 use crate::{
-    app::{App, screen},
+    app::{App, Cx, screen},
+    editor::Texts,
     editor::panes::msg::Pick,
     editor::pointer::{
         commands::Sizing,
         drag::{DRAG_STEP, drag_speed},
     },
+    editor::texts::msg::CaretCause,
     frame::derive::{self, layout, pane, scale, text_height},
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
@@ -426,8 +428,11 @@ impl App {
                 self.parts.panes.get(active),
                 Command::Place { cursor, select },
             ) {
-                self.parts.blink.restart();
                 surface.window().request_redraw();
+                let told = |texts: &mut Texts, cx: &mut Cx, fx: &mut _| {
+                    texts.tell_caret(CaretCause::Pointer, cx, fx);
+                };
+                self.command_cx(|parts| &mut parts.texts, told);
             }
         }
     }

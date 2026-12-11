@@ -12,7 +12,7 @@ mod tests {
         app::{App, ViewEvent, tests::deliver},
         chrome::menu::{Kind, Menu},
         config::settings::Settings,
-        editor::commands::ScrollAfter,
+        editor::texts::msg::ScrollAfter,
         files::disk::changes::DiskCheck,
         infra::{guard, util::TempDir},
         keymap::pressed::press::{of, pressed},
@@ -63,7 +63,7 @@ mod tests {
 
     fn place(mut app: App, line: usize, column: usize) -> App {
         let cursor = Cursor { line, column };
-        app.apply_silently(
+        app.edit_shown(
             Command::Place {
                 cursor,
                 select: false,
@@ -123,7 +123,7 @@ mod tests {
 
     fn carets(fixture: &Fixture) -> App {
         let mut app = editor(fixture);
-        app.apply_silently(Command::CaretLine(1), ScrollAfter::Stay);
+        app.edit_shown(Command::CaretLine(1), ScrollAfter::Stay);
 
         app
     }

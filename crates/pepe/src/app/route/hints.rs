@@ -10,7 +10,7 @@ use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
     app::{App, Event, LangEvent},
-    editor::commands::ScrollAfter,
+    editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
         crumbs::{path, symbols},
@@ -100,7 +100,7 @@ impl App {
 
 impl App {
     /// Набран текст `typed`: знак вызова сервера спрашивает параметры (видимая подсказка
-    /// следует за правкой и так, `signature_moved`).
+    /// следует за правкой и так: `Lang` на `Caret`).
     pub(crate) fn signature_typed(&mut self, typed: &str) {
         let Some(last) = typed.chars().last() else {
             return;
@@ -110,14 +110,6 @@ impl App {
             language.is_some_and(|language| self.parts.lsp.triggers_signature(language, last));
         if triggered {
             self.ask_signature(Call::Typed(last));
-        }
-    }
-
-    /// Курсор или текст показанной вкладки сдвинулись: видимая подсказка спрашивается заново
-    /// (сервер скажет, что вызова больше нет, и она погаснет).
-    pub(crate) fn signature_moved(&mut self) {
-        if self.parts.lang.signature_shown() {
-            self.ask_signature(Call::Moved);
         }
     }
 
@@ -348,7 +340,7 @@ impl App {
                 rows: self.painter.doc_rows(editor, &block, width, scale),
             },
         };
-        self.apply_silently(command, ScrollAfter::Stay);
+        self.edit_shown(command, ScrollAfter::Stay);
     }
 
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
@@ -373,7 +365,7 @@ impl App {
             .collect();
         for fold in folds {
             let run = |texts: &mut crate::editor::Texts, fx: &mut _| {
-                texts.run(fold, ScrollAfter::Stay, None, fx);
+                texts.run(None, fold, ScrollAfter::Stay, None, fx);
             };
             self.within(|parts| &mut parts.texts, run);
         }

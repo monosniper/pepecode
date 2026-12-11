@@ -75,10 +75,6 @@ pub(crate) enum Fact {
     /// разрыв (перечитан, переехал, правок больше, чем помнит буфер).
     Edited { doc: Doc, changes: Arc<[Change]> },
     /// Курсор, выделение и видимые строки показанного текста.
-    #[expect(
-        dead_code,
-        reason = "курсор читают History, Hints, Search, Nav, Diag, Vcs (Т3б)"
-    )]
     Caret(Caret),
     /// Текст `path` закрыт; `dir_still_open` - в его каталоге есть другой открытый текст,
     /// `placement` - место в нём для следующего открытия.
@@ -96,10 +92,6 @@ pub(crate) enum Fact {
     Shown {
         path: Option<PathBuf>,
         other: Option<PathBuf>,
-        #[expect(
-            dead_code,
-            reason = "правку под экраном настроек отклоняет Texts (Т3б)"
-        )]
         covered: bool,
     },
     /// Открыт проект с этим корнем.

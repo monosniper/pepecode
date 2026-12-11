@@ -12,7 +12,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         cursor: at,
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
+    app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
     let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
     let asked = (buffer.path().to_owned(), buffer.revision(), at);
     let answer = serde_json::json!({
@@ -77,7 +77,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         cursor: inside,
         select: false,
     };
-    app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
+    app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
     let (_, list) = frame(&mut app);
     let parts = layout(&app.parts, screen(&app));
     let (strip, pane) = (Place::from(parts.bar), Place::from(parts.pane));

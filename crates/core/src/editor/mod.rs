@@ -26,7 +26,7 @@ pub use inlays::{INLAY_SIZE, Inlay};
 /// и открытого заново, и запись прежнего редактора не помечает новый сохранённым.
 static EDITS: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Motion {
     Left,
     Right,
@@ -42,6 +42,7 @@ pub enum Motion {
     FileEnd,
 }
 
+#[derive(Debug)]
 pub enum Command {
     /// Файл изменился вне редактора: текст заменяется прочитанным с диска заново. История
     /// правок сбрасывается, курсор и область просмотра остаются на местах, насколько хватает

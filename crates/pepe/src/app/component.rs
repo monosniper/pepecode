@@ -359,11 +359,22 @@ impl App {
         pick: fn(&mut Parts) -> &mut Slot<C>,
         work: impl FnOnce(&mut C, &mut Fx<C>) -> R,
     ) -> Option<R> {
+        self.command_cx(pick, |component, _, fx| work(component, fx))
+    }
+
+    /// То же с окружением доставки `Cx`.
+    pub(crate) fn command_cx<C: Listed, R>(
+        &mut self,
+        pick: fn(&mut Parts) -> &mut Slot<C>,
+        work: impl FnOnce(&mut C, &mut Cx, &mut Fx<C>) -> R,
+    ) -> Option<R> {
         #[cfg(not(test))]
         let mark = Mark;
         #[cfg(test)]
         let mark = super::harness::opened(Some(C::PART));
-        let done = pick(&mut self.parts).attempt(work);
+        let (screen, around) = self.around();
+        let mut cx = cx(screen, &mut self.painter, around);
+        let done = pick(&mut self.parts).attempt(|component, fx| work(component, &mut cx, fx));
         let (result, steps) = match done {
             Ok((result, steps)) => (Some(result), marked(steps, mark)),
             Err(fallen) => (None, self.fell(vec![fallen], mark)),
