@@ -23,16 +23,6 @@ impl App {
     pub(super) fn scene(&mut self, screen: Screen) -> Scene {
         let now = Instant::now();
         let scale_now = scale(&self.parts, screen);
-        let width = layout(&self.parts, screen).pane.width;
-        let other = (other_layout(&self.parts, screen).map(|parts| parts.pane.width))
-            .zip(self.parts.panes.sides().shown_other());
-        if let Some((width, index)) = other {
-            self.lay_wrap(index, width, scale_now);
-        }
-        // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
-        // по проекту показанная вкладка - в его предпросмотре.
-        let peek = self.peek_view().map(|view| view.1);
-        self.lay_wrap(self.parts.panes.active(), peek.unwrap_or(width), scale_now);
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
@@ -133,7 +123,7 @@ impl App {
         let notice = behind.and_then(|path| view::notice(viewers, path, disk.bytes(path)));
         let pill = behind.and_then(|path| view::info_pill(viewers, path, disk.bytes(path)));
         let bar_texts = behind.map(|path| view::bar_texts(viewers, path, root, disk.bytes(path)));
-        let chosen = self.preview_chosen();
+        let chosen = self.parts.viewers.preview_chosen();
         let crumbs = (!self.parts.prompt.grepping())
             .then(|| derive::crumbs(&self.parts, self.parts.panes.active()))
             .flatten();

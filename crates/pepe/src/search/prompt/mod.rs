@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::app::Fx;
-use crate::app::ask::{Asker, Ticket};
+use crate::app::ask::{Asker, Pending, Ticket};
 use crate::editor::input_field::Field;
 use crate::editor::scroll::List;
 use crate::paint;
@@ -109,6 +109,8 @@ pub(crate) struct Prompt {
     project: Option<PathBuf>,
     /// Номер следующей открытой строки ввода.
     next: u64,
+    /// Вопросы `Board`: копия из поля строки `id` (`cut` - вырезание) или вставка в него.
+    clips: Pending<keys::Clip>,
 }
 
 impl Prompt {

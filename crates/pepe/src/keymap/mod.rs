@@ -73,6 +73,22 @@ impl Component for Keymap {
     fn replay(&self, _: &mut Fx<Self>) {}
 }
 
+/// Действия слоя `Viewer` (C30): что из них о показанном виде, решает `Viewers`; `)` (Shift+0) -
+/// не масштаб, удержание Enter не распаковывает снова. Фокус у предпросмотра (слой `Preview`) -
+/// только Ctrl+C.
+const VIEWER: [Act; 10] = [
+    Act::ViewZoomIn,
+    Act::ViewZoomOut,
+    Act::ViewZoomToggle,
+    Act::ArchiveUnpack,
+    Act::ListUp,
+    Act::ListDown,
+    Act::ListPageUp,
+    Act::ListPageDown,
+    Act::ListFirst,
+    Act::ListLast,
+];
+
 /// Действие сочетания `press` в контексте `context` (с предками, если `up`).
 fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
     let stroke = press.stroke?;
@@ -191,6 +207,23 @@ fn prompt_layer(press: &Press, layers: Layers, cx: &Cx) -> PromptLayer {
     }
 }
 
+/// Нажатие для открытого списка.
+fn menu_key(press: &Press) -> crate::chrome::popup::msg::MenuKey {
+    crate::chrome::popup::msg::MenuKey {
+        act: press.act,
+        stroke: press.stroke,
+        text: press.text.clone(),
+        repeat: press.repeat,
+        held: press.held(Mods::CTRL) || press.held(Mods::ALT),
+        shift: press.held(Mods::SHIFT),
+    }
+}
+
+/// Действие дерева - списку в панели: правка и копия - старым путём (отказ, копия текста).
+fn listed(act: Act) -> bool {
+    !EDITS.contains(&act) && act != Act::EditCopy
+}
+
 /// Нажатие для поля строки ввода.
 fn typed(press: &Press) -> PromptKey {
     PromptKey {
@@ -201,10 +234,34 @@ fn typed(press: &Press) -> PromptKey {
     }
 }
 
+/// Старый путь владельца слоя `layer` (`None` - сочетания окна); он же отдаёт нажатие слоям
+/// `below`, если оно не его.
+fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
+    let press = press.clone();
+    // мост: Т21б
+    fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
+
+    true
+}
+
+/// Правка показанного текста в области предпросмотра поиска по проекту (старый путь).
+fn peek(
+    command: pepe_core::Command,
+    scroll: crate::editor::texts::msg::ScrollAfter,
+    fx: &mut Fx<Keymap>,
+) -> bool {
+    // мост: Т11в
+    fx.legacy("правка предпросмотра", move |app| {
+        app.edit_shown(command, scroll)
+    });
+
+    true
+}
+
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
 /// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
 /// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
-const LAYERS: [(Layer, Context, bool); 21] = [
+const LAYERS: [(Layer, Context, bool); 22] = [
     (Layer::KeysRecording, Context::Settings, false),
     (Layer::Drag, Context::Drag, false),
     (Layer::Completion, Context::Completion, false),
@@ -221,6 +278,7 @@ const LAYERS: [(Layer, Context, bool); 21] = [
     (Layer::Opening, Context::Opening, false),
     (Layer::Tree, Context::Tree, false),
     (Layer::Viewer, Context::Viewer, false),
+    (Layer::Preview, Context::Viewer, false),
     (Layer::Signature, Context::Signature, true),
     (Layer::Overloads, Context::Signature, false),
     (Layer::Carets, Context::Editor, true),

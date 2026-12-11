@@ -23,7 +23,6 @@ mod tests {
     /// `Server` - старый путь `prepare_server` под мостом `Texts` (Т7а): храповик К11.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("предпросмотр")
     /// - legacy("сервер языка")
     ///   - ..
     /// - legacy("предпросмотр поиска")
@@ -45,7 +44,6 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-    - legacy("предпросмотр")
   - legacy("сервер языка")
     - to(Servers, Need, "Server")
       - to(Need, Popup, "Ask")

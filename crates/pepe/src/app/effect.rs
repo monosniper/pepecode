@@ -150,7 +150,10 @@ pub(crate) enum Layer {
     Opening,
     Welcome,
     Tree,
+    /// Показан вид не текста: картинка, PDF, архив.
     Viewer,
+    /// Фокус у предпросмотра справа: последнее нажатие было в нём.
+    Preview,
     Editor,
 }
 

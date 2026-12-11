@@ -1,13 +1,20 @@
 //! Клавиши открытой строки ввода (`PromptMsg::Key`): набор в поле, Enter и Esc, поле замены,
-//! ход по списку окошка поиска файла и веток.
+//! ход по списку окошка поиска файла и веток, копия и вставка поля через `Board`.
 
 use pepe_ui::keys::{Act, Mods};
 
 use super::Prompt;
 use super::msg::{Entered, PromptKey, PromptKind, RowTarget};
-use crate::app::{Cx, Fx};
+use crate::app::ask::Ticket;
+use crate::app::{Answer, Cx, Fx};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
+};
 use crate::editor::input_field::KeyOutcome;
 use crate::frame::derive::hits_page;
+use crate::text::{Text, t};
 
 /// Что делать после клавиши в строке ввода.
 #[derive(Debug, PartialEq)]
@@ -20,6 +27,16 @@ enum PromptStep {
     Dismiss,
     /// Enter (`true` - с Shift) в поле `Entered`.
     Submit(bool, Entered),
+    /// Ctrl+C или Ctrl+X (`true`) в поле: выделенное - в буфер.
+    Copy(bool),
+    Paste,
+}
+
+/// Вопрос `Board` о поле строки ввода с номером `id`: копия (`cut` - вырезание) или вставка.
+#[derive(Debug)]
+pub(super) enum Clip {
+    Copy { id: u64, cut: bool },
+    Paste(u64),
 }
 
 impl Prompt {
@@ -35,8 +52,61 @@ impl Prompt {
             PromptStep::Refresh => self.retyped(fx),
             PromptStep::Dismiss => self.dismiss(fx),
             PromptStep::Submit(back, entered) => self.typed(back, entered, fx),
+            PromptStep::Copy(cut) => self.copy_field(cut, fx),
+            PromptStep::Paste => self.paste_field(fx),
         }
         fx.redraw();
+    }
+
+    /// Выделенное в поле открытой строки - в буфер (`cut` - стирается после записи); без
+    /// выделения - ничего.
+    fn copy_field(&mut self, cut: bool, fx: &mut Fx<Self>) {
+        let Some((id, Some(text))) = self.selection() else {
+            return;
+        };
+        let (ticket, asker) = fx.ask::<Board>();
+        self.clips.wait(ticket, Clip::Copy { id, cut });
+        let lines = false;
+        fx.to(BoardMsg::Copy { text, lines, asker });
+    }
+
+    /// Чтение буфера в поле открытой строки.
+    fn paste_field(&mut self, fx: &mut Fx<Self>) {
+        let Some((id, _)) = self.selection() else {
+            return;
+        };
+        let (ticket, asker) = fx.ask::<Board>();
+        self.clips.wait(ticket, Clip::Paste(id));
+        fx.to(BoardMsg::Paste { asker });
+    }
+
+    /// Ответ `Board`: отказ - "буфер занят"; вырезанное стирается после `Copied`, прочитанное
+    /// встаёт в поле, если строка та же; набор сменился - спросившему, как от клавиши.
+    pub(super) fn clipped(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let (Answer::Board(answer), Some(clip)) = (answer, self.clips.take(ticket)) else {
+            return;
+        };
+        let same = |prompt: &Prompt, id| prompt.line.as_ref().is_some_and(|line| line.id == id);
+        let typed = match (*answer, clip) {
+            (BoardAnswer::Refused, _) => {
+                return fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into()));
+            }
+            (BoardAnswer::Copied, Clip::Copy { id, cut: true }) if same(self, id) => {
+                self.cut_typed();
+                true
+            }
+            (
+                BoardAnswer::Pasted {
+                    text: Some(text), ..
+                },
+                Clip::Paste(id),
+            ) => self.paste_typed(id, &text),
+            _ => false,
+        };
+        if typed {
+            self.retyped(fx);
+            fx.redraw();
+        }
     }
 
     /// Стрелка или страница в списке окошка поиска файла или веток: выбор встаёт на строку
@@ -97,7 +167,9 @@ impl Prompt {
         let act =
             (key.act).filter(|act| !matches!(act, Act::FindCase | Act::FindWord | Act::FindRegex));
         match prompt.typing().key(act, key.text.as_deref(), key.mods) {
-            KeyOutcome::Passed | KeyOutcome::Copy(_) | KeyOutcome::Paste => PromptStep::Nothing,
+            KeyOutcome::Passed => PromptStep::Nothing,
+            KeyOutcome::Copy(cut) => PromptStep::Copy(cut),
+            KeyOutcome::Paste => PromptStep::Paste,
             KeyOutcome::Moved => PromptStep::Redraw,
             KeyOutcome::Edited => PromptStep::Refresh,
         }
@@ -124,7 +196,7 @@ impl Prompt {
 
     /// Вставка из буфера обмена в строку ввода `id`, если она ещё открыта: первая строка
     /// текста. `false` - строка закрыта.
-    pub(crate) fn paste_typed(&mut self, id: u64, text: &str) -> bool {
+    fn paste_typed(&mut self, id: u64, text: &str) -> bool {
         let Some(prompt) = self.line_mut().filter(|prompt| prompt.id == id) else {
             return false;
         };
@@ -180,7 +252,7 @@ impl Prompt {
     }
 
     /// Номер открытой строки ввода и выделенное в её поле, у которого клавиши.
-    pub(crate) fn selection(&self) -> Option<(u64, Option<String>)> {
+    fn selection(&self) -> Option<(u64, Option<String>)> {
         let line = self.line.as_ref()?;
         let field = match (line.on_replace, &line.replace) {
             (true, Some(replace)) => replace,
@@ -191,7 +263,7 @@ impl Prompt {
     }
 
     /// Вырезанное из поля строки ввода ушло в буфер обмена: выделенное стирается.
-    pub(crate) fn cut_typed(&mut self) {
+    fn cut_typed(&mut self) {
         if let Some(prompt) = self.line_mut() {
             prompt.typing().erase(true, false);
         }

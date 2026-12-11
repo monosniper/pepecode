@@ -1,20 +1,20 @@
-//! Таблица клавиатуры (C26): слои сверху вниз, действие слоя -> сообщение владельцу; у владельца
-//! без сообщений - мост старого пути (`App::keyed`).
+//! Таблица клавиатуры (C26): слои сверху вниз (порядок - `LAYERS`), действие слоя -> сообщение
+//! владельцу; у владельца без сообщений - мост старого пути (`App::keyed`).
 
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
 use super::{
-    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, below, chord, edit, found, msg::Press,
-    prompt_layer, typed,
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, listed,
+    menu_key, msg::Press, old, peek, prompt_layer, typed,
 };
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
-    chrome::popup::msg::{MenuKey, PopupMsg},
+    chrome::popup::msg::PopupMsg,
     config::msg::ConfigMsg,
-    editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
-    editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
+    editor::texts::msg::{Exchange, On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
@@ -29,6 +29,7 @@ use crate::{
     search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
+    viewers::msg::ViewersMsg,
 };
 
 impl Dispatch for Keymap {
@@ -89,7 +90,7 @@ fn take(
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek if cancel => old(Some(layer), press, below, fx),
-        Layer::PromptList if cancel => close_listing(fx),
+        Layer::PromptList if cancel => hit(Act::CommonCancel, fx),
         // Клавиши у поля окошка поиска по проекту: шаг по строкам - списку.
         Layer::Peek if layers.has(Layer::Prompt) => line(press, fx),
         Layer::Signature if cancel => hide_signature(fx),
@@ -117,30 +118,15 @@ fn take(
         Layer::Welcome => welcome(press, below, fx),
         Layer::Opening => opening(press, cx, fx),
         Layer::Tree => tree(press, below, layers, cx, fx),
-        Layer::Viewer => viewer(press, below, fx),
+        Layer::Viewer => viewer(press, fx),
+        Layer::Preview if press.is(Act::EditCopy) && !press.held(Mods::SHIFT) => copy_preview(fx),
         _ => false,
     }
 }
 
-/// Старый путь владельца слоя `layer` (`None` - сочетания окна), он же отдаёт не своё `below`.
-fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    let press = press.clone();
-    // мост: Т21б
-    fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
-
-    true
-}
-
 /// Клавиша открытого списка - ему.
 fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PopupMsg::Key(MenuKey {
-        act: press.act,
-        stroke: press.stroke,
-        text: press.text.clone(),
-        repeat: press.repeat,
-        held: press.held(Mods::CTRL) || press.held(Mods::ALT),
-        shift: press.held(Mods::SHIFT),
-    }));
+    fx.to(PopupMsg::Key(menu_key(press)));
 
     true
 }
@@ -169,15 +155,6 @@ fn apply(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
         on: On::Shown,
         command,
         scroll,
-    });
-
-    true
-}
-
-fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
-    // мост: Т11в
-    fx.legacy("правка предпросмотра", move |app| {
-        app.edit_shown(command, scroll)
     });
 
     true
@@ -303,17 +280,8 @@ fn jump(step: isize, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-fn close_listing(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PromptMsg::CloseListing);
-
-    true
-}
-
-fn hit(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    match press.act {
-        Some(act) if !EDITS.contains(&act) && act != Act::EditCopy => fx.to(PromptMsg::Hit(act)),
-        _ => return old(Some(Layer::Tree), press, below, fx),
-    }
+fn hit(act: Act, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Hit(act));
 
     true
 }
@@ -396,6 +364,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     let (repeat, shift) = (press.repeat, press.held(Mods::SHIFT));
     match press.act {
         Some(Act::ProjectOpen) if !repeat => choose(fx),
+        Some(Act::ViewPreview) => toggle_preview(fx),
         // Удержание клавиши не ставит запись в очередь повторно.
         Some(Act::FileSave) if !repeat => save(fx),
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
@@ -425,15 +394,12 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
         Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
-        Some(
-            Act::SettingsOpen
-            | Act::SettingsConnections
-            | Act::ViewPreview
-            | Act::PanelFiles
-            | Act::PathCopy
-            | Act::PathCopyFromRoot
-            | Act::PathCopyName,
-        ) => old(None, press, layers, fx),
+        Some(Act::SettingsOpen | Act::SettingsConnections | Act::PanelFiles) => {
+            old(None, press, layers, fx)
+        }
+        Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
+        Some(Act::PathCopyFromRoot) => copy_path(PathForm::FromRoot, fx),
+        Some(Act::PathCopyName) => copy_path(PathForm::Name, fx),
         _ => false,
     }
 }
@@ -483,11 +449,13 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 /// Дерево: список в панели (не правка) - ему, действия с файлами - `Files`, иное - старый путь.
 fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
+    use Act::{PathCopy, PathCopyFromRoot, PathCopyName};
     match press.act {
-        Some(_) if layers.has(Layer::PromptList) => hit(press, below, fx),
+        Some(act) if layers.has(Layer::PromptList) && listed(act) => hit(act, fx),
         Some(
-            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo),
-        ) => {
+            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo
+            | PathCopy | PathCopyFromRoot | PathCopyName),
+        ) if !layers.has(Layer::PromptList) => {
             // Удержание Delete не считается вторым нажатием.
             if !(press.repeat && act == TreeDelete) {
                 fx.to(FilesMsg::Step(act));
@@ -499,11 +467,26 @@ fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keyma
     }
 }
 
-fn viewer(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    match press.act {
-        None | Some(Act::CommonCancel) => false,
-        Some(_) => old(Some(Layer::Viewer), press, below, fx),
+fn viewer(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    let shifted = press.is(Act::ViewZoomToggle) && press.held(Mods::SHIFT);
+    let act = press.act.filter(|act| VIEWER.contains(act) && !shifted);
+    if let Some(act) = act.filter(|act| !(press.repeat && *act == Act::ArchiveUnpack)) {
+        fx.to(ViewersMsg::Act(act));
     }
+
+    act.is_some()
+}
+
+fn copy_preview(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(ViewersMsg::Copy);
+
+    true
+}
+
+fn toggle_preview(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(ViewersMsg::TogglePreview);
+
+    true
 }
 
 /// Показанный текст - низ стека.
@@ -514,6 +497,13 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     let (ctrl, shift) = (press.held(Mods::CTRL), press.held(Mods::SHIFT));
     let command = match press.act {
         Some(Act::ViewWrap) if ctrl || shift => return true,
+        Some(Act::ViewWrap) => {
+            fx.to(TextsMsg::Wrap);
+            return true;
+        }
+        Some(Act::EditCopy) => return exchange(Exchange::Copy, fx),
+        Some(Act::EditCut) => return exchange(Exchange::Cut, fx),
+        Some(Act::EditPaste) => return exchange(Exchange::Paste, fx),
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
         Some(Act::CodeNextChange) => return change(1, fx),
@@ -549,9 +539,6 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         }
         Some(act) => match edit(act, ctrl) {
             Some(command) => command,
-            None if EDITOR_OLD.contains(&act) => {
-                return old(Some(Layer::Editor), press, layers, fx);
-            }
             None => return true,
         },
         None => match press.typed() {
@@ -569,8 +556,17 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-/// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 4] = [Act::EditCopy, Act::EditCut, Act::EditPaste, Act::ViewWrap];
+fn exchange(exchange: Exchange, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(TextsMsg::Exchange(exchange));
+
+    true
+}
+
+fn copy_path(form: PathForm, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PanesMsg::CopyPath(form));
+
+    true
+}
 
 /// Шаг по истории переходов назад (`backward`) или вперёд.
 fn walk(backward: bool, fx: &mut Fx<Keymap>) -> bool {

@@ -10,7 +10,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod pointer;
-mod preview;
 mod project;
 mod servers;
 mod setup;
@@ -20,9 +19,8 @@ mod tabs;
 mod text;
 mod text_click;
 mod tree;
-mod viewers;
 
-use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent};
+use super::{App, ChromeEvent, LspEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
@@ -42,13 +40,6 @@ impl App {
         }
     }
 
-    /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
-    pub(crate) fn on_lang(&mut self, event: LangEvent) {
-        match event {
-            LangEvent::Preview(path, ready) => self.previewed(path, ready),
-        }
-    }
-
     /// Событие языковых серверов: команда готова, ответ, сервер завершился.
     pub(crate) fn on_lsp(&mut self, event: LspEvent) {
         match event {
@@ -61,7 +52,6 @@ impl App {
     /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
-            ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
             ChromeEvent::ConnectionsReport(report) => self.within(
                 |parts| &mut parts.chrome,
                 |chrome, fx| {

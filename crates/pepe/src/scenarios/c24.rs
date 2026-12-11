@@ -1,8 +1,7 @@
 //! C24 "Меню": владелец места строит меню по своим данным - меню с данными (`PopupMsg::Show` с
 //! вопросом, выбор - ответ спросившему) или меню действий (`PopupMsg::Offer`, выбор -
 //! `KeymapMsg::Act`, дальше таблица клавиш). Нажатия мыши в обвязке нет до Т21а: правую кнопку
-//! заменяет сообщение владельцу места от имени `Mouse`, выбор пункта - клавиши меню; копия пути
-//! вкладки - старым путём до Т18б, действие меню текста - строкой клавиш старого пути.
+//! заменяет сообщение владельцу места от имени `Mouse`, выбор пункта - клавиши меню.
 
 #[cfg(test)]
 mod tests {
@@ -13,11 +12,6 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("копия пути вкладки")
-    ///   - to(Panes, Board, "Copy")
-    ///     - to(Board, Panes, "Answered")
-    ///       - to(Panes, Notice, "Done")
     const TRACE_1: &str = r#"
 - to(Mouse, Panes, "TabMenu")
   - to(Panes, Popup, "Show")
@@ -28,14 +22,11 @@ mod tests {
 - to(Цикл, Keymap, "Key")
   - to(Keymap, Popup, "Key")
     - to(Popup, Panes, "Answered")
-      - legacy("копия пути вкладки")
+      - to(Panes, Board, "Copy")
+        - to(Board, Panes, "Answered")
+          - to(Panes, Notice, "Done")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Texts, "Exchange")
-    ///     - to(Texts, Board, "Copy")
-    ///       - to(Board, Texts, "Answered")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -54,7 +45,9 @@ mod tests {
 - to(Цикл, Keymap, "Key")
   - to(Keymap, Popup, "Key")
     - to(Popup, Keymap, "Act")
-      - legacy("клавиша")
+      - to(Keymap, Texts, "Exchange")
+        - to(Texts, Board, "Copy")
+          - to(Board, Texts, "Answered")
 "#;
 
     /// Показан `.txt`: язык не определён, без серверов, git, проверок.

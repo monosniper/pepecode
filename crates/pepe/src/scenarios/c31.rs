@@ -15,7 +15,6 @@ mod tests {
     const CHAT: &str = "чат";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("предпросмотр")
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("сервер языка")
@@ -45,7 +44,6 @@ mod tests {
     - spawn(Parse, "подсветка")
     - to(Hints, Servers, "Ask")
       - to(Servers, Hints, "Answered")
-    - legacy("предпросмотр")
     - to(Talk, Busy, "Begin")
     - to(Talk, Disk, "Live")
     - spawn(Talk, "чат")
@@ -54,8 +52,8 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
+      - spawn(Viewers, "предпросмотр")
     - legacy("указатель")
-    - legacy("предпросмотр")
   - legacy("сервер языка")
     - to(Цикл, Busy, "Begin")
   - legacy("предпросмотр поиска")
@@ -63,7 +61,6 @@ mod tests {
 - reply(Talk, "Update")
   - to(Talk, Texts, "Append")
     - fact(Texts, "Edited")
-      - legacy("предпросмотр")
     - fact(Texts, "Caret")
 - reply(Talk, "Update")
   - to(Talk, Notice, "Show")

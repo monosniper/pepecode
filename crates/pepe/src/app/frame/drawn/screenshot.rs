@@ -48,13 +48,9 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
     };
     while !tree_ready(app) || !colored(app) {
         let left = deadline.saturating_duration_since(Instant::now());
-        match events
-            .recv_timeout(left)
-            .expect("фоновая работа не закончилась")
-        {
-            Event::Reply(msg @ (Msg::Files(_) | Msg::Parse(_))) => app.send(msg),
-            Event::Lang(event) => app.on_lang(event),
-            _ => {}
+        let event = (events.recv_timeout(left)).expect("фоновая работа не закончилась");
+        if let Event::Reply(msg @ (Msg::Files(_) | Msg::Parse(_) | Msg::Viewers(_))) = event {
+            app.send(msg);
         }
     }
 }

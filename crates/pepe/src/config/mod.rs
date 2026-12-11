@@ -142,7 +142,10 @@ impl Config {
         next.code_size = Some(size);
         self.replace(next, fx);
         fx.to(NoticeMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
-        self.store(vec![("code_size".into(), Some(size.to_string()))], fx);
+        fx.to(ConfigMsg::Store(vec![(
+            "code_size".into(),
+            Some(size.to_string()),
+        )]));
     }
 
     /// Файл перечитывается после сброса.

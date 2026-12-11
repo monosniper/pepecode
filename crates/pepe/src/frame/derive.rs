@@ -4,13 +4,17 @@
 
 use pepe_ui::keys::{Act, Context};
 
-use crate::app::{Parts, component::Screen};
+use crate::app::{
+    Parts,
+    component::{Has, Screen},
+};
 use crate::chrome::status::{BackgroundWork, PanelHead};
+use crate::editor::board::Board;
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
-use crate::viewers::{picture_viewer::Spot, preview};
+use crate::viewers::{msg::Preview, picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
 /// панели, полосы вкладок, предпросмотр, заголовок; рисуется ли курсор текста.
@@ -155,7 +159,7 @@ pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot
         ));
     }
     let known = parts.viewers.previewed_of(path)?;
-    let Some(preview::Preview::Svg(svg)) = &known.preview else {
+    let Some(Preview::Svg(svg)) = &known.preview else {
         return None;
     };
     let picture = svg.picture.as_ref().filter(|_| area.width > 0)?;
@@ -278,14 +282,20 @@ pub(crate) fn text_height(parts: &Parts, screen: impl Into<Screen>) -> f64 {
     layout(parts, screen).pane.height as f64
 }
 
+/// Переносятся ли строки показанного текста: сводка тестов клавиш.
+#[cfg(test)]
+pub(crate) fn wrapped(parts: &Parts) -> bool {
+    let wrap = parts.config.settings().wrap;
+    (parts.panes.shown()).is_some_and(|path| parts.texts.wraps(path, wrap))
+}
+
 /// Сработает ли действие `act` в контексте `context` сейчас - только для вида (серый пункт
-/// меню); выбор уходит всегда, отказывает владелец. Буфер обмена не готов или занят - копия,
-/// вырезание и вставка текста и копия путей не сработают.
+/// меню); выбор уходит всегда, отказывает владелец. Буфер обмена занят чтением - копия,
+/// вырезание и вставка текста не сработают.
 pub(crate) fn available(parts: &Parts, act: Act, context: Context) -> bool {
-    let board = parts.board.ready() && !parts.board.busy();
+    let busy = Has::<Board>::part(parts).busy();
     match act {
-        Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName => parts.board.ready(),
-        Act::EditCut | Act::EditCopy | Act::EditPaste => context != Context::Editor || board,
+        Act::EditCut | Act::EditCopy | Act::EditPaste => context != Context::Editor || !busy,
         _ => true,
     }
 }

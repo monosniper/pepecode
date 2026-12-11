@@ -1,26 +1,13 @@
-//! Рабочий поток с очередью просьб: ждёт просьбу, забирает все накопившиеся за прошлую работу,
+//! Очередь просьб рабочего потока: ждёт просьбу, забирает все накопившиеся за прошлую работу,
 //! сводит их в список дел и делает по одному.
 
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
-    mpsc::{self, Receiver, Sender},
+    mpsc::Receiver,
 };
 
 use crate::infra::proxy::EventLoopClosed;
-
-/// Запускает рабочий поток `name` и отдаёт его очередь, см. `serve`. Паника дела начинает
-/// поток заново со следующей просьбы.
-pub fn worker<T: Send + 'static, J>(
-    name: &str,
-    mut merge: impl FnMut(Vec<T>) -> Vec<J> + Send + 'static,
-    mut work: impl FnMut(J) -> Result<(), EventLoopClosed> + Send + 'static,
-) -> Sender<T> {
-    let (sender, queue) = mpsc::channel();
-    crate::infra::guard::spawn_lasting(name, move || serve(&queue, &mut merge, &mut work));
-
-    sender
-}
 
 /// Цикл рабочего потока: пачку накопившихся просьб сводит `merge`, дела делает `work`. Конец -
 /// очередь закрыта или `work` отдал `EventLoopClosed` (итог некому принять).
@@ -86,7 +73,7 @@ mod tests {
 
     #[test]
     fn serve_merges_queued_asks_and_stops_when_closed() {
-        let (sender, queue) = mpsc::channel();
+        let (sender, queue) = std::sync::mpsc::channel();
         for ask in [1, 2, 3, 2] {
             sender.send(ask).unwrap();
         }
@@ -102,7 +89,7 @@ mod tests {
         );
         assert_eq!(done, [2, 3, 1]);
 
-        let (sender, queue) = mpsc::channel();
+        let (sender, queue) = std::sync::mpsc::channel();
         sender.send(1).unwrap();
         sender.send(2).unwrap();
         let mut done = Vec::new();

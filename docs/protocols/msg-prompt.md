@@ -15,12 +15,12 @@
 | `Key` | `PromptKey { act: Option<Act>, text: Option<String>, repeat: bool, mods: Mods }` (`act` - в контексте `Prompt`; переключатели Alt с буквой - у `Keymap`, И98) | Keymap (слой `Prompt`) | C17 |
 | `Dismiss` | - | Keymap (Esc), Mouse (мимо строки) | C16, C17 |
 | `Outside` | - (нажатие мимо строки и её списков; Р2: что закрыть - решает `Prompt`) | Mouse | C27 |
-| `Hit` | `Act` (стрелки и страницы списка в панели, Enter - выбранная строка спрашивающему) | Keymap (слой `Tree` при слое `PromptList`) | C17 |
+| `Hit` | `Act` (стрелки и страницы списка в панели, Enter - выбранная строка спрашивающему, Esc - как `CloseListing`) | Keymap (слой `PromptList`; слой `Tree` при слое `PromptList`, кроме правки и копии) | C17 |
 | `HitPress` | `row: usize, shift: bool` (строка окошка своего списка - выбор и Enter; строка списка в панели - `Typed` его спрашивающему) | Mouse | C17 |
 | `FieldPress` | `at: (f64, f64), mods: Mods` | Mouse | C17 |
 | `FieldPull` | `at: (f64, f64)` | Mouse | C17 |
 | `WheelHits` | `WheelInput` | Mouse (над списком окошка или панели) | C17, C29 |
-| `CloseListing` | - (список в панели закрыт: спрашивающему `Dismissed`) | Mouse, Keymap, Files (`ShowInTree`) | C17, C29 |
+| `CloseListing` | - (список в панели закрыт: спрашивающему `Dismissed`) | Mouse, Files (`ShowInTree`) | C17, C29 |
 | `KeysTo` | `field: bool` (клавиши - полю или тексту под строкой: тексту при открытом поиске в файле, предпросмотру в окошке поиска по проекту) | Mouse | C15, C16 |
 | `ToggleReplace` | - (поле замены открыто/закрыто; спрашивающему `Typing` с `with`) | Mouse, Keymap | C15 |
 | `Answered` | `Ticket, Answer` (`Copied`, `Pasted`, `Refused` - Board) | генерирует `components!` | C33 |

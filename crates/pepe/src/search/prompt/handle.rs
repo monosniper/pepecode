@@ -26,7 +26,10 @@ impl crate::app::Component for Prompt {
     /// прежнего забыт.
     fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
-            crate::app::Fact::Reset(part) => self.forget_asker(*part, fx),
+            crate::app::Fact::Reset(part) => {
+                self.clips.forget(*part);
+                self.forget_asker(*part, fx);
+            }
             crate::app::Fact::ProjectOpened(root) if self.project.as_ref() != Some(root) => {
                 self.project = Some(root.clone());
                 self.forget_project(fx);
@@ -47,8 +50,8 @@ impl crate::app::Component for Prompt {
             .fold(Layers::default(), |all, (_, layer)| all.with(layer))
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.clips.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -59,9 +62,10 @@ impl crate::app::Component for Prompt {
 
     fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
 
-    /// Строка ввода и список в панели закрываются без ответа.
+    /// Строка ввода и список в панели закрываются без ответа, вопросы `Board` забываются.
     fn reset_after_panic(&mut self) {
         (self.line, self.listed, self.listing) = (None, None, false);
+        self.clips = crate::app::ask::Pending::default();
     }
 }
 
@@ -78,12 +82,13 @@ impl Prompt {
             }
             PromptMsg::List { hits, asker } => self.list(hits, asker, fx),
             PromptMsg::HitPress { row, shift } => return self.hit_press(row, shift, fx),
-            PromptMsg::Hit(act) => self.list_key(act, cx, fx),
-            PromptMsg::CloseListing => {
+            // Esc списка - как `CloseListing`.
+            PromptMsg::CloseListing | PromptMsg::Hit(Act::CommonCancel) => {
                 if self.hide_listing(fx) {
                     fx.to(PanesMsg::Focus(Keys::Editor));
                 }
             }
+            PromptMsg::Hit(act) => self.list_key(act, cx, fx),
             PromptMsg::WheelHits(wheel) => {
                 let page = crate::frame::derive::prompt_page(
                     &cx.geometry,
@@ -115,6 +120,7 @@ impl Prompt {
                 }
                 self.retyped(fx);
             }
+            PromptMsg::Answered(ticket, answer) => return self.clipped(ticket, answer, fx),
         }
         fx.redraw();
     }
