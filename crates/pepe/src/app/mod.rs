@@ -22,7 +22,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
-    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent, VcsEvent,
+    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -201,7 +201,6 @@ impl App {
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
-            Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
@@ -246,11 +245,7 @@ impl App {
             self.acted_by(input);
         }
         match event {
-            WindowEvent::CloseRequested => {
-                let next = self.parts.guard.close(self.parts.texts.any_dirty());
-                self.follow(next);
-                self.redraw();
-            }
+            WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
                 let rolling = self.tree_drag_scroll(Instant::now());
@@ -295,7 +290,10 @@ impl App {
                 self.parts
                     .mouse
                     .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
-                self.cancel_tab_drag();
+                if self.parts.mouse.take_tab_press() {
+                    let cancel = crate::editor::panes::msg::TabDragStep::Cancel;
+                    self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
+                }
                 self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
@@ -375,7 +373,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     if let Some(root) = root {
         app.switch_project(root);
-        app.git(crate::vcs::Git::Review { list: false });
+        app.send(crate::vcs::msg::VcsMsg::Review { list: false });
     }
     crate::infra::guard::report_to(
         app.proxy
@@ -547,6 +545,27 @@ pub(crate) mod tests {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));
     }
 
+    /// Принимает ответы потоков, пока не придёт итог работы `FileOps` с диском (не проверка
+    /// мест).
+    pub(crate) fn files_done(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+        let wait = std::time::Duration::from_secs(20);
+        while let Ok(event) = events.recv_timeout(wait) {
+            let last = matches!(
+                &event,
+                Event::Reply(Msg::FileOps(FileOpsMsg::Done(done)))
+                    if !matches!(done, Ok(FileOpResult::DestinationsChecked(_)))
+            );
+            if let Event::Reply(msg) = event {
+                app.send(msg);
+            }
+            if last {
+                return;
+            }
+        }
+        panic!("итога нет");
+    }
+
     /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.
     pub(crate) fn press_ru(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed_ru(stroke));
@@ -636,7 +655,7 @@ pub(crate) mod tests {
                 let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });
-            let question = self.question().map(|question| {
+            let question = self.parts.disk.question().map(|question| {
                 let focus = question.focus(self.parts.disk.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
@@ -700,6 +719,14 @@ pub(crate) mod tests {
                 ("выход", self.fuse.leaving().to_string()),
             ]
         }
+    }
+
+    /// Текст файла настроек на диске, как перечитанный вкладкой: `Config` применяет его.
+    pub(crate) fn settings_on_disk(app: &mut App, text: &str) {
+        app.within(
+            |parts| &mut parts.config,
+            |config, fx| config.took_from_disk(text, fx),
+        );
     }
 
     /// Текст вкладки `index`.
@@ -791,6 +818,12 @@ pub(crate) mod tests {
         let path = app.parts.panes[index].to_owned();
         let pick = crate::editor::panes::msg::Pick::Path(path);
         app.send(crate::editor::panes::msg::PanesMsg::Switch { pick, record: true });
+    }
+
+    /// Вкладка `index` - в другую панель (`to` - в правую или левую, `None` - в соседнюю).
+    pub(crate) fn carry(app: &mut App, index: usize, to: Option<bool>) {
+        let path = Some(tab(app, index).buffer().path().to_owned());
+        app.send(crate::editor::panes::msg::PanesMsg::MoveTab { path, to });
     }
 
     pub(crate) fn text(app: &App) -> String {

@@ -1,8 +1,8 @@
 //! C25 "Окошки": спросивший шлёт `PopupMsg::Ask` с видом вопроса и `Asker`, клавиши окошка -
 //! `PopupMsg::ModalKey` от `Keymap`, нажатая кнопка - ответ `Pressed` спросившему. Delete в
-//! дереве - строка старого пути (`legacy("клавиша")`, Т17в, Т6а), окошко корзины открывает старый
-//! путь `FileOps` (Т6а); "В корзину" убирает файл старым потоком в настоящую корзину, поэтому
-//! трасса нажимает "Отмена" (Esc). Нажатия мыши в обвязке нет до Т21а.
+//! дереве - `FilesMsg::Step`, окошко корзины спрашивает `FileOps`; "В корзину" убирает файл
+//! потоком в настоящую корзину (без неё на машине трасса не проверяется). Нажатия мыши в
+//! обвязке нет до Т21а.
 
 #[cfg(test)]
 mod tests {
@@ -11,31 +11,32 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Files, "Step")
-    ///     - to(Files, FileOps, "AskTrash")
-    ///       - to(FileOps, Popup, "Ask")
+    /// Поток корзины в трассе.
+    const TRASH: &str = "корзина";
+    /// Поток чтения каталогов в трассе.
+    const LIST: &str = "чтение каталогов";
+
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Files, "Step")
+    - to(Files, FileOps, "AskTrash")
+      - to(FileOps, Popup, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - to(Keymap, Popup, "ModalKey")
+    - to(Popup, FileOps, "Answered")
+      - spawn(FileOps, "корзина")
+- reply(FileOps, "Done")
+  - to(FileOps, Texts, "DropClean")
+  - to(FileOps, Files, "Reread")
+    - spawn(Files, "чтение каталогов")
+- reply(Files, "Listed")
 "#;
 
-    /// Проект с не открытым `.txt`, клавиши у редактора.
+    /// Файл не открыт, выбран в дереве, клавиши у дерева, корень показан.
     fn tree(s: Scene) -> Scene {
-        s.project(&[("b.txt", "б")])
+        s.project(&[("b.txt", "б")]).tree("b.txt")
     }
 
     /// Показан `.rs` с правками.
@@ -45,16 +46,19 @@ mod tests {
             .edited("a.rs", "fn b() {}\n")
     }
 
-    /// Файл выбран в дереве, Delete - окошко корзины, Esc - отмена.
+    /// Delete - окошко корзины, Enter - "В корзину", файл убран, корень перечитан.
     fn trash(h: &mut Harness) {
-        h.key("Alt+1");
-        h.key("Down");
         h.key("Delete");
-        h.key("Esc");
+        h.key("Enter");
+        h.run(Part::FileOps, TRASH);
+        h.run(Part::Files, LIST);
     }
 
     #[test]
     fn trace() {
+        if !crate::infra::util::machine_trash() {
+            return;
+        }
         scenario!(C25, scene: tree, steps: trash).expect_trace(TRACE);
     }
 

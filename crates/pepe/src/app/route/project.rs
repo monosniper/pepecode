@@ -46,7 +46,6 @@ impl App {
         self.parts.session.set_read(false);
         self.parts.session.forget_places();
         self.recall_session();
-        self.git(crate::vcs::Git::Project(root.clone()));
         // Свои проверки проходят по области из настроек.
         self.check_scope();
         self.send(welcome::Project::Opened(root));
@@ -97,8 +96,8 @@ impl App {
     /// Запоминает, развёрнуто ли окно и какого оно размера, и сеанс проекта, если они изменились:
     /// следующий запуск начнёт с них. Пишет фоновый поток; в работе - не чаще раза в две
     /// секунды, при смене проекта - сразу, при выходе - сразу и с ожиданием записи: иначе
-    /// процесс завершился бы раньше потока. Без событий с прошлой проверки (мигание курсора)
-    /// отложенная проверка не ставится.
+    /// процесс завершился бы раньше потока, - и окно закрывается. Без событий с прошлой проверки
+    /// (мигание курсора) отложенная проверка не ставится.
     pub(crate) fn keep(&mut self, when: SaveTiming) {
         let now = when != SaveTiming::Later;
         if !self.parts.session.keep_now(now) {
@@ -120,6 +119,9 @@ impl App {
         let files: Vec<(PathBuf, Vec<u8>)> =
             window.into_iter().chain(self.session_state()).collect();
         self.parts.session.write(files, when == SaveTiming::Exit);
+        if when == SaveTiming::Exit {
+            self.fuse.leave();
+        }
     }
 
     /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `SessionRead`.

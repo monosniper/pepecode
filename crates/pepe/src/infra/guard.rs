@@ -104,6 +104,17 @@ pub mod dry {
         NAMES.with_borrow_mut(|names| names.as_mut().map(std::mem::take).unwrap_or_default())
     }
 
+    /// Поток теста исполняет задание обвязки сам: потоки задания (чтение вывода процесса и
+    /// подобные) работают до `resume`, как в работе.
+    pub fn pause() -> Option<Vec<String>> {
+        NAMES.with_borrow_mut(Option::take)
+    }
+
+    /// Снова без фоновой работы, с именами, накопленными до `pause`.
+    pub fn resume(names: Option<Vec<String>>) {
+        NAMES.with_borrow_mut(|kept| *kept = names);
+    }
+
     pub(super) fn skips(name: &str) -> bool {
         NAMES
             .with_borrow_mut(|names| names.as_mut().map(|names| names.push(name.to_owned())))

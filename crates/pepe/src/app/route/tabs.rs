@@ -1,18 +1,14 @@
-//! Маршрутизация к вкладкам: открытие, показ, закрытие, порядок, прокрутка полосы.
+//! Маршрутизация к вкладкам: файл настроек вкладкой, нажатие в полосе вкладок.
 
 use std::path::Path;
 
-use winit::event::{MouseScrollDelta, TouchPhase};
-
 use crate::{
-    app::{App, screen},
+    app::App,
     config::settings,
     editor::{
         panes::msg::{Closing, PanesMsg, Pick},
-        tabs::{tab_row, tab_top},
         texts::msg::{How, TextsMsg},
     },
-    frame::derive::{layout, other_layout, scale},
     paint,
     text::{Text, t},
 };
@@ -32,48 +28,6 @@ impl App {
             at: None,
             how,
         });
-    }
-
-    /// Раскладывает вкладки по рядам под ширину окна и прокручивает ряды своей панели на `shift`;
-    /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
-    /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.
-    pub(crate) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
-        let Some(window) = screen(&self.surface) else {
-            return false;
-        };
-        let scale = scale(&self.parts, window);
-        let len = self.parts.panes.len();
-        let tabs = self.parts.texts.ordered(self.parts.panes.tabs());
-        // Ширина полосы вкладок от числа их рядов не зависит.
-        if let Some(other) = other_layout(&self.parts, window) {
-            let panes = self.parts.panes.sides();
-            let span = panes.span(!panes.right(self.parts.panes.active()), len);
-            let shown = panes.other.saturating_sub(span.start);
-            let (rows, row) = tab_row(
-                &mut self.painter,
-                scale,
-                &tabs[span],
-                other.tabs.width,
-                shown,
-            );
-            let page = rows.min(paint::TAB_ROWS);
-            let top = tab_top(self.parts.panes.sides().other_top, 0, rows, page, row);
-            self.parts.panes.set_other_top(top, page);
-        }
-        let width = layout(&self.parts, window).tabs.width;
-        let own = self.parts.panes.sides().own(self.parts.panes.active(), len);
-        let shown = self.parts.panes.active().saturating_sub(own.start);
-        let (rows, row) = tab_row(&mut self.painter, scale, &tabs[own], width, shown);
-        let page = rows.min(paint::TAB_ROWS);
-        let top = tab_top(
-            self.parts.panes.top(),
-            shift,
-            rows,
-            page,
-            row.filter(|_| show),
-        );
-
-        self.parts.panes.set_top(top, page)
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
@@ -96,36 +50,9 @@ impl App {
                 if let Some(path) = self.parts.panes.get(index).map(Path::to_owned) {
                     self.pick_tab(Pick::Path(path));
                 }
-                let index = self.parts.panes.active();
-                self.parts
-                    .panes
-                    .set_tab_drag(Some(crate::editor::panes::TabDrag {
-                        index,
-                        from: at,
-                        spot,
-                        moving: false,
-                        target: None,
-                    }));
+                self.parts.mouse.press_tab(at, spot);
             }
             None => self.focus(false),
-        }
-    }
-
-    /// Колесо или тачпад над вкладками прокручивают их по рядам: путь пальцев копится, пока
-    /// не наберётся на ряд.
-    pub(crate) fn scroll_tabs(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let rows = match self.wheel(delta, phase) {
-            // Колесо вбок даёт нулевой путь: вкладки от него не листаются.
-            crate::editor::scroll::WheelInput::Push(lines) if lines != 0.0 => lines.signum(),
-            crate::editor::scroll::WheelInput::Push(_) => 0.0,
-            crate::editor::scroll::WheelInput::Drag(lines) => self.parts.panes.swipe(lines),
-            crate::editor::scroll::WheelInput::Release => {
-                self.parts.panes.swipe_end();
-                0.0
-            }
-        };
-        if rows != 0.0 && self.slide_tabs(rows as isize, false) {
-            self.redraw();
         }
     }
 }

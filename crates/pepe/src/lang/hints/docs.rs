@@ -60,7 +60,7 @@ mod tests {
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
-    /// Окно шириной `width`: по нему кадр раскладывает докблоки.
+    /// Окно шириной `width`: по нему такт кадра раскладывает докблоки.
     fn window(width: u32) {
         crate::app::harness::window(crate::app::component::Screen {
             width,
@@ -76,7 +76,7 @@ mod tests {
         app.parts.files.open_project(PathBuf::from("/project"));
         crate::app::tests::opened(&mut app, 0);
         window(1000);
-        app.framed();
+        app.frame_fact();
 
         app
     }
@@ -107,7 +107,7 @@ mod tests {
         app.send(HintsMsg::ToggleDoc(3));
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         window(1000);
-        app.framed();
+        app.frame_fact();
         assert!(!rendered(&app));
         app.send(HintsMsg::ToggleDoc(3));
         assert!(rendered(&app));
@@ -115,16 +115,16 @@ mod tests {
         app.send(HintsMsg::Docs { raw: true });
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         window(1000);
-        app.framed();
+        app.frame_fact();
         assert_eq!((rendered(&app), raw(&app)), (false, Some(true)));
         app.send(HintsMsg::Docs { raw: false });
         window(1000);
-        app.framed();
+        app.frame_fact();
         assert!(rendered(&app));
         // Ширина меняет высоту блока.
         let rows = app.parts.texts[&app.parts.panes[0]].rows_of(3);
         window(500);
-        app.framed();
+        app.frame_fact();
         assert!(crate::app::tests::tab(&app, 0).rows_of(3) >= rows);
     }
 
@@ -142,7 +142,7 @@ mod tests {
         );
         assert!(!rendered(&app));
         window(1000);
-        app.framed();
+        app.frame_fact();
         assert!(!rendered(&app));
         // Правка в первой строке оформленного блока раскрывает его, текст правится.
         app.send(HintsMsg::ToggleDoc(3));
@@ -189,7 +189,7 @@ mod tests {
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         crate::app::tests::opened(&mut app, 0);
         window(1000);
-        app.framed();
+        app.frame_fact();
         let block = app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
             .docs
             .blocks[0]
@@ -248,7 +248,7 @@ mod tests {
             .files
             .open_project(path.parent().unwrap().to_owned());
         window(1000);
-        app.framed();
+        app.frame_fact();
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         assert_eq!(raw(&app), None);
     }

@@ -22,6 +22,16 @@ pub(crate) enum PromptMsg {
         close_on_submit: bool,
         asker: Asker<Prompt>,
     },
+    /// Список строки с билетом `to` по набору номер `seq`: не нынешняя строка или старый набор -
+    /// отброшен; выбор - на той же строке по подписи, если набор тот же, иначе на первой, не на
+    /// заголовке группы.
+    Offer {
+        to: Ticket,
+        seq: u64,
+        hits: Vec<Hit>,
+    },
+    /// Нажатие по строке `row` списка строки по вопросу (`shift` - с Shift): выбор и Enter.
+    HitPress { row: usize, shift: bool },
     /// Строка вопроса `Ticket` закрыта спросившим без ответа.
     Close(Ticket),
     /// Открытая строка закрыта: спросившему - `Dismissed`.
@@ -44,7 +54,6 @@ pub(crate) enum PromptAnswer {
     /// Enter (`back` - с Shift); `picked` - выбранная строка списка.
     Typed {
         text: String,
-        #[expect(dead_code, reason = "выбор строки списка - Т12а")]
         picked: Option<Hit>,
         back: bool,
     },
@@ -52,7 +61,6 @@ pub(crate) enum PromptAnswer {
     Typing {
         text: String,
         with: Option<String>,
-        #[expect(dead_code, reason = "номер набора читают списки - Т12а")]
         seq: u64,
     },
     /// Строка закрыта без ответа.
@@ -102,7 +110,7 @@ impl PromptKind {
 }
 
 /// Строка списка: подпись и то, к чему она ведёт.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Hit {
     pub(crate) label: String,
     pub(crate) aim: RowTarget,
@@ -111,7 +119,7 @@ pub struct Hit {
 }
 
 /// К чему ведёт строка списка.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum RowTarget {
     /// Файл и место в нём, на которое встаёт курсор.
     File {

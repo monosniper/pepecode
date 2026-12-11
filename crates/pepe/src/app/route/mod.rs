@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod panes;
 mod pointer;
 mod preview;
 mod problems;
@@ -33,17 +32,11 @@ use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, Sear
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
-    /// Событие файлов: чтение, перемены на диске, действия с файлами.
+    /// Событие файлов: перемены на диске, сверка открытого.
     pub(crate) fn on_file(&mut self, event: FileEvent) {
         match event {
             FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
             FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
-            FileEvent::Restored(Ok(buffer), state, stamp) => {
-                self.reloaded(buffer, state, stamp, true)
-            }
-            FileEvent::Restored(Err(error), ..) => self.fail(error),
-            FileEvent::FileOp(Ok(result)) => self.file_op_done(result),
-            FileEvent::FileOp(Err(error)) => self.refused(error),
         }
     }
 

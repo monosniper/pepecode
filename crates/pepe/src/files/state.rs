@@ -341,15 +341,30 @@ impl crate::app::Component for Files {
             FilesMsg::OpenProject(root) => self.open(root, fx),
             FilesMsg::Menu { row, at } => self.row_menu(row, at, fx),
             FilesMsg::Head { spot, at } => self.head(spot, at, fx),
+            FilesMsg::Step(act) => self.tree_act(act, cx, fx),
+            FilesMsg::Reread(path) => self.reread(&path, fx),
+            FilesMsg::Choose(paths) => {
+                self.tree.choose_all(paths);
+                fx.redraw();
+            }
             FilesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
 
     /// Каталог открытого текста отслеживается: изменения файла на диске сразу доходят до
-    /// вкладки; каталог закрытого текста без других открытых - больше нет.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+    /// вкладки; каталог закрытого текста без других открытых - больше нет. Сменилась ветка -
+    /// дерево перечитывается.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Reset(part) => self.asked.forget(*part),
+            // Всё на диске могло смениться (ветка): корень и раскрытые каталоги - заново.
+            Fact::Resync if self.has_project() => {
+                let open = (self.tree.nodes().iter()).filter(|node| node.open);
+                let dirs = std::iter::once(self.tree.root().to_owned())
+                    .chain(open.map(|node| node.path.clone()))
+                    .collect();
+                self.list_all(dirs, fx);
+            }
             Fact::Opened(doc) => {
                 if let Some(dir) = doc.path.parent() {
                     self.watch(dir);
@@ -464,6 +479,76 @@ impl Files {
         ];
         let acts = (acts.into_iter().filter(|(_, on)| *on).map(|(act, _)| act)).chain(PATHS);
         offer(at, acts.collect(), fx);
+    }
+}
+
+impl Files {
+    /// Действие `act` над выбранным в дереве: создать, переименовать, убрать в корзину,
+    /// отменить или повторить - `FileOps`.
+    fn tree_act(&mut self, act: Act, cx: &Cx, fx: &mut Fx<Self>) {
+        match act {
+            Act::TreeNewFile | Act::TreeNewFolder => {
+                self.ask_create(act == Act::TreeNewFolder, cx, fx);
+            }
+            Act::TreeRename | Act::TreeDelete => {
+                let row = self.tree.selected();
+                let Some(node) = row.and_then(|row| self.tree.nodes().get(row)) else {
+                    return;
+                };
+                let (path, name, dir) = (node.path.clone(), node.name().into_owned(), node.dir);
+                match act {
+                    Act::TreeRename => fx.to(FileOpsMsg::AskRename { path, name, dir }),
+                    _ => fx.to(FileOpsMsg::AskTrash { path, name, dir }),
+                }
+            }
+            Act::EditUndo | Act::EditRedo => fx.to(FileOpsMsg::Undo {
+                back: act == Act::EditUndo,
+            }),
+            _ => {}
+        }
+    }
+
+    /// Новый файл или папка (`folder`) под выбранным каталогом (каталогом выбранного файла,
+    /// корнем): свёрнутый каталог раскрывается, под его строкой видны строки поля и ошибки.
+    fn ask_create(&mut self, folder: bool, cx: &Cx, fx: &mut Fx<Self>) {
+        if !self.has_project() {
+            return;
+        }
+        let base = self.base();
+        let page = crate::frame::derive::tree_page(&cx.geometry, true);
+        match (self.tree.nodes().iter()).position(|node| node.path == base) {
+            Some(row) => {
+                if !self.tree.nodes()[row].open
+                    && let Some(dir) = self.fold(row)
+                {
+                    self.list(dir, false, fx);
+                }
+                self.tree.select(row);
+                self.tree.reveal(page - 2.0, 0.0);
+            }
+            None => {
+                let top = self.tree.top();
+                self.tree.scroll(-top, page);
+            }
+        }
+        fx.to(FileOpsMsg::AskCreate { base, folder });
+        fx.redraw();
+    }
+
+    /// Перечитывает ближайший показанный каталог над `path` (корень или раскрытый): после
+    /// создания, переноса или удаления; новые промежуточные каталоги лежат под ним.
+    fn reread(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let root = self.tree.root();
+        let shown = |dir: &Path| {
+            dir == root || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
+        };
+        let nearest = (path.ancestors().skip(1))
+            .take_while(|dir| dir.starts_with(root))
+            .find(|dir| shown(dir))
+            .map(Path::to_owned);
+        if let Some(dir) = nearest {
+            self.list_all(vec![dir], fx);
+        }
     }
 }
 

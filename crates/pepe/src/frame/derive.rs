@@ -7,7 +7,7 @@ use pepe_ui::keys::{Act, Context};
 use crate::app::{Parts, component::Screen};
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
-use crate::vcs::lines as git_facts;
+use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -17,7 +17,6 @@ pub(crate) struct Geometry {
     pub(crate) scale: f64,
     pub(crate) panel: Rect,
     pub(crate) pane: (Rect, Option<Rect>),
-    #[expect(dead_code, reason = "полосы вкладок читает Panes (Т17б)")]
     pub(crate) strips: (Rect, Option<Rect>),
     pub(crate) preview: Option<Rect>,
     pub(crate) title: Rect,
@@ -55,7 +54,7 @@ pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout 
     let screen = screen.into();
     let (split, scale) = (parts.layout.split(), scale(parts, screen));
     let shown = parts.texts.shown();
-    let blame = match git_facts::authors(&parts.review, shown) {
+    let blame = match parts.review.authors(shown) {
         Some(_) => split.blame_width,
         None => 0.0,
     };
@@ -307,6 +306,24 @@ pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
 }
 
 /// Высота строки кода в пикселях; окна ещё нет - 20.
+/// Точка редактора под местом `cursor` показанного текста (якорь всплывающего у курсора):
+/// левый край ячейки места, низ его строки; `None` - окна или показанного текста нет.
+pub(crate) fn spot(
+    parts: &Parts,
+    screen: Option<Screen>,
+    painter: &mut paint::Painter,
+    cursor: pepe_core::Cursor,
+) -> Option<(f64, f64)> {
+    let (screen, editor) = (screen?, parts.texts.shown()?);
+    let scale = scale(parts, screen);
+    let column = editor.row_column(cursor) as f64 - editor.left();
+    let cell = f64::from(painter.cell_width(scale));
+    let x = f64::from(painter.gutter(editor, scale)) + column * cell;
+    let y = (editor.row_at(cursor) as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
+
+    Some((x, y))
+}
+
 pub(crate) fn line_px(parts: &Parts, screen: Option<Screen>) -> f64 {
     screen.map_or(20.0, |screen| {
         paint::line_height(scale(parts, screen)) as f64
@@ -331,4 +348,19 @@ pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let taken = footer + if head { footer } else { 0 };
 
     paint::tree_page(geometry.panel.height.saturating_sub(taken), scale)
+}
+
+/// Строки окошка веток: подпись и у ветки - текущая ли она (при переходе на ветку).
+pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
+    let checkout = parts.prompt.asking(&[PromptKind::Checkout]);
+
+    (parts.prompt.hits().iter())
+        .map(|hit| match &hit.aim {
+            RowTarget::Branch { name, remote } => {
+                let current = checkout && !remote && *name == parts.review.head();
+                (hit.label.clone(), Some(current))
+            }
+            _ => (hit.label.clone(), None),
+        })
+        .collect()
 }

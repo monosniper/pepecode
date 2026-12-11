@@ -2,7 +2,7 @@
 
 Компонент: раскладка основной области окна - одна или две панели редактора и доля между ними, вкладки каждой панели (порядок, ряды, прокрутка полосы, протяжка вкладки), какая вкладка показана в какой панели, куда идут клавиши (редактор или дерево), закрыта ли область экраном настроек. Тексты - `Texts` (msg-texts.md). Деление `Tabs` - plan.md "Ответ на ревью 2", Б6.
 
-Типы данных: `Pick = Path(PathBuf) | Cycle(isize) | Pane(Option<bool>)`; `Closing = Active | Tab(PathBuf) | Pane | Menu { path, action: CloseAction }`; `TabDragStep = Pull { at: (f64, f64), from: (f64, f64), spot: (f32, f32) } | Drop | Cancel` (`from` - место нажатия, `spot` - угол вкладки при нажатии по карте `Mouse`); `Keys = Editor | Tree`; `PanesResume { tabs, sides, shown, other, share }`.
+Типы данных: `Pick = Path(PathBuf) | Cycle(isize) | Pane(Option<bool>)`; `Closing = Active | Tab(PathBuf) | Pane | Menu { path, action: CloseAction } | Shown(CloseAction)` (`Shown` - пункт меню о показанной с клавишами: `TabsCloseOthers`/`TabsCloseRight` от `Keymap`, путь знает `Panes`); `TabDragStep = Pull { at: (f64, f64), from: (f64, f64), spot: (f32, f32) } | Drop | Cancel` (`from` - место нажатия, `spot` - угол вкладки при нажатии по карте `Mouse`); `Keys = Editor | Tree`; `PanesResume { tabs, sides, shown, other, share }`.
 
 Слои (`layers()`): `Tree` (клавиши у дерева и панель файлов видна), `Setup` (область закрыта экраном настроек). Набор, а не один слой (plan.md 1.2, `layers() -> Layers`).
 
@@ -15,7 +15,7 @@
 | `Focus` | `Keys` (нынешний `focus(true/false)`; у `Files` признака фокуса нет) | Texts (`Open` - как `go_to`), Keymap (`CommonCancel` в дереве), Mouse (нажатие в дереве и в тексте), Prompt (список в панели - `Tree`, `CloseListing` - `Editor`) | C1, C2, C24, C29, C17, C31 |
 | `Cover` | `bool` (экран настроек открыт/закрыт; открытие - клавиши редактору, как `focus(false)` в `open_setup`) | Setup | C21 |
 | `Close` | `Closing` -> `TextsMsg::Close { paths }` | Keymap, Mouse | C3 |
-| `MoveTab` | `path, to: Option<bool>` | Keymap, Mouse (колесо); пункт меню вкладки - внутри `Panes` по ответу `Chosen` | C28 |
+| `MoveTab` | `path: Option<PathBuf>, to: Option<bool>` (`None` - показанная с клавишами: `Keymap` пути не знает) | Keymap, Mouse (колесо); пункт меню вкладки - внутри `Panes` по ответу `Chosen` | C28 |
 | `PullPanes` | `x: f64` | Mouse | C28 |
 | `DragTab` | `TabDragStep` | Mouse | C28, C37 |
 | `ScrollTabs` | `WheelInput` | Mouse | C28 |

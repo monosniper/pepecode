@@ -69,6 +69,14 @@ pub(crate) enum TextsMsg {
         blocks: Arc<Vec<DocBlock>>,
         shape: Shape,
     },
+    /// Прочитанный с диска `buffer` вместо текста `path`: без `force` - только если номер текста
+    /// всё ещё `revision` (правка не обогнала чтение); `Edited` с разрывом.
+    Reload {
+        path: PathBuf,
+        revision: u64,
+        buffer: Buffer,
+        force: bool,
+    },
     /// Путь `path` под вопросом о диске (`hold`) или вопрос снят: правка его текста отклоняется;
     /// обязательство перед `by`, снимается и на его `Reset`.
     Hold { path: PathBuf, hold: bool, by: By },
@@ -78,6 +86,9 @@ pub(crate) enum TextsMsg {
     Saved(Vec<(PathBuf, u64)>),
     /// Чат дописал `text` в конец стенограммы `path`: текста нет - отброшено.
     Append { path: PathBuf, text: String },
+    /// Сдвинуть вбок на `columns` символов текст `path`, показанный в одной из панелей: не левее
+    /// начала строк и не правее конца самой длинной строки.
+    Slide { path: PathBuf, columns: f64 },
     /// Курсор показанного текста `path` номера `revision` - на `from`, с `to` - выделение до
     /// него; `center` - строка места встаёт в середину; `record` - уход с прежнего места - в
     /// историю; `row` - строка выделения встаёт на эту строку области, сдвиг влево 0.

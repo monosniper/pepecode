@@ -1,6 +1,6 @@
 # Popup: сообщения и ответы (черновик `chrome/popup/msg.rs`, Г3; часть `Chrome` после Т24б)
 
-Служба: всплывающее поверх окна - список (меню действий, меню с данными, дополнение) и модальное окошко. Одна служба, потому что у них одно правило стопки: окошко снимает открытое меню (его спрашивающему - `Dismissed`), второе окошко снимает первое (первому - `Dismissed`). Слияние `Menu` и `Modal` - plan.md "Ответ на ревью 2", компромисс C25.
+Служба: всплывающее поверх окна - список (меню действий, меню с данными, дополнение) и модальное окошко. Одна служба, потому что у них одно правило стопки: окошко снимает открытое меню (его спрашивающему - `Dismissed`), второе окошко того же спрашивающего снимает первое (первому - `Dismissed`), окошко другого спрашивающего ждёт ответа на открытое (очередь, issues И87). Слияние `Menu` и `Modal` - plan.md "Ответ на ревью 2", компромисс C25.
 Слои (`layers()`): `Menu` (список), `Completion` (список дополнения), `Modal` (окошко).
 
 ## Сообщения
@@ -16,7 +16,7 @@
 | `Wheel` | `WheelInput` | Mouse | C24 |
 | `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |
 | `Ask` | `question: Box<Question { title: String, name: String, text: String, rows: Vec<(String, bool)>, paths: bool, buttons: Vec<(String, Role)>, cancel: Option<usize>, width: f32, warning: bool, save: Option<(usize, bool)> }>, focus: Focus, asker: Asker<Popup>` (`paths` - строки - пути от корня проекта; `save` - надпись кнопки по отмеченным строкам, И80) | Guard, Session; Disk, FileOps, Need, Setup - старым путём до своих задач (И80) | C25 (и C3, C4, C5, C7, C20, C22, C23) |
-| `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий (первый - `Guard`, Т4б) | C25 |
+| `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий (`Guard`: вопрос о текстах, правок в которых не осталось) | C25 |
 | `ModalKey` | `Act` (`FocusNext/Prev`, `ChoicePrev/Next`, `ButtonPress`, `CommonCancel`) | Keymap | C25 |
 | `ModalPress` | `ModalSpot` | Mouse | C25 |
 | `HeadPress` | `at: (f64, f64)` | Mouse | C25 |

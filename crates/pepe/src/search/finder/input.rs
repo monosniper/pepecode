@@ -46,7 +46,8 @@ impl crate::app::Component for Search {
     }
 
     /// Копии текстов, показа и курсора; правка показанного при открытой строке - поиск заново;
-    /// показ сменился - строка поиска в файле закрыта; сброшен `Prompt` - билет забыт.
+    /// показ сменился - строка поиска в файле закрыта; сброшен `Prompt` - билет забыт; всё на
+    /// диске могло смениться - найденное по проекту устарело.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Opened(doc) => {
@@ -89,6 +90,8 @@ impl crate::app::Component for Search {
                 self.find.asked.forget(*part);
                 self.forget_find(fx);
             }
+            // Ветка сменилась: найденное по проекту устарело.
+            Fact::Resync => self.mark_stale(),
             _ => {}
         }
     }

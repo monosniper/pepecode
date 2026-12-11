@@ -22,8 +22,6 @@ impl App {
     /// Шаги анимации и раскладка перед кадром, затем данные слоёв.
     pub(super) fn scene(&mut self, screen: Screen) -> Scene {
         let now = Instant::now();
-        // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
-        self.framed();
         let scale_now = scale(&self.parts, screen);
         let width = layout(&self.parts, screen).pane.width;
         let other = (other_layout(&self.parts, screen).map(|parts| parts.pane.width))
@@ -38,11 +36,17 @@ impl App {
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
-        let branch_view = self
-            .parts
-            .prompt
-            .branch_popup()
-            .then(|| self.branch_lines());
+        let branch_view = self.parts.prompt.branch_popup().then(|| {
+            let (project, branch) = crate::project::heading(&self.parts.files, &self.parts.review);
+            let heading = paint::Heading {
+                project: &project,
+                branch: &branch,
+                checkout: true,
+            };
+            let left = self.painter.branch_left(scale_now, heading);
+
+            (left, derive::branch_lines(&self.parts))
+        });
         let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
         let len = self.parts.panes.len();
@@ -65,7 +69,7 @@ impl App {
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
             self.head(),
-            crate::vcs::lines::authors(&self.parts.review, self.parts.texts.shown()),
+            self.parts.review.authors(self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;
                 let cell = self.painter.cell_width(scale_now);
@@ -82,15 +86,18 @@ impl App {
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.parts.hints.hint_word();
+        let screen_now = crate::app::screen(&self.surface);
+        let (parts, painter) = (&self.parts, &mut self.painter);
+        let mut spot = |at| crate::frame::derive::spot(parts, screen_now, painter, at);
         let info_at = word.and_then(|word| {
-            self.spot(Cursor {
+            spot(Cursor {
                 line: word.line,
                 column: word.start,
             })
         });
-        let told = derive::told(&self.parts).and_then(|(text, at)| Some((text, self.spot(at)?)));
-        let signature = derive::signature(&self.parts)
-            .and_then(|(label, active, hint, at)| Some((label, active, hint, self.spot(at)?)));
+        let told = derive::told(parts).and_then(|(text, at)| Some((text, spot(at)?)));
+        let signature = derive::signature(parts)
+            .and_then(|(label, active, hint, at)| Some((label, active, hint, spot(at)?)));
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (
             self.parts.prompt.grepping(),
@@ -256,7 +263,8 @@ impl App {
 
     /// Вопрос о файле и окошко окна; закрытое окошко забывает, куда его сдвигали.
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
-        let question = (self.question()).map(|question| question.view(self.parts.disk.answer_at()));
+        let question =
+            (self.parts.disk.question()).map(|question| question.view(self.parts.disk.answer_at()));
         let window_modal = (self.parts.popup).modal_view(self.parts.files.tree().root());
         if window_modal.is_none() && question.is_none() {
             self.parts.popup.dialog_drawn((0.0, 0.0));

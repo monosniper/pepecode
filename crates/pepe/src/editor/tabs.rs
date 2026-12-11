@@ -1,15 +1,10 @@
-//! Вкладки: открытие файла и чтение его в фоне, переключение и закрытие, раскладка вкладок по
-//! рядам и их прокрутка.
+//! Вкладки: место новой вкладки среди вкладок прошлого сеанса, файл настроек по образцу.
 
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
-
-use pepe_core::Editor;
-
-use crate::{editor::commands::reveal, paint};
 
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
 /// сеанса, стоящей в нём дальше неё; остальные - в конец.
@@ -29,37 +24,6 @@ pub(crate) fn slot<'a>(
     }
 
     count
-}
-
-/// Число рядов вкладок `tabs` в полосе шириной `width` и ряд вкладки `shown` из них.
-pub(crate) fn tab_row(
-    painter: &mut paint::Painter,
-    scale: f32,
-    tabs: &[&Editor],
-    width: usize,
-    shown: usize,
-) -> (usize, Option<usize>) {
-    let placed = painter.tab_places(scale, tabs, width);
-    let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
-
-    (rows, placed.get(shown).map(|&(row, ..)| row))
-}
-
-/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
-/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
-pub(crate) fn tab_top(
-    top: usize,
-    shift: isize,
-    rows: usize,
-    page: usize,
-    show: Option<usize>,
-) -> usize {
-    let mut top = top.saturating_add_signed(shift) as f64;
-    if let Some(row) = show.map(|row| row as f64) {
-        top += reveal(row, row + 1.0, top, page as f64);
-    }
-
-    (top as usize).min(rows - page)
 }
 
 /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
@@ -89,18 +53,5 @@ mod tests {
         // Файл не из сеанса встаёт в конец, вкладки не из сеанса не мешают.
         assert_eq!(at(&["/a", "/c"], "/x"), 2);
         assert_eq!(at(&["/x", "/c"], "/b"), 1);
-    }
-
-    #[test]
-    fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
-        // Пять рядов, на экране три.
-        assert_eq!(tab_top(0, 1, 5, 3, None), 1);
-        assert_eq!(tab_top(1, 9, 5, 3, None), 2);
-        assert_eq!(tab_top(1, -9, 5, 3, None), 0);
-        assert_eq!(tab_top(0, 0, 5, 3, Some(4)), 2);
-        assert_eq!(tab_top(2, 0, 5, 3, Some(0)), 0);
-        assert_eq!(tab_top(1, 0, 5, 3, Some(2)), 1);
-        // Рядов стало меньше, чем было прокручено.
-        assert_eq!(tab_top(2, 0, 1, 1, None), 0);
     }
 }

@@ -23,8 +23,6 @@ use crate::{
     editor::texts::msg::{Caret, Doc, Placement, TextsState},
     layout::msg::Split,
     search::prompt::msg::Hit,
-    search::prompt::msg::PromptKind,
-    vcs::git::Blames,
 };
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
@@ -105,16 +103,21 @@ pub(crate) enum Fact {
         covered: bool,
     },
     /// Открыт проект с этим корнем.
-    #[expect(dead_code, reason = "корень читают получатели ProjectOpened (Т14а)")]
     ProjectOpened(PathBuf),
+    /// Всё на диске могло смениться (переключена ветка, поставлен git): ответы устарели,
+    /// дерево перечитывается, открытые тексты сверяются с диском.
+    Resync,
     /// Действуют настройки: что в них сменилось против прежних.
     Configured(Arc<Settings>, SettingsDiff),
     /// Сменилась хранимая раскладка окна.
-    #[expect(dead_code, reason = "раскладку читают получатели Laid (Т17б)")]
+    #[expect(
+        dead_code,
+        reason = "хранимое держатели берут из Cx.split (C28 шаг 11)"
+    )]
     Laid(Split),
     /// Пользователь что-то сделал: нажал клавишу, кнопку, повернул колесо, сдвинул указатель.
     Acted { input: InputKind },
-    /// Перед кадром: раскладка своего под своими границами (`Cx.measure`).
+    /// Такт исполнителя перед кадром: компоненты раскладывают своё под своими границами.
     Frame,
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
@@ -394,36 +397,16 @@ pub(crate) enum Effect {
     Spawn(&'static str, Job, Keep),
     Window(WindowOp),
     Paint(PaintOp),
-    /// Сообщение в строке статуса: обычное, об ошибке, о сделанном.
-    Notice(String),
-    Fail(String),
-    Done(String),
     /// Фоновой работе в строке статуса.
     Busy(crate::chrome::busy::msg::BusyMsg),
     /// Искать по проекту набранное в окошке.
     Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// Открытая строка ввода одного из этих видов пересобирает свой список.
-    RefreshPrompt(&'static [PromptKind]),
-    /// Ветки origin сменились: открытый выбор ветки показывает их, выбор остаётся на той же.
-    BranchesChanged,
-    /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
-    /// сверяются.
-    Resync,
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
-    /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
-    BlameAsked(PathBuf, u64, u64, bool),
-    /// Ответ git об авторах строк файла на вопрос.
-    Blamed(PathBuf, u64, Blames),
-    /// Показанной вкладке нужны авторы строк, если их нет.
-    BlameShown,
-    /// Строки файла, изменённые от ревизии просмотра; `true` - курсор только что открытого
-    /// файла встаёт на первую.
-    ChangedLines(PathBuf, Vec<usize>, bool),
 }
 
 impl App {
@@ -452,50 +435,15 @@ impl App {
                 paint(&mut self.painter, op);
                 self.redraw();
             }
-            Effect::Notice(notice) => self.show_notice(notice),
-            Effect::Fail(notice) => self.fail(notice),
-            Effect::Done(notice) => self.done(notice),
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
             Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::RefreshPrompt(asks) => {
-                if self.parts.prompt.asking(asks) {
-                    self.refresh();
-                }
-            }
-            Effect::BranchesChanged => self.branches_changed(),
-            Effect::Resync => {
-                self.outdate_all();
-                self.sync();
-            }
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::Listed(hits) => {
                 self.offer(hits);
                 self.focus(true);
                 self.redraw();
             }
-            Effect::BlameAsked(path, asked, revision, shown) => self.within(
-                |parts| &mut parts.review,
-                |review, _| review.blame_asked(path, asked, revision, shown),
-            ),
-            Effect::Blamed(path, asked, lines) => {
-                if self.parts.panes.index_of(&path).is_none() {
-                    return Vec::new();
-                }
-                let done = (self.parts.review).attempt(|review, fx| {
-                    if review.blamed(&path, asked, lines) {
-                        fx.redraw();
-                    }
-                });
-                #[cfg(test)]
-                let mark = super::harness::member(mark, Part::Vcs);
-                return match done {
-                    Ok(((), steps)) => steps.into_iter().map(|step| (step, mark)).collect(),
-                    Err(fallen) => self.fell(vec![fallen], mark),
-                };
-            }
-            Effect::BlameShown => self.blame_shown(),
-            Effect::ChangedLines(path, lines, first) => self.changed_lines(path, lines, first),
         }
 
         Vec::new()

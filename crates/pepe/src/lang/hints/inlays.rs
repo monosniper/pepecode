@@ -117,9 +117,7 @@ mod tests {
         app.edit_shown(Command::Delete(Motion::Right), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
-        app.send(crate::config::msg::ConfigMsg::OnDisk(
-            "inlay_hints = off\n".into(),
-        ));
+        crate::app::tests::settings_on_disk(&mut app, "inlay_hints = off\n");
         assert!(columns(&app).is_empty());
         assert!(reply(&app, &command, &answer).is_none());
         assert!(columns(&app).is_empty());

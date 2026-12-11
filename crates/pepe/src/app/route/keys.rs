@@ -9,7 +9,7 @@ use crate::{
     chrome::menu::actions::PathForm,
     editor::{
         keys::clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
-        panes::msg::{CloseAction, Closing, PanesMsg, Pick},
+        panes::msg::{PanesMsg, TabDragStep},
         texts::msg::ScrollAfter,
     },
     keymap::msg::{KeymapMsg, Press},
@@ -27,12 +27,10 @@ impl App {
             None => self.global_key(&press),
             // мост: Т20б
             Some(Layer::KeysRecording | Layer::Keys) => self.keys_pressed(&press),
-            // мост: Т17б, Т17в
+            // мост: Т17в, Т21а
             Some(Layer::Drag) => self.cancel_drag(),
             // мост: Т9б
             Some(Layer::Completion) => self.completion_key(&press),
-            // мост: Т4б
-            Some(Layer::Question) => self.question_key(&press),
             // мост: Т11в
             Some(Layer::Peek) => {
                 self.dismiss();
@@ -49,7 +47,7 @@ impl App {
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
-            // мост: Т17в, Т6а, Т6б
+            // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
@@ -73,7 +71,7 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б, Т13
+            // мост: Т12а, Т11б
             Some(Act::FindFile) => self.ask(PromptKind::File),
             Some(Act::FindProject) => self.ask(PromptKind::Grep),
             // Окошко поиска по проекту сразу с полем замены.
@@ -84,13 +82,6 @@ impl App {
                     self.send(PromptMsg::ToggleReplace);
                 }
             }
-            Some(Act::GitBranches) => self.ask(PromptKind::Branch),
-            Some(Act::GitCheckout) => self.ask(PromptKind::Checkout),
-            // В окне просмотра сочетание возвращает список изменённых файлов.
-            Some(Act::GitReview) if self.parts.review.base().is_some() => {
-                self.git(crate::vcs::Git::Review { list: true })
-            }
-            Some(Act::GitReview) => self.ask(PromptKind::Review),
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -99,26 +90,6 @@ impl App {
             }
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
-            // мост: Т17б
-            Some(Act::PaneLeft) => self.pick_tab(Pick::Pane(Some(false))),
-            Some(Act::PaneRight) => self.pick_tab(Pick::Pane(Some(true))),
-            Some(Act::TabsNext) => self.pick_tab(Pick::Cycle(1)),
-            Some(Act::TabsPrev) => self.pick_tab(Pick::Cycle(-1)),
-            Some(Act::TabsToLeftPane) => {
-                self.move_tab_to_other_pane(self.parts.panes.active(), Some(false))
-            }
-            Some(Act::TabsToRightPane) => {
-                self.move_tab_to_other_pane(self.parts.panes.active(), Some(true))
-            }
-            Some(act @ (Act::TabsCloseOthers | Act::TabsCloseRight)) if !press.repeat => {
-                let action = match act {
-                    Act::TabsCloseOthers => CloseAction::Others,
-                    _ => CloseAction::Right,
-                };
-                if let Some(path) = shown {
-                    self.send(PanesMsg::Close(Closing::Menu { path, action }));
-                }
-            }
             // мост: Т18б
             Some(act @ (Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName)) => {
                 let (paths, form) = paths(match act {
@@ -148,9 +119,6 @@ impl App {
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
-            // мост: Т13
-            Some(Act::CodeNextChange) => self.jump_to_change(1),
-            Some(Act::CodePrevChange) => self.jump_to_change(-1),
             // мост: Т18а
             Some(Act::NavBack) => self.go_back_or_forward(true),
             Some(Act::NavForward) => self.go_back_or_forward(false),
@@ -182,10 +150,10 @@ impl App {
         true
     }
 
-    /// Esc при протяжке: отменяется протяжка вкладки, иначе - строк дерева.
+    /// Esc при протяжке: отменяется протяжка нажатой вкладки, иначе - строк дерева.
     fn cancel_drag(&mut self) -> bool {
-        match self.parts.panes.tab_drag().is_some() {
-            true => self.cancel_tab_drag(),
+        match self.parts.mouse.take_tab_press() {
+            true => self.send(PanesMsg::DragTab(TabDragStep::Cancel)),
             false => {
                 self.cancel_tree_drag();
             }
@@ -215,7 +183,8 @@ impl App {
             }
             Act::EditCopy | Act::EditCut => self.clip_files(act == Act::EditCut),
             Act::EditPaste => self.paste_files(),
-            _ => self.undo_files(act == Act::EditUndo),
+            // Отмена и повтор без списка найденного - у `Files` (`FilesMsg::Step`).
+            _ => {}
         }
 
         true

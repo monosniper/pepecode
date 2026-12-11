@@ -150,6 +150,11 @@ impl Buffer {
             && self.text == other.text
     }
 
+    /// Тот же ли текст и кодировка у снимка `snapshot`.
+    pub fn same_as(&self, snapshot: &Snapshot) -> bool {
+        self.encoding == snapshot.encoding && self.text == snapshot.text
+    }
+
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
@@ -267,6 +272,12 @@ impl Buffer {
             line,
             column: column.min(self.content(line).len_chars()),
         }
+    }
+
+    /// Новый номер текста при его применении: номер прочитанного в другом потоке мог отстать от
+    /// правок этого текста.
+    pub(crate) fn renumber(&mut self) {
+        self.revision = next_revision();
     }
 
     /// Заменяет символы `range` на `text`.

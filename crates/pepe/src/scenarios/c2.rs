@@ -1,7 +1,7 @@
 //! C2 "Показ вкладки": `PanesMsg::Switch` или `TextsMsg::Open` открытого файла ->
-//! `PanesMsg::Put` -> `Fact::Shown` -> `Fact::Caret`. Смена вкладки клавишей - старый путь строки
-//! `Keymap` (`legacy("клавиша")`, Т17б); место ухода - из копии `Caret` у `Panes`, экран
-//! настроек - мост Т15в, получатели `Shown` - мосты Т21в, Т13, Т16в.
+//! `PanesMsg::Put` -> `Fact::Shown` -> `Fact::Caret`. Смена вкладки клавишей - строка `Keymap`;
+//! место ухода - из копии `Caret` у `Panes`, экран настроек - мост Т15в, получатели `Shown` -
+//! мосты Т21в, Т16в (`Vcs` без git авторов не спрашивает).
 
 #[cfg(test)]
 mod tests {
@@ -11,31 +11,25 @@ mod tests {
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - ..
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Switch")
-      - to(Panes, History, "Left")
-      - legacy("экран настроек")
-      - fact(Panes, "Shown")
-        - fact(Texts, "Caret")
-      - legacy("указатель")
-      - legacy("авторы строк")
-      - legacy("предпросмотр")
+  - to(Keymap, Panes, "Switch")
+    - to(Panes, History, "Left")
+    - legacy("экран настроек")
+    - fact(Panes, "Shown")
+      - fact(Texts, "Caret")
+    - legacy("указатель")
+    - legacy("предпросмотр")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_2: &str = r#"
 - to(Files, Texts, "Open")
@@ -46,7 +40,6 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-    - legacy("авторы строк")
     - legacy("предпросмотр")
 "#;
 

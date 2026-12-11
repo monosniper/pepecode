@@ -4,21 +4,23 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, msg::Press, parent};
+use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::{MenuKey, PopupMsg},
     config::msg::ConfigMsg,
-    editor::panes::msg::{Closing, PanesMsg},
+    editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    files::disk::msg::DiskMsg,
+    files::msg::FilesMsg,
     guard::msg::GuardMsg,
     lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
-    search::prompt::msg::PromptMsg,
+    search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
-    vcs::Git,
+    vcs::msg::VcsMsg,
 };
 
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
@@ -57,17 +59,6 @@ const EDITS: [Act; 6] = [
     Act::EditPaste,
     Act::EditDuplicate,
 ];
-
-/// Действие сочетания `press` в контексте `context` (с предками, если `up`).
-fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
-    let stroke = press.stroke?;
-    let mut chain = vec![context];
-    while let Some(next) = parent(*chain.last()?, stroke).filter(|_| up) {
-        chain.push(next);
-    }
-
-    cx.settings.keymap.find(stroke, &chain)
-}
 
 /// Слои ниже слоя номер `at`.
 fn below(layers: Layers, at: usize) -> Layers {
@@ -115,7 +106,7 @@ impl Dispatch for Keymap {
             act: Some(act),
         };
         match context {
-            Context::Tree => tree(&press, Layers::default(), cx, fx),
+            Context::Tree => tree(&press, Layers::default(), Layers::default(), cx, fx),
             _ => editor(&press, Layers::default(), cx, fx),
         };
     }
@@ -141,7 +132,7 @@ fn take(
             old(Some(layer), press, below, fx)
         }
         Layer::Signature if cancel => hide_signature(fx),
-        Layer::Question if !press.held(Mods::CTRL) => old(Some(layer), press, below, fx),
+        Layer::Question if !press.held(Mods::CTRL) => question(press, fx),
         Layer::Overloads if press.is(Act::SignaturePrev) || press.is(Act::SignatureNext) => {
             // Ctrl+Alt+стрелка - курсор, а не перегрузка.
             let caret = found(press, Context::Editor, false, cx);
@@ -164,7 +155,7 @@ fn take(
         Layer::Setup => setup(press, below, cx, fx),
         Layer::Welcome => welcome(press, below, fx),
         Layer::Opening => opening(press, cx, fx),
-        Layer::Tree => tree(press, below, cx, fx),
+        Layer::Tree => tree(press, below, layers, cx, fx),
         Layer::Viewer => viewer(press, below, fx),
         _ => false,
     }
@@ -190,6 +181,15 @@ fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
         held: press.held(Mods::CTRL) || press.held(Mods::ALT),
         shift: press.held(Mods::SHIFT),
     }));
+
+    true
+}
+
+/// Клавиша при вопросе о диске - `Disk`; остальные слои её не видят.
+fn question(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    if let Some(act) = press.act {
+        fx.to(DiskMsg::QuestionKey(act));
+    }
 
     true
 }
@@ -259,8 +259,28 @@ fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Показать вкладку `pick`; уход с прежней - в историю, кроме шагов поисков (`layers`).
+fn switch(pick: Pick, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
+    let record = !layers.has(Layer::Search) && !layers.has(Layer::Peek);
+    fx.to(PanesMsg::Switch { pick, record });
+
+    true
+}
+
 fn blame(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(Git::ToggleBlame);
+    fx.to(VcsMsg::ToggleBlame);
+
+    true
+}
+
+fn vcs_prompt(kind: PromptKind, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::Prompt(kind));
+
+    true
+}
+
+fn change(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::JumpToChange(step));
 
     true
 }
@@ -327,13 +347,6 @@ fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool
     }
 }
 
-/// У действия есть сочетание с Ctrl.
-fn chord(act: Act, cx: &Cx) -> bool {
-    let strokes = cx.settings.keymap.strokes(act);
-
-    strokes.iter().any(|stroke| stroke.mods.has(Mods::CTRL))
-}
-
 fn welcome(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     if press.act.is_some() {
         old(Some(Layer::Welcome), press, below, fx);
@@ -352,11 +365,27 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
         Some(Act::TabsClosePane) if !repeat => close(Closing::Pane, fx),
         Some(Act::GitBlame) => blame(fx),
+        Some(Act::GitBranches) => vcs_prompt(PromptKind::Branch, fx),
+        Some(Act::GitCheckout) => vcs_prompt(PromptKind::Checkout, fx),
+        Some(Act::GitReview) => vcs_prompt(PromptKind::Review, fx),
         Some(Act::CodeSizeReset) if !shift => code_size(fx),
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
+        Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
+        Some(Act::PaneRight) => switch(Pick::Pane(Some(true)), layers, fx),
+        Some(Act::TabsNext) => switch(Pick::Cycle(1), layers, fx),
+        Some(Act::TabsPrev) => switch(Pick::Cycle(-1), layers, fx),
+        // Показанная с клавишами - в другую панель.
+        Some(act @ (Act::TabsToLeftPane | Act::TabsToRightPane)) => {
+            let to = Some(act == Act::TabsToRightPane);
+            fx.to(PanesMsg::MoveTab { path: None, to });
+            true
+        }
+        Some(Act::TabsCloseOthers) if !repeat => close(Closing::Shown(CloseAction::Others), fx),
+        Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
+        Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
@@ -365,20 +394,9 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::ReplaceProject
             | Act::ViewPreview
             | Act::PanelFiles
-            | Act::PaneLeft
-            | Act::PaneRight
-            | Act::TabsNext
-            | Act::TabsPrev
-            | Act::TabsCloseOthers
-            | Act::TabsCloseRight
-            | Act::TabsToLeftPane
-            | Act::TabsToRightPane
             | Act::PathCopy
             | Act::PathCopyFromRoot
-            | Act::PathCopyName
-            | Act::GitBranches
-            | Act::GitCheckout
-            | Act::GitReview,
+            | Act::PathCopyName,
         ) => old(None, press, layers, fx),
         _ => false,
     }
@@ -427,8 +445,19 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-fn tree(press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+/// Дерево: действия с файлами - `Files` (не при списке найденного), остальное - старый путь.
+fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
     match press.act {
+        Some(
+            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo),
+        ) if !layers.has(Layer::PromptList) => {
+            // Удержание Delete не считается вторым нажатием.
+            if !(press.repeat && act == TreeDelete) {
+                fx.to(FilesMsg::Step(act));
+            }
+            true
+        }
         Some(_) => old(Some(Layer::Tree), press, below, fx),
         None => under(press, Text::EditInFiles, &[], cx, fx).unwrap_or(true),
     }
@@ -451,6 +480,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::ViewWrap) if ctrl || shift => return true,
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
+        Some(Act::CodeNextChange) => return change(1, fx),
+        Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
         Some(Act::DocsRaw) => return docs(true, fx),
         Some(Act::DocsRendered) => return docs(false, fx),
@@ -493,7 +524,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 12] = [
+const EDITOR_OLD: [Act; 10] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -502,8 +533,6 @@ const EDITOR_OLD: [Act; 12] = [
     Act::CodeImplementation,
     Act::CodeUsages,
     Act::CodeFixes,
-    Act::CodeNextChange,
-    Act::CodePrevChange,
     Act::NavBack,
     Act::NavForward,
 ];
@@ -514,52 +543,6 @@ const REPEATLESS: [Act; 3] = [
     Act::CodeImplementation,
     Act::CodeUsages,
 ];
-
-/// Команда текста по действию; `None` - действие не о курсоре и правке.
-fn edit(act: Act, ctrl: bool) -> Option<Command> {
-    let motion = |motion, select| Some(Command::Move { motion, select });
-    match act {
-        Act::CaretLeft => motion(Motion::Left, false),
-        Act::CaretRight => motion(Motion::Right, false),
-        Act::CaretUp => motion(Motion::Lines(-1), false),
-        Act::CaretDown => motion(Motion::Lines(1), false),
-        Act::CaretWordLeft => motion(Motion::WordLeft, false),
-        Act::CaretWordRight => motion(Motion::WordRight, false),
-        Act::CaretLineStart => motion(Motion::LineStart, false),
-        Act::CaretLineEnd => motion(Motion::LineEnd, false),
-        Act::CaretFileStart => motion(Motion::FileStart, false),
-        Act::CaretFileEnd => motion(Motion::FileEnd, false),
-        Act::CaretLeftSelect => motion(Motion::Left, true),
-        Act::CaretRightSelect => motion(Motion::Right, true),
-        Act::CaretUpSelect => motion(Motion::Lines(-1), true),
-        Act::CaretDownSelect => motion(Motion::Lines(1), true),
-        Act::CaretWordLeftSelect => motion(Motion::WordLeft, true),
-        Act::CaretWordRightSelect => motion(Motion::WordRight, true),
-        Act::CaretLineStartSelect => motion(Motion::LineStart, true),
-        Act::CaretLineEndSelect => motion(Motion::LineEnd, true),
-        Act::CaretFileStartSelect => motion(Motion::FileStart, true),
-        Act::CaretFileEndSelect => motion(Motion::FileEnd, true),
-        Act::EditNewline => Some(Command::NewLine),
-        Act::EditIndent => Some(Command::Indent),
-        Act::EditBackspace => Some(Command::Delete(Motion::Left)),
-        Act::EditDelete => Some(Command::Delete(Motion::Right)),
-        Act::EditDeleteWordLeft => Some(Command::Delete(Motion::WordLeft)),
-        Act::EditDeleteWordRight => Some(Command::Delete(Motion::WordRight)),
-        Act::EditDuplicate => Some(Command::Duplicate),
-        Act::EditUndo => Some(Command::Undo),
-        Act::EditRedo => Some(Command::Redo),
-        Act::EditSelectAll => Some(Command::SelectAll),
-        // Alt+J с Ctrl без Shift - не курсоры.
-        Act::CaretSelectNext if ctrl => None,
-        Act::CaretSelectNext => Some(Command::SelectNext),
-        Act::CaretDropLast if !ctrl => Some(Command::DropLast),
-        Act::CaretSelectEvery => Some(Command::SelectEvery),
-        Act::CaretAddAbove => Some(Command::CaretLine(-1)),
-        Act::CaretAddBelow => Some(Command::CaretLine(1)),
-        Act::CaretSingle => Some(Command::SingleCaret),
-        _ => None,
-    }
-}
 
 /// Страница вверх или вниз: курсор и область просмотра вместе; без окна - ничего.
 fn page(act: Act, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {

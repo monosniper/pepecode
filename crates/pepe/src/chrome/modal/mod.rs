@@ -9,7 +9,7 @@ use pepe_ui::keys::Act;
 
 use crate::app::ask::Asker;
 use crate::chrome::popup::{Popup, msg::Question};
-use crate::files::file_moves::Transfer;
+use crate::files::file_ops::msg::Transfer;
 use crate::paint::{self, Focus, Role};
 use crate::text::{Phrase, Text, t};
 
@@ -19,12 +19,6 @@ use crate::text::{Phrase, Text, t};
 pub(crate) enum Ask {
     /// Спросивший сообщением: ответ по билету.
     Asker(Asker<Popup>),
-    /// Убрать путь в корзину.
-    Trash(PathBuf),
-    /// Занятое место переноса или копирования.
-    Taken(Transfer),
-    /// Перечитать файл с правками в кодировке.
-    Reread(PathBuf, pepe_core::Encoding),
     /// Сбросить все сочетания вкладки "Клавиши".
     ResetKeys,
 }

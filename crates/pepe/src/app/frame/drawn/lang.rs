@@ -37,7 +37,10 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     // Над строкой курсора: строку набора и список дополнения под ней подсказка не закрывает.
     let tip = hit(&app, Target::Signature);
     let pane = layout(&app.parts, screen(&app)).pane;
-    let line_bottom = pane.top as f64 + app.spot(at).unwrap().1;
+    let line_bottom = pane.top as f64
+        + crate::frame::derive::spot(&app.parts, Some(screen(&app)), &mut app.painter, at)
+            .unwrap()
+            .1;
     let line_top = line_bottom - paint::line_height(1.0) as f64;
     assert!(f64::from(tip.bottom) <= line_top && tip.bottom > 0.0);
     app.send(HintsMsg::TurnSignature(1));

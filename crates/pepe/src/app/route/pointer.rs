@@ -1,8 +1,8 @@
 //! Маршрутизация мыши: нажатие, отпускание, движение, что под указателем, протяжка границ.
 
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
-use pepe_core::Command;
+use pepe_core::{Command, Editor};
 use winit::{
     dpi::PhysicalPosition,
     event_loop::ActiveEventLoop,
@@ -12,7 +12,7 @@ use winit::{
 use crate::{
     app::{App, screen},
     chrome::popup::msg::PopupMsg,
-    editor::panes::msg::Pick,
+    editor::panes::msg::{PanesMsg, Pick, TabDragStep},
     editor::pointer::{
         commands::Sizing,
         drag::{DRAG_STEP, drag_speed},
@@ -70,7 +70,7 @@ impl App {
     /// Нажатие на цель вида показанной вкладки; проигрыватель под меню и вопросом о файле не
     /// запускается - нажатие достаётся им. `true` - нажатие взято.
     pub(crate) fn view_press(&mut self) -> bool {
-        let covered = self.parts.popup.menu().is_some() || self.question().is_some();
+        let covered = self.parts.popup.menu().is_some() || self.parts.disk.question().is_some();
         let target = match self.parts.mouse.hovered_target() {
             paint::Target::Unpack => ViewTarget::Unpack,
             paint::Target::Thumb(page) => ViewTarget::Thumb(page),
@@ -94,7 +94,6 @@ impl App {
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
         if self.input_click()
-            || self.branch_click()
             || self.find_press()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
@@ -158,7 +157,9 @@ impl App {
                 self.send(PopupMsg::ModalPress(spot));
             }
             // Окошка нет: кнопка вопроса о файле.
-            paint::Target::Modal(paint::ModalSpot::Button(button)) => self.answer(button),
+            paint::Target::Modal(paint::ModalSpot::Button(button)) => {
+                self.send(crate::files::disk::msg::DiskMsg::Answer(button));
+            }
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
@@ -194,8 +195,15 @@ impl App {
             Zone::Grip => self.parts.mouse.start_sizing(Sizing::Panel),
             // Двойное нажатие на границе между панелями делит место поровну.
             Zone::PaneGrip if self.parts.mouse.grip_press(Zone::PaneGrip, now) => {
-                self.parts.panes.set_share(0.5);
-                self.redraw();
+                let Some(window) = screen(&self.surface) else {
+                    return true;
+                };
+                let layout = layout(&self.parts, window);
+                let (own, other) = (layout.own, layout.other);
+                let gap = paint::pane_gap(&layout).map_or(0, |(_, gap)| gap);
+                let room = (own.width + other.width) as f64;
+                let x = own.left.min(other.left) as f64 + (gap as f64 + room) / 2.0;
+                self.send(PanesMsg::PullPanes { x });
             }
             Zone::PaneGrip => {
                 self.parts.mouse.start_sizing(Sizing::Panes);
@@ -257,7 +265,9 @@ impl App {
         }
         self.parts.search.peek_release();
         self.preview_release();
-        self.drop_dragged_tab();
+        if self.parts.mouse.take_tab_press() {
+            self.send(PanesMsg::DragTab(TabDragStep::Drop));
+        }
         self.drop_tree();
         if pane_sized {
             self.redraw();
@@ -296,10 +306,7 @@ impl App {
             }
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
-            Some(paint::Button::Close) => {
-                let next = self.parts.guard.close(self.parts.texts.any_dirty());
-                self.follow(next);
-            }
+            Some(paint::Button::Close) => self.close_window(),
             None if double => {
                 window.set_maximized(!window.is_maximized());
             }
@@ -326,12 +333,20 @@ impl App {
     /// ищется заново.
     pub(crate) fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
         if self.parts.mouse.pane_sizing() {
-            self.pull_panes(position.x);
+            self.send(PanesMsg::PullPanes { x: position.x });
         }
-        if screen(&self.surface).is_none() {
+        let Some(window) = screen(&self.surface) else {
             return;
+        };
+        if let Some(sizing) = self.parts.mouse.border() {
+            // Колонка авторов тянется от своего левого края.
+            let left = match sizing {
+                Border::Blame => layout(&self.parts, window).blame.left as f64,
+                _ => 0.0,
+            };
+            let at = position.x - left;
+            self.send(LayoutMsg::Pull { sizing, at });
         }
-        self.pull_borders(position);
         if self.parts.popup.moving() {
             let at = (position.x, position.y);
             self.send(PopupMsg::HeadPull { at });
@@ -341,7 +356,10 @@ impl App {
         }
         self.parts.mouse.moved_to(position);
         self.point();
-        self.pull_tab();
+        if let Some((from, spot)) = self.parts.mouse.tab_press() {
+            let at = (position.x, position.y);
+            self.send(PanesMsg::DragTab(TabDragStep::Pull { at, from, spot }));
+        }
         self.pull_tree();
         if let Some(grip) = self.parts.mouse.thumb_grab_offset() {
             self.drag_thumb(grip);
@@ -555,7 +573,17 @@ impl App {
             self.parts.panes.get(active),
             Command::Scroll(down * elapsed),
         );
+        let Some(path) = self.parts.panes.get(active).map(Path::to_owned) else {
+            return scrolled;
+        };
+        let left = |app: &App| app.parts.texts.at(Some(&path)).map(Editor::left);
+        let before = left(self);
+        let columns = right * elapsed;
+        self.send(TextsMsg::Slide {
+            path: path.clone(),
+            columns,
+        });
 
-        self.slide(self.parts.panes.active(), right * elapsed) | scrolled
+        left(self) != before || scrolled
     }
 }

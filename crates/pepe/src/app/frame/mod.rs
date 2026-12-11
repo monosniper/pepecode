@@ -83,9 +83,8 @@ impl App {
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.parts.search.found();
-            decor.note = crate::vcs::lines::note(&self.parts.review, self.parts.texts.shown());
-            decor.changed =
-                crate::vcs::lines::changed(&self.parts.review, self.parts.texts.shown());
+            decor.note = self.parts.review.note(self.parts.texts.shown());
+            decor.changed = self.parts.review.changed(self.parts.texts.shown());
         }
 
         decor
@@ -99,7 +98,7 @@ impl App {
         let spun = self.parts.busy.spinner_frame().map(|(frame, _)| frame);
         self.parts.busy.spin_drawn(spun);
         self.derive();
-        let gliding = self.animate_lists(now) | self.animate_tabs(now);
+        let gliding = self.animate_lists(now);
         // Доезд PDF и архива и страницы под экран - шаг `Viewers` перед кадром; до `Fact::Frame`
         // (Т22а) - отсюда.
         self.command_cx(
@@ -130,14 +129,13 @@ impl App {
         gliding
     }
 
-    /// Раскладка перед кадром: разложенные строки панели с клавишами у отрисовки, ряды вкладок -
-    /// к показанной вкладке, если показ сменился.
+    /// Раскладка перед кадром: такт `Fact::Frame` (ряды вкладок и их доезд - у `Panes`),
+    /// разложенные строки панели с клавишами у отрисовки.
     pub(crate) fn derive(&mut self) {
+        self.frame_fact();
         if let Some(halves) = derive::halves(&self.parts) {
             self.painter.side(halves.right);
         }
-        let reveal = self.parts.panes.take_reveal();
-        self.slide_tabs(0, reveal);
     }
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.

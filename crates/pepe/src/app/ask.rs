@@ -28,6 +28,11 @@ impl<C> Asker<C> {
         self.part == part
     }
 
+    /// Тот же спрашивающий, что у `other`.
+    pub(crate) fn same_part(&self, other: &Asker<C>) -> bool {
+        self.part == other.part
+    }
+
     /// Право ответа на вопрос с билетом `ticket`.
     pub(crate) fn of(&self, ticket: Ticket) -> bool {
         self.ticket == ticket

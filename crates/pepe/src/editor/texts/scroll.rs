@@ -9,9 +9,44 @@ use std::{
 use pepe_core::{Command, Editor};
 
 use super::Texts;
+use super::msg::CaretCause;
+use crate::app::{Cx, Fx};
 use crate::editor::scroll::WheelInput;
 
 impl Texts {
+    /// Текст `path`, показанный в одной из панелей, сдвигается вбок на `columns` символов: не
+    /// левее начала строк и не правее конца самой длинной строки при ширине его области.
+    pub(super) fn slide(&mut self, path: &Path, columns: f64, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let shown = self.shown.as_deref() == Some(path);
+        let pane = match shown {
+            true => Some(cx.geometry.pane.0),
+            false => cx
+                .geometry
+                .pane
+                .1
+                .filter(|_| self.other.as_deref() == Some(path)),
+        };
+        let Some(pane) = pane.filter(|_| cx.screen.width > 0) else {
+            return;
+        };
+        let scale = cx.geometry.scale as f32;
+        let cell = cx.measure.cell_width(scale);
+        let Some(editor) = self.get_mut(path) else {
+            return;
+        };
+        let width = (pane.right() - pane.left) as usize;
+        let visible = crate::paint::text_columns(width, scale, cell, editor);
+        let longest = editor.buffer().longest_line() as f64;
+        let shift = crate::editor::commands::slide(columns, editor.left(), longest - visible);
+        if !editor.apply(Command::Shift(shift)) {
+            return;
+        }
+        if shown {
+            self.tell_caret(CaretCause::Scroll, cx, fx);
+        }
+        fx.redraw();
+    }
+
     /// Время последней прокрутки; `None` - полоса прокрутки погасла.
     pub(crate) fn scrolled(&self) -> Option<Instant> {
         self.scrolled

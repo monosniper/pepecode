@@ -22,6 +22,7 @@ use crate::files::disk::msg::DiskMsg;
 use crate::guard::msg::{GuardMsg, Scope};
 use crate::lang::syntax::Language;
 use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter, Shape};
+use view::rendered;
 
 mod edit;
 pub(crate) mod msg;
@@ -288,10 +289,7 @@ impl Texts {
             self.close(path, fx);
         }
         if !dirty.is_empty() {
-            fx.to(GuardMsg::Unsaved {
-                paths: dirty,
-                exit: false,
-            });
+            fx.to(GuardMsg::Unsaved { paths: dirty });
         }
     }
 
@@ -317,6 +315,27 @@ impl Texts {
             let clean = !editor.is_dirty();
             fx.fact(Fact::Saved { path, state, clean });
         }
+        fx.redraw();
+    }
+
+    /// Перечитанный `buffer` вместо текста `path` (без `force` - если номер всё ещё `revision`):
+    /// новый номер, `Edited` с разрывом.
+    fn reload(
+        &mut self,
+        path: &Path,
+        revision: u64,
+        buffer: pepe_core::Buffer,
+        force: bool,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(editor) = self.get_mut(path) else {
+            return;
+        };
+        if !force && editor.buffer().revision() != revision {
+            return;
+        }
+        editor.apply(Command::Reload(buffer));
+        self.announce(&[path.to_owned()], fx);
         fx.redraw();
     }
 
@@ -466,13 +485,6 @@ impl Texts {
             context: Context::Editor,
         });
     }
-}
-
-/// Показан ли блок `block` оформленным в редакторе `editor`.
-fn rendered(editor: &Editor, block: &DocBlock) -> bool {
-    (editor.folds())
-        .iter()
-        .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
 }
 
 impl Texts {

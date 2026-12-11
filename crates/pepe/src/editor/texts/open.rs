@@ -152,20 +152,12 @@ impl Texts {
         self.opened(path, fx);
     }
 
-    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
-    /// серверу языка, предпросмотру поиска.
+    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - замечаниям, серверу
+    /// языка, предпросмотру поиска.
     fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
         let language =
             |app: &crate::app::App, index| crate::frame::derive::language(&app.parts, index);
-        let one = path.clone();
-        // мост: Т13
-        fx.legacy("авторы и изменения", move |app| {
-            if let Some(index) = at(app, &one) {
-                app.ask_blame(index);
-                app.ask_diff(index);
-            }
-        });
         let one = path.clone();
         // мост: Т10
         fx.legacy("замечания", move |app| app.remap_problems(&one));
@@ -433,6 +425,12 @@ impl crate::app::Component for Texts {
                 blocks,
                 shape,
             } => self.blocks((path, revision), blocks, shape, cx, fx),
+            TextsMsg::Reload {
+                path,
+                revision,
+                buffer,
+                force,
+            } => self.reload(&path, revision, buffer, force, fx),
             TextsMsg::Hold { path, hold, by } => match hold {
                 true => _ = self.held.insert(path, by),
                 false => _ = self.held.remove(&path),
@@ -440,6 +438,7 @@ impl crate::app::Component for Texts {
             TextsMsg::Write(scope) => self.write(scope, fx),
             TextsMsg::Saved(done) => self.saved(done, fx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx, fx),
+            TextsMsg::Slide { path, columns } => self.slide(&path, columns, cx, fx),
             select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
             TextsMsg::Drop(paths) => {
