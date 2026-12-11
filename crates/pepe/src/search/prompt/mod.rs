@@ -61,15 +61,6 @@ impl Line {
         }
     }
 
-    /// Поле с номером `id` в карте кадра: при открытой строке замены 1 - поле замены, иначе
-    /// поле строки ввода (на экране настроек номер - строка настройки).
-    pub(crate) fn field(&self, id: usize) -> &Field {
-        match (id, &self.replace) {
-            (1, Some(replace)) => replace,
-            _ => &self.field,
-        }
-    }
-
     pub(in crate::search) fn field_mut(&mut self, id: usize) -> &mut Field {
         match (id, &mut self.replace) {
             (1, Some(replace)) => replace,

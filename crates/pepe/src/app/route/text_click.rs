@@ -1,8 +1,8 @@
-//! Маршрутизация мыши в тексте: щелчки, выделение, Ctrl+щелчок.
+//! Маршрутизация мыши: место текста под указателем - замечаниям, нажатие над предпросмотром
+//! Markdown, колесо и щипок.
 
 use std::time::Instant;
 
-use pepe_core::{Command, Cursor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
@@ -12,16 +12,15 @@ use crate::{
     editor::{
         panes::msg::PanesMsg,
         pointer::{
-            text_click,
+            msg::Scroll,
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
-        texts::msg::{ScrollAfter, TextsMsg},
+        texts::msg::TextsMsg,
     },
     frame::derive,
+    keymap::msg::Gesture,
     lang::diag::msg::DiagMsg,
-    lang::nav::msg::NavMsg,
-    lsp::language_servers::Places,
     paint,
     paint::Zone,
     search::msg::SearchMsg,
@@ -32,18 +31,6 @@ use crate::{
 };
 
 impl App {
-    /// Место в тексте под указателем мыши, стоящим на высоте `y`.
-    pub(crate) fn pointed(&self, y: f64) -> Option<Cursor> {
-        let (area, scale) = derive::sheet(
-            &self.parts,
-            screen(&self.surface),
-            self.parts.panes.active(),
-        )?;
-        let at = (self.parts.mouse.at().x, y);
-
-        (self.painter).locate(at.0, at.1, area.height, scale, self.parts.texts.shown()?)
-    }
-
     /// Указатель двинулся: место текста под ним, свободна ли зона текста и подсказка отметки
     /// строки под ним - замечаниям.
     pub(crate) fn tell_problem(&mut self) {
@@ -54,199 +41,15 @@ impl App {
             _ => None,
         };
         let at = (mouse.at().x, mouse.at().y);
-        let pointed = self.pointed(at.1);
+        let window = (mouse.window().x, mouse.window().y);
+        let pointed = (self.painter.locate_at(window))
+            .and_then(|(sheet, cursor)| (sheet == paint::Sheet::Own).then_some(cursor));
         self.send(DiagMsg::Pointer {
             pointed,
             over_text,
             marked,
             at,
         });
-    }
-
-    /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
-    /// в то же место выделяет слово. Клавиши переходят к тексту. Возвращает, начинается ли протяжка.
-    pub(crate) fn click(&mut self) -> bool {
-        if self.sign_click() {
-            self.parts.mouse.reset_clicks();
-
-            return false;
-        }
-        let Some(cursor) = self.pointed(self.parts.mouse.at().y) else {
-            self.parts.mouse.reset_clicks();
-
-            return false;
-        };
-        // Щелчок в текст забирает клавиши у строки поиска в файле, она остаётся открытой.
-        self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: false });
-        // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
-        let clicks = self.parts.mouse.text_press(cursor, Instant::now());
-
-        self.click_text(cursor, self.under_pointer(), clicks)
-    }
-
-    /// Нажатие `clicks`-е подряд в текст показанной вкладки - в редакторе и в предпросмотре
-    /// поиска: в место `cursor` над буквой `letter`, с Shift - с выделением, второе выделяет
-    /// слово, третье - строку; Ctrl+щелчок ведёт по ссылке или к определению, Alt+щелчок
-    /// добавляет или убирает курсор. Возвращает, начинается ли протяжка.
-    pub(crate) fn click_text(
-        &mut self,
-        cursor: Cursor,
-        letter: Option<Cursor>,
-        clicks: usize,
-    ) -> bool {
-        let double = clicks > 1;
-        // Alt+щелчок добавляет курсор или убирает его; протяжки он не начинает.
-        if self.parts.mouse.modifiers().alt_key() && !double {
-            self.edit_shown(Command::ToggleCaret(cursor), ScrollAfter::Stay);
-
-            return false;
-        }
-        let select = self.parts.mouse.modifiers().shift_key();
-        match (double, letter) {
-            (true, _) if clicks >= 3 => self.select_line(cursor.line),
-            (true, Some(letter)) => {
-                self.edit_shown(Command::SelectWord(letter), ScrollAfter::Reveal)
-            }
-            // Место клика уже на экране: подтягивание сдвинуло бы текст под указателем, и протяжка
-            // тут же выделила бы соседний символ.
-            _ => self.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay),
-        }
-        // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
-            // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.parts.prompt.grepping() {
-                self.send(crate::search::msg::SearchMsg::Leave { at: cursor });
-            }
-            self.send(NavMsg::FollowLink);
-
-            return false;
-        }
-
-        !double
-    }
-
-    /// Нажатие на знак у номера строки или на плашку свёрнутого: знак у метода с родителем или
-    /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
-    /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
-    pub(crate) fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.parts.texts.shown() else {
-            return false;
-        };
-        let decor = self.signs(editor);
-        match self.parts.mouse.hovered_target() {
-            paint::Target::Sign(line) if decor.method_sign(line).is_some() => {
-                self.method_sign_click(line);
-            }
-            paint::Target::Sign(line) => return self.contract_click(&decor, line),
-            paint::Target::Fold(line) => {
-                return self.fold_click(text_click::fold_span(editor, &decor, line));
-            }
-            paint::Target::Doc(line) => {
-                self.send(crate::lang::hints::msg::HintsMsg::ToggleDoc(line))
-            }
-            paint::Target::Plate(line) => return self.fold_click(text_click::folded(editor, line)),
-            _ => return false,
-        }
-
-        true
-    }
-
-    /// Знак у метода строки `line`: список методов родителя или наследников.
-    fn method_sign_click(&mut self, line: usize) {
-        let at = Some(self.below_pointer());
-        self.send(NavMsg::MarkClick { line, at });
-    }
-
-    /// Знак у интерфейса или его метода на строке `line`: реализации; `false` - знака нет.
-    fn contract_click(&mut self, decor: &paint::TextDecorations, line: usize) -> bool {
-        let at = decor.contracts.partition_point(|mark| mark.line < line);
-        let Some(mark) = decor.contracts.get(at).filter(|mark| mark.line == line) else {
-            return false;
-        };
-        let cursor = Cursor {
-            line: mark.line,
-            column: mark.column,
-        };
-        self.edit_shown(
-            Command::Place {
-                cursor,
-                select: false,
-            },
-            ScrollAfter::Stay,
-        );
-        let (method, at) = (Places::Implementation, Some(self.below_pointer()));
-        self.send(NavMsg::Define {
-            method,
-            at,
-            from: Some(cursor),
-        });
-
-        true
-    }
-
-    /// Свёртка или развёртка строк `span`; `false` - сворачивать нечего.
-    fn fold_click(&mut self, span: Option<(usize, usize)>) -> bool {
-        let Some((head, last)) = span else {
-            return false;
-        };
-        self.edit_shown(Command::Fold(head, last), ScrollAfter::Stay);
-
-        true
-    }
-
-    /// Точка списка мест, открытого знаком у номера строки: под указателем на полстроки ниже.
-    pub(crate) fn below_pointer(&self) -> (f64, f64) {
-        let scale = derive::sheet(
-            &self.parts,
-            screen(&self.surface),
-            self.parts.panes.active(),
-        )
-        .map_or(1.0, |(_, scale)| scale);
-
-        (
-            self.parts.mouse.at().x,
-            self.parts.mouse.at().y + paint::line_height(scale) as f64 / 2.0,
-        )
-    }
-
-    /// Выделяет строку `line` целиком; курсор встаёт в её конец.
-    pub(crate) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let end = Cursor {
-            line,
-            column: editor.buffer().line_len(line),
-        };
-        let start = Cursor { line, column: 0 };
-        self.edit_shown(
-            Command::Place {
-                cursor: start,
-                select: false,
-            },
-            ScrollAfter::Stay,
-        );
-        self.edit_shown(
-            Command::Place {
-                cursor: end,
-                select: true,
-            },
-            ScrollAfter::Stay,
-        );
-    }
-
-    /// Символ под указателем мыши.
-    pub(crate) fn under_pointer(&self) -> Option<Cursor> {
-        let ((area, scale), at) = (
-            derive::sheet(
-                &self.parts,
-                screen(&self.surface),
-                self.parts.panes.active(),
-            )?,
-            self.parts.mouse.at(),
-        );
-
-        (self.painter).cell(at.x, at.y, area.height, scale, self.parts.texts.shown()?)
     }
 }
 
@@ -339,10 +142,18 @@ impl App {
     }
 
     /// Колесо мыши или жест тачпада.
-    pub(crate) fn wheel_event(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+    pub(crate) fn wheel_event(&mut self, scroll: Scroll) {
+        let phase = match scroll.ended {
+            true => TouchPhase::Ended,
+            false => TouchPhase::Moved,
+        };
+        let delta = match scroll.pixels {
+            true => MouseScrollDelta::PixelDelta((scroll.across, scroll.along).into()),
+            false => MouseScrollDelta::LineDelta(scroll.across as f32, scroll.along as f32),
+        };
         let target = self.wheel_target();
         // Ctrl+колесо над текстом - размер кода, как в IDEA; над картинкой и PDF - их масштаб.
-        if self.parts.mouse.modifiers().control_key() && target == WheelTarget::Text {
+        if Gesture::CodeSize.held(self.parts.mouse.mods()) && target == WheelTarget::Text {
             return self.wheel_zoom(delta, phase);
         }
         match target {
@@ -416,7 +227,7 @@ impl App {
         let rolled = (tab != active).then(|| &self.parts.panes[tab]);
         self.parts.texts.set_scroll_target(rolled);
         let now = Instant::now();
-        let sideways = self.parts.mouse.modifiers().shift_key();
+        let sideways = Gesture::Sideways.held(self.parts.mouse.mods());
         match delta {
             // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.
             MouseScrollDelta::LineDelta(across, along) => {

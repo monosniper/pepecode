@@ -20,7 +20,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -35,11 +34,9 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
       - spawn(Vcs, "авторы строк")
-    - legacy("указатель")
 - reply(Vcs, "Done")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
   - to(Vcs, Prompt, "Ask")

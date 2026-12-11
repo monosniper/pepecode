@@ -11,6 +11,7 @@ use crate::{
         file_ops::msg::FileOpsMsg,
     },
     frame::derive::{layout, scale},
+    keymap::msg::Gesture,
     paint,
     paint::Target,
     text::Phrase,
@@ -31,7 +32,7 @@ impl App {
         let far = self.surface.as_ref().map_or(1.0, |surface| {
             f64::from(scale(&self.parts, surface.window())) * crate::editor::panes::TAB_DRAG_START
         });
-        let copy = self.parts.mouse.modifiers().control_key();
+        let copy = Gesture::TreeCopy.held(self.parts.mouse.mods());
         let dir = drop_dir(
             self.parts.files.tree(),
             self.parts.mouse.hovered_target(),
@@ -75,7 +76,7 @@ impl App {
                 self.update_cursor_icon();
                 self.redraw();
                 if let Some(dir) = target {
-                    self.transfer(paths, dir, self.parts.mouse.modifiers().control_key());
+                    self.transfer(paths, dir, Gesture::TreeCopy.held(self.parts.mouse.mods()));
                 }
             }
         }

@@ -17,8 +17,8 @@
 | `Outside` | - (нажатие мимо строки и её списков; Р2: что закрыть - решает `Prompt`) | Mouse | C27 |
 | `Hit` | `Act` (стрелки и страницы списка в панели, Enter - выбранная строка спрашивающему, Esc - как `CloseListing`) | Keymap (слой `PromptList`; слой `Tree` при слое `PromptList`, кроме правки и копии) | C17 |
 | `HitPress` | `row: usize, shift: bool` (строка окошка своего списка - выбор и Enter; строка списка в панели - `Typed` его спрашивающему) | Mouse | C17 |
-| `FieldPress` | `at: (f64, f64), mods: Mods` | Mouse | C17 |
-| `FieldPull` | `at: (f64, f64)` | Mouse | C17 |
+| `FieldPress` | `id: usize, at: usize, clicks: usize, extend: bool` (поле `id`, символ `at` и нажатие подряд - `Mouse` по `Cx.measure.field`; курсор, слово, всё; `extend` - Shift; клавиши полю) | Mouse | C17, C27 |
+| `FieldPull` | `id: usize, at: usize` (протяжка выделения в поле до символа) | Mouse | C17, C27 |
 | `WheelHits` | `WheelInput` | Mouse (над списком окошка или панели) | C17, C29 |
 | `CloseListing` | - (список в панели закрыт: спрашивающему `Dismissed`) | Mouse, Files (`ShowInTree`) | C17, C29 |
 | `KeysTo` | `field: bool` (клавиши - полю или тексту под строкой: тексту при открытом поиске в файле, предпросмотру в окошке поиска по проекту) | Mouse | C15, C16 |

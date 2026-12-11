@@ -1,15 +1,23 @@
 //! Мерка доставки: узкое окно в отрисовку - ширины, высота строки, подписи клавиш, карта
 //! попаданий и нарисованное прошлого кадра (plan.md 3.11).
 
+use pepe_core::Cursor;
 use pepe_ui::{
     keys::Act,
-    paint::{self, Area, Hits, MarkdownSpot, Painter, Rect},
+    paint::{self, Area, Hits, MarkdownSpot, Painter, Rect, Sheet},
 };
+
+/// Нарисованный текст под точкой: панель (`true` - другая, без клавиш) или предпросмотр поиска
+/// по проекту.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Place {
+    Pane(bool),
+    Peek,
+}
 
 /// Отрисовщик и область текста панели с клавишами с масштабом из `Cx.geometry`.
 pub(crate) struct Measure<'a>(pub(super) &'a mut Painter, pub(super) (Rect, f32));
 
-#[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
 impl Measure<'_> {
     /// Ширина подписи основным шрифтом интерфейса.
     pub(crate) fn width(&mut self, text: &str, scale: f32) -> f32 {
@@ -30,6 +38,23 @@ impl Measure<'_> {
 
     pub(crate) fn hits(&self) -> &Hits {
         self.0.hits()
+    }
+
+    /// Нарисованный текст прошлого кадра под точкой окна `at` и ближайшая граница символов в нём.
+    pub(crate) fn locate(&self, at: (f64, f64)) -> Option<(Place, Cursor)> {
+        let (sheet, cursor) = self.0.locate_at(at)?;
+        let place = match sheet {
+            Sheet::Own => Place::Pane(false),
+            Sheet::Other => Place::Pane(true),
+            Sheet::Peek => Place::Peek,
+        };
+
+        Some((place, cursor))
+    }
+
+    /// Символ поля ввода `id` прошлого кадра у точки окна `at`; за краями поля - ближайший.
+    pub(crate) fn field(&self, id: usize, at: (f64, f64)) -> Option<usize> {
+        self.0.field_at(id, at)
     }
 
     /// Строки и ширина области текста предпросмотра поиска по проекту в окошке над панелью с

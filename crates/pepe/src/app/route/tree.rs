@@ -18,6 +18,7 @@ use crate::{
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
     frame::derive,
+    keymap::msg::Gesture,
     keymap::msg::Press,
     layout::msg::LayoutMsg,
     paint,
@@ -53,16 +54,16 @@ impl App {
                 self.send(crate::vcs::msg::VcsMsg::Review { list: true })
             }
             paint::Target::Row(row) if self.parts.prompt.listing() => {
-                let shift = self.parts.mouse.modifiers().shift_key();
+                let shift = Gesture::Aside.held(self.parts.mouse.mods());
                 self.send(PromptMsg::HitPress { row, shift });
             }
             paint::Target::Row(row) => {
                 self.focus(true);
-                let modifiers = self.parts.mouse.modifiers();
+                let mods = self.parts.mouse.mods();
                 match () {
                     _ if row >= self.parts.files.tree().nodes().len() => {}
-                    _ if modifiers.control_key() => self.parts.files.toggle_mark(row),
-                    _ if modifiers.shift_key() => self.parts.files.extend(row),
+                    _ if Gesture::TreeMark.held(mods) => self.parts.files.toggle_mark(row),
+                    _ if Gesture::TreeRange.held(mods) => self.parts.files.extend(row),
                     _ => self.press_row(row),
                 }
                 self.redraw();

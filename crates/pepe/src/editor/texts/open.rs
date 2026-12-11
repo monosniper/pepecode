@@ -423,6 +423,12 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
+            TextsMsg::Press {
+                place,
+                at,
+                clicks,
+                mods,
+            } => self.press(place, at, clicks, mods, cx, fx),
             TextsMsg::ContextMenu { at, pointed } => self.context_menu(at, pointed, cx, fx),
             TextsMsg::Inlays {
                 path,

@@ -6,10 +6,7 @@ use pepe_ui::keys::{Act, Mods};
 
 use crate::{
     app::{App, Layer, Layers},
-    editor::{
-        panes::msg::{PanesMsg, TabDragStep},
-        texts::msg::{Exchange, TextsMsg},
-    },
+    editor::texts::msg::{Exchange, TextsMsg},
     keymap::msg::{KeymapMsg, Press},
     text::{Text, t},
 };
@@ -20,8 +17,6 @@ impl App {
     pub(crate) fn keyed(&mut self, layer: Option<Layer>, press: Press, below: Layers) {
         let taken = match layer {
             None => self.global_key(&press),
-            // мост: Т17в, Т21а
-            Some(Layer::Drag) => self.cancel_drag(),
             // мост: Т9б
             Some(Layer::Completion) => self.completion_key(&press),
             // мост: Т15в
@@ -50,18 +45,6 @@ impl App {
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
             _ => {}
-        }
-
-        true
-    }
-
-    /// Esc при протяжке: отменяется протяжка нажатой вкладки, иначе - строк дерева.
-    fn cancel_drag(&mut self) -> bool {
-        match self.parts.mouse.take_tab_press() {
-            true => self.send(PanesMsg::DragTab(TabDragStep::Cancel)),
-            false => {
-                self.cancel_tree_drag();
-            }
         }
 
         true

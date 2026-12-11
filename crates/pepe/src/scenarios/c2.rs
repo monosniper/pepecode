@@ -1,7 +1,8 @@
 //! C2 "Показ вкладки": `PanesMsg::Switch` или `TextsMsg::Open` открытого файла ->
 //! `PanesMsg::Put` -> `Fact::Shown` -> `Fact::Caret`. Смена вкладки клавишей - строка `Keymap`;
-//! место ухода - из копии `Caret` у `Panes`, экран настроек - мост Т15в, получатели `Shown` -
-//! мост Т21в (`Vcs` без git авторов не спрашивает, `Viewers` у `.txt` предпросмотра нет).
+//! место ухода - из копии `Caret` у `Panes`, экран настроек - мост Т15в; получатели `Shown`
+//! молчат (`Vcs` без git авторов не спрашивает, `Viewers` у `.txt` предпросмотра нет, `Mouse`
+//! сбрасывает свои нажатия).
 
 #[cfg(test)]
 mod tests {
@@ -13,7 +14,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -22,12 +22,10 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE_2: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -36,7 +34,6 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
 "#;
 
     /// Две вкладки `.txt` в одной панели, показана `b.txt`; без git, серверов, предпросмотра,

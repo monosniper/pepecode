@@ -15,6 +15,7 @@ use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::PopupMsg,
+    editor::pointer::msg::MouseMsg,
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     lang::hints::msg::HintsMsg,
@@ -121,7 +122,7 @@ fn take(
         Layer::Prompt => Keymap.prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag if cancel => old(Some(layer), press, below, fx),
+        Layer::Drag if cancel => cancel_drag(fx),
         Layer::Peek if cancel => dismiss(fx),
         Layer::PromptList if cancel => hit(Act::CommonCancel, fx),
         // Клавиши у поля окошка поиска по проекту: шаг по строкам - списку.
@@ -157,6 +158,13 @@ fn take(
         }
         _ => false,
     }
+}
+
+/// Esc при протяжке: отмена - у `Mouse`.
+fn cancel_drag(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(MouseMsg::CancelDrag);
+
+    true
 }
 
 /// Клавиша открытого списка - ему.

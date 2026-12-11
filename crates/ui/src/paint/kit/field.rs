@@ -106,9 +106,6 @@ impl Painter {
             text: (spot.text.0 + left, spot.text.1),
             ..spot
         };
-        if !self.mute {
-            self.fields.push((look.id, placed));
-        }
         let lit = self.hover == target;
         if let Some(frame) = spot.frame {
             let radius = frame.radius * scale;
@@ -135,6 +132,9 @@ impl Painter {
         let origin = x - left.floor() - shift;
         let laid = labels::label(&mut self.labels, &mut self.fonts, face, input.text, scale);
         let stops = laid.stops.clone();
+        if !self.mute {
+            self.fields.push((look.id, placed, shift, stops.clone()));
+        }
         if let Some((from, to)) = input.selection {
             let (from, to) = (stop(&stops, from), stop(&stops, to));
             clip.fill(origin + from, origin + to, y, line, theme.selection);
@@ -159,8 +159,20 @@ impl Painter {
     /// Место поля `id` в пикселях окна, оставленное в прошлом кадре.
     pub fn field_spot(&self, id: usize) -> Option<FieldSpot> {
         (self.fields.iter().rev())
-            .find(|(at, _)| *at == id)
-            .map(|(_, spot)| *spot)
+            .find(|(at, ..)| *at == id)
+            .map(|(_, spot, ..)| *spot)
+    }
+
+    /// Символ поля `id` прошлого кадра у точки окна `point`: ближайшая граница, за краями поля -
+    /// по горизонтали.
+    pub fn field_at(&self, id: usize, point: (f64, f64)) -> Option<usize> {
+        let (_, spot, shift, stops) = self.fields.iter().rev().find(|(at, ..)| *at == id)?;
+        let x = (point.0 - f64::from(spot.text.0)) as f32 + shift;
+
+        (0..stops.len().max(1)).min_by(|&a, &b| {
+            let (a, b) = (stop(stops, a) - x, stop(stops, b) - x);
+            a.abs().total_cmp(&b.abs())
+        })
     }
 
     /// Символ поля `input` на месте `spot` у точки `point`: ближайшая граница, и за краями

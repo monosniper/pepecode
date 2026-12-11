@@ -1,12 +1,14 @@
 //! C5 "Закрыть окно с правками, вопрос о диске": `GuardMsg::Close` -> вопрос о правках окошком
 //! `Popup` (C25) -> запись (C4) -> выход старым путём сеанса; вопрос `Disk` о файле, изменённом
 //! на диске: клавиша -> `DiskMsg::QuestionKey` -> поток перечитывания -> `Read` -> `Hold`,
-//! `TextsMsg::Reload` -> `Fact::Edited` с разрывом. Нажатия мыши в обвязке нет до Т21а: кнопки
-//! окошка и вопроса выбирают клавиши.
+//! `TextsMsg::Reload` -> `Fact::Edited` с разрывом. Кнопки окошка и вопроса - нажатие мыши
+//! (`Mouse`, C27).
 
 #[cfg(test)]
 mod tests {
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::app::harness::{
+        Button, Harness, ModalSpot, Mods, Part, Scene, Step, Target, scenario,
+    };
 
     type Popup = crate::chrome::popup::Popup;
     type Texts = crate::editor::Texts;
@@ -33,8 +35,8 @@ mod tests {
 - to(Цикл, Guard, "Close")
   - to(Guard, Popup, "Ask")
 - fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - to(Keymap, Popup, "ModalKey")
+- to(Цикл, Mouse, "Press")
+  - to(Mouse, Popup, "ModalPress")
     - to(Popup, Guard, "Answered")
       - to(Guard, Texts, "Write")
         - to(Texts, Disk, "Write")
@@ -53,8 +55,8 @@ mod tests {
 
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - to(Keymap, Disk, "QuestionKey")
+- to(Цикл, Mouse, "Press")
+  - to(Mouse, Disk, "Answer")
     - spawn(Disk, "перечитать файл")
 - reply(Disk, "Read")
   - to(Disk, Texts, "Hold")
@@ -77,17 +79,23 @@ mod tests {
             .changed("a.txt", "б")
     }
 
-    /// Закрыть окно, в окошке - "сохранить" (выбрана), запись удалась.
+    /// Закрыть окно, в окошке нажата "сохранить", запись удалась.
     fn close_and_save(h: &mut Harness) {
         h.close_window();
-        h.key("Enter");
+        click(h, 2);
         h.run(Part::Disk, WRITE);
     }
 
-    /// "Взять с диска" (основная кнопка вопроса).
+    /// Нажата "взять с диска" (основная кнопка вопроса).
     fn take(h: &mut Harness) {
-        h.key("Enter");
+        click(h, 1);
         h.run(Part::Disk, READ);
+    }
+
+    /// Нажатие кнопки `button` окошка или вопроса о файле.
+    fn click(h: &mut Harness, button: usize) {
+        let at = h.spot(Target::Modal(ModalSpot::Button(button)));
+        h.press(at, Button::Left, Mods::NONE);
     }
 
     /// Перечитывание идёт, вкладку закрыли: ответ потока без текста отброшен.

@@ -8,6 +8,7 @@ mod event;
 pub(crate) mod frame;
 #[cfg(test)]
 pub(crate) mod harness;
+mod input;
 mod measure;
 mod parts;
 mod requests;
@@ -17,6 +18,7 @@ mod state;
 use component::command;
 pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
 pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
+pub(crate) use measure::Place;
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
@@ -35,13 +37,13 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
+use crate::editor::pointer::msg::Button;
 use crate::text::{Text, t};
 use crate::{
     config::settings,
     files::disk::msg::DiskMsg,
     infra::proxy::EventLoopClosed,
     keymap::pressed::Pressed,
-    paint::Zone,
     project::{self, session},
 };
 
@@ -221,17 +223,6 @@ impl App {
         if event != WindowEvent::RedrawRequested {
             self.parts.session.touch();
         }
-        // Нажатие кнопки и колесо - факт `Acted`, как клавиша.
-        let input = match &event {
-            WindowEvent::MouseInput { state, .. } if *state == ElementState::Pressed => {
-                Some(InputKind::Button)
-            }
-            WindowEvent::MouseWheel { .. } => Some(InputKind::Wheel),
-            _ => None,
-        };
-        if let Some(input) = input {
-            self.acted_by(input);
-        }
         match event {
             WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
@@ -253,21 +244,20 @@ impl App {
                     surface.window().request_redraw();
                 }
             }
-            WindowEvent::MouseWheel { delta, phase, .. } => self.wheel_event(delta, phase),
+            WindowEvent::MouseWheel { delta, phase, .. } => self.roll(delta, phase),
             WindowEvent::PinchGesture { delta, phase, .. } => self.pinch(delta, phase),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key(&Pressed::new(&event, self.parts.mouse.modifiers()));
+                self.key(&Pressed::new(&event, self.parts.mouse.mods()));
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.parts.mouse.modifiers_changed(modifiers.state());
-                self.tell_pointer(false);
                 self.modifiers(crate::keymap::pressed::mods(modifiers.state()));
+                self.tell_pointer(false);
             }
             WindowEvent::Focused(focused) => {
                 self.parts.blink.focus(focused);
                 self.focused(focused);
             }
-            WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),
+            WindowEvent::CursorMoved { position, .. } => self.pointer((position.x, position.y)),
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
                 // Указатель вне окна: после кадра под ним ничего нет.
@@ -287,44 +277,21 @@ impl App {
                     self.redraw();
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: button @ (MouseButton::Back | MouseButton::Forward),
-                ..
-            } => {
-                let act = match button {
-                    MouseButton::Back => pepe_ui::keys::Act::NavBack,
-                    _ => pepe_ui::keys::Act::NavForward,
+            WindowEvent::MouseInput { state, button, .. } => {
+                let button = match button {
+                    MouseButton::Left => Button::Left,
+                    MouseButton::Right => Button::Right,
+                    MouseButton::Middle => Button::Middle,
+                    MouseButton::Back => Button::Back,
+                    MouseButton::Forward => Button::Forward,
+                    MouseButton::Other(_) => return,
                 };
-                let context = pepe_ui::keys::Context::Global;
-                self.send(crate::keymap::msg::KeymapMsg::Act { act, context });
-            }
-            // Правая кнопка в другой панели отдаёт ей клавиши; меню вкладки или текста - уже в ней.
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } if self.parts.mouse.zone() == Zone::Other => {
-                self.refocus(event_loop);
-                if self.parts.mouse.zone() != Zone::Other {
-                    self.right_press();
+                let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+                match state {
+                    ElementState::Pressed => self.press(at, button),
+                    ElementState::Released => self.release(at, button),
                 }
             }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Right,
-                ..
-            } => self.right_press(),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } => self.toggling(|app| app.left_press(event_loop)),
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: MouseButton::Left,
-                ..
-            } => self.left_release(),
             _ => {}
         }
     }

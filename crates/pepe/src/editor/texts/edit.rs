@@ -3,23 +3,25 @@
 
 use std::{path::Path, time::Instant};
 
-use pepe_core::{Command, Editor, Snapshot};
+use pepe_core::{Command, Cursor, Editor, Snapshot};
+use pepe_ui::keys::Mods;
 
 use crate::{
-    app::{Cx, Fx},
+    app::{Cx, Fx, Place},
     chrome::notice::msg::NoticeMsg,
     editor::{
         commands::{follow_cursor, reveal},
         texts::Texts,
         texts::msg::{CaretCause, On, ScrollAfter},
     },
+    keymap::msg::Gesture,
     paint,
     text::{Text, t},
 };
 
 /// Область текста для ведения за курсором: масштаб, ширина в пикселях, строк на страницу,
 /// ширина символа.
-pub(crate) type Room = (f32, usize, usize, f32);
+type Room = (f32, usize, usize, f32);
 
 impl Texts {
     /// Команда `command` тексту `on`: отказ - текста нет или номер не нынешний (молча), область
@@ -32,6 +34,58 @@ impl Texts {
         on: On,
         command: Command,
         scroll: ScrollAfter,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let cause = CaretCause::of(&command);
+        self.commands(on, vec![(command, scroll)], cause, cx, fx);
+    }
+
+    /// Нажатие указателя `clicks`-е подряд в место `at` текста `place` (C27 шаг 29): Alt -
+    /// курсор добавлен или убран, второе - слово, третье - строка, иначе курсор (Shift - с
+    /// выделением); место нажатия уже на экране - область стоит, кроме слова.
+    pub(crate) fn press(
+        &mut self,
+        place: Place,
+        at: Cursor,
+        clicks: usize,
+        mods: Mods,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let on = match place {
+            Place::Peek => On::Peek,
+            Place::Pane(false) => On::Shown,
+            Place::Pane(true) => return,
+        };
+        let put = |cursor, select| (Command::Place { cursor, select }, ScrollAfter::Stay);
+        let commands = match clicks {
+            1 if Gesture::AddCaret.held(mods) => {
+                vec![(Command::ToggleCaret(at), ScrollAfter::Stay)]
+            }
+            1 => vec![put(at, Gesture::Extend.held(mods))],
+            2 => vec![(Command::SelectWord(at), ScrollAfter::Reveal)],
+            _ => {
+                let shown = self.shown.as_deref().and_then(|path| self.get(path));
+                let Some(end) = shown.map(|editor| editor.buffer().line_len(at.line)) else {
+                    return;
+                };
+                let line = at.line;
+                vec![
+                    put(Cursor { line, column: 0 }, false),
+                    put(Cursor { line, column: end }, true),
+                ]
+            }
+        };
+        self.commands(on, commands, CaretCause::Pointer, cx, fx);
+    }
+
+    /// Команды `commands` тексту `on` с причиной смены курсора `cause` (см. `edit`).
+    fn commands(
+        &mut self,
+        on: On,
+        commands: Vec<(Command, ScrollAfter)>,
+        cause: CaretCause,
         cx: &mut Cx,
         fx: &mut Fx<Self>,
     ) {
@@ -52,13 +106,14 @@ impl Texts {
         let Some(path) = path.filter(|path| self.get(path).is_some()) else {
             return;
         };
+        let changes = commands.iter().any(|(command, _)| command.changes_text());
         let refusal = match () {
             _ if self.covered => Some(Text::EditInSettings),
-            _ if command.changes_text() && !self.edits(&path) => Some(Text::EditNotEditable),
+            _ if changes && !self.edits(&path) => Some(Text::EditNotEditable),
             _ => None,
         };
         if let Some(refusal) = refusal {
-            if command.changes_text() {
+            if changes {
                 fx.to(NoticeMsg::Show(t(refusal).into()));
             }
             return;
@@ -67,8 +122,11 @@ impl Texts {
         self.stop_scrolling();
         let shown = self.shown.as_ref() == Some(&path);
         let room = room.or_else(|| shown.then(|| self.room(cx)).flatten());
-        let cause = CaretCause::of(&command);
-        if self.run(Some(&path), command, scroll, room, fx) {
+        let mut changed = false;
+        for (command, scroll) in commands {
+            changed |= self.run(Some(&path), command, scroll, room, fx);
+        }
+        if changed {
             fx.redraw();
         }
         if shown {

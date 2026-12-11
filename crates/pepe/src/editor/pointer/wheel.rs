@@ -52,7 +52,7 @@ mod tests {
         assert_ne!(active, other);
         let cursor = app.parts.texts[&app.parts.panes[active]].cursor();
         app.parts.mouse.zone = Zone::Other;
-        app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
+        app.roll(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(2));
         assert!(crate::app::tests::tab(&app, other).top() > 0.0);
         assert_eq!(crate::app::tests::tab(&app, active).top(), 0.0);
@@ -63,9 +63,9 @@ mod tests {
         );
         // Колесо над панелью с клавишами останавливает доезд другой и листает свою.
         let top = app.parts.texts[&app.parts.panes[other]].top();
-        app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
+        app.roll(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.parts.mouse.zone = Zone::Pane;
-        app.wheel_event(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
+        app.roll(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
         app.tick(Instant::now() + Duration::from_secs(4));
         assert_eq!(crate::app::tests::tab(&app, other).top(), top);
         assert!(crate::app::tests::tab(&app, active).top() > 0.0);

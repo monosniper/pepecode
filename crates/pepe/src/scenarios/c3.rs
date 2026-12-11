@@ -1,17 +1,16 @@
 //! C3 "Закрыть вкладку": `PanesMsg::Close` -> `TextsMsg::Close` -> `Fact::Closed`; правки -
-//! вопрос `Guard` окошком `Popup` (C25). Ctrl+W - `Keymap` (C26); нажатия мыши в обвязке нет до
-//! Т21а, кнопку окошка выбирают клавиши (`ModalKey`); показ соседней вкладки - `Fact::Shown`
-//! (C2) с мостами его получателей.
+//! вопрос `Guard` окошком `Popup` (C25). Ctrl+W - `Keymap` (C26), кнопка окошка - нажатие мыши
+//! (`Mouse`, C27); показ соседней вкладки - `Fact::Shown` (C2).
 
 #[cfg(test)]
 mod tests {
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::app::harness::{
+        Button, Harness, ModalSpot, Mods, Part, Scene, Step, Target, scenario,
+    };
 
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("указатель")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -20,11 +19,8 @@ mod tests {
       - fact(Texts, "Closed")
         - fact(Panes, "Shown")
           - fact(Texts, "Caret")
-        - legacy("указатель")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("указатель")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -33,17 +29,13 @@ mod tests {
       - to(Texts, Guard, "Unsaved")
         - to(Guard, Popup, "Ask")
 - fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - to(Keymap, Popup, "ModalKey")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - to(Keymap, Popup, "ModalKey")
+- to(Цикл, Mouse, "Press")
+  - to(Mouse, Popup, "ModalPress")
     - to(Popup, Guard, "Answered")
       - to(Guard, Texts, "Drop")
         - fact(Texts, "Closed")
           - fact(Panes, "Shown")
             - fact(Texts, "Caret")
-          - legacy("указатель")
 "#;
 
     /// Две вкладки в одной панели, показана `b.txt`; без серверов, git, чатов.
@@ -62,11 +54,11 @@ mod tests {
         h.key("Ctrl+W");
     }
 
-    /// Окошко о правках: фокус с "сохранить" - на "не сохранять", нажата.
+    /// Окошко о правках: нажата "не сохранять".
     fn discard(h: &mut Harness) {
         h.key("Ctrl+W");
-        h.key("Right");
-        h.key("Enter");
+        let at = h.spot(Target::Modal(ModalSpot::Button(0)));
+        h.press(at, Button::Left, Mods::NONE);
     }
 
     /// Вкладка закрыта, пока каталог читался; каталог свёрнут и раскрыт заново: первое чтение

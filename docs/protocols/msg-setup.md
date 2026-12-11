@@ -12,7 +12,9 @@
 | `Open` | `section: usize` | Mouse (подвал панели, `Target::Footer`), Keymap | открыть на разделе |
 | `Close` | - | Mouse (кнопка строки статуса, `close_opened`, C32), Keymap | закрыть |
 | `Key` | `Pressed` | Keymap (слои `Setup`, `Keys`, `KeysRecording`) | клавиша экрана или вкладки "Клавиши" (вместо `setup_key`, `keys_key`) |
-| `Click` | `Spot` | Mouse (`Target::Form`/`Field` при слое `Setup`) | щелчок по месту экрана; `Spot::Keys(KeySpot)` - вкладка "Клавиши" |
+| `Click` | `Spot` | Mouse (`Target::Form` при слое `Setup`) | щелчок по месту экрана; `Spot::Keys(KeySpot)` - вкладка "Клавиши" |
+| `FieldPress` | `at: usize, clicks: usize, extend: bool` | Mouse (`Target::Field` при слое `Keys`/`KeysRecording`) | нажатие в поле поиска вкладки "Клавиши": символ и счёт нажатий - `Mouse` по `Cx.measure.field` (C27 строка 2, И107) |
+| `FieldPull` | `at: usize` | Mouse | протяжка выделения в поле поиска вкладки "Клавиши" (C27 шаг 31) |
 | `Head` | `HeadDrag` (`Press { at }`, `Pull { at }`, `Release`) | Mouse | протяжка шапки экрана (нынешний `head_press(ModalDrag::Setup)`, C25 - Г3) |
 | `Wheel` | `WheelInput` | Mouse | прокрутка колонки раздела |
 | `Connections` | `Vec<String>` | поток "подключения" (свой; `lost` - пустой отчёт) | отчёт о подключениях |

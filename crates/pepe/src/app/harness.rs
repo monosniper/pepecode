@@ -24,13 +24,15 @@ mod bench {
     use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
     use crate::chrome::need::msg::NeedMsg;
     use crate::config::settings::{self, Settings};
+    /// Кнопка и колесо указателя - данные входа обвязки `press`, `wheel`.
+    pub(crate) use crate::editor::pointer::msg::{Button, WheelInput};
     use crate::editor::texts::msg::{How, TextsMsg};
     use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
-    pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot};
+    pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot, Target, Zone};
     use crate::project::{places::Placement, session};
-    pub(crate) use pepe_ui::keys::Act;
+    pub(crate) use pepe_ui::keys::{Act, Mods};
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1071,6 +1073,90 @@ mod bench {
         /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.
         pub fn close_window(&mut self) {
             self.event(None, App::close_window);
+        }
+
+        /// Нажатие кнопки `button` в точке окна `at` по карте прошлого кадра (`frame`) с
+        /// модификаторами `mods`: сменились - сначала корень `fact(Цикл, "Modifiers")`; затем
+        /// `fact(Цикл, "Acted")` и `to(Цикл, Mouse, "Press")`.
+        pub fn press(&mut self, at: (f64, f64), button: Button, mods: Mods) {
+            self.drawn();
+            self.hold_mods(mods);
+            self.event(None, |app| app.press(at, button));
+        }
+
+        /// Отпускание левой кнопки в точке окна `at`: корень `to(Цикл, Mouse, "Release")`.
+        pub fn release(&mut self, at: (f64, f64)) {
+            self.event(None, |app| app.release(at, Button::Left));
+        }
+
+        /// Указатель сдвинулся в точку окна `at`: корень `to(Цикл, Mouse, "Moved")`.
+        pub fn pointer(&mut self, at: (f64, f64)) {
+            self.drawn();
+            self.event(None, |app| app.pointer(at));
+        }
+
+        /// Колесо `wheel` над точкой окна `at` с модификаторами `mods`: указатель встаёт туда без
+        /// записи, затем корни `fact(Цикл, "Acted")` и `to(Цикл, Mouse, "Wheel")`.
+        pub fn wheel(&mut self, at: (f64, f64), wheel: WheelInput, mods: Mods) {
+            use winit::event::{MouseScrollDelta, TouchPhase};
+            self.drawn();
+            self.quiet(|app| app.pointer(at));
+            self.hold_mods(mods);
+            let line = crate::frame::derive::line_px(&self.app.parts, Some(SCREEN));
+            let pixels = |y: f64| MouseScrollDelta::PixelDelta((0.0, y).into());
+            let (delta, phase) = match wheel {
+                WheelInput::Push(lines) => (
+                    MouseScrollDelta::LineDelta(
+                        0.0,
+                        (-lines / crate::editor::scroll::WHEEL_LINES) as f32,
+                    ),
+                    TouchPhase::Moved,
+                ),
+                WheelInput::Drag(lines) => (
+                    pixels(-lines * line / crate::editor::scroll::TOUCHPAD_SPEED),
+                    TouchPhase::Moved,
+                ),
+                WheelInput::Release => (pixels(0.0), TouchPhase::Ended),
+            };
+            self.event(None, |app| app.roll(delta, phase));
+        }
+
+        /// Окно нарисовано к вводу указателя, как в работе: кадр в память без записи (карта и
+        /// сетка текста, по которым `Mouse` разбирает ввод, - о нынешнем состоянии).
+        fn drawn(&mut self) {
+            self.quiet(|app| {
+                let mut pixels = Vec::new();
+                app.draw_to(&mut pixels).expect("кадр");
+                app.point();
+            });
+        }
+
+        /// Событие `work` без записи в трассу.
+        fn quiet(&mut self, work: impl FnOnce(&mut App)) {
+            let rig = self.rig.as_mut().expect("прогон");
+            let recording = std::mem::replace(&mut rig.recording, false);
+            self.event(None, work);
+            self.rig.as_mut().expect("прогон").recording = recording;
+        }
+
+        /// Модификаторы `mods` зажаты: сменились - корень `fact(Цикл, "Modifiers")`.
+        fn hold_mods(&mut self, mods: Mods) {
+            if self.view::<crate::editor::pointer::Mouse>().mods() != mods {
+                self.event(None, |app| app.modifiers(mods));
+            }
+        }
+
+        /// Середина места `target` в карте кадра нынешнего состояния (кадр - без записи).
+        pub fn spot(&mut self, target: Target) -> (f64, f64) {
+            self.drawn();
+            let hit = (self.app.painter.hits().find(target))
+                .unwrap_or_else(|| panic!("в карте кадра нет {target:?}"));
+            let rect = hit.rect;
+
+            (
+                f64::from(rect.left + rect.right()) / 2.0,
+                f64::from(rect.top) + rect.height as f64 / 2.0,
+            )
         }
 
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.

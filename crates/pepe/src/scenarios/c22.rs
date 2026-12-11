@@ -313,6 +313,6 @@ mod tests {
             h.late_reply(held);
         };
         let h = scenario!(C22, scene: scene, steps: steps);
-        assert!(setup(&h).keys_field().is_none());
+        assert!(!setup(&h).keys_shown());
     }
 }

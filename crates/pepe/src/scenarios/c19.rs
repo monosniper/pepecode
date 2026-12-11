@@ -25,7 +25,6 @@ mod tests {
     ///   - to(Session, Layout, "Keep")
     ///     - to(Layout, Session, "Answered")
     ///       - spawn(Session, "запись сеанса")
-    /// - legacy("указатель")
     const TRACE: &str = r#"
 - to(Mouse, Session, "Menu")
   - to(Session, Popup, "Show")
@@ -38,7 +37,6 @@ mod tests {
         - fact(Files, "ProjectClosing")
           - fact(Texts, "Closed")
           - fact(Panes, "Shown")
-          - legacy("указатель")
         - to(Files, Layout, "ShowPanel")
         - to(Files, Files, "List")
           - to(Files, Busy, "Begin")

@@ -4,10 +4,13 @@
 
 use crate::paint::{kit, *};
 
+mod grid;
 mod gutter;
 mod inlay;
 mod row;
 
+pub use grid::Sheet;
+pub(in crate::paint) use grid::{Grid, Laid};
 pub use gutter::MethodSign;
 pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
 use inlay::draw_inlays;
@@ -149,7 +152,7 @@ impl Painter {
         let buffer = editor.buffer();
         let digits = digits(editor);
         let lit = match self.hover {
-            Target::Sign(line) | Target::Fold(line) => Some(line),
+            Target::Sign(line) | Target::Contract(line, _) | Target::Fold(line, _) => Some(line),
             _ => None,
         };
         let self_hover = self.hover;
@@ -195,6 +198,7 @@ impl Painter {
             }
         }
         let mut shown = Vec::with_capacity(pieces.len());
+        let mut drawn = Vec::with_capacity(pieces.len());
         // Курсоры и выделения, задевающие видимые строки.
         let seen =
             pieces.first().map_or(0, |piece| piece.0)..=pieces.last().map_or(0, |piece| piece.0);
@@ -250,30 +254,37 @@ impl Painter {
                 first: piece == 0,
                 last: piece == breaks.len(),
             };
-            let plate_lit = self_hover == Target::Plate(index);
+            drawn.push(Laid {
+                top: at.top,
+                line: index,
+                start: key.1,
+                lead,
+                last: at.last,
+            });
+            let plate_lit = matches!(self_hover, Target::Plate(head, _) if head == index);
             let line = |left: f32, right: f32| Rect {
                 left,
                 top: at.top,
                 width: right - left,
                 height: line_height,
             };
-            let folded = (editor.folds())
-                .binary_search_by_key(&index, |fold| fold.head)
-                .is_ok();
+            let folded = folded_span(editor, index);
             let foldable = (decor.foldable)
                 .binary_search_by_key(&index, |fold| fold.0)
-                .is_ok();
-            if (folded || foldable) && at.first {
+                .ok()
+                .map(|at| decor.foldable[at]);
+            if let Some((head, last)) = folded.or(foldable).filter(|_| at.first) {
                 let right = gutter - TEXT_PAD * scale;
-                spots.push((line(right - FOLD * scale, right), Target::Fold(index)));
+                spots.push((line(right - FOLD * scale, right), Target::Fold(head, last)));
             }
-            let contract = (decor
-                .contracts
-                .binary_search_by_key(&index, |mark| mark.line))
-            .is_ok();
-            if (contract || decor.method_sign(index).is_some()) && at.first {
+            let contract = (decor.contracts)
+                .binary_search_by_key(&index, |mark| mark.line)
+                .ok()
+                .map(|at| Target::Contract(index, decor.contracts[at].column));
+            let sign = (decor.method_sign(index).map(|_| Target::Sign(index))).or(contract);
+            if let Some(sign) = sign.filter(|_| at.first) {
                 let left = gutter - (MARK + GIT + FOLD + TEXT_PAD) * scale;
-                spots.push((line(left, left + MARK * scale), Target::Sign(index)));
+                spots.push((line(left, left + MARK * scale), sign));
             }
             if at.first {
                 shown.push((index, at.top));
@@ -291,7 +302,8 @@ impl Painter {
             }
             if let Some(more) = folded_more(editor, index).filter(|_| at.last) {
                 let (left, right) = fold_badge_span(&at, &more, scale);
-                spots.push((line(left, right), Target::Plate(index)));
+                let (head, last) = folded.unwrap_or((index, index));
+                spots.push((line(left, right), Target::Plate(head, last)));
             }
             let under = (editor, decor, &selected[..]);
             backgrounds(canvas, &at, under, (&theme, plate_lit), scale);
@@ -337,6 +349,7 @@ impl Painter {
             let theme = (&theme, &mut *icons, lit == Some(index));
             margin(canvas, painter, &at, (editor, decor), theme, scale);
         }
+        self.grid.laid(canvas.area, (gutter, shift, cell), drawn);
         let docs = Arc::clone(&decor.docs);
         self.docs(canvas, scale, (editor, &docs), &shown, (gutter, shift));
         for (rect, target) in spots {
@@ -369,28 +382,9 @@ impl Painter {
         editor: &Editor,
     ) -> Option<Cursor> {
         let (line, x, row, last) = self.row(x, y, height, scale, editor)?;
-        // Щелчок по подсказке - к символу после неё.
-        if let Some(column) = inlay::under(row, x, self.rows_for.3) {
-            return Some(Cursor { line, column });
-        }
-        let stops = &row.text.stops;
-        let right = stops.partition_point(|&stop| stop < x);
-        let column = match (right.checked_sub(1), stops.get(right)) {
-            (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
-            (Some(left), None) => left,
-            _ => right,
-        };
-        let column = sign_start(stops, column);
-        // Конец ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
-        let column = match last {
-            true => column,
-            false => column.min(row.limit.saturating_sub(1)),
-        };
+        let column = column_at(row, x, last, self.rows_for.3);
 
-        Some(Cursor {
-            line,
-            column: row.from + column,
-        })
+        Some(Cursor { line, column })
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
@@ -447,6 +441,38 @@ impl Painter {
 
         Some((line, x, laid, piece == breaks))
     }
+}
+
+/// Ближайшая к точке `x` окна ряда `row` граница между символами, номер символа в строке;
+/// `last` - ряд последний у строки, `cell` - ширина символа.
+fn column_at(row: &Row, x: f32, last: bool, cell: f32) -> usize {
+    // Щелчок по подсказке - к символу после неё.
+    if let Some(column) = inlay::under(row, x, cell) {
+        return column;
+    }
+    let stops = &row.text.stops;
+    let right = stops.partition_point(|&stop| stop < x);
+    let column = match (right.checked_sub(1), stops.get(right)) {
+        (Some(left), Some(stop)) if x - stops[left] < stop - x => left,
+        (Some(left), None) => left,
+        _ => right,
+    };
+    let column = sign_start(stops, column);
+    // Конец ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
+    let column = match last {
+        true => column,
+        false => column.min(row.limit.saturating_sub(1)),
+    };
+
+    row.from + column
+}
+
+/// Свёрнутое с первой строкой `line`: первая и последняя строки.
+fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
+    let folds = editor.folds();
+    let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
+
+    Some((folds[at].head, folds[at].last))
 }
 
 /// Первый символ графемы, в которой стоит символ `column`: у символов внутри графемы граница
@@ -1251,7 +1277,7 @@ pub(in crate::paint) mod tests {
         assert!(height > 30);
         let at = |x, y| painter.hits().at((x, y)).map(|hit| (hit.target, hit.role));
         let (sign, text) = (kit::Role::Button, kit::Role::Text);
-        assert_eq!(at(77.0, 10.0), Some((Target::Fold(0), sign)));
+        assert_eq!(at(77.0, 10.0), Some((Target::Fold(0, 2), sign)));
         assert_eq!(at(69.0, 10.0), Some((Target::Text, text)));
         assert_eq!(at(85.0, 10.0), Some((Target::Text, text)));
         assert_eq!(at(53.0, 30.0), Some((Target::Sign(1), sign)));
@@ -1569,7 +1595,7 @@ pub(in crate::paint) mod tests {
         // Конец текста "function a() {" и подпись после него - на плашке.
         let inside = gutter + 16.0 * cell;
         let at = |x, y| painter.hits().at((x, y)).map(|hit| hit.target);
-        let (plate, text) = (Some(Target::Plate(1)), Some(Target::Text));
+        let (plate, text) = (Some(Target::Plate(1, 3)), Some(Target::Text));
         assert_eq!(at(inside, y), plate);
         assert_eq!(at(gutter + cell, y), plate);
         // Правее подписи и на несвёрнутой строке плашки нет.

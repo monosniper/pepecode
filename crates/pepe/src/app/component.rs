@@ -332,8 +332,6 @@ pub(crate) use command;
 impl App {
     /// Нажатие клавиши: факт `Acted`, затем `KeymapMsg::Key` со слоями всех компонентов (C26).
     pub(crate) fn key(&mut self, pressed: &crate::keymap::pressed::Pressed) {
-        let layers = (self.parts.all().into_iter())
-            .fold(Layers::default(), |all, part| all.join(part.layers()));
         let press = crate::keymap::msg::Press {
             stroke: pressed.stroke(),
             modifier: pressed.is_modifier(),
@@ -341,30 +339,33 @@ impl App {
             repeat: pressed.repeat,
             act: None,
         };
-        let acted = Fact::Acted {
-            input: super::InputKind::Key,
-        };
+        let layers = self.layers();
         let key = crate::keymap::msg::KeymapMsg::Key { press, layers };
+        self.input(Some(super::InputKind::Key), key.into());
+    }
+
+    /// Активные слои всех компонентов.
+    pub(crate) fn layers(&mut self) -> Layers {
+        (self.parts.all().into_iter()).fold(Layers::default(), |all, part| all.join(part.layers()))
+    }
+
+    /// Ввод пользователя: факт `Acted` о вводе `acted` (`None` - без факта), затем сообщение
+    /// `msg` от цикла.
+    pub(crate) fn input(&mut self, acted: Option<super::InputKind>, msg: Msg) {
         #[cfg(not(test))]
         let mark = || Mark;
         #[cfg(test)]
         let mark = || super::harness::opened(None);
-        self.run(vec![
-            (Step::Effect(Effect::Fact(acted, Audience::All)), mark()),
-            (Step::Effect(Effect::To(key.into())), mark()),
-        ]);
+        let acted = acted.map(|input| Fact::Acted { input });
+        let fact = acted.map(|fact| (Step::Effect(Effect::Fact(fact, Audience::All)), mark()));
+        let to = (Step::Effect(Effect::To(msg)), mark());
+        self.run(fact.into_iter().chain([to]).collect());
     }
 
     /// Закрыть окно (`CloseRequested`, кнопка заголовка): решает `Guard`.
     pub(crate) fn close_window(&mut self) {
         let close = crate::guard::msg::GuardMsg::Close;
         self.run_looped(Step::Effect(Effect::To(close.into())));
-    }
-
-    /// Нажатие кнопки мыши или колесо: факт `Acted` и всё, что он вызвал.
-    pub(crate) fn acted_by(&mut self, input: super::InputKind) {
-        let acted = Fact::Acted { input };
-        self.run_looped(Step::Effect(Effect::Fact(acted, Audience::All)));
     }
 
     /// Окно получило (`true`) или потеряло фокус: факт `Focused` и всё, что он вызвал.

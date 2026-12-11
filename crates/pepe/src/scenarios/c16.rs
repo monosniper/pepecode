@@ -17,7 +17,6 @@ mod tests {
     /// Мосты (3.12): мосты C2 под показом предпросмотра - его внутренность, своих записей в
     /// протоколе у них нет.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -30,7 +29,6 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
   - to(Search, Texts, "Select")
     - fact(Texts, "Caret")
   - to(Search, Parse, "Color")

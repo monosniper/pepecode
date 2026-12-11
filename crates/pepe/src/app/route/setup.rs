@@ -226,8 +226,6 @@ impl App {
                     Some(Part::Pick(card)) => (1, Some(card)),
                 };
                 self.change_setting(section, row, step, card);
-                // Нажатие в поле значения ставит курсор под указатель.
-                self.input_click();
                 self.redraw();
             }
             Some(Spot::Close | Spot::Outside) => self.close_setup(),
