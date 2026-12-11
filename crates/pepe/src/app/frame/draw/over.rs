@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
-    chrome::{Chrome, menu, settings_dialog},
+    chrome::{Chrome, menu, popup::Popup, settings_dialog},
     editor::pointer::Mouse,
     files::file_moves,
     paint::{self, Painter},
@@ -42,7 +42,7 @@ pub(super) fn modals(
     painter: &mut Painter,
     sheet: &mut Sheet,
     (scene, parts): (&Scene, &ReadOnlyOwners),
-    (chrome, mouse): (&mut Chrome, &Mouse),
+    (chrome, popup, mouse): (&mut Chrome, &Popup, &Mouse),
 ) {
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
     let title = sheet.layout.title.height;
@@ -76,8 +76,13 @@ pub(super) fn modals(
         paint_branches(painter, &mut below, scale, parts.prompt, branches);
     }
     // Меню над панелью и вкладками.
-    if let Some(menu) = chrome.menu().filter(|menu| menu.window) {
-        menu::paint_menu(painter, &mut whole, scale, menu);
+    if let Some(menu) = popup.menu().filter(|menu| menu.window) {
+        menu::paint_menu(
+            painter,
+            &mut whole,
+            (scale, sheet.line),
+            (menu, &scene.menu_off),
+        );
     }
     if let Some((index, at)) = parts.panes.tab_animation().ghost
         && let Some(editor) = parts.tabs.get(index)

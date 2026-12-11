@@ -5,7 +5,7 @@ use pepe_ui::keys::{Act, KeyName, Stroke};
 
 use super::{FEW, Kind, Menu};
 use crate::{
-    chrome::Chrome,
+    chrome::popup::Popup,
     lang::completion::{Pick, pick},
 };
 
@@ -16,7 +16,7 @@ pub(crate) enum MenuStep {
     Redraw,
     /// Переключить вид мест с этим номером.
     ToggleUsage(usize),
-    /// Убрать из недавних проект строки.
+    /// Строку убрать: спросившему - какую.
     Forget(usize),
     /// Выполнить выбранную строку; `true` - в соседней панели.
     Choose(bool),
@@ -36,7 +36,7 @@ pub(crate) struct MenuKey<'a> {
     pub(crate) shift: bool,
 }
 
-impl Chrome {
+impl Popup {
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, набранное -
     /// быстрый поиск, остальные закрывают.
     pub(crate) fn menu_key(&mut self, pressed: MenuKey) -> MenuStep {
@@ -64,14 +64,11 @@ impl Chrome {
         {
             return MenuStep::ToggleUsage(bit);
         }
-        // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
-        if act == Some(Act::RecentForget)
-            && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
-        {
-            return match &menu.kind {
-                _ if repeat => MenuStep::Nothing,
-                Kind::Projects(_) => MenuStep::Forget(menu.picked),
-                _ => MenuStep::Choose(false),
+        // Delete в меню с данными убирает выбранную строку: что это значит, решает спросивший.
+        if act == Some(Act::RecentForget) && matches!(menu.kind, Kind::Asked(_)) {
+            return match repeat {
+                true => MenuStep::Nothing,
+                false => MenuStep::Forget(menu.picked),
             };
         }
         if let Some(step) = typed(menu, act, text, held) {
@@ -134,7 +131,7 @@ impl Chrome {
     }
 }
 
-impl Chrome {
+impl Popup {
     /// Колесо над открытым списком; `true` - он сдвинулся.
     pub(crate) fn wheel_menu(&mut self, wheel: crate::editor::scroll::WheelInput) -> bool {
         let Some(menu) = &mut self.menu else {
@@ -156,11 +153,17 @@ impl Chrome {
 
     /// Строки открытого списка - `rows` вида `kind`; выбор встаёт на строку `row` исходного
     /// порядка, если она осталась.
-    pub(crate) fn reload_menu(&mut self, rows: Vec<super::Item>, kind: Kind, row: Option<usize>) {
+    pub(crate) fn reload_menu(
+        &mut self,
+        rows: Vec<crate::chrome::popup::msg::Item>,
+        kind: Kind,
+        row: Option<usize>,
+    ) {
         let Some(menu) = &mut self.menu else {
             return;
         };
-        menu.reload(rows, kind);
+        menu.kind = kind;
+        menu.reload(rows);
         if let Some(row) = row.and_then(|row| menu.origin.iter().position(|&at| at == row)) {
             menu.picked = row;
             menu.scroll.show(row, FEW);
@@ -208,7 +211,7 @@ fn typed(menu: &mut Menu, act: Option<Act>, text: Option<&str>, held: bool) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::menu::Item;
+    use crate::chrome::popup::msg::Item;
 
     fn press(act: Option<Act>, text: Option<&str>) -> MenuKey<'_> {
         MenuKey {
@@ -222,18 +225,22 @@ mod tests {
     }
 
     #[test]
-    fn typing_filters_rows_delete_forgets_a_project_and_escape_closes() {
-        let mut chrome = Chrome::new();
+    fn typing_filters_rows_and_escape_closes() {
+        let mut popup = Popup::default();
         let rows = ["alpha", "beta"].map(|name| Item::plain(name, "")).to_vec();
-        let projects = vec!["/a".into(), "/b".into()];
-        chrome.show_menu(Menu::new((0.0, 0.0), rows, Kind::Projects(projects)));
-        assert_eq!(chrome.menu_key(press(None, Some("b"))), MenuStep::Redraw);
-        assert_eq!(chrome.menu().unwrap().filter, "b");
+        let kind = Kind::Acts {
+            acts: vec![Act::EditCut, Act::EditCopy],
+            context: pepe_ui::keys::Context::Editor,
+        };
+        popup.menu = Some(Menu::new((0.0, 0.0), rows, kind));
+        assert_eq!(popup.menu_key(press(None, Some("b"))), MenuStep::Redraw);
+        assert_eq!(popup.menu().unwrap().filter, "b");
+        // Delete убирает строку только в меню с данными.
         let delete = press(Some(Act::RecentForget), None);
-        assert_eq!(chrome.menu_key(delete), MenuStep::Forget(0));
+        assert_eq!(popup.menu_key(delete), MenuStep::Close);
         let escape = Some(Act::CommonCancel);
-        assert_eq!(chrome.menu_key(press(escape, None)), MenuStep::Close);
-        chrome.drop_menu();
-        assert_eq!(chrome.menu_key(press(escape, None)), MenuStep::Nothing);
+        assert_eq!(popup.menu_key(press(escape, None)), MenuStep::Close);
+        popup.menu = None;
+        assert_eq!(popup.menu_key(press(escape, None)), MenuStep::Nothing);
     }
 }

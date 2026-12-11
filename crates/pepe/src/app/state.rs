@@ -67,6 +67,7 @@ impl App {
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
                 chrome: crate::chrome::Chrome::new(),
+                popup: Default::default(),
                 files: Default::default(),
                 file_ops: Default::default(),
                 disk: Default::default(),
@@ -103,7 +104,7 @@ impl App {
         self.parts.mouse.zone() == Zone::Pane
             && !self.parts.prompt.grepping()
             && !self.parts.prompt.listing_modal()
-            && self.parts.chrome.menu().is_none()
+            && self.parts.popup.menu().is_none()
             && self.question().is_none()
             && !self.parts.chrome.setup_shown()
     }

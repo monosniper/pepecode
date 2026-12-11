@@ -8,7 +8,8 @@ use crate::app::{Answer, Fact, Fx};
 use crate::chrome::{
     Chrome,
     modal::{Decision, SAVE, modal_decision},
-    popup::msg::{ChromeMsg, PopupAnswer, Question},
+    msg::{ChromeMsg, Question},
+    popup::msg::PopupAnswer,
 };
 use crate::editor::texts::msg::TextsMsg;
 use crate::paint::Focus;

@@ -235,12 +235,17 @@ mod tests {
     #[test]
     fn play_buttons_share_one_check() {
         use crate::chrome::menu::{Kind, Menu};
+        use pepe_ui::keys::{Act, Context};
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         // Не видео: ни одна кнопка не запускает плеер.
         assert!(!app.play_shown());
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
-        app.show_menu(Menu::new((0.0, 0.0), Vec::new(), Kind::Tab(0)));
+        let kind = Kind::Acts {
+            acts: vec![Act::EditCopy],
+            context: Context::Editor,
+        };
+        crate::app::tests::open_list(&mut app, Menu::new((0.0, 0.0), Vec::new(), kind));
         app.parts.mouse.set_hot(paint::Target::Play);
         assert!(!app.picture_press());
         app.parts

@@ -447,6 +447,35 @@ pub(crate) mod tests {
         app.key(pressed);
     }
 
+    /// Выбрана строка `row` видимого списка (без неё - выбранная), как щелчком или Enter.
+    pub(crate) fn choose_row(app: &mut App, row: Option<usize>) {
+        app.within(
+            |parts| &mut parts.popup,
+            |popup, fx| popup.choose(row, false, fx),
+        );
+    }
+
+    /// Открытый список снят без выбора, как Esc.
+    pub(crate) fn close_list(app: &mut App) {
+        app.send(crate::chrome::popup::msg::PopupMsg::Close);
+    }
+
+    /// Список старого пути `menu` (дополнение, места, кодировки, исправления) вместо открытого.
+    pub(crate) fn open_list(app: &mut App, menu: crate::chrome::menu::Menu) {
+        app.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
+    }
+
+    /// Правая кнопка по месту `target` зоны `zone`.
+    pub(crate) fn right_click(
+        app: &mut App,
+        zone: crate::paint::Zone,
+        target: crate::paint::Target,
+    ) {
+        app.parts.mouse.set_zone(zone);
+        app.parts.mouse.set_hot(target);
+        app.right_press();
+    }
+
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));
@@ -460,6 +489,12 @@ pub(crate) mod tests {
     /// Чтение состояния для тестов клавиш (`keymap/today.rs`): только чтение, запись в
     /// тестах идёт нажатиями и методами `App`.
     impl App {
+        /// Переносятся ли строки показанной вкладки.
+        pub(crate) fn shown_wraps(&self) -> bool {
+            let wrap = self.parts.config.settings().wrap;
+            (self.parts.panes.shown()).is_some_and(|path| self.parts.texts.wraps(path, wrap))
+        }
+
         /// Файл, номер текста и курсор показанной вкладки.
         pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
             let editor = self.parts.texts.shown()?;
@@ -520,7 +555,7 @@ pub(crate) mod tests {
                     self.parts.prompt.listing()
                 )
             });
-            let menu = self.parts.chrome.menu().map(|menu| {
+            let menu = self.parts.popup.menu().map(|menu| {
                 let first = menu.all.first().map(|item| item.text.as_str());
                 format!(
                     "{:?} из {} строк, выбрана {}, фильтр {:?}",

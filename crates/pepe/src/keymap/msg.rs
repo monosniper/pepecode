@@ -13,7 +13,6 @@ pub(crate) enum KeymapMsg {
     /// Нажатие клавиши; `layers` - активные слои всех компонентов.
     Key { press: Press, layers: Layers },
     /// Действие выбрано не клавишей: кнопкой мыши или в меню действий.
-    #[expect(dead_code, reason = "кнопки мыши и меню действий - Т19в, Т21г")]
     Act { act: Act, context: Context },
 }
 

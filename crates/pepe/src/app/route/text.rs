@@ -78,7 +78,7 @@ impl App {
         }
         let open = self
             .parts
-            .chrome
+            .popup
             .menu()
             .is_some_and(|menu| menu.completing());
         let Some(editor) = self
@@ -102,7 +102,7 @@ impl App {
         let asked = self.ask_completion();
         // Пока ответа нет, открытый список сужается по набранному; без сервера варианты -
         // слова файла.
-        let mut items = self.parts.chrome.take_completion_items(&file, cursor.line);
+        let mut items = self.parts.popup.take_completion_items(&file, cursor.line);
         if !asked {
             items = (self.parts.lang).near_words(
                 &self.parts.texts[&self.parts.panes[self.parts.panes.active()]],
@@ -129,7 +129,7 @@ impl App {
         // Открытое за это время меню другого вида ответ не затирает.
         if self
             .parts
-            .chrome
+            .popup
             .menu()
             .is_some_and(|menu| !menu.completing())
         {
@@ -189,12 +189,12 @@ impl App {
             typed: prefix,
         };
         let menu = Menu::completion(at, completing, &self.parts.config.settings().theme);
-        self.show_menu(menu);
+        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
     pub(crate) fn close_completion(&mut self) {
-        if self.parts.chrome.menu().is_some_and(Menu::completing) {
-            self.close_menu();
+        if self.parts.popup.menu().is_some_and(Menu::completing) {
+            self.send(crate::chrome::popup::msg::PopupMsg::Close);
         }
     }
 
@@ -203,15 +203,18 @@ impl App {
     /// и он сужается по набранному, остальные его закрывают.
     pub(crate) fn completion_key(&mut self, press: &Press) -> bool {
         let (act, word, modifier) = (press.act, press.typed(), press.modifier);
-        let step = command!(self.chrome, |chrome, _| chrome
-            .completion_key(act, word, modifier))
+        let step = command!(self.popup, |popup, fx| {
+            let step = popup.completion_key(act, word, modifier);
+            match step {
+                Some(Pick::Step(_)) => fx.redraw(),
+                Some(Pick::Insert) => popup.choose(None, false, fx),
+                Some(Pick::Drop | Pick::Close) => popup.close(true, fx),
+                Some(Pick::Keep | Pick::Narrow) | None => {}
+            }
+
+            step
+        })
         .flatten();
-        match step {
-            Some(Pick::Step(_)) => self.redraw(),
-            Some(Pick::Insert) => self.choose_menu(None, false),
-            Some(Pick::Drop | Pick::Close) => self.close_menu(),
-            Some(Pick::Keep | Pick::Narrow) | None => {}
-        }
 
         !matches!(step, None | Some(Pick::Narrow | Pick::Close))
     }

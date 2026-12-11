@@ -30,7 +30,18 @@ impl App {
     pub(crate) fn pick(&mut self) {
         match self.parts.mouse.hovered_target() {
             paint::Target::Footer => self.open_setup(0),
-            paint::Target::Head(paint::HeadSpot::Add) => self.add_menu(),
+            paint::Target::Head(spot @ paint::HeadSpot::Add) => {
+                // Меню встаёт под кнопкой.
+                let Some(button) = self.painter.hits().find(paint::Target::Head(spot)) else {
+                    return;
+                };
+                let rect = button.rect;
+                let at = (
+                    f64::from(rect.left),
+                    f64::from(rect.top) + rect.height as f64,
+                );
+                self.send(FilesMsg::Head { spot, at });
+            }
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.parts.review.base().is_some() => {

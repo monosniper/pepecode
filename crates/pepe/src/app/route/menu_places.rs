@@ -43,8 +43,8 @@ impl App {
             question,
         };
         let mut menu = Menu::new((x.max(0.0), y.max(0.0)), rows, kind);
-        menu.hidden = self.parts.chrome.usages_hidden();
-        self.show_menu(menu);
+        menu.hidden = self.parts.popup.usages_hidden();
+        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
     /// Свежий ответ `places` на вопрос `question`: открытый им список получает новые места,
@@ -60,7 +60,7 @@ impl App {
                     ..
                 },
             ..
-        }) = self.parts.chrome.menu()
+        }) = self.parts.popup.menu()
         else {
             return;
         };
@@ -68,7 +68,7 @@ impl App {
             return;
         }
         let (method, name) = (*method, name.clone());
-        let menu = self.parts.chrome.menu();
+        let menu = self.parts.popup.menu();
         let picked = menu.and_then(|menu| menu.original(menu.picked));
         let picked = picked.and_then(|row| before.get(row).cloned());
         let rows = place_rows(&places, self.parts.files.tree().root());
@@ -82,7 +82,7 @@ impl App {
             id,
             question,
         };
-        self.parts.chrome.reload_menu(rows, kind, row);
+        self.parts.popup.reload_menu(rows, kind, row);
         self.redraw();
     }
 
@@ -118,7 +118,7 @@ impl App {
     /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
     /// помнится до закрытия редактора.
     pub(crate) fn toggle_usage(&mut self, bit: usize) {
-        if self.parts.chrome.toggle_usage(bit) {
+        if self.parts.popup.toggle_usage(bit) {
             self.redraw();
         }
     }

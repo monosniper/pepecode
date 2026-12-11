@@ -24,6 +24,7 @@ mod git;
 mod keys;
 
 mod lang;
+mod menu;
 
 mod need;
 
@@ -520,7 +521,7 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let reread = drawn::text(&list, crate::text::t(crate::text::Text::RereadInEncoding));
     let reread = reread.expect("меню кодировки");
     assert!(reread.place.bottom <= status.top);
-    app.choose_menu(Some(0), false);
+    crate::app::tests::choose_row(&mut app, Some(0));
     let (_, list) = frame(&mut app);
     let listed = drawn::texts(&list, "windows-1251");
     let row = listed.iter().find(|drawn| drawn.place.bottom <= status.top);
@@ -570,14 +571,16 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
 fn tab_and_tree_menus_end_with_the_copy_path_rows_without_keys() {
     use crate::text::{Text, t};
     let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "");
-    let tab_menu: fn(&mut App) = App::tab_menu;
     let menus = [
-        (Target::Tab(0, false), tab_menu, Text::MoveToOtherPane),
-        (Target::Row(0), App::tree_menu, Text::Delete),
+        (
+            paint::Zone::Tabs,
+            Target::Tab(0, false),
+            Text::MoveToOtherPane,
+        ),
+        (paint::Zone::Panel, Target::Row(0), Text::Delete),
     ];
-    for (target, open, last) in menus {
-        app.parts.mouse.set_hot(target);
-        open(&mut app);
+    for (zone, target, last) in menus {
+        crate::app::tests::right_click(&mut app, zone, target);
         let (_, list) = frame(&mut app);
         let mut above = drawn::text(&list, t(last)).expect("основной пункт").place;
         for label in [Text::CopyPath, Text::CopyPathFromRoot, Text::CopyName].map(t) {
@@ -592,6 +595,6 @@ fn tab_and_tree_menus_end_with_the_copy_path_rows_without_keys() {
             assert!(key.is_none(), "у {label} нет клавиши: {key:?}");
             above = row;
         }
-        app.close_menu();
+        crate::app::tests::close_list(&mut app);
     }
 }

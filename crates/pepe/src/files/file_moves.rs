@@ -563,22 +563,24 @@ mod tests {
 
     #[test]
     fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
-        use crate::chrome::menu::{Kind, TreeAction};
+        use crate::chrome::menu::Kind;
+        use pepe_ui::keys::Act;
         let (_dir, mut app, _events) = project();
         app.parts.files.tree.select(0);
         app.parts.files.tree.toggle_mark(1);
-        app.parts.mouse.set_hot(Target::Row(1));
-        let actions = |app: &App| match app.parts.chrome.menu().map(|menu| &menu.kind) {
-            Some(Kind::Tree(actions)) => actions.clone(),
+        let acts = |app: &App| match app.parts.popup.menu().map(|menu| &menu.kind) {
+            Some(Kind::Acts { acts, .. }) => acts.clone(),
             _ => Vec::new(),
         };
-        app.tree_menu();
+        let (panel, row) = (crate::paint::Zone::Panel, Target::Row(1));
+        crate::app::tests::right_click(&mut app, panel, row);
         assert_eq!(app.parts.files.tree.marked().len(), 2);
-        let offered = actions(&app);
-        assert!(offered.contains(&TreeAction::Cut) && offered.contains(&TreeAction::Copy));
-        assert!(!offered.contains(&TreeAction::Paste));
+        let offered = acts(&app);
+        assert!(offered.contains(&Act::EditCut) && offered.contains(&Act::EditCopy));
+        assert!(!offered.contains(&Act::EditPaste));
         app.clip_files(false);
-        app.tree_menu();
-        assert!(actions(&app).contains(&TreeAction::Paste));
+        crate::app::tests::close_list(&mut app);
+        crate::app::tests::right_click(&mut app, panel, row);
+        assert!(acts(&app).contains(&Act::EditPaste));
     }
 }

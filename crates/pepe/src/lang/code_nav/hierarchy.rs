@@ -648,7 +648,7 @@ pub(crate) mod tests {
         let mut heirs = mark.clone();
         heirs.targets.push((root.join("E.php"), at(2)));
         app.go_to_marked(heirs, Some((10.0, 10.0)));
-        let menu = app.parts.chrome.menu().expect("список наследников");
+        let menu = app.parts.popup.menu().expect("список наследников");
         let crate::chrome::menu::Kind::Places { places, method, .. } = &menu.kind else {
             panic!("не список мест");
         };

@@ -1,7 +1,7 @@
 //! Сеанс: запись размера окна и сеанса проекта, чтение прошлого сеанса и раскрытие его каталогов
 //! и вкладок.
 
-use crate::app::ask::Never;
+use crate::app::ask::{Never, Pending};
 use std::{
     collections::HashMap,
     ffi::OsString,
@@ -175,6 +175,8 @@ pub(crate) struct Session {
     pub(super) places: Vec<(PathBuf, Placement)>,
     /// Корень открытого проекта; пустой - проекта нет.
     pub(super) root: PathBuf,
+    /// Открытые меню проекта и недавнего по билету.
+    pub(super) asked: Pending<crate::project::menu::Asked>,
 }
 
 impl Default for Session {
@@ -192,6 +194,7 @@ impl Default for Session {
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             places: Vec::new(),
             root: PathBuf::new(),
+            asked: Pending::default(),
         }
     }
 }
@@ -266,10 +269,6 @@ impl Session {
     pub(crate) fn picked(&self) -> usize {
         self.picked
     }
-
-    pub(crate) fn pick(&mut self, row: usize) {
-        self.picked = row;
-    }
 }
 
 /// Окно встаёт таким, каким его закрыли: развёрнутым либо прежнего размера.
@@ -300,8 +299,14 @@ impl crate::app::Component for Session {
     type Msg = crate::project::welcome::Project;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.receive(msg, fx);
+    fn handle(&mut self, msg: Self::Msg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        use crate::project::welcome::Project;
+        match msg {
+            Project::Menu { at } => self.project_menu(at, cx, fx),
+            Project::RecentMenu { index, at } => self.recent_menu(index, at, cx, fx),
+            Project::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            msg => self.receive(msg, fx),
+        }
     }
 
     /// Место закрытого текста помнится и встаёт при его следующем открытии.
@@ -324,6 +329,7 @@ impl crate::app::Component for Session {
             crate::app::Fact::Closed {
                 path, placement, ..
             } => self.remember(path, placement.clone()),
+            crate::app::Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -332,8 +338,8 @@ impl crate::app::Component for Session {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -350,6 +356,7 @@ impl crate::app::Component for Session {
 
     fn reset_after_panic(&mut self) {
         self.keep_due = false;
+        self.asked = Pending::default();
     }
 }
 

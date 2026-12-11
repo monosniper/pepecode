@@ -46,12 +46,6 @@ impl App {
         true
     }
 
-    /// Убирает проект `root` из списка недавних; открытый проект остаётся.
-    pub(crate) fn forget_recent(&mut self, root: PathBuf) {
-        let current = self.parts.files.tree().root().to_owned();
-        self.project(crate::project::welcome::Project::Forget { root, current });
-    }
-
     /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
     pub(crate) fn empty_click(&mut self, item: crate::paint::EmptyItem) {
         match item {
@@ -281,9 +275,9 @@ impl App {
             },
         );
         self.within(
-            |parts| &mut parts.chrome,
-            |chrome, fx| {
-                if chrome.recolor(file, colors) {
+            |parts| &mut parts.popup,
+            |popup, fx| {
+                if popup.recolor(file, colors) {
                     fx.redraw();
                 }
             },

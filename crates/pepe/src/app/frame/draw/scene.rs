@@ -158,6 +158,7 @@ impl App {
             bar_texts,
             chosen,
             crumbs,
+            menu_off: derive::menu_off(&self.parts),
         }
     }
 

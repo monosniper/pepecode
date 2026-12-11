@@ -132,7 +132,7 @@ impl App {
     /// Открывает видео показанной вкладки внешним плеером: кнопка на кадре и кнопка полосы.
     /// Под меню и вопросом о файле не срабатывает. `true` - плеер запускается.
     pub(crate) fn play_shown(&mut self) -> bool {
-        if self.parts.chrome.menu().is_some() || self.question().is_some() {
+        if self.parts.popup.menu().is_some() || self.question().is_some() {
             return false;
         }
         let Some(path) = self

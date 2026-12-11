@@ -1,7 +1,7 @@
 //! Состояние панели файлов: дерево проекта, прокрутка, протяжка строк и каталоги, ждущие
 //! раскрытия.
 
-use crate::app::ask::Never;
+use crate::app::ask::{Never, Pending, Ticket};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -10,15 +10,22 @@ use std::{
 
 use pepe_core::{Entry, Tree};
 
-use crate::app::{Cx, Fact, Fx, Keep, Reply};
+use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply};
+use crate::chrome::popup::msg::{MenuView, PopupMsg};
 use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
+use crate::files::file_ops::{
+    FileOps,
+    msg::{FileOpsAnswer, FileOpsMsg},
+};
 use crate::files::files_panel::{SEEK_LEAD, read};
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
 use crate::layout::msg::LayoutMsg;
+use crate::paint::HeadSpot;
 use crate::platform::Watcher;
+use pepe_ui::keys::{Act, Context};
 
 #[derive(Debug)]
 pub(crate) struct Files {
@@ -40,6 +47,8 @@ pub(crate) struct Files {
     listing: HashMap<PathBuf, (u64, bool)>,
     /// Номер последнего чтения каталога.
     reads: u64,
+    /// Меню строк, ждущие ответа, есть ли что вставить: файл ли строка и точка меню.
+    pub(super) asked: Pending<(bool, (f64, f64))>,
 }
 
 impl Default for Files {
@@ -54,6 +63,7 @@ impl Default for Files {
             watcher: None,
             listing: HashMap::new(),
             reads: 0,
+            asked: Pending::default(),
         }
     }
 }
@@ -112,7 +122,7 @@ impl Files {
     }
 
     /// Строка `row` выбирается одна, если она не среди выделенных.
-    pub(crate) fn select_for_action(&mut self, row: usize) {
+    fn select_for_action(&mut self, row: usize) {
         if !self.tree.is_marked(row) {
             self.tree.select(row);
         }
@@ -329,6 +339,9 @@ impl crate::app::Component for Files {
                 self.listed(dir, (seq, loud), entries, page, fx);
             }
             FilesMsg::OpenProject(root) => self.open(root, fx),
+            FilesMsg::Menu { row, at } => self.row_menu(row, at, fx),
+            FilesMsg::Head { spot, at } => self.head(spot, at, fx),
+            FilesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
 
@@ -336,6 +349,7 @@ impl crate::app::Component for Files {
     /// вкладки; каталог закрытого текста без других открытых - больше нет.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
         match fact {
+            Fact::Reset(part) => self.asked.forget(*part),
             Fact::Opened(doc) => {
                 if let Some(dir) = doc.path.parent() {
                     self.watch(dir);
@@ -367,8 +381,8 @@ impl crate::app::Component for Files {
         }
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -399,7 +413,65 @@ impl crate::app::Component for Files {
     fn reset_after_panic(&mut self) {
         (self.drag, self.seek) = (None, None);
         self.listing.clear();
+        self.asked = Pending::default();
     }
+}
+
+/// Пункты копирования пути меню строки дерева, в порядке меню.
+const PATHS: [Act; 3] = [Act::PathCopy, Act::PathCopyFromRoot, Act::PathCopyName];
+
+impl Files {
+    /// Правая кнопка на строке `row` у точки окна `at`: строка среди выделенных оставляет
+    /// выделение, иначе выбирается одна; меню - после ответа, есть ли что вставить.
+    fn row_menu(&mut self, row: usize, at: (f64, f64), fx: &mut Fx<Self>) {
+        let Some(node) = self.tree.nodes().get(row) else {
+            return;
+        };
+        let file = !node.dir;
+        self.select_for_action(row);
+        let (ticket, asker) = fx.ask::<FileOps>();
+        self.asked.wait(ticket, (file, at));
+        fx.to(FileOpsMsg::Clipped { asker });
+    }
+
+    /// Нажата кнопка шапки `spot` с низом у точки окна `at`: "+" - меню "Новый файл / Новая
+    /// папка" под ней.
+    fn head(&mut self, spot: HeadSpot, at: (f64, f64), fx: &mut Fx<Self>) {
+        if spot == HeadSpot::Add {
+            let acts = vec![Act::TreeNewFile, Act::TreeNewFolder];
+            offer(at, acts, fx);
+        }
+    }
+
+    /// Ответ, есть ли что вставить: меню строки дерева.
+    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let Answer::FileOps(FileOpsAnswer::Clipped(clip)) = answer else {
+            return;
+        };
+        let Some((file, at)) = self.asked.take(ticket) else {
+            return;
+        };
+        let acts = [
+            (Act::ListOpenAside, file),
+            (Act::TreeNewFile, true),
+            (Act::TreeNewFolder, true),
+            (Act::TreeRename, true),
+            (Act::EditCut, true),
+            (Act::EditCopy, true),
+            (Act::EditPaste, clip),
+            (Act::TreeDelete, true),
+        ];
+        let acts = (acts.into_iter().filter(|(_, on)| *on).map(|(act, _)| act)).chain(PATHS);
+        offer(at, acts.collect(), fx);
+    }
+}
+
+fn offer(at: (f64, f64), acts: Vec<Act>, fx: &mut Fx<Files>) {
+    fx.to(PopupMsg::Offer {
+        menu: MenuView::window(at),
+        acts,
+        context: Context::Tree,
+    });
 }
 
 #[cfg(test)]

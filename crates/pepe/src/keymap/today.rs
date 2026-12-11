@@ -10,13 +10,14 @@ mod tests {
 
     use crate::{
         app::{App, ViewEvent, tests::deliver},
-        chrome::menu::{Kind, Menu},
+        chrome::menu::Menu,
         config::settings::Settings,
         editor::texts::msg::ScrollAfter,
         files::disk::changes::DiskCheck,
         infra::{guard, util::TempDir},
         keymap::pressed::press::{of, pressed},
         lang::completion::{Completing, Item},
+        paint,
         project::welcome::Project,
         search::prompt::Hit,
         viewers::{
@@ -169,7 +170,8 @@ mod tests {
             typed: "fo".into(),
         };
         let theme = Settings::default().theme;
-        app.show_menu(Menu::completion((0.0, 0.0), completing, &theme));
+        let menu = Menu::completion((0.0, 0.0), completing, &theme);
+        crate::app::tests::open_list(&mut app, menu);
 
         app
     }
@@ -202,15 +204,14 @@ mod tests {
 
     fn text_menu(fixture: &Fixture) -> App {
         let mut app = editor(fixture);
-        app.open_menu();
+        crate::app::tests::right_click(&mut app, paint::Zone::Pane, paint::Target::Text);
 
         app
     }
 
     fn projects_menu(fixture: &Fixture) -> App {
         let mut app = recent(project(fixture));
-        let (rows, projects) = app.project_rows();
-        app.show_menu(Menu::new((0.0, 0.0), rows, Kind::Projects(projects)).over_window());
+        app.send(Project::Menu { at: (0.0, 0.0) });
 
         app
     }

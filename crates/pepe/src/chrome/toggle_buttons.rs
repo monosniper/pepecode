@@ -26,9 +26,10 @@ pub(crate) enum Source {
 /// Что открыто поверх редактора.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum OpenOverlay {
-    Menu,
+    /// Всплывающий список с этим номером открытия: другой список - не то же открытое.
+    Menu(u64),
     /// Список дополнения: его открывает набор, а не нажатие.
-    Completion,
+    Completion(u64),
     Prompt(PromptKind),
     Setup,
     Listing,
@@ -71,14 +72,14 @@ mod tests {
     fn the_same_button_closes_what_it_opened() {
         let project = Some(Source::Title(Button::Project));
         let branch = Some(Source::Title(Button::Branch));
-        let opener = Some((Source::Title(Button::Project), OpenOverlay::Menu));
-        assert!(closes(opener, project, Some(OpenOverlay::Menu)));
+        let opener = Some((Source::Title(Button::Project), OpenOverlay::Menu(1)));
+        assert!(closes(opener, project, Some(OpenOverlay::Menu(1))));
         // Другая кнопка, другое открытое или ничего не открыто - нажатие срабатывает как обычно.
-        assert!(!closes(opener, branch, Some(OpenOverlay::Menu)));
+        assert!(!closes(opener, branch, Some(OpenOverlay::Menu(1))));
         assert!(!closes(opener, project, Some(OpenOverlay::Setup)));
         assert!(!closes(opener, project, None));
-        assert!(!closes(None, project, Some(OpenOverlay::Menu)));
-        assert!(!closes(opener, None, Some(OpenOverlay::Menu)));
+        assert!(!closes(None, project, Some(OpenOverlay::Menu(1))));
+        assert!(!closes(opener, None, Some(OpenOverlay::Menu(1))));
     }
 
     #[test]
@@ -88,16 +89,16 @@ mod tests {
         app.parts.mouse.set_zone(Zone::Tabs);
         app.parts.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
-        assert!(app.parts.chrome.menu.is_some());
+        assert!(app.parts.popup.menu().is_some());
         app.right_press();
-        assert!(app.parts.chrome.menu.is_none());
+        assert!(app.parts.popup.menu().is_none());
         // Текст: второе нажатие в любое его место закрывает меню.
         app.parts.mouse.set_zone(Zone::Pane);
         app.parts.mouse.set_hot(Target::Text);
         app.right_press();
-        assert!(app.parts.chrome.menu.is_some());
+        assert!(app.parts.popup.menu().is_some());
         app.right_press();
-        assert!(app.parts.chrome.menu.is_none() && app.parts.chrome.opener.is_none());
+        assert!(app.parts.popup.menu().is_none() && app.parts.chrome.opener.is_none());
     }
 
     #[test]

@@ -439,6 +439,9 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
+            TextsMsg::ContextMenu { at, pointed, docs } => {
+                self.context_menu(at, (pointed, docs), cx, fx)
+            }
             TextsMsg::Hold { path, hold } => match hold {
                 true => _ = self.held.insert(path),
                 false => _ = self.held.remove(&path),

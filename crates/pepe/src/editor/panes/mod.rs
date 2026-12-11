@@ -5,12 +5,12 @@
 //! аргументом.
 
 use std::{
-    ops::Index,
     path::{Path, PathBuf},
     time::Instant,
 };
 
 mod glide;
+mod menu;
 pub(crate) mod msg;
 mod sides;
 pub(crate) mod tab_drag;
@@ -19,7 +19,8 @@ mod view;
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-use crate::app::{Cx, Fact, Fx, Layer, Layers, ask::Never};
+use crate::app::ask::{Never, Pending};
+use crate::app::{Cx, Fact, Fx, Layer, Layers};
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
@@ -64,6 +65,8 @@ pub(crate) struct Panes {
     caret: Option<(PathBuf, pepe_core::Cursor)>,
     /// Показ сменился: ряды полосы на ближайшем кадре прокручиваются к показанной вкладке.
     reveal: bool,
+    /// Открытые меню вкладок: путь вкладки по билету.
+    asked: Pending<PathBuf>,
 }
 
 impl Default for Panes {
@@ -86,15 +89,8 @@ impl Default for Panes {
             covered: false,
             caret: None,
             reveal: false,
+            asked: Pending::default(),
         }
-    }
-}
-
-impl Index<usize> for Panes {
-    type Output = Path;
-
-    fn index(&self, index: usize) -> &Path {
-        &self.tabs[index]
     }
 }
 
@@ -498,8 +494,10 @@ impl crate::app::Component for Panes {
     type Msg = PanesMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
+            PanesMsg::TabMenu { index, at } => self.tab_menu(index, at, cx, fx),
+            PanesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
             PanesMsg::Switch { pick, record } => {
                 if let Some(index) = self.picked(pick) {
                     self.focus(Keys::Editor, fx);
@@ -560,6 +558,7 @@ impl crate::app::Component for Panes {
                 }
             }
             Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
+            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -570,8 +569,8 @@ impl crate::app::Component for Panes {
             .when(self.is_empty(), Layer::Welcome)
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -592,6 +591,7 @@ impl crate::app::Component for Panes {
     /// Протяжка вкладки снята; вкладки и панели остаются, показ - тот, что повторит `replay`.
     fn reset_after_panic(&mut self) {
         self.drag = None;
+        self.asked = Pending::default();
         self.tab_animation = TabDragAnimation::default();
         let (path, other) = self.showing();
         self.announced = (path, other, self.covered);

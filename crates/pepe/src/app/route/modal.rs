@@ -71,7 +71,7 @@ impl App {
     }
 
     pub(crate) fn open_modal(&mut self, kind: Kind, focus: Focus) {
-        self.close_menu();
+        self.send(crate::chrome::popup::msg::PopupMsg::Close);
         // Прежнее окошко с вопросом снимается: спросившему - отказ.
         if let Some(Modal {
             kind: Kind::Unsaved {

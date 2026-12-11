@@ -11,7 +11,7 @@
 | `Forget` | `root: PathBuf` (крестик строки стартового экрана; крестик меню проекта - внутри `Session` по ответу `Forget`) | Mouse | C38 |
 | `Choose` | - (выбор папки) | Keymap, Mouse (пункт "открыть папку") | C38 |
 | `Chosen` | `Option<PathBuf>` | поток диалога (свой) | C38 |
-| `ProjectMenu` / `RecentMenu` | `{ at }`, `{ index, at }` -> `PopupMsg::Show { items, asker: Asker<Popup> }` | Mouse | C24, C19, C38 |
+| `ProjectMenu` / `RecentMenu` | `{ at }`, `{ index, at }` -> `PopupMsg::Show { items, asker: Asker<Popup> }` (до Т14б вход сеанса - перечисление `Project`, вариант `Project::Menu`, issues И76) | Mouse | C24, C19, C38 |
 | `Switch` | `PathBuf` | сам `Session` (ответ своего меню проекта `Chosen`, стартовый экран, `Chosen`) | C19 |
 | `Read` | `Resume` (нынешний) | поток чтения сеанса (свой) | C20 |
 | `Rescue` | `Rescue` (нынешний `Found`; `Take`/`Saved` заменяют `Opened`/`Saved`) | поток поиска спасённого (свой) | C20 |
