@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use syn::{Item, Type};
+use syn::spanned::Spanned;
+use syn::{Expr, Item, Pat, Type};
 
 use crate::model::{DefItem, File, Krate, Res, line, segs, walk};
 use crate::{Ctx, Finding, Found};
@@ -347,18 +348,8 @@ pub(crate) fn bridges_check(ctx: &Ctx, bridges: &[(&File, usize)], found: &mut F
             push("мост без метки `// мост: Т<N>` строкой выше".into());
             continue;
         };
-        match ctx.frozen.order.iter().position(|t| t == label) {
-            None => push(format!("метка моста {label} - нет такой задачи")),
-            Some(i) if i < current => {
-                let now = ctx.frozen.order.get(current).cloned().unwrap_or_default();
-                push(format!(
-                    "метка моста {label} раньше первой не слитой задачи {now}"
-                ));
-            }
-            Some(_) if ctx.frozen.done.iter().any(|d| d == label) => {
-                push(format!("метка моста {label} - задача слита"))
-            }
-            Some(_) => {}
+        if let Some(text) = label_error(ctx, current, label) {
+            push(text);
         }
     }
     let limit = ctx.frozen.limit("К16");
@@ -376,4 +367,141 @@ pub(crate) fn bridges_check(ctx: &Ctx, bridges: &[(&File, usize)], found: &mut F
         format!("мостов {}", bridges.len()),
         format!("≤ {limit}"),
     );
+}
+
+/// Метка `Т<N>` моста или строки старого пути: задача есть в `ORDER`, не раньше первой не слитой и
+/// не в `DONE`.
+fn label_error(ctx: &Ctx, current: usize, label: &str) -> Option<String> {
+    match ctx.frozen.order.iter().position(|t| t == label) {
+        None => Some(format!("метка моста {label} - нет такой задачи")),
+        Some(i) if i < current => {
+            let now = ctx.frozen.order.get(current).cloned().unwrap_or_default();
+            Some(format!(
+                "метка моста {label} раньше первой не слитой задачи {now}"
+            ))
+        }
+        Some(_) if ctx.frozen.done.iter().any(|d| d == label) => {
+            Some(format!("метка моста {label} - задача слита"))
+        }
+        Some(_) => None,
+    }
+}
+
+/// Таблица строк старого пути клавиш (И75).
+const KEYED: &str = "crates/pepe/src/app/route/keys.rs";
+
+/// К16 (И75): строки таблицы `App::keyed` - ветки верхнего `match` функции `keyed` и функций, которым
+/// она отдаёт ветку целиком (`self.f(..)`, у `f` в `match` есть метка). Метка - комментарий
+/// `мост: Т<N>[, Т<M>]` выше ветки, действует до следующей метки того же `match`; у каждой ветки,
+/// кроме `_`/`Some(_)`/имени, - метка по правилам метки моста. Число строк - храповик "К16 keyed",
+/// только вниз.
+pub(crate) fn keyed_rows(ctx: &Ctx, found: &mut Found) {
+    let Some(file) = ctx.model.by_rel(KEYED) else {
+        found.count("К16 keyed", 0, false);
+        return;
+    };
+    let lines: Vec<&str> = file.text.lines().collect();
+    let mut fns: BTreeMap<String, &syn::ExprMatch> = BTreeMap::new();
+    for item in &file.ast.items {
+        let Item::Impl(i) = item else { continue };
+        if !matches!(&*i.self_ty, Type::Path(p) if p.path.is_ident("App")) {
+            continue;
+        }
+        for it in &i.items {
+            if let syn::ImplItem::Fn(f) = it
+                && let Some(m) = top_match(&f.block)
+            {
+                fns.insert(f.sig.ident.to_string(), m);
+            }
+        }
+    }
+    let labelled = |m: &syn::ExprMatch| {
+        let (from, to) = (m.span().start().line, m.span().end().line);
+        (from..to).any(|l| lines.get(l - 1).is_some_and(|t| label_of(t).is_some()))
+    };
+    let current = ctx.frozen.current();
+    let mut rows = 0;
+    let mut queue = vec!["keyed".to_string()];
+    let mut seen = BTreeSet::new();
+    while let Some(name) = queue.pop() {
+        let Some(m) = fns.get(&name).copied() else {
+            continue;
+        };
+        if !seen.insert(name) {
+            continue;
+        }
+        let mut label: Option<String> = None;
+        let mut after = m.expr.span().end().line;
+        for arm in &m.arms {
+            let at = arm.pat.span().start().line;
+            for l in after + 1..at {
+                if let Some(text) = lines.get(l - 1).and_then(|t| label_of(t)) {
+                    label = Some(text.to_string());
+                }
+            }
+            after = arm.body.span().end().line;
+            if let Some(callee) = delegate(&arm.body)
+                && fns.get(&callee).is_some_and(|m| labelled(m))
+            {
+                queue.push(callee);
+                continue;
+            }
+            if loose(&arm.pat) {
+                continue;
+            }
+            rows += 1;
+            let mut push = |text: String| found.push(Finding::new("К16", &file.rel, at, text));
+            let Some(label) = &label else {
+                push("строка App::keyed без метки `// мост: Т<N>`".into());
+                continue;
+            };
+            for task in label.split(',').map(str::trim) {
+                if let Some(text) = label_error(ctx, current, task) {
+                    push(format!("строка App::keyed: {text}"));
+                }
+            }
+        }
+    }
+    found.count("К16 keyed", rows, false);
+    found.row("К16", format!("строк App::keyed {rows}"), "только вниз");
+}
+
+/// Метка в строке-комментарии: текст после `мост:`.
+fn label_of(line: &str) -> Option<&str> {
+    let comment = line.trim().strip_prefix("//")?;
+    comment.split_once("мост:").map(|(_, l)| l.trim())
+}
+
+/// `match` - хвост тела функции или её оператор верхнего уровня.
+fn top_match(block: &syn::Block) -> Option<&syn::ExprMatch> {
+    block.stmts.iter().find_map(|s| match s {
+        syn::Stmt::Expr(Expr::Match(m), _) => Some(m),
+        syn::Stmt::Local(l) => match l.init.as_ref().map(|i| &*i.expr) {
+            Some(Expr::Match(m)) => Some(m),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// Ветка отдаёт нажатие функции целиком: тело - `self.f(..)`.
+fn delegate(body: &Expr) -> Option<String> {
+    match body {
+        Expr::MethodCall(c) if matches!(&*c.receiver, Expr::Path(p) if p.path.is_ident("self")) => {
+            Some(c.method.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Ветка "всё остальное": `_`, `Some(_)`, имя переменной.
+fn loose(pat: &Pat) -> bool {
+    match pat {
+        Pat::Wild(_) => true,
+        Pat::Ident(i) => {
+            i.subpat.is_none() && i.ident.to_string().starts_with(|c: char| c.is_lowercase())
+        }
+        Pat::TupleStruct(t) => t.elems.len() == 1 && t.elems.iter().all(loose),
+        _ => false,
+    }
 }
