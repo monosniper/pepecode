@@ -188,8 +188,8 @@ pub(crate) struct Session {
     pub(super) choosing: bool,
     /// Поток последней записи окна, сеанса и недавних проектов.
     pub(super) writer: Option<thread::JoinHandle<()>>,
-    /// Каталог восстановления всех проектов: аварийное сохранение.
-    pub(super) rescue_home: Option<PathBuf>,
+    /// Каталог состояния: окно, сеансы, недавние проекты, аварийное сохранение.
+    pub(super) state: Option<PathBuf>,
     /// Места закрытых файлов проекта, давние - первыми.
     pub(super) places: Vec<(PathBuf, Placement)>,
     /// Корень открытого проекта; пустой - проекта нет.
@@ -202,8 +202,9 @@ pub(crate) struct Session {
     pub(super) asked: Pending<crate::project::menu::Asked>,
 }
 
-impl Default for Session {
-    fn default() -> Self {
+impl Session {
+    /// Сеанс с каталогом состояния `state` (`None` - состояние не пишется и не читается).
+    pub(crate) fn new(state: Option<PathBuf>) -> Self {
         Self {
             session_read: false,
             written: Written::default(),
@@ -214,7 +215,7 @@ impl Default for Session {
             picked: 0,
             choosing: false,
             writer: None,
-            rescue_home: crate::platform::state().map(|state| state.join("recovery")),
+            state,
             places: Vec::new(),
             root: PathBuf::new(),
             leaving: false,
@@ -262,9 +263,16 @@ impl Session {
         true
     }
 
-    /// Пишет файлы окна и сеанса `files` фоновым потоком, если они изменились; записи идут
-    /// друг за другом. `wait` - дождаться записи (выход).
-    pub(crate) fn write(&mut self, files: Vec<(PathBuf, Vec<u8>)>, wait: bool) {
+    /// Пишет в каталог состояния окно `window` и сеанс проекта `session` фоновым потоком, если
+    /// они изменились; записи идут друг за другом. `wait` - дождаться записи (выход).
+    pub(crate) fn write(&mut self, window: Option<Vec<u8>>, session: Option<Vec<u8>>, wait: bool) {
+        let Some(state) = self.state.clone() else {
+            return;
+        };
+        let file = state.join("sessions").join(session_name(&self.root));
+        let session = session.map(|text| (file, text));
+        let window = window.map(|text| (state.join("window"), text));
+        let files: Vec<(PathBuf, Vec<u8>)> = window.into_iter().chain(session).collect();
         if files != self.written.0 {
             self.written.0.clone_from(&files);
             let previous = self.writer.take();
@@ -472,7 +480,7 @@ mod tests {
         app.send(LayoutMsg::ShowPanel);
         app.parts.session.session_read = true;
         let hidden = |app: &App| {
-            let (_, text) = app.session_state().expect("сеанс проекта");
+            let text = app.session_state().expect("сеанс проекта");
             text.split(|&byte| byte == b'\n')
                 .any(|line| line == b"hidden")
         };
@@ -521,7 +529,7 @@ mod tests {
         crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(opened));
         app.parts.files.open_project(PathBuf::from("/p"));
         app.parts.session.session_read = true;
-        let (_, kept) = app.session_state().expect("сеанс проекта");
+        let kept = app.session_state().expect("сеанс проекта");
         let paths = |index: usize| app.parts.panes[index].to_owned();
         let read = encodings(&kept);
         let wanted = HashMap::from([(paths(0), marked), (paths(1), cp1251)]);
@@ -534,7 +542,7 @@ mod tests {
         app.parts.files.open_project(PathBuf::from("/p"));
         app.parts.session.session_read = true;
         crate::app::tests::press(&mut app, "Alt+Z");
-        let (_, kept) = app.session_state().expect("сеанс проекта");
+        let kept = app.session_state().expect("сеанс проекта");
         let path = app.parts.panes[0].to_owned();
         let read = wraps(&kept);
         assert_eq!(read, [(path.clone(), true)]);
@@ -545,7 +553,7 @@ mod tests {
         crate::app::tests::press(&mut app, "Alt+Z");
         app.parts.config.tune(|settings| settings.wrap = true);
         assert!(!crate::frame::derive::wrapped(&app.parts));
-        let (_, kept) = app.session_state().expect("сеанс проекта");
+        let kept = app.session_state().expect("сеанс проекта");
         assert_eq!(wraps(&kept), [(path, false)]);
     }
 

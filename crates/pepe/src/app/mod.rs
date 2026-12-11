@@ -356,6 +356,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let mut app = App::new(
         settings,
         settings::path(),
+        crate::platform::state(),
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
         base.is_some(),
     );
@@ -446,12 +447,12 @@ pub(crate) mod tests {
         let (sender, events) = std::sync::mpsc::channel();
         let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
 
-        // Файл настроек теста: записи идут во временный каталог, не в настройки пользователя.
-        let file = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
-        let file = Some(file.join("settings.conf"));
+        // Настройки и состояние теста - во временном каталоге, не у пользователя.
+        let dir = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
+        let (file, state) = (Some(dir.join("settings.conf")), Some(dir.join("state")));
 
         (
-            App::new(settings::Settings::default(), file, proxy, false),
+            App::new(settings::Settings::default(), file, state, proxy, false),
             events,
         )
     }

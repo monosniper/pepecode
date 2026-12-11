@@ -34,11 +34,13 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет); `review` -
-    /// окно просмотра ветки.
+    /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет) и
+    /// каталогом состояния `state` (`None` - состояние не пишется); `review` - окно просмотра
+    /// ветки.
     pub(super) fn new(
         settings: settings::Settings,
         file: Option<PathBuf>,
+        state: Option<PathBuf>,
         proxy: Proxy,
         review: bool,
     ) -> Self {
@@ -48,7 +50,7 @@ impl App {
                 texts: Default::default(),
                 panes: Default::default(),
                 history: Default::default(),
-                session: Default::default(),
+                session: crate::project::session::Session::new(state),
                 guard: Guard::default(),
                 layout: crate::layout::Layout::new(zoom),
                 blink: Default::default(),

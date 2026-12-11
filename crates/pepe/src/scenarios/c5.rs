@@ -161,11 +161,14 @@ mod tests {
         h.copies_agree();
     }
 
-    /// `Guard` упал на закрытии: окно не закрылось, повторное закрытие спрашивает снова.
+    /// `Guard` упал на закрытии: окно не закрылось, правки - в аварийное сохранение каталога
+    /// состояния прогона, повторное закрытие спрашивает снова.
     #[test]
     fn reset_after_panic_on_close_keeps_the_window_and_asks_again() {
         let mut h = scenario!(C5, scene: edited, steps: fall_on_close);
         assert!(!h.ended() && h.view::<Popup>().modal().is_none());
+        let rescued = std::fs::read_dir(h.state("recovery")).expect("аварийное сохранение");
+        assert_eq!(rescued.count(), 1);
         h.close_window();
         assert!(h.view::<Popup>().modal().is_some());
         h.copies_agree();

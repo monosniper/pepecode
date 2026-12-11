@@ -195,6 +195,8 @@ mod bench {
     const PROJECT: &str = "<проект>";
     /// Каталог файла настроек обстановки в сводке.
     const CONFIG: &str = "<настройки>";
+    /// Каталог состояния прогона в сводке.
+    const STATE: &str = "<состояние>";
     /// Файл настроек обстановки в `Scene::open`/`Scene::edited`.
     pub(crate) const SETTINGS: &str = "<файл настроек>";
 
@@ -726,10 +728,12 @@ mod bench {
                 dir
             });
             let file = config.as_ref().map(|dir| dir.join("settings.conf"));
+            // Окно, сеансы, недавние и аварийное сохранение - свои у прогона, не у пользователя.
+            let state = TempDir::new("state");
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
-                app: App::new(settings, file, proxy, false),
+                app: App::new(settings, file, Some(state.to_path_buf()), proxy, false),
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
@@ -751,6 +755,7 @@ mod bench {
                 }),
                 project: None,
                 config,
+                state,
                 events,
                 ended: false,
                 git: self.git,
@@ -787,6 +792,8 @@ mod bench {
         project: Option<TempDir>,
         /// Каталог файла настроек обстановки.
         config: Option<TempDir>,
+        /// Каталог состояния прогона.
+        state: TempDir,
         /// Очередь событий окна: сюда пишет только старый путь мимо потоков.
         events: mpsc::Receiver<Event>,
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
@@ -978,6 +985,11 @@ mod bench {
                     );
                 });
             }
+        }
+
+        /// Путь в каталоге состояния прогона (сеансы, окно, недавние, аварийное сохранение).
+        pub fn state(&self, relative: &str) -> PathBuf {
+            self.state.join(relative)
         }
 
         /// Путь файла проекта обстановки.
@@ -1250,6 +1262,7 @@ mod bench {
             if let Some(dir) = &self.config {
                 text = text.replace(&dir.display().to_string(), CONFIG);
             }
+            text = text.replace(&self.state.display().to_string(), STATE);
 
             canonical(&text)
         }

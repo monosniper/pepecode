@@ -22,9 +22,10 @@ const RESCUE_THREAD: &str = "поиск спасённого";
 impl Session {
     /// Каталог восстановления открытого проекта.
     pub(crate) fn rescue_dir(&self) -> Option<PathBuf> {
-        let home = (self.rescue_home.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
+        let state = (self.state.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
+        let name = crate::project::session::session_name(&self.root);
 
-        Some(home.join(crate::project::session::session_name(&self.root)))
+        Some(state.join("recovery").join(name))
     }
 
     /// Ищет в фоне сохранённое после сбоя для открытого проекта; оно приходит событием
@@ -113,7 +114,7 @@ mod tests {
             &mut app,
             pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap()),
         );
-        app.parts.session.rescue_home = Some(home.join("recovery"));
+        app.parts.session.state = Some(home.join("state"));
         app.send(crate::files::msg::FilesMsg::OpenProject(home.to_path_buf()));
         app.parts
             .texts

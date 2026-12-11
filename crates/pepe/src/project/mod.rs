@@ -62,23 +62,26 @@ pub(crate) fn launch(proxy: Proxy, root: PathBuf, base: Option<String>, label: O
     let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
 }
 
-/// Файл со списком недавних проектов: по пути в строке, последний открытый первым. Тесты
-/// его не читают и не пишут.
-fn store() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    Some(crate::platform::state()?.join("recent"))
+/// Файл со списком недавних проектов в каталоге состояния `state`: по пути в строке,
+/// последний открытый первым.
+fn store(state: &Path) -> PathBuf {
+    state.join("recent")
 }
 
 /// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
 /// при запуске, до создания окна.
 pub(crate) fn last() -> Option<PathBuf> {
-    recent().into_iter().next().filter(|root| root.is_dir())
+    let state = crate::platform::state();
+
+    recent(state.as_deref())
+        .into_iter()
+        .next()
+        .filter(|root| root.is_dir())
 }
 
-pub(super) fn recent() -> Vec<PathBuf> {
-    let listed = store().and_then(|store| read_regular(&store, STATE).ok());
+/// Недавние проекты из каталога состояния `state`.
+pub(super) fn recent(state: Option<&Path>) -> Vec<PathBuf> {
+    let listed = state.and_then(|state| read_regular(&store(state), STATE).ok());
 
     parse(&listed.unwrap_or_default())
 }
@@ -142,13 +145,14 @@ impl crate::project::session::Session {
         change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
     ) {
         let previous = self.writer.take();
+        let store = self.state.as_deref().map(store);
         self.writer = Some(crate::infra::guard::spawn(
             "недавние проекты",
             move || {
                 if let Some(previous) = previous {
                     let _ = previous.join();
                 }
-                if let Some(store) = store() {
+                if let Some(store) = store {
                     let _ = rewrite(&store, change);
                 }
             },

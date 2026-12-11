@@ -65,9 +65,11 @@ impl Session {
     pub(super) fn receive(&mut self, message: Project, cx: &Cx, fx: &mut Fx<Session>) {
         match message {
             Project::Recall => {
+                let state = self.state.clone();
                 let job = move || {
                     let home = crate::platform::home().unwrap_or_default();
-                    let recent = recent().into_iter().filter(|path| path.is_dir());
+                    let recent = recent(state.as_deref()).into_iter();
+                    let recent = recent.filter(|path| path.is_dir());
                     let recent = recent.map(|path| {
                         let label = crate::infra::dirs::shorten_home(&path, &home);
 
@@ -193,7 +195,7 @@ impl Session {
         self.recall_rescued(fx);
         let promoted = root.to_owned();
         self.rewrite_recent(move |listed| promote(&promoted, listed));
-        let Some(state) = crate::platform::state() else {
+        let Some(state) = &self.state else {
             return;
         };
         let session = state.join("sessions").join(session_name(root));

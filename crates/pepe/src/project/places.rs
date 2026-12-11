@@ -262,7 +262,7 @@ mod tests {
             (kept.top, kept.left, &kept.folds[..]),
             ((at(12, 0), 0.5), 3.0, &[(2, 4)][..])
         );
-        let (_, session) = app.session_state().expect("сеанс проекта");
+        let session = app.session_state().expect("сеанс проекта");
         let read = places(&session);
         assert_eq!(read, [(path.clone(), kept.clone())]);
         // Новый запуск: вкладка сеанса дочитывается после его прочтения и встаёт на место.
@@ -310,7 +310,7 @@ mod tests {
 
     #[test]
     fn places_of_closed_files_are_limited_and_the_session_ones_are_older() {
-        let mut session = Session::default();
+        let mut session = Session::new(None);
         let placement = Placement::parse("0.0-1.2;0.0;0;0;").expect("место");
         assert_eq!(placement.word(), "0.0-1.2;0.0;0;0;");
         for index in 0..PLACES + 2 {
