@@ -9,7 +9,7 @@
 | `Save` | `Scope` (`None` - все с правками) | Keymap (Ctrl+S), Disk ("перезаписать", "сохранить в" кодировке, знак вне кодировки) | C4, C5 |
 | `Written` | `done: Vec<PathBuf>, failure: Option<String>` | Disk (после `TextsMsg::Saved`) | C4, C5 |
 | `Close` | - (закрыть окно) | цикл (`CloseRequested`), Mouse (кнопка заголовка) | C5 |
-| `Unsaved` | `paths: Vec<PathBuf>, exit: bool` (закрываемые тексты с правками - окошко "сохранить / не сохранять / отмена"; `exit` - закрыть окно: от старого пути `follow(Ask)` до `Close` с копией `dirty`, Т4б, И79) | Texts; старый путь (`exit: true`) | C3, C5 |
+| `Unsaved` | `paths: Vec<PathBuf>, exit: bool` (закрываемые тексты с правками - окошко "сохранить / не сохранять / отмена"; `exit` - закрыть окно: от старого пути `follow(Ask)` до `Close` с копией `dirty`, Т4б, И80) | Texts; старый путь (`exit: true`) | C3, C5 |
 | `Answered` | `Ticket, Answer` (`Pressed`, `Dismissed` - Popup) | генерирует `components!` | C3, C5 |
 
 Отвечать не на что (`type Answer = Never`).

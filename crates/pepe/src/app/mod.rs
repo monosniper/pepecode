@@ -492,6 +492,31 @@ pub(crate) mod tests {
         app.right_press();
     }
 
+    /// Ждёт ответов потока поиска в файле и отдаёт их приложению, пока не придёт ответ
+    /// последнего поиска.
+    pub(crate) fn found(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::search::msg::SearchMsg;
+        loop {
+            let event = events.recv_timeout(std::time::Duration::from_secs(20));
+            if let Event::Reply(Msg::Search(SearchMsg::Found {
+                id,
+                revision,
+                found,
+            })) = event.expect("ответ поиска")
+            {
+                let last = app.parts.search.searching(id);
+                app.send(SearchMsg::Found {
+                    id,
+                    revision,
+                    found,
+                });
+                if last {
+                    return;
+                }
+            }
+        }
+    }
+
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));

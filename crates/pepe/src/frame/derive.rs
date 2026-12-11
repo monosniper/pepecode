@@ -167,6 +167,19 @@ pub(crate) fn caret_drawn(parts: &Parts) -> bool {
         && (!parts.prompt.grepping() || parts.search.peeking(true))
 }
 
+/// Счётчик окошка поиска в файле: номер выделенного вхождения (от нуля) и число вхождений.
+pub(crate) fn find_counter(parts: &Parts) -> (Option<usize>, usize) {
+    let found = parts.search.found();
+    let start = (parts.texts.shown()).and_then(|editor| editor.selection());
+    let at = start.and_then(|(start, _)| {
+        let at = (start.line, start.column);
+
+        (found.binary_search_by_key(&at, |&(line, column, _)| (line, column))).ok()
+    });
+
+    (at, found.len())
+}
+
 /// Область текста панели, в которой показана вкладка `tab`, и масштаб; `None` - окна нет или
 /// вкладка не показана.
 pub(crate) fn sheet(parts: &Parts, screen: Option<Screen>, tab: usize) -> Option<(Area, f32)> {

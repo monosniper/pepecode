@@ -19,7 +19,7 @@ use crate::{
     viewers::picture::Picture,
 };
 use file_ops::FileOpResult;
-use prompt::Hit;
+use prompt::msg::Hit;
 use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -79,9 +79,6 @@ pub enum ProjectEvent {
 
 /// Поиск: в файле, файлы проекта, по проекту.
 pub enum SearchEvent {
-    /// Вхождения поиска в показанном файле: номер запроса, номер текста, строка и столбцы
-    /// начала и конца.
-    Found(u64, u64, Vec<(usize, usize, usize)>),
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
     FilesRanked(u64, Vec<String>),
     /// Найденное поиском по проекту: номер запроса, искомое, строки, есть ли их больше и
@@ -200,9 +197,9 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         }
         Event::View(ViewEvent::Video(..)) => Some(BackgroundWork::ReadingVideoFrame),
         Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
-        Event::Search(SearchEvent::Found(..))
-        | Event::Search(SearchEvent::Files(..))
-        | Event::Claude(ClaudeEvent::Chats(_)) => Some(BackgroundWork::Searching),
+        Event::Search(SearchEvent::Files(..)) | Event::Claude(ClaudeEvent::Chats(_)) => {
+            Some(BackgroundWork::Searching)
+        }
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
         Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
             copy: true,

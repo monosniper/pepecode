@@ -116,7 +116,7 @@ pub(crate) fn at_ends(size: f32) -> [bool; 2] {
 mod tests {
     use crate::app::App;
     use crate::paint::Spot;
-    use crate::search::prompt::PromptKind;
+    use crate::search::prompt::msg::PromptKind;
 
     #[test]
     fn settings_modal_closes_every_way() {

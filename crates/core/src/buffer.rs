@@ -490,6 +490,15 @@ impl Snapshot {
         self.text.to_string()
     }
 
+    /// Строка `index` без перевода строки; строки нет - пусто.
+    pub fn line(&self, index: usize) -> String {
+        let Some(line) = self.text.get_line(index) else {
+            return String::new();
+        };
+
+        line.to_string().trim_end_matches(['\n', '\r']).to_owned()
+    }
+
     /// Текст от места `start` до места `end`.
     pub fn between(&self, start: Spot, end: Spot) -> String {
         let at = |spot: Spot| self.text.line_to_char(spot.line) + spot.chars;
@@ -543,6 +552,11 @@ pub(crate) mod tests {
 
         assert_eq!(written, "раз\r\nдва".as_bytes());
         assert_eq!(snapshot.path(), buffer.path());
+        assert_eq!(
+            (snapshot.line(0), snapshot.line(1)),
+            ("раз".into(), "два".into())
+        );
+        assert_eq!(snapshot.line(5), "");
     }
 
     #[test]

@@ -15,7 +15,7 @@
 | `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints; Session (меню недавнего после `Forget`, И76) | C24 |
 | `Wheel` | `WheelInput` | Mouse | C24 |
 | `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |
-| `Ask` | `question: Box<Question { title: String, name: String, text: String, rows: Vec<(String, bool)>, paths: bool, buttons: Vec<(String, Role)>, cancel: Option<usize>, width: f32, warning: bool, save: Option<(usize, bool)> }>, focus: Focus, asker: Asker<Popup>` (`paths` - строки - пути от корня проекта; `save` - надпись кнопки по отмеченным строкам, И79) | Guard, Session; Disk, FileOps, Need, Setup - старым путём до своих задач (И79) | C25 (и C3, C4, C5, C7, C20, C22, C23) |
+| `Ask` | `question: Box<Question { title: String, name: String, text: String, rows: Vec<(String, bool)>, paths: bool, buttons: Vec<(String, Role)>, cancel: Option<usize>, width: f32, warning: bool, save: Option<(usize, bool)> }>, focus: Focus, asker: Asker<Popup>` (`paths` - строки - пути от корня проекта; `save` - надпись кнопки по отмеченным строкам, И80) | Guard, Session; Disk, FileOps, Need, Setup - старым путём до своих задач (И80) | C25 (и C3, C4, C5, C7, C20, C22, C23) |
 | `Dismiss` | `Ticket` (спрашивающий снимает своё окошко по своему билету) | спрашивающий (первый - `Guard`, Т4б) | C25 |
 | `ModalKey` | `Act` (`FocusNext/Prev`, `ChoicePrev/Next`, `ButtonPress`, `CommonCancel`) | Keymap | C25 |
 | `ModalPress` | `ModalSpot` | Mouse | C25 |

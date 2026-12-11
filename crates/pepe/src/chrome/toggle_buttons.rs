@@ -1,7 +1,7 @@
 //! Кнопки, которые что-то открывают: повторное нажатие на ту же кнопку закрывает открытое ею.
 
 use crate::paint::{Button, EmptyItem, HeadSpot, Target};
-use crate::search::prompt::PromptKind;
+use crate::search::prompt::msg::PromptKind;
 
 /// Нажимаемое место, открывшее окошко, меню, список или экран.
 #[derive(Debug, Clone, Copy, PartialEq)]

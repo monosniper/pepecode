@@ -8,7 +8,7 @@ use crate::{
     config::settings,
     lang::syntax::Language,
     paint,
-    search::prompt::PromptKind,
+    search::prompt::msg::PromptKind,
     theme,
 };
 

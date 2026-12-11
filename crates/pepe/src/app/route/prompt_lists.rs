@@ -11,8 +11,8 @@ use crate::{
     search::{
         fuzzy,
         prompt::{
-            Hit, PromptKind, RowTarget,
             files::{FILES, WALKED, by_tail, files, rank, split_place},
+            msg::{Hit, PromptKind, RowTarget},
         },
     },
     text::Phrase,

@@ -1,7 +1,6 @@
 //! Состояние поиска: переключатели поиска на сеанс, найденное в файле и по проекту, файлы
 //! проекта для поиска по имени, предпросмотр найденного.
 
-use crate::app::ask::Never;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -12,25 +11,15 @@ use pepe_core::Cursor;
 
 use crate::editor::scroll::WheelInput;
 use crate::lang::syntax::Colors;
-use crate::search::prompt::PromptKind;
 use crate::text::Phrase;
 
 /// Поиск: в показанном файле, по проекту, файла по имени.
 #[derive(Debug, Default)]
 pub(crate) struct Search {
-    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
-    pub(super) found: Arc<Vec<(usize, usize, usize)>>,
-    /// Номер текста вкладки, в котором найдены вхождения `found`.
-    pub(super) found_in: u64,
     /// Переключатели поиска в файле и по проекту: одни на сеанс.
     pub(super) flags: pepe_core::Flags,
     /// Ошибка в выражении строки поиска: искать нечего.
     pub(super) bad: Option<pepe_core::BadPattern>,
-    /// Идёт поиск в файле (правка показанного текста ищет заново): ответ на последний запрос
-    /// выделяет ближайшее вхождение (`Some(true)`) или оставляет выделение.
-    pub(super) select: Option<bool>,
-    /// Номер последнего запроса поиска в файле: ответы на прежние отбрасываются.
-    pub(super) searched: crate::infra::work_queue::Latest,
     /// Окошко поиска по проекту: найденное и выбранное.
     pub(super) grep: crate::search::project_search::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
@@ -40,6 +29,8 @@ pub(crate) struct Search {
     /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
     /// и конец найденного.
     pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
+    /// Поиск в показанном файле.
+    pub(super) find: crate::search::finder::Find,
 }
 
 impl Search {
@@ -55,11 +46,6 @@ impl Search {
     /// Число файлов проекта для поиска по имени.
     pub(crate) fn file_count(&self) -> usize {
         self.files.len()
-    }
-
-    /// Найденное в показанном файле: строка, начало и конец.
-    pub(crate) fn found(&self) -> Arc<Vec<(usize, usize, usize)>> {
-        Arc::clone(&self.found)
     }
 
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
@@ -112,81 +98,15 @@ impl Search {
         self.grep.loading.remove(path)
     }
 
-    /// Файлы проекта изменились: найденное по проекту устарело.
-    pub(crate) fn mark_stale(&mut self) {
-        self.grep.mark_stale();
-    }
-}
-
-/// Имя срока в трассе.
-const TYPING_DEADLINE: &str = "набор";
-
-impl crate::app::Component for Search {
-    const PART: crate::app::Part = crate::app::Part::Search;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
-    }
-
-    /// Показанный текст сменился при поиске в файле (`Edited`, после сброса `Texts` - `Resynced`):
-    /// вхождения ищутся заново, курсор и выделение остаются.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        use crate::app::Fact;
-        let path = match fact {
-            Fact::Edited { doc, .. } => Some(doc.path.clone()),
-            Fact::Resynced(_) => None,
-            _ => return,
-        };
-        if self.select.is_none() {
-            return;
-        }
-        // мост: Т11а
-        fx.legacy("поиск заново", move |app| {
-            let shown = app.parts.texts.shown().map(|editor| editor.buffer().path());
-            let find = app.parts.prompt.asking(&[PromptKind::Find]);
-            if find && (path.is_none() || shown == path.as_deref()) {
-                app.parts.search.select_found(false);
-                app.search_file();
-            }
-        });
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        let focused = (self.grep.peek.as_ref()).is_some_and(|peek| peek.focused);
-        match focused {
-            true => crate::app::Layers::default().with(crate::app::Layer::Peek),
-            false => crate::app::Layers::default(),
-        }
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    /// Поиск по проекту после паузы набора.
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.grep.due.map(|at| (at, TYPING_DEADLINE))
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+    /// Набор в окошке поиска по проекту затих: поиск старым путём.
+    pub(super) fn typing_paused(&mut self, fx: &mut crate::app::Fx<Self>) {
         self.grep.due = None;
         fx.push(crate::app::Effect::Grep);
     }
 
-    /// Ответы на начатые поиски отбрасываются.
-    fn reset_after_panic(&mut self) {
-        (self.peek_at, self.grep.due) = (None, None);
-        self.searched.next();
-        self.ranked += 1;
+    /// Файлы проекта изменились: найденное по проекту устарело.
+    pub(crate) fn mark_stale(&mut self) {
+        self.grep.mark_stale();
     }
 }
 

@@ -251,24 +251,6 @@ impl Texts {
         self.iter().any(Editor::is_dirty)
     }
 
-    /// Замены вхождений строки `line` показанного текста: места и тексты.
-    pub(crate) fn swaps_in_line(
-        &self,
-        (query, with): (&pepe_core::Query, &str),
-        line: usize,
-    ) -> Vec<(pepe_core::Cursor, pepe_core::Cursor, String)> {
-        let Some(editor) = self.shown() else {
-            return Vec::new();
-        };
-        let buffer = editor.buffer();
-        let text = buffer.line(line, 0..buffer.line_len(line));
-        let at = |column| pepe_core::Cursor { line, column };
-
-        (query.swaps(&text, with).into_iter())
-            .map(|(start, end, swap)| (at(start), at(end), swap))
-            .collect()
-    }
-
     /// Строки кода мест `places` из открытых текстов; `None` - файл не открыт или строки в нём
     /// нет.
     pub(crate) fn known_lines(

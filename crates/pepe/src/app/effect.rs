@@ -22,8 +22,8 @@ use crate::{
     config::{msg::SettingsDiff, settings::Settings},
     editor::texts::msg::{Caret, Doc, Placement, TextsState},
     layout::msg::Split,
-    search::prompt::Hit,
-    search::prompt::PromptKind,
+    search::prompt::msg::Hit,
+    search::prompt::msg::PromptKind,
     vcs::git::Blames,
 };
 

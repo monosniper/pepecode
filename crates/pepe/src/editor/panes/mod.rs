@@ -24,7 +24,6 @@ use crate::app::{Cx, Fact, Fx, Layer, Layers};
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
-use crate::search::prompt::PromptKind;
 use msg::{Closing, Keys, PanesMsg, Pick};
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
@@ -384,12 +383,6 @@ impl Panes {
         if !self.publish(fx) {
             return;
         }
-        // мост: Т11а
-        fx.legacy("поиск в файле", |app| {
-            if app.parts.prompt.asking(&[PromptKind::Find]) {
-                app.dismiss();
-            }
-        });
         // мост: Т21в
         fx.legacy("указатель", |app| {
             app.parts.mouse.reset_for_shown_file();

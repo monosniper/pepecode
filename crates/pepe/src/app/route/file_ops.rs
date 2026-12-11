@@ -23,7 +23,7 @@ use crate::{
         file_undo::{Step, about, mark},
     },
     infra::{util, util::moved},
-    search::prompt::{Line, PromptKind},
+    search::prompt::{Line, msg::PromptKind},
     text::{Phrase, Text, t},
     vcs::Git,
 };

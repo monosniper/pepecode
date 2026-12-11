@@ -19,7 +19,7 @@ mod tests {
         lang::completion::{Completing, Item},
         paint,
         project::welcome::Project,
-        search::prompt::Hit,
+        search::{msg::SearchMsg, prompt::msg::Hit},
         viewers::{
             ViewKind,
             msg::{Listing, ViewersMsg},
@@ -181,7 +181,12 @@ mod tests {
         let (_, revision, _) = app.shown_at().unwrap();
         // Поиск не запускался: ответ подкладывается под каждый номер, берёт текущий.
         for id in 0..8 {
-            app.found(id, revision, vec![(1, 0, 3), (1, 8, 11)]);
+            let found = vec![(1, 0, 3), (1, 8, 11)];
+            app.send(SearchMsg::Found {
+                id,
+                revision,
+                found,
+            });
         }
 
         app
