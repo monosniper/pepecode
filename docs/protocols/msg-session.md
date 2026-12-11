@@ -13,7 +13,9 @@
 | `Chosen` | `Option<PathBuf>` | поток диалога (свой) | C38 |
 | `ProjectMenu` / `RecentMenu` | `{ at }`, `{ index, at }` -> `PopupMsg::Show { items, asker: Asker<Popup> }` (до Т14б вход сеанса - перечисление `Project`, вариант `Project::Menu`, issues И76) | Mouse | C24, C19, C38 |
 | `Switch` | `PathBuf` | сам `Session` (ответ своего меню проекта `Chosen`, стартовый экран, `Chosen`) | C19 |
-| `Read` | `Resume` (нынешний) | поток чтения сеанса (свой) | C20 |
+| `Read` | `Box<Resume>` (нынешний, с корнем `root` прочитанного) | поток чтения сеанса (свой) | C20 |
+| `Kept` | - (поток записи окна и сеанса кончил: ждущая запись - следом) | поток записи (свой) | C20 |
+| `RecentKept` | - (поток записи недавних кончил: ждущие правки - следом) | поток записи недавних (свой) | C20, C19, C38 |
 | `Rescue` | `Rescue` (нынешний `Found`; `Take`/`Saved` заменяют `Opened`/`Saved`) | поток поиска спасённого (свой) | C20 |
 | `Exit` | - | Guard | C5 |
 | `Answered` | `Ticket, Answer` (часть сеанса `Part(Vec<u8>)` от `Texts`, `Panes`, `Files`, `Layout` - чья часть, видно по билету; ответы окошка найденного после сбоя - `Pressed`, `Dismissed`, меню проекта и недавних - `Chosen`, `Forget` (промежуточный); часть сеанса - `Part`) | Texts, Panes, Files, Layout, Popup | C19, C20, C38 |

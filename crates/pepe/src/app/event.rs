@@ -2,14 +2,14 @@
 
 use std::path::PathBuf;
 
-use crate::{project::session, viewers::picture::Picture};
+use crate::viewers::picture::Picture;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
 pub type Proxy = crate::infra::proxy::Proxy<Event>;
 
 /// Результат работы фонового потока.
 pub enum Event {
-    /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
+    /// Проект: выбор папки.
     Project(ProjectEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
@@ -17,14 +17,10 @@ pub enum Event {
     Reply(crate::app::Msg),
 }
 
-/// Проект: выбор папки, сеанс, сохранённое после сбоя.
+/// Проект: выбор папки.
 pub enum ProjectEvent {
     /// Ответ диалога выбора папки: каталог, `None`, если диалог закрыт, либо текст ошибки.
     Chosen(Option<PathBuf>),
-    /// Прочитан прошлый сеанс проекта: раскрытые каталоги, вкладки панелей, показанные вкладки.
-    SessionRead(session::Resume),
-    /// Сохранённое после сбоя для проекта с этим корнем.
-    RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
 }
 
 /// Обвязка окна: значок, шрифты, ошибки потоков.

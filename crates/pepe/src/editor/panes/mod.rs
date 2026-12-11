@@ -19,7 +19,7 @@ mod view;
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::ask::{PartAnswer, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::board::{
@@ -29,8 +29,9 @@ use crate::editor::board::{
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
+use crate::project::msg::entry;
 use crate::text::{Phrase, Text, t};
-use msg::{Closing, Keys, PanesMsg, PathForm, Pick};
+use msg::{Closing, Keys, PanesMsg, PanesResume, PathForm, Pick};
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
 #[derive(Debug)]
@@ -105,33 +106,46 @@ impl Default for Panes {
     }
 }
 
-/// Раскладка вкладок прошлого сеанса.
-pub(crate) struct SavedTabLayout {
-    /// Вкладка, которая станет показанной, когда вкладки откроются.
-    pub(crate) shown: Option<PathBuf>,
-    /// Сколько первых вкладок - в левой панели; `None` - панель была одна.
-    pub(crate) cut: Option<usize>,
-    /// Вкладка, показанная в другой панели.
-    pub(crate) other: Option<PathBuf>,
-    /// Доля левой панели.
-    pub(crate) share: Option<f32>,
-}
-
 impl Panes {
     /// Клавиши переходят к панели файлов (`browsing`) или к редактору; `true` - сменилось.
     pub(crate) fn set_browsing(&mut self, browsing: bool) -> bool {
         std::mem::replace(&mut self.browsing, browsing) != browsing
     }
 
-    /// Вкладки `order` прошлого сеанса откроются по порядку и встанут в раскладку `layout`.
-    pub(crate) fn resume(&mut self, order: Vec<PathBuf>, layout: SavedTabLayout) {
-        self.resumed = layout.shown;
-        self.order_cut = layout.cut;
-        self.order_other = layout.other;
-        if let Some(share) = layout.share {
+    /// Вкладки прошлого сеанса откроются по порядку и встанут в его раскладку: панели - если
+    /// вкладки были в обеих.
+    fn resume(&mut self, resume: PanesResume) {
+        let PanesResume {
+            mut tabs,
+            sides,
+            shown,
+            other,
+            share,
+        } = resume;
+        self.order_cut = (!sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
+        (self.resumed, self.order_other) = (shown, other);
+        if let Some(share) = share {
             self.sides.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
         }
-        self.order = order;
+        tabs.extend(sides);
+        self.order = tabs;
+    }
+
+    /// Часть сеанса: вкладки панелей, показанные, доля левой.
+    fn keep(&self) -> Vec<u8> {
+        let mut text = Vec::new();
+        for (kind, right) in [("tab", false), ("side", true)] {
+            let span = self.sides.span(right, self.tabs.len());
+            text.extend(self.tabs[span].iter().flat_map(|path| entry(kind, path)));
+        }
+        for (kind, path) in [("shown", self.shown()), ("other", self.shown_other())] {
+            text.extend(path.into_iter().flat_map(|path| entry(kind, path)));
+        }
+        if self.sides.cut.is_some() {
+            text.extend(format!("share {}\n", self.sides.share).into_bytes());
+        }
+
+        text
     }
 
     /// Новая вкладка файла `path`: `aside` - в соседней панели, иначе в своей, на месте из
@@ -430,7 +444,7 @@ impl Panes {
 impl crate::app::Component for Panes {
     const PART: crate::app::Part = crate::app::Part::Panes;
     type Msg = PanesMsg;
-    type Answer = Never;
+    type Answer = PartAnswer;
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
@@ -462,6 +476,8 @@ impl crate::app::Component for Panes {
                 }
             }
             PanesMsg::Focus(keys) => self.focus(keys, fx),
+            PanesMsg::Keep { asker } => fx.answer(asker, PartAnswer::Part(self.keep())),
+            PanesMsg::Resume(resume) => self.resume(resume),
             PanesMsg::Cover(covered) => {
                 if covered {
                     self.focus(Keys::Editor, fx);

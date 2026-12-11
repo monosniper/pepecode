@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::{Event, Fx, ProjectEvent};
+use crate::app::Fx;
 use crate::chrome::{
     popup::modal::RESTORE,
     popup::{Popup, msg::PopupMsg},
@@ -12,6 +12,7 @@ use crate::editor::texts::msg::{How, TextsMsg};
 use crate::paint::Focus;
 use crate::project::{
     menu::Asked,
+    msg::Project,
     rescue_files::{self, RescuedFile},
     session::Session,
 };
@@ -28,21 +29,22 @@ impl Session {
         Some(state.join("recovery").join(name))
     }
 
-    /// Ищет в фоне сохранённое после сбоя для открытого проекта; оно приходит событием
-    /// `RescueFound`.
+    /// Ищет своим потоком сохранённое после сбоя для открытого проекта; поток упал - ничего не
+    /// найдено.
     pub(super) fn recall_rescued(&self, fx: &mut Fx<super::session::Session>) {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
         let root = self.root.clone();
-        fx.legacy_background(RESCUE_THREAD, move || {
-            Event::Project(ProjectEvent::RescueFound(root, rescue_files::read(&dir)))
-        });
+        let lost = Project::Rescue(Rescue::Found(root.clone(), Vec::new()));
+        let job = move || Project::Rescue(Rescue::Found(root, rescue_files::read(&dir)));
+        fx.background(RESCUE_THREAD, job, lost);
     }
 
     /// Сохранённое после сбоя: найденное для проекта `root` - вопрос, восстановить или
-    /// отбросить; выбранное восстановить - вкладками с несохранённым текстом (файлы
-    /// восстановления остаются до записи файла); отброшенное и записанное - забыть.
+    /// отбросить; выбранное восстановить - текстом каждому файлу раньше его чтения, не открытые
+    /// открываются без истории (файлы восстановления остаются до записи файла); отброшенное и
+    /// записанное - забыть.
     pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::session::Session>) {
         match message {
             Rescue::Found(root, found) => {
@@ -60,12 +62,22 @@ impl Session {
             }
             Rescue::Restore(found) => {
                 for RescuedFile { path, text } in found {
+                    let open = self.dirty.contains_key(&path);
                     fx.to(TextsMsg::Rescued {
                         path: path.clone(),
                         text,
                     });
-                    let (at, how) = (None, How::default());
-                    fx.to(TextsMsg::Open { path, at, how });
+                    if !open {
+                        let how = How {
+                            skip_history: true,
+                            ..How::default()
+                        };
+                        fx.to(TextsMsg::Open {
+                            path,
+                            at: None,
+                            how,
+                        });
+                    }
                 }
             }
             Rescue::Discard => {

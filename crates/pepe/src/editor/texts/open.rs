@@ -9,20 +9,20 @@ use std::{
 
 use pepe_core::{Buffer, Command, Cursor, Editor};
 
-use crate::app::ask::Never;
+use crate::app::ask::PartAnswer;
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
 use crate::chrome::busy::msg::BackgroundWork;
 use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::commands::{follow_cursor, reveal};
 use crate::editor::jump::landing_top;
-use crate::editor::panes::msg::{Keys, PanesMsg};
+use crate::editor::panes::msg::{Keys, PanesMsg, PanesResume};
 use crate::editor::texts::{Opening, Texts, msg};
 use crate::files::disk::msg::{DiskMsg, Stamp, stamp};
 use crate::history::msg::HistoryMsg;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
-use msg::{Aim, CaretCause, How, Placement, TextsMsg, TextsState};
+use msg::{Aim, CaretCause, How, Placement, TextsMsg, TextsResume, TextsState};
 
 impl Texts {
     /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору
@@ -167,6 +167,38 @@ impl Texts {
         self.rescued.remove(&path);
         fx.fact(Fact::OpenFailed(path));
         fx.to(NoticeMsg::Fail(message));
+    }
+
+    /// Вкладки прошлого сеанса: окно пустое (текстов нет, ничего не открывается) - раскладка
+    /// панелей, показанная и доля сеанса, иначе только порядок; кодировки и перенос - свои;
+    /// каждый файл открывается без истории.
+    fn resume(&mut self, resume: TextsResume, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let TextsResume { tabs, sides, .. } = &resume;
+        let all: Vec<PathBuf> = tabs.iter().chain(sides).cloned().collect();
+        let panes = match self.list.is_empty() && self.opening.is_empty() {
+            true => PanesResume {
+                tabs: resume.tabs,
+                sides: resume.sides,
+                shown: resume.shown,
+                other: resume.other,
+                share: resume.share,
+            },
+            false => PanesResume {
+                tabs: all.clone(),
+                sides: Vec::new(),
+                shown: None,
+                other: None,
+                share: None,
+            },
+        };
+        if !all.is_empty() {
+            fx.to(PanesMsg::Resume(panes));
+        }
+        self.encodings = resume.encodings;
+        self.wrapped.extend(resume.wraps);
+        for path in all {
+            self.open(path, None, How::quiet(), cx, fx);
+        }
     }
 
     /// Восстановленный после сбоя текст `text` файла `path`: открытый - заменяется, иначе ждёт
@@ -403,7 +435,7 @@ const FADE_DEADLINE: &str = "угасание полосы прокрутки";
 impl crate::app::Component for Texts {
     const PART: crate::app::Part = crate::app::Part::Texts;
     type Msg = TextsMsg;
-    type Answer = Never;
+    type Answer = PartAnswer;
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         self.languages = cx.settings.languages;
@@ -468,6 +500,8 @@ impl crate::app::Component for Texts {
             TextsMsg::Exchange(exchange) => self.exchange(exchange, cx, fx),
             TextsMsg::Wrap => self.flip_wrap(cx, fx),
             TextsMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
+            TextsMsg::Keep { asker } => fx.answer(asker, PartAnswer::Part(self.session_part())),
+            TextsMsg::Resume(resume) => self.resume(resume, cx, fx),
         }
     }
 

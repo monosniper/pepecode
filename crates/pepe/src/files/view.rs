@@ -7,6 +7,7 @@ use std::{collections::HashSet, path::PathBuf};
 use pepe_core::Tree;
 
 use super::Files;
+use crate::project::msg::entry;
 
 impl Files {
     pub(crate) fn tree(&self) -> &Tree {
@@ -22,6 +23,14 @@ impl Files {
     #[cfg(test)]
     pub(crate) fn pending(&self) -> (&HashSet<PathBuf>, Option<&Path>) {
         (&self.unfold, self.seek.as_deref())
+    }
+
+    /// Часть сеанса: раскрытые каталоги дерева.
+    pub(crate) fn session_part(&self) -> Vec<u8> {
+        let dirs = (self.tree.nodes().iter()).filter(|node| node.dir && node.open);
+        let dirs = (dirs.map(|node| node.path.as_path())).chain(self.tree.open_inside_collapsed());
+
+        dirs.flat_map(|dir| entry("dir", dir)).collect()
     }
 
     pub(crate) fn has_project(&self) -> bool {

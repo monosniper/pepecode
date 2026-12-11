@@ -1,12 +1,13 @@
-//! Сеанс: запись размера окна и сеанса проекта, чтение прошлого сеанса и раскрытие его каталогов
-//! и вкладок.
+//! Сеанс: прошлый сеанс проекта читается своим потоком и раздаётся владельцам частей
+//! (`Files`, `Texts`); запись окна и сеанса - по сроку после действий, при смене проекта и
+//! выходе, текст сеанса - части владельцев по вопросу `Keep` в порядке `Session`, поток записи по
+//! одному; окно при запуске встаёт прежним; недавние проекты, меню проекта, выбор папки; копия
+//! открытых текстов и их правок.
 
-use crate::app::ask::{Never, Pending};
 use std::{
     collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -14,45 +15,23 @@ use winit::{dpi::PhysicalSize, window::WindowAttributes};
 
 use pepe_ui::keys::Act;
 
-use crate::app::{Cx, Fx};
+use crate::app::ask::{Never, PartAnswer, Pending, Ticket};
+use crate::app::{Answer, Cx, Fact, Fx, Keep, Part, Reply, WindowOp};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::editor::texts::msg::TextsMsg;
-use crate::files::msg::FilesMsg;
+use crate::editor::panes::msg::PanesMsg;
+use crate::editor::texts::msg::{Placement, TextsMsg, TextsResume};
+use crate::editor::{Panes, Texts};
+use crate::files::{Files, msg::FilesMsg};
 use crate::infra::util::{STATE, read_regular};
-use crate::project::places::Placement;
+use crate::layout::{Layout, msg::LayoutMsg};
+use crate::project::msg::{Project, Resume, place_entry};
 use crate::text::Phrase;
 
-/// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
-pub(crate) const KEEP: Duration = Duration::from_secs(2);
-
-/// Когда записать окно и сеанс.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum SaveTiming {
-    /// Не чаще раза в `KEEP`.
-    Later,
-    /// Сразу: сменился проект.
-    Now,
-    /// Сразу и дождаться записи: выход.
-    Exit,
-}
-
-/// Строка сеанса `<kind> <путь>`; путь пишется байтами, путь с переводом строки разбил бы файл
-/// и не пишется.
-pub(crate) fn entry(kind: &str, path: &Path) -> Vec<u8> {
-    let bytes = crate::platform::bytes(path.as_os_str());
-    let mut line = Vec::new();
-    if !bytes.contains(&b'\n') {
-        line.extend(kind.as_bytes());
-        line.push(b' ');
-        line.extend(bytes);
-        line.push(b'\n');
-    }
-
-    line
-}
+/// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
+const KEEP: Duration = Duration::from_secs(2);
 
 /// Кодировки вкладок из текста сеанса `text`: строки `encoding <имя с _ вместо пробела> <путь>`.
-pub(crate) fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
+fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
     (text.split(|&byte| byte == b'\n'))
         .filter_map(|line| {
             let line = line.strip_prefix(b"encoding ")?;
@@ -66,7 +45,7 @@ pub(crate) fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
 }
 
 /// Перенос строк вкладок из текста сеанса `text`: строки `wrap on <путь>` и `wrap off <путь>`.
-pub(crate) fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
+fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
     (text.split(|&byte| byte == b'\n'))
         .filter_map(|line| {
             let line = line.strip_prefix(b"wrap ")?;
@@ -96,31 +75,9 @@ pub(crate) fn session_name(root: &Path) -> OsString {
     crate::platform::os_string(name)
 }
 
-/// Прочитанный сеанс проекта.
-pub struct Resume {
-    /// Раскрытые каталоги.
-    pub(crate) dirs: Vec<PathBuf>,
-    /// Вкладки левой (при одной панели - единственной) и правой панели.
-    pub(crate) tabs: Vec<PathBuf>,
-    pub(crate) sides: Vec<PathBuf>,
-    /// Показанная вкладка и показанная в другой панели.
-    pub(crate) shown: Option<PathBuf>,
-    pub(crate) other: Option<PathBuf>,
-    /// Доля левой панели.
-    pub(crate) share: Option<f32>,
-    /// Панель файлов спрятана в полоску.
-    pub(crate) hidden: bool,
-    /// Кодировки вкладок.
-    pub(crate) encodings: HashMap<PathBuf, pepe_core::Encoding>,
-    /// Перенос строк вкладок, у которых его переключали.
-    pub(crate) wraps: Vec<(PathBuf, bool)>,
-    /// Места вкладок и закрытых файлов, давние - первыми.
-    pub(crate) places: Vec<(PathBuf, Placement)>,
-}
-
-/// Прошлый сеанс проекта из текста его файла; файлы, которых с прошлого сеанса не стало, не
-/// открываются.
-pub(crate) fn resume(text: &[u8]) -> Resume {
+/// Прошлый сеанс проекта `root` из текста его файла; файлы, которых с прошлого сеанса не стало,
+/// не открываются.
+pub(crate) fn resume(root: PathBuf, text: &[u8]) -> Resume {
     let of = |kind: &str| {
         let paths = (text.split(|&byte| byte == b'\n'))
             .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
@@ -142,6 +99,7 @@ pub(crate) fn resume(text: &[u8]) -> Resume {
     let places = crate::project::places::places(text);
 
     Resume {
+        root,
         dirs: of("dir"),
         tabs: exist("tab"),
         sides: exist("side"),
@@ -171,23 +129,35 @@ impl std::fmt::Debug for Written {
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 #[derive(Debug)]
 pub(crate) struct Session {
+    /// Окно просмотра ветки: сеанс проекта не читается и не пишется.
+    pub(super) review: bool,
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
     pub(super) session_read: bool,
-    /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
+    /// Последнее записанное окно и сеанс (файл и текст).
     written: Written,
-    pub(super) checked_at: Instant,
-    /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
-    pub(super) keep_due: bool,
-    /// С прошлой проверки были события, кроме кадра: окно или сеанс могли измениться.
-    pub(super) touched: bool,
+    /// Время прошлой записи; `None` - действий ещё не было.
+    checked_at: Option<Instant>,
+    /// С прошлой записи были действия: окно или сеанс могли измениться.
+    touched: bool,
+    /// Вопросы частей сеанса: билет - место части в записи.
+    parts: Pending<usize>,
+    /// Запись, которая ждёт части.
+    keeping: Option<Keeping>,
+    /// Идёт поток записи окна и сеанса.
+    writing: bool,
+    /// Запись, которая ждёт конца идущей.
+    queued: Option<Written>,
+    /// Окно закроется, когда ждущая запись уйдёт в поток.
+    exiting: bool,
     /// Недавние проекты на стартовом экране: каталог и его подпись.
     pub(super) recent: Vec<(PathBuf, String)>,
     /// Выбранная строка стартового экрана: ноль - "Открыть папку", дальше недавние проекты.
     pub(super) picked: usize,
     /// Показан диалог выбора папки: второй не открывается.
     pub(super) choosing: bool,
-    /// Поток последней записи окна, сеанса и недавних проектов.
-    pub(super) writer: Option<thread::JoinHandle<()>>,
+    /// Правки списка недавних, ждущие потока, и идёт ли он.
+    pub(super) recent_queue: Vec<crate::project::Recent>,
+    pub(super) recent_writing: bool,
     /// Каталог состояния: окно, сеансы, недавние проекты, аварийное сохранение.
     pub(super) state: Option<PathBuf>,
     /// Места закрытых файлов проекта, давние - первыми.
@@ -197,24 +167,31 @@ pub(crate) struct Session {
     /// Проект закрывается: места закрытых файлов не пишутся до открытия следующего.
     leaving: bool,
     /// Открытые тексты и есть ли в них правки (копия фактов `Texts`).
-    dirty: HashMap<PathBuf, bool>,
+    pub(super) dirty: HashMap<PathBuf, bool>,
     /// Открытые меню проекта и недавнего по билету.
     pub(super) asked: Pending<crate::project::menu::Asked>,
 }
 
 impl Session {
-    /// Сеанс с каталогом состояния `state` (`None` - состояние не пишется и не читается).
-    pub(crate) fn new(state: Option<PathBuf>) -> Self {
+    /// Сеанс с каталогом состояния `state` (`None` - состояние не пишется и не читается);
+    /// `review` - окно просмотра ветки.
+    pub(crate) fn new(state: Option<PathBuf>, review: bool) -> Self {
         Self {
+            review,
             session_read: false,
             written: Written::default(),
-            checked_at: Instant::now(),
-            keep_due: false,
+            checked_at: None,
             touched: false,
+            parts: Pending::default(),
+            keeping: None,
+            writing: false,
+            queued: None,
+            exiting: false,
             recent: Vec::new(),
             picked: 0,
             choosing: false,
-            writer: None,
+            recent_queue: Vec::new(),
+            recent_writing: false,
             state,
             places: Vec::new(),
             root: PathBuf::new(),
@@ -235,77 +212,40 @@ impl Session {
                 Phrase::SaveBeforeProject(&save).to_string(),
             ));
         }
-        keep(SaveTiming::Now, fx);
-        fx.to(FilesMsg::OpenProject(root));
-    }
-}
-
-impl Session {
-    /// Прошлый сеанс проекта прочитан (`read`) или его ещё ждут.
-    pub(crate) fn set_read(&mut self, read: bool) {
-        self.session_read = read;
+        self.keep(After::Leave(root), cx, fx);
     }
 
-    /// Прошлый сеанс проекта прочитан: нынешний можно записывать.
-    pub(crate) fn is_read(&self) -> bool {
-        self.session_read
-    }
-
-    /// Пора ли записать окно и сеанс: сразу (`now`) или не чаще раза в `KEEP`, и только после
-    /// событий; иначе проверка откладывается.
-    pub(crate) fn keep_now(&mut self, now: bool) -> bool {
-        self.keep_due = !now && self.touched && self.checked_at.elapsed() < KEEP;
-        if self.keep_due || (!now && !self.touched) {
-            return false;
-        }
-        (self.checked_at, self.touched) = (std::time::Instant::now(), false);
-
-        true
-    }
-
-    /// Пишет в каталог состояния окно `window` и сеанс проекта `session` фоновым потоком, если
-    /// они изменились; записи идут друг за другом. `wait` - дождаться записи (выход).
-    pub(crate) fn write(&mut self, window: Option<Vec<u8>>, session: Option<Vec<u8>>, wait: bool) {
-        let Some(state) = self.state.clone() else {
+    /// Прочитан прошлый сеанс: о прежнем корне - отброшен; места закрытых файлов - свои,
+    /// каталоги и панель - `Files`, вкладки - `Texts`.
+    fn read(&mut self, resume: Resume, fx: &mut Fx<Session>) {
+        if resume.root != self.root {
             return;
-        };
-        let file = state.join("sessions").join(session_name(&self.root));
-        let session = session.map(|text| (file, text));
-        let window = window.map(|text| (state.join("window"), text));
-        let files: Vec<(PathBuf, Vec<u8>)> = window.into_iter().chain(session).collect();
-        if files != self.written.0 {
-            self.written.0.clone_from(&files);
-            let previous = self.writer.take();
-            self.writer = Some(crate::infra::guard::spawn(KEEP_DEADLINE, move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                for (file, text) in files {
-                    // Ошибка записи работе не мешает: окно и проект откроются как впервые.
-                    let _ = file
-                        .parent()
-                        .map_or(Ok(()), std::fs::create_dir_all)
-                        .and_then(|()| {
-                            crate::files::disk::save::replace(&file, |writer| {
-                                std::io::Write::write_all(writer, &text)
-                            })
-                        });
-                }
-            }));
         }
-        if wait && let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
-    }
-
-    /// Были события, кроме кадра: окно или сеанс могли измениться.
-    pub(crate) fn touch(&mut self) {
-        self.touched = true;
-    }
-
-    /// Срок отложенной проверки состояния окна и сеанса.
-    fn keep_due(&self) -> Option<Instant> {
-        self.keep_due.then(|| self.checked_at + KEEP)
+        let Resume {
+            dirs,
+            tabs,
+            sides,
+            shown,
+            other,
+            share,
+            hidden,
+            encodings,
+            wraps,
+            places,
+            ..
+        } = resume;
+        self.session_read = true;
+        self.resume_places(places);
+        fx.to(FilesMsg::Resume { dirs, hidden });
+        fx.to(TextsMsg::Resume(TextsResume {
+            tabs,
+            sides,
+            shown,
+            other,
+            share,
+            encodings,
+            wraps,
+        }));
     }
 
     /// Недавние проекты: каталог и его подпись.
@@ -339,42 +279,228 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
     }
 }
 
+/// Поток записи окна и сеанса в трассе.
+const KEEP_THREAD: &str = "запись сеанса";
+
+/// Что после записи окна и сеанса.
+#[derive(Debug)]
+enum After {
+    /// Ничего: срок после действий.
+    Later,
+    /// Окно закрывается.
+    Exit,
+    /// Открывается проект с этим корнем.
+    Leave(PathBuf),
+}
+
+/// Запись, которая ждёт части сеанса: что после неё, полученные части по порядку вопросов,
+/// сколько ещё ждать; `whole` - ни один владелец части не сброшен.
+#[derive(Debug)]
+struct Keeping {
+    after: After,
+    parts: [Vec<u8>; 4],
+    left: usize,
+    whole: bool,
+}
+
+impl Session {
+    /// Действие пользователя: окно или сеанс могли измениться - запись не раньше `KEEP` после
+    /// прошлой.
+    fn touch(&mut self, cx: &Cx) {
+        self.touched = true;
+        self.checked_at.get_or_insert(cx.now);
+    }
+
+    /// Срок записи после действий.
+    fn keep_due(&self) -> Option<std::time::Instant> {
+        self.checked_at.filter(|_| self.touched).map(|at| at + KEEP)
+    }
+
+    /// Пора писать: сеанс готов - вопросы частей владельцам, иначе только окно и сразу `after`.
+    fn keep(&mut self, after: After, cx: &Cx, fx: &mut Fx<Self>) {
+        (self.checked_at, self.touched) = (Some(cx.now), false);
+        if !self.ready() {
+            return self.finish(after, None, cx, fx);
+        }
+        let (texts, asker) = fx.ask::<Texts>();
+        fx.to(TextsMsg::Keep { asker });
+        let (panes, asker) = fx.ask::<Panes>();
+        fx.to(PanesMsg::Keep { asker });
+        let (files, asker) = fx.ask::<Files>();
+        fx.to(FilesMsg::Keep { asker });
+        let (layout, asker) = fx.ask::<Layout>();
+        fx.to(LayoutMsg::Keep { asker });
+        for (slot, ticket) in [texts, panes, files, layout].into_iter().enumerate() {
+            self.parts.wait(ticket, slot);
+        }
+        self.keeping = Some(Keeping {
+            after,
+            parts: Default::default(),
+            left: 4,
+            whole: true,
+        });
+    }
+
+    /// Сеанс проекта можно записать: проект открыт, окно не просмотр ветки, прошлый сеанс
+    /// прочитан (иначе его затёрло бы пустым).
+    fn ready(&self) -> bool {
+        !self.root.as_os_str().is_empty() && !self.review && self.session_read
+    }
+}
+
+impl Session {
+    /// Часть сеанса от владельца по билету `ticket`; последняя - запись.
+    fn part(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
+        let (Answer::Texts(part)
+        | Answer::Panes(part)
+        | Answer::Files(part)
+        | Answer::Layout(part)) = answer
+        else {
+            return;
+        };
+        let PartAnswer::Part(text) = *part;
+        let (Some(slot), Some(keeping)) = (self.parts.take(ticket), self.keeping.as_mut()) else {
+            return;
+        };
+        keeping.parts[slot] = text;
+        keeping.left -= 1;
+        self.parts_done(cx, fx);
+    }
+
+    /// Владелец части `part` сброшен: его части не будет, сеанс этой записи не пишется.
+    fn part_lost(&mut self, part: Part, cx: &Cx, fx: &mut Fx<Self>) {
+        if !self.parts.waits_on(part) {
+            return;
+        }
+        self.parts.forget(part);
+        if let Some(keeping) = &mut self.keeping {
+            (keeping.left, keeping.whole) = (keeping.left - 1, false);
+        }
+        self.parts_done(cx, fx);
+    }
+
+    /// Частей больше не ждать: запись.
+    fn parts_done(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(keeping) = self.keeping.take_if(|keeping| keeping.left == 0) else {
+            return;
+        };
+        let Keeping {
+            after,
+            parts: [texts, panes, files, layout],
+            whole,
+            ..
+        } = keeping;
+        let mut text = Vec::new();
+        for part in [files, panes, layout, self.closed_places(), texts] {
+            text.extend(part);
+        }
+        self.finish(after, whole.then_some(text), cx, fx);
+    }
+
+    /// Места закрытых файлов: давние - первыми, до мест открытых.
+    fn closed_places(&self) -> Vec<u8> {
+        (self.places.iter())
+            .filter(|(path, _)| !self.dirty.contains_key(path))
+            .flat_map(|(path, placement)| place_entry(path, placement))
+            .collect()
+    }
+
+    /// Окно (`Cx.screen`; окна нет - ничего) и сеанс `session` - в поток записи, затем
+    /// `after`.
+    fn finish(&mut self, after: After, session: Option<Vec<u8>>, cx: &Cx, fx: &mut Fx<Self>) {
+        let screen = cx.screen;
+        let window = (screen.width > 0).then(|| match screen.maximized {
+            true => b"maximized".to_vec(),
+            false => format!("{} {}", screen.width, screen.height).into_bytes(),
+        });
+        if let Some(state) = self.state.clone() {
+            let file = state.join("sessions").join(session_name(&self.root));
+            let session = session.map(|text| (file, text));
+            let window = window.map(|text| (state.join("window"), text));
+            self.write(window.into_iter().chain(session).collect(), fx);
+        }
+        match after {
+            After::Later => {}
+            After::Exit if self.queued.is_some() => self.exiting = true,
+            After::Exit => fx.window(WindowOp::Exit),
+            After::Leave(root) => fx.to(FilesMsg::OpenProject(root)),
+        }
+    }
+
+    /// Файлы `files` в поток записи, если они изменились; идёт прошлая запись - после неё.
+    fn write(&mut self, files: Vec<(PathBuf, Vec<u8>)>, fx: &mut Fx<Self>) {
+        if files == self.written.0 {
+            return;
+        }
+        self.written.0.clone_from(&files);
+        match self.writing {
+            true => self.queued = Some(Written(files)),
+            false => self.spawn_write(files, fx),
+        }
+    }
+
+    fn spawn_write(&mut self, files: Vec<(PathBuf, Vec<u8>)>, fx: &mut Fx<Self>) {
+        self.writing = true;
+        let job = move |reply: Reply<Session>| {
+            for (file, text) in files {
+                // Ошибка записи работе не мешает: окно и проект откроются как впервые.
+                let _ = file
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
+                    .and_then(|()| {
+                        crate::files::disk::save::replace(&file, |writer| {
+                            std::io::Write::write_all(writer, &text)
+                        })
+                    });
+            }
+            reply.last(Project::Kept);
+        };
+        fx.stream(KEEP_THREAD, job, Project::Kept, Keep::JoinOnExit);
+    }
+
+    /// Поток записи кончил: следующая запись; окно ждало её, чтобы закрыться, - закрывается.
+    fn kept(&mut self, fx: &mut Fx<Self>) {
+        self.writing = false;
+        if let Some(Written(files)) = self.queued.take() {
+            self.spawn_write(files, fx);
+        }
+        if std::mem::take(&mut self.exiting) {
+            fx.window(WindowOp::Exit);
+        }
+    }
+}
+
 /// Имя срока в трассе.
 const KEEP_DEADLINE: &str = "запись сеанса";
 
-/// Окно и сеанс пишутся сразу: `Now` - смена проекта, `Exit` - выход, окно закрывается.
-fn keep(when: SaveTiming, fx: &mut Fx<Session>) {
-    // мост: Т14б
-    fx.legacy("запись сеанса", move |app| app.keep(when));
-}
-
 impl crate::app::Component for Session {
     const PART: crate::app::Part = crate::app::Part::Session;
-    type Msg = crate::project::welcome::Project;
+    type Msg = Project;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        use crate::project::welcome::Project;
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             Project::Menu { at } => self.project_menu(at, cx, fx),
             Project::RecentMenu { index, at } => self.recent_menu(index, at, cx, fx),
-            Project::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
-            Project::Exit => keep(SaveTiming::Exit, fx),
+            Project::Answered(ticket, answer @ Answer::Popup(_)) => {
+                self.answered(ticket, answer, cx, fx)
+            }
+            Project::Answered(ticket, answer) => self.part(ticket, answer, cx, fx),
+            Project::Exit => self.keep(After::Exit, cx, fx),
+            Project::Read(resume) => self.read(*resume, fx),
+            Project::Kept => self.kept(fx),
+            Project::RecentKept => self.recent_kept(fx),
             msg => self.receive(msg, cx, fx),
         }
     }
 
-    /// Место закрытого текста помнится и встаёт при его следующем открытии; правки открытых
-    /// текстов - для отказа сменить проект; проект закрыт - корня и мест нет, сеанс не прочитан;
-    /// открыт - недавние, сохранённое после сбоя, прошлый сеанс.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        use crate::app::Fact;
+    /// Действие - запись не раньше `KEEP`; место закрытого текста помнится и встаёт при его
+    /// следующем открытии; правки открытых текстов - для отказа сменить проект; проект закрыт -
+    /// корня и мест нет, сеанс не прочитан; открыт - недавние, сохранённое после сбоя, прошлый
+    /// сеанс; сброшенный владелец части сеанса - запись без сеанса.
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
+            Fact::Acted { .. } => self.touch(cx),
             Fact::Opened(doc) | Fact::Edited { doc, .. } => {
                 self.dirty.insert(doc.path.clone(), doc.dirty);
             }
@@ -392,6 +518,10 @@ impl crate::app::Component for Session {
             Fact::ProjectOpened(root) => {
                 self.leaving = false;
                 self.opened(root, fx);
+            }
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+                self.part_lost(*part, cx, fx);
             }
             _ => {}
         }
@@ -420,7 +550,6 @@ impl crate::app::Component for Session {
                 let saved = crate::project::rescue::Rescue::Saved(vec![path.clone()]);
                 self.rescued(saved, fx);
             }
-            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -430,87 +559,64 @@ impl crate::app::Component for Session {
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.asked.waits_on(part)
+        self.asked.waits_on(part) || self.parts.waits_on(part)
     }
 
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+    fn replay(&self, _: &mut Fx<Self>) {}
 
-    /// Отложенная проверка состояния окна и сеанса.
+    /// Запись после действий.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         self.keep_due().map(|at| (at, KEEP_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.keep_due = false;
-        fx.push(crate::app::Effect::Keep);
+    fn on_deadline(&mut self, _: Instant, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.keep(After::Later, cx, fx);
     }
 
+    /// Вопросы меню и частей забыты; идущий поток записи ответит сам.
     fn reset_after_panic(&mut self) {
-        self.keep_due = false;
-        self.asked = Pending::default();
+        (self.asked, self.parts) = (Pending::default(), Pending::default());
+        (self.keeping, self.exiting) = (None, false);
     }
 }
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
-    use crate::app::App;
-    use crate::layout::{msg::LayoutMsg, view::PANEL_WIDTH};
-    use crate::paint;
+    use crate::app::Component;
+    use crate::app::harness::{Harness, Part, Scene, scenario};
+    use crate::editor::texts::msg::{On, ScrollAfter};
+    use crate::layout::{Layout, msg::LayoutMsg};
 
+    /// Срок записи: без действий его нет, действие ставит его через `KEEP`, запись его снимает.
     #[test]
-    fn idle_window_sets_no_delayed_session_check() {
-        let (mut app, _events) = crate::app::tests::headless();
-        app.parts.session.checked_at = Instant::now();
-        app.keep(SaveTiming::Later);
-        assert!(!app.parts.session.keep_due);
-        app.parts.session.touched = true;
-        app.keep(SaveTiming::Later);
-        assert!(app.parts.session.keep_due && app.parts.session.touched);
-        app.parts.session.checked_at -= KEEP;
-        app.keep(SaveTiming::Later);
-        assert!(!app.parts.session.keep_due && !app.parts.session.touched);
+    fn idle_window_sets_no_write_deadline() {
+        let steps = |h: &mut Harness| {
+            let due = |h: &Harness| h.view::<Session>().next_deadline().is_some();
+            assert!(!due(h));
+            h.key("F9");
+            assert!(due(h));
+            h.advance(KEEP);
+            assert!(!due(h));
+            assert!(h.jobs().iter().any(|job| job.name == "запись сеанса"));
+        };
+        scenario!(Session, scene: |s: Scene| s.project(&[("a.txt", "а")]), steps: steps);
     }
 
+    /// Спрятанная панель файлов помнится сеансом и прячется снова при его чтении.
     #[test]
-    fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
-        let (mut app, _events) = crate::app::tests::headless();
-        app.parts.files.open_project(PathBuf::from("/p"));
-        app.send(LayoutMsg::ShowPanel);
-        app.parts.session.session_read = true;
-        let hidden = |app: &App| {
-            let text = app.session_state().expect("сеанс проекта");
-            text.split(|&byte| byte == b'\n')
-                .any(|line| line == b"hidden")
+    fn hidden_panel_is_kept_in_the_session_and_comes_back() {
+        let steps = |h: &mut Harness| {
+            let hidden = |text: String| text.lines().any(|line| line == "hidden");
+            h.send(Part::Mouse, LayoutMsg::FlipPanel);
+            assert!(hidden(h.kept()));
+            h.send(Part::Mouse, LayoutMsg::FlipPanel);
+            assert!(!hidden(h.kept()));
         };
-        assert!(!hidden(&app));
-        // "−" в шапке прячет панель, кнопка на полоске возвращает её прежней ширины.
-        app.parts
-            .mouse
-            .set_hot(paint::Target::Head(paint::HeadSpot::Hide));
-        app.toggling(App::pick);
-        let panel = |app: &App| (app.parts.layout.split().panel, app.parts.layout.restore());
-        assert_eq!(panel(&app), (0.0, PANEL_WIDTH));
-        assert!(hidden(&app) && !app.parts.panes.browsing());
-        app.parts.mouse.set_hot(paint::Target::Rail);
-        app.toggling(App::pick);
-        assert_eq!(panel(&app).0, PANEL_WIDTH);
-        assert!(!hidden(&app) && app.parts.panes.browsing());
-        // Сеанс, где панель была спрятана, прячет её снова.
-        app.resume(Resume {
-            dirs: Vec::new(),
-            tabs: Vec::new(),
-            sides: Vec::new(),
-            shown: None,
-            other: None,
-            share: None,
-            hidden: true,
-            encodings: Default::default(),
-            wraps: Vec::new(),
-            places: Vec::new(),
-        });
-        assert_eq!(panel(&app), (0.0, PANEL_WIDTH));
+        scenario!(Session, scene: |s: Scene| s.project(&[("a.txt", "а")]), steps: steps);
+        let read = |h: &mut Harness| assert_eq!(h.view::<Layout>().split().panel, 0.0);
+        let scene = |s: Scene| s.project(&[("a.txt", "а")]).session("hidden\n");
+        scenario!(Session, scene: scene, steps: read);
     }
 
     #[test]
@@ -518,43 +624,55 @@ mod tests {
         let text = crate::files::disk::encodings::tests::SAMPLE;
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
-        let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
-        app.parts
-            .texts
-            .apply(app.parts.panes.get(0), pepe_core::Command::Encode(marked));
-        let other = crate::files::disk::encodings::tests::encoded(text, cp1251);
-        let dir = crate::infra::util::TempDir::new("session-encodings");
-        std::fs::write(dir.join("d.txt"), other).unwrap();
-        let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();
-        crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(opened));
-        app.parts.files.open_project(PathBuf::from("/p"));
-        app.parts.session.session_read = true;
-        let kept = app.session_state().expect("сеанс проекта");
-        let paths = |index: usize| app.parts.panes[index].to_owned();
-        let read = encodings(&kept);
-        let wanted = HashMap::from([(paths(0), marked), (paths(1), cp1251)]);
-        assert_eq!(read, wanted);
+        let scene = |s: Scene| {
+            s.project(&[("a b.txt", text), ("d.txt", text)])
+                .open("a b.txt")
+                .open("d.txt")
+        };
+        let steps = |h: &mut Harness| {
+            let encode =
+                |path: PathBuf, revision, encoding| crate::editor::texts::msg::TextsMsg::Apply {
+                    on: On::At { path, revision },
+                    command: pepe_core::Command::Encode(encoding),
+                    scroll: ScrollAfter::Stay,
+                };
+            for (name, encoding) in [("a b.txt", marked), ("d.txt", cp1251)] {
+                let path = h.path(name);
+                let texts = h.view::<crate::editor::Texts>();
+                let revision = texts[path.as_path()].buffer().revision();
+                h.send(Part::Keymap, encode(path, revision, encoding));
+            }
+            let wanted = HashMap::from([(h.path("a b.txt"), marked), (h.path("d.txt"), cp1251)]);
+            assert_eq!(encodings(h.kept().as_bytes()), wanted);
+        };
+        scenario!(Session, scene: scene, steps: steps);
     }
 
     #[test]
     fn toggled_wrap_is_kept_in_the_session_and_comes_back_with_it() {
-        let (mut app, _events) = crate::app::tests::with_tab("kept wrap.txt", "x");
-        app.parts.files.open_project(PathBuf::from("/p"));
-        app.parts.session.session_read = true;
-        crate::app::tests::press(&mut app, "Alt+Z");
-        let kept = app.session_state().expect("сеанс проекта");
-        let path = app.parts.panes[0].to_owned();
-        let read = wraps(&kept);
-        assert_eq!(read, [(path.clone(), true)]);
-        crate::app::tests::press(&mut app, "Alt+Z");
-        app.parts.texts.resume_wraps(read);
-        assert!(crate::frame::derive::wrapped(&app.parts));
-        // Выключенный у вкладки перенос не включает и настройка.
-        crate::app::tests::press(&mut app, "Alt+Z");
-        app.parts.config.tune(|settings| settings.wrap = true);
-        assert!(!crate::frame::derive::wrapped(&app.parts));
-        let kept = app.session_state().expect("сеанс проекта");
-        assert_eq!(wraps(&kept), [(path, false)]);
+        let scene = |s: Scene| s.project(&[("kept wrap.txt", "x")]).open("kept wrap.txt");
+        let steps = |h: &mut Harness| {
+            let path = h.path("kept wrap.txt");
+            h.key("Alt+Z");
+            assert_eq!(wraps(h.kept().as_bytes()), [(path.clone(), true)]);
+            h.key("Alt+Z");
+            assert_eq!(wraps(h.kept().as_bytes()), [(path, false)]);
+        };
+        scenario!(Session, scene: scene, steps: steps);
+        // Перенос из сеанса: включённый - включён, выключенный не включает и настройка.
+        for (kept, default, wrapped) in [("on", false, true), ("off", true, false)] {
+            let session =
+                format!("tab <проект>/kept wrap.txt\nwrap {kept} <проект>/kept wrap.txt\n");
+            let scene = |s: Scene| s.project(&[("kept wrap.txt", "x")]).session(&session);
+            let read = |h: &mut Harness| {
+                let path = h.path("kept wrap.txt");
+                assert_eq!(
+                    h.view::<crate::editor::Texts>().wraps(&path, default),
+                    wrapped
+                );
+            };
+            scenario!(Session, scene: scene, steps: read);
+        }
     }
 
     #[test]

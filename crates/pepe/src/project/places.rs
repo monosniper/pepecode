@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Command, Cursor, Editor};
 
 pub(crate) use crate::editor::texts::msg::Placement;
-use crate::project::session::{Session, entry};
+use crate::project::session::Session;
 
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
@@ -49,28 +49,7 @@ impl Placement {
         editor.apply(Command::Shift(self.left - editor.left()));
     }
 
-    /// Место одним словом: `курсоры;верх;доля;сдвиг;свёртки`, курсор - `строка.колонка`,
-    /// пара - через `-`, списки - через `,`.
-    fn word(&self) -> String {
-        let at = |cursor: Cursor| format!("{}.{}", cursor.line, cursor.column);
-        let carets: Vec<String> = (self.carets.iter())
-            .map(|&(anchor, cursor)| format!("{}-{}", at(anchor), at(cursor)))
-            .collect();
-        let folds: Vec<String> = (self.folds.iter())
-            .map(|(head, last)| format!("{head}-{last}"))
-            .collect();
-        let (top, part) = self.top;
-
-        format!(
-            "{};{};{part};{};{}",
-            carets.join(","),
-            at(top),
-            self.left,
-            folds.join(",")
-        )
-    }
-
-    /// Место из слова `word`, записанного `Placement::word`.
+    /// Место из слова `word`, записанного `msg::place_entry`.
     fn parse(word: &str) -> Option<Self> {
         let at = |text: &str| {
             let (line, column) = text.split_once('.')?;
@@ -165,20 +144,6 @@ impl Session {
     }
 }
 
-/// Строки мест для сеанса: закрытые файлы, затем вкладки.
-pub(crate) fn places_text(session: &Session, tabs: &[&Editor]) -> Vec<u8> {
-    let open = |path: &Path| tabs.iter().any(|editor| editor.buffer().path() == path);
-    let closed = (session.places.iter())
-        .filter(|(path, _)| !open(path))
-        .map(|(path, placement)| (path.as_path(), placement.clone()));
-    let tabs =
-        (tabs.iter()).filter_map(|editor| Some((editor.buffer().path(), Placement::of(editor)?)));
-
-    (closed.chain(tabs))
-        .flat_map(|(path, placement)| entry(&format!("place {}", placement.word()), path))
-        .collect()
-}
-
 impl Session {
     /// Место файла `path`, каким оно было при закрытии его вкладки.
     pub(crate) fn placement(&self, path: &Path) -> Option<&Placement> {
@@ -196,7 +161,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-    use crate::project::session::Resume;
+    use crate::project::msg::{Project, entry};
 
     fn at(line: usize, column: usize) -> Cursor {
         Cursor { line, column }
@@ -235,26 +200,9 @@ mod tests {
         (app, dir, path)
     }
 
-    fn resume(places: Vec<(PathBuf, Placement)>, tabs: Vec<PathBuf>) -> Resume {
-        Resume {
-            dirs: Vec::new(),
-            tabs,
-            sides: Vec::new(),
-            shown: None,
-            other: None,
-            share: None,
-            hidden: false,
-            encodings: Default::default(),
-            wraps: Vec::new(),
-            places,
-        }
-    }
-
     #[test]
     fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let (mut app, _dir, path) = tab("placed.txt");
-        app.parts.files.open_project(PathBuf::from("/p"));
-        app.parts.session.session_read = true;
         placed(&mut app);
         let kept = Placement::of(crate::app::tests::tab(&app, 0)).expect("место");
         assert_eq!(kept.carets, [(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]);
@@ -262,12 +210,14 @@ mod tests {
             (kept.top, kept.left, &kept.folds[..]),
             ((at(12, 0), 0.5), 3.0, &[(2, 4)][..])
         );
-        let session = app.session_state().expect("сеанс проекта");
-        let read = places(&session);
-        assert_eq!(read, [(path.clone(), kept.clone())]);
+        // Места открытых - часть `Texts` в сеансе.
+        let mut session = app.parts.texts.session_part();
+        assert_eq!(places(&session), [(path.clone(), kept.clone())]);
         // Новый запуск: вкладка сеанса дочитывается после его прочтения и встаёт на место.
+        session.extend(entry("tab", &path));
         let (mut next, _events) = crate::app::tests::headless();
-        next.resume(resume(read, vec![path.clone()]));
+        let read = crate::project::session::resume(PathBuf::new(), &session);
+        next.send(Project::Read(Box::new(read)));
         crate::app::tests::loaded(&mut next, Buffer::open(&path).unwrap());
         let editor = &next.parts.texts[&next.parts.panes[0]];
         assert_eq!(Placement::of(editor), Some(kept));
@@ -310,9 +260,10 @@ mod tests {
 
     #[test]
     fn places_of_closed_files_are_limited_and_the_session_ones_are_older() {
-        let mut session = Session::new(None);
+        let mut session = Session::new(None, false);
         let placement = Placement::parse("0.0-1.2;0.0;0;0;").expect("место");
-        assert_eq!(placement.word(), "0.0-1.2;0.0;0;0;");
+        let line = crate::project::msg::place_entry(Path::new("/a"), &placement);
+        assert_eq!(line, b"place 0.0-1.2;0.0;0;0; /a\n");
         for index in 0..PLACES + 2 {
             session.remember(Path::new(&format!("/p/{index}")), Some(placement.clone()));
         }

@@ -13,8 +13,10 @@ use crate::{
     infra::util::{STATE, read_regular},
     paint,
     project::{
+        Recent,
+        msg::Resume,
+        recent,
         session::{Session, resume, session_name},
-        {promote, recent, without},
     },
 };
 
@@ -45,6 +47,12 @@ pub(crate) enum Project {
     Chosen { chosen: Option<PathBuf>, open: bool },
     /// Выход: окно и сеанс пишутся сразу, окно закрывается.
     Exit,
+    /// Поток чтения прочитал прошлый сеанс.
+    Read(Box<Resume>),
+    /// Поток записи окна и сеанса кончил.
+    Kept,
+    /// Поток записи недавних кончил.
+    RecentKept,
     /// Сохранённое после сбоя.
     Rescue(crate::project::rescue::Rescue),
     /// Кнопка проекта в заголовке, указатель у точки окна `at`: меню проекта под заголовком.
@@ -114,7 +122,10 @@ impl Session {
             Project::Menu { .. }
             | Project::RecentMenu { .. }
             | Project::Answered(..)
-            | Project::Exit => {}
+            | Project::Exit
+            | Project::Read(_)
+            | Project::Kept
+            | Project::RecentKept => {}
         }
     }
 }
@@ -186,23 +197,25 @@ impl Session {
     }
 
     /// Открыт проект `root`: он встаёт первым в недавних, ищется сохранённое после сбоя,
-    /// читается прошлый сеанс. Тот же корень (повтор после сброса) - ничего.
+    /// читается прошлый сеанс (не в окне просмотра ветки; поток упал - сеанс пустой). Тот же
+    /// корень (повтор после сброса) - ничего.
     pub(super) fn opened(&mut self, root: &Path, fx: &mut Fx<Session>) {
         if self.root == root {
             return;
         }
         self.root = root.to_owned();
         self.recall_rescued(fx);
-        let promoted = root.to_owned();
-        self.rewrite_recent(move |listed| promote(&promoted, listed));
-        let Some(state) = &self.state else {
+        self.rewrite_recent(Recent::Promote(root.to_owned()), fx);
+        let Some(state) = (self.state.as_ref()).filter(|_| !self.review) else {
             return;
         };
         let session = state.join("sessions").join(session_name(root));
-        fx.legacy_background(SESSION_THREAD, move || {
+        let (root, lost) = (root.to_owned(), resume(root.to_owned(), &[]));
+        let job = move || {
             let text = read_regular(&session, STATE).unwrap_or_default();
-            Event::Project(ProjectEvent::SessionRead(resume(&text)))
-        });
+            Project::Read(Box::new(resume(root, &text)))
+        };
+        fx.background(SESSION_THREAD, job, Project::Read(Box::new(lost)));
     }
 
     /// Убирает проект `root` из списка недавних - единственная точка (крестик строки,
@@ -222,8 +235,7 @@ impl Session {
         }
         self.picked = self.picked.min(self.recent.len());
         self.reload_menus(fx);
-        let root = root.to_owned();
-        self.rewrite_recent(move |listed| without(&root, listed));
+        self.rewrite_recent(Recent::Forget(root.to_owned()), fx);
         fx.redraw();
     }
 }

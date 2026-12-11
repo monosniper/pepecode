@@ -154,18 +154,16 @@ mod tests {
         let (mut app, _events) = headless();
         let (a, b) = (read("one.txt"), read("two.txt"));
         let paths = vec![a.path().to_owned(), b.path().to_owned()];
-        app.resume(crate::project::session::Resume {
-            dirs: Vec::new(),
+        let resume = crate::editor::texts::msg::TextsResume {
             tabs: paths.clone(),
             sides: Vec::new(),
             shown: Some(paths[0].clone()),
             other: None,
             share: None,
-            hidden: false,
             encodings: Default::default(),
             wraps: Vec::new(),
-            places: Vec::new(),
-        });
+        };
+        app.send(crate::editor::texts::msg::TextsMsg::Resume(resume));
         crate::app::tests::loaded(&mut app, a);
         crate::app::tests::loaded(&mut app, b);
         assert_eq!(app.parts.panes.active, 0);
@@ -185,18 +183,16 @@ mod tests {
             b.path().to_owned(),
             c.path().to_owned(),
         ];
-        app.resume(crate::project::session::Resume {
-            dirs: Vec::new(),
+        let resume = crate::editor::texts::msg::TextsResume {
             tabs: paths.clone(),
             sides: Vec::new(),
             shown: Some(paths[1].clone()),
             other: None,
             share: None,
-            hidden: false,
             encodings: Default::default(),
             wraps: Vec::new(),
-            places: Vec::new(),
-        });
+        };
+        app.send(crate::editor::texts::msg::TextsMsg::Resume(resume));
         crate::app::tests::loaded(&mut app, c);
         crate::app::tests::loaded(&mut app, b);
         crate::app::tests::loaded(&mut app, a);

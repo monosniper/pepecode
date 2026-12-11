@@ -1,7 +1,7 @@
 //! Перенос строк: включён ли он у текста (настройка, переключение Alt+Z и пунктом меню,
 //! сеанс), ширина переноса по области текста перед кадром.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pepe_core::{Command, Editor};
 
@@ -16,16 +16,11 @@ impl Texts {
     }
 
     /// Тексты, у которых перенос переключали, и включён ли он: для сеанса.
-    pub(crate) fn wrap_states(&self) -> impl Iterator<Item = (&Path, bool)> {
+    pub(super) fn wrap_states(&self) -> impl Iterator<Item = (&Path, bool)> {
         (self.list.iter()).filter_map(|editor| {
             let path = editor.buffer().path();
             Some((path, *self.wrapped.get(path)?))
         })
-    }
-
-    /// Перенос у текстов прошлого сеанса.
-    pub(crate) fn resume_wraps(&mut self, wraps: impl IntoIterator<Item = (PathBuf, bool)>) {
-        self.wrapped.extend(wraps);
     }
 }
 

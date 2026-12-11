@@ -7,7 +7,6 @@ pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
 pub(crate) mod session;
-mod session_text;
 pub(crate) mod welcome;
 
 use crate::app::ChromeEvent;
@@ -17,8 +16,9 @@ use std::{
     process::Command,
 };
 
-use crate::app::{Event, Proxy};
+use crate::app::{Event, Fx, Keep, Proxy, Reply};
 use crate::infra::util::{STATE, read_regular};
+use crate::project::msg::Project;
 use crate::text::Phrase;
 
 /// Сколько недавних проектов помнит редактор.
@@ -136,27 +136,59 @@ pub(super) fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted
 }
 
+/// Поток записи списка недавних в трассе.
+const RECENT_THREAD: &str = "недавние проекты";
+
+/// Правка списка недавних проектов.
+#[derive(Debug)]
+enum Recent {
+    /// Открыт проект: он первый.
+    Promote(PathBuf),
+    /// Проект убран из списка.
+    Forget(PathBuf),
+}
+
+impl Recent {
+    fn apply(&self, listed: &[u8]) -> Vec<u8> {
+        match self {
+            Recent::Promote(root) => promote(root, listed),
+            Recent::Forget(root) => without(root, listed),
+        }
+    }
+}
+
 impl crate::project::session::Session {
-    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
-    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
-    /// список. Ошибка записи работе не мешает.
-    pub(crate) fn rewrite_recent(
-        &mut self,
-        change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
-    ) {
-        let previous = self.writer.take();
+    /// Правка файла недавних: потоком, правки идут друг за другом - две подряд не читают один
+    /// и тот же прежний список. Ошибка записи работе не мешает.
+    fn rewrite_recent(&mut self, change: Recent, fx: &mut Fx<Self>) {
+        self.recent_queue.push(change);
+        if !self.recent_writing {
+            self.spawn_recent(fx);
+        }
+    }
+
+    /// Поток с накопившимися правками.
+    fn spawn_recent(&mut self, fx: &mut Fx<Self>) {
+        if self.recent_queue.is_empty() {
+            return;
+        }
+        let changes = std::mem::take(&mut self.recent_queue);
         let store = self.state.as_deref().map(store);
-        self.writer = Some(crate::infra::guard::spawn(
-            "недавние проекты",
-            move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                if let Some(store) = store {
-                    let _ = rewrite(&store, change);
-                }
-            },
-        ));
+        self.recent_writing = true;
+        let job = move |reply: Reply<Self>| {
+            if let Some(store) = store {
+                let apply = |listed: Vec<u8>, change: &Recent| change.apply(&listed);
+                let _ = rewrite(&store, |listed| changes.iter().fold(listed.to_vec(), apply));
+            }
+            reply.last(Project::RecentKept);
+        };
+        fx.stream(RECENT_THREAD, job, Project::RecentKept, Keep::JoinOnExit);
+    }
+
+    /// Поток записи недавних кончил: следующие правки.
+    fn recent_kept(&mut self, fx: &mut Fx<Self>) {
+        self.recent_writing = false;
+        self.spawn_recent(fx);
     }
 }
 

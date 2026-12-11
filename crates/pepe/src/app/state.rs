@@ -50,7 +50,7 @@ impl App {
                 texts: Default::default(),
                 panes: Default::default(),
                 history: Default::default(),
-                session: crate::project::session::Session::new(state),
+                session: crate::project::session::Session::new(state, review),
                 guard: Guard::default(),
                 layout: crate::layout::Layout::new(zoom),
                 blink: Default::default(),

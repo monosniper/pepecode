@@ -1,11 +1,12 @@
 //! Сообщения `Texts` и данные его фактов.
 
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Change, Command, Cursor, Encoding, Inlay, Snapshot};
 use pepe_ui::paint::DocBlock;
 
-use crate::app::ask::{By, Message, Ticket};
+use crate::app::ask::{Asker, By, Message, Ticket};
+use crate::editor::Texts;
 use crate::files::disk::msg::Stamp;
 use crate::guard::msg::Scope;
 use crate::lang::syntax::Language;
@@ -108,6 +109,23 @@ pub(crate) enum TextsMsg {
     Wrap,
     /// Ответ `Board`: записано, прочитано или отказ.
     Answered(Ticket, crate::app::Answer),
+    /// Часть сеанса: кодировки не UTF-8, переключённый перенос, места открытых текстов.
+    Keep { asker: Asker<Texts> },
+    /// Вкладки прошлого сеанса.
+    Resume(TextsResume),
+}
+
+/// Вкладки прошлого сеанса: левой (при одной панели - единственной) и правой панели, показанная
+/// и показанная в другой, доля левой; кодировки и переключённый перенос.
+#[derive(Debug)]
+pub(crate) struct TextsResume {
+    pub(crate) tabs: Vec<PathBuf>,
+    pub(crate) sides: Vec<PathBuf>,
+    pub(crate) shown: Option<PathBuf>,
+    pub(crate) other: Option<PathBuf>,
+    pub(crate) share: Option<f32>,
+    pub(crate) encodings: HashMap<PathBuf, Encoding>,
+    pub(crate) wraps: Vec<(PathBuf, bool)>,
 }
 
 /// Обмен с буфером: копия, вырезание (выделения, без него - строк курсоров), вставка.

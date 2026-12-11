@@ -4,7 +4,7 @@
 
 use std::time::Instant;
 
-use crate::app::{Component, Cx, Fact, Fx, Layers, Part, ask::Never};
+use crate::app::{Component, Cx, Fact, Fx, Layers, Part, ask::PartAnswer};
 use crate::paint;
 use msg::{LayoutMsg, Sizing, Split};
 use view::PANEL_WIDTH;
@@ -111,7 +111,7 @@ impl Layout {
 impl Component for Layout {
     const PART: Part = Part::Layout;
     type Msg = LayoutMsg;
-    type Answer = Never;
+    type Answer = PartAnswer;
 
     fn handle(&mut self, msg: LayoutMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
@@ -119,6 +119,10 @@ impl Component for Layout {
             LayoutMsg::ResetSize(sizing) => self.reset_size(sizing, fx),
             LayoutMsg::FlipPanel => self.flip_panel(fx),
             LayoutMsg::ShowPanel => self.show_panel(fx),
+            LayoutMsg::Keep { asker } => {
+                let hidden = (self.split.panel == 0.0).then_some(b"hidden\n".to_vec());
+                fx.answer(asker, PartAnswer::Part(hidden.unwrap_or_default()));
+            }
         }
     }
 

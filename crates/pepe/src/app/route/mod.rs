@@ -9,7 +9,6 @@ mod hints;
 mod keys;
 mod menu;
 mod pointer;
-mod project;
 mod setup;
 mod setup_rows;
 mod status;
@@ -20,23 +19,15 @@ mod tree;
 
 use super::{App, ChromeEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::project::{rescue::Rescue, welcome::Project};
+use crate::project::welcome::Project;
 
 impl App {
-    /// Событие проекта: выбор папки, прошлый сеанс, сохранённое после сбоя.
+    /// Событие проекта: выбор папки.
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {
             ProjectEvent::Chosen(chosen) => {
                 let open = self.parts.files.has_project();
                 self.project(Project::Chosen { chosen, open });
-            }
-            // Окно просмотра ветки сеанса не читает и не пишет.
-            ProjectEvent::SessionRead(resume) if self.parts.review.base().is_none() => {
-                self.resume(resume);
-            }
-            ProjectEvent::SessionRead(_) => {}
-            ProjectEvent::RescueFound(root, found) => {
-                self.project(Project::Rescue(Rescue::Found(root, found)));
             }
         }
     }

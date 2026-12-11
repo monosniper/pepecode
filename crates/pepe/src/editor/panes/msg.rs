@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use pepe_ui::keys::Act;
 
-use crate::app::ask::{Message, Ticket};
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::editor::Panes;
 use crate::editor::pointer::msg::WheelInput;
 use crate::infra::util;
 use crate::text::{Text, t};
@@ -52,6 +53,23 @@ pub(crate) enum PanesMsg {
     CopyPath(PathForm),
     /// Ответ меню вкладки или `Board` о копии пути.
     Answered(Ticket, crate::app::Answer),
+    /// Часть сеанса: вкладки левой (`tab`) и правой (`side`) панели, показанная, показанная в
+    /// другой, доля левой.
+    Keep { asker: Asker<Panes> },
+    /// Раскладка вкладок прошлого сеанса.
+    Resume(PanesResume),
+}
+
+/// Раскладка вкладок прошлого сеанса: вкладки левой (при одной панели - единственной) и правой
+/// панели по порядку, показанная, показанная в другой, доля левой; вкладки встают по ней по
+/// мере открытия.
+#[derive(Debug)]
+pub(crate) struct PanesResume {
+    pub(crate) tabs: Vec<PathBuf>,
+    pub(crate) sides: Vec<PathBuf>,
+    pub(crate) shown: Option<PathBuf>,
+    pub(crate) other: Option<PathBuf>,
+    pub(crate) share: Option<f32>,
 }
 
 /// Какую вкладку показать.

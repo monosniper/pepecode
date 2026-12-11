@@ -16,7 +16,7 @@ mod state;
 
 use component::command;
 pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
-pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
+pub(crate) use effect::{Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
@@ -184,7 +184,6 @@ impl App {
     }
 
     fn on_user_event(&mut self, event: Event) {
-        self.parts.session.touch();
         match event {
             Event::Project(event) => self.on_project(event),
             Event::Chrome(event) => self.on_chrome(event),
@@ -211,16 +210,12 @@ impl App {
     }
 
     fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.keep(session::SaveTiming::Later);
         // Цикл спит до ближайшего срока компонентов.
         let wake = self.deadlines(Instant::now());
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        if event != WindowEvent::RedrawRequested {
-            self.parts.session.touch();
-        }
         // Нажатие кнопки и колесо - факт `Acted`, как клавиша.
         let input = match &event {
             WindowEvent::MouseInput { state, .. } if *state == ElementState::Pressed => {
