@@ -112,7 +112,10 @@ impl App {
             Again::Reread(path) if self.parts.panes.index_of(&path).is_some() => {
                 self.reread_view(path)
             }
-            Again::Unpack(path) => self.unpack_archive(path),
+            Again::Unpack(path) => self.within(
+                |parts| &mut parts.viewers,
+                |viewers, fx| viewers.start_unpacking(path, fx),
+            ),
             Again::Git => {
                 self.outdate_all();
                 self.git(crate::vcs::Git::Heads);

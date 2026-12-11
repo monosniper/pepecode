@@ -608,7 +608,9 @@ pub(crate) mod tests {
                 let tip = self.parts.lang.signature_tip(editor.buffer().path())?;
                 Some(format!("{} {}", tip.0, tip.2))
             });
-            let archive = self.shown_archive().map(|(_, view)| view.unpacking);
+            let archive = (self.parts.panes.shown())
+                .and_then(|path| self.parts.viewers.archive(path))
+                .map(|view| view.unpacking);
             let some = |value: Option<String>| value.unwrap_or_default();
 
             vec![

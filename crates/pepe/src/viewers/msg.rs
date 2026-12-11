@@ -1,0 +1,101 @@
+//! Сообщения `Viewers`: ввод над видом вкладки и ответы своих потоков чтения вида.
+
+use std::{path::PathBuf, sync::Arc};
+
+use pepe_ui::{keys::Act, picture::Picture};
+
+use crate::app::ask::{Message, Ticket};
+use crate::editor::pointer::msg::WheelInput;
+
+/// Сообщение просмотрщикам.
+#[derive(Debug)]
+pub(crate) enum ViewersMsg {
+    /// Действие слоя `Viewer` у показанного вида: распаковка архива, листание архива и PDF.
+    Act(Act),
+    /// Нажатие на цель вида показанной вкладки.
+    Press { target: ViewTarget },
+    /// Колесо над видом вкладки панели `pane`; `at` - точка окна.
+    Wheel {
+        pane: Pane,
+        at: (f64, f64),
+        wheel: WheelInput,
+    },
+    /// PDF разобран чтением номер `read`: размеры страниц в пунктах либо текст ошибки.
+    PdfOpened {
+        path: PathBuf,
+        read: u64,
+        pages: Result<Vec<(f32, f32)>, String>,
+    },
+    /// Страница или миниатюра PDF нарисована.
+    PdfPage {
+        path: PathBuf,
+        job: Job,
+        picture: Arc<Picture>,
+    },
+    /// Содержимое архива прочитано либо текст ошибки; `target` - имя места распаковки.
+    ArchiveListed {
+        path: PathBuf,
+        listing: Result<Listing, String>,
+        target: String,
+    },
+    /// Распаковка кончилась: место распакованного либо текст ошибки; `next` - имя места
+    /// следующей распаковки.
+    Unpacked {
+        path: PathBuf,
+        done: Result<PathBuf, String>,
+        next: String,
+    },
+}
+
+impl Message for ViewersMsg {
+    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+/// Цель вида под нажатием.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum ViewTarget {
+    /// Кнопка распаковки архива.
+    Unpack,
+    /// Миниатюра страницы PDF.
+    Thumb(usize),
+}
+
+/// Панель вида: с клавишами (`Shown.path`) или другая (`Shown.other`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Pane {
+    Own,
+    Other,
+}
+
+/// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
+/// миниатюр (`thumb`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Job {
+    pub(crate) page: usize,
+    pub(crate) width: usize,
+    pub(crate) thumb: bool,
+}
+
+/// Формат архива.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Format {
+    Zip,
+    Tar,
+    TarGz,
+    /// tar, сжатый xz, bzip2 или zstd: через системный `tar`.
+    TarOther,
+    Gz,
+    SevenZ,
+    Rar,
+}
+
+/// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
+#[derive(Debug)]
+pub(crate) struct Listing {
+    /// Путь файла в архиве и подпись его размера.
+    pub(crate) entries: Vec<(String, String)>,
+    pub(crate) count: usize,
+    pub(crate) size: u64,
+}

@@ -370,22 +370,30 @@ impl Popup {
 
 /// Нажата кнопка `button` окошка старого пути `ask` (`all` - флажок "ко всем занятым").
 fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
+    let taken = match button {
+        REPLACE => Some(CollisionPolicy::Replace),
+        SKIP => Some(CollisionPolicy::Skip),
+        BOTH => Some(CollisionPolicy::Copy),
+        _ => None,
+    };
+    let files = match &ask {
+        Ask::Trash(_) => button == GO,
+        Ask::Taken(_) => taken.is_some(),
+        _ => false,
+    };
     match ask {
-        Ask::Trash(path) if button == GO => {
+        ask @ (Ask::Trash(_) | Ask::Taken(_)) if files => {
+            // Корзина - Т6а, занятое место - Т6б.
             // мост: Т6а
-            fx.legacy("корзина", move |app| app.trash_now(path));
-        }
-        Ask::Taken(mut transfer) => {
-            let take = match button {
-                REPLACE => CollisionPolicy::Replace,
-                SKIP => CollisionPolicy::Skip,
-                BOTH => CollisionPolicy::Copy,
-                _ => return,
-            };
-            transfer.answer(take, all);
-            // мост: Т6б
-            fx.legacy("занятое место", move |app| {
-                app.proceed(transfer)
+            fx.legacy("действие с файлами", move |app| {
+                match (ask, taken) {
+                    (Ask::Trash(path), _) => app.trash_now(path),
+                    (Ask::Taken(mut transfer), Some(take)) => {
+                        transfer.answer(take, all);
+                        app.proceed(transfer);
+                    }
+                    _ => {}
+                }
             });
         }
         ask @ (Ask::Reread(..) | Ask::Unencodable(_)) if button == GO => {
@@ -406,7 +414,7 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 app.keys_reset_all(button)
             });
         }
-        Ask::Asker(_) | Ask::Trash(_) | Ask::Reread(..) | Ask::Unencodable(_) => {}
+        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) | Ask::Reread(..) | Ask::Unencodable(_) => {}
     }
 }
 

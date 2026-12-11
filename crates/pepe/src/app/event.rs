@@ -132,27 +132,12 @@ pub enum VcsEvent {
     BlameReady(PathBuf, u64, Blames),
 }
 
-/// Просмотрщики: картинки, видео, PDF, архивы.
+/// Просмотрщики старого пути: картинки, видео.
 pub enum ViewEvent {
     /// Картинка из файла декодирована, либо текст ошибки.
     PictureDecoded(PathBuf, Result<Picture, String>),
-    /// PDF разобран, либо текст ошибки.
-    PdfOpened(PathBuf, Result<crate::viewers::pdf::Document, String>),
-    /// Страница или миниатюра PDF нарисована: файл, что просили нарисовать, и картинка.
-    PdfPage(PathBuf, crate::viewers::pdf::Job, Arc<Picture>),
-    /// Открывается архив: вкладка показывает его, пока читается содержимое.
-    ArchiveOpened(PathBuf, crate::viewers::archive::Format),
-    /// Содержимое архива прочитано, либо текст, почему предпросмотра нет; имя папки, в которую
-    /// он распакуется.
-    ArchiveListed(
-        PathBuf,
-        Result<crate::viewers::archive::Listing, String>,
-        String,
-    ),
     /// Видео: кадр-превью и строка сведений о нём.
     Video(PathBuf, Result<Picture, String>, String),
-    /// Архив распакован: в эту папку или файл, либо текст ошибки; имя для следующей распаковки.
-    Unpacked(PathBuf, Result<PathBuf, String>, String),
 }
 
 /// Языковые серверы.

@@ -7,16 +7,15 @@
 | `Act` | `Act` (`ViewZoomIn/Out/Toggle`, `ArchiveUnpack`, `Caret*`/`List*` для прокрутки) | Keymap | C30 |
 | `Press` | `target: ViewTarget (Play / Zoom(ZoomButton) / Picture / Unpack / Thumb(usize) / Player), at: (f64, f64)` | Mouse | C30 |
 | `Pan` | `at: (f64, f64)` | Mouse (протяжка картинки) | C30 |
-| `Wheel` | `pane: Pane, at: (f64, f64), wheel: WheelInput, ctrl: bool` | Mouse | C30, C27 |
+| `Wheel` | `pane: Pane (Own / Other - панель `Shown.path` / `Shown.other`), at: (f64, f64), wheel: WheelInput, ctrl: bool` | Mouse | C30, C27 |
 | `PreviewPress` | `at: (f64, f64), link: Option<usize>, clicks: usize` | Mouse | C30 |
 | `PreviewDrag` | `at: (f64, f64)` | Mouse | C30 |
 | `Release`, `PreviewLeave` | - | Mouse | C30, C37 |
 | `Copy` | - | Keymap (`EditCopy` в слое `Viewer`) | C30, C33 |
 | `TogglePreview` | - | Keymap (`ViewPreview`) | C30 |
 | `Decoded` | `path: PathBuf, picture: Result<Picture, String>` | поток (свой) | C30 |
-| `PdfOpened` | `path: PathBuf, document: Result<Document, String>` | поток (свой) | C30 |
+| `PdfOpened` | `path: PathBuf, read: u64, pages: Result<Vec<(f32, f32)>, String>` (номер чтения; очередь просьб потоку отрисовки остаётся у `Viewers` - `Sender` в сообщении запрещён, К13) | поток (свой) | C30 |
 | `PdfPage` | `path: PathBuf, job: Job, picture: Arc<Picture>` | поток (свой) | C30 |
-| `ArchiveOpened` | `path: PathBuf, format: Format` | поток (свой) | C30 |
 | `ArchiveListed` | `path: PathBuf, listing: Result<Listing, String>, target: String` | поток (свой) | C30 |
 | `Video` | `path: PathBuf, frame: Result<Picture, String>, info: String` | поток (свой) | C30 |
 | `Unpacked` | `path: PathBuf, done: Result<PathBuf, String>, next: String` | поток (свой) | C30 |

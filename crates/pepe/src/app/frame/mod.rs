@@ -94,10 +94,13 @@ impl App {
         let spun = self.parts.busy.spinner_frame().map(|(frame, _)| frame);
         self.parts.busy.spin_drawn(spun);
         self.derive();
-        let gliding = self.animate_lists(now)
-            | self.pdf_step(now)
-            | self.archive_step(now)
-            | self.animate_tabs(now);
+        let gliding = self.animate_lists(now) | self.animate_tabs(now);
+        // Доезд PDF и архива и страницы под экран - шаг `Viewers` перед кадром; до `Fact::Frame`
+        // (Т22а) - отсюда.
+        self.command_cx(
+            |parts| &mut parts.viewers,
+            |viewers, cx, _| viewers.step(cx),
+        );
         let rolled = self.parts.texts.rolled();
         let rolled = rolled.as_deref();
         // Сколько колонок вкладки уходит за край: столько можно листать вбок.

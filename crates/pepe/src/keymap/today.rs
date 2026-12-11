@@ -22,7 +22,7 @@ mod tests {
         search::prompt::Hit,
         viewers::{
             ViewKind,
-            archive::{Format, Listing},
+            msg::{Listing, ViewersMsg},
         },
     };
 
@@ -281,14 +281,17 @@ mod tests {
         let (app, _events) = crate::app::tests::headless();
         let mut app = opened(app, fixture, "arc.zip");
         let path = fixture.path("arc.zip");
-        app.on_view(ViewEvent::ArchiveOpened(path.clone(), Format::Zip));
         let entries = (0..40).map(|at| (format!("f{at}.txt"), "1 Б".to_owned()));
         let listing = Listing {
             entries: entries.collect(),
             count: 40,
             size: 40,
         };
-        app.on_view(ViewEvent::ArchiveListed(path, Ok(listing), "arc".into()));
+        app.send(ViewersMsg::ArchiveListed {
+            path,
+            listing: Ok(listing),
+            target: "arc".into(),
+        });
 
         app
     }

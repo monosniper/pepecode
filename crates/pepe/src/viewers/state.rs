@@ -1,5 +1,5 @@
-//! Состояние просмотрщиков: виды вкладок без текста по пути файла, показанный кадр анимации,
-//! предпросмотр справа и очередь его разбора.
+//! Состояние просмотрщиков: виды вкладок без текста по пути файла, чтения видов, показанное в
+//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора.
 
 use crate::app::LangEvent;
 use crate::app::ask::Never;
@@ -10,12 +10,14 @@ use std::{
     time::Instant,
 };
 
-use crate::chrome::busy::msg::BusyMsg;
-use crate::chrome::status::BackgroundWork;
-use crate::editor::tabs::{read_frame, read_view};
+use crate::app::{Cx, Fact, Fx, Layer, Layers};
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
-use crate::viewers::{View, ViewKind, archive_viewer::ArchiveView, pdf_viewer::PdfView};
+use crate::viewers::{
+    View, ViewKind, archive_viewer::ArchiveView, msg::ViewersMsg, pdf::Pager, pdf_viewer::PdfView,
+};
+
+mod commands;
 
 #[derive(Debug)]
 pub(crate) struct Viewers {
@@ -30,6 +32,14 @@ pub(crate) struct Viewers {
     pub(super) selection: super::preview_selection::Selection,
     /// Показанный текст - копия `Shown.path`: его вид держит клавиши.
     shown: Option<PathBuf>,
+    /// Текст другой панели - копия `Shown.other`.
+    other: Option<PathBuf>,
+    /// Разбираемые PDF: номер чтения и очередь просьб его будущему виду.
+    pdfs: HashMap<PathBuf, (u64, Pager)>,
+    /// Номер последнего чтения PDF.
+    reads: u64,
+    /// Следующий шаг доезда прокрутки PDF и архива.
+    glide: Option<Instant>,
 }
 
 impl Default for Viewers {
@@ -41,31 +51,31 @@ impl Default for Viewers {
             preview_queue: None,
             selection: Default::default(),
             shown: None,
+            other: None,
+            pdfs: HashMap::new(),
+            reads: 0,
+            glide: None,
         }
     }
 }
 
-/// Имя срока в трассе.
+/// Имена сроков в трассе.
 const FRAME_DEADLINE: &str = "кадр анимации";
+const GLIDE_DEADLINE: &str = "доезд вида";
 
 impl crate::app::Component for Viewers {
     const PART: crate::app::Part = crate::app::Part::Viewers;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = ViewersMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.command(msg, cx, fx);
     }
 
     /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт; новый
-    /// текст файла с предпросмотром - разбор заново.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        if let crate::app::Fact::Opened(doc) | crate::app::Fact::Edited { doc, .. } = fact
+    /// текст файла с предпросмотром - разбор заново; после сброса виды открытых читаются заново.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+        if let Fact::Opened(doc) | Fact::Edited { doc, .. } = fact
             && self.preview_shown
             && super::preview::has(&doc.path)
         {
@@ -73,22 +83,34 @@ impl crate::app::Component for Viewers {
             fx.legacy("предпросмотр", |app| app.ask_preview());
         }
         match fact {
-            crate::app::Fact::Opened(doc) => self.read(doc.path.clone(), fx),
-            crate::app::Fact::Resynced(state) => self.views.retain(|path, _| state.has(path)),
-            crate::app::Fact::Closed { path, .. } => self.forget(path),
-            crate::app::Fact::Shown { path, .. } => self.shown = path.clone(),
+            Fact::Opened(doc) => self.read(doc.path.clone(), fx),
+            Fact::Resynced(state) => {
+                self.views.retain(|path, _| state.has(path));
+                self.pdfs.retain(|path, _| state.has(path));
+                for doc in state.docs.iter() {
+                    let read =
+                        self.views.contains_key(&doc.path) || self.pdfs.contains_key(&doc.path);
+                    if !read {
+                        self.read(doc.path.clone(), fx);
+                    }
+                }
+            }
+            Fact::Closed { path, .. } => self.forget(path),
+            Fact::Shown { path, other, .. } => {
+                (self.shown, self.other) = (path.clone(), other.clone());
+            }
             _ => {}
         }
     }
 
-    fn layers(&self) -> crate::app::Layers {
+    fn layers(&self) -> Layers {
         let path = self.shown.as_deref();
         let viewer = path.is_some_and(|path| {
             self.picture(path).is_some() || self.archive(path).is_some() || self.pdf(path).is_some()
         });
         match viewer || self.preview_focused() {
-            true => crate::app::Layers::default().with(crate::app::Layer::Viewer),
-            false => crate::app::Layers::default(),
+            true => Layers::default().with(Layer::Viewer),
+            false => Layers::default(),
         }
     }
 
@@ -96,22 +118,34 @@ impl crate::app::Component for Viewers {
         false
     }
 
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+    fn replay(&self, _: &mut Fx<Self>) {}
 
-    /// Смена кадра анимации показанной картинки.
+    /// Смена кадра анимации показанной картинки и шаг доезда прокрутки PDF и архива.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.shown_frame.map(|(_, due)| (due, FRAME_DEADLINE))
+        let frame = self.shown_frame.map(|(_, due)| (due, FRAME_DEADLINE));
+        let glide = self.glide.map(|due| (due, GLIDE_DEADLINE));
+
+        frame.into_iter().chain(glide).min_by_key(|(due, _)| *due)
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.shown_frame = None;
+    fn on_deadline(&mut self, now: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
+        if self.shown_frame.is_some_and(|(_, due)| due <= now) {
+            self.shown_frame = None;
+        }
+        if self.glide.is_some_and(|due| due <= now) {
+            self.glide = None;
+        }
         fx.redraw();
     }
 
-    /// Выделение в предпросмотре снимается; виды вкладок - данные файлов, они остаются.
+    /// Виды, чтения, сроки и выделение в предпросмотре забыты: виды открытых читаются заново
+    /// по повтору `Resynced`, показанное - по повтору `Shown`.
     fn reset_after_panic(&mut self) {
+        self.views.clear();
+        self.pdfs.clear();
         self.selection = Default::default();
-        self.shown_frame = None;
+        (self.shown_frame, self.glide) = (None, None);
+        (self.shown, self.other) = (None, None);
     }
 }
 
@@ -132,35 +166,15 @@ impl Viewers {
         self.views.get(path)?.as_archive()
     }
 
-    /// Открыт файл `path`: вид картинки, PDF, архива читается потоком; у видео до кадра-превью
-    /// на месте вида надпись о ходе.
-    fn read(&mut self, path: PathBuf, fx: &mut crate::app::Fx<Self>) {
-        let video = match ViewKind::of(&path) {
-            ViewKind::Text => return,
-            kind => kind == ViewKind::Video,
-        };
-        if video {
-            self.views.insert(path.clone(), View::Frame(None));
-            fx.to(BusyMsg::Begin {
-                work: BackgroundWork::ReadingVideoFrame,
-                by: fx.by(),
-            });
-        }
-        fx.spawn("чтение вида", move |proxy| {
-            read_view(&path, &proxy);
-            if video {
-                read_frame(path, true, &proxy);
-            }
-        });
-    }
-
     /// Вкладка файла `path` закрылась: её вид забывается.
     pub(crate) fn forget(&mut self, path: &Path) {
         self.views.remove(path);
+        self.pdfs.remove(path);
     }
 
     /// Файл переехал с `from` на `to`: вид переезжает с ним, страницы PDF просятся заново.
     pub(crate) fn moved(&mut self, from: &Path, to: PathBuf) {
+        self.pdfs.remove(from);
         if let Some(mut view) = self.views.remove(from) {
             if let View::Pdf(pdf) = &mut view {
                 pdf.forget_requests();

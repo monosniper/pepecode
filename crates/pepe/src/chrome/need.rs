@@ -268,7 +268,7 @@ mod tests {
     use crate::chrome::status::BackgroundWork;
     use crate::lsp::registry;
     use crate::paint::ModalSpot;
-    use crate::viewers::archive::Format;
+    use crate::viewers::msg::{Format, ViewersMsg};
     use std::{path::Path, sync::mpsc::Receiver};
 
     /// Окружение проверено: нет `absent` и файлов серверов, грамматики на месте.
@@ -292,10 +292,12 @@ mod tests {
         crate::app::tests::modal_press(app, ModalSpot::Button(button));
     }
 
-    /// Архив `.7z` во вкладке без программы `7z`.
+    /// Показанный архив `.7z` без программы `7z`.
     fn seven_z() -> (App, Receiver<Event>, PathBuf) {
         let (mut app, events) = crate::app::tests::headless();
         let archive = PathBuf::from("/pepe-absent/a.7z");
+        let editor = pepe_core::Editor::new(pepe_core::Buffer::opaque(&archive));
+        crate::app::tests::add_tab(&mut app, editor);
         app.parts
             .viewers
             .archive_opened(archive.clone(), Format::SevenZ);
@@ -304,14 +306,17 @@ mod tests {
         (app, events, archive)
     }
 
+    /// Enter над показанным архивом.
+    const UNPACK: ViewersMsg = ViewersMsg::Act(pepe_ui::keys::Act::ArchiveUnpack);
+
     #[test]
     fn missing_program_asks_at_the_action_and_cancel_keeps_quiet_until_restart() {
         let (mut app, _events, archive) = seven_z();
-        app.unpack_archive(archive.clone());
+        app.send(UNPACK);
         assert!(title(&app).expect("окошко нехватки").contains("7z"));
         assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
         press(&mut app, BACK);
-        app.unpack_archive(archive.clone());
+        app.send(UNPACK);
         assert!(title(&app).is_none());
         assert!(!app.parts.viewers.archive(&archive).unwrap().unpacking);
     }
@@ -320,7 +325,7 @@ mod tests {
     fn action_repeats_by_itself_after_install() {
         let (mut app, events, archive) = seven_z();
         app.parts.chrome.need.install = |_| Installed::Done;
-        app.unpack_archive(archive.clone());
+        app.send(UNPACK);
         assert!(title(&app).is_some());
         press(&mut app, GO);
         let wait = Duration::from_secs(10);
