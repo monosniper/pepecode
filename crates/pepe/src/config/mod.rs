@@ -163,8 +163,13 @@ impl Config {
     fn tab(&mut self, fact: &Fact, fx: &mut Fx<Self>) {
         let own = |path: &Path| self.file.as_deref() == Some(path);
         match fact {
-            Fact::Opened(doc) | Fact::Edited { doc, .. } if own(&doc.path) => {
+            Fact::Opened(doc) if own(&doc.path) => self.tab = Some(doc.clone()),
+            Fact::Edited { doc, changes } if own(&doc.path) => {
                 self.tab = Some(doc.clone());
+                // Разрыв без правок: текст перечитан с диска - применить.
+                if changes.is_empty() && !doc.dirty {
+                    self.on_disk(doc.snapshot.text(), fx);
+                }
             }
             Fact::Closed { path, .. } if own(path) => self.tab = None,
             Fact::Resynced(state) => {
@@ -191,6 +196,12 @@ impl Config {
     /// Настройки меняет тест, без факта и отрисовки.
     pub(crate) fn tune(&mut self, change: impl FnOnce(&mut Settings)) {
         change(Arc::make_mut(&mut self.settings));
+    }
+
+    /// Текст файла настроек на диске, как перечитанный вкладкой: не тот, что применён, -
+    /// применить.
+    pub(crate) fn took_from_disk(&mut self, text: &str, fx: &mut Fx<Self>) {
+        self.on_disk(text.to_owned(), fx);
     }
 
     /// Значения, отданные в запись файла настроек.
@@ -231,7 +242,6 @@ impl Component for Config {
         match msg {
             ConfigMsg::Store(values) => self.store(values, fx),
             ConfigMsg::CodeSize { step } => self.code_size(step, fx),
-            ConfigMsg::OnDisk(text) => self.on_disk(text, fx),
             ConfigMsg::Reread(applies, Some(text)) if applies == self.applies => {
                 self.on_disk(text, fx);
             }
@@ -302,7 +312,7 @@ mod tests {
         let (php, rust) = (Language::Php.module(), Language::Rust.module());
         app.parts.lsp.provide(php, vec!["phpantom".into()]);
         app.parts.lsp.provide(rust, vec!["rust-analyzer".into()]);
-        app.send(ConfigMsg::OnDisk("server.rust = ra-custom\n".into()));
+        crate::app::tests::settings_on_disk(&mut app, "server.rust = ra-custom\n");
         assert!(app.parts.lsp.server_command(php).is_some());
         assert!(app.parts.lsp.server_command(rust).is_none());
     }
@@ -314,7 +324,7 @@ mod tests {
         let (mut app, _events) = crate::app::tests::headless();
         assert_eq!(app.painter.key(Act::FindFile), "Ctrl+Shift+N");
         let text = "key.find.file = Ctrl+P\nkey.project.open = none\n";
-        app.send(ConfigMsg::OnDisk(text.into()));
+        crate::app::tests::settings_on_disk(&mut app, text);
         assert_eq!(app.painter.key(Act::FindFile), "Ctrl+P");
         assert_eq!(app.painter.key(Act::ProjectOpen), "");
     }
@@ -323,12 +333,12 @@ mod tests {
     fn same_settings_text_is_applied_once() {
         let text = "theme = нет-такой\n";
         let (mut app, _events) = crate::app::tests::headless();
-        app.send(ConfigMsg::OnDisk(text.into()));
+        crate::app::tests::settings_on_disk(&mut app, text);
         assert!(app.parts.notice.text().is_some());
         app.parts.notice.clear();
-        app.send(ConfigMsg::OnDisk(text.into()));
+        crate::app::tests::settings_on_disk(&mut app, text);
         assert_eq!(app.parts.notice.text(), None);
-        app.send(ConfigMsg::OnDisk(format!("{text}wrap = on\n")));
+        crate::app::tests::settings_on_disk(&mut app, &format!("{text}wrap = on\n"));
         assert!(app.parts.notice.text().is_some());
     }
 
@@ -352,8 +362,8 @@ mod tests {
     #[test]
     fn reset_after_panic_keeps_the_settings_and_rereads_the_file() {
         let fall = |h: &mut Harness| {
-            h.panic_in(Part::Config, Step::Msg("OnDisk"));
-            h.send(Source::Loop, ConfigMsg::OnDisk("theme = nord\n".into()));
+            h.panic_in(Part::Config, Step::Msg("CodeSize"));
+            h.send(Source::Loop, ConfigMsg::CodeSize { step: Some(1) });
         };
         let mut h = scenario!(Config, scene: scene, steps: fall);
         assert_eq!(h.view::<Config>().settings().theme_name, "forest");

@@ -2,12 +2,11 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Buffer;
 use pepe_ui::git_status::GitStatuses;
 
 use crate::{
     chrome::{menu, status},
-    files::{disk::changes as disk_changes, disk::save::Stamp, file_ops},
+    files::{disk::changes as disk_changes, file_ops},
     lang::{diag::checks, hints::hover, syntax},
     project::session,
     search::{project_search, prompt},
@@ -47,10 +46,8 @@ pub enum Event {
 pub enum FileEvent {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
-    /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
+    /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
-    /// Текст файла прочитан с диска по выбору стереть правки вкладки.
-    Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     FileOp(Result<FileOpResult, String>),
 }

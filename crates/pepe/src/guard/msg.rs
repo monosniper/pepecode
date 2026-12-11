@@ -14,9 +14,10 @@ pub(crate) enum GuardMsg {
     Save(Scope),
     /// Запись кончилась; `failure` - отказ (по первому файлу, остальные сосчитаны).
     Written { failure: Option<String> },
-    /// Закрыть тексты `paths` с несохранёнными правками (`exit` - закрыть окно): спросить,
-    /// записать ли.
-    Unsaved { paths: Vec<PathBuf>, exit: bool },
+    /// Закрыть окно: идёт запись - после неё, правки - вопрос, иначе выход.
+    Close,
+    /// Закрыть тексты `paths` с несохранёнными правками: спросить, записать ли.
+    Unsaved { paths: Vec<PathBuf> },
     /// Ответ на вопрос.
     Answered(Ticket, crate::app::Answer),
 }

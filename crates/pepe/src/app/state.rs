@@ -110,7 +110,7 @@ impl App {
             && !self.parts.prompt.grepping()
             && !self.parts.prompt.listing_modal()
             && self.parts.popup.menu().is_none()
-            && self.question().is_none()
+            && self.parts.disk.question().is_none()
             && !self.parts.chrome.setup_shown()
     }
 

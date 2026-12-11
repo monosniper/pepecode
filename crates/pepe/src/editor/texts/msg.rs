@@ -56,6 +56,14 @@ pub(crate) enum TextsMsg {
         pointed: Option<Cursor>,
         docs: Option<bool>,
     },
+    /// Прочитанный с диска `buffer` вместо текста `path`: без `force` - только если номер текста
+    /// всё ещё `revision` (правка не обогнала чтение); `Edited` с разрывом.
+    Reload {
+        path: PathBuf,
+        revision: u64,
+        buffer: Buffer,
+        force: bool,
+    },
     /// Путь `path` под вопросом о диске (`hold`) или вопрос снят: правка его текста отклоняется;
     /// обязательство перед `by`, снимается и на его `Reset`.
     Hold { path: PathBuf, hold: bool, by: By },

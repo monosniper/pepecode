@@ -150,6 +150,11 @@ impl Buffer {
             && self.text == other.text
     }
 
+    /// Тот же ли текст и кодировка у снимка `snapshot`.
+    pub fn same_as(&self, snapshot: &Snapshot) -> bool {
+        self.encoding == snapshot.encoding && self.text == snapshot.text
+    }
+
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }

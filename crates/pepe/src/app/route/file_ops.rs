@@ -7,14 +7,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Buffer, Command, Editor};
+use pepe_core::Editor;
 
 use crate::{
     app::{App, Event, FileEvent},
-    config::{msg::ConfigMsg, settings},
     editor::texts::msg::{How, TextsMsg},
     files::{
-        disk::save::Stamp,
         file_moves::{CollisionPolicy, Job, Transfer},
         file_ops::{
             FileOpResult,
@@ -52,75 +50,6 @@ impl App {
         self.recheck_all(&tabs);
         self.git(Git::Heads);
         self.git(Git::StatusSoon);
-    }
-
-    /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
-    /// не правили и несохранённых правок в ней нет.
-    /// С `force` текст заменяется и при несохранённых правках: их выбрали стереть.
-    pub(crate) fn reloaded(
-        &mut self,
-        buffer: Buffer,
-        state: u64,
-        stamp: Option<Stamp>,
-        force: bool,
-    ) {
-        let Some(index) = self.parts.panes.index_of(buffer.path()) else {
-            return;
-        };
-        let editor = &self.parts.texts[&self.parts.panes[index]];
-        let kept = editor.state() != state || editor.is_dirty();
-        if kept && !force {
-            return;
-        }
-        let path = buffer.path().to_owned();
-        self.within(
-            |parts| &mut parts.disk,
-            |disk, fx| disk.forget_disk(&path, fx),
-        );
-        // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
-        // сохранении предупредит, что файл изменён.
-        self.parts.disk.set_stamp(buffer.path(), stamp);
-        // Тот же текст (`touch`, форматтер без перемен) история отмены и свёртки переживают.
-        if self.parts.texts[&self.parts.panes[index]]
-            .buffer()
-            .same_text(&buffer)
-        {
-            return;
-        }
-        // Вкладка остаётся с прежним текстом, а отметка новая: файл не перечитывается на каждое
-        // событие диска.
-        if !buffer.is_supported() {
-            let name = buffer.path().display();
-
-            return self.show_notice(Phrase::NoLongerText(&name).to_string());
-        }
-        log!("перечитан с диска {}", buffer.path().display());
-        let path = [buffer.path().to_owned()];
-        self.parts
-            .texts
-            .apply(self.parts.panes.get(index), Command::Reload(buffer));
-        self.within(
-            |parts| &mut parts.texts,
-            |texts, fx| texts.announce(&path, fx),
-        );
-        self.ask_blame(index);
-        if settings::path().as_deref()
-            == Some(self.parts.texts[&self.parts.panes[index]].buffer().path())
-        {
-            let text = self.parts.texts[&self.parts.panes[index]]
-                .buffer()
-                .snapshot()
-                .text();
-            self.send(ConfigMsg::OnDisk(text));
-        }
-        if index == self.parts.panes.active() {
-            // Вхождения поиска относились к прежнему тексту.
-            if self.parts.prompt.asking(&[PromptKind::Find]) {
-                self.dismiss();
-            }
-            self.painter.forget_rows();
-            self.redraw();
-        }
     }
 
     /// Delete в панели файлов: окошко спрашивает, убрать ли выбранное в корзину. Файл с

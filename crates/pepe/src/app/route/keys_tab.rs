@@ -334,7 +334,7 @@ mod tests {
     fn reset_removes_the_line_and_reset_all_asks_first() {
         let (mut app, _events) = keys_tab();
         let text = "key.edit.duplicate = Alt+D\nkey.find.file = Ctrl+P\n";
-        app.send(ConfigMsg::OnDisk(text.into()));
+        crate::app::tests::settings_on_disk(&mut app, text);
         let at = line(&app, Act::EditDuplicate);
         app.keys_click(KeySpot::Reset(at));
         assert_eq!(

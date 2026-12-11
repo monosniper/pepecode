@@ -339,6 +339,16 @@ impl App {
         ]);
     }
 
+    /// Закрыть окно (`CloseRequested`, кнопка заголовка): решает `Guard`.
+    pub(crate) fn close_window(&mut self) {
+        #[cfg(not(test))]
+        let mark = Mark;
+        #[cfg(test)]
+        let mark = super::harness::opened(None);
+        let close = crate::guard::msg::GuardMsg::Close;
+        self.run(vec![(Step::Effect(Effect::To(close.into())), mark)]);
+    }
+
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.
     pub(crate) fn send(&mut self, msg: impl Into<Msg>) {
         #[cfg(not(test))]

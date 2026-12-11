@@ -403,12 +403,6 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 }
             });
         }
-        Ask::Reread(path, encoding) if button == GO => {
-            // мост: Т4б
-            fx.legacy("вопрос о кодировке", move |app| {
-                app.reread(path, encoding)
-            });
-        }
         Ask::Need(asked) => {
             // мост: Т7б
             fx.legacy("нехватка", move |app| app.need_press(asked, button));
@@ -419,7 +413,7 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 app.keys_reset_all(button)
             });
         }
-        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) | Ask::Reread(..) => {}
+        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) => {}
     }
 }
 
@@ -533,10 +527,7 @@ mod tests {
     fn second_question_dismisses_the_first() {
         let steps = |h: &mut Harness| {
             let (a, b) = (h.path("a.txt"), h.path("b.txt"));
-            let ask = |path| GuardMsg::Unsaved {
-                paths: vec![path],
-                exit: false,
-            };
+            let ask = |path| GuardMsg::Unsaved { paths: vec![path] };
             h.send(Part::Texts, ask(a));
             h.send(Part::Texts, ask(b.clone()));
             let rows = &h.view::<Popup>().modal().expect("окошко").rows;

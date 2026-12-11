@@ -12,6 +12,7 @@ use crate::{
     config::msg::ConfigMsg,
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    files::disk::msg::DiskMsg,
     guard::msg::GuardMsg,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
@@ -139,7 +140,7 @@ fn take(
         Layer::Drag | Layer::Peek | Layer::PromptList | Layer::Signature if cancel => {
             old(Some(layer), press, below, fx)
         }
-        Layer::Question if !press.held(Mods::CTRL) => old(Some(layer), press, below, fx),
+        Layer::Question if !press.held(Mods::CTRL) => question(press, fx),
         Layer::Overloads if press.is(Act::SignaturePrev) || press.is(Act::SignatureNext) => {
             // Ctrl+Alt+стрелка - курсор, а не перегрузка.
             let caret = found(press, Context::Editor, false, cx);
@@ -184,6 +185,15 @@ fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
         held: press.held(Mods::CTRL) || press.held(Mods::ALT),
         shift: press.held(Mods::SHIFT),
     }));
+
+    true
+}
+
+/// Клавиша при вопросе о диске - `Disk`; остальные слои её не видят.
+fn question(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    if let Some(act) = press.act {
+        fx.to(DiskMsg::QuestionKey(act));
+    }
 
     true
 }

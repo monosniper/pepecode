@@ -24,8 +24,6 @@ pub(crate) enum Ask {
     Trash(PathBuf),
     /// Занятое место переноса или копирования.
     Taken(Transfer),
-    /// Перечитать файл с правками в кодировке.
-    Reread(PathBuf, pepe_core::Encoding),
     /// Нехватка программы.
     Need(Asked),
     /// Сбросить все сочетания вкладки "Клавиши".
