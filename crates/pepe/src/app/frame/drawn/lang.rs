@@ -142,6 +142,7 @@ fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_gr
     let fake = |file, name, interface, methods, supers, subs| Fake {
         file,
         name,
+        line: 1,
         interface,
         methods,
         supers,

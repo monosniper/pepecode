@@ -105,8 +105,6 @@ pub(crate) struct Prompt {
     pub(super) listing: bool,
     /// Право ответа спросившему список в панели.
     listed: Option<Asker<Prompt>>,
-    /// Корень открытого проекта (копия `ProjectOpened`).
-    project: Option<PathBuf>,
     /// Номер следующей открытой строки ввода.
     next: u64,
     /// Вопросы `Board`: копия из поля строки `id` (`cut` - вырезание) или вставка в него.

@@ -153,6 +153,7 @@ impl crate::app::Component for Search {
                 self.mark_stale();
                 self.files_moved(batch, cx, fx);
             }
+            Fact::ProjectClosing => self.forget_project(),
             _ => {}
         }
     }

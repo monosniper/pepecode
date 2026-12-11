@@ -270,10 +270,6 @@ impl Texts {
             encoding: buffer.encoding(),
         }
     }
-
-    pub(crate) fn any_dirty(&self) -> bool {
-        self.iter().any(Editor::is_dirty)
-    }
 }
 
 impl Texts {

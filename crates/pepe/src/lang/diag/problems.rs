@@ -211,7 +211,7 @@ pub(crate) struct Problems {
 }
 
 /// Текст замечаний под указателем.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Tip {
     /// Точка окна, у которой он всплывает.
     pub(crate) at: (f64, f64),

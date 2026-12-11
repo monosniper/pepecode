@@ -43,7 +43,9 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .filter(|&index| crate::frame::derive::language(&app.parts, index).is_some())
             .all(|index| {
                 let path = app.parts.texts[&app.parts.panes[index]].buffer().path();
-                (app.parts.parse.text_facts(path)).is_some_and(|known| known.plain.is_some())
+                (crate::app::component::Has::<crate::lang::parse::Parse>::part(&app.parts)
+                    .text_facts(path))
+                .is_some_and(|known| known.plain.is_some())
             })
     };
     while !tree_ready(app) || !colored(app) {

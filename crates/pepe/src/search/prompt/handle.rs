@@ -22,16 +22,16 @@ impl crate::app::Component for Prompt {
         self.handle_msg(msg, cx, fx);
     }
 
-    /// Строка и список сброшенного спросившего закрываются без ответа; другой проект - список
-    /// прежнего забыт.
+    /// Строка и список сброшенного спросившего закрываются без ответа; проект закрывается -
+    /// строка закрыта (спросившему `Dismissed`), список забыт.
     fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             crate::app::Fact::Reset(part) => {
                 self.clips.forget(*part);
                 self.forget_asker(*part, fx);
             }
-            crate::app::Fact::ProjectOpened(root) if self.project.as_ref() != Some(root) => {
-                self.project = Some(root.clone());
+            crate::app::Fact::ProjectClosing => {
+                self.dismiss(fx);
                 self.forget_project(fx);
             }
             _ => {}
@@ -293,7 +293,7 @@ impl Prompt {
         );
     }
 
-    /// Открыт другой проект: список прежнего забыт, список в панели закрыт.
+    /// Проект закрывается: список забыт, список в панели закрыт.
     fn forget_project(&mut self, fx: &mut Fx<Self>) {
         self.hits.clear();
         self.hit = 0;

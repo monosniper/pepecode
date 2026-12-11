@@ -44,6 +44,8 @@ pub(crate) enum NavMsg {
     PlaceLines { id: u64, lines: Vec<PlaceLine> },
     /// Сервер закончил первый скан проекта: знаки у методов всех текстов заново.
     ServersReady,
+    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
+    Moved(PathBuf),
     /// Ответ серверов или списка мест.
     Answered(Ticket, crate::app::Answer),
 }

@@ -186,7 +186,8 @@ impl crate::app::Component for Setup {
     }
 
     /// Новые сочетания и зажатые модификаторы - на вкладке "Клавиши"; потеря фокуса прерывает
-    /// запись сочетания; сброшенные `Board`, `Popup` и `Prompt` больше не ответят.
+    /// запись сочетания; сброшенные `Board`, `Popup` и `Prompt` больше не ответят; проект
+    /// закрывается - экран настроек закрыт, кнопки списка и настроек ничего не открыли.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Configured(_, diff) if diff.keymap && self.keys_shown() => fx.redraw(),
@@ -200,6 +201,13 @@ impl crate::app::Component for Setup {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.editing.forget(*part);
+            }
+            Fact::ProjectClosing => {
+                use crate::chrome::setup::toggle_buttons::OpenOverlay;
+                self.close_setup();
+                self.forget_opener(OpenOverlay::Setup);
+                self.forget_opener(OpenOverlay::Listing);
+                fx.redraw();
             }
             _ => {}
         }

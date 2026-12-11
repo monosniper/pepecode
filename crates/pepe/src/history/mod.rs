@@ -88,17 +88,12 @@ impl History {
     }
 
     /// Файл или каталог `old` переименован в `new`: места в нём ведут по новому пути.
-    pub(crate) fn moved(&mut self, old: &Path, new: &Path) {
+    fn moved(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
             if let Some(moved) = crate::infra::util::moved(path, old, new) {
                 *path = moved;
             }
         }
-    }
-
-    pub(crate) fn clear(&mut self) {
-        self.back.clear();
-        self.forward.clear();
     }
 
     #[cfg(test)]
@@ -121,16 +116,22 @@ impl crate::app::Component for History {
         match msg {
             HistoryMsg::Left(path, cursor) => self.record((path, cursor)),
             HistoryMsg::Step { backward } => self.walk(backward, fx),
+            HistoryMsg::Moved(old, new) => self.moved(&old, &new),
+            HistoryMsg::Answered(..) => {}
         }
     }
 
-    /// Копия места показанного текста.
+    /// Копия места показанного текста; проект закрыт - история пуста.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
         match fact {
             Fact::Shown { path, .. } => self.shown.clone_from(path),
             Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
             Fact::Resynced(state) => {
                 self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
+            }
+            Fact::ProjectClosing => {
+                self.back.clear();
+                self.forward.clear();
             }
             _ => {}
         }

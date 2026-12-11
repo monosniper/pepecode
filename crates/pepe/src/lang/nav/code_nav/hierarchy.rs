@@ -300,12 +300,17 @@ pub(crate) mod tests {
     use serde_json::json;
     use std::sync::mpsc::Receiver;
 
-    /// Тип подставного сервера: файл от корня проекта, имя, интерфейс ли, методы со строками,
-    /// имена родителей и прямых наследников. Тип объявлен на строке 1 с символа 6 и тянется
-    /// до строки 30, метод - с символа 4 своей строки.
+    fn nav(app: &App) -> &crate::lang::nav::Nav {
+        crate::app::component::Has::part(&app.parts)
+    }
+
+    /// Тип подставного сервера: файл от корня проекта, имя, строка объявления, интерфейс ли,
+    /// методы со строками, имена родителей и прямых наследников. Тип объявлен на своей строке с
+    /// символа 6 и тянется на 30 строк, метод - с символа 4 своей строки.
     pub(crate) struct Fake {
         pub(crate) file: &'static str,
         pub(crate) name: &'static str,
+        pub(crate) line: usize,
         pub(crate) interface: bool,
         pub(crate) methods: &'static [(&'static str, usize)],
         pub(crate) supers: &'static [&'static str],
@@ -329,8 +334,10 @@ pub(crate) mod tests {
         let fake = types.iter().find(|fake| fake.name == name).unwrap();
         let uri = lsp::uri(&root.join(fake.file));
 
+        let line = fake.line;
+
         json!({"name": fake.name, "kind": kind(fake), "uri": uri.as_str(),
-            "range": range(1, 0, 30), "selectionRange": range(1, 6, 1)})
+            "range": range(line, 0, line + 29), "selectionRange": range(line, 6, line)})
     }
 
     /// Структура файла `file`: его типы с методами.
@@ -345,8 +352,10 @@ pub(crate) mod tests {
                     })
                     .collect();
 
-                json!({"name": fake.name, "kind": kind(fake), "range": range(1, 0, 30),
-                    "selectionRange": range(1, 6, 1), "children": methods})
+                let line = fake.line;
+
+                json!({"name": fake.name, "kind": kind(fake), "range": range(line, 0, line + 29),
+                    "selectionRange": range(line, 6, line), "children": methods})
             })
             .collect();
 
@@ -356,7 +365,7 @@ pub(crate) mod tests {
     /// Ответ подставного сервера с типами `types` проекта `root` на вопрос `step`.
     fn answer(root: &Path, types: &[Fake], step: &Step) -> Value {
         let named = |key: &TypeKey| {
-            (types.iter()).find(|fake| root.join(fake.file) == key.0 && key.1.line == 1)
+            (types.iter()).find(|fake| root.join(fake.file) == key.0 && key.1.line == fake.line)
         };
         let items = |names: &[&str]| {
             Value::Array(names.iter().map(|name| item(root, types, name)).collect())
@@ -399,7 +408,15 @@ pub(crate) mod tests {
     /// Вкладка `C.php` в проекте - её каталоге - и готовый сервер PHP с возможностями
     /// `abilities`, которому вкладка уже сообщена.
     fn tab(abilities: ServerCapabilities) -> (App, Receiver<Event>, lsp::Program, PathBuf) {
-        let (mut app, events) = crate::app::tests::with_tab("C.php", "<?php\n");
+        text_tab("<?php\n", abilities)
+    }
+
+    /// Вкладка `C.php` с текстом `text`, как у `tab`.
+    fn text_tab(
+        text: &str,
+        abilities: ServerCapabilities,
+    ) -> (App, Receiver<Event>, lsp::Program, PathBuf) {
+        let (mut app, events) = crate::app::tests::with_tab("C.php", text);
         let root = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
@@ -426,6 +443,7 @@ pub(crate) mod tests {
         Fake {
             file: "C.php",
             name: "C",
+            line: 1,
             interface: false,
             methods: &[("run", 3), ("stop", 4), ("own", 5)],
             supers: &["B", "I"],
@@ -434,6 +452,7 @@ pub(crate) mod tests {
         Fake {
             file: "B.php",
             name: "B",
+            line: 1,
             interface: false,
             methods: &[("stop", 5)],
             supers: &["A"],
@@ -442,6 +461,7 @@ pub(crate) mod tests {
         Fake {
             file: "A.php",
             name: "A",
+            line: 1,
             interface: false,
             methods: &[("run", 6)],
             supers: &[],
@@ -450,6 +470,7 @@ pub(crate) mod tests {
         Fake {
             file: "I.php",
             name: "I",
+            line: 1,
             interface: true,
             methods: &[("stop", 2), ("run", 3)],
             supers: &[],
@@ -458,6 +479,7 @@ pub(crate) mod tests {
         Fake {
             file: "D.php",
             name: "D",
+            line: 1,
             interface: false,
             methods: &[("own", 3), ("run", 4)],
             supers: &["C"],
@@ -466,6 +488,7 @@ pub(crate) mod tests {
         Fake {
             file: "E.php",
             name: "E",
+            line: 1,
             interface: false,
             methods: &[("run", 2)],
             supers: &["D"],
@@ -474,6 +497,7 @@ pub(crate) mod tests {
         Fake {
             file: "F.php",
             name: "F",
+            line: 1,
             interface: false,
             methods: &[("other", 2)],
             supers: &["C"],
@@ -490,7 +514,7 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
-        let facts = &app.parts.nav.marks[&file];
+        let facts = &nav(&app).marks[&file];
         let signs: Vec<_> = (facts.method_signs.iter())
             .map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
             .collect();
@@ -521,11 +545,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn method_signs_below_an_inserted_line_follow_their_text() {
+        let text = "<?php\nclass C extends B implements I\n{\n    function run() {}\n    \
+                    function stop() {}\n    function own() {}\n}\n";
+        let (mut app, events, command, root) = text_tab(text, abilities());
+        let file = root.join("C.php");
+        serve((&mut app, &events), &command, &root, TYPES);
+        crate::app::tests::insert_line(&mut app);
+        let decor = app.decor(crate::app::tests::tab(&app, 0));
+        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
+        assert_eq!(signs, vec![4, 5, 6]);
+        assert_eq!(nav(&app).marks[&file].method_marks[0].line, 4);
+    }
+
+    #[test]
     fn interface_only_sign_stays_green() {
         let types = &[
             Fake {
                 file: "C.php",
                 name: "C",
+                line: 1,
                 interface: false,
                 methods: &[("run", 3)],
                 supers: &["I"],
@@ -534,6 +573,7 @@ pub(crate) mod tests {
             Fake {
                 file: "I.php",
                 name: "I",
+                line: 1,
                 interface: true,
                 methods: &[("run", 2)],
                 supers: &[],
@@ -542,7 +582,7 @@ pub(crate) mod tests {
         ];
         let (mut app, events, command, root) = tab(abilities());
         serve((&mut app, &events), &command, &root, types);
-        let sign = &app.parts.nav.marks[&root.join("C.php")].method_signs[0];
+        let sign = &nav(&app).marks[&root.join("C.php")].method_signs[0];
         assert!(sign.up && !sign.inherited);
         assert_eq!(*sign.tip, *"Реализует I::run");
     }
@@ -553,14 +593,16 @@ pub(crate) mod tests {
             Fake {
                 file: "C.php",
                 name: "C",
+                line: 1,
                 interface: false,
                 methods: &[("run", 3)],
                 supers: &[],
-                subs: &["L", "D"],
+                subs: &["L", "D", "Z"],
             },
             Fake {
                 file: "vendor/x/L.php",
                 name: "L",
+                line: 1,
                 interface: false,
                 methods: &[("run", 2)],
                 supers: &["C"],
@@ -569,8 +611,19 @@ pub(crate) mod tests {
             Fake {
                 file: "D.php",
                 name: "D",
+                line: 1,
                 interface: false,
                 methods: &[("run", 2)],
+                supers: &["C"],
+                subs: &[],
+            },
+            // Наследник в файле самого класса, ниже него.
+            Fake {
+                file: "C.php",
+                name: "Z",
+                line: 40,
+                interface: false,
+                methods: &[("run", 42)],
                 supers: &["C"],
                 subs: &[],
             },
@@ -578,19 +631,7 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, types);
-        // Наследник в файле самого класса, ниже него.
-        let key = (file.clone(), Cursor { line: 1, column: 6 });
-        let mut subs = app.parts.nav.defs.hierarchy.subs[&key].clone().unwrap();
-        subs.push((
-            file.clone(),
-            Cursor {
-                line: 20,
-                column: 6,
-            },
-        ));
-        app.parts.nav.defs.hierarchy.subs.insert(key, Some(subs));
-        app.send(NavMsg::ServersReady);
-        let facts = &app.parts.nav.marks[&file];
+        let facts = &nav(&app).marks[&file];
         assert_eq!(facts.method_marks[0].targets, [(root.join("D.php"), at(2))]);
     }
 
@@ -603,12 +644,8 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(bare);
         serve((&mut app, &events), &command, &root, TYPES);
         let service = app.parts.lsp.service(&command).unwrap();
-        assert!(app.parts.nav.defs.hierarchy.items.is_empty() && service.asked.is_empty());
-        assert!(
-            app.parts.nav.marks[&root.join("C.php")]
-                .method_signs
-                .is_empty()
-        );
+        assert!(nav(&app).defs.hierarchy.items.is_empty() && service.asked.is_empty());
+        assert!(nav(&app).marks[&root.join("C.php")].method_signs.is_empty());
     }
 
     #[test]
@@ -647,7 +684,7 @@ pub(crate) mod tests {
                 "run".into()
             ))
         );
-        assert_eq!(app.parts.nav.marks[&file].method_marks[0].targets.len(), 4);
+        assert_eq!(nav(&app).marks[&file].method_marks[0].targets.len(), 4);
     }
 
     #[test]
@@ -655,12 +692,16 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
-        let other = [root.join("Other.php")];
-        app.within(
-            |parts| &mut parts.nav,
-            |nav, fx| nav.disk_changed(&other, false, fx),
-        );
-        assert!(!app.parts.nav.defs.hierarchy.items.is_empty());
+        // Файл изменился на диске: событие слежки `Disk`, факт `DiskChanged` всем.
+        let changed_on_disk = |path: PathBuf| crate::files::disk::msg::DiskMsg::Changes {
+            changes: vec![crate::platform::Change {
+                path,
+                presence: false,
+            }],
+            lost: false,
+        };
+        app.send(changed_on_disk(root.join("Other.php")));
+        assert!(!nav(&app).defs.hierarchy.items.is_empty());
         let mut changed: Vec<Fake> = Vec::new();
         for fake in TYPES {
             let methods: &'static [(&str, usize)] = match fake.name {
@@ -669,15 +710,11 @@ pub(crate) mod tests {
             };
             changed.push(Fake { methods, ..*fake });
         }
-        let parent = [root.join("B.php")];
-        app.within(
-            |parts| &mut parts.nav,
-            |nav, fx| nav.disk_changed(&parent, false, fx),
-        );
+        app.send(changed_on_disk(root.join("B.php")));
         serve((&mut app, &events), &command, &root, &changed);
-        let targets = &app.parts.nav.marks[&file].method_marks[0].targets;
+        let targets = &nav(&app).marks[&file].method_marks[0].targets;
         assert_eq!(targets[0], (root.join("B.php"), at(9)));
-        let sign = &app.parts.nav.marks[&file].method_signs[0];
+        let sign = &nav(&app).marks[&file].method_signs[0];
         assert!(sign.tip.starts_with("Переопределяет B::run;"));
     }
 }

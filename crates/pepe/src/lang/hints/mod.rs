@@ -97,7 +97,7 @@ impl Hints {
 
     /// Вкладки файла `path` больше нет: копия, докблоки, подсказки в коде, подсказка
     /// параметров и структура файла забываются.
-    pub(crate) fn forget_file(&mut self, path: &Path) {
+    fn forget_file(&mut self, path: &Path) {
         self.docs.remove(path);
         self.known.remove(path);
         self.signature.take_if(|shown| shown.file == path);
@@ -432,6 +432,10 @@ impl crate::app::Component for Hints {
             }
             HintsMsg::OpenLink { link, at } => {
                 self.open_link(link, at, fx);
+                false
+            }
+            HintsMsg::Moved(path) => {
+                self.forget_file(&path);
                 false
             }
         };

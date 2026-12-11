@@ -10,7 +10,7 @@ use std::{
 
 use pepe_core::{Entry, Tree};
 
-use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply};
+use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply, WindowOp};
 use crate::chrome::popup::msg::{MenuView, PopupMsg};
 use crate::chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg, notice::msg::NoticeMsg};
 use crate::editor::board::{
@@ -131,17 +131,22 @@ const UNFOLD_DEADLINE: &str = "раскрытие папки под протяж
 const LIST_THREAD: &str = "чтение каталога";
 const LIST_ALL_THREAD: &str = "чтение каталогов";
 
+/// Знак работы чтения каталогов: `on` - чтение пошло, иначе кончилось.
+fn listing(on: bool, fx: &mut Fx<Files>) {
+    let (work, by) = (BackgroundWork::Listing, fx.by());
+    match on {
+        true => fx.to(BusyMsg::Begin { work, by }),
+        false => fx.to(BusyMsg::End { work, by }),
+    }
+}
+
 impl Files {
     /// Номер нового чтения каталога `dir`: прежнее его чтение устаревает, его знак работы
     /// гаснет.
     fn read_number(&mut self, dir: PathBuf, loud: bool, fx: &mut Fx<Files>) -> u64 {
         self.reads += 1;
         if let Some((_, true)) = self.listing.insert(dir, (self.reads, loud)) {
-            let by = fx.by();
-            fx.to(BusyMsg::End {
-                work: BackgroundWork::Listing,
-                by,
-            });
+            listing(false, fx);
         }
 
         self.reads
@@ -152,11 +157,7 @@ impl Files {
     fn list(&mut self, dir: PathBuf, quiet: bool, fx: &mut Fx<Files>) {
         let seq = self.read_number(dir.clone(), !quiet, fx);
         if !quiet {
-            let by = fx.by();
-            fx.to(BusyMsg::Begin {
-                work: BackgroundWork::Listing,
-                by,
-            });
+            listing(true, fx);
         }
         let lost = FilesMsg::Listed {
             dir: dir.clone(),
@@ -229,11 +230,7 @@ impl Files {
         }
         self.listing.remove(&dir);
         if loud {
-            let by = fx.by();
-            fx.to(BusyMsg::End {
-                work: BackgroundWork::Listing,
-                by,
-            });
+            listing(false, fx);
         }
         match entries {
             Ok(entries) => self.put(&dir, entries, page, fx),
@@ -263,14 +260,22 @@ impl Files {
         }
     }
 
-    /// Открыт проект `root`: панель файлов показана, корень читается.
+    /// Открыт проект `root`: прежний закрывается, панель файлов показана, корень читается,
+    /// заголовок окна - имя проекта.
     fn open(&mut self, root: PathBuf, fx: &mut Fx<Files>) {
+        if self.has_project() {
+            fx.fact(Fact::ProjectClosing);
+        }
+        // Чтения каталогов прежнего проекта устарели: их знаки работы гаснут.
+        let loud = self.listing.drain().filter(|(_, (_, loud))| *loud);
+        loud.for_each(|_| listing(false, fx));
         self.open_project(root.clone());
         fx.to(LayoutMsg::ShowPanel);
         fx.to(FilesMsg::List {
             dir: root.clone(),
             quiet: false,
         });
+        fx.window(WindowOp::Title(self.title()));
         fx.fact(Fact::ProjectOpened(root));
     }
 

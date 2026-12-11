@@ -190,15 +190,9 @@ impl Servers {
         }
     }
 
-    /// Открыт проект `root` (C9 шаги 14, 15): другой корень - серверы прежнего остановлены;
-    /// серверы языков копий запущены.
+    /// Открыт проект `root` (C9 шаг 15): серверы языков копий запущены.
     pub(super) fn project(&mut self, root: &Path, cx: &Cx, fx: &mut Fx<Servers>) {
-        if self.root.as_deref() != Some(root) {
-            if self.root.is_some() {
-                self.stop_all();
-            }
-            self.root = Some(root.to_owned());
-        }
+        self.root = Some(root.to_owned());
         self.prepare_all(cx, fx);
     }
 
@@ -249,12 +243,6 @@ impl Servers {
         });
 
         retired
-    }
-
-    /// Проект сменился: серверы прежнего проекта останавливаются.
-    fn stop_all(&mut self) {
-        self.services.clear();
-        self.deferred_start.clear();
     }
 
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла и
