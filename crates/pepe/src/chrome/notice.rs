@@ -42,6 +42,8 @@ impl crate::app::Component for Notice {
         match msg {
             NoticeMsg::Show(text) => self.show(text, Tone::Plain),
             NoticeMsg::Fail(text) => self.show(text, Tone::Error),
+            NoticeMsg::Clear if self.clear() => {}
+            NoticeMsg::Clear => return,
         }
         fx.redraw();
     }

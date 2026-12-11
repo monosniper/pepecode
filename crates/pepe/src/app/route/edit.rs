@@ -2,9 +2,8 @@
 
 use std::path::Path;
 
-use pepe_core::Command;
+use pepe_core::{Command, Editor};
 use pepe_ui::keys::Mods;
-use softbuffer::Surface;
 use winit::{
     dpi::PhysicalPosition,
     event::{MouseScrollDelta, TouchPhase},
@@ -12,87 +11,61 @@ use winit::{
 };
 
 use crate::{
-    app::{App, command, screen},
+    app::{App, Cx, screen},
     editor::{
-        commands::{ScrollAfter, slide},
+        Texts,
+        commands::slide,
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
-        texts::msg::{Aim, How, TextsMsg},
+        texts::msg::ScrollAfter,
+        texts::msg::{Aim, How, On, TextsMsg},
     },
-    frame::derive::{self, layout, pane, rows, scale},
+    frame::derive::{self, layout, scale},
     keymap::pressed::Pressed,
     layout::msg::{LayoutMsg, Sizing},
     paint::Target,
     search::prompt::PromptKind,
-    viewers,
 };
 
 impl App {
-    /// `apply` там, где итог не нужен: движения курсора и клавиши правки, отказ которых молчит.
-    pub(crate) fn apply_silently(&mut self, command: Command, follow: ScrollAfter) {
-        let _ = self.apply(command, follow);
+    /// Команда показанному тексту от ввода старого пути (`On::Shown`): отложенное закрытие окна
+    /// отменяется. В предпросмотре поиска по проекту курсор ведёт область предпросмотра: её знает
+    /// только старый путь окошка (Т11в), команда идёт в обработчик `Texts` с ней.
+    pub(crate) fn edit_shown(&mut self, command: Command, scroll: ScrollAfter) {
+        self.acted();
+        let Some((page, width)) = self.peek_view() else {
+            return self.send(TextsMsg::Apply {
+                on: On::Shown,
+                command,
+                scroll,
+            });
+        };
+        let run = |texts: &mut Texts, cx: &mut Cx, fx: &mut _| {
+            let scale = cx.geometry.scale as f32;
+            let room = (scale, width, page, cx.measure.cell_width(scale));
+            texts.edit(On::Shown, command, scroll, Some(room), cx, fx);
+        };
+        self.command_cx(|parts| &mut parts.texts, run);
     }
 
-    /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
-    /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
-    pub(crate) fn editable(&self) -> bool {
-        let Some(editor) = self.parts.texts.shown() else {
+    /// Правка показанного текста по его номеру (`On::At`) от старого пути дополнения, исправлений
+    /// и замены; `true` - текст сменился.
+    pub(crate) fn edit_at(&mut self, command: Command, scroll: ScrollAfter) -> bool {
+        let Some(buffer) = self.parts.texts.shown().map(Editor::buffer) else {
             return false;
         };
-        let path = editor.buffer().path();
-
-        !self.parts.chrome.setup_shown()
-            && self.question().is_none()
-            && !crate::chat::chats::is_script(path)
-            && viewers::ViewKind::of(path).edits_text()
-    }
-
-    /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
-    /// движение прерывается, предупреждение в строке статуса гаснет. Возвращает, изменился
-    /// ли текст.
-    #[must_use]
-    pub(crate) fn apply(&mut self, command: Command, follow: ScrollAfter) -> bool {
-        // Под модалкой настроек текст не правится и не движется.
-        if self.parts.chrome.setup_shown() || (command.changes_text() && !self.editable()) {
-            return false;
-        }
-        // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
-        let view = self.peek_view();
-        let page = view.map(|view| view.0).or_else(|| {
-            let window = self.surface.as_ref()?.window();
-            Some(rows(&self.parts, window))
+        let (path, revision) = (buffer.path().to_owned(), buffer.revision());
+        self.acted();
+        self.send(TextsMsg::Apply {
+            on: On::At {
+                path: path.clone(),
+                revision,
+            },
+            command,
+            scroll,
         });
-        let page = page.unwrap_or(1);
-        // Без окна (в тестах) команда применяется без следования области просмотра.
-        let window = self.surface.as_ref().map(Surface::window);
-        if self.parts.texts.shown().is_none() {
-            return false;
-        }
-        let noticed = self.parts.guard.acted() | self.parts.notice.clear();
-        self.parts.guard.clear_closing();
-        // Команда меняет текст под неподвижным указателем: протяжка, продолженная после неё,
-        // выделила бы не то, что пользователь тянул.
-        self.parts.mouse.stop_dragging();
-        self.parts.texts.stop_scrolling();
-        self.parts.blink.restart();
-        let room = window.map(|window| {
-            let width = view.map_or(pane(&self.parts, window).width, |view| view.1);
-            let scale = scale(&self.parts, window);
-            (scale, width, page, self.painter.cell_width(scale))
-        });
-        let applied = command!(self.texts, |texts, fx| texts.run(command, follow, room, fx));
-        let applied = applied.unwrap_or_default();
-        if applied.changed || noticed {
-            self.redraw();
-        }
-        if applied.edited {
-            self.find_edited();
-        }
-        if applied.edited || applied.moved {
-            self.signature_moved();
-        }
 
-        applied.edited
+        (self.parts.texts.get(&path)).is_some_and(|editor| editor.buffer().revision() != revision)
     }
 
     /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее

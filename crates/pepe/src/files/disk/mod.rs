@@ -9,7 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::app::Fx;
 use crate::app::ask::Never;
+use crate::editor::texts::msg::TextsMsg;
 use crate::files::disk::{
     changes::DiskChange,
     msg::{DiskMsg, Stamp},
@@ -57,14 +59,19 @@ impl Disk {
         self.answer_at = button;
     }
 
-    /// Вопрос о перемене файла `path` на диске снят.
-    pub(crate) fn forget_disk(&mut self, path: &Path) {
-        self.asked.remove(path);
+    /// Вопрос о перемене файла `path` на диске снят: текст правится.
+    pub(crate) fn forget_disk(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        if self.asked.remove(path).is_some() {
+            let (path, hold) = (path.to_owned(), false);
+            fx.to(TextsMsg::Hold { path, hold });
+        }
     }
 
-    /// Файл `path` изменился на диске: `change`.
-    pub(crate) fn disk_changed(&mut self, path: PathBuf, change: DiskChange) {
-        self.asked.insert(path, change);
+    /// Файл `path` изменился на диске: `change`; до ответа текст не правится.
+    pub(crate) fn disk_changed(&mut self, path: PathBuf, change: DiskChange, fx: &mut Fx<Self>) {
+        if self.asked.insert(path.clone(), change).is_none() {
+            fx.to(TextsMsg::Hold { path, hold: true });
+        }
     }
 
     /// Перемена файла `path` на диске, о которой ещё не ответили.
@@ -162,8 +169,10 @@ impl crate::app::Component for Disk {
 
     fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
 
-    /// Выбор кнопки вопроса забывается; отметки и поток записи остаются.
+    /// Вопросы и выбор кнопки забываются (их пути `Texts` снимает на `Reset(Disk)`); отметки и
+    /// поток записи остаются.
     fn reset_after_panic(&mut self) {
         self.answer_at = None;
+        self.asked.clear();
     }
 }

@@ -1,8 +1,8 @@
-//! C8 "Правка текста и разлёт", часть разлёта: правка показанного текста -> `Fact::Edited` ->
-//! держатели копий сдвигают своё по `changes` (`Lang`: цвета, токены, отметки строк; разбор -
-//! своим потоком подсветки, ответ `LangMsg::Highlighted`; `Servers`: текст серверу). Клавиши и
-//! сама правка - старый путь (`legacy("клавиша")`, Т3б); `Parse` протокола - пока `Lang`
-//! (Т24а).
+//! C8 "Правка текста и разлёт": клавиша (старый путь, `legacy("клавиша")`, Т20а) ->
+//! `TextsMsg::Apply { on: Shown }` -> `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели
+//! копий сдвигают своё по `changes` (`Lang`: цвета, токены, отметки строк; разбор - своим потоком
+//! подсветки, ответ `LangMsg::Highlighted`; `Servers`: текст серверу), `Fact::Caret` -> набор:
+//! дополнение (мост Т9б), знак вызова (мост Т9а). `Parse` и `Hints` протокола - пока `Lang` (Т24а).
 
 #[cfg(test)]
 mod tests {
@@ -14,13 +14,22 @@ mod tests {
 
     const TRACE_1: &str = r#"
 - legacy("клавиша")
-  - fact(Texts, "Edited")
+  - to(Цикл, Texts, "Apply")
+    - to(Texts, Notice, "Clear")
+    - fact(Texts, "Edited")
+    - fact(Texts, "Caret")
+      - legacy("дополнение")
 "#;
 
     const TRACE_2: &str = r#"
 - legacy("клавиша")
-  - fact(Texts, "Edited")
-    - spawn(Lang, "подсветка")
+  - to(Цикл, Texts, "Apply")
+    - to(Texts, Notice, "Clear")
+    - fact(Texts, "Edited")
+      - spawn(Lang, "подсветка")
+    - fact(Texts, "Caret")
+      - legacy("подсказка параметров")
+      - legacy("дополнение")
 - reply(Lang, "Highlighted")
 "#;
 
@@ -76,6 +85,16 @@ mod tests {
 
     #[test]
     fn panic_on_edited_resets_lang_and_copies_agree() {
+        scenario!(C8, scene: colored, steps: fall).copies_agree();
+    }
+
+    #[test]
+    fn panic_on_apply_resets_texts_and_copies_agree() {
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Texts, Step::Msg("Apply"));
+            h.key("B");
+            h.run_all();
+        };
         scenario!(C8, scene: colored, steps: fall).copies_agree();
     }
 

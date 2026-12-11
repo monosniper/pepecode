@@ -10,7 +10,7 @@ use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
     chat::chats::Claude,
-    editor::commands::ScrollAfter,
+    editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::git_facts,
     lang::syntax::{Colors, Language},
@@ -199,7 +199,7 @@ impl App {
             |lang, _| lang.changed_lines(path, lines),
         );
         match line {
-            Some(line) => self.apply_silently(
+            Some(line) => self.edit_shown(
                 Command::Place {
                     cursor: Cursor { line, column: 0 },
                     select: false,

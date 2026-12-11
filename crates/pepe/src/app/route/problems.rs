@@ -9,7 +9,7 @@ use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::App,
     chrome::menu::{Item, Kind as MenuKind, Menu},
-    editor::commands::ScrollAfter,
+    editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
         checks,
@@ -262,7 +262,7 @@ impl App {
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| std::cmp::Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        self.apply_silently(Command::Amend(edits), ScrollAfter::Stay);
+        let _ = self.edit_at(Command::Amend(edits), ScrollAfter::Stay);
         self.redraw();
     }
 }

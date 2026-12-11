@@ -56,8 +56,13 @@ pub(crate) struct Panes {
     pub(super) order_other: Option<PathBuf>,
     /// Клавиши у панели файлов, а не у редактора.
     pub(super) browsing: bool,
-    /// Показ из последнего факта `Shown`: показанная с клавишами и в другой панели.
-    announced: (Option<PathBuf>, Option<PathBuf>),
+    /// Показ из последнего факта `Shown`: показанная с клавишами и в другой панели, закрыта ли
+    /// область экраном настроек.
+    announced: (Option<PathBuf>, Option<PathBuf>, bool),
+    /// Основная область закрыта экраном настроек (`Cover`).
+    covered: bool,
+    /// Место курсора показанного текста из последнего факта `Caret`: уход с него - в историю.
+    caret: Option<(PathBuf, pepe_core::Cursor)>,
     /// Показ сменился: ряды полосы на ближайшем кадре прокручиваются к показанной вкладке.
     reveal: bool,
 }
@@ -78,7 +83,9 @@ impl Default for Panes {
             order_cut: None,
             order_other: None,
             browsing: false,
-            announced: (None, None),
+            announced: (None, None, false),
+            covered: false,
+            caret: None,
             reveal: false,
         }
     }
@@ -402,23 +409,23 @@ impl Panes {
         fx.redraw();
     }
 
-    /// Показ сменился с прошлого факта: `Shown`; `false` - не сменился.
+    /// Показ или закрытие области сменились с прошлого факта: `Shown`; `false` - показ не
+    /// сменился.
     fn publish(&mut self, fx: &mut Fx<Self>) -> bool {
-        let showing = self.showing();
-        if showing == self.announced {
+        let (path, other) = self.showing();
+        let moved = (&path, &other) != (&self.announced.0, &self.announced.1);
+        if !moved && self.covered == self.announced.2 {
             return false;
         }
-        let (path, other) = showing.clone();
-        self.announced = showing;
-        self.reveal = true;
-        // Экран настроек закрывает область сообщением `Cover` (C21).
+        self.announced = (path.clone(), other.clone(), self.covered);
+        self.reveal |= moved;
         fx.fact(Fact::Shown {
             path,
             other,
-            covered: false,
+            covered: self.covered,
         });
 
-        true
+        moved
     }
 
     /// Клавиши уходят редактору (`Editor`) или дереву.
@@ -449,15 +456,12 @@ impl Panes {
     fn show(&mut self, index: usize, record: bool, fx: &mut Fx<Self>) {
         if record
             && index != self.active
-            && let Some(from) = self.shown().map(Path::to_owned)
+            && let Some((from, cursor)) =
+                (self.caret.clone()).filter(|(from, _)| Some(from.as_path()) == self.shown())
         {
-            // мост: Т3б
-            fx.legacy("место ухода", move |app| {
-                if let Some(cursor) = app.parts.texts.get(&from).map(pepe_core::Editor::cursor) {
-                    app.send(HistoryMsg::Left(from, cursor));
-                }
-            });
+            fx.to(HistoryMsg::Left(from, cursor));
         }
+        self.covered = false;
         self.focus_tab(index);
         // мост: Т15в
         fx.legacy("экран настроек", |app| app.close_setup());
@@ -511,6 +515,13 @@ impl crate::app::Component for Panes {
                 ..
             } => self.put(&path, (aside, show, record), fx),
             PanesMsg::Focus(keys) => self.focus(keys, fx),
+            PanesMsg::Cover(covered) => {
+                if covered {
+                    self.focus(Keys::Editor, fx);
+                }
+                self.covered = covered;
+                self.announce(fx);
+            }
             PanesMsg::Close(closing) => {
                 let paths = self.closing(closing);
                 if !paths.is_empty() {
@@ -524,6 +535,7 @@ impl crate::app::Component for Panes {
         match fact {
             Fact::Closed { path, .. } => self.closed(path, fx),
             Fact::Resynced(state) => {
+                self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
                 let gone: Vec<PathBuf> = (self.tabs.iter())
                     .filter(|path| !state.has(path))
                     .cloned()
@@ -532,6 +544,7 @@ impl crate::app::Component for Panes {
                     self.closed(&path, fx);
                 }
             }
+            Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
             _ => {}
         }
     }
@@ -549,7 +562,7 @@ impl crate::app::Component for Panes {
         fx.fact(Fact::Shown {
             path,
             other,
-            covered: false,
+            covered: self.covered,
         });
     }
 
@@ -563,7 +576,8 @@ impl crate::app::Component for Panes {
     fn reset_after_panic(&mut self) {
         self.drag = None;
         self.tab_animation = TabDragAnimation::default();
-        self.announced = self.showing();
+        let (path, other) = self.showing();
+        self.announced = (path, other, self.covered);
     }
 }
 

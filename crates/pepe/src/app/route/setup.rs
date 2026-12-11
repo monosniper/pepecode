@@ -5,6 +5,7 @@ use std::{path::Path, time::Instant};
 use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::editor::panes::msg::PanesMsg;
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, ChromeEvent, Event},
@@ -46,6 +47,7 @@ impl App {
             self.parts
                 .chrome
                 .forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Setup);
+            self.send(PanesMsg::Cover(false));
             self.redraw();
         }
     }
@@ -60,7 +62,7 @@ impl App {
             acts.get(row) == Some(&RowAction::Nothing)
         });
         (self.parts.chrome).open_setup(section, first, self.parts.config.settings());
-        self.focus(false);
+        self.send(PanesMsg::Cover(true));
         if section == CONNECTIONS && self.parts.chrome.setup().report.is_empty() {
             self.connectors();
         }

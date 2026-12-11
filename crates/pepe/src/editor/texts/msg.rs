@@ -2,7 +2,7 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Change, Cursor, Editor, Encoding, Snapshot};
+use pepe_core::{Buffer, Change, Command, Cursor, Editor, Encoding, Snapshot};
 
 use crate::app::ask::{Message, Ticket};
 use crate::files::disk::msg::Stamp;
@@ -39,6 +39,16 @@ pub(crate) enum TextsMsg {
     /// Восстановленный после сбоя текст файла `path`: открытый - заменяется, читаемый или
     /// открываемый следом - встаёт вместо прочитанного.
     Rescued { path: PathBuf, text: String },
+    /// Команда редактора тексту `on`; область просмотра показанного после неё - по `scroll`.
+    /// Отказ: текста нет или номер не нынешний, область закрыта экраном настроек, правка
+    /// текста, который не правится (у `At` - с причиной в строке статуса).
+    Apply {
+        on: On,
+        command: Command,
+        scroll: ScrollAfter,
+    },
+    /// Путь `path` под вопросом о диске (`hold`) или вопрос снят: правка его текста отклоняется.
+    Hold { path: PathBuf, hold: bool },
     /// Курсор показанного текста `path` номера `revision` - на `from`, с `to` - выделение до
     /// него; `center` - строка места встаёт в середину; `record` - уход с прежнего места - в
     /// историю; `row` - строка выделения встаёт на эту строку области, сдвиг влево 0.
@@ -67,6 +77,24 @@ impl TextsMsg {
             row: None,
         }
     }
+}
+
+/// Кому команда `Apply`: показанному тексту (ввод) или тексту `path` номера `revision`.
+#[derive(Debug)]
+pub(crate) enum On {
+    Shown,
+    At { path: PathBuf, revision: u64 },
+}
+
+/// Что делать с областью просмотра после команды.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ScrollAfter {
+    /// Не трогать.
+    Stay,
+    /// Сразу сдвинуть так, чтобы курсор был виден.
+    Reveal,
+    /// Проехать доездом столько строк вместе с курсором.
+    Glide(f64),
 }
 
 /// Куда встаёт курсор: начало, конец выделения; `utf16` - позиция в строке от языкового
@@ -203,7 +231,6 @@ impl Held {
 }
 
 /// Все открытые тексты и курсор показанного: повтор после сброса.
-#[expect(dead_code, reason = "курсор читают держатели Caret (Т3б)")]
 #[derive(Debug)]
 pub(crate) struct TextsState {
     pub(crate) docs: Arc<[Doc]>,
@@ -236,10 +263,6 @@ pub(crate) struct Placement {
 
 /// Курсор показанного текста: путь и номер текста, основной курсор и его выделение, видимые
 /// строки показанного и другой панели, причина, текст ли предпросмотра поиска.
-#[expect(
-    dead_code,
-    reason = "курсор читают History, Hints, Search, Nav, Diag, Vcs (Т3б)"
-)]
 #[derive(Clone, Debug)]
 pub(crate) struct Caret {
     pub(crate) path: PathBuf,
@@ -252,14 +275,32 @@ pub(crate) struct Caret {
     pub(crate) peek: bool,
 }
 
+impl Caret {
+    /// То же место, что `other`: всё, кроме причины.
+    pub(crate) fn same(&self, other: &Caret) -> bool {
+        (&self.path, self.revision, self.caret, self.selection)
+            == (&other.path, other.revision, other.caret, other.selection)
+            && (&self.visible, &self.other_visible, self.peek)
+                == (&other.visible, &other.other_visible, other.peek)
+    }
+}
+
 /// Отчего сменился курсор: набран текст (`None` - стёрт символ), команда, указатель, прокрутка.
 #[derive(Clone, Debug)]
 pub(crate) enum CaretCause {
-    #[expect(dead_code, reason = "набор пишет правка (Т3б)")]
     Typed(Option<Arc<str>>),
     Command,
-    #[expect(dead_code, reason = "указатель пишет правка (Т3б)")]
     Pointer,
-    #[expect(dead_code, reason = "прокрутку пишет правка (Т3б)")]
     Scroll,
+}
+
+impl CaretCause {
+    /// Причина курсора после команды `command`: набор, стирание или команда.
+    pub(crate) fn of(command: &Command) -> Self {
+        match command {
+            Command::Type(text) => CaretCause::Typed(Some(text.as_str().into())),
+            Command::Delete(_) => CaretCause::Typed(None),
+            _ => CaretCause::Command,
+        }
+    }
 }

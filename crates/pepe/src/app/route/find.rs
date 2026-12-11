@@ -10,7 +10,7 @@ use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::commands::ScrollAfter,
+    editor::texts::msg::ScrollAfter,
     keymap::pressed::Pressed,
     paint,
     search::prompt::{PromptKind, find_in_file::next},
@@ -29,15 +29,6 @@ impl App {
     pub(crate) fn seek(&mut self) {
         self.parts.search.select_found(true);
         self.search_file();
-    }
-
-    /// Текст показанного файла изменился при открытой строке поиска в файле: вхождения ищутся
-    /// заново, курсор и выделение остаются.
-    pub(crate) fn find_edited(&mut self) {
-        if self.parts.prompt.asking(&[PromptKind::Find]) {
-            self.parts.search.select_found(false);
-            self.search_file();
-        }
     }
 
     pub(crate) fn search_file(&mut self) {
@@ -148,7 +139,7 @@ impl App {
             .collect();
         spots.push(spot(&found[main]));
         self.dismiss();
-        self.apply_silently(Command::Carets(spots), ScrollAfter::Reveal);
+        self.edit_shown(Command::Carets(spots), ScrollAfter::Reveal);
     }
 
     /// Нажатие на кнопку поиска: в окошке поиска по файлу - к предыдущему и следующему
@@ -235,7 +226,7 @@ impl App {
     pub(crate) fn swap_query(&mut self) -> Option<(pepe_core::Query, String)> {
         let with = self.parts.prompt.line()?.with()?.to_owned();
         let revision = self.parts.texts.shown()?.buffer().revision();
-        if revision != self.parts.search.found_in() || !self.editable() {
+        if revision != self.parts.search.found_in() || !self.parts.texts.editable() {
             return None;
         }
 
@@ -254,7 +245,7 @@ impl App {
         let (line, start, end) = self.parts.search.found()[at];
         let mut swaps = self.parts.texts.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
-        if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
+        if self.edit_at(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
         }
     }
@@ -277,7 +268,7 @@ impl App {
             .collect();
         swaps.reverse();
         let count = swaps.len();
-        if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
+        if self.edit_at(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.done(Phrase::Replaced { count, files: 1 }.to_string());
             self.seek();
         }

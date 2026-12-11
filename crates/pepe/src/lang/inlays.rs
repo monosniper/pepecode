@@ -56,7 +56,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-    use crate::{app::tests::with_tab, editor::commands::ScrollAfter};
+    use crate::{app::tests::with_tab, editor::texts::msg::ScrollAfter};
     use lsp_types::request::InlayHintRequest;
     use serde_json::{Value, json};
 
@@ -98,11 +98,11 @@ mod tests {
             cursor: Cursor { line: 1, column },
             select: false,
         };
-        app.apply_silently(place(0), ScrollAfter::Stay);
-        app.apply_silently(Command::Type("g(".into()), ScrollAfter::Stay);
+        app.edit_shown(place(0), ScrollAfter::Stay);
+        app.edit_shown(Command::Type("g(".into()), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 8, 13]);
-        app.apply_silently(place(8), ScrollAfter::Stay);
-        app.apply_silently(Command::Delete(Motion::Right), ScrollAfter::Stay);
+        app.edit_shown(place(8), ScrollAfter::Stay);
+        app.edit_shown(Command::Delete(Motion::Right), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
         app.send(crate::config::msg::ConfigMsg::OnDisk(

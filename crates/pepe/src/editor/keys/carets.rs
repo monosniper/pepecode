@@ -7,7 +7,7 @@ mod tests {
 
     use crate::app::App;
     use crate::app::tests::{text, with_tab};
-    use crate::editor::commands::ScrollAfter;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::keymap::pressed::{Pressed, mods};
     use pepe_core::Command;
     use winit::keyboard::Key;
@@ -69,7 +69,7 @@ mod tests {
             Cursor { line: 1, column: 3 }
         );
         assert!(!press(&mut app, alt, down(), KeyCode::ArrowDown));
-        app.apply_silently(Command::Type("!".into()), ScrollAfter::Reveal);
+        app.edit_shown(Command::Type("!".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "! x foo\nfoo!");
     }
 }

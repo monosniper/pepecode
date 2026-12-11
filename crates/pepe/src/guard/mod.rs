@@ -87,11 +87,6 @@ impl Guard {
         self.closing = paths;
     }
 
-    /// Вкладки, ждавшие записи, больше не ждут: начата правка.
-    pub(crate) fn clear_closing(&mut self) {
-        self.closing.clear();
-    }
-
     /// Отказ последней записи.
     pub(crate) fn failure(&self) -> Option<&String> {
         self.failure.as_ref()
@@ -230,6 +225,10 @@ impl crate::app::Component for Guard {
     fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
         match fact {
             Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
+            // Начатая правка: вкладка этого текста после записи не закрывается.
+            Fact::Edited { doc, changes } if !changes.is_empty() => {
+                self.closing.retain(|closing| *closing != doc.path);
+            }
             Fact::Resynced(state) => self.closing.retain(|closing| state.has(closing)),
             Fact::Reset(part) => self.asked.forget(*part),
             _ => {}

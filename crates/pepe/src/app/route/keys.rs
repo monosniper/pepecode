@@ -7,13 +7,13 @@ use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 use crate::{
     app::{App, PasteTarget},
     editor::{
-        commands::ScrollAfter,
         keys::{
             BROWSING, CHATS, KeyOwner, Keys, NOT_EDITABLE, OPENING, UNDER_SETUP,
             clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
             route, shortcut,
         },
         panes::msg::{Closing, PanesMsg, Pick},
+        texts::msg::ScrollAfter,
     },
     frame::derive,
     keymap::pressed::Pressed,
@@ -25,7 +25,7 @@ use crate::{
 impl App {
     /// Движение курсора с клавиатуры; `select` (Shift) тянет выделение.
     pub(crate) fn press(&mut self, motion: Motion, select: bool) {
-        self.apply_silently(Command::Move { motion, select }, ScrollAfter::Reveal);
+        self.edit_shown(Command::Move { motion, select }, ScrollAfter::Reveal);
     }
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
@@ -38,7 +38,7 @@ impl App {
         if let Some(page) = page {
             let lines = sign * page as isize;
             let motion = Motion::Lines(lines);
-            self.apply_silently(
+            self.edit_shown(
                 Command::Move { motion, select },
                 ScrollAfter::Glide(lines as f64),
             );
@@ -195,18 +195,14 @@ impl App {
             Key::Named(NamedKey::PageDown) => self.turn_page(1, shift),
             // Alt+Enter - быстрые исправления сервера у курсора.
             Key::Named(NamedKey::Enter) if alt => self.offer_fixes(),
-            Key::Named(NamedKey::Enter) => {
-                self.apply_silently(Command::NewLine, ScrollAfter::Reveal)
-            }
+            Key::Named(NamedKey::Enter) => self.edit_shown(Command::NewLine, ScrollAfter::Reveal),
             // Shift+Tab ничего не вставляет.
             Key::Named(NamedKey::Tab) if shift => {}
-            Key::Named(NamedKey::Tab) => self.apply_silently(Command::Indent, ScrollAfter::Reveal),
+            Key::Named(NamedKey::Tab) => self.edit_shown(Command::Indent, ScrollAfter::Reveal),
             Key::Named(NamedKey::Backspace) => {
+                // Открытый список дополнения сужается обратно по стёртому: `Lang` на `Caret`.
                 let motion = if ctrl { Motion::WordLeft } else { Motion::Left };
-                // Открытый список дополнения сужается обратно по стёртому.
-                if self.apply(Command::Delete(motion), ScrollAfter::Reveal) && completing {
-                    self.complete(None);
-                }
+                self.edit_shown(Command::Delete(motion), ScrollAfter::Reveal);
             }
             Key::Named(NamedKey::Delete) => {
                 let motion = if ctrl {
@@ -214,16 +210,15 @@ impl App {
                 } else {
                     Motion::Right
                 };
-                self.apply_silently(Command::Delete(motion), ScrollAfter::Reveal);
+                self.edit_shown(Command::Delete(motion), ScrollAfter::Reveal);
             }
             _ => {
+                // Дополнение и подсказка параметров по набранному - `Lang` на `Caret`.
                 if let Some(text) = &pressed.text
                     && plain
                     && !text.chars().any(char::is_control)
-                    && self.apply(Command::Type(text.as_str().into()), ScrollAfter::Reveal)
                 {
-                    self.complete(Some(text));
-                    self.signature_typed(text);
+                    self.edit_shown(Command::Type(text.as_str().into()), ScrollAfter::Reveal);
                 }
             }
         }
@@ -283,11 +278,11 @@ impl App {
             // Закрытие вкладки, переход, поиск в файле и копирование - о тексте, скрытом экраном
             // настроек.
             'w' | 'b' | 'f' | 'r' | 'c' if !shift && self.parts.chrome.setup_shown() => {}
-            'd' => self.apply_silently(Command::Duplicate, ScrollAfter::Reveal),
-            'z' if shift => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
-            'z' => self.apply_silently(Command::Undo, ScrollAfter::Reveal),
-            'y' => self.apply_silently(Command::Redo, ScrollAfter::Reveal),
-            'a' => self.apply_silently(Command::SelectAll, ScrollAfter::Stay),
+            'd' => self.edit_shown(Command::Duplicate, ScrollAfter::Reveal),
+            'z' if shift => self.edit_shown(Command::Redo, ScrollAfter::Reveal),
+            'z' => self.edit_shown(Command::Undo, ScrollAfter::Reveal),
+            'y' => self.edit_shown(Command::Redo, ScrollAfter::Reveal),
+            'a' => self.edit_shown(Command::SelectAll, ScrollAfter::Stay),
             'c' | 'x' | 'v' => self.exchange(letter),
             'o' if !repeat => self.project(crate::project::welcome::Project::Choose),
             'f' if shift => self.ask(PromptKind::Grep),
@@ -331,7 +326,9 @@ impl App {
             _ if self.parts.panes.browsing() => Some(BROWSING),
             _ if self.parts.busy.opening() => Some(OPENING),
             _ if self.parts.panes.is_empty() => None,
-            _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
+            _ if matches!(letter, 'z' | 'y' | 'd') && !self.parts.texts.editable() => {
+                Some(NOT_EDITABLE)
+            }
             _ => None,
         }
     }
@@ -344,7 +341,7 @@ impl App {
             return;
         };
         match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
-            Exchange::Paste if !self.editable() => {
+            Exchange::Paste if !self.parts.texts.editable() => {
                 self.show_notice(t(Text::PasteNotEditable).into());
             }
             Exchange::Paste => {
@@ -352,7 +349,7 @@ impl App {
                     .board
                     .ask_paste(PasteTarget::Editor(place(editor)));
             }
-            Exchange::Copy { cut: true } if !self.editable() => {
+            Exchange::Copy { cut: true } if !self.parts.texts.editable() => {
                 self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Copy { cut } => {
@@ -361,10 +358,10 @@ impl App {
                 }
                 // Курсоры без выделения ничего не стирают.
                 if cut {
-                    self.apply_silently(Command::Insert(String::new()), ScrollAfter::Reveal);
+                    self.edit_shown(Command::Insert(String::new()), ScrollAfter::Reveal);
                 }
             }
-            Exchange::Line { cut: true } if !self.editable() => {
+            Exchange::Line { cut: true } if !self.parts.texts.editable() => {
                 self.show_notice(t(Text::CutNotEditable).into());
             }
             Exchange::Line { cut } => {
@@ -379,7 +376,7 @@ impl App {
     pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
         self.parts.board.copy_lines(text);
         match (cut, self.parts.texts.shown()) {
-            (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
+            (true, _) => self.edit_shown(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
                 self.select_line(editor.cursor().line)
             }
@@ -421,7 +418,7 @@ impl App {
                     None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
                     _ => Command::Insert(text),
                 };
-                self.apply_silently(command, ScrollAfter::Reveal);
+                self.edit_shown(command, ScrollAfter::Reveal);
             }
             Ok(Some(_)) => self.show_notice(PASTE_DROPPED.into()),
             Ok(None) => {}
@@ -457,7 +454,7 @@ impl App {
             Key::Named(NamedKey::Escape) if editor.caret_count() > 1 => Command::SingleCaret,
             _ => return false,
         };
-        self.apply_silently(command, ScrollAfter::Reveal);
+        self.edit_shown(command, ScrollAfter::Reveal);
 
         true
     }

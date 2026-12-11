@@ -113,6 +113,11 @@ impl App {
         let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
         let text = (self.parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
         (self.parts.texts).glide(now, (rolled, room), (held, text), bar_alpha);
+        // Прокрутка, доезд, перенос и протяжка старого пути сменили видимые строки мимо `Texts`.
+        let scrolled = |texts: &mut crate::editor::Texts, cx: &mut super::Cx, fx: &mut _| {
+            texts.tell_caret(crate::editor::texts::msg::CaretCause::Scroll, cx, fx);
+        };
+        self.command_cx(|parts| &mut parts.texts, scrolled);
 
         gliding
     }

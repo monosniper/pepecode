@@ -1,7 +1,7 @@
 //! C2 "Показ вкладки": `PanesMsg::Switch` или `TextsMsg::Open` открытого файла ->
 //! `PanesMsg::Put` -> `Fact::Shown` -> `Fact::Caret`. Клавиши - старый путь
-//! (`legacy("клавиша")`); место ухода - мост Т3б (копии `Caret` у `Panes` нет до курсора правки),
-//! экран настроек - мост Т15в, получатели `Shown` - мосты Т11а, Т21в, Т13, Т16в.
+//! (`legacy("клавиша")`); место ухода - из копии `Caret` у `Panes`, экран настроек - мост Т15в,
+//! получатели `Shown` - мосты Т11а, Т21в, Т13, Т16в.
 
 #[cfg(test)]
 mod tests {
@@ -14,8 +14,7 @@ mod tests {
     const TRACE_1: &str = r#"
 - legacy("клавиша")
   - to(Цикл, Panes, "Switch")
-    - legacy("место ухода")
-      - to(Цикл, History, "Left")
+    - to(Panes, History, "Left")
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")

@@ -13,8 +13,8 @@ use crate::{
         actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction, project_rows},
         keys::{MenuKey, MenuStep},
     },
-    editor::commands::ScrollAfter,
     editor::panes::msg::{Closing, PanesMsg},
+    editor::texts::msg::ScrollAfter,
     frame::derive::layout,
     keymap::pressed::Pressed,
     paint,
@@ -160,7 +160,7 @@ impl App {
         };
         let lone = !editor.has_selection() && editor.caret_count() == 1;
         if let (true, Some(cursor)) = (lone, self.pointed(self.parts.mouse.at().y)) {
-            self.apply_silently(
+            self.edit_shown(
                 Command::Place {
                     cursor,
                     select: false,
@@ -174,7 +174,7 @@ impl App {
         let shown = self.parts.texts.shown();
         let selected = shown.is_some_and(|editor| editor.has_selection());
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
-        let editable = self.editable();
+        let editable = self.parts.texts.editable();
         let docs = self.docs_shown_raw();
         let wraps = self.shown_wraps();
         let actions: Vec<Action> = (Action::ALL.into_iter())
@@ -454,6 +454,6 @@ impl App {
             Some(Action::SingleCaret) => Command::SingleCaret,
             None => return,
         };
-        self.apply_silently(command, ScrollAfter::Reveal);
+        self.edit_shown(command, ScrollAfter::Reveal);
     }
 }

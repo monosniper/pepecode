@@ -24,7 +24,7 @@ impl Search {
 
     /// Ответ поиска в файле выделит ближайшее вхождение (`select`) или оставит выделение.
     pub(crate) fn select_found(&mut self, select: bool) {
-        self.select = select;
+        self.select = Some(select);
     }
 
     /// Новый поиск в файле: его номер и общий номер последнего, по которому поток бросает
@@ -36,6 +36,7 @@ impl Search {
     /// Найденное в файле гаснет.
     pub(crate) fn clear_found(&mut self) {
         self.found = Arc::default();
+        self.select = None;
     }
 
     /// Вхождения поиска `id` в тексте номер `revision`: ответ на устаревший запрос
@@ -51,7 +52,7 @@ impl Search {
         }
         (self.found, self.found_in) = (Arc::new(found), revision);
 
-        Some(self.select)
+        Some(self.select == Some(true))
     }
 
     /// Номер текста, в котором найдено показанное.

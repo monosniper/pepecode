@@ -9,7 +9,7 @@ use winit::keyboard::Key;
 use crate::{
     app::{App, command},
     chrome::menu::{Kind, Menu},
-    editor::commands::ScrollAfter,
+    editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
         completion::{
@@ -231,14 +231,14 @@ impl App {
             return self.show_notice(t(Text::CompletionClash).into());
         };
         // Отвергнутая правка (вопрос о файле, экран настроек) курсор не двигает.
-        if !self.apply(Command::Replace(all), ScrollAfter::Stay) {
+        if !self.edit_at(Command::Replace(all), ScrollAfter::Stay) {
             return;
         }
         let at = |offset| shifted(word, &text[..crate::search::fuzzy::byte(&text, offset)]);
         let (from, to) = item.caret.unwrap_or((text.chars().count(), 0));
-        self.apply_silently(place(at(from), false), ScrollAfter::Reveal);
+        self.edit_shown(place(at(from), false), ScrollAfter::Reveal);
         if to > from {
-            self.apply_silently(place(at(to), true), ScrollAfter::Stay);
+            self.edit_shown(place(at(to), true), ScrollAfter::Stay);
         }
         self.redraw();
     }

@@ -89,7 +89,7 @@ impl crate::app::Component for Blink {
         _: &mut crate::app::Cx,
         _: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Shown { .. } = fact {
+        if let crate::app::Fact::Shown { .. } | crate::app::Fact::Caret(_) = fact {
             self.restart();
         }
     }
