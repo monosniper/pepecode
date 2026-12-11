@@ -80,7 +80,7 @@ mod tests {
     }
 
     fn rendered(app: &App) -> bool {
-        (app.parts.tabs[0].folds())
+        (crate::app::tests::tab(app, 0).folds())
             .iter()
             .any(|fold| fold.head == 3 && fold.last == 7 && fold.rows > 1)
     }
@@ -91,7 +91,7 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.parts.lang.text_facts[app.parts.tabs[0].buffer().path()]
+            app.parts.lang.text_facts[crate::app::tests::tab(&app, 0).buffer().path()]
                 .docs
                 .blocks[0]
                 .text
@@ -99,23 +99,23 @@ mod tests {
         );
         // Щелчок по блоку - текстом, по знаку - снова оформленным.
         app.toggle_doc(3);
-        assert!(app.parts.tabs[0].folds().is_empty());
+        assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         app.lay_docs(0, 600, 1.0);
         assert!(!rendered(&app));
         app.toggle_doc(3);
         assert!(rendered(&app));
         // Весь файл текстом и обратно.
         app.show_docs_raw(true);
-        assert!(app.parts.tabs[0].folds().is_empty());
+        assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         app.lay_docs(0, 600, 1.0);
         assert_eq!((rendered(&app), app.docs_shown_raw()), (false, Some(true)));
         app.show_docs_raw(false);
         app.lay_docs(0, 600, 1.0);
         assert!(rendered(&app));
         // Ширина меняет высоту блока.
-        let rows = app.parts.tabs[0].rows_of(3);
+        let rows = app.parts.texts[&app.parts.panes[0]].rows_of(3);
         app.lay_docs(0, 200, 1.0);
-        assert!(app.parts.tabs[0].rows_of(3) >= rows);
+        assert!(crate::app::tests::tab(&app, 0).rows_of(3) >= rows);
     }
 
     #[test]
@@ -164,7 +164,7 @@ mod tests {
         };
         app.apply_silently(step(), ScrollAfter::Reveal);
         app.apply_silently(step(), ScrollAfter::Reveal);
-        assert_eq!(app.parts.tabs[0].cursor().line, 8);
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 8);
         assert!(rendered(&app));
     }
 
@@ -177,11 +177,11 @@ mod tests {
             .files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.parts.lang.text_facts[app.parts.tabs[0].buffer().path()]
+        let block = app.parts.lang.text_facts[crate::app::tests::tab(&app, 0).buffer().path()]
             .docs
             .blocks[0]
             .clone();
-        let editor = &app.parts.tabs[0];
+        let editor = &app.parts.texts[&app.parts.panes[0]];
         let decor = paint::TextDecorations {
             docs: Arc::new(vec![block]),
             ..paint::TextDecorations::default()
@@ -220,19 +220,22 @@ mod tests {
             .as_ref()
             .unwrap();
         assert_eq!(asked.position, (6, 21));
-        assert_eq!(app.parts.tabs[0].cursor(), Cursor { line: 0, column: 0 });
+        assert_eq!(
+            crate::app::tests::tab(&app, 0).cursor(),
+            Cursor { line: 0, column: 0 }
+        );
         assert!(rendered(&app));
     }
 
     #[test]
     fn project_files_keep_their_docblocks_as_text() {
         let (mut app, _events) = with_tab("own.php", SOURCE);
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         app.parts
             .files
             .open_project(path.parent().unwrap().to_owned());
         app.lay_docs(0, 600, 1.0);
-        assert!(app.parts.tabs[0].folds().is_empty());
+        assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
         assert_eq!(app.docs_shown_raw(), None);
     }
 

@@ -178,7 +178,7 @@ impl App {
                 }
                 (Decision::Save(on, off), false) => {
                     self.drop_tabs(&off);
-                    self.parts.tabs.close_after_save(&on);
+                    self.parts.guard.close_after_save(&on);
                     let next = self.parts.guard.save(Some(on));
                     self.follow(next);
                 }

@@ -144,15 +144,13 @@ mod tests {
         let (mut app, _events) = crate::app::tests::headless();
         app.parts.files.open_project(root.to_path_buf());
         let open = root.join("open.txt");
-        app.parts
-            .tabs
-            .push(Editor::new(Buffer::open(&open).unwrap()));
+        crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&open).unwrap()));
         let flags = Flags {
             regex: true,
             ..Flags::default()
         };
         let query = Query::new(r"id(\d)", flags).unwrap();
-        let snapshot = app.parts.tabs[0].buffer().snapshot();
+        let snapshot = app.parts.texts[&app.parts.panes[0]].buffer().snapshot();
         let tabs = HashMap::from([(open.clone(), snapshot)]);
         let skipped = HashSet::from([root.join("skipped.txt")]);
         let files = ["open.txt", "closed.txt", "skipped.txt"].map(PathBuf::from);
@@ -160,7 +158,7 @@ mod tests {
         app.replaced(replaced);
 
         assert_eq!(crate::app::tests::text(&app), "n1 n2\n");
-        assert!(app.parts.tabs[0].is_dirty());
+        assert!(crate::app::tests::tab(&app, 0).is_dirty());
         let closed = fs::read_to_string(root.join("closed.txt")).unwrap();
         assert_eq!(closed, "x n3\r\nn4\n");
         assert_eq!(
@@ -169,7 +167,7 @@ mod tests {
         );
         // Вкладка, открытая на диске, не записана: правка отменяется одной записью.
         assert_eq!(fs::read_to_string(&open).unwrap(), "id1 id2\n");
-        assert!(app.parts.tabs.apply(0, Command::Undo));
+        assert!(crate::app::tests::tab_mut(&mut app, 0).apply(Command::Undo));
         assert_eq!(crate::app::tests::text(&app), "id1 id2\n");
     }
 
@@ -196,16 +194,20 @@ mod tests {
     fn tab_changed_while_replacing_is_left_alone_and_reported() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "id\n");
         let query = Query::new("id", Flags::default()).unwrap();
-        let path = app.parts.tabs[0].buffer().path().to_owned();
-        let tabs = HashMap::from([(path, app.parts.tabs[0].buffer().snapshot())]);
-        let files = [PathBuf::from(app.parts.tabs[0].buffer().path())];
+        let path = app.parts.panes[0].to_owned();
+        let tabs = HashMap::from([(path, crate::app::tests::tab(&app, 0).buffer().snapshot())]);
+        let files = [PathBuf::from(
+            crate::app::tests::tab(&app, 0).buffer().path(),
+        )];
         let replaced = replace_files(
             Path::new("/"),
             &files,
             (&query, "x"),
             (&tabs, &HashSet::new()),
         );
-        app.parts.tabs.apply(0, Command::Type("!".into()));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), Command::Type("!".into()));
         app.replaced(replaced);
         assert_eq!(crate::app::tests::text(&app), "!id\n");
     }

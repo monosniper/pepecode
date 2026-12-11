@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
 
-use crate::editor::Tabs;
 use crate::project::session::{Session, entry};
 
 /// Сколько закрытых файлов проекта помнят своё место.
@@ -177,8 +176,8 @@ impl Session {
 }
 
 /// Строки мест для сеанса: закрытые файлы, затем вкладки.
-pub(crate) fn places_text(session: &Session, tabs: &Tabs) -> Vec<u8> {
-    let open = |path: &Path| tabs.index_of(path).is_some();
+pub(crate) fn places_text(session: &Session, tabs: &[&Editor]) -> Vec<u8> {
+    let open = |path: &Path| tabs.iter().any(|editor| editor.buffer().path() == path);
     let closed = (session.places.iter())
         .filter(|(path, _)| !open(path))
         .map(|(path, placement)| (path.as_path(), placement.clone()));
@@ -216,13 +215,19 @@ mod tests {
     /// Вкладка из сорока строк с двумя курсорами (у главного - выделение), свёрткой,
     /// прокруткой вниз и вправо.
     fn placed(app: &mut App) {
-        app.parts.tabs.apply(0, Command::Fold(2, 4));
-        app.parts.tabs.apply(
-            0,
-            Command::Carets(vec![(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]),
-        );
-        app.parts.tabs.apply(0, Command::Scroll(10.5));
-        app.parts.tabs.apply(0, Command::Shift(3.0));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), Command::Fold(2, 4));
+        crate::app::tests::tab_mut(app, 0).apply(Command::Carets(vec![
+            (at(1, 1), at(1, 1)),
+            (at(20, 2), at(22, 5)),
+        ]));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), Command::Scroll(10.5));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), Command::Shift(3.0));
     }
 
     /// Окно без дисплея с вкладкой файла `name` из сорока строк; файл живёт, пока жив каталог.
@@ -232,9 +237,10 @@ mod tests {
         let text: String = (0..40).map(|line| format!("строка {line}\n")).collect();
         fs::write(&path, text).unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts
-            .tabs
-            .push(pepe_core::Editor::new(Buffer::open(&path).unwrap()));
+        crate::app::tests::add_tab(
+            &mut app,
+            pepe_core::Editor::new(Buffer::open(&path).unwrap()),
+        );
 
         (app, dir, path)
     }
@@ -260,7 +266,7 @@ mod tests {
         app.parts.files.open_project(PathBuf::from("/p"));
         (app.split.project, app.parts.session.session_read) = (true, true);
         placed(&mut app);
-        let kept = Placement::of(&app.parts.tabs[0]).expect("место");
+        let kept = Placement::of(crate::app::tests::tab(&app, 0)).expect("место");
         assert_eq!(kept.carets, [(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]);
         assert_eq!(
             (kept.top, kept.left, &kept.folds[..]),
@@ -273,7 +279,7 @@ mod tests {
         let (mut next, _events) = crate::app::tests::headless();
         next.resume(resume(read, vec![path.clone()]));
         next.show(Buffer::open(&path).unwrap());
-        let editor = &next.parts.tabs[0];
+        let editor = &next.parts.texts[&next.parts.panes[0]];
         assert_eq!(Placement::of(editor), Some(kept));
         assert_eq!(
             (editor.cursor(), editor.selection()),
@@ -285,29 +291,23 @@ mod tests {
     #[test]
     fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         let (mut app, _dir, path) = tab("closed.txt");
-        app.parts.tabs.apply(
-            0,
-            Command::Place {
-                cursor: at(30, 4),
-                select: false,
-            },
-        );
+        crate::app::tests::tab_mut(&mut app, 0).apply(Command::Place {
+            cursor: at(30, 4),
+            select: false,
+        });
         app.remove_tab(0);
         app.show(Buffer::open(&path).unwrap());
-        assert_eq!(app.parts.tabs[0].cursor(), at(30, 4));
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(30, 4));
         // Файл укоротили, пока вкладка была закрыта: курсор - в ближайшем месте.
         app.remove_tab(0);
         fs::write(&path, "один\nдва").unwrap();
         app.show(Buffer::open(&path).unwrap());
-        assert_eq!(app.parts.tabs[0].cursor(), at(1, 3));
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 3));
         // Курсор в начале файла не помнится: место забыто.
-        app.parts.tabs.apply(
-            0,
-            Command::Place {
-                cursor: at(0, 0),
-                select: false,
-            },
-        );
+        crate::app::tests::tab_mut(&mut app, 0).apply(Command::Place {
+            cursor: at(0, 0),
+            select: false,
+        });
         app.remove_tab(0);
         assert!(app.parts.session.places.is_empty());
     }

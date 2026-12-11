@@ -63,7 +63,8 @@ impl App {
         let chrome = crate::chrome::Chrome::new(settings.clone());
         let mut app = App {
             parts: super::Parts {
-                tabs: Slot::new(Default::default()),
+                texts: Slot::new(Default::default()),
+                panes: Slot::new(Default::default()),
                 history: Slot::new(Default::default()),
                 session: Slot::new(Default::default()),
                 guard: Slot::new(Guard::default()),
@@ -139,9 +140,9 @@ impl App {
     pub(crate) fn drop_if_clean(&mut self, path: &Path) {
         if let Some(index) = self
             .parts
-            .tabs
+            .panes
             .index_of(path)
-            .filter(|&index| !self.parts.tabs[index].is_dirty())
+            .filter(|&index| !self.parts.texts[&self.parts.panes[index]].is_dirty())
         {
             self.remove_tab(index);
         }

@@ -24,7 +24,7 @@ use crate::{
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(crate) fn word_under(&self) -> Option<WordSpan> {
-        let editor = self.parts.tabs.shown()?;
+        let editor = self.parts.texts.at(self.parts.panes.shown())?;
         let cursor = self.pointed(self.parts.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
@@ -51,8 +51,8 @@ impl App {
             && !self.parts.mouse.hovered();
         let text = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         // Наступит срок - о слове спросит цикл событий.
@@ -68,7 +68,7 @@ impl App {
         (file, revision, word): (PathBuf, u64, WordSpan),
         hover: Option<Hover>,
     ) {
-        let shown = (self.parts.tabs.get(self.parts.tabs.active())).map(|editor| editor.buffer());
+        let shown = (self.parts.texts.at(self.parts.panes.shown())).map(|editor| editor.buffer());
         if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
             return;
         }
@@ -102,7 +102,7 @@ impl App {
         let Some(last) = typed.chars().last() else {
             return;
         };
-        let language = self.language(self.parts.tabs.active());
+        let language = self.language(self.parts.panes.active());
         let triggered =
             language.is_some_and(|language| self.parts.lsp.triggers_signature(language, last));
         if triggered {
@@ -121,11 +121,11 @@ impl App {
     /// Спрашивает у сервера параметры вызова у курсора показанной вкладки; прежний вопрос
     /// отменяется.
     pub(crate) fn ask_signature(&mut self, call: Call) {
-        let index = self.parts.tabs.active();
+        let index = self.parts.panes.active();
         let Some(editor) = self
             .parts
-            .tabs
-            .get(index)
+            .texts
+            .at(self.parts.panes.get(index))
             .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
         else {
             return self.hide_signature();
@@ -146,7 +146,7 @@ impl App {
         (file, revision, at): (PathBuf, u64, Cursor),
         result: Option<SignatureHelp>,
     ) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let buffer = editor.buffer();
@@ -160,7 +160,12 @@ impl App {
     /// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
     /// перегрузки и точка места, о котором ответ.
     pub(crate) fn signature_at(&mut self) -> Option<Tip> {
-        let file = self.parts.tabs.shown()?.buffer().path();
+        let file = self
+            .parts
+            .texts
+            .at(self.parts.panes.shown())?
+            .buffer()
+            .path();
         let (label, active, hint, at) = self.parts.lang.signature_tip(file)?;
 
         Some((label, active, hint, self.spot(at)?))
@@ -196,7 +201,7 @@ impl App {
     /// о них для нынешнего текста ещё не спрошено. Текст, которого сервер ещё не знает,
     /// спрашивается, когда он уйдёт серверу после паузы набора.
     pub(crate) fn ask_inlays(&mut self, index: usize) {
-        if !self.parts.chrome.settings().inlays || index >= self.parts.tabs.len() {
+        if !self.parts.chrome.settings().inlays || index >= self.parts.panes.len() {
             return;
         }
         let Some(language) = self.language(index) else {
@@ -205,7 +210,7 @@ impl App {
         let page = (self.sheet(index)).map_or(PAGE, |(area, scale)| {
             area.height / paint::line_height(scale) + 1
         });
-        let editor = &self.parts.tabs[index];
+        let editor = &self.parts.texts[&self.parts.panes[index]];
         let buffer = editor.buffer();
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
@@ -229,17 +234,20 @@ impl App {
         (file, revision, lines): (PathBuf, u64, Range<usize>),
         hints: Vec<InlayHint>,
     ) {
-        let Some(index) = self.parts.tabs.index_of(&file) else {
+        let Some(index) = self.parts.panes.index_of(&file) else {
             return;
         };
-        if self.parts.tabs[index].buffer().revision() != revision
+        if self.parts.texts[&self.parts.panes[index]]
+            .buffer()
+            .revision()
+            != revision
             || !self.parts.chrome.settings().inlays
         {
             return;
         }
         // Отметки строк догоняют нынешний текст: новые подсказки - о нём.
         self.follow_text(index);
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let fresh = (hints.into_iter())
             .filter_map(|hint| inlay(buffer, hint))
             .collect();
@@ -252,21 +260,22 @@ impl App {
     /// Подсказки файла вкладки `index` - её редактору, выключенные в настройках - никаких.
     /// Возвращает, сменились ли они у редактора.
     pub(crate) fn show_inlays(&mut self, index: usize) -> bool {
-        let path = self.parts.tabs[index].buffer().path();
+        let path = self.parts.texts[&self.parts.panes[index]].buffer().path();
         let known =
             (self.parts.lang.text_facts(path)).filter(|_| self.parts.chrome.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
-        self.parts
-            .tabs
-            .apply(index, Command::Inlays(list.unwrap_or_default()))
+        self.parts.texts.apply(
+            self.parts.panes.get(index),
+            Command::Inlays(list.unwrap_or_default()),
+        )
     }
 
     /// Подсказки включены или выключены в настройках: известные забываются, видимые строки
     /// спрашиваются заново.
     pub(crate) fn inlays_switched(&mut self) {
         self.parts.lang.forget_inlays();
-        for index in 0..self.parts.tabs.len() {
+        for index in 0..self.parts.panes.len() {
             self.show_inlays(index);
         }
         self.redraw();
@@ -283,7 +292,7 @@ impl App {
             Language::Tsx,
         ];
         let library = pepe_core::is_outside_project(
-            self.parts.tabs[index].buffer().path(),
+            self.parts.texts[&self.parts.panes[index]].buffer().path(),
             self.parts.files.tree().root(),
         );
 
@@ -294,11 +303,11 @@ impl App {
     /// посчитаны по ширине области `width`; после открытия оформляются все, кроме блока под
     /// курсором.
     pub(crate) fn lay_docs(&mut self, index: usize, width: usize, scale: f32) {
-        if index >= self.parts.tabs.len() || !self.documented(index) {
+        if index >= self.parts.panes.len() || !self.documented(index) {
             return;
         }
         let zoom = self.parts.chrome.settings().code_zoom().to_bits();
-        let editor = &self.parts.tabs[index];
+        let editor = &self.parts.texts[&self.parts.panes[index]];
         let Some((start, blocks)) = self
             .parts
             .lang
@@ -317,14 +326,14 @@ impl App {
             }
         }
         for tall in talls {
-            self.parts.tabs.apply(index, tall);
+            self.parts.texts.apply(self.parts.panes.get(index), tall);
         }
     }
 
     /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
     /// показывается исходным текстом, исходный - оформленным.
     pub(crate) fn toggle_doc(&mut self, line: usize) {
-        let Some(editor) = self.parts.tabs.get(self.parts.tabs.active()) else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let Some((block, (width, scale))) =
@@ -345,15 +354,15 @@ impl App {
 
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
-        let editor = self.parts.tabs.shown()?;
+        let editor = self.parts.texts.at(self.parts.panes.shown())?;
         let docs = &self.parts.lang.text_facts(editor.buffer().path())?.docs;
 
-        (self.documented(self.parts.tabs.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
+        (self.documented(self.parts.panes.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let Some(blocks) = self.parts.lang.docs_raw(editor.buffer().path(), raw) else {
@@ -364,7 +373,7 @@ impl App {
             .map(|block| Command::Fold(block.head, block.last))
             .collect();
         for fold in folds {
-            self.parts.tabs.apply_shown(fold);
+            self.parts.texts.apply(self.parts.panes.shown(), fold);
         }
         self.redraw();
     }
@@ -379,10 +388,10 @@ impl App {
         revision: u64,
         result: Option<DocumentSymbolResponse>,
     ) {
-        let Some(index) = self.parts.tabs.index_of(&file) else {
+        let Some(index) = self.parts.panes.index_of(&file) else {
             return;
         };
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         if buffer.revision() != revision {
             return;
         }
@@ -397,7 +406,7 @@ impl App {
 
     /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
     pub(crate) fn has_crumbs(&self, index: usize) -> bool {
-        let Some(editor) = self.parts.tabs.get(index) else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.get(index)) else {
             return false;
         };
         let language = self.language(index);
@@ -411,7 +420,7 @@ impl App {
         if !self.has_crumbs(index) {
             return None;
         }
-        let editor = &self.parts.tabs[index];
+        let editor = &self.parts.texts[&self.parts.panes[index]];
         let known = self.parts.lang.symbols(editor.buffer().path());
         let names = known.map_or_else(Vec::new, |(_, symbols)| {
             (path(symbols, editor.cursor()).into_iter())
@@ -424,7 +433,7 @@ impl App {
 
     /// Щелчок по части `part` крошек показанной вкладки: курсор - в её начало.
     pub(crate) fn crumb_clicked(&mut self, part: usize) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
         let start = (self.parts.lang.symbols(editor.buffer().path()))

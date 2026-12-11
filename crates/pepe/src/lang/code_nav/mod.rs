@@ -336,7 +336,7 @@ mod tests {
     /// второй строки.
     fn php_tab(text: &str, column: usize) -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
-        let root = app.parts.tabs[0]
+        let root = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
             .parent()
@@ -344,13 +344,10 @@ mod tests {
             .to_owned();
         app.parts.files.open_project(root);
         let cursor = Cursor { line: 1, column };
-        app.parts.tabs.apply(
-            0,
-            pepe_core::Command::Place {
-                cursor,
-                select: false,
-            },
-        );
+        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Place {
+            cursor,
+            select: false,
+        });
 
         app
     }
@@ -411,7 +408,7 @@ mod tests {
         assert!(app.split.panel > 0.0 && app.parts.lang.defs.nav_hint.is_none());
         assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
-        assert!(!app.parts.files.browsing() && app.parts.files.found() == Some(bots.as_path()));
+        assert!(!app.parts.panes.browsing() && app.parts.files.found() == Some(bots.as_path()));
         app.focus(true);
         assert!(app.parts.files.found().is_none());
         assert!(

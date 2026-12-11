@@ -156,7 +156,7 @@ mod tests {
         });
         let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        let file = app.parts.tabs[0].buffer().path().to_owned();
+        let file = app.parts.panes[0].to_owned();
         let at = |line: usize| {
             let place = json!({"line": line, "character": 0});
             json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
@@ -193,8 +193,8 @@ mod tests {
         assert!(app.parts.chrome.menu().is_none());
         // Правка файла: ответы о проекте устарели.
         app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Type(" ".into()));
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::Type(" ".into()));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_none(), "после правки - вопрос серверу");
     }
@@ -208,7 +208,10 @@ mod tests {
         app.server_replied(server, json!({"id": id, "result": []}));
         ask_usages(&mut app, &command);
         assert!(cached(&events).is_some());
-        let other = app.parts.tabs[0].buffer().path().with_file_name("b.php");
+        let other = app.parts.texts[&app.parts.panes[0]]
+            .buffer()
+            .path()
+            .with_file_name("b.php");
         let change = crate::platform::Change {
             path: other,
             presence: false,

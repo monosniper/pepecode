@@ -127,7 +127,7 @@ impl App {
             Zone::Tabs => self.toggling(Self::tab_menu),
             Zone::Panel => self.toggling(Self::tree_menu),
             Zone::Pane
-                if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) =>
+                if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
             {
                 self.recent_menu()
             }

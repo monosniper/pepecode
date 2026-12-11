@@ -39,10 +39,10 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
         (dirs.iter()).all(|dir| nodes.iter().any(|node| node.path.parent() == Some(dir)))
     };
     let colored = |app: &App| {
-        (0..app.parts.tabs.len())
+        (0..app.parts.panes.len())
             .filter(|&index| app.language(index).is_some())
             .all(|index| {
-                let path = app.parts.tabs[index].buffer().path();
+                let path = app.parts.texts[&app.parts.panes[index]].buffer().path();
                 (app.parts.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
             })
     };
@@ -95,15 +95,16 @@ fn screenshot() {
         quiet: true,
     });
     for name in TABS {
-        app.parts
-            .tabs
-            .push(Editor::new(Buffer::open(&root.join(name)).unwrap()));
-        app.text_changed(app.parts.tabs.len() - 1);
+        crate::app::tests::add_tab(
+            &mut app,
+            Editor::new(Buffer::open(&root.join(name)).unwrap()),
+        );
+        app.text_changed(app.parts.panes.len() - 1);
     }
     app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
-    let shown = app.parts.tabs.index_of(&root.join(TABS[0])).unwrap();
+    let shown = app.parts.panes.index_of(&root.join(TABS[0])).unwrap();
     app.switch_tab(shown);
-    let buffer = app.parts.tabs[shown].buffer();
+    let buffer = app.parts.texts[&app.parts.panes[shown]].buffer();
     let load = (0..buffer.line_count())
         .find(|&line| {
             buffer

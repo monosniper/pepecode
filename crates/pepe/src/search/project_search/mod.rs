@@ -340,7 +340,7 @@ mod tests {
         std::fs::write(&closed, "fn f() {\n    let s = \"a\n    b\";\n}\n").unwrap();
         let (mut app, events) = crate::app::tests::headless();
         let buffer = pepe_core::Buffer::open(&open).unwrap();
-        app.parts.tabs.push(pepe_core::Editor::new(buffer));
+        crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
         app.text_changed(0);
         while let Ok(event) = events.recv_timeout(Duration::from_secs(10)) {
             if let Event::Lang(event @ LangEvent::Highlighted(..)) = event {
@@ -388,9 +388,8 @@ mod tests {
             ("b\"".to_owned(), string)
         );
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
-        app.parts
-            .tabs
-            .apply(0, pepe_core::Command::Insert("$b = 1;\n".into()));
+        crate::app::tests::tab_mut(&mut app, 0)
+            .apply(pepe_core::Command::Insert("$b = 1;\n".into()));
         app.text_changed(0);
         found(&mut app);
         assert!(app.parts.find.grep.lines[0].colors.is_empty());

@@ -58,13 +58,18 @@ mod tests {
         app.peek_line();
         app.show(pepe_core::Buffer::open(&b).unwrap());
         app.show(pepe_core::Buffer::open(&a).unwrap());
-        assert_eq!(app.parts.tabs.len(), 1);
-        assert_eq!(app.parts.tabs[app.parts.tabs.active()].buffer().path(), b);
+        assert_eq!(app.parts.panes.len(), 1);
+        assert_eq!(
+            crate::app::tests::tab(&app, app.parts.panes.active())
+                .buffer()
+                .path(),
+            b
+        );
         app.parts.find.grep.picked = 0;
         app.peek_line();
-        assert!(app.parts.tabs.is_empty());
+        assert!(app.parts.panes.is_empty());
         app.end_peek(false);
         app.show(pepe_core::Buffer::open(&a).unwrap());
-        assert!(app.parts.tabs.is_empty());
+        assert!(app.parts.panes.is_empty());
     }
 }

@@ -40,7 +40,10 @@ impl Pixels<'_> {
 
 /// Владельцы, которых слои только читают.
 struct ReadOnlyOwners<'a> {
-    tabs: &'a crate::editor::Tabs,
+    texts: &'a crate::editor::Texts,
+    panes: &'a crate::editor::Panes,
+    /// Тексты вкладок по порядку.
+    tabs: Vec<&'a pepe_core::Editor>,
     lang: &'a crate::lang::Lang,
     file_ops: &'a crate::files::FileOps,
     session: &'a crate::project::session::Session,
@@ -132,7 +135,8 @@ impl App {
             surface,
             parts:
                 crate::app::Parts {
-                    tabs,
+                    texts,
+                    panes,
                     lang,
                     viewers,
                     file_ops,
@@ -177,7 +181,9 @@ impl App {
             maximized,
         };
         let parts = ReadOnlyOwners {
-            tabs,
+            texts,
+            panes,
+            tabs: texts.ordered(panes.tabs()),
             lang,
             file_ops,
             session,
@@ -201,7 +207,7 @@ impl App {
             buffer.present()?;
         }
         // Следующий кадр нужен доезду и гаснущей полосе прокрутки.
-        let moving = self.parts.tabs.gliding();
+        let moving = self.parts.texts.gliding();
         if moving || scene.animating || (1..255).contains(&scene.bar) {
             self.redraw();
         }

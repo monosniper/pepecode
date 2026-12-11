@@ -61,7 +61,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn columns(app: &App) -> Vec<usize> {
-        let inlays = app.parts.tabs[0].inlays(1);
+        let inlays = app.parts.texts[&app.parts.panes[0]].inlays(1);
 
         inlays.iter().map(|inlay| inlay.at.column).collect()
     }
@@ -69,8 +69,8 @@ mod tests {
     #[test]
     fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
         let (mut app, _events) = with_tab("inlays.php", "<?php\nf($a, '😀', $b);\n");
-        let file = app.parts.tabs[0].buffer().path().to_owned();
-        let revision = app.parts.tabs[0].buffer().revision();
+        let file = app.parts.panes[0].to_owned();
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         // "$b" - двенадцатая единица UTF-16: смайлик занимает две.
         // Подпись - строка или части `InlayHintLabelPart`.
@@ -91,7 +91,7 @@ mod tests {
         assert!(columns(&app).is_empty(), "ответ о прежнем тексте отброшен");
         app.inlays_arrived((file.clone(), revision, 0..3), answer());
         assert_eq!(columns(&app), [2, 6, 11]);
-        assert_eq!(&*app.parts.tabs[0].inlays(1)[2].label, "z:");
+        assert_eq!(&*crate::app::tests::tab(&app, 0).inlays(1)[2].label, "z:");
         // До ответа о новом тексте подсказки едут за правкой, у удалённого символа - пропадают.
         let place = |column| Command::Place {
             cursor: Cursor { line: 1, column },
@@ -108,7 +108,7 @@ mod tests {
         settings.inlays = false;
         app.apply_settings(settings, Vec::new());
         assert!(columns(&app).is_empty());
-        let revision = app.parts.tabs[0].buffer().revision();
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         app.inlays_arrived((file, revision, 0..3), answer());
         assert!(columns(&app).is_empty());
     }

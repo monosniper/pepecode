@@ -152,7 +152,7 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.parts.tabs.shown().filter(text) else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()).filter(text) else {
             return;
         };
         let lone = !editor.has_selection() && editor.caret_count() == 1;
@@ -168,7 +168,7 @@ impl App {
         self.focus(false);
         // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
         // и некуда вставить: этих строк в меню нет.
-        let shown = self.parts.tabs.get(self.parts.tabs.active());
+        let shown = self.parts.texts.at(self.parts.panes.shown());
         let selected = shown.is_some_and(|editor| editor.has_selection());
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
@@ -269,7 +269,7 @@ impl App {
             return;
         };
         self.focus(false);
-        let right = self.parts.tabs.panes().right(index);
+        let right = self.parts.panes.sides().right(index);
         let rows = (TabAction::ALL.iter())
             .map(|action| {
                 let (label, act) = action.label(right);
@@ -401,12 +401,13 @@ impl App {
         match action {
             Some(TabAction::Carry) => self.move_tab_to_other_pane(index, None),
             Some(TabAction::Path(form)) => {
-                let path = (self.parts.tabs.get(index)).map(|tab| tab.buffer().path().to_owned());
+                let path = (self.parts.texts.at(self.parts.panes.get(index)))
+                    .map(|tab| tab.buffer().path().to_owned());
                 self.copy_paths(path.as_slice(), form);
             }
             // Вкладки закрываются в панели той, что под меню.
             Some(action) => {
-                let pane = self.parts.tabs.panes().own(index, self.parts.tabs.len());
+                let pane = self.parts.panes.sides().own(index, self.parts.panes.len());
                 self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
             }
             None => {}

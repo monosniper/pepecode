@@ -6,26 +6,26 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::Editor;
 
 use super::{
-    Panes, SHARE_MIN,
+    Panes, SHARE_MIN, Sides,
     tab_drag::{GLIDE_STEP, Strip, TabDrop, ease},
 };
-use crate::{editor::Tabs, paint};
+use crate::paint;
 
 /// Указатель в окне.
 type Point = (f64, f64);
 /// Левый верх вкладки в окне или её сдвиг.
 type Spot = (f32, f32);
 
-impl Tabs {
+impl Panes {
     /// Перестановка вкладок `step` (порядок, панели, показанные); призрак остаётся у своей
     /// вкладки, сдвиги соседей обнуляются. `false` - `step` ничего не изменил.
     pub(crate) fn rearrange(
         &mut self,
-        step: impl FnOnce(&mut Panes, &mut Vec<Editor>, &mut usize) -> bool,
+        step: impl FnOnce(&mut Sides, &mut Vec<PathBuf>, &mut usize) -> bool,
     ) -> bool {
         let ghost = (self.tab_animation.ghost)
-            .and_then(|(index, at)| Some((self.list.get(index)?.buffer().path().to_owned(), at)));
-        if !step(&mut self.panes, &mut self.list, &mut self.active) {
+            .and_then(|(index, at)| Some((self.tabs.get(index)?.clone(), at)));
+        if !step(&mut self.sides, &mut self.tabs, &mut self.active) {
             return false;
         }
         let ghost = ghost.and_then(|(path, at)| Some((self.index_of(&path)?, at)));
@@ -37,24 +37,25 @@ impl Tabs {
 
     /// Доля левой панели.
     pub(crate) fn set_share(&mut self, share: f32) {
-        self.panes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
+        self.sides.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
     }
 
     /// Верхний ряд полосы другой панели.
     pub(crate) fn set_other_top(&mut self, top: usize) {
-        self.panes.other_top = top;
+        self.sides.other_top = top;
     }
 
     /// Файл `path` просили открыть в соседней панели; `None` - просьба снята.
     pub(crate) fn ask_aside(&mut self, path: Option<PathBuf>) {
-        self.panes.aside = path;
+        self.sides.aside = path;
     }
 
     /// Куда встанет вкладка `index`, если бросить её в точке `at`: в ряд полосы под ней или, при
-    /// одной панели, на правую половину листа `sheet` - в новую панель.
+    /// одной панели, на правую половину листа `sheet` - в новую панель. `texts` - тексты вкладок
+    /// по порядку.
     pub(crate) fn drop_target(
         &self,
-        strips: &[Strip],
+        (texts, strips): (&[&Editor], &[Strip]),
         at: (f64, f64),
         scale: f32,
         painter: &mut paint::Painter,
@@ -63,7 +64,7 @@ impl Tabs {
     ) -> Option<TabDrop> {
         let len = self.len();
         if let Some((right, slot)) =
-            (self.slot_under(strips, at, scale, painter, index)).filter(|_| len > 0)
+            (self.slot_under(texts, strips, at, scale, painter, index)).filter(|_| len > 0)
         {
             return Some(TabDrop::Row { right, slot });
         }
@@ -71,7 +72,7 @@ impl Tabs {
         let inside = (sheet.left as f64..(sheet.left + sheet.width) as f64).contains(&x)
             && (sheet.top as f64..(sheet.top + sheet.height) as f64).contains(&y);
         let half = sheet.left as f64 + sheet.width as f64 / 2.0;
-        (self.panes().cut.is_none() && len > 1 && index < len && inside && x >= half)
+        (self.sides.cut.is_none() && len > 1 && index < len && inside && x >= half)
             .then_some(TabDrop::Split)
     }
 
@@ -79,6 +80,7 @@ impl Tabs {
     /// правая) и место броска в общем ряду.
     pub(crate) fn slot_under(
         &self,
+        texts: &[&Editor],
         strips: &[Strip],
         at: Point,
         scale: f32,
@@ -94,7 +96,7 @@ impl Tabs {
         let point = (x - area.left as f64, y - area.top as f64);
         let inside = span.contains(&dragged).then(|| dragged - span.start);
         let room = (area.width, *top);
-        let slot = painter.tab_slot(point, scale, &self.list[span.clone()], room, inside);
+        let slot = painter.tab_slot(point, scale, &texts[span.clone()], room, inside);
 
         Some((*right, span.start + slot))
     }
@@ -105,7 +107,7 @@ impl Tabs {
         &mut self,
         at: Point,
         far: f64,
-        target: impl FnOnce(&Tabs, usize) -> Option<TabDrop>,
+        target: impl FnOnce(&Panes, usize) -> Option<TabDrop>,
     ) -> Option<bool> {
         let mut drag = self.drag?;
         drag.moving |= (at.0 - drag.from.0).hypot(at.1 - drag.from.1) > far;
@@ -128,24 +130,26 @@ impl Tabs {
         let drag = self.drag.take().filter(|drag| drag.moving)?;
         let (right, slot) = match drag.target {
             Some(TabDrop::Row { right, slot, .. }) => (right, slot),
-            Some(TabDrop::Split) => (true, self.list.len()),
+            Some(TabDrop::Split) => (true, self.tabs.len()),
             None => (false, drag.index),
         };
 
         Some((drag.index, right, slot, drag.target.is_some()))
     }
 
-    /// Шаг сдвигов вкладок и призрака к их цели в кадре `now`; полосы панелей `strips` при
-    /// масштабе `scale` (`None` - окна нет), указатель `at`. `true` - ещё едут.
+    /// Шаг сдвигов вкладок и призрака к их цели в кадре `now`; тексты вкладок `texts` по
+    /// порядку, полосы панелей `strips` при масштабе `scale` (`None` - окна нет), указатель `at`.
+    /// `true` - ещё едут.
     pub(crate) fn glide_tabs(
         &mut self,
+        texts: &[&Editor],
         now: Instant,
         strips: &[Strip],
         scale: Option<f32>,
         painter: &mut paint::Painter,
         at: Point,
     ) -> bool {
-        let len = self.list.len();
+        let len = self.tabs.len();
         let drag = (self.drag).filter(|drag| drag.moving && drag.index < len);
         let glide = &mut self.tab_animation;
         glide.shifts.resize(len, (0.0, 0.0));
@@ -160,7 +164,7 @@ impl Tabs {
         let Some(scale) = scale else {
             return false;
         };
-        let (spots, targets) = self.glide_targets(strips, scale, painter, drag);
+        let (spots, targets) = self.glide_targets(texts, strips, scale, painter, drag);
         let glide = &mut self.tab_animation;
         let step = step.as_secs_f32();
         let mut done = true;
@@ -188,18 +192,19 @@ impl Tabs {
     /// Место каждой вкладки в окне без сдвигов и цель её сдвига при протяжке `drag`.
     fn glide_targets(
         &self,
+        texts: &[&Editor],
         strips: &[Strip],
         scale: f32,
         painter: &mut paint::Painter,
         drag: Option<super::TabDrag>,
     ) -> (Vec<Spot>, Vec<Spot>) {
-        let len = self.list.len();
+        let len = self.tabs.len();
         let mut spots = vec![(0.0, 0.0); len];
         let mut targets = vec![(0.0, 0.0); len];
         let dragged = drag.map(|drag| drag.index);
         let mut placed_all = Vec::new();
         for (area, right, span, top) in strips {
-            let placed = painter.tab_places(scale, &self.list[span.clone()], area.width);
+            let placed = painter.tab_places(scale, &texts[span.clone()], area.width);
             for (index, &(row, left, _)) in placed.iter().enumerate() {
                 let above = paint::tab_row_top(row.saturating_sub(*top), scale);
                 spots[span.start + index] = (area.left as f32 + left, (area.top + above) as f32);
@@ -225,7 +230,7 @@ impl Tabs {
                 }
                 _ => None,
             };
-            let tabs = &self.list[span.clone()];
+            let tabs = &texts[span.clone()];
             let shifts = painter.tab_spread(scale, tabs, width, inside, gap);
             targets[span].copy_from_slice(&shifts);
         }
@@ -237,18 +242,12 @@ impl Tabs {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::Buffer;
 
-    fn tabs(names: &[&str]) -> Tabs {
-        let dir = crate::infra::util::TempDir::new("glide");
-        let mut tabs = Tabs::default();
-        for name in names {
-            let path = dir.join(name);
-            std::fs::write(&path, "").unwrap();
-            tabs.push(Editor::new(Buffer::open(&path).unwrap()));
+    fn tabs(names: &[&str]) -> Panes {
+        Panes {
+            tabs: names.iter().map(PathBuf::from).collect(),
+            ..Panes::default()
         }
-
-        tabs
     }
 
     #[test]
@@ -298,7 +297,7 @@ mod tests {
             moving: false,
             target: None,
         }));
-        let row = |_: &Tabs, _| {
+        let row = |_: &Panes, _| {
             Some(TabDrop::Row {
                 right: false,
                 slot: 0,

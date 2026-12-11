@@ -170,8 +170,8 @@ impl App {
         }
         let file = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
@@ -250,7 +250,7 @@ impl App {
         }
         match event {
             WindowEvent::CloseRequested => {
-                let next = self.parts.guard.close(self.parts.tabs.any_dirty());
+                let next = self.parts.guard.close(self.parts.texts.any_dirty());
                 self.follow(next);
                 self.redraw();
             }
@@ -414,7 +414,7 @@ pub(crate) mod tests {
         fs::write(&path, text).unwrap();
         let buffer = Buffer::open(&path).unwrap();
         let (mut app, events) = headless();
-        app.parts.tabs.push(Editor::new(buffer));
+        add_tab(&mut app, Editor::new(buffer));
 
         (app, events)
     }
@@ -448,7 +448,7 @@ pub(crate) mod tests {
     impl App {
         /// Файл, номер текста и курсор показанной вкладки.
         pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
-            let editor = self.parts.tabs.shown()?;
+            let editor = self.parts.texts.at(self.parts.panes.shown())?;
             let buffer = editor.buffer();
 
             Some((buffer.path().to_owned(), buffer.revision(), editor.cursor()))
@@ -456,14 +456,15 @@ pub(crate) mod tests {
 
         /// Наблюдаемое состояние окна: имя и значение по порядку.
         pub(crate) fn observed(&self) -> Vec<(&'static str, String)> {
-            let tabs = (self.parts.tabs.iter().enumerate())
+            let texts = self.parts.texts.ordered(self.parts.panes.tabs());
+            let tabs = (texts.into_iter().enumerate())
                 .map(|(index, editor)| {
                     let name = editor.buffer().path().file_name().unwrap_or_default();
                     let mut name = name.to_string_lossy().into_owned();
                     for (on, sign) in [
-                        (index == self.parts.tabs.active(), '*'),
+                        (index == self.parts.panes.active(), '*'),
                         (editor.is_dirty(), '+'),
-                        (self.parts.tabs.panes().right(index), '>'),
+                        (self.parts.panes.sides().right(index), '>'),
                     ] {
                         if on {
                             name.push(sign);
@@ -472,7 +473,7 @@ pub(crate) mod tests {
                     name
                 })
                 .collect::<Vec<_>>();
-            let shown = self.parts.tabs.shown();
+            let shown = self.parts.texts.at(self.parts.panes.shown());
             let text = shown.map(|editor| {
                 let buffer = editor.buffer();
                 let lines = (0..buffer.line_count())
@@ -526,7 +527,7 @@ pub(crate) mod tests {
             let tree = self.parts.files.tree();
             let tree = format!(
                 "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
-                self.parts.files.browsing(),
+                self.parts.panes.browsing(),
                 tree.nodes().len(),
                 tree.selected(),
                 tree.marked().len()
@@ -577,8 +578,24 @@ pub(crate) mod tests {
         }
     }
 
+    /// Текст вкладки `index`.
+    pub(crate) fn tab(app: &App, index: usize) -> &Editor {
+        &app.parts.texts[&app.parts.panes[index]]
+    }
+
+    pub(crate) fn tab_mut(app: &mut App, index: usize) -> &mut Editor {
+        let path = app.parts.panes[index].to_owned();
+
+        &mut app.parts.texts[&path]
+    }
+
+    /// Новая вкладка `editor` в конце ряда.
+    pub(crate) fn add_tab(app: &mut App, editor: Editor) {
+        app.parts.panes.push(app.parts.texts.push(editor));
+    }
+
     pub(crate) fn text(app: &App) -> String {
-        let buffer = app.parts.tabs[app.parts.tabs.active()].buffer();
+        let buffer = tab(app, app.parts.panes.active()).buffer();
         (0..buffer.line_count())
             .map(|line| buffer.line(line, 0..buffer.line_len(line)).into_owned())
             .collect::<Vec<_>>()
@@ -604,7 +621,7 @@ pub(crate) mod tests {
     #[test]
     fn preview_is_parsed_only_when_shown() {
         let (mut app, _events) = with_tab("shown.md", "# a");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         app.parts.viewers.set_preview(false);
         app.text_changed(0);
         assert!(
@@ -615,7 +632,7 @@ pub(crate) mod tests {
         );
         app.parts.viewers.set_preview(true);
         app.ask_preview();
-        let revision = app.parts.tabs[0].buffer().revision();
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         assert_eq!(
             app.parts.lang.text_facts(&path).unwrap().preview_asked,
             Some(revision)

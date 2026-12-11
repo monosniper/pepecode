@@ -379,7 +379,7 @@ impl App {
             Effect::Grep => self.grep_due(),
             Effect::Retext(paths) => {
                 for path in paths {
-                    if let Some(index) = self.parts.tabs.index_of(&path) {
+                    if let Some(index) = self.parts.panes.index_of(&path) {
                         self.text_changed(index);
                     }
                 }
@@ -401,7 +401,7 @@ impl App {
             Effect::AskRescued(found) => self.ask_rescued(found),
             Effect::OpenRescued(paths) => {
                 for path in paths {
-                    match self.parts.tabs.index_of(&path) {
+                    match self.parts.panes.index_of(&path) {
                         Some(_) => {
                             let take = crate::project::rescue::Rescue::Take(path);
                             self.project(crate::project::welcome::Project::Rescue(take));
@@ -415,7 +415,7 @@ impl App {
             Effect::Load(path, template) => self.load(path, template),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {
-                if let Some(index) = self.parts.tabs.index_of(&path) {
+                if let Some(index) = self.parts.panes.index_of(&path) {
                     self.recheck(index);
                 }
             }
@@ -429,10 +429,10 @@ impl App {
                 |lang, _| lang.blame_asked(path, asked, revision, shown),
             ),
             Effect::Blamed(path, asked, lines) => {
-                let Some(index) = self.parts.tabs.index_of(&path) else {
+                let Some(index) = self.parts.panes.index_of(&path) else {
                     return Vec::new();
                 };
-                let buffer = self.parts.tabs[index].buffer();
+                let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
                 let done = (self.parts.lang).attempt(|lang, fx| {
                     if lang.blamed(asked, lines, buffer) {
                         fx.redraw();

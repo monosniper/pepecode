@@ -1,19 +1,20 @@
-//! Команды вкладок о тексте: команда показанной вкладке с ведением области просмотра за
-//! курсором, снимки несохранённых правок. Раскладку и `Painter` приносит маршрутизатор.
+//! Команды текстам: команда показанному тексту с ведением области просмотра за курсором, место
+//! прошлого открытия, замена и дописывание текста, снимки несохранённых правок. Раскладку и
+//! `Painter` приносит маршрутизатор.
 
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 use pepe_core::{Command, Editor, Snapshot};
 
 use crate::{
     editor::{
-        Tabs,
         commands::{ScrollAfter, follow_cursor, reveal},
+        texts::Texts,
     },
     paint,
 };
 
-/// Что сделала команда показанной вкладке.
+/// Что сделала команда показанному тексту.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Applied {
     /// Что-то изменилось: нужен кадр.
@@ -25,17 +26,18 @@ pub(crate) struct Applied {
 /// Область текста для ведения за курсором: масштаб, ширина в пикселях, строк на страницу.
 pub(crate) type Room = (f32, usize, usize);
 
-impl Tabs {
-    /// Команда `command` показанной вкладке; область просмотра ведётся за курсором по
+impl Texts {
+    /// Команда `command` показанному тексту `shown`; область просмотра ведётся за курсором по
     /// `follow` в области `room` (`None` - окна нет, вид не следует).
     pub(crate) fn run(
         &mut self,
+        shown: Option<&Path>,
         command: Command,
         follow: ScrollAfter,
         room: Option<Room>,
         painter: &mut paint::Painter,
     ) -> Applied {
-        let Some(editor) = self.list.get_mut(self.active) else {
+        let Some(editor) = self.at_mut(shown) else {
             return Applied::default();
         };
         let (before, caret) = (editor.state(), editor.cursor());
@@ -85,18 +87,16 @@ impl Tabs {
         }
     }
 
-    /// Вкладка `index` встаёт на место прошлого открытия `placement`.
-    pub(crate) fn place(&mut self, index: usize, placement: &crate::project::places::Placement) {
-        if let Some(editor) = self.list.get_mut(index) {
+    /// Текст `path` встаёт на место прошлого открытия `placement`.
+    pub(crate) fn place(&mut self, path: &Path, placement: &crate::project::places::Placement) {
+        if let Some(editor) = self.get_mut(path) {
             placement.put(editor);
         }
     }
 
-    /// Текст вкладки `index` целиком заменяется на `text`, курсор - в начало; `false` - вкладка
-    /// не текста.
-    pub(crate) fn replace_text(&mut self, index: usize, text: String) -> bool {
-        let Some(editor) =
-            (self.list.get_mut(index)).filter(|editor| editor.buffer().is_supported())
+    /// Текст `path` целиком заменяется на `text`, курсор - в начало; `false` - файл не текста.
+    pub(crate) fn replace_text(&mut self, path: &Path, text: String) -> bool {
+        let Some(editor) = (self.get_mut(path)).filter(|editor| editor.buffer().is_supported())
         else {
             return false;
         };
@@ -111,10 +111,10 @@ impl Tabs {
         true
     }
 
-    /// Текст `text` дописывается в конец вкладки `index`; при показанной (`page` - строк на
+    /// Текст `text` дописывается в конец текста `path`; у показанного (`page` - строк на
     /// страницу) вид, в котором был виден конец, идёт за текстом.
-    pub(crate) fn append(&mut self, index: usize, text: String, page: Option<f64>) {
-        let Some(editor) = self.list.get_mut(index) else {
+    pub(crate) fn append(&mut self, path: &Path, text: String, page: Option<f64>) {
+        let Some(editor) = self.get_mut(path) else {
             return;
         };
         let (last, top) = ((editor.rows() - 1) as f64, editor.top());
@@ -127,7 +127,7 @@ impl Tabs {
         }
     }
 
-    /// Снимки текста вкладок с несохранёнными правками, которые выбирает `chosen`.
+    /// Снимки текстов с несохранёнными правками, которые выбирает `chosen`.
     pub(crate) fn dirty_snapshots(
         &mut self,
         chosen: impl Fn(&Editor) -> bool,

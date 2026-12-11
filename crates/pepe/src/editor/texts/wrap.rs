@@ -1,18 +1,23 @@
-//! Перенос строк: включён ли он у вкладки (настройка, переключение Alt+Z и пунктом меню,
-//! сеанс) и ширина переноса по области, в которой вкладка показана.
+//! Перенос строк: включён ли он у текста (настройка, переключение Alt+Z и пунктом меню,
+//! сеанс).
 
 use std::path::{Path, PathBuf};
 
-use crate::editor::Tabs;
+use super::Texts;
 
-impl Tabs {
-    /// Переносятся ли строки вкладки файла `path`; `default` - настройка для вкладок, у которых
+impl Texts {
+    /// Перенос строк файла `path` включён или выключен.
+    pub(crate) fn set_wrap(&mut self, path: PathBuf, on: bool) {
+        self.wrapped.insert(path, on);
+    }
+
+    /// Переносятся ли строки текста файла `path`; `default` - настройка для текстов, у которых
     /// перенос не переключали.
     pub(crate) fn wraps(&self, path: &Path, default: bool) -> bool {
         self.wrapped.get(path).copied().unwrap_or(default)
     }
 
-    /// Вкладки, у которых перенос переключали, и включён ли он: для сеанса.
+    /// Тексты, у которых перенос переключали, и включён ли он: для сеанса.
     pub(crate) fn wrap_states(&self) -> impl Iterator<Item = (&Path, bool)> {
         (self.list.iter()).filter_map(|editor| {
             let path = editor.buffer().path();
@@ -20,7 +25,7 @@ impl Tabs {
         })
     }
 
-    /// Перенос у вкладок прошлого сеанса.
+    /// Перенос у текстов прошлого сеанса.
     pub(crate) fn resume_wraps(&mut self, wraps: impl IntoIterator<Item = (PathBuf, bool)>) {
         self.wrapped.extend(wraps);
     }
@@ -40,15 +45,15 @@ mod tests {
         let (mut app, _events) = with_tab("wrap.txt", &"слово ".repeat(40));
         assert!(!app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
-        assert_eq!(app.parts.tabs[0].wrap_width(), 0);
+        assert_eq!(crate::app::tests::tab(&app, 0).wrap_width(), 0);
         assert!(app.wrap_key(&pressed("Alt+Z")));
         assert!(app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
-        let width = app.parts.tabs[0].wrap_width();
-        assert!(width > 0 && app.parts.tabs[0].rows() > 1);
+        let width = app.parts.texts[&app.parts.panes[0]].wrap_width();
+        assert!(width > 0 && crate::app::tests::tab(&app, 0).rows() > 1);
         // Узкая панель - ряды уже.
         app.lay_wrap(0, 300, 1.0);
-        assert!(app.parts.tabs[0].wrap_width() < width);
+        assert!(crate::app::tests::tab(&app, 0).wrap_width() < width);
         // Курсор идёт по рядам строки.
         let motion = Motion::Lines(1);
         app.apply_silently(
@@ -58,12 +63,15 @@ mod tests {
             },
             ScrollAfter::Stay,
         );
-        assert_eq!(app.parts.tabs[0].cursor().line, 0);
-        assert!(app.parts.tabs[0].cursor() > Cursor { line: 0, column: 0 });
+        assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 0);
+        assert!(crate::app::tests::tab(&app, 0).cursor() > Cursor { line: 0, column: 0 });
         app.toggle_wrap();
         app.lay_wrap(0, 300, 1.0);
         assert_eq!(
-            (app.parts.tabs[0].wrap_width(), app.parts.tabs[0].rows()),
+            (
+                crate::app::tests::tab(&app, 0).wrap_width(),
+                crate::app::tests::tab(&app, 0).rows()
+            ),
             (0, 1)
         );
         assert!(!app.wrap_key(&pressed("Ctrl+Alt+Z")));

@@ -53,9 +53,9 @@ impl App {
     /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как
     /// были при закрытии.
     pub(crate) fn recall_placement(&mut self, index: usize) {
-        let path = self.parts.tabs[index].buffer().path();
+        let path = self.parts.texts[&self.parts.panes[index]].buffer().path();
         if let Some(placement) = self.parts.session.placement(path) {
-            self.parts.tabs.place(index, placement);
+            self.parts.texts.place(&self.parts.panes[index], placement);
         }
     }
 
@@ -68,10 +68,14 @@ impl App {
 
     /// Восстановленный текст файла `path` встаёт во вкладку вместо прочитанного.
     pub(super) fn put_rescued(&mut self, path: &std::path::Path, text: String) {
-        let Some(index) = self.parts.tabs.index_of(path) else {
+        let Some(index) = self.parts.panes.index_of(path) else {
             return;
         };
-        if !self.parts.tabs.replace_text(index, text) {
+        if !self
+            .parts
+            .texts
+            .replace_text(&self.parts.panes[index], text)
+        {
             return;
         }
         self.text_changed(index);
@@ -90,7 +94,7 @@ impl App {
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
-        let shown = self.parts.tabs.shown().map(|editor| {
+        let shown = self.parts.texts.at(self.parts.panes.shown()).map(|editor| {
             let buffer = editor.buffer();
             let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
 
@@ -122,14 +126,16 @@ impl App {
     /// Дописывает текст во вкладку стенограммы `script`. Вид, в котором был виден её конец,
     /// идёт за текстом; курсор и выделение остаются на местах.
     pub(super) fn transcribe(&mut self, script: &std::path::Path, text: String) {
-        let Some(index) = self.parts.tabs.index_of(script) else {
+        let Some(index) = self.parts.panes.index_of(script) else {
             return;
         };
-        let shown = index == self.parts.tabs.active();
+        let shown = index == self.parts.panes.active();
         let page = (self.surface.as_ref())
             .filter(|_| shown)
             .map(|surface| crate::editor::layout::rows(surface.window(), self.split) as f64);
-        self.parts.tabs.append(index, text, page);
+        self.parts
+            .texts
+            .append(&self.parts.panes[index], text, page);
         if page.is_some() {
             self.redraw();
         }
@@ -138,7 +144,7 @@ impl App {
     /// Авторы строк файла вкладки `index`. О тексте с несохранёнными правками git не
     /// спрашивают: он знает только записанный.
     pub(crate) fn ask_blame(&mut self, index: usize) {
-        let editor = &self.parts.tabs[index];
+        let editor = &self.parts.texts[&self.parts.panes[index]];
         if !editor.buffer().is_supported() || editor.is_dirty() {
             return;
         }
@@ -146,7 +152,7 @@ impl App {
             editor.buffer().path().to_owned(),
             editor.buffer().revision(),
         );
-        let shown = index == self.parts.tabs.active();
+        let shown = index == self.parts.panes.active();
         self.git(Git::Blame {
             path,
             revision,
@@ -156,14 +162,17 @@ impl App {
 
     /// Строки файла вкладки `index`, изменённые от ревизии просмотра.
     pub(crate) fn ask_diff(&mut self, index: usize) {
-        let path = self.parts.tabs[index].buffer().path().to_owned();
+        let path = self.parts.panes[index].to_owned();
         self.git(Git::Diff(path));
     }
 
     /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
     pub(crate) fn blame_shown(&mut self) {
-        if git_facts::blame_missing(&self.parts.tabs, &self.parts.lang) {
-            self.ask_blame(self.parts.tabs.active());
+        if git_facts::blame_missing(
+            self.parts.texts.at(self.parts.panes.shown()),
+            &self.parts.lang,
+        ) {
+            self.ask_blame(self.parts.panes.active());
         }
     }
 
@@ -189,11 +198,11 @@ impl App {
     /// Строки файла `path`, изменённые от ревизии просмотра; `first` - курсор только что
     /// открытого файла встаёт на первую из них.
     pub(super) fn changed_lines(&mut self, path: PathBuf, lines: Vec<usize>, first: bool) {
-        if self.parts.tabs.index_of(&path).is_none() {
+        if self.parts.panes.index_of(&path).is_none() {
             return;
         }
         let start = Cursor { line: 0, column: 0 };
-        let fresh = (self.parts.tabs.shown())
+        let fresh = (self.parts.texts.at(self.parts.panes.shown()))
             .is_some_and(|editor| editor.buffer().path() == path && editor.cursor() == start);
         let line = lines.first().copied().filter(|_| fresh && first);
         self.within(
@@ -225,10 +234,13 @@ impl App {
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(crate) fn jump_to_change(&mut self, step: isize) {
-        let Some(editor) = self.parts.tabs.shown() else {
+        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
             return;
         };
-        let changed = git_facts::changed(&self.parts.tabs, &self.parts.lang);
+        let changed = git_facts::changed(
+            self.parts.texts.at(self.parts.panes.shown()),
+            &self.parts.lang,
+        );
         match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
             Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
             None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),
@@ -251,8 +263,8 @@ impl App {
             else {
                 continue;
             };
-            let clean = (self.parts.tabs.index_of(&file))
-                .is_some_and(|index| !self.parts.tabs[index].is_dirty());
+            let clean = (self.parts.panes.index_of(&file))
+                .is_some_and(|index| !self.parts.texts[&self.parts.panes[index]].is_dirty());
             if let Some(colors) = self
                 .parts
                 .lang

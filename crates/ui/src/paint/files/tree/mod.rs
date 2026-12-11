@@ -464,6 +464,7 @@ mod tests {
     fn active_tab_and_active_tree_row_are_highlighted() {
         let mut painter = Painter::new();
         let tabs = [editor("one", ""), editor("two", "")];
+        let tabs = [&tabs[0], &tabs[1]];
         let area = Area {
             left: 100,
             top: 50,

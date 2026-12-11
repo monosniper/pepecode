@@ -217,9 +217,10 @@ mod tests {
             .files
             .tree
             .list(&dir, vec![entry("box", true), entry("a.rs", false)]);
-        app.parts
-            .tabs
-            .push(Editor::new(Buffer::open(&dir.join("a.rs")).unwrap()));
+        crate::app::tests::add_tab(
+            &mut app,
+            Editor::new(Buffer::open(&dir.join("a.rs")).unwrap()),
+        );
 
         (dir, app, events)
     }
@@ -245,16 +246,16 @@ mod tests {
         let (home, moved) = (dir.join("a.rs"), dir.join("box/a.rs"));
         app.transfer(vec![home.clone()], dir.join("box"), false);
         settle(&mut app, &events);
-        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         app.undo_files(true);
         settle(&mut app, &events);
         assert!(home.exists() && !moved.exists());
-        assert_eq!(app.parts.tabs[0].buffer().path(), home);
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), home);
         assert_eq!(app.parts.notice.text(), Some("отменено: перенос a.rs"));
         app.undo_files(false);
         settle(&mut app, &events);
         assert!(moved.exists());
-        assert_eq!(app.parts.tabs[0].buffer().path(), moved);
+        assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         // Место занято с тех пор: отмена не делается, запись остаётся.
         fs::write(&home, "new").unwrap();
         app.undo_files(true);
@@ -281,10 +282,10 @@ mod tests {
         // Копия с несохранённой правкой во вкладке не убирается.
         let mut edited = Editor::new(Buffer::open(&copy).unwrap());
         edited.apply(Command::Insert("b".into()));
-        app.parts.tabs.push(edited);
+        crate::app::tests::add_tab(&mut app, edited);
         app.undo_files(true);
         assert!(copy.exists());
-        app.parts.tabs.pop();
+        app.parts.texts.remove(&app.parts.panes.pop());
         app.undo_files(true);
         settle(&mut app, &events);
         assert!(!copy.exists());
@@ -311,7 +312,7 @@ mod tests {
         let file = dir.join("a.rs");
         app.trash_now(file.clone());
         settle(&mut app, &events);
-        assert!(!file.exists() && app.parts.tabs.is_empty());
+        assert!(!file.exists() && app.parts.panes.is_empty());
         app.undo_files(true);
         settle(&mut app, &events);
         assert_eq!(fs::read_to_string(&file).unwrap(), "a");

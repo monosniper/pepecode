@@ -381,11 +381,11 @@ mod tests {
             (app.split.panel, app.parts.files.hidden_width()),
             (0.0, 200.0)
         );
-        assert!(hidden(&app) && !app.parts.files.browsing());
+        assert!(hidden(&app) && !app.parts.panes.browsing());
         app.parts.mouse.set_hot(paint::Target::Rail);
         app.toggling(App::pick);
         assert_eq!(app.split.panel, 200.0);
-        assert!(!hidden(&app) && app.parts.files.browsing());
+        assert!(!hidden(&app) && app.parts.panes.browsing());
         // Сеанс, где панель была спрятана, прячет её снова.
         app.resume(Resume {
             dirs: Vec::new(),
@@ -411,17 +411,19 @@ mod tests {
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
-        app.parts.tabs.apply(0, pepe_core::Command::Encode(marked));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::Encode(marked));
         let other = crate::files::encodings::tests::encoded(text, cp1251);
         let dir = crate::infra::util::TempDir::new("session-encodings");
         std::fs::write(dir.join("d.txt"), other).unwrap();
         let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();
-        app.parts.tabs.push(pepe_core::Editor::new(opened));
+        crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(opened));
         app.parts.files.open_project(PathBuf::from("/p"));
         app.split.project = true;
         app.parts.session.session_read = true;
         let (_, kept) = app.session_state().expect("сеанс проекта");
-        let paths = |index: usize| app.parts.tabs[index].buffer().path().to_owned();
+        let paths = |index: usize| app.parts.panes[index].to_owned();
         let read = encodings(&kept);
         let wanted = HashMap::from([(paths(0), marked), (paths(1), cp1251)]);
         assert_eq!(read, wanted);
@@ -435,11 +437,11 @@ mod tests {
         app.parts.session.session_read = true;
         app.toggle_wrap();
         let (_, kept) = app.session_state().expect("сеанс проекта");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let read = wraps(&kept);
         assert_eq!(read, [(path.clone(), true)]);
         app.toggle_wrap();
-        app.parts.tabs.resume_wraps(read);
+        app.parts.texts.resume_wraps(read);
         assert!(app.shown_wraps());
         // Выключенный у вкладки перенос не включает и настройка.
         app.toggle_wrap();

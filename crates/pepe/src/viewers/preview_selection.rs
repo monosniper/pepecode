@@ -114,7 +114,7 @@ mod tests {
             factor: 1.0,
             maximized: false,
         });
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let blocks = Arc::new(crate::markdown::blocks(TEXT));
         app.previewed(path, Preview::Markdown(blocks));
         frame(&mut app);

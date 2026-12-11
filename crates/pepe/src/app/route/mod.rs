@@ -67,7 +67,10 @@ impl App {
             FileEvent::Saved(saved) => {
                 let failure = self.saved(saved);
                 let failed = failure.is_some();
-                let next = self.parts.guard.saved(failure, self.parts.tabs.any_dirty());
+                let next = self
+                    .parts
+                    .guard
+                    .saved(failure, self.parts.texts.any_dirty());
                 self.follow(next);
                 self.close_saved(failed);
             }
@@ -170,7 +173,7 @@ impl App {
             ClaudeEvent::Chats(chats) => self.chats_listed(chats),
             ClaudeEvent::Chat(script, told) => self.claude(Claude::Update(script, told)),
             ClaudeEvent::Launched(script, launch) => {
-                let open = self.parts.tabs.index_of(&script).is_some();
+                let open = self.parts.panes.index_of(&script).is_some();
                 self.claude(Claude::Launched {
                     script,
                     launch,

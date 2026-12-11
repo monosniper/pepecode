@@ -39,11 +39,15 @@ impl App {
     }
 
     pub(crate) fn search_file(&mut self) {
-        if self.parts.find.prompt().is_none() || self.parts.tabs.shown().is_none() {
+        if self.parts.find.prompt().is_none()
+            || self.parts.texts.at(self.parts.panes.shown()).is_none()
+        {
             return;
         }
         let (id, searched) = self.parts.find.next_search();
-        let (Some(query), Some(editor)) = (self.query(), self.parts.tabs.shown()) else {
+        let (Some(query), Some(editor)) =
+            (self.query(), self.parts.texts.at(self.parts.panes.shown()))
+        else {
             self.parts.find.clear_found();
             return;
         };
@@ -103,8 +107,10 @@ impl App {
     /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
     /// по кругу.
     pub(crate) fn jump(&mut self, step: isize) {
-        let (Some(editor), false) = (self.parts.tabs.shown(), self.parts.find.found().is_empty())
-        else {
+        let (Some(editor), false) = (
+            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.find.found().is_empty(),
+        ) else {
             return;
         };
         let at = (editor.selection()).map_or(editor.cursor(), |(start, _)| start);
@@ -118,8 +124,10 @@ impl App {
     /// Alt+Enter в строке поиска: курсоры с выделением на все найденные, главный - на
     /// ближайшем от курсора; строка поиска закрывается.
     pub(crate) fn select_found(&mut self) {
-        let (Some(editor), false) = (self.parts.tabs.shown(), self.parts.find.found().is_empty())
-        else {
+        let (Some(editor), false) = (
+            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.find.found().is_empty(),
+        ) else {
             return;
         };
         let found = Arc::clone(&self.parts.find.found());
@@ -167,8 +175,8 @@ impl App {
     pub(crate) fn counter(&self) -> (Option<usize>, usize) {
         let start = self
             .parts
-            .tabs
-            .shown()
+            .texts
+            .at(self.parts.panes.shown())
             .and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
@@ -226,7 +234,12 @@ impl App {
     /// а вхождения найдены в нынешнем тексте показанной вкладки.
     pub(crate) fn swap_query(&mut self) -> Option<(pepe_core::Query, String)> {
         let with = self.parts.find.prompt()?.with()?.to_owned();
-        let revision = self.parts.tabs.shown()?.buffer().revision();
+        let revision = self
+            .parts
+            .texts
+            .at(self.parts.panes.shown())?
+            .buffer()
+            .revision();
         if revision != self.parts.find.found_in() || !self.editable() {
             return None;
         }
@@ -244,7 +257,10 @@ impl App {
             return;
         };
         let (line, start, end) = self.parts.find.found()[at];
-        let mut swaps = self.parts.tabs.swaps_in_line((&query, &with), line);
+        let mut swaps =
+            self.parts
+                .texts
+                .swaps_in_line(self.parts.panes.shown(), (&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
         if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
@@ -265,7 +281,11 @@ impl App {
             .collect();
         lines.dedup();
         let mut swaps: Vec<_> = (lines.into_iter())
-            .flat_map(|line| self.parts.tabs.swaps_in_line((&query, &with), line))
+            .flat_map(|line| {
+                self.parts
+                    .texts
+                    .swaps_in_line(self.parts.panes.shown(), (&query, &with), line)
+            })
             .collect();
         swaps.reverse();
         let count = swaps.len();

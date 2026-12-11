@@ -32,7 +32,7 @@ impl App {
         let Some(language) = self.language(index) else {
             return;
         };
-        let buffer = self.parts.tabs[index].buffer();
+        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         if buffer.is_supported() && self.parts.lsp.sync(language, buffer) {
             self.ask_inlays(index);
         }
@@ -41,17 +41,16 @@ impl App {
     /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
     /// и вопросы о семантических токенах и подсказках в коде.
     pub(crate) fn send_after_pause(&mut self, path: &Path) {
-        let Some(index) = self.parts.tabs.index_of(path) else {
+        let Some(index) = self.parts.panes.index_of(path) else {
             return;
         };
         let Some(language) = self.language(index) else {
             return;
         };
-        if self
-            .parts
-            .lsp
-            .send_paused(language, self.parts.tabs[index].buffer())
-        {
+        if self.parts.lsp.send_paused(
+            language,
+            self.parts.texts[&self.parts.panes[index]].buffer(),
+        ) {
             self.ask_inlays(index);
         }
     }
@@ -108,7 +107,7 @@ impl App {
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
                 // после правки - о месте курсора.
-                let shown = (self.parts.tabs.get(self.parts.tabs.active()))
+                let shown = (self.parts.texts.at(self.parts.panes.shown()))
                     .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
                 let wish = self
                     .parts
@@ -198,7 +197,7 @@ impl App {
 
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
     pub(crate) fn start_servers_for_open_tabs(&mut self) {
-        let open: HashSet<_> = (0..self.parts.tabs.len())
+        let open: HashSet<_> = (0..self.parts.panes.len())
             .filter_map(|index| self.language(index))
             .collect();
         open.into_iter()
@@ -278,7 +277,9 @@ impl App {
     fn answered(&mut self, answer: Answer) {
         match answer {
             // Открытые файлы уходят серверу сразу: он присылает их ошибки.
-            Answer::Started => (0..self.parts.tabs.len()).for_each(|index| self.sync_server(index)),
+            Answer::Started => {
+                (0..self.parts.panes.len()).for_each(|index| self.sync_server(index))
+            }
             Answer::Refused(failure) => {
                 self.rest();
                 let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);

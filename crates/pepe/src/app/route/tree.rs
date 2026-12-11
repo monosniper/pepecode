@@ -156,7 +156,7 @@ impl App {
         if !self.parts.files.has_project() {
             return;
         }
-        match self.split.panel == 0.0 || self.parts.files.browsing() {
+        match self.split.panel == 0.0 || self.parts.panes.browsing() {
             true => self.flip_panel(),
             false => self.focus(true),
         }
@@ -220,7 +220,10 @@ impl App {
 
     /// Клавиши переходят к панели файлов (`browsing`) или к редактору.
     pub(crate) fn focus(&mut self, browsing: bool) {
-        if self.parts.files.set_browsing(browsing) {
+        if browsing {
+            self.parts.files.forget_found();
+        }
+        if self.parts.panes.set_browsing(browsing) {
             self.parts.blink.restart();
             self.redraw();
         }

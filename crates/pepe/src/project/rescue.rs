@@ -95,13 +95,16 @@ mod tests {
         let path = home.join("a.txt");
         std::fs::write(&path, "диск").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.tabs.push(pepe_core::Editor::new(
-            pepe_core::Buffer::open(&path).unwrap(),
-        ));
+        crate::app::tests::add_tab(
+            &mut app,
+            pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap()),
+        );
         app.parts.session.rescue_home = Some(home.join("recovery"));
         app.parts.files.open_project(home.to_path_buf());
         app.project(crate::project::welcome::Project::Opened(home.to_path_buf()));
-        app.parts.tabs.apply(0, Command::Insert("правка ".into()));
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
         assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
         let dir = app.parts.session.rescue_dir().unwrap();
@@ -114,12 +117,13 @@ mod tests {
         // Вкладка с прочитанным с диска текстом получает восстановленный и остаётся
         // несохранённой.
         let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
-        app.parts.tabs.put(0, fresh);
+        let path = app.parts.panes[0].to_owned();
+        app.parts.texts.put(&path, fresh);
         app.project(crate::project::welcome::Project::Rescue(Rescue::Restore(
             found,
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");
-        assert!(app.parts.tabs[0].is_dirty());
+        assert!(crate::app::tests::tab(&app, 0).is_dirty());
         assert!(app.parts.session.rescued.is_empty());
     }
 }

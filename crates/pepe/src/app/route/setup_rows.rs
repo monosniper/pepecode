@@ -79,7 +79,7 @@ impl App {
                 let (settings, problems) = settings::parse(&text);
                 self.apply_settings(settings, problems);
                 self.parts.chrome.applied(text);
-                let tab = settings::path().and_then(|path| self.parts.tabs.index_of(&path));
+                let tab = settings::path().and_then(|path| self.parts.panes.index_of(&path));
                 if let Some(index) = tab {
                     self.recheck(index);
                 }
@@ -118,7 +118,7 @@ impl App {
         let retired = self.stop_unneeded(&settings.languages);
         if languages != settings.languages {
             // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.parts.tabs.len()).for_each(|index| self.text_changed(index));
+            (0..self.parts.panes.len()).for_each(|index| self.text_changed(index));
         }
         if inlays != settings.inlays {
             self.inlays_switched();

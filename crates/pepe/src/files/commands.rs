@@ -113,13 +113,9 @@ impl Files {
         true
     }
 
-    /// Клавиши переходят к панели (`browsing`) или к редактору; `true` - сменилось.
-    pub(crate) fn set_browsing(&mut self, browsing: bool) -> bool {
-        if browsing {
-            self.found = None;
-        }
-
-        std::mem::replace(&mut self.browsing, browsing) != browsing
+    /// Клавиши перешли к панели: путь, показанный по просьбе, больше не выделяется.
+    pub(crate) fn forget_found(&mut self) {
+        self.found = None;
     }
 
     /// Колесо над деревом к `now` при странице `page`; `true` - дерево сдвинулось.

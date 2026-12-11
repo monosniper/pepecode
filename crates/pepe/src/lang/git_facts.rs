@@ -3,10 +3,9 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Buffer;
+use pepe_core::{Buffer, Editor};
 
 use crate::{
-    editor::Tabs,
     lang::{Lang, text_analysis::TextFacts},
     vcs::{Vcs, git},
 };
@@ -50,11 +49,11 @@ impl Lang {
 
 /// Авторы строк показанного файла для колонки авторов: она включена и показан текст файла
 /// из репозитория. Строки, вставленные после записи, без автора.
-pub(crate) fn authors(vcs: &Vcs, tabs: &Tabs, lang: &Lang) -> Option<Arc<git::Blames>> {
+pub(crate) fn authors(vcs: &Vcs, shown: Option<&Editor>, lang: &Lang) -> Option<Arc<git::Blames>> {
     if !vcs.blaming() {
         return None;
     }
-    let editor = tabs.shown()?;
+    let editor = shown?;
     // У файла вне репозитория авторов нет: колонка для него не нужна.
     let blames = lang.text_facts(editor.buffer().path())?.blame.as_ref()?;
 
@@ -62,8 +61,8 @@ pub(crate) fn authors(vcs: &Vcs, tabs: &Tabs, lang: &Lang) -> Option<Arc<git::Bl
 }
 
 /// Подпись строки под курсором показанного файла: кто и когда менял её последним.
-pub(crate) fn note(tabs: &Tabs, lang: &Lang) -> Option<(usize, String)> {
-    let editor = tabs.shown()?;
+pub(crate) fn note(shown: Option<&Editor>, lang: &Lang) -> Option<(usize, String)> {
+    let editor = shown?;
     let line = editor.cursor().line;
     let blames = lang.text_facts(editor.buffer().path())?.blame.as_ref()?;
     let blame = blames.get(line)?.as_ref()?;
@@ -76,15 +75,15 @@ pub(crate) fn note(tabs: &Tabs, lang: &Lang) -> Option<(usize, String)> {
 }
 
 /// Строки показанного файла, изменённые от ревизии просмотра.
-pub(crate) fn changed(tabs: &Tabs, lang: &Lang) -> Arc<Vec<usize>> {
-    let parsed = (tabs.shown()).and_then(|editor| lang.text_facts(editor.buffer().path()));
+pub(crate) fn changed(shown: Option<&Editor>, lang: &Lang) -> Arc<Vec<usize>> {
+    let parsed = shown.and_then(|editor| lang.text_facts(editor.buffer().path()));
 
     parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
 }
 
 /// Нужны ли авторы строк показанной вкладке: показан файл, о котором их ещё не знают.
-pub(crate) fn blame_missing(tabs: &Tabs, lang: &Lang) -> bool {
-    let shown = tabs.shown().map(|editor| editor.buffer().path());
+pub(crate) fn blame_missing(shown: Option<&Editor>, lang: &Lang) -> bool {
+    let shown = shown.map(|editor| editor.buffer().path());
 
     shown.is_some_and(|path| {
         lang.text_facts(path)

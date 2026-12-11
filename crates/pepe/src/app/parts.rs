@@ -8,7 +8,7 @@ use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
     chat::chats::Talk,
     chrome::{Chrome, busy::Busy, notice::Notice},
-    editor::{Tabs, blink::Blink, board::Board, jump::History, pointer::Mouse},
+    editor::{Panes, Texts, blink::Blink, board::Board, jump::History, pointer::Mouse},
     files::{FileOps, Files, save_and_close::Guard},
     lang::Lang,
     lsp::language_servers::Servers,
@@ -112,7 +112,8 @@ macro_rules! components {
 }
 
 components!(
-    pub(crate) tabs: Tabs,
+    pub(crate) texts: Texts,
+    pub(crate) panes: Panes,
     pub(crate) history: History,
     pub(crate) session: Session,
     pub(crate) guard: Guard,

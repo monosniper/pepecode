@@ -924,7 +924,7 @@ mod bench {
     }
 
     /// Владелец текстов и вид его записи текста в сводке.
-    const OWNER: (&str, &str) = ("tabs", "Editor");
+    const OWNER: (&str, &str) = ("texts", "Editor");
 
     /// Сводка по компонентам: имя поля `Parts` и его запись.
     fn fields(summary: &str) -> Vec<(&str, String)> {
@@ -1426,7 +1426,7 @@ mod bench {
         use super::probe::{Echo, EchoMsg, Probe, ProbeMsg, TallyMsg};
         use super::{Order, Scene, Source, Step, canonical, copies};
         use crate::app::Part;
-        use crate::editor::Tabs;
+        use crate::editor::{Panes, Texts};
 
         fn bare() -> super::Harness {
             Scene::new().build(Order::Forward)
@@ -1718,8 +1718,8 @@ mod bench {
                   - to(Probe, Tally, "Heard")
                 "#,
             );
-            let tabs = h.view::<Tabs>();
-            let shown = tabs.shown().expect("показан");
+            let shown = h.view::<Panes>().shown();
+            let shown = h.view::<Texts>().at(shown).expect("показан");
             assert!(shown.is_dirty());
             assert_eq!(shown.buffer().path(), h.path("a.txt"));
             let revision = shown.buffer().revision();

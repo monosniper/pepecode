@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn question_carries_the_server_problems_under_the_cursor() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
-        let uri = lsp::uri(app.parts.tabs[0].buffer().path());
+        let uri = lsp::uri(crate::app::tests::tab(&app, 0).buffer().path());
         let range = json!({"start": {"line": 99, "character": 62},
                            "end": {"line": 99, "character": 87}});
         let problem = json!({"range": range, "severity": 2, "code": "c", "message": "m"});
@@ -170,7 +170,7 @@ mod tests {
             "end": {"line": 99, "character": 50}}, "severity": 1, "message": "x"});
         let published = json!({"uri": uri, "diagnostics": [problem, other]});
         app.diagnosed(1, serde_json::from_value(published).unwrap());
-        let file = app.parts.tabs[0].buffer().path().to_owned();
+        let file = app.parts.panes[0].to_owned();
         let at = |column| {
             app.parts
                 .lang
@@ -232,13 +232,13 @@ mod tests {
     fn chosen_fix_adds_its_lines_in_the_server_order() {
         let text = "<?php\n\nnamespace P;\n\nclass A extends Б\n{\n    use 😀;\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
-        let file = app.parts.tabs[0].buffer().path().to_owned();
-        let revision = app.parts.tabs[0].buffer().revision();
+        let file = app.parts.panes[0].to_owned();
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         let uri = lsp::uri(&file);
         let edits = json!([insert(3, "\nuse X\\Б;\n"), insert(3, "use X\\C;\n")]);
         let edit = json!({"documentChanges": [{"textDocument": {"uri": uri, "version": 1},
             "edits": edits}], "changes": {"file:///other.php": [insert(0, "x")]}});
-        let at = app.parts.tabs[0].cursor();
+        let at = app.parts.texts[&app.parts.panes[0]].cursor();
         let fix = Fix {
             title: String::new(),
             action: serde_json::from_value(json!({"title": "", "edit": edit})).unwrap(),
@@ -275,10 +275,10 @@ mod tests {
             .any(|asked| matches!(asked, PendingRequest::Fixes(..)));
         assert!(asked);
         let (file, revision) = (
-            app.parts.tabs[0].buffer().path().to_owned(),
-            app.parts.tabs[0].buffer().revision(),
+            app.parts.panes[0].to_owned(),
+            crate::app::tests::tab(&app, 0).buffer().revision(),
         );
-        let at = app.parts.tabs[0].cursor();
+        let at = app.parts.texts[&app.parts.panes[0]].cursor();
         let uri = lsp::uri(&file);
         let choice = |name: &str| {
             json!({"title": name, "kind": "quickfix", "diagnostics": [problem("c")],
@@ -316,10 +316,10 @@ mod tests {
             ScrollAfter::Stay,
         );
         let (file, revision) = (
-            app.parts.tabs[0].buffer().path().to_owned(),
-            app.parts.tabs[0].buffer().revision(),
+            app.parts.panes[0].to_owned(),
+            crate::app::tests::tab(&app, 0).buffer().revision(),
         );
-        let at = app.parts.tabs[0].cursor();
+        let at = app.parts.texts[&app.parts.panes[0]].cursor();
         let uri = lsp::uri(&file);
         let answer = lsp::parse::<lsp_types::request::CodeActionRequest>(json!([{
             "title": "X\\B", "kind": "quickfix", "diagnostics": [problem("c")],
@@ -344,7 +344,7 @@ mod tests {
         app.choose_menu(None, false);
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse X\\B;\nnew B;\n");
         assert_eq!(
-            app.parts.tabs[0].cursor(),
+            crate::app::tests::tab(&app, 0).cursor(),
             Cursor { line: 2, column: 4 },
             "курсор на своём тексте"
         );

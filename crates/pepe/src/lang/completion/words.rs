@@ -63,11 +63,11 @@ impl crate::lang::Lang {
         words(editor, prefix, &mut self.phrasing.words)
     }
 
-    /// Фразы кода показанной вкладки `tabs`, которые сокращает набранное `prefix` после
-    /// `before`; на тот же текст, строку и набор (`key`) - без пересчёта.
+    /// Фразы кода показанной `active` из текстов вкладок `tabs`, которые сокращает набранное
+    /// `prefix` после `before`; на тот же текст, строку и набор (`key`) - без пересчёта.
     pub(crate) fn phrases(
         &mut self,
-        tabs: &crate::editor::Tabs,
+        (tabs, active): (&[&Editor], usize),
         key: PhraseKey,
         before: &str,
         prefix: &str,
@@ -77,7 +77,7 @@ impl crate::lang::Lang {
         {
             return found.clone();
         }
-        let found = phrases(tabs, tabs.active(), &mut self.phrasing, before, prefix);
+        let found = phrases(tabs, active, &mut self.phrasing, before, prefix);
         self.phrasing.last = Some((key, found.clone()));
 
         found
@@ -85,7 +85,7 @@ impl crate::lang::Lang {
 }
 
 pub(crate) fn phrases(
-    tabs: &[Editor],
+    tabs: &[&Editor],
     active: usize,
     phrasing: &mut PhraseCache,
     before: &str,
@@ -301,6 +301,7 @@ mod tests {
         .unwrap();
         let open = |path| Editor::new(pepe_core::Buffer::open(path).unwrap());
         let tabs = [open(&one), open(&two)];
+        let tabs = [&tabs[0], &tabs[1]];
         let mut phrasing = PhraseCache::default();
         let labels = |phrasing: &mut _| {
             let found = phrases(&tabs, 0, phrasing, "    pf", "pf");

@@ -26,8 +26,8 @@ impl App {
         let scale_now = scale(screen, self.split);
         let width = layout(screen, self.split).pane.width;
         let other = (other_layout(screen, self.split).map(|parts| parts.pane.width))
-            .zip(self.parts.tabs.panes().shown_other());
-        self.lay_docs(self.parts.tabs.active(), width, scale_now);
+            .zip(self.parts.panes.sides().shown_other());
+        self.lay_docs(self.parts.panes.active(), width, scale_now);
         if let Some((width, index)) = other {
             self.lay_docs(index, width, scale_now);
             self.lay_wrap(index, width, scale_now);
@@ -36,24 +36,24 @@ impl App {
         // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
         // по проекту показанная вкладка - в его предпросмотре.
         let peek = self.peek_view().map(|view| view.1);
-        self.lay_wrap(self.parts.tabs.active(), peek.unwrap_or(width), scale_now);
-        self.ask_inlays(self.parts.tabs.active());
+        self.lay_wrap(self.parts.panes.active(), peek.unwrap_or(width), scale_now);
+        self.ask_inlays(self.parts.panes.active());
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
         let branch_view = self.parts.find.branch_popup().then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
-        let len = self.parts.tabs.len();
-        let right = self.parts.tabs.panes().right(self.parts.tabs.active());
+        let len = self.parts.panes.len();
+        let right = self.parts.panes.sides().right(self.parts.panes.active());
         let (own, other_span) = (
-            self.parts.tabs.panes().span(right, len),
-            self.parts.tabs.panes().span(!right, len),
+            self.parts.panes.sides().span(right, len),
+            self.parts.panes.sides().span(!right, len),
         );
         let (grip, grip_tip) = self.grip();
         let (status, welcome) = (
             self.status_line(),
-            crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs),
+            crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes),
         );
         let status_input = self
             .parts
@@ -64,16 +64,24 @@ impl App {
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
             self.head(),
-            crate::lang::git_facts::authors(&self.parts.review, &self.parts.tabs, &self.parts.lang),
+            crate::lang::git_facts::authors(
+                &self.parts.review,
+                self.parts.texts.at(self.parts.panes.shown()),
+                &self.parts.lang,
+            ),
             self.pdf_frame(),
         );
         // Кадр анимации картинки показанной вкладки.
-        let animated = self.parts.tabs.shown().and_then(|editor| {
-            let path = editor.buffer().path();
-            let (frame, left) = self.frame_now(path)?;
+        let animated = self
+            .parts
+            .texts
+            .at(self.parts.panes.shown())
+            .and_then(|editor| {
+                let path = editor.buffer().path();
+                let (frame, left) = self.frame_now(path)?;
 
-            Some((path.to_owned(), frame, std::time::Instant::now() + left))
-        });
+                Some((path.to_owned(), frame, std::time::Instant::now() + left))
+            });
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.parts.lang.hint_word();
@@ -85,19 +93,25 @@ impl App {
         let from = (self.parts.find.grep().peek.as_ref())
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
-            .and_then(|path| self.parts.tabs.index_of(path));
+            .and_then(|path| self.parts.panes.index_of(path));
         let counter = self.counter();
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
-        let shown_decor =
-            (self.parts.tabs.shown()).map_or_else(Default::default, |editor| self.decor(editor));
+        let shown_decor = (self.parts.texts.at(self.parts.panes.shown()))
+            .map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
-            Some(index) if index != self.parts.tabs.active() => self.decor(&self.parts.tabs[index]),
+            Some(index) if index != self.parts.panes.active() => {
+                self.decor(&self.parts.texts[&self.parts.panes[index]])
+            }
             _ => shown_decor.clone(),
         };
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
-            Some(index) => self.parts.tabs.get(index),
-            None => self.parts.tabs.shown().filter(|_| !grepping),
+            Some(index) => self.parts.texts.at(self.parts.panes.get(index)),
+            None => self
+                .parts
+                .texts
+                .at(self.parts.panes.shown())
+                .filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));
@@ -105,7 +119,7 @@ impl App {
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
         let crumbs = (self.split.crumbs)
-            .then(|| self.crumbs(self.parts.tabs.active()))
+            .then(|| self.crumbs(self.parts.panes.active()))
             .flatten();
         Scene {
             animating: gliding,
@@ -153,7 +167,7 @@ impl App {
     fn drop_zone(&self, screen: Screen) -> Option<paint::Area> {
         let target = self
             .parts
-            .tabs
+            .panes
             .tab_drag()
             .filter(|drag| drag.moving)
             .and_then(|drag| drag.target);
@@ -175,16 +189,16 @@ impl App {
         &mut self,
         screen: Screen,
     ) -> (Option<(paint::Layout, usize)>, Option<OtherPane>) {
-        let len = self.parts.tabs.len();
+        let len = self.parts.panes.len();
         let other_parts = other_layout(screen, self.split)
-            .zip(self.parts.tabs.panes().shown_other())
+            .zip(self.parts.panes.sides().shown_other())
             .filter(|(_, index)| *index < len);
         let other_scale = scale(screen, self.split);
         let other = other_parts.as_ref().map(|(parts, index)| {
-            let path = self.parts.tabs[*index].buffer().path().to_owned();
+            let path = self.parts.panes[*index].to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
             OtherPane {
-                decor: self.decor(&self.parts.tabs[*index]),
+                decor: self.decor(&self.parts.texts[&self.parts.panes[*index]]),
                 notice: self.notice_of(&path),
                 pill: self.info_pill(&path),
                 bar: self.bar_texts(&path),

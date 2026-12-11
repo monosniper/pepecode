@@ -37,7 +37,7 @@ impl App {
 
     /// Архив показанной вкладки и путь к нему.
     pub(crate) fn shown_archive(&self) -> Option<(&Path, &ArchiveView)> {
-        let path = self.parts.tabs.shown_path()?;
+        let path = self.parts.panes.shown()?;
 
         Some((path, self.parts.viewers.archive(path)?))
     }
@@ -63,12 +63,14 @@ impl App {
             }
             return true;
         }
-        let Some(lines) =
-            scroll_lines(key, 1.0, self.archive_page(self.parts.tabs.active()) as f64)
-        else {
+        let Some(lines) = scroll_lines(
+            key,
+            1.0,
+            self.archive_page(self.parts.panes.active()) as f64,
+        ) else {
             return false;
         };
-        if self.archive_wheel(self.parts.tabs.active(), WheelInput::Push(lines)) {
+        if self.archive_wheel(self.parts.panes.active(), WheelInput::Push(lines)) {
             self.redraw();
         }
 
@@ -86,10 +88,10 @@ impl App {
 
     /// Шаг доезда списков архивов обеих панелей в кадре; `true` - ещё едет.
     pub(crate) fn archive_step(&mut self, now: Instant) -> bool {
-        let other = self.parts.tabs.panes().shown_other();
+        let other = self.parts.panes.sides().shown_other();
         let other = other.is_some_and(|tab| self.archive_step_at(tab, now));
 
-        self.archive_step_at(self.parts.tabs.active(), now) | other
+        self.archive_step_at(self.parts.panes.active(), now) | other
     }
 
     pub(crate) fn archive_step_at(&mut self, tab: usize, now: Instant) -> bool {
@@ -112,7 +114,7 @@ impl App {
 
     /// Распаковывает показанный архив в папку рядом, в фоне.
     pub(crate) fn unpack(&mut self) {
-        if let Some(path) = self.parts.tabs.shown_path().map(Path::to_owned) {
+        if let Some(path) = self.parts.panes.shown().map(Path::to_owned) {
             self.unpack_archive(path);
         }
     }
@@ -162,15 +164,15 @@ impl App {
     pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
         let (path, from, to) = self.parts.viewers.preview_range()?;
 
-        (Some(path.as_path()) == self.parts.tabs.shown_path()).then_some((*from, *to))
+        (Some(path.as_path()) == self.parts.panes.shown()).then_some((*from, *to))
     }
 
     /// Показан ли справа предпросмотр Markdown.
     pub(crate) fn markdown_shown(&self) -> bool {
         let known = self
             .parts
-            .tabs
-            .shown_path()
+            .panes
+            .shown()
             .and_then(|path| self.parts.lang.text_facts(path));
 
         matches!(
@@ -186,7 +188,7 @@ impl App {
         let window = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         let (true, Some(path)) = (
             self.markdown_shown(),
-            self.parts.tabs.shown_path().map(PathBuf::from),
+            self.parts.panes.shown().map(PathBuf::from),
         ) else {
             return false;
         };

@@ -201,11 +201,15 @@ mod tests {
     fn preview_is_asked_once_per_text() {
         let (mut app, _events) = with_tab("a.md", "# a");
         assert_eq!(
-            app.parts.lang.ask_preview(app.parts.tabs[0].buffer()),
+            app.parts
+                .lang
+                .ask_preview(app.parts.texts[&app.parts.panes[0]].buffer()),
             PreviewAsk::Parse
         );
         assert_eq!(
-            app.parts.lang.ask_preview(app.parts.tabs[0].buffer()),
+            app.parts
+                .lang
+                .ask_preview(app.parts.texts[&app.parts.panes[0]].buffer()),
             PreviewAsk::Asked
         );
     }
@@ -213,7 +217,7 @@ mod tests {
     #[test]
     fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
         let (mut app, _events) = with_tab("a.rs", "a\nb\nc\n");
-        let path = app.parts.tabs[0].buffer().path().to_owned();
+        let path = app.parts.panes[0].to_owned();
         let at = |line| Inlay {
             at: Cursor { line, column: 0 },
             label: format!("{line}").into(),

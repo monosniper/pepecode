@@ -1,17 +1,34 @@
-//! Вкладки и раскрытые каталоги в тексте сеанса проекта.
+//! Вкладки, тексты и раскрытые каталоги в тексте сеанса проекта.
 
-use crate::{editor::Tabs, files::Files, project::session::entry};
+use crate::{
+    editor::{Panes, Texts},
+    files::Files,
+    project::session::entry,
+};
 
-impl Tabs {
-    /// Вкладки в тексте сеанса: панели, кодировки, перенос строк, показанные, доля левой.
+impl Panes {
+    /// Вкладки в тексте сеанса: панели, показанные, доля левой.
     pub(crate) fn session_text(&self) -> Vec<u8> {
         let mut text = Vec::new();
-        let len = self.len();
         for (kind, right) in [("tab", false), ("side", true)] {
-            let span = self.panes().span(right, len);
-            let paths = self[span].iter().map(|editor| editor.buffer().path());
-            text.extend(paths.flat_map(|path| entry(kind, path)));
+            let span = self.sides().span(right, self.len());
+            text.extend(self.tabs()[span].iter().flat_map(|path| entry(kind, path)));
         }
+        for (kind, path) in [("shown", self.shown()), ("other", self.shown_other())] {
+            text.extend(path.into_iter().flat_map(|path| entry(kind, path)));
+        }
+        if self.sides().cut.is_some() {
+            text.extend(format!("share {}\n", self.sides().share).into_bytes());
+        }
+
+        text
+    }
+}
+
+impl Texts {
+    /// Тексты в тексте сеанса: кодировки, перенос строк.
+    pub(crate) fn session_text(&self) -> Vec<u8> {
+        let mut text = Vec::new();
         let encoded = (self.iter())
             .map(|editor| (editor.buffer().encoding(), editor.buffer().path()))
             .filter(|(encoding, _)| *encoding != pepe_core::Encoding::UTF8);
@@ -21,21 +38,6 @@ impl Tabs {
         }
         for (path, on) in self.wrap_states() {
             text.extend(entry(if on { "wrap on" } else { "wrap off" }, path));
-        }
-        let shown = [
-            ("shown", Some(self.active())),
-            ("other", self.panes().shown_other()),
-        ];
-        for (kind, index) in shown {
-            let editor = index.and_then(|index| self.get(index));
-            text.extend(
-                editor
-                    .into_iter()
-                    .flat_map(|editor| entry(kind, editor.buffer().path())),
-            );
-        }
-        if self.panes().cut.is_some() {
-            text.extend(format!("share {}\n", self.panes().share).into_bytes());
         }
 
         text

@@ -44,7 +44,7 @@ impl App {
         }
         let key = &pressed.logical;
         // Escape отменяет протяжку вкладки.
-        if self.parts.tabs.tab_drag().is_some() && *key == Key::Named(NamedKey::Escape) {
+        if self.parts.panes.tab_drag().is_some() && *key == Key::Named(NamedKey::Escape) {
             return self.cancel_tab_drag();
         }
         if *key == Key::Named(NamedKey::Escape) && self.cancel_tree_drag() {
@@ -95,7 +95,7 @@ impl App {
         }
         if ctrl && let Some(letter) = shortcut(key, pressed.physical) {
             // Удержание клавиши не ставит запись в очередь повторно.
-            if letter == 's' && !pressed.repeat && !self.parts.tabs.is_empty() {
+            if letter == 's' && !pressed.repeat && !self.parts.panes.is_empty() {
                 // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
                 // начинается с него заново, а ошибка записи видна в строке статуса.
                 self.parts.notice.clear();
@@ -128,14 +128,14 @@ impl App {
         if self.parts.chrome.setup_shown() {
             return self.setup_key(pressed);
         }
-        if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs) {
+        if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) {
             return self.welcome_key(key.clone(), pressed.repeat);
         }
         // Файл открывается: клавиша, набранная до его показа, правила бы прежний.
         if self.parts.busy.opening() {
             return self.show_notice(OPENING.into());
         }
-        if self.parts.files.browsing() {
+        if self.parts.panes.browsing() {
             return self.browse(pressed);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
@@ -164,7 +164,7 @@ impl App {
             // Alt+Shift+стрелка - вкладка в левую или правую панель.
             Key::Named(key @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) if shift && alt => {
                 self.move_tab_to_other_pane(
-                    self.parts.tabs.active(),
+                    self.parts.panes.active(),
                     Some(*key == NamedKey::ArrowRight),
                 );
             }
@@ -255,17 +255,17 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if pressed.mods.has(Mods::ALT) => self.git(crate::vcs::Git::ToggleBlame),
-            'a' if self.parts.files.browsing() && !self.parts.find.listing() => {
+            'a' if self.parts.panes.browsing() && !self.parts.find.listing() => {
                 self.parts.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.parts.files.browsing() && !shift && !self.parts.find.listing() => {
+            'c' | 'x' if self.parts.panes.browsing() && !shift && !self.parts.find.listing() => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.parts.files.browsing() && !shift && !self.parts.find.listing() => {
+            'v' if self.parts.panes.browsing() && !shift && !self.parts.find.listing() => {
                 self.paste_files()
             }
-            'z' | 'y' if self.parts.files.browsing() && !self.parts.find.listing() => {
+            'z' | 'y' if self.parts.panes.browsing() && !self.parts.find.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'c' if !shift && self.preview_copy() => {}
@@ -310,12 +310,12 @@ impl App {
             'w' if shift && !repeat => {
                 let own = self
                     .parts
-                    .tabs
-                    .panes()
-                    .own(self.parts.tabs.active(), self.parts.tabs.len());
+                    .panes
+                    .sides()
+                    .own(self.parts.panes.active(), self.parts.panes.len());
                 self.close_tabs(|index| own.contains(&index));
             }
-            'w' if !repeat => self.close(self.parts.tabs.active()),
+            'w' if !repeat => self.close(self.parts.panes.active()),
             _ => {}
         }
     }
@@ -327,9 +327,9 @@ impl App {
     pub(crate) fn refusal(&self, letter: char) -> Option<&'static str> {
         match () {
             _ if self.parts.chrome.setup_shown() => Some(UNDER_SETUP),
-            _ if self.parts.files.browsing() => Some(BROWSING),
+            _ if self.parts.panes.browsing() => Some(BROWSING),
             _ if self.parts.busy.opening() => Some(OPENING),
-            _ if self.parts.tabs.is_empty() => None,
+            _ if self.parts.panes.is_empty() => None,
             _ if matches!(letter, 'z' | 'y' | 'd') && !self.editable() => Some(NOT_EDITABLE),
             _ => None,
         }
@@ -339,7 +339,10 @@ impl App {
 impl App {
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(crate) fn exchange(&mut self, letter: char) {
-        let (true, Some(editor)) = (self.parts.board.ready(), self.parts.tabs.shown()) else {
+        let (true, Some(editor)) = (
+            self.parts.board.ready(),
+            self.parts.texts.at(self.parts.panes.shown()),
+        ) else {
             return;
         };
         match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
@@ -377,7 +380,7 @@ impl App {
     /// строка единственного курсора выделяется.
     pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
         self.parts.board.copy_lines(text);
-        match (cut, self.parts.tabs.shown()) {
+        match (cut, self.parts.texts.at(self.parts.panes.shown())) {
             (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
                 self.select_line(editor.cursor().line)
@@ -406,13 +409,13 @@ impl App {
             // Ответ, которого никто не ждёт.
             None => return,
         };
-        let now = self.parts.tabs.shown().map(place);
+        let now = self.parts.texts.at(self.parts.panes.shown()).map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
-                    && !self.parts.files.browsing()
+                    && !self.parts.panes.browsing()
                     && !self.parts.find.typing() =>
             {
                 let command = match asked.3 {
@@ -433,11 +436,16 @@ impl App {
     /// взята. J - по месту клавиши: сочетание не зависит от раскладки.
     pub(crate) fn caret_key(&mut self, pressed: &Pressed) -> bool {
         let busy = self.parts.chrome.setup_shown()
-            || crate::project::welcome::is_welcome(&self.parts.files, &self.parts.tabs)
+            || crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes)
             || self.parts.busy.opening()
-            || self.parts.files.browsing()
+            || self.parts.panes.browsing()
             || self.parts.find.listing();
-        let Some(editor) = self.parts.tabs.shown().filter(|_| !busy) else {
+        let Some(editor) = self
+            .parts
+            .texts
+            .at(self.parts.panes.shown())
+            .filter(|_| !busy)
+        else {
             return false;
         };
         let (ctrl, alt, shift) = (

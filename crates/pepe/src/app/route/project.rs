@@ -16,16 +16,14 @@ impl App {
     /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
     /// закрываются.
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.parts.tabs.any_dirty() {
+        if self.parts.texts.any_dirty() {
             let save = self.painter.key(pepe_ui::keys::Act::FileSave);
             return self.show_notice(Phrase::SaveBeforeProject(&save).to_string());
         }
         self.keep(crate::project::session::SaveTiming::Now);
-        let all: Vec<PathBuf> = (self.parts.tabs.iter())
-            .map(|editor| editor.buffer().path().to_owned())
-            .collect();
+        let all = self.parts.panes.tabs().to_vec();
         self.drop_tabs(&all);
-        self.parts.tabs.reset_panes();
+        self.parts.panes.reset_panes();
         self.hide_listing();
         self.close_setup();
         self.parts.history.clear();
@@ -88,13 +86,14 @@ impl App {
             && self.parts.session.is_read();
         let session = self.session().filter(|_| ready)?;
         let mut text = self.parts.files.session_text();
-        text.extend(self.parts.tabs.session_text());
+        text.extend(self.parts.panes.session_text());
+        text.extend(self.parts.texts.session_text());
         if self.split.panel == 0.0 {
             text.extend(b"hidden\n");
         }
         text.extend(crate::project::places::places_text(
             &self.parts.session,
-            &self.parts.tabs,
+            &self.parts.texts.ordered(self.parts.panes.tabs()),
         ));
 
         Some((session, text))
@@ -166,7 +165,7 @@ impl App {
         }
         self.parts.files.unfold_later(dirs);
         self.within(|parts| &mut parts.files, |files, fx| files.unfold(fx));
-        let fresh = self.parts.tabs.is_empty() && !self.parts.busy.opening();
+        let fresh = self.parts.panes.is_empty() && !self.parts.busy.opening();
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());
         tabs.extend(sides);
@@ -175,10 +174,10 @@ impl App {
             cut,
             other: other.filter(|_| fresh),
             share: share.filter(|_| fresh),
-            encodings,
         };
-        self.parts.tabs.resume(tabs.clone(), layout);
-        self.parts.tabs.resume_wraps(wraps);
+        self.parts.panes.resume(tabs.clone(), layout);
+        self.parts.file_ops.resume_encodings(encodings);
+        self.parts.texts.resume_wraps(wraps);
         let how = crate::editor::jump::JumpOptions {
             skip_history: true,
             ..Default::default()

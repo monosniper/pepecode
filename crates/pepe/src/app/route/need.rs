@@ -99,7 +99,7 @@ impl App {
     /// Делает снова действие, которому не хватало установленного.
     pub(crate) fn again(&mut self, again: Again) {
         match again {
-            Again::Reread(path) if self.parts.tabs.index_of(&path).is_some() => {
+            Again::Reread(path) if self.parts.panes.index_of(&path).is_some() => {
                 self.reread_view(path)
             }
             Again::Unpack(path) => self.unpack_archive(path),
@@ -177,7 +177,7 @@ impl App {
     /// Окружение проверено: нехватки открытого проекта и его вкладок спрашиваются.
     pub(crate) fn needs_surveyed(&mut self) {
         self.need_git();
-        let open: HashSet<Language> = (0..self.parts.tabs.len())
+        let open: HashSet<Language> = (0..self.parts.panes.len())
             .filter_map(|index| self.language(index))
             .collect();
         for language in open {
