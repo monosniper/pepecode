@@ -60,7 +60,7 @@ impl Parse {
     }
 
     /// Вкладки файла `path` больше нет: копия и всё известное о его тексте забываются.
-    pub(crate) fn forget_file(&mut self, path: &Path) {
+    fn forget_file(&mut self, path: &Path) {
         self.docs.remove(path);
         self.asked.remove(path);
         self.text_facts.remove(path);
@@ -129,6 +129,8 @@ impl crate::app::Component for Parse {
             ParseMsg::Restart => self.restart(fx),
             ParseMsg::Color { files, from_tabs } => self.color(files, from_tabs, cx, fx),
             ParseMsg::FileColored(path, colors) => colored(path, colors, fx),
+            ParseMsg::Moved(path) => self.forget_file(&path),
+            ParseMsg::Answered(..) => {}
         }
     }
 

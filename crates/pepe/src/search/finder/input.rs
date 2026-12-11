@@ -157,6 +157,7 @@ impl crate::app::Component for Search {
                 self.mark_stale();
                 self.files_moved(batch, cx, fx);
             }
+            Fact::ProjectClosing => self.forget_project(),
             _ => {}
         }
     }
@@ -484,8 +485,7 @@ impl Search {
         });
     }
 
-    /// Ctrl+нажатие в предпросмотре: показанный файл открывается насовсем на месте `at`,
-    /// окошко закрывается.
+    /// Ctrl+нажатие в предпросмотре: показанный файл - насовсем на месте `at`, окошко закрыто.
     fn leave(&mut self, at: Cursor, fx: &mut Fx<Self>) {
         let Some(path) = self.find.shown.clone().filter(|_| self.grepping()) else {
             return;

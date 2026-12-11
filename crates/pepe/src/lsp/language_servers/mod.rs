@@ -953,6 +953,13 @@ impl crate::app::Component for Servers {
             }
             Fact::Resync => self.stale(None),
             Fact::Reset(part) => self.needing.forget(*part),
+            // Проект закрывается (C9 шаг 14): серверы его останавливаются. Сервер живёт, пока
+            // открыт проект: закрытие последней вкладки языка его не останавливает.
+            Fact::ProjectClosing => {
+                self.services.clear();
+                self.deferred_start.clear();
+                self.root = None;
+            }
             _ => {}
         }
         for path in synced {

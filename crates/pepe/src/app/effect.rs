@@ -104,6 +104,8 @@ pub(crate) enum Fact {
     },
     /// Перемены на диске разобраны; `bool` - часть событий потеряна, всё могло смениться.
     DiskChanged(DiskEventBatch, bool),
+    /// Проект закрывается: открытое в нём забывается.
+    ProjectClosing,
     /// Открыт проект с этим корнем.
     ProjectOpened(PathBuf),
     /// Всё на диске могло смениться (переключена ветка, поставлен git): ответы устарели,
@@ -362,8 +364,12 @@ impl<C: Listed> Fx<C> {
     }
 
     /// То же, итог потока - одно событие.
-    pub(crate) fn legacy_background(&mut self, job: impl FnOnce() -> Event + Send + 'static) {
-        self.spawn("фоновая работа", move |proxy| {
+    pub(crate) fn legacy_background(
+        &mut self,
+        name: &'static str,
+        job: impl FnOnce() -> Event + Send + 'static,
+    ) {
+        self.spawn(name, move |proxy| {
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(job());
         });
@@ -408,8 +414,6 @@ pub(crate) enum Effect {
     Paint(PaintOp),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// Открыть проект в этом окне.
-    SwitchProject(PathBuf),
 }
 
 impl App {
@@ -438,7 +442,6 @@ impl App {
                 self.redraw();
             }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::SwitchProject(root) => self.switch_project(root),
         }
     }
 }

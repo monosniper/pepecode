@@ -199,9 +199,16 @@ impl Panes {
         self.publish(fx);
     }
 
-    /// Вкладок нет: панель одна, показанная - первая.
-    pub(crate) fn reset_panes(&mut self) {
-        (self.active, self.sides.cut) = (0, None);
+    /// Проект закрывается: вкладок и раскладки прошлого сеанса нет, панель одна, область
+    /// открыта.
+    fn close_project(&mut self, fx: &mut Fx<Self>) {
+        self.tabs.clear();
+        (self.active, self.sides.cut, self.top, self.drag) = (0, None, 0, None);
+        (self.resumed, self.order_cut, self.order_other) = (None, None, None);
+        self.order.clear();
+        self.covered = false;
+        self.announce(fx);
+        fx.redraw();
     }
 
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
@@ -479,6 +486,7 @@ impl crate::app::Component for Panes {
         match fact {
             Fact::Frame => self.lay(cx),
             Fact::Closed { path, .. } => self.closed(path, fx),
+            Fact::ProjectClosing => self.close_project(fx),
             Fact::Resynced(state) => {
                 self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
                 let gone: Vec<PathBuf> = (self.tabs.iter())

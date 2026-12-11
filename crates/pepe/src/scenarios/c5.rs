@@ -18,18 +18,17 @@ mod tests {
     const READ: &str = "перечитать файл";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("выход")
-    ///   - to(Guard, Session, "Exit")
-    ///     - to(Session, Texts, "Keep")
-    ///       - to(Texts, Session, "Answered")
-    ///     - to(Session, Panes, "Keep")
-    ///       - to(Panes, Session, "Answered")
-    ///     - to(Session, Files, "Keep")
-    ///       - to(Files, Session, "Answered")
-    ///     - to(Session, Layout, "Keep")
-    ///       - to(Layout, Session, "Answered")
-    ///         - spawn(Session, "запись сеанса")
-    ///         - window(Session, "Exit")
+    /// - legacy("запись сеанса")
+    ///   - to(Session, Texts, "Keep")
+    ///     - to(Texts, Session, "Answered")
+    ///   - to(Session, Panes, "Keep")
+    ///     - to(Panes, Session, "Answered")
+    ///   - to(Session, Files, "Keep")
+    ///     - to(Files, Session, "Answered")
+    ///   - to(Session, Layout, "Keep")
+    ///     - to(Layout, Session, "Answered")
+    ///       - spawn(Session, "запись сеанса")
+    ///       - window(Session, "Exit")
     const TRACE_1: &str = r#"
 - to(Цикл, Guard, "Close")
   - to(Guard, Popup, "Ask")
@@ -48,7 +47,8 @@ mod tests {
     - fact(Texts, "Saved")
       - spawn(Session, "восстановление")
   - to(Disk, Guard, "Written")
-    - legacy("выход")
+    - to(Guard, Session, "Exit")
+      - legacy("запись сеанса")
 "#;
 
     const TRACE_2: &str = r#"

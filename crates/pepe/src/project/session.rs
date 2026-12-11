@@ -12,9 +12,15 @@ use std::{
 
 use winit::{dpi::PhysicalSize, window::WindowAttributes};
 
+use pepe_ui::keys::Act;
+
+use crate::app::{Cx, Fx};
+use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::texts::msg::TextsMsg;
+use crate::files::msg::FilesMsg;
 use crate::infra::util::{STATE, read_regular};
 use crate::project::places::Placement;
+use crate::text::Phrase;
 
 /// Как часто редактор записывает размер окна и сеанс проекта, если они менялись.
 pub(crate) const KEEP: Duration = Duration::from_secs(2);
@@ -188,6 +194,10 @@ pub(crate) struct Session {
     pub(super) places: Vec<(PathBuf, Placement)>,
     /// Корень открытого проекта; пустой - проекта нет.
     pub(super) root: PathBuf,
+    /// Проект закрывается: места закрытых файлов не пишутся до открытия следующего.
+    leaving: bool,
+    /// Открытые тексты и есть ли в них правки (копия фактов `Texts`).
+    dirty: HashMap<PathBuf, bool>,
     /// Открытые меню проекта и недавнего по билету.
     pub(super) asked: Pending<crate::project::menu::Asked>,
 }
@@ -207,8 +217,25 @@ impl Default for Session {
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
             places: Vec::new(),
             root: PathBuf::new(),
+            leaving: false,
+            dirty: HashMap::new(),
             asked: Pending::default(),
         }
+    }
+}
+
+impl Session {
+    /// Проект `root` открывается в этом окне: с несохранёнными правками - отказ с подсказкой
+    /// сохранить; без них сеанс прежнего пишется сразу, затем `Files` открывает новый.
+    pub(super) fn switch(&mut self, root: PathBuf, cx: &Cx, fx: &mut Fx<Session>) {
+        if self.dirty.values().any(|&dirty| dirty) {
+            let save = cx.measure.key(Act::FileSave);
+            return fx.to(NoticeMsg::Show(
+                Phrase::SaveBeforeProject(&save).to_string(),
+            ));
+        }
+        keep(SaveTiming::Now, fx);
+        fx.to(FilesMsg::OpenProject(root));
     }
 }
 
@@ -269,7 +296,7 @@ impl Session {
     }
 
     /// Срок отложенной проверки состояния окна и сеанса.
-    pub(crate) fn keep_due(&self) -> Option<Instant> {
+    fn keep_due(&self) -> Option<Instant> {
         self.keep_due.then(|| self.checked_at + KEEP)
     }
 
@@ -307,6 +334,12 @@ pub(crate) fn kept_window(attributes: WindowAttributes) -> WindowAttributes {
 /// Имя срока в трассе.
 const KEEP_DEADLINE: &str = "запись сеанса";
 
+/// Окно и сеанс пишутся сразу: `Now` - смена проекта, `Exit` - выход, окно закрывается.
+fn keep(when: SaveTiming, fx: &mut Fx<Session>) {
+    // мост: Т14б
+    fx.legacy("запись сеанса", move |app| app.keep(when));
+}
+
 impl crate::app::Component for Session {
     const PART: crate::app::Part = crate::app::Part::Session;
     type Msg = crate::project::welcome::Project;
@@ -317,20 +350,45 @@ impl crate::app::Component for Session {
         match msg {
             Project::Menu { at } => self.project_menu(at, cx, fx),
             Project::RecentMenu { index, at } => self.recent_menu(index, at, cx, fx),
-            Project::Answered(ticket, answer) => self.answered(ticket, answer, fx),
-            msg => self.receive(msg, fx),
+            Project::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
+            Project::Exit => keep(SaveTiming::Exit, fx),
+            msg => self.receive(msg, cx, fx),
         }
     }
 
-    /// Место закрытого текста помнится и встаёт при его следующем открытии.
+    /// Место закрытого текста помнится и встаёт при его следующем открытии; правки открытых
+    /// текстов - для отказа сменить проект; проект закрыт - корня и мест нет, сеанс не прочитан;
+    /// открыт - недавние, сохранённое после сбоя, прошлый сеанс.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
+        use crate::app::Fact;
         match fact {
-            crate::app::Fact::Opened(doc) => {
+            Fact::Opened(doc) | Fact::Edited { doc, .. } => {
+                self.dirty.insert(doc.path.clone(), doc.dirty);
+            }
+            Fact::Saved { path, clean, .. } => {
+                self.dirty.insert(path.clone(), !clean);
+            }
+            Fact::Resynced(state) => {
+                let docs = state.docs.iter();
+                self.dirty = docs.map(|doc| (doc.path.clone(), doc.dirty)).collect();
+            }
+            Fact::ProjectClosing => {
+                (self.root, self.leaving, self.session_read) = (PathBuf::new(), true, false);
+                self.forget_places();
+            }
+            Fact::ProjectOpened(root) => {
+                self.leaving = false;
+                self.opened(root, fx);
+            }
+            _ => {}
+        }
+        match fact {
+            Fact::Opened(doc) => {
                 if let Some(placement) = self.placement(&doc.path) {
                     fx.to(TextsMsg::Place {
                         path: doc.path.clone(),
@@ -339,17 +397,22 @@ impl crate::app::Component for Session {
                     });
                 }
             }
-            crate::app::Fact::Closed {
+            Fact::Closed {
                 path, placement, ..
-            } => self.remember(path, placement.clone()),
+            } => {
+                self.dirty.remove(path);
+                if !self.leaving {
+                    self.remember(path, placement.clone());
+                }
+            }
             // Записанное без правок после снимка: сохранённое после сбоя больше не нужно.
-            crate::app::Fact::Saved {
+            Fact::Saved {
                 path, clean: true, ..
             } => {
                 let saved = crate::project::rescue::Rescue::Saved(vec![path.clone()]);
                 self.rescued(saved, fx);
             }
-            crate::app::Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }

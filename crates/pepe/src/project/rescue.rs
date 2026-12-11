@@ -16,6 +16,9 @@ use crate::project::{
     session::Session,
 };
 
+/// Поток поиска сохранённого после сбоя.
+const RESCUE_THREAD: &str = "поиск спасённого";
+
 impl Session {
     /// Каталог восстановления открытого проекта.
     pub(crate) fn rescue_dir(&self) -> Option<PathBuf> {
@@ -31,7 +34,7 @@ impl Session {
             return;
         };
         let root = self.root.clone();
-        fx.legacy_background(move || {
+        fx.legacy_background(RESCUE_THREAD, move || {
             Event::Project(ProjectEvent::RescueFound(root, rescue_files::read(&dir)))
         });
     }
@@ -111,8 +114,7 @@ mod tests {
             pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap()),
         );
         app.parts.session.rescue_home = Some(home.join("recovery"));
-        app.parts.files.open_project(home.to_path_buf());
-        app.project(crate::project::welcome::Project::Opened(home.to_path_buf()));
+        app.send(crate::files::msg::FilesMsg::OpenProject(home.to_path_buf()));
         app.parts
             .texts
             .apply(app.parts.panes.get(0), Command::Insert("правка ".into()));

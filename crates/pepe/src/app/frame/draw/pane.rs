@@ -91,9 +91,9 @@ pub(super) fn editor(
         );
     }
     let shown = editor.map(|editor| editor.buffer().path());
-    let info = (parts.hints.hint_info())
+    let info = (parts.info.as_ref())
         .filter(|info| Some(info.file.as_path()) == shown && popup.menu().is_none());
-    let tip = (parts.diag.problem_tip()).filter(|_| popup.menu().is_none() && editor.is_some());
+    let tip = (parts.tip.as_ref()).filter(|_| popup.menu().is_none() && editor.is_some());
     hover::paint_info(painter, &mut pane, scale, (info, tip), scene.info_at);
     if let Some((label, active, hint, at)) = &scene.signature {
         painter.signature_tip(&mut pane, scale, *at, (label, active.clone()), hint);

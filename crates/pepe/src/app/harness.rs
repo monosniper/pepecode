@@ -594,6 +594,7 @@ mod bench {
         allowed: Vec<&'static str>,
         clipboard: Option<String>,
         pressed: Vec<String>,
+        recent: Vec<PathBuf>,
     }
 
     impl Scene {
@@ -614,6 +615,7 @@ mod bench {
                 allowed: Vec::new(),
                 clipboard: None,
                 pressed: Vec::new(),
+                recent: Vec::new(),
             }
         }
 
@@ -687,6 +689,12 @@ mod bench {
         /// корень.
         pub fn session(mut self, text: &str) -> Self {
             self.session = text.to_owned();
+            self
+        }
+
+        /// Недавние проекты у `Session` (каталоги могут не существовать).
+        pub fn recent(mut self, roots: &[&str]) -> Self {
+            self.recent = roots.iter().map(PathBuf::from).collect();
             self
         }
 
@@ -917,10 +925,16 @@ mod bench {
             for (path, placement) in scene.placements {
                 resume.places.push((at(&path), placement));
             }
+            let recent: Vec<(PathBuf, String)> = (scene.recent.iter())
+                .map(|root| (root.clone(), root.display().to_string()))
+                .collect();
             self.event(None, |app| {
+                if !recent.is_empty() {
+                    app.send(crate::project::welcome::Project::Recent(recent));
+                }
                 if let Some(root) = &root {
-                    // Поток прошлого сеанса старого пути - его ответ; корень читает `Files`.
-                    app.switch_project(root.clone());
+                    app.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
+                    // Прошлый сеанс - по обстановке, а не потоком с диска машины.
                     let read = Event::Project(ProjectEvent::SessionRead(resume));
                     app.on_user_event(read);
                 }
@@ -928,9 +942,13 @@ mod bench {
                     app.send(NeedMsg::Survey);
                 }
             });
-            // Проверка окружения - только по обстановке: поток проверки машины в прогоне не идёт.
+            // Проверка окружения и прошлый сеанс - только по обстановке: потоки проверки машины
+            // и чтения сеанса с её диска в прогоне не идут.
             let rig = self.rig.as_mut().expect("прогон");
-            (rig.jobs).retain(|(job, _)| (job.part, job.name) != (Part::Need, SURVEY));
+            (rig.jobs).retain(|(job, _)| {
+                ![(Part::Need, SURVEY), (Part::Session, SESSION_READ)]
+                    .contains(&(job.part, job.name))
+            });
             if let Some(present) = &scene.tools {
                 let needs = environment(claude, servers, present);
                 self.event(None, |app| app.send(NeedMsg::Surveyed(needs)));
@@ -1517,6 +1535,8 @@ mod bench {
 
     /// Поток проверки окружения `Need`.
     const SURVEY: &str = "проверка окружения";
+    /// Поток чтения прошлого сеанса.
+    const SESSION_READ: &str = "чтение сеанса";
 
     /// Проверка окружения с командой чата `claude`, где есть только программы `present` и
     /// грамматики; серверов, которые ставит редактор, нет.

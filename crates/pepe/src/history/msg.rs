@@ -14,10 +14,16 @@ pub(crate) enum HistoryMsg {
     Left(PathBuf, Cursor),
     /// Шаг назад (`backward`) или вперёд по истории от показанного места.
     Step { backward: bool },
+    /// Путь `old` переехал в `new`: места под ним ведут по новому (старый путь до
+    /// `Fact::Moved`, Т6б).
+    Moved(PathBuf, PathBuf),
+    /// Ответ по билету: вопросов он не задаёт, ответ отбрасывается.
+    #[expect(dead_code, reason = "вопросов не задаёт")]
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for HistoryMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(HistoryMsg::Answered(ticket, answer))
     }
 }

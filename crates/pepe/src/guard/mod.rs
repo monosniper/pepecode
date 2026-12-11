@@ -16,7 +16,7 @@ use crate::chrome::{
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};
 use crate::paint::Focus;
-use crate::project::session::SaveTiming;
+use crate::project::msg::Project;
 use crate::text::{Text, t};
 use msg::{GuardMsg, Scope};
 
@@ -242,10 +242,9 @@ impl Guard {
     }
 }
 
-/// Выход: сеанс и окно пишутся сразу, окно закрывается - старым путём сеанса.
+/// Выход: сеанс и окно пишет `Session`, окно закрывается.
 fn leave(fx: &mut Fx<Guard>) {
-    // мост: Т14б
-    fx.legacy("выход", |app| app.keep(SaveTiming::Exit));
+    fx.to(Project::Exit);
 }
 
 impl crate::app::Component for Guard {

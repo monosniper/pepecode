@@ -19,6 +19,7 @@
 | `Restart` | - | Need | поставлены грамматики: поток подсветки заново, тексты подсвечиваются снова (`restart_highlighting`, C23) |
 | `Color` | `files: Vec<PathBuf>, from_tabs: bool` | Search, Nav | цвета кусков кода (C16, C10) |
 | `FileColored` | `PathBuf, Arc<Colors>` | поток цветов файлов (свой, запущен на `Color`) | ответ на `Color` -> `SearchMsg::Colored`, `PopupMsg::Recolor` |
+| `Moved` | `PathBuf` | старый путь до `Fact::Moved` (Т6б) | файл ушёл с пути: известное о нём забыто (issues И103) |
 
 Пишет: `SearchMsg::Colored`, `PopupMsg::Recolor` (служба), `NoticeMsg::Fail`. Фактов не пишет. Адресаты (К14): Search - 1.
 Слушает: `Opened`, `Edited`, `Closed`, `Moved`, `Resynced` (копии текстов, 3.10: сверка без событийных реакций), `Configured` (`languages` - язык копий заново), `Reset`.

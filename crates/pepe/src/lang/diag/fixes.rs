@@ -454,7 +454,9 @@ mod tests {
         app.edit_shown(place, ScrollAfter::Stay);
         app.send(DiagMsg::OfferFixes);
         assert!(
-            app.parts.nav.nav_hint().is_some(),
+            crate::app::component::Has::<crate::lang::nav::Nav>::part(&app.parts)
+                .nav_hint()
+                .is_some(),
             "без сервера - подсказка"
         );
         let (mut app, command) = serving("<?php\nnew B;\n", Cursor { line: 1, column: 0 });
