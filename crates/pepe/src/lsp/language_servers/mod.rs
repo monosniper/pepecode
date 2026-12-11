@@ -296,19 +296,6 @@ pub(crate) struct Servers {
 }
 
 impl Servers {
-    /// Запущенный сервер языка `language`.
-    fn of(&mut self, language: Language) -> Option<&mut Service> {
-        let command = self.provided.get(&language.module())?;
-
-        self.services.get_mut(command)
-    }
-
-    /// Запущенный сервер языка `language`, готовый к вопросам; `scan` - и закончивший первый
-    /// скан проекта.
-    fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
-        (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
-    }
-
     /// Копия - новая (`changes` - `None`) или после правок `changes`.
     fn held(&mut self, doc: &Doc, changes: Option<&[Change]>) {
         match (self.docs.get_mut(&doc.path), changes) {
@@ -430,21 +417,8 @@ impl Servers {
     }
 
     #[cfg(test)]
-    pub(crate) fn asking(&self) -> bool {
-        (self.services.values()).any(|service| !service.asked.is_empty())
-    }
-
-    #[cfg(test)]
     pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
         self.indexed = indexed;
-    }
-
-    /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
-    /// не отвечать на них.
-    pub(crate) fn cancel(&mut self, stale: impl Fn(&PendingRequest) -> bool) {
-        for service in self.services.values_mut() {
-            service.cancel(&stale);
-        }
     }
 }
 
@@ -563,6 +537,9 @@ impl Servers {
                 fx.answer(asker, ServersAnswer::Target(file, revision, word, found));
             }
             Some(Answer::Info(asked, hover)) => fx.answer(asker, ServersAnswer::Info(asked, hover)),
+            Some(Answer::Completed(file, revision, items)) => {
+                fx.answer(asker, ServersAnswer::Completed(file, revision, items));
+            }
             Some(Answer::Signature(asked, help)) => {
                 fx.answer(asker, ServersAnswer::Signature(asked, help));
             }
@@ -895,6 +872,7 @@ impl crate::app::Component for Servers {
                 asker,
                 fresh,
             } => self.asked(*question, scan, (asker, fresh), cx, fx),
+            ServersMsg::Cancel { kind, ticket } => self.withdrawn(kind, ticket),
             ServersMsg::Answered(ticket, answer) => {
                 self.need_answered(ticket, answer, cx, fx);
             }

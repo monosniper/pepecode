@@ -10,8 +10,6 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("дополнение")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -19,7 +17,6 @@ mod tests {
     - to(Texts, Notice, "Clear")
     - fact(Texts, "Edited")
     - fact(Texts, "Caret")
-      - legacy("дополнение")
 "#;
 
     const TRACE_2: &str = r#"

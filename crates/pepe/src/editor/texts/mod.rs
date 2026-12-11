@@ -470,6 +470,7 @@ impl Texts {
             tall: false,
             places: None,
             filter: None,
+            completing: None,
         };
         let on = match self.wraps(&path, cx.settings.wrap) {
             true => vec![Act::ViewWrap],

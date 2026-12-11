@@ -1,37 +1,43 @@
 //! Вставка варианта дополнения: правки сервера в других местах и замена слова у курсора.
 
-use pepe_core::{Cursor, Editor};
+use pepe_core::{Cursor, Snapshot};
 
 use super::{Completing, Item, moved, word_end};
 
 /// Правка текста: начало, конец, новый текст.
-pub(crate) type Edit = (Cursor, Cursor, String);
+type Edit = (Cursor, Cursor, String);
 
 /// Вставка варианта: все правки с конца файла к началу, начало вставленного слова и его текст.
-pub(crate) struct Insertion {
-    pub(crate) all: Vec<Edit>,
-    pub(crate) word: Cursor,
-    pub(crate) text: String,
+pub(super) struct Insertion {
+    pub(super) all: Vec<Edit>,
+    pub(super) word: Cursor,
+    pub(super) text: String,
 }
 
 /// Правка сервера задевает заменяемое слово.
-pub(crate) struct Clash;
+pub(super) struct Clash;
 
-/// Вставка варианта `item` списка `completing` в текст `editor`; `None` - курсор ушёл со
-/// строки списка или файл другой.
-pub(crate) fn insertion(
-    editor: &Editor,
+/// Вставка варианта `item` списка `completing` в текст `snapshot` с курсором `cursor`; `None` -
+/// курсор ушёл со строки списка или файл другой.
+pub(super) fn insertion(
+    snapshot: &Snapshot,
+    cursor: Cursor,
     completing: &Completing,
     item: &Item,
 ) -> Option<Result<Insertion, Clash>> {
-    let cursor = editor.cursor();
-    if editor.buffer().path() != completing.file || cursor.line != completing.line {
+    if snapshot.path() != completing.file || cursor.line != completing.line {
         return None;
     }
     // Позиции сервера - в единицах UTF-16. Правки в других местах (импорт класса) идут
     // с конца файла к началу: место каждой следующей ими не сдвигается, а заменяемое слово
     // сдвигается правками перед ним.
-    let chars = |at: Cursor| crate::lsp::cursor(editor.buffer(), at.line, at.column);
+    let chars = |at: Cursor| Cursor {
+        line: at.line,
+        column: match at.line < snapshot.line_count() {
+            true => crate::lsp::column(&snapshot.line(at.line), at.column),
+            false => at.column,
+        },
+    };
     let from = (item.from).map(|units| {
         chars(Cursor {
             line: cursor.line,
@@ -48,15 +54,13 @@ pub(crate) fn insertion(
         line: cursor.line,
         column: from.unwrap_or(completing.start).min(cursor.column),
     };
+    let line = snapshot.line(cursor.line);
     // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
-    let typed = editor.buffer().line(word.line, 0..word.column);
+    let typed: String = line.chars().take(word.column).collect();
     if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
         word.column -= 1;
     }
     // Вариант заменяет слово целиком: и набранное начало, и хвост справа от курсора.
-    let line = editor
-        .buffer()
-        .line(cursor.line, 0..editor.buffer().line_len(cursor.line));
     let end = Cursor {
         line: cursor.line,
         column: word_end(&line, cursor.column),

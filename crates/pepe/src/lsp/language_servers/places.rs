@@ -36,7 +36,9 @@ impl Servers {
         }
         // Прежний вопрос о местах, какому бы серверу он ни был задан, отменяется; остальные
         // ожидаемые ответы (токены, иерархия, подсказки) остаются.
-        self.cancel(|asked| matches!(asked, PendingRequest::Places(..)));
+        for service in self.services.values_mut() {
+            service.cancel(|asked| matches!(asked, PendingRequest::Places(..)));
+        }
         if let Some((_, before)) = self.wanted.take() {
             gone(before, fx);
         }

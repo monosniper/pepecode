@@ -40,6 +40,7 @@ impl Session {
             tall: true,
             places: None,
             filter: None,
+            completing: None,
         };
         let (ticket, asker) = fx.ask::<Popup>();
         self.asked.wait(ticket, Asked::Projects { roots, open });

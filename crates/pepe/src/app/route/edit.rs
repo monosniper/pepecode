@@ -1,6 +1,6 @@
 //! Маршрутизация команд редактору: правка, прокрутка, переходы, раскладка, поле ввода.
 
-use pepe_core::{Command, Editor};
+use pepe_core::Command;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
@@ -30,26 +30,6 @@ impl App {
             command,
             scroll,
         });
-    }
-
-    /// Правка показанного текста по его номеру (`On::At`) от старого пути дополнения, исправлений
-    /// и замены; `true` - текст сменился.
-    pub(crate) fn edit_at(&mut self, command: Command, scroll: ScrollAfter) -> bool {
-        let Some(buffer) = self.parts.texts.shown().map(Editor::buffer) else {
-            return false;
-        };
-        let (path, revision) = (buffer.path().to_owned(), buffer.revision());
-        self.acted();
-        self.send(TextsMsg::Apply {
-            on: On::At {
-                path: path.clone(),
-                revision,
-            },
-            command,
-            scroll,
-        });
-
-        (self.parts.texts.get(&path)).is_some_and(|editor| editor.buffer().revision() != revision)
     }
 }
 

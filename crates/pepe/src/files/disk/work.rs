@@ -42,6 +42,7 @@ const ENCODING: MenuView = MenuView {
     tall: false,
     places: None,
     filter: None,
+    completing: None,
 };
 
 impl Disk {
