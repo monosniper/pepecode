@@ -11,6 +11,7 @@ use crate::{
     app::{App, Cx, Fx},
     chrome::setup::{
         Setup,
+        msg::SetupMsg,
         setting_change::Change,
         settings_dialog::{
             CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, form_frame,
@@ -121,8 +122,8 @@ impl App {
         let rows = self.setup_rows(section);
         let (_, view) = self.setup_extent(scale, &rows, area);
         let span = match section {
-            KEYS => (self.keys_view())
-                .and_then(|view| self.painter.keys_span(scale, &view, view.picked?)),
+            KEYS => (self.parts.setup.keys_view(self.parts.config.settings()))
+                .and_then(|view| paint::keys_span(scale, &view, view.picked?)),
             _ => self.painter.form_span(scale, (&rows, 0, picked), area),
         };
         if let Some((from, to)) = span {
@@ -155,8 +156,8 @@ impl App {
         rows: &[paint::Field<RowAction>],
         area: paint::Area,
     ) -> (f32, f32) {
-        match self.keys_view() {
-            Some(keys) => self.painter.keys_extent(scale, &keys, area),
+        match self.parts.setup.keys_view(self.parts.config.settings()) {
+            Some(keys) => paint::keys_extent(scale, &keys, area),
             None => self.painter.form_extent(scale, (rows, 0), area),
         }
     }
@@ -215,7 +216,7 @@ impl App {
             self.redraw();
         }
         match spot {
-            Some(Spot::Keys(spot)) => self.keys_click(spot),
+            Some(spot @ Spot::Keys(_)) => self.send(SetupMsg::Click(spot)),
             Some(Spot::Section(section)) => self.open_setup(section),
             Some(Spot::Row(row, part)) => {
                 self.parts.setup.pick_setup_row(section, row);

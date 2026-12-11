@@ -7,21 +7,10 @@ use std::path::{Path, PathBuf};
 
 use pepe_ui::keys::Act;
 
-use crate::app::ask::Asker;
-use crate::chrome::popup::{Popup, msg::Question};
+use crate::chrome::popup::msg::Question;
 use crate::files::file_ops::msg::Transfer;
 use crate::paint::{self, Focus, Role};
 use crate::text::{Phrase, Text, t};
-
-/// Кому ответ окошка: спросивший по билету; у окошка старого пути (спросивший ещё без
-/// сообщений) - данные вопроса, ответ - мост владельца в `Popup`.
-#[derive(Debug)]
-pub(crate) enum Ask {
-    /// Спросивший сообщением: ответ по билету.
-    Asker(Asker<Popup>),
-    /// Сбросить все сочетания вкладки "Клавиши".
-    ResetKeys,
-}
 
 /// Кнопки окошка несохранённых правок.
 const DISCARD: usize = 0;

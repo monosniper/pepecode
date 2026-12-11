@@ -252,7 +252,7 @@ impl App {
                 row,
                 self.setup_rows(section),
                 settings_dialog::settings_file(),
-                self.keys_view(),
+                (self.parts.setup).keys_view(self.parts.config.settings()),
             )
         })
     }

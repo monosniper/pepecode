@@ -167,25 +167,25 @@ fn column(frame: Frame, scale: f32) -> (f32, f32) {
     (frame.left, frame.column.min(COLUMN * scale))
 }
 
+/// Высота прокручиваемого списка вкладки `view` и видимая его часть в модалке `area`.
+pub fn keys_extent(scale: f32, view: &KeysView, area: Area) -> (f32, f32) {
+    let frame = super::layout::frame(area.width, scale);
+
+    (
+        plan(view, scale).1,
+        area.height as f32 - frame.body - pinned(scale),
+    )
+}
+
+/// Отрезок списка, видный целиком, когда видна строка `line` с полями 8.
+pub fn keys_span(scale: f32, view: &KeysView, line: usize) -> Option<(f32, f32)> {
+    let (places, _) = plan(view, scale);
+    let (top, tall) = *places.get(line)?;
+
+    Some((top - 8.0 * scale, top + tall + 8.0 * scale))
+}
+
 impl Painter {
-    /// Высота прокручиваемого списка вкладки `view` и видимая его часть в модалке `area`.
-    pub fn keys_extent(&mut self, scale: f32, view: &KeysView, area: Area) -> (f32, f32) {
-        let frame = super::layout::frame(area.width, scale);
-
-        (
-            plan(view, scale).1,
-            area.height as f32 - frame.body - pinned(scale),
-        )
-    }
-
-    /// Отрезок списка, видный целиком, когда видна строка `line` с полями 8.
-    pub fn keys_span(&mut self, scale: f32, view: &KeysView, line: usize) -> Option<(f32, f32)> {
-        let (places, _) = plan(view, scale);
-        let (top, tall) = *places.get(line)?;
-
-        Some((top - 8.0 * scale, top + tall + 8.0 * scale))
-    }
-
     /// Рисует вкладку `view` на холсте содержимого модалки, список сдвинут вверх на `scroll`.
     pub(super) fn keys(
         &mut self,

@@ -13,10 +13,10 @@ use std::collections::VecDeque;
 use pepe_ui::keys::Act;
 use winit::dpi::PhysicalPosition;
 
-use crate::app::ask::Ticket;
+use crate::app::ask::{Asker, Ticket};
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::popup::menu::{Kind, Menu, keys::MenuStep};
-use crate::chrome::popup::modal::{Ask, ModalAction, drag::pulled, key};
+use crate::chrome::popup::modal::{ModalAction, drag::pulled, key};
 use crate::editor::pointer::Clicks;
 use crate::keymap::msg::KeymapMsg;
 use crate::paint::{self, Focus, ModalSpot};
@@ -46,7 +46,7 @@ pub(crate) struct Popup {
 struct Modal {
     question: Question,
     focus: paint::Focus,
-    ask: Ask,
+    asker: Asker<Popup>,
 }
 
 impl Modal {
@@ -106,7 +106,7 @@ impl Component for Popup {
                 question,
                 focus,
                 asker,
-            } => self.ask(*question, focus, Ask::Asker(asker), fx),
+            } => self.ask(*question, focus, asker, fx),
             PopupMsg::Dismiss(ticket) => self.dismissed(ticket, fx),
             PopupMsg::ModalKey(act) => self.modal_key(act, fx),
             PopupMsg::ModalPress(spot) => self.modal_press(spot, fx),
@@ -131,9 +131,9 @@ impl Component for Popup {
             self.menu = None;
             fx.redraw();
         }
-        let asked = |ask: &Ask| matches!(ask, Ask::Asker(asker) if asker.is_from(*part));
-        self.waiting.retain(|modal| !asked(&modal.ask));
-        if self.modal.as_ref().is_some_and(|modal| asked(&modal.ask)) {
+        let asked = |modal: &Modal| modal.asker.is_from(*part);
+        self.waiting.retain(|modal| !asked(modal));
+        if self.modal.as_ref().is_some_and(asked) {
             self.modal = None;
             fx.redraw();
             self.next(fx);
@@ -281,14 +281,14 @@ impl Popup {
     /// показывается после ответа на открытое (ждущее того же спрашивающего заменяется, ему -
     /// `Dismissed`). Иначе - вместо открытого окошка того же спрашивающего (ему - `Dismissed`),
     /// открытое меню снято (его спросившему - `Dismissed`).
-    pub(crate) fn ask(&mut self, question: Question, focus: Focus, ask: Ask, fx: &mut Fx<Self>) {
+    fn ask(&mut self, question: Question, focus: Focus, asker: Asker<Popup>, fx: &mut Fx<Self>) {
         let modal = Modal {
             question,
             focus,
-            ask,
+            asker,
         };
-        if (self.modal.as_ref()).is_some_and(|open| !same_asker(&open.ask, &modal.ask)) {
-            match (self.waiting.iter()).position(|wait| same_asker(&wait.ask, &modal.ask)) {
+        if (self.modal.as_ref()).is_some_and(|open| !open.asker.same_part(&modal.asker)) {
+            match (self.waiting.iter()).position(|wait| wait.asker.same_part(&modal.asker)) {
                 Some(at) => answer_dismissed(std::mem::replace(&mut self.waiting[at], modal), fx),
                 None => self.waiting.push_back(modal),
             }
@@ -325,7 +325,7 @@ impl Popup {
     /// Спросивший с билетом `ticket` снял свой вопрос: его окошко, открытое или ждущее, снято
     /// без ответа.
     fn dismissed(&mut self, ticket: Ticket, fx: &mut Fx<Self>) {
-        let his = |modal: &Modal| matches!(&modal.ask, Ask::Asker(asker) if asker.of(ticket));
+        let his = |modal: &Modal| modal.asker.of(ticket);
         self.waiting.retain(|modal| !his(modal));
         if self.modal.as_ref().is_some_and(his) {
             self.modal = None;
@@ -385,10 +385,7 @@ impl Popup {
         };
         fx.redraw();
         let checks: Vec<bool> = modal.question.rows.iter().map(|(_, on)| *on).collect();
-        match modal.ask {
-            Ask::Asker(asker) => fx.answer(asker, PopupAnswer::Pressed { button, checks }),
-            ask => pressed_old(ask, button, fx),
-        }
+        fx.answer(modal.asker, PopupAnswer::Pressed { button, checks });
         self.next(fx);
     }
 
@@ -421,33 +418,9 @@ impl Popup {
     }
 }
 
-/// Один ли спрашивающий у окошек `a` и `b`: спросивший сообщением - по `Part`, старый путь - по
-/// виду вопроса.
-fn same_asker(a: &Ask, b: &Ask) -> bool {
-    match (a, b) {
-        (Ask::Asker(a), Ask::Asker(b)) => a.same_part(b),
-        (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
-    }
-}
-
 /// Окошко `modal` снято без нажатия: спросившему - `Dismissed`.
 fn answer_dismissed(modal: Modal, fx: &mut Fx<Popup>) {
-    if let Ask::Asker(asker) = modal.ask {
-        fx.answer(asker, PopupAnswer::Dismissed);
-    }
-}
-
-/// Нажата кнопка `button` окошка старого пути `ask`.
-fn pressed_old(ask: Ask, button: usize, fx: &mut Fx<Popup>) {
-    match ask {
-        Ask::ResetKeys => {
-            // мост: Т20б
-            fx.legacy("сброс сочетаний", move |app| {
-                app.keys_reset_all(button)
-            });
-        }
-        Ask::Asker(_) => {}
-    }
+    fx.answer(modal.asker, PopupAnswer::Dismissed);
 }
 
 /// Вопрос серверу о дополнении снят.

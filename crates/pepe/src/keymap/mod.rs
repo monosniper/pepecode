@@ -198,6 +198,20 @@ fn prompt_layer(press: &Press, layers: Layers, cx: &Cx) -> PromptLayer {
     }
 }
 
+/// Строка слоя вкладки "Клавиши" (C22) берёт нажатие `press`: запись сочетания
+/// (`KeysRecording`) - всё; список с полем поиска (`Keys`) - Tab и Shift+Tab, строку и страницу
+/// списка, Enter, Esc и клавиши поля.
+fn keys_tab(layer: Layer, press: &Press) -> bool {
+    use crate::chrome::setup::settings_dialog::keys::{ENTER, ESC};
+    let tab =
+        |s: pepe_ui::keys::Stroke| s.key == pepe_ui::keys::KeyName::Tab && Mods::SHIFT.has(s.mods);
+    let list = crate::editor::keys::steps(press.act) || matches!(press.stroke, Some(ENTER | ESC));
+    let field =
+        || crate::editor::input_field::Field::takes(press.act, press.text.as_deref(), press.mods());
+
+    layer == Layer::KeysRecording || press.stroke.is_some_and(tab) || list || field()
+}
+
 /// Нажатие для открытого списка.
 fn menu_key(press: &Press) -> crate::chrome::popup::msg::MenuKey {
     crate::chrome::popup::msg::MenuKey {
