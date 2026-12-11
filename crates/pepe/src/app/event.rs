@@ -8,8 +8,9 @@ use pepe_ui::git_status::GitStatuses;
 use crate::{
     chrome::{menu, status},
     files::{
-        disk_changes, file_ops,
-        save::{self, Stamp},
+        disk::changes as disk_changes,
+        disk::save::{self, Stamp},
+        file_ops,
     },
     lang::{checks, hover, syntax},
     project::session,

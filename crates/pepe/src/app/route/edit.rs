@@ -232,7 +232,7 @@ impl App {
     pub(crate) fn trace(&mut self) {
         // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
         // попадают: поиск в файле записывает место, с которого начался.
-        if self.parts.find.grepping() || self.parts.find.asking(&[PromptKind::Find]) {
+        if self.parts.prompt.grepping() || self.parts.prompt.asking(&[PromptKind::Find]) {
             return;
         }
         if let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) {
@@ -398,7 +398,7 @@ impl App {
         let spot = self.painter.field_spot(id)?;
         let scale = self.pane_frame()?.1;
         let field = (self.parts.chrome.keys_field())
-            .or_else(|| Some(self.parts.find.prompt()?.field(id)))?;
+            .or_else(|| Some(self.parts.prompt.line()?.field(id)))?;
         let input = field.input();
         let point = (self.parts.mouse.window().x, self.parts.mouse.window().y);
 
@@ -417,10 +417,10 @@ impl App {
         let count = self.parts.mouse.input_press(id, at);
         let extend = self.parts.mouse.modifiers().shift_key();
         if !self.parts.chrome.keys_field_press(at, count, extend) {
-            self.parts.find.press_field(id, at, count, extend);
+            self.parts.prompt.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.parts.find.unfocus_peek();
+        self.parts.search.unfocus_peek();
         self.find_keys(false);
         self.redraw();
 
@@ -433,7 +433,7 @@ impl App {
             return;
         };
         if let Some(at) = self.field_point(id)
-            && (self.parts.chrome.keys_field_pull(at) || self.parts.find.pull_field(id, at))
+            && (self.parts.chrome.keys_field_pull(at) || self.parts.prompt.pull_field(id, at))
         {
             self.redraw();
         }

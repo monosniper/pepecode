@@ -33,12 +33,12 @@ pub(crate) type GrepJob = (
     Latest,
 );
 
-impl crate::search::Finder {
+impl crate::search::Search {
     /// Набрано искомое `text` к `now`: прежний список убирается, поиск - после паузы.
     pub(crate) fn grep_typed(&mut self, text: String, now: Instant) -> Typed {
         self.grep.due = None;
         let flags = self.flags;
-        self.grep.matcher = self.query().map(Arc::new);
+        self.grep.matcher = self.query(Some(&text)).map(Arc::new);
         let grep = &mut self.grep;
         // Окошко открыто снова с прежним искомым: список уже есть, выбранная строка на месте.
         if (&text, flags) == (&grep.query, grep.flags) && !grep.busy && !grep.stale {
@@ -62,10 +62,10 @@ impl crate::search::Finder {
         Typed::Soon
     }
 
-    /// Набор затих: что искать фоновому потоку, если окошко открыто.
-    pub(crate) fn grep_job(&self) -> Option<GrepJob> {
+    /// Набор затих: что искать фоновому потоку, если окошко открыто (`grepping`).
+    pub(crate) fn grep_job(&self, grepping: bool) -> Option<GrepJob> {
         let grep = &self.grep;
-        let query = grep.matcher.clone().filter(|_| self.grepping())?;
+        let query = grep.matcher.clone().filter(|_| grepping)?;
 
         Some((
             query,
@@ -123,16 +123,10 @@ impl crate::search::Finder {
         self.grep.scroll.show(row, page);
     }
 
-    /// Подсказанное близкое имя - в строку ввода вместо набранного; `false` - подсказки нет.
-    pub(crate) fn take_guess(&mut self) -> bool {
-        let Some(guess) = self.grep.guess.take() else {
-            return false;
-        };
-        if let Some(prompt) = &mut self.prompt {
-            prompt.field.set(guess);
-        }
-
-        true
+    /// Подсказанное близкое имя, которое встаёт в строку ввода вместо набранного; `None` -
+    /// подсказки нет.
+    pub(crate) fn take_guess(&mut self) -> Option<String> {
+        self.grep.guess.take()
     }
 
     /// Окошко открылось при показанной вкладке `from`.

@@ -21,7 +21,7 @@ use crate::{
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
-    search::prompt::{Prompt, PromptKind},
+    search::prompt::{Line, PromptKind},
     text::Phrase,
 };
 
@@ -38,7 +38,7 @@ impl App {
     /// Закрывает настройки любым путём: набранное в поле значения записывается, строка ввода
     /// закрывается вместе с ними.
     pub(crate) fn close_setup(&mut self) {
-        if self.parts.find.asking(&[PromptKind::Gitlab]) {
+        if self.parts.prompt.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
         if self.parts.chrome.close_setup() {
@@ -193,7 +193,7 @@ impl App {
             return;
         };
         // Нажатие мимо правящегося поля значения записывает набранное.
-        if self.parts.find.asking(&[PromptKind::Gitlab]) {
+        if self.parts.prompt.asking(&[PromptKind::Gitlab]) {
             self.typed_setting();
         }
         // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
@@ -291,7 +291,7 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     pub(crate) fn edit(&mut self, ask: PromptKind, text: String) {
-        self.open_prompt(Prompt::new(ask, text));
+        self.open_prompt(Line::new(ask, text));
         self.redraw();
     }
 

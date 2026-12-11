@@ -237,7 +237,7 @@ impl Session {
                         .parent()
                         .map_or(Ok(()), std::fs::create_dir_all)
                         .and_then(|()| {
-                            crate::files::save::replace(&file, |writer| {
+                            crate::files::disk::save::replace(&file, |writer| {
                                 std::io::Write::write_all(writer, &text)
                             })
                         });
@@ -407,14 +407,14 @@ mod tests {
 
     #[test]
     fn session_keeps_encodings_of_tabs_not_in_utf8() {
-        let text = crate::files::encodings::tests::SAMPLE;
+        let text = crate::files::disk::encodings::tests::SAMPLE;
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let (mut app, _events) = crate::app::tests::with_tab("a b.txt", text);
         app.parts
             .texts
             .apply(app.parts.panes.get(0), pepe_core::Command::Encode(marked));
-        let other = crate::files::encodings::tests::encoded(text, cp1251);
+        let other = crate::files::disk::encodings::tests::encoded(text, cp1251);
         let dir = crate::infra::util::TempDir::new("session-encodings");
         std::fs::write(dir.join("d.txt"), other).unwrap();
         let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();

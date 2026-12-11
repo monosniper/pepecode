@@ -412,8 +412,8 @@ mod tests {
     fn file_not_in_utf8_is_searched_in_its_encoding() {
         let root = crate::infra::util::TempDir::new("cp1251");
         let cp1251 = Encoding::named("windows-1251").unwrap();
-        let sample = crate::files::encodings::tests::SAMPLE;
-        let bytes = crate::files::encodings::tests::encoded(sample, cp1251);
+        let sample = crate::files::disk::encodings::tests::SAMPLE;
+        let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();
         let (found, _) = search(&root, &plain("мягких"), &Encodings::new(), &|| false);
 

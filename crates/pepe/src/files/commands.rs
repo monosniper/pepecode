@@ -1,20 +1,17 @@
 //! Команды компонентов файлов: дерево панели (выбор, раскрытие, прокрутка, протяжка строк,
-//! показ строки) и действия с файлами (отметки диска, вопросы, имя нового, вырезанное,
-//! история отмены).
+//! показ строки) и действия с файлами (имя нового, вырезанное, история отмены).
 
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     time::Instant,
 };
 
 use crate::editor::scroll::WheelInput;
 use crate::files::{
-    FileOps, Files,
-    disk_changes::DiskChange,
+    Files,
     file_moves::{TreeDrag, droppable},
+    file_ops::FileOps,
     file_undo::{Record, Step},
-    save::Stamp,
 };
 
 /// Отпущенные строки дерева.
@@ -128,6 +125,13 @@ impl Files {
     pub(crate) fn unwatch(&mut self, dir: &Path) {
         if let Some(watcher) = &mut self.watcher {
             watcher.unwatch(dir);
+        }
+    }
+
+    /// Каталог `dir` отслеживается: его изменения сразу попадают в дерево.
+    pub(crate) fn watch(&mut self, dir: &Path) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.watch(dir);
         }
     }
 
@@ -257,63 +261,6 @@ impl Files {
 }
 
 impl FileOps {
-    /// Вопрос о перемене файла `path` на диске снят.
-    pub(crate) fn forget_disk(&mut self, path: &Path) {
-        self.disk.remove(path);
-    }
-
-    /// Файл `path` изменился на диске: `change`.
-    pub(crate) fn disk_changed(&mut self, path: PathBuf, change: DiskChange) {
-        self.disk.insert(path, change);
-    }
-
-    /// Перемена файла `path` на диске, о которой ещё не ответили.
-    pub(crate) fn disk(&self, path: &Path) -> Option<DiskChange> {
-        self.disk.get(path).copied()
-    }
-
-    /// Отметка диска файла `path`.
-    pub(crate) fn stamp(&self, path: &Path) -> Option<Stamp> {
-        self.stamps.get(path).copied()
-    }
-
-    /// Отметка диска файла `path`; `None` - забыть.
-    pub(crate) fn set_stamp(&mut self, path: &Path, stamp: Option<Stamp>) {
-        match stamp {
-            Some(stamp) => self.stamps.insert(path.to_owned(), stamp),
-            None => self.stamps.remove(path),
-        };
-    }
-
-    /// Отметка файла `old` переезжает к `new`.
-    pub(crate) fn move_stamp(&mut self, old: &Path, new: PathBuf) {
-        if let Some(stamp) = self.stamps.remove(old) {
-            self.stamps.insert(new, stamp);
-        }
-    }
-
-    /// Файл `path` пишется с `now`: его перемену на диске слежка не принимает за чужую.
-    pub(crate) fn writing(&mut self, path: PathBuf, now: Instant) {
-        self.writing.insert(path, now);
-    }
-
-    /// Файлы, записанные редактором меньше `own` назад к `now`.
-    pub(crate) fn own_writes(
-        &mut self,
-        now: Instant,
-        own: std::time::Duration,
-    ) -> HashSet<PathBuf> {
-        self.writing
-            .retain(|_, &mut at| now.duration_since(at) < own);
-
-        self.writing.keys().cloned().collect()
-    }
-
-    /// Выбрана кнопка вопроса о перемене на диске.
-    pub(crate) fn answer_on(&mut self, button: Option<usize>) {
-        self.answer_at = button;
-    }
-
     /// Новый файл или папка (`folder`) в каталоге `base` либо переименование пути `base`.
     pub(crate) fn name_in(&mut self, base: PathBuf, folder: bool) {
         (self.target, self.folder, self.error) = (base, folder, None);

@@ -39,7 +39,8 @@ impl App {
         // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
         self.parts.lang.forget_checks();
         self.stop_servers();
-        self.parts.find.forget_project();
+        self.parts.search.forget_project();
+        self.parts.prompt.forget_project();
         self.parts.files.open_project(root.clone());
         self.show_panel();
         self.split.project = true;
@@ -176,7 +177,7 @@ impl App {
             share: share.filter(|_| fresh),
         };
         self.parts.panes.resume(tabs.clone(), layout);
-        self.parts.file_ops.resume_encodings(encodings);
+        self.parts.disk.resume_encodings(encodings);
         self.parts.texts.resume_wraps(wraps);
         let how = crate::editor::jump::JumpOptions {
             skip_history: true,

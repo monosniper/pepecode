@@ -51,12 +51,12 @@ impl App {
             .at(self.parts.panes.shown())
             .is_some_and(|editor| !editor.buffer().is_supported());
 
-        opaque && !self.parts.find.grepping()
+        opaque && !self.parts.prompt.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.
     pub(crate) fn bytes_of(&self, path: &Path) -> Option<String> {
-        let bytes = self.parts.file_ops.bytes(path)?;
+        let bytes = self.parts.disk.bytes(path)?;
 
         Some(crate::infra::util::size(bytes))
     }

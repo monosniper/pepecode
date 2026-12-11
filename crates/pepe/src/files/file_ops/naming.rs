@@ -6,8 +6,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::files::FileOps;
-use crate::search::prompt::{Prompt, PromptKind};
+use crate::files::file_ops::FileOps;
+use crate::search::prompt::{Line, PromptKind};
 use crate::text::{Phrase, Text, t};
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
@@ -31,7 +31,7 @@ pub(crate) fn stem(name: &str, dir: bool) -> usize {
 
 /// Поле имени для отрисовки в дереве: открыто ли оно, в какой строке и с какой ошибкой.
 pub(crate) fn tree_edit<'a>(
-    prompt: Option<&'a Prompt>,
+    prompt: Option<&'a Line>,
     ops: &'a FileOps,
     tree: &pepe_core::Tree,
 ) -> Option<crate::paint::TreeEdit<'a>> {
@@ -113,7 +113,7 @@ mod tests {
         app.parts.files.tree.select(1);
         app.ask_create(true);
         let edit = tree_edit(
-            app.parts.find.prompt(),
+            app.parts.prompt.line(),
             &app.parts.file_ops,
             &app.parts.files.tree,
         )
@@ -122,19 +122,19 @@ mod tests {
         assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
         assert!(
             app.parts
-                .find
+                .prompt
                 .status_prompt(app.parts.chrome.setup_shown())
                 .is_none()
         );
-        app.parts.find.type_in("a.rs");
+        app.parts.prompt.type_in("a.rs");
         app.create();
         assert_eq!(
             app.parts.file_ops.error.as_deref(),
             Some("a.rs уже есть в этой папке")
         );
-        assert!(app.parts.find.asking(&[PromptKind::Create]));
+        assert!(app.parts.prompt.asking(&[PromptKind::Create]));
         let edit = tree_edit(
-            app.parts.find.prompt(),
+            app.parts.prompt.line(),
             &app.parts.file_ops,
             &app.parts.files.tree,
         )
@@ -143,7 +143,7 @@ mod tests {
         // Правка имени снимает ошибку.
         app.refresh();
         assert!(app.parts.file_ops.error.is_none());
-        app.parts.find.type_in("../x");
+        app.parts.prompt.type_in("../x");
         app.create();
         assert_eq!(
             app.parts.file_ops.error.as_deref(),
@@ -166,7 +166,7 @@ mod tests {
         app.parts.files.tree.select(1);
         app.ask_rename();
         let edit = tree_edit(
-            app.parts.find.prompt(),
+            app.parts.prompt.line(),
             &app.parts.file_ops,
             &app.parts.files.tree,
         )
@@ -175,9 +175,9 @@ mod tests {
         assert_eq!(edit.input.selection, Some((0, 1)));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.
         app.rename();
-        assert!(app.parts.find.prompt().is_none());
+        assert!(app.parts.prompt.line().is_none());
         app.ask_rename();
-        app.parts.find.type_in("src");
+        app.parts.prompt.type_in("src");
         app.rename();
         assert_eq!(
             app.parts.file_ops.error.as_deref(),

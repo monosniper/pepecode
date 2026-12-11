@@ -538,7 +538,7 @@ mod tests {
             .list(&dir.join("box"), vec![folder("inner")]);
         app.parts.files.tree.toggle(1);
         let found = crate::search::prompt::Hit::file("b.rs".into(), inner.join("b.rs"), None);
-        app.parts.find.push_hit(found);
+        app.parts.prompt.push_hit(found);
         app.transfer(vec![dir.join("box")], dir.join("dest"), false);
         settle(&mut app, &events);
         let moved = dir.join("dest/box/inner/b.rs");
@@ -554,7 +554,7 @@ mod tests {
             .tree
             .list(&dir.join("dest"), vec![folder("box")]);
         assert_eq!(app.parts.files.tree.marked()[0].path, dir.join("dest/box"));
-        let crate::search::prompt::RowTarget::File { path, .. } = &app.parts.find.hits()[0].aim
+        let crate::search::prompt::RowTarget::File { path, .. } = &app.parts.prompt.hits()[0].aim
         else {
             panic!("строка не о файле");
         };

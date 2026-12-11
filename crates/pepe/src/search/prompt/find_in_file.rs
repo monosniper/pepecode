@@ -29,7 +29,7 @@ mod tests {
     fn search_in_file_returns_back_to_where_it_started() {
         let (mut app, _events) = crate::app::tests::with_tab("found.txt", "a\nb\nfoo\nfoo\n");
         app.ask(PromptKind::Find);
-        app.parts.find.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
+        app.parts.search.found = Arc::new(vec![(2, 0, 3), (3, 0, 3)]);
         app.jump(0);
         app.jump(1);
         app.dismiss();
@@ -49,9 +49,9 @@ mod tests {
             ScrollAfter::Stay,
         );
         app.ask(PromptKind::Find);
-        app.parts.find.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
+        app.parts.search.found = Arc::new(vec![(0, 0, 3), (1, 2, 5), (2, 0, 3)]);
         app.select_found();
-        assert!(app.parts.find.prompt().is_none());
+        assert!(app.parts.prompt.line().is_none());
         let editor = &app.parts.texts[&app.parts.panes[0]];
         assert_eq!(editor.caret_count(), 3);
         assert_eq!(editor.selected_text().as_deref(), Some("foo\nfoo\nfoo"));

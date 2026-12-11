@@ -80,7 +80,9 @@ impl App {
                 chrome: Slot::new(chrome),
                 files: Slot::new(Default::default()),
                 file_ops: Slot::new(Default::default()),
-                find: Slot::new(Default::default()),
+                disk: Slot::new(Default::default()),
+                prompt: Slot::new(Default::default()),
+                search: Slot::new(Default::default()),
                 viewers: Slot::new(Default::default()),
                 talk: Slot::new(chats::Talk::new(proxy.clone())),
                 board: Slot::new(Default::default()),
@@ -129,8 +131,8 @@ impl App {
     /// всплывающий список, вопрос о файле или настройки.
     pub(crate) fn pane_free(&self) -> bool {
         self.parts.mouse.zone() == Zone::Pane
-            && !self.parts.find.grepping()
-            && !self.parts.find.listing_modal()
+            && !self.parts.prompt.grepping()
+            && !self.parts.prompt.listing_modal()
             && self.parts.chrome.menu().is_none()
             && self.question().is_none()
             && !self.parts.chrome.setup_shown()

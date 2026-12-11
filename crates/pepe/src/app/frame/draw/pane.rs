@@ -49,7 +49,7 @@ pub(super) fn editor(
     );
     if let Some(editor) = behind {
         let path = editor.buffer().path();
-        let bytes = parts.file_ops.bytes(path);
+        let bytes = parts.disk.bytes(path);
         paint_views(
             painter,
             &mut pane,
@@ -77,8 +77,9 @@ pub(super) fn editor(
         painter.empty_editor(&mut pane, scale);
     }
     // Поиск по файлу - окошком в правом верхнем углу редактора.
-    let bad = parts.find.bad();
-    if let Some(view) = parts.find.findbar_view(scene.counter, bad.as_deref()) {
+    let bad = parts.search.bad();
+    let switches = parts.search.switches();
+    if let Some(view) = (parts.prompt).findbar_view(scene.counter, bad.as_deref(), switches) {
         painter.findbar(&mut pane, scale, view);
     }
     if let Some(menu) = chrome.menu().filter(|menu| !menu.window) {
@@ -99,7 +100,7 @@ pub(super) fn editor(
         painter,
         &mut pane,
         scale,
-        (parts.find, parts.files.tree()),
+        (parts.prompt, parts.search, parts.files.tree()),
         (scene.modal, grepping),
         (editor, &scene.shown_decor, parts.caret),
     );

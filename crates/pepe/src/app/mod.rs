@@ -213,7 +213,7 @@ impl App {
 
     fn on_exiting(&mut self) {
         self.fuse.join_threads();
-        self.parts.guard.join_writer();
+        self.parts.disk.join_writer();
         self.parts.chrome.finish_settings_write();
         if !self.parts.board.stop() {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
@@ -488,22 +488,22 @@ pub(crate) mod tests {
                 });
                 carets.collect::<Vec<_>>().join(" ")
             });
-            let prompt = self.parts.find.prompt().map(|prompt| {
+            let prompt = self.parts.prompt.line().map(|prompt| {
                 let replace = prompt.with().map(|with| format!(" -> {with:?}"));
                 format!(
                     "{} {:?}{} {:?} замена в фокусе {}",
                     prompt.ask.label(),
                     prompt.field.text,
                     replace.unwrap_or_default(),
-                    self.parts.find.switches(),
+                    self.parts.search.switches(),
                     prompt.on_replace,
                 )
             });
-            let hits = (!self.parts.find.hits().is_empty()).then(|| {
-                let (count, hit) = (self.parts.find.hits().len(), self.parts.find.hit());
+            let hits = (!self.parts.prompt.hits().is_empty()).then(|| {
+                let (count, hit) = (self.parts.prompt.hits().len(), self.parts.prompt.hit());
                 format!(
                     "{count} строк, выбрана {hit}, в панели {}",
-                    self.parts.find.listing()
+                    self.parts.prompt.listing()
                 )
             });
             let menu = self.parts.chrome.menu().map(|menu| {
@@ -521,7 +521,7 @@ pub(crate) mod tests {
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });
             let question = self.question().map(|question| {
-                let focus = question.focus(self.parts.file_ops.answer_at());
+                let focus = question.focus(self.parts.disk.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
             let tree = self.parts.files.tree();

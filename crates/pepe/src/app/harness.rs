@@ -659,7 +659,7 @@ mod bench {
                 self.event(None, |app| {
                     app.open_file(path.clone());
                     // Поток открытия старого пути: отметка диска и прочитанный текст.
-                    let stamp = crate::files::save::stamp(&path);
+                    let stamp = crate::files::disk::save::stamp(&path);
                     app.on_user_event(Event::File(FileEvent::StampRead(path.clone(), stamp)));
                     let buffer = pepe_core::Buffer::open(&path)
                         .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));

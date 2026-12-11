@@ -52,7 +52,7 @@ pub(crate) mod tests {
                     return;
                 }
                 Event::File(FileEvent::StampRead(path, stamp)) => {
-                    app.parts.file_ops.stamp_read(path, stamp)
+                    app.parts.disk.set_stamp(&path, stamp)
                 }
                 _ => {}
             }

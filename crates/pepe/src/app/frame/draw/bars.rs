@@ -124,7 +124,7 @@ pub(super) fn panel(
         painter,
         (&mut *sheet.pixels.frame, sheet.pixels.stride, &sheet.layout),
         scale,
-        (parts.find, files.tree(), parts.file_ops),
+        (parts.prompt, files.tree(), parts.file_ops),
         scene.head.view(),
         (
             editor,
@@ -151,7 +151,7 @@ pub(super) fn panel(
             percent: *percent,
             turn: *turn,
         }),
-        input: (parts.find.prompt())
+        input: (parts.prompt.line())
             .filter(|_| scene.status_input)
             .map(|prompt| prompt.field.input()),
         items: &line.items,

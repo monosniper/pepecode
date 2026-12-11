@@ -1,5 +1,5 @@
-//! Состояние панели файлов: дерево проекта, фокус клавиш, прокрутка, ширина спрятанной панели,
-//! протяжка строк и каталоги, ждущие раскрытия.
+//! Состояние панели файлов: дерево проекта, прокрутка, ширина спрятанной панели, протяжка
+//! строк и каталоги, ждущие раскрытия.
 
 use crate::app::ask::Never;
 use std::{
@@ -16,81 +16,8 @@ use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
 use crate::files::files_panel::read;
 use crate::files::msg::FilesMsg;
-use crate::files::save::Stamp;
 use crate::infra::guard::NOTICE;
 use crate::platform::Watcher;
-
-/// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
-#[derive(Debug, Default)]
-pub(crate) struct FileOps {
-    /// Каталог, в котором поле имени создаёт новое, либо путь, который оно переименовывает.
-    pub(super) target: PathBuf,
-    /// Поле имени создаёт папку.
-    pub(super) folder: bool,
-    /// Ошибка под полем имени.
-    pub(super) error: Option<String>,
-    /// Отметки диска об открытых файлах: какими редактор их прочёл или записал.
-    pub(super) stamps: HashMap<PathBuf, Stamp>,
-    /// Файлы, которые редактор начал записывать, и когда: их события диска - свои.
-    pub(super) writing: HashMap<PathBuf, std::time::Instant>,
-    /// Что случилось на диске с файлами вкладок, о чём ещё не спросили.
-    pub(super) disk: HashMap<PathBuf, crate::files::disk_changes::DiskChange>,
-    /// Выбранная кнопка вопроса о файле; `None` - основная.
-    pub(super) answer_at: Option<usize>,
-    /// Скопированное или вырезанное (`true`) в дереве до вставки.
-    pub(super) clip: Option<(Vec<PathBuf>, bool)>,
-    /// Отмена и повтор действий с файлами.
-    pub(super) history: crate::files::file_undo::History,
-    /// Кодировки вкладок прошлого сеанса: файл читается в ней.
-    // Т1ж: кодировки чтения - `Disk`.
-    pub(super) encodings: HashMap<PathBuf, pepe_core::Encoding>,
-}
-
-impl FileOps {
-    /// В дереве есть скопированное или вырезанное до вставки.
-    pub(crate) fn clipped(&self) -> bool {
-        self.clip.is_some()
-    }
-
-    /// Размер файла `path` по отметке диска.
-    pub(crate) fn bytes(&self, path: &Path) -> Option<u64> {
-        self.stamps.get(path).map(|(_, bytes)| *bytes)
-    }
-
-    /// Строка ввода сменилась: ошибка под полем имени гаснет.
-    pub(crate) fn clear_error(&mut self) {
-        self.error = None;
-    }
-
-    /// Вкладки файла `path` больше нет: отметка диска и неспрошенное о нём забываются.
-    pub(crate) fn forget(&mut self, path: &Path) {
-        self.disk.remove(path);
-        self.stamps.remove(path);
-    }
-
-    /// Кодировка, в которой открывается файл `path` вкладки прошлого сеанса; забывается.
-    pub(crate) fn resumed_encoding(&mut self, path: &Path) -> Option<pepe_core::Encoding> {
-        self.encodings.remove(path)
-    }
-
-    /// Кодировки вкладок прошлого сеанса.
-    pub(crate) fn resume_encodings(&mut self, encodings: HashMap<PathBuf, pepe_core::Encoding>) {
-        self.encodings = encodings;
-    }
-
-    /// Выбранная кнопка вопроса о файле; `None` - основная.
-    pub(crate) fn answer_at(&self) -> Option<usize> {
-        self.answer_at
-    }
-
-    /// Вырезанное до вставки.
-    pub(crate) fn cut(&self) -> &[PathBuf] {
-        match &self.clip {
-            Some((paths, true)) => paths,
-            _ => &[],
-        }
-    }
-}
 
 #[derive(Debug)]
 pub(crate) struct Files {
@@ -426,51 +353,6 @@ impl crate::app::Component for Files {
     fn reset_after_panic(&mut self) {
         (self.drag, self.seek) = (None, None);
         self.listing.clear();
-    }
-}
-
-impl crate::app::Component for FileOps {
-    const PART: crate::app::Part = crate::app::Part::FileOps;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
-    }
-
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(
-        &mut self,
-        _: std::time::Instant,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
-    }
-
-    /// Ошибка поля имени и выбор кнопки вопроса забываются; отметки диска и отмена остаются.
-    fn reset_after_panic(&mut self) {
-        (self.error, self.answer_at) = (None, None);
     }
 }
 

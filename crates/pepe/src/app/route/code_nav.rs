@@ -321,7 +321,7 @@ impl App {
         let held = self.parts.mouse.modifiers().control_key()
             && self.parts.mouse.hovered_target() == crate::paint::Target::Text
             && !self.parts.mouse.dragging()
-            && !self.parts.find.grepping();
+            && !self.parts.prompt.grepping();
         let held = held && !self.parts.chrome.setup_shown();
         // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
         if !self.point_url(held) {

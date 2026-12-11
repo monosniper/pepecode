@@ -301,15 +301,15 @@ mod tests {
             more: false,
             guess: None,
         };
-        let id = app.parts.find.grep.latest.current();
-        app.parts.find.grep.busy = true;
+        let id = app.parts.search.grep.latest.current();
+        app.parts.search.grep.busy = true;
         app.search_done(id, found(&[1, 2]));
-        app.parts.find.grep.picked = 1;
+        app.parts.search.grep.picked = 1;
         app.search_done(id, found(&[1, 2, 3]));
-        assert_eq!(app.parts.find.grep.lines.len(), 3);
-        assert_eq!(app.parts.find.grep.picked, 1);
+        assert_eq!(app.parts.search.grep.lines.len(), 3);
+        assert_eq!(app.parts.search.grep.picked, 1);
         // Другое искомое - список сначала.
-        app.parts.find.grep.busy = true;
+        app.parts.search.grep.busy = true;
         app.search_done(
             id,
             SearchResults {
@@ -317,7 +317,7 @@ mod tests {
                 ..found(&[5])
             },
         );
-        assert_eq!(app.parts.find.grep.picked, 0);
+        assert_eq!(app.parts.search.grep.picked, 0);
     }
 
     /// Ждёт событие цветов файла без вкладки и отдаёт его окну.
@@ -353,8 +353,8 @@ mod tests {
                 scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
                 scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
             ];
-            let id = app.parts.find.grep.latest.current();
-            app.parts.find.grep.busy = true;
+            let id = app.parts.search.grep.latest.current();
+            app.parts.search.grep.busy = true;
             app.search_done(
                 id,
                 SearchResults {
@@ -378,13 +378,13 @@ mod tests {
         let (comment, string) = (class("comment"), class("string"));
         found(&mut app);
         assert_eq!(
-            base(&app.parts.find.grep.lines[0]),
+            base(&app.parts.search.grep.lines[0]),
             [("* $a".to_owned(), comment)]
         );
-        assert!(app.parts.find.grep.lines[1].colors.is_empty());
+        assert!(app.parts.search.grep.lines[1].colors.is_empty());
         file_colored(&mut app, &events);
         assert_eq!(
-            base(&app.parts.find.grep.lines[1])[0],
+            base(&app.parts.search.grep.lines[1])[0],
             ("b\"".to_owned(), string)
         );
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
@@ -392,12 +392,12 @@ mod tests {
             .apply(pepe_core::Command::Insert("$b = 1;\n".into()));
         app.text_changed(0);
         found(&mut app);
-        assert!(app.parts.find.grep.lines[0].colors.is_empty());
-        while app.parts.find.grep.lines[0].colors.is_empty() {
+        assert!(app.parts.search.grep.lines[0].colors.is_empty());
+        while app.parts.search.grep.lines[0].colors.is_empty() {
             file_colored(&mut app, &events);
         }
         assert_eq!(
-            base(&app.parts.find.grep.lines[0]),
+            base(&app.parts.search.grep.lines[0]),
             [("* $a".to_owned(), comment)]
         );
     }

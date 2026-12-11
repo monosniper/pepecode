@@ -51,8 +51,8 @@ fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_butt
 fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     let (_dir, mut app, events) = project(1400, &["a.rs"], &[], "let x = run(1);\n");
     app.ask_replace(crate::search::prompt::PromptKind::Grep);
-    app.parts.find.type_in("run");
-    app.parts.find.type_replacement("go");
+    app.parts.prompt.type_in("run");
+    app.parts.prompt.type_replacement("go");
     app.grep();
     app.grep_due();
     let (id, found) = loop {
@@ -89,10 +89,10 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
     let point = (f64::from(text.left) + 80.0, f64::from(text.bottom) - 20.0);
     app.cursor_moved(winit::dpi::PhysicalPosition::new(point.0, point.1));
     app.click();
-    assert!(app.parts.find.prompt().is_some() && !app.parts.find.typing());
+    assert!(app.parts.prompt.line().is_some() && !app.parts.prompt.typing());
     assert!(!ringed(&mut app));
     app.ask(crate::search::prompt::PromptKind::Find);
-    assert!(app.parts.find.typing());
+    assert!(app.parts.prompt.typing());
     assert!(ringed(&mut app));
 }
 
@@ -100,7 +100,7 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
 fn quick_open_row_shows_the_line_it_will_jump_to_after_the_name() {
     let (_dir, mut app, events) = project(1400, &["src/a.rs"], &[], "x\n");
     app.ask(crate::search::prompt::PromptKind::File);
-    app.parts.find.type_in("src/a.rs:158");
+    app.parts.prompt.type_in("src/a.rs:158");
     app.refresh();
     loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {

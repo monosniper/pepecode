@@ -4,8 +4,8 @@
 use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
-use super::{PromptKind, asked};
-use crate::{editor::input_field::KeyOutcome, paint::SearchToggle, search::Finder};
+use super::{Prompt, PromptKind, asked};
+use crate::{editor::input_field::KeyOutcome, paint::SearchToggle};
 
 /// Что делать после клавиши в строке ввода.
 #[derive(Debug, PartialEq)]
@@ -42,7 +42,7 @@ pub(crate) struct PromptKey<'a> {
     pub(crate) listed: bool,
 }
 
-impl Finder {
+impl Prompt {
     /// Клавиша при открытой строке ввода.
     pub(crate) fn prompt_key(&mut self, pressed: PromptKey) -> PromptStep {
         let PromptKey {
@@ -53,7 +53,7 @@ impl Finder {
             mods,
             listed,
         } = pressed;
-        let Some(prompt) = self.prompt_mut() else {
+        let Some(prompt) = self.line_mut() else {
             return PromptStep::Nothing;
         };
         let searching = matches!(prompt.ask, PromptKind::Find | PromptKind::Grep);
@@ -131,8 +131,7 @@ impl Finder {
     /// Открытая строка поиска в файле снова берёт клавиши: искомое - `selected`, если есть, и
     /// поле поиска, а не замены. `false` - строка поиска в файле не открыта.
     pub(crate) fn refind(&mut self, selected: Option<String>) -> bool {
-        let Some(prompt) = (self.prompt_mut()).filter(|prompt| prompt.ask == PromptKind::Find)
-        else {
+        let Some(prompt) = (self.line_mut()).filter(|prompt| prompt.ask == PromptKind::Find) else {
             return false;
         };
         if let Some(text) = selected {
@@ -146,7 +145,7 @@ impl Finder {
     /// Нажатие в поле `id` строки ввода в символе `at`: `count` - какое нажатие подряд,
     /// `extend` - с Shift. Клавиши - у этого поля.
     pub(crate) fn press_field(&mut self, id: usize, at: usize, count: usize, extend: bool) {
-        if let Some(prompt) = self.prompt_mut() {
+        if let Some(prompt) = self.line_mut() {
             prompt.field_mut(id).press(at, count, extend);
             prompt.on_replace = id == 1 && prompt.replace.is_some();
         }
@@ -154,7 +153,7 @@ impl Finder {
 
     /// Выделение поля `id` тянется к символу `at`; `false` - строки ввода нет.
     pub(crate) fn pull_field(&mut self, id: usize, at: usize) -> bool {
-        let Some(prompt) = self.prompt_mut() else {
+        let Some(prompt) = self.line_mut() else {
             return false;
         };
         prompt.field_mut(id).place(at, true);
@@ -165,7 +164,7 @@ impl Finder {
     /// Вставка из буфера обмена в строку ввода `id`, если она ещё открыта: первая строка
     /// текста. `false` - строка закрыта.
     pub(crate) fn paste_typed(&mut self, id: u64, text: &str) -> bool {
-        let Some(prompt) = self.prompt_mut().filter(|prompt| prompt.id == id) else {
+        let Some(prompt) = self.line_mut().filter(|prompt| prompt.id == id) else {
             return false;
         };
         prompt
@@ -177,8 +176,7 @@ impl Finder {
 
     /// Клавиши строки поиска в файле - у текста (`text`) или у её поля; `true` - сменились.
     pub(crate) fn keys_in_text(&mut self, text: bool) -> bool {
-        let Some(prompt) = (self.prompt_mut()).filter(|prompt| prompt.ask == PromptKind::Find)
-        else {
+        let Some(prompt) = (self.line_mut()).filter(|prompt| prompt.ask == PromptKind::Find) else {
             return false;
         };
 
@@ -188,7 +186,7 @@ impl Finder {
     /// Строка замены поиска открывается (клавиши - ей) или закрывается; `false` - открыта не
     /// строка поиска.
     pub(crate) fn toggle_replace(&mut self) -> bool {
-        let Some(prompt) = (self.prompt_mut())
+        let Some(prompt) = (self.line_mut())
             .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
         else {
             return false;
@@ -204,12 +202,12 @@ impl Finder {
 
     #[cfg(test)]
     pub(crate) fn type_in(&mut self, text: &str) {
-        self.prompt_mut().unwrap().field.set(text.into());
+        self.line_mut().unwrap().field.set(text.into());
     }
 
     #[cfg(test)]
     pub(crate) fn type_replacement(&mut self, text: &str) {
-        self.prompt_mut()
+        self.line_mut()
             .unwrap()
             .replace
             .as_mut()
@@ -219,7 +217,7 @@ impl Finder {
 
     /// Вырезанное из поля строки ввода ушло в буфер обмена: выделенное стирается.
     pub(crate) fn cut_typed(&mut self) {
-        if let Some(prompt) = self.prompt_mut() {
+        if let Some(prompt) = self.line_mut() {
             prompt.typing().erase(true, false);
         }
     }
@@ -228,9 +226,9 @@ impl Finder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::prompt::Prompt;
+    use crate::search::prompt::Line;
 
-    fn press(finder: &mut Finder, key: Key, mods: Mods) -> PromptStep {
+    fn press(finder: &mut Prompt, key: Key, mods: Mods) -> PromptStep {
         finder.prompt_key(PromptKey {
             key: &key,
             text: None,
@@ -243,13 +241,13 @@ mod tests {
 
     #[test]
     fn find_prompt_keys_walk_found_close_and_reopen_on_the_search_field() {
-        let mut finder = Finder::default();
+        let mut finder = Prompt::default();
         let none = Mods::NONE;
         assert_eq!(
             press(&mut finder, Key::Named(NamedKey::Escape), none),
             PromptStep::Nothing
         );
-        finder.replace_prompt(Prompt::new(PromptKind::Find, "a".into()));
+        finder.replace_line(Line::new(PromptKind::Find, "a".into()));
         let down = press(&mut finder, Key::Named(NamedKey::ArrowDown), none);
         assert_eq!(down, PromptStep::Jump(1));
         let shift = Mods::SHIFT;
@@ -266,6 +264,6 @@ mod tests {
             PromptStep::Dismiss
         );
         assert!(finder.refind(Some("b".into())));
-        assert_eq!(finder.prompt().unwrap().field.text, "b");
+        assert_eq!(finder.line().unwrap().field.text, "b");
     }
 }

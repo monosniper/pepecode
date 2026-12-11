@@ -1,7 +1,7 @@
 //! Замена по проекту: флажки файлов в списке, строка списка с заменой на месте найденного,
 //! замена в фоне по всем файлам проекта с искомым - открытые вкладки правкой с отменой
 //! (вкладка становится несохранённой), остальные файлы записью в их кодировке через
-//! `files/save.rs`; итог и ошибки записи - в строке статуса.
+//! `files/disk/save.rs`; итог и ошибки записи - в строке статуса.
 
 use std::{
     borrow::Cow,
@@ -118,7 +118,7 @@ pub(crate) fn replace_files(
         }
         let write =
             |writer: &mut dyn std::io::Write| encoding.write(std::iter::once(&*text), writer);
-        match crate::files::save::replace(&path, write) {
+        match crate::files::disk::save::replace(&path, write) {
             Ok(()) => replaced.written.push(count),
             Err(error) => (replaced.failed).push(format!("{}: {error}", file.display())),
         }
@@ -175,8 +175,8 @@ mod tests {
     fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
         let root = crate::infra::util::TempDir::new("replace-cp1251");
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
-        let encoded = |text| crate::files::encodings::tests::encoded(text, cp1251);
-        let sample = crate::files::encodings::tests::SAMPLE;
+        let encoded = |text| crate::files::disk::encodings::tests::encoded(text, cp1251);
+        let sample = crate::files::disk::encodings::tests::SAMPLE;
         fs::write(root.join("a.txt"), encoded(sample)).unwrap();
         let query = Query::new("булок", Flags::default()).unwrap();
         let files = [PathBuf::from("a.txt")];

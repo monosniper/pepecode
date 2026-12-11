@@ -33,17 +33,20 @@ impl App {
                 t(Text::Changes).to_owned(),
                 Some(self.parts.review.reviewed_files()),
             ),
-            false => (t(Text::List).to_owned(), Some(self.parts.find.hits().len())),
+            false => (
+                t(Text::List).to_owned(),
+                Some(self.parts.prompt.hits().len()),
+            ),
         };
-        let segments = match reviewed || self.parts.find.listing() {
+        let segments = match reviewed || self.parts.prompt.listing() {
             true => vec![files, second],
             false => vec![files],
         };
 
         PanelHead {
             segments,
-            on: usize::from(self.parts.find.listing()),
-            add: !reviewed && !self.parts.find.listing(),
+            on: usize::from(self.parts.prompt.listing()),
+            add: !reviewed && !self.parts.prompt.listing(),
         }
     }
 
@@ -105,11 +108,11 @@ impl App {
                 true => Some(OpenOverlay::Completion),
                 false => Some(OpenOverlay::Menu),
             },
-            _ if let Some(prompt) = self.parts.find.prompt() => {
+            _ if let Some(prompt) = self.parts.prompt.line() => {
                 Some(OpenOverlay::Prompt(prompt.ask))
             }
             _ if self.parts.chrome.setup_shown() => Some(OpenOverlay::Setup),
-            _ if self.parts.find.listing() => Some(OpenOverlay::Listing),
+            _ if self.parts.prompt.listing() => Some(OpenOverlay::Listing),
             _ => None,
         }
     }

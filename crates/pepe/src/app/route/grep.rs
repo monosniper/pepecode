@@ -36,7 +36,7 @@ impl App {
     /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
     /// досталось окошку.
     pub(crate) fn grep_click(&mut self) -> bool {
-        let entries = self.parts.find.grep().entries();
+        let entries = self.parts.search.grep().entries();
         let at = match self.parts.mouse.hovered_target() {
             Target::Line(row) => Some(Some(row)),
             _ if self.parts.mouse.zone() == Zone::Float => Some(None),
@@ -53,15 +53,15 @@ impl App {
             _ if self.parts.mouse.hovered_target() == Target::Peek => return self.peek_click(),
             // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
             Some(Some(_))
-                if self.parts.find.grep().lines.is_empty()
-                    && self.parts.find.grep().guess.is_some() =>
+                if self.parts.search.grep().lines.is_empty()
+                    && self.parts.search.grep().guess.is_some() =>
             {
                 self.take_guess();
             }
             // Щелчок под коротким списком строку не выбирает.
-            Some(Some(index)) if index >= self.parts.find.grep().lines.len() => {}
+            Some(Some(index)) if index >= self.parts.search.grep().lines.len() => {}
             Some(Some(index)) => {
-                if self.parts.find.grep_press(index, Instant::now()) {
+                if self.parts.search.grep_press(index, Instant::now()) {
                     self.open_line(index, self.parts.mouse.modifiers().shift_key());
                 } else {
                     let page = self.finder_page();
@@ -70,7 +70,7 @@ impl App {
             }
             // Нажатие в строку ввода возвращает ей клавиши.
             Some(None) => {
-                self.parts.find.unfocus_peek();
+                self.parts.search.unfocus_peek();
                 self.redraw();
             }
             None => {
@@ -87,15 +87,15 @@ impl App {
     pub(crate) fn grep(&mut self) {
         let Some(text) = self
             .parts
-            .find
-            .prompt()
+            .prompt
+            .line()
             .filter(|prompt| prompt.ask == PromptKind::Grep)
             .map(|prompt| prompt.field.text.clone())
         else {
             return;
         };
         self.start_peek();
-        match self.parts.find.grep_typed(text, Instant::now()) {
+        match self.parts.search.grep_typed(text, Instant::now()) {
             Typed::Same => {
                 self.peek_line();
                 self.redraw();
@@ -106,7 +106,10 @@ impl App {
 
     /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
     pub(crate) fn grep_due(&mut self) {
-        let Some((query, (text, flags), id, searches, latest)) = self.parts.find.grep_job() else {
+        let grepping = self.parts.prompt.grepping();
+        let Some((query, (text, flags), id, searches, latest)) =
+            self.parts.search.grep_job(grepping)
+        else {
             return;
         };
         let (root, proxy) = (
@@ -150,7 +153,7 @@ impl App {
     /// Ответ поиска номер `id`; устаревший отбрасывается. Обновлённый ответ на то же
     /// искомое оставляет выбранную строку на месте.
     pub(crate) fn search_done(&mut self, id: u64, found: SearchResults) {
-        let Some(files) = self.parts.find.grep_done(id, found) else {
+        let Some(files) = self.parts.search.grep_done(id, found) else {
             return;
         };
         self.peek_line();
@@ -164,8 +167,8 @@ impl App {
     pub(crate) fn grep_key(&mut self, pressed: &Pressed, page: usize) -> bool {
         let key = &pressed.logical;
         let (count, picked) = (
-            self.parts.find.grep().lines.len(),
-            self.parts.find.grep().picked,
+            self.parts.search.grep().lines.len(),
+            self.parts.search.grep().picked,
         );
         if let Some(index) = crate::editor::keys::pick(key, picked, (count, page), false, |_| false)
         {
@@ -175,15 +178,18 @@ impl App {
         }
         match key {
             Key::Named(NamedKey::Enter)
-                if self.parts.find.grep().lines.is_empty()
-                    && self.parts.find.grep().guess.is_some() =>
+                if self.parts.search.grep().lines.is_empty()
+                    && self.parts.search.grep().guess.is_some() =>
             {
                 self.take_guess();
 
                 true
             }
             Key::Named(NamedKey::Enter) => {
-                self.open_line(self.parts.find.grep().picked, pressed.mods.has(Mods::SHIFT));
+                self.open_line(
+                    self.parts.search.grep().picked,
+                    pressed.mods.has(Mods::SHIFT),
+                );
 
                 true
             }
@@ -194,14 +200,15 @@ impl App {
     /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди
     /// `page` видимых.
     pub(crate) fn pick_line(&mut self, index: usize, page: usize) {
-        self.parts.find.pick_line(index, page);
+        self.parts.search.pick_line(index, page);
         self.peek_line();
         self.redraw();
     }
 
     /// Ищет подсказанное близкое имя вместо набранного.
     pub(crate) fn take_guess(&mut self) {
-        if self.parts.find.take_guess() {
+        if let Some(guess) = self.parts.search.take_guess() {
+            self.parts.prompt.set_text(guess);
             self.grep();
         }
     }
@@ -209,7 +216,7 @@ impl App {
     /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым, с `aside` -
     /// в соседней панели.
     pub(crate) fn open_line(&mut self, index: usize, aside: bool) {
-        let Some(line) = self.parts.find.grep().lines.get(index) else {
+        let Some(line) = self.parts.search.grep().lines.get(index) else {
             return;
         };
         let (path, place) = (
@@ -238,7 +245,7 @@ impl App {
     /// Окошко открылось: запоминается показанная вкладка.
     pub(crate) fn start_peek(&mut self) {
         let from = self.parts.panes.shown().map(Path::to_owned);
-        self.parts.find.start_peek(from);
+        self.parts.search.start_peek(from);
     }
 
     /// Окошко закрывается, показывается вкладка, бывшая до него: переход к выбранному месту,
@@ -246,7 +253,7 @@ impl App {
     /// насовсем: временная вкладка остаётся обычной. Иначе временная вкладка без правок
     /// закрывается.
     pub(crate) fn end_peek(&mut self, keep: bool) {
-        let Some(peek) = self.parts.find.end_peek(keep) else {
+        let Some(peek) = self.parts.search.end_peek(keep) else {
             return;
         };
         if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
@@ -265,10 +272,10 @@ impl App {
     /// Показывает в предпросмотре файл выбранной строки: открытый - его вкладкой, иначе
     /// временной вкладкой предпросмотра, прежняя временная без правок закрывается.
     pub(crate) fn peek_line(&mut self) {
-        let Some((path, start, end)) = self.parts.find.picked_line() else {
+        let Some((path, start, end)) = self.parts.search.picked_line() else {
             return;
         };
-        let Some(stale) = self.parts.find.peek_at(&path, start, end) else {
+        let Some(stale) = self.parts.search.peek_at(&path, start, end) else {
             return;
         };
         if let Some(stale) = stale {
@@ -283,7 +290,7 @@ impl App {
                 // Предпросмотр только читает файл: не переход, клавиши остаются у окошка.
                 // Отметка чтения ставится после `load`: тот снимает её у пути.
                 self.load(path.clone(), None);
-                self.parts.find.peek_load(path);
+                self.parts.search.peek_load(path);
             }
         }
         self.redraw();
@@ -292,7 +299,7 @@ impl App {
     /// Ставит предпросмотр на найденное: оно выделено, строка - в трети области сверху.
     pub(crate) fn place_peek(&mut self) {
         let shown = self.parts.panes.shown().map(Path::to_owned);
-        let Some((_, start, end)) = self.parts.find.take_peek_at(shown.as_deref()) else {
+        let Some((_, start, end)) = self.parts.search.take_peek_at(shown.as_deref()) else {
             return;
         };
         self.apply_silently(
@@ -326,12 +333,12 @@ impl App {
 
     /// Стоит ли указатель над предпросмотром.
     pub(crate) fn over_peek(&self) -> bool {
-        self.parts.find.grepping() && self.parts.mouse.hovered_target() == Target::Peek
+        self.parts.prompt.grepping() && self.parts.mouse.hovered_target() == Target::Peek
     }
 
     /// Сколько строк видно в предпросмотре и ширина его области, пока окошко открыто.
     pub(crate) fn peek_view(&mut self) -> Option<(usize, usize)> {
-        if !self.parts.find.grepping() {
+        if !self.parts.prompt.grepping() {
             return None;
         }
         let (area, scale) = self.pane_frame()?;
@@ -357,8 +364,8 @@ impl App {
             return 1;
         };
 
-        let modal = self.parts.find.listing_modal();
-        let count = self.parts.find.hits().len();
+        let modal = self.parts.prompt.listing_modal();
+        let count = self.parts.prompt.hits().len();
 
         self.painter.finder_page(scale, area, (modal, count))
     }
@@ -388,11 +395,11 @@ impl App {
             return true;
         };
         let now = Instant::now();
-        let Some(clicks) = self.parts.find.peek_press(cursor, now) else {
+        let Some(clicks) = self.parts.search.peek_press(cursor, now) else {
             return true;
         };
         let dragging = self.click_text(cursor, letter, clicks);
-        self.parts.find.peek_dragging(dragging);
+        self.parts.search.peek_dragging(dragging);
         self.redraw();
 
         true
@@ -400,7 +407,7 @@ impl App {
 
     /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
     pub(crate) fn peek_drag(&mut self) {
-        if !self.parts.find.peek_dragged() {
+        if !self.parts.search.peek_dragged() {
             return;
         }
         if let (Some(cursor), _) = self.peek_spot() {
@@ -418,7 +425,7 @@ impl App {
 impl App {
     /// Флажок замены у строки списка `row`: файл этой строки отмечается или снимается.
     pub(crate) fn check_file(&mut self, row: usize) {
-        if !self.parts.find.check_file(row) {
+        if !self.parts.search.check_file(row) {
             return;
         }
         self.redraw();
@@ -427,8 +434,8 @@ impl App {
     /// Заменяет искомое шаблоном замены во всех файлах проекта, кроме снятых флажком: в фоне,
     /// итог приходит событием `Replaced`.
     pub(crate) fn replace_project(&mut self) {
-        let with = self.parts.find.prompt().and_then(|prompt| prompt.with());
-        let (Some((query, skipped)), Some(with)) = (self.parts.find.replace_job(), with) else {
+        let with = self.parts.prompt.line().and_then(|prompt| prompt.with());
+        let (Some((query, skipped)), Some(with)) = (self.parts.search.replace_job(), with) else {
             return;
         };
         let with = with.to_owned();
@@ -479,7 +486,7 @@ impl App {
                 (count, files) = (count + swapped, files + 1);
             }
         }
-        self.parts.find.mark_stale();
+        self.parts.search.mark_stale();
         self.grep();
         let done = Phrase::Replaced { count, files }.to_string();
         if failed.is_empty() {

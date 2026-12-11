@@ -112,7 +112,7 @@ impl App {
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
     pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
-        if self.parts.find.prompt().is_some() {
+        if self.parts.prompt.line().is_some() {
             return;
         }
         if chats.is_empty() {
@@ -181,17 +181,20 @@ impl App {
     pub(super) fn branches_changed(&mut self) {
         if !self
             .parts
-            .find
+            .prompt
             .asking(&[PromptKind::Branch, PromptKind::Checkout])
         {
             return;
         }
-        let hits = self.parts.find.hits();
-        let picked = hits.get(self.parts.find.hit()).map(|hit| hit.label.clone());
+        let hits = self.parts.prompt.hits();
+        let picked = hits
+            .get(self.parts.prompt.hit())
+            .map(|hit| hit.label.clone());
         self.refresh();
-        let kept = picked
-            .and_then(|picked| (self.parts.find.hits().iter()).position(|hit| hit.label == picked));
-        self.parts.find.pick_hit(kept.unwrap_or(0));
+        let kept = picked.and_then(|picked| {
+            (self.parts.prompt.hits().iter()).position(|hit| hit.label == picked)
+        });
+        self.parts.prompt.pick_hit(kept.unwrap_or(0));
         self.skip_group_header();
     }
 
@@ -223,12 +226,12 @@ impl App {
 
     /// Список веток для строки выбора ветки по набранному.
     pub(crate) fn offer_branches(&mut self) {
-        let typed = (self.parts.find.prompt())
+        let typed = (self.parts.prompt.line())
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         let (hits, first) = self.parts.review.branch_list(&typed);
         self.offer(hits);
-        self.parts.find.pick_hit(first);
+        self.parts.prompt.pick_hit(first);
     }
 
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
@@ -279,9 +282,9 @@ impl App {
     /// мест перекрашиваются.
     pub(crate) fn file_colored(&mut self, file: &Path, colors: &Colors) {
         self.within(
-            |parts| &mut parts.find,
-            |find, fx| {
-                if find.recolor(file, colors) {
+            |parts| &mut parts.search,
+            |search, fx| {
+                if search.recolor(file, colors) {
                     fx.redraw();
                 }
             },

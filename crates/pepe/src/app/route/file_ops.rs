@@ -13,16 +13,16 @@ use crate::{
     app::{App, Event, FileEvent},
     chrome::settings,
     files::{
+        disk::save::Stamp,
         file_moves::{CollisionPolicy, Job, Transfer},
         file_ops::{
             FileOpResult,
             naming::{name, refusal, stem},
         },
         file_undo::{Step, about, mark},
-        save::Stamp,
     },
     infra::{util, util::moved},
-    search::prompt::{Prompt, PromptKind},
+    search::prompt::{Line, PromptKind},
     text::{Phrase, Text, t},
     vcs::Git,
 };
@@ -71,10 +71,10 @@ impl App {
         if kept && !force {
             return;
         }
-        self.parts.file_ops.forget_disk(buffer.path());
+        self.parts.disk.forget_disk(buffer.path());
         // Отметка диска меняется вместе с текстом: вкладка, не принявшая новый текст, при
         // сохранении предупредит, что файл изменён.
-        self.parts.file_ops.set_stamp(buffer.path(), stamp);
+        self.parts.disk.set_stamp(buffer.path(), stamp);
         // Тот же текст (`touch`, форматтер без перемен) история отмены и свёртки переживают.
         if self.parts.texts[&self.parts.panes[index]]
             .buffer()
@@ -102,7 +102,7 @@ impl App {
         }
         if index == self.parts.panes.active() {
             // Вхождения поиска относились к прежнему тексту.
-            if self.parts.find.asking(&[PromptKind::Find]) {
+            if self.parts.prompt.asking(&[PromptKind::Find]) {
                 self.dismiss();
             }
             self.painter.forget_rows();
@@ -239,7 +239,7 @@ impl App {
             self.reread_parent_dir(new);
         }
         // Открытый поиск файла по имени ищет уже среди новых путей.
-        if !pairs.is_empty() && self.parts.find.asking(&[PromptKind::File]) {
+        if !pairs.is_empty() && self.parts.prompt.asking(&[PromptKind::File]) {
             self.index();
         }
         (self.parts.files).choose_all(pairs.into_iter().map(|(_, new)| new).collect());
@@ -283,7 +283,7 @@ impl App {
         self.parts.session.places_moved(old, new);
         (self.parts.files).moved(old, new, |path| moved(path, old, new));
         // Найденное в панели ведёт к новому пути.
-        self.parts.find.hits_moved(|path| moved(path, old, new));
+        self.parts.prompt.hits_moved(|path| moved(path, old, new));
         for index in 0..self.parts.panes.len() {
             let path = self.parts.panes[index].to_owned();
             let Some(moved) = moved(&path, old, new) else {
@@ -292,7 +292,7 @@ impl App {
             // Вид и отметка диска переезжают на новый путь, остальное о прежнем
             // забывается и для нового считается заново.
             self.parts.viewers.moved(&path, moved.clone());
-            self.parts.file_ops.move_stamp(&path, moved.clone());
+            self.parts.disk.move_stamp(&path, moved.clone());
             self.forget_path(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново из `text_changed`.
@@ -309,17 +309,19 @@ impl App {
     /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
     pub(crate) fn saved(
         &mut self,
-        saved: Vec<(PathBuf, Result<u64, crate::files::save::SaveError>)>,
+        saved: Vec<(PathBuf, Result<u64, crate::files::disk::save::SaveError>)>,
     ) -> Option<String> {
         let (written, asked, failure) = crate::chrome::status::tally(saved);
         // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
         // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
         for (path, refused) in asked {
             match refused {
-                crate::files::save::SaveError::Unencodable(sign) => self.unencodable(path, sign),
+                crate::files::disk::save::SaveError::Unencodable(sign) => {
+                    self.unencodable(path, sign)
+                }
                 _ => {
-                    let changed = crate::files::disk_changes::DiskChange::Changed;
-                    self.parts.file_ops.disk_changed(path, changed);
+                    let changed = crate::files::disk::changes::DiskChange::Changed;
+                    self.parts.disk.disk_changed(path, changed);
                 }
             }
         }
@@ -334,7 +336,7 @@ impl App {
                 .apply(self.parts.panes.get(index), Command::Saved(state));
             log!("записан {}", path.display());
             // Записанный текст и есть файл на диске: вопрос о нём снят.
-            self.parts.file_ops.forget_disk(&path);
+            self.parts.disk.forget_disk(&path);
             self.check_soon(index);
             // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
             self.parts.review.stale(Some(std::slice::from_ref(&path)));
@@ -394,7 +396,7 @@ impl App {
         }
         self.parts.file_ops.name_in(base, folder);
         self.hide_listing();
-        self.open_prompt(Prompt::new(PromptKind::Create, String::new()));
+        self.open_prompt(Line::new(PromptKind::Create, String::new()));
         self.redraw();
     }
 
@@ -414,7 +416,7 @@ impl App {
         };
         self.dismiss();
         self.parts.file_ops.name_in(path, false);
-        let mut prompt = Prompt::new(PromptKind::Rename, name);
+        let mut prompt = Line::new(PromptKind::Rename, name);
         prompt.field.anchor = Some(0);
         prompt.field.caret = stem(&prompt.field.text, dir);
         self.open_prompt(prompt);
@@ -426,8 +428,8 @@ impl App {
     pub(crate) fn create(&mut self) {
         let Some(typed) = self
             .parts
-            .find
-            .prompt()
+            .prompt
+            .line()
             .map(|prompt| prompt.field.text.clone())
         else {
             return;
@@ -466,8 +468,8 @@ impl App {
     pub(crate) fn rename(&mut self) {
         let Some(typed) = self
             .parts
-            .find
-            .prompt()
+            .prompt
+            .line()
             .map(|prompt| prompt.field.text.clone())
         else {
             return;
@@ -495,7 +497,7 @@ impl App {
     pub(crate) fn close_name(&mut self) {
         if self
             .parts
-            .find
+            .prompt
             .asking(&[PromptKind::Create, PromptKind::Rename])
         {
             self.dismiss();
@@ -522,7 +524,7 @@ impl App {
     pub(crate) fn refused(&mut self, error: String) {
         if !self
             .parts
-            .find
+            .prompt
             .asking(&[PromptKind::Create, PromptKind::Rename])
         {
             return self.fail(error);

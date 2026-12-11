@@ -291,7 +291,7 @@ impl App {
             .tree()
             .nodes()
             .get(row)
-            .filter(|_| !self.parts.find.listing())
+            .filter(|_| !self.parts.prompt.listing())
         else {
             return;
         };

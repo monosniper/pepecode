@@ -194,7 +194,7 @@ mod tests {
             app.edit(PromptKind::Gitlab, format!("git{number}.example"));
             close(&mut app);
             assert!(
-                app.parts.chrome.setup.shown.is_none() && app.parts.find.prompt().is_none(),
+                app.parts.chrome.setup.shown.is_none() && app.parts.prompt.line().is_none(),
                 "путь {number}"
             );
             assert_eq!(

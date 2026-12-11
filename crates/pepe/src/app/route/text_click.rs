@@ -86,7 +86,7 @@ impl App {
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
         if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.parts.find.grepping()
+            if self.parts.prompt.grepping()
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
                 self.leave_grep(path, cursor, false);
@@ -242,14 +242,14 @@ impl App {
         match zone {
             // Модалка настроек листается и над затемнением.
             _ if self.parts.chrome.setup_shown() => WheelTarget::Setup,
-            _ if self.parts.find.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if self.parts.prompt.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu && self.over_menu() => WheelTarget::Menu,
-            _ if self.parts.find.listing_modal() && pane => WheelTarget::Hits,
+            _ if self.parts.prompt.listing_modal() && pane => WheelTarget::Hits,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
-            Zone::Float if self.parts.find.branch_popup() => WheelTarget::Hits,
+            Zone::Float if self.parts.prompt.branch_popup() => WheelTarget::Hits,
             _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 WheelTarget::Nothing
             }
@@ -289,7 +289,7 @@ impl App {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
                 let page = self.finder_page();
-                if self.parts.find.wheel_grep(wheel, Instant::now(), page) {
+                if self.parts.search.wheel_grep(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }
@@ -302,7 +302,7 @@ impl App {
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
                 let page = self.hits_page();
-                if self.parts.find.wheel_hits(wheel, Instant::now(), page) {
+                if self.parts.prompt.wheel_hits(wheel, Instant::now(), page) {
                     self.redraw();
                 }
             }

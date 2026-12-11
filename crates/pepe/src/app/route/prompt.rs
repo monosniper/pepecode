@@ -5,7 +5,7 @@ use crate::{
     editor::keys::{CLIPBOARD_BUSY, Exchange, exchange, shortcut},
     keymap::pressed::Pressed,
     search::prompt::{
-        Prompt, PromptKind, RowTarget,
+        Line, PromptKind, RowTarget,
         keys::{PromptKey, PromptStep},
     },
     text::{Text, t},
@@ -16,7 +16,7 @@ impl App {
     /// Открывает строку ввода. Поиск в файле требует показанного текста, остальное - проекта.
     pub(crate) fn ask(&mut self, ask: PromptKind) {
         // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
-        if self.parts.find.grepping() && ask != PromptKind::Grep {
+        if self.parts.prompt.grepping() && ask != PromptKind::Grep {
             self.dismiss();
         }
         let text = self
@@ -35,20 +35,20 @@ impl App {
             .and_then(one_line_selection);
         // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
         // подставляется в него, без выделения искомое прежнее.
-        if ask == PromptKind::Find && self.parts.find.refind(selected.clone()) {
+        if ask == PromptKind::Find && self.parts.prompt.refind(selected.clone()) {
             self.find_keys(false);
             return self.refresh();
         }
         // Поиск по проекту без выделения открывается с прежним искомым и его списком.
         let selected = match (selected, ask) {
             (Some(text), _) => text,
-            (None, PromptKind::Grep) => self.parts.find.grep().query.clone(),
+            (None, PromptKind::Grep) => self.parts.search.grep().query.clone(),
             (None, _) => String::new(),
         };
         if ask == PromptKind::Find {
             self.trace();
         }
-        self.open_prompt(Prompt::new(ask, selected));
+        self.open_prompt(Line::new(ask, selected));
         match ask {
             PromptKind::File => self.index(),
             PromptKind::Branch => self.git(Git::Branches),
@@ -65,7 +65,7 @@ impl App {
     /// сочетания ждут её закрытия.
     pub(crate) fn prompt_key(&mut self, pressed: &Pressed) {
         let key = &pressed.logical;
-        if self.parts.find.grepping() {
+        if self.parts.prompt.grepping() {
             let page = self.finder_page();
             if self.grep_key(pressed, page) {
                 return;
@@ -74,7 +74,7 @@ impl App {
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
         let listed =
             self.parts
-                .find
+                .prompt
                 .asking(&[PromptKind::File, PromptKind::Branch, PromptKind::Checkout]);
         if listed && self.hit_key(key, false) {
             return;
@@ -87,7 +87,7 @@ impl App {
             mods: pressed.mods,
             listed,
         };
-        let step = command!(self.find, |find, _| find.prompt_key(pressed));
+        let step = command!(self.prompt, |prompt, _| prompt.prompt_key(pressed));
         match step.unwrap_or(PromptStep::Nothing) {
             PromptStep::Nothing => {}
             PromptStep::Redraw => self.redraw(),
@@ -113,7 +113,7 @@ impl App {
             Exchange::Copy { cut } if let (Some(text), true) = (text, self.parts.board.ready()) => {
                 self.parts.board.copy_selected(text);
                 if cut {
-                    self.parts.find.cut_typed();
+                    self.parts.prompt.cut_typed();
                     self.refresh();
                 }
             }
@@ -134,7 +134,7 @@ impl App {
 
     /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
     pub(crate) fn refresh(&mut self) {
-        match self.parts.find.prompt().map(|prompt| prompt.ask) {
+        match self.parts.prompt.line().map(|prompt| prompt.ask) {
             Some(PromptKind::Find) => self.seek(),
             Some(PromptKind::File | PromptKind::Branch | PromptKind::Checkout) => self.filter(),
             Some(PromptKind::Grep) => self.grep(),
@@ -146,11 +146,11 @@ impl App {
 
     /// Enter в строке ввода; `back` - с Shift.
     pub(crate) fn submit(&mut self, back: bool) {
-        match self.parts.find.prompt().map(|prompt| prompt.ask) {
+        match self.parts.prompt.line().map(|prompt| prompt.ask) {
             Some(PromptKind::Find) => self.jump(if back { -1 } else { 1 }),
-            Some(PromptKind::Grep) => self.open_line(self.parts.find.grep().picked, back),
+            Some(PromptKind::Grep) => self.open_line(self.parts.search.grep().picked, back),
             // С Shift файл открывается в соседней панели.
-            Some(PromptKind::File) => self.open_hit(self.parts.find.hit(), back),
+            Some(PromptKind::File) => self.open_hit(self.parts.prompt.hit(), back),
             Some(PromptKind::Branch) => self.submit_branch(),
             Some(PromptKind::Review) => self.submit_review(),
             Some(PromptKind::Checkout) => self.submit_checkout(),
@@ -164,7 +164,7 @@ impl App {
 
     /// Ветка из списка под строкой ввода: имя и из origin ли она.
     fn picked_branch(&self) -> Option<(String, bool)> {
-        let hit = self.parts.find.hits().get(self.parts.find.hit())?;
+        let hit = self.parts.prompt.hits().get(self.parts.prompt.hit())?;
         match &hit.aim {
             RowTarget::Branch { name, remote } => Some((name.clone(), *remote)),
             _ => None,
@@ -175,8 +175,8 @@ impl App {
     fn submit_branch(&mut self) {
         let typed = self
             .parts
-            .find
-            .prompt()
+            .prompt
+            .line()
             .map(|prompt| prompt.field.text.clone());
         let name = self.picked_branch().map(|(name, _)| name).or(typed);
         self.dismiss();
@@ -186,7 +186,7 @@ impl App {
 
     /// Просмотр изменений по набранной ссылке на них.
     fn submit_review(&mut self) {
-        let link = (self.parts.find.prompt())
+        let link = (self.parts.prompt.line())
             .map(|prompt| prompt.field.text.clone())
             .unwrap_or_default();
         self.dismiss();
@@ -214,11 +214,11 @@ impl App {
     /// идущий поиск по проекту остаётся без получателя.
     pub(crate) fn dismiss(&mut self) {
         if let Some(prompt) = self.take_prompt() {
-            self.parts.find.reset_grep();
+            self.parts.search.reset_grep();
             if prompt.ask == PromptKind::Grep {
                 self.end_peek(false);
             }
-            self.parts.find.clear_found();
+            self.parts.search.clear_found();
             if matches!(
                 prompt.ask,
                 PromptKind::File | PromptKind::Branch | PromptKind::Checkout
@@ -231,9 +231,9 @@ impl App {
 
     /// Открывает строку ввода `prompt` вместо открытой; место, открывшее прежнюю другого вида,
     /// забывается.
-    pub(crate) fn open_prompt(&mut self, prompt: Prompt) {
+    pub(crate) fn open_prompt(&mut self, prompt: Line) {
         let ask = prompt.ask;
-        if let Some(old) = self.parts.find.replace_prompt(prompt)
+        if let Some(old) = self.parts.prompt.replace_line(prompt)
             && old.ask != ask
         {
             (self.parts.chrome)
@@ -242,8 +242,8 @@ impl App {
     }
 
     /// Закрывает строку ввода и отдаёт её; место, открывшее её, забывается.
-    pub(crate) fn take_prompt(&mut self) -> Option<Prompt> {
-        let prompt = self.parts.find.take_prompt()?;
+    pub(crate) fn take_prompt(&mut self) -> Option<Line> {
+        let prompt = self.parts.prompt.take_line()?;
         (self.parts.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Prompt(
             prompt.ask,
         ));
