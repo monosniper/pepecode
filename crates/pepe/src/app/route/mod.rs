@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod need;
 mod pointer;
 mod preview;
 mod problems;
@@ -38,10 +37,6 @@ impl App {
         match event {
             FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
             FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
-            FileEvent::Restored(Ok(buffer), state, stamp) => {
-                self.reloaded(buffer, state, stamp, true)
-            }
-            FileEvent::Restored(Err(error), ..) => self.fail(error),
             FileEvent::FileOp(Ok(result)) => self.file_op_done(result),
             FileEvent::FileOp(Err(error)) => self.refused(error),
         }
@@ -72,18 +67,10 @@ impl App {
         }
     }
 
-    /// Событие языка текста: проверки, подсказка, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::HoverReady(id, info) => self.within(
-                |parts| &mut parts.hints,
-                |hints, fx| {
-                    if hints.hover_ready(id, info) {
-                        fx.redraw();
-                    }
-                },
-            ),
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
@@ -98,7 +85,7 @@ impl App {
         }
     }
 
-    /// Событие обвязки окна: вставка, настройки, окружение, значок, места, ошибки потоков.
+    /// Событие обвязки окна: вставка, настройки, значок, места, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
@@ -109,10 +96,6 @@ impl App {
                     fx.redraw();
                 },
             ),
-            ChromeEvent::EnvironmentChecked(needs) => self.environment_checked(needs),
-            ChromeEvent::Installed(lack, again, installed) => {
-                self.installed(lack, again, installed);
-            }
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();

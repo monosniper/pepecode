@@ -2,7 +2,6 @@
 //! запуск и остановка - `lifecycle`, разбор того, что сервер присылает, - `answers`. Сами
 //! вопросы о местах, словах и интерфейсах задаёт `code_nav`.
 
-use crate::app::ask::Never;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -10,15 +9,27 @@ use std::{
 };
 
 use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
-use pepe_core::{Change, Cursor, Snapshot};
+use pepe_core::{Change, Cursor};
 
+use crate::lsp::msg::ServersMsg;
 use crate::text::{Text, t};
 use crate::{
-    app::{Cx, Fact, Fx},
-    chrome::busy::msg::{BackgroundWork, BusyMsg},
+    app::{Answer, Cx, Event, Fact, Fx, LspEvent, Part, ask::Asker, ask::Ticket},
+    chrome::{
+        busy::msg::{BackgroundWork, BusyMsg},
+        need::{
+            Need,
+            msg::{NeedAnswer, NeedMsg},
+        },
+    },
     editor::texts::msg::{Doc, Held},
+    lang::hints::msg::Call,
     lang::syntax::Language,
-    lsp::{self, Server},
+    lsp::{
+        self, Server,
+        msg::{Kind, Question, ServersAnswer, Spot, Why, WordSpan},
+        registry,
+    },
 };
 
 pub(crate) mod answers;
@@ -47,7 +58,7 @@ pub(crate) enum PendingRequest {
     /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем: файл, номер его текста и слово.
-    Info(PathBuf, u64, crate::lang::hints::hover::WordSpan),
+    Info(PathBuf, u64, WordSpan),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
     /// Параметров вызова у места курсора файла с этим номером текста.
@@ -60,43 +71,6 @@ pub(crate) enum PendingRequest {
     Resolved(PathBuf, u64),
     /// Подсказок в коде строк файла с этим номером текста.
     Inlays(PathBuf, u64, std::ops::Range<usize>),
-}
-
-/// Вопрос серверу: всё о файле и месте на момент вопроса.
-#[derive(Debug)]
-pub(crate) struct Question {
-    pub(crate) kind: Kind,
-    pub(crate) language: Language,
-    pub(crate) file: PathBuf,
-    pub(crate) revision: u64,
-    pub(crate) text: Snapshot,
-    /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
-    pub(crate) position: (usize, usize),
-    /// Место вопроса в символах.
-    pub(crate) at: Cursor,
-}
-
-impl Question {
-    /// Вопрос вида `kind` о месте `at` текста редактора `editor`.
-    pub(crate) fn at(
-        editor: &pepe_core::Editor,
-        language: Language,
-        kind: Kind,
-        at: Cursor,
-    ) -> Self {
-        let buffer = editor.buffer();
-        let before = buffer.line(at.line, 0..at.column);
-
-        Self {
-            kind,
-            language,
-            file: buffer.path().to_owned(),
-            revision: buffer.revision(),
-            text: buffer.snapshot(),
-            position: (at.line, before.encode_utf16().count()),
-            at,
-        }
-    }
 }
 
 /// Запущенный языковой сервер и то, что редактор ему уже сообщил.
@@ -258,21 +232,23 @@ impl Service {
             .map(|(id, _)| *id)
             .collect();
         for id in ids {
-            self.asked.remove(&id);
-            self.server.forget(id);
-            // Номер вне `i32` протокол назвать не даёт: отмена - лишь просьба, её можно опустить.
-            if let Ok(id) = i32::try_from(id) {
-                let params = CancelParams {
-                    id: NumberOrString::Number(id),
-                };
-                self.server.notify::<Cancel>(params, None);
-            }
+            self.withdraw(id);
+        }
+    }
+
+    /// Запрос `id` больше не ждёт ответа: он отменяется и у сервера.
+    fn withdraw(&mut self, id: u64) {
+        self.asked.remove(&id);
+        self.server.forget(id);
+        // Номер вне `i32` протокол назвать не даёт: отмена - лишь просьба, её можно опустить.
+        if let Ok(id) = i32::try_from(id) {
+            let params = CancelParams {
+                id: NumberOrString::Number(id),
+            };
+            self.server.notify::<Cancel>(params, None);
         }
     }
 }
-
-/// Точка редактора, у которой встанет список мест; `None` - у курсора.
-pub(crate) type Spot = Option<(f64, f64)>;
 
 /// Какие места кода спрашиваются у сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -280,23 +256,6 @@ pub(crate) enum Places {
     Definition,
     Implementation,
     References,
-}
-
-/// Что спрашивают о месте в тексте.
-#[derive(Debug)]
-pub(crate) enum Kind {
-    /// Мест определения, реализации или использования, точка их списка и место вопроса.
-    Places(Places, Spot, Cursor),
-    /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
-    Target((usize, usize, usize)),
-    /// Вариантов дополнения.
-    Complete,
-    /// Подсказки о слове под указателем.
-    Info(crate::lang::hints::hover::WordSpan),
-    /// Параметров вызова у курсора.
-    Signature(crate::lang::hints::signature::Call),
-    /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
-    Fixes(Vec<lsp_types::Diagnostic>),
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -320,6 +279,10 @@ pub(crate) struct Servers {
     due: HashMap<PathBuf, Instant>,
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`): из них текст - серверам.
     docs: HashMap<PathBuf, Held>,
+    /// Право ответа спросившим по номеру запуска сервера и номеру запроса к нему.
+    askers: HashMap<(u64, u64), Asker<Servers>>,
+    /// Вопросы `Need`, можно ли готовить сервер модуля.
+    needing: crate::app::ask::Pending<usize>,
 }
 
 impl Servers {
@@ -491,6 +454,105 @@ impl crate::lsp::language_servers::Servers {
     }
 }
 
+impl Servers {
+    /// Вопрос `question` по билету `asker` (C9 шаг 16): у языка нет сервера, сервер не готов
+    /// (`scan` - или сканирует проект) или на такой вопрос не отвечает - отказ сразу; иначе
+    /// прежний вопрос того же вида отменён, вопрос - серверу, ответ придёт по `asker`.
+    fn asked(
+        &mut self,
+        question: Question,
+        scan: bool,
+        asker: Asker<Servers>,
+        fx: &mut Fx<Servers>,
+    ) {
+        let command = self.provided.get(&question.language.module());
+        if command.is_some_and(|command| command.is_empty()) {
+            return fx.answer(asker, ServersAnswer::Refused(Why::NoServer));
+        }
+        let service = (command.and_then(|command| self.services.get_mut(command)))
+            .filter(|service| service.ready && !(scan && service.scanning()));
+        let Some(service) = service else {
+            return fx.answer(asker, ServersAnswer::Refused(Why::NotReady));
+        };
+        let signs = service.abilities.signature.as_ref();
+        let refused = match &question.kind {
+            Kind::Signature(_) if signs.is_none() => Some(Why::NotReady),
+            Kind::Signature(Call::Typed(sign)) if !signs.is_some_and(|it| it.contains(sign)) => {
+                Some(Why::NotTrigger)
+            }
+            _ => None,
+        };
+        if let Some(why) = refused {
+            return fx.answer(asker, ServersAnswer::Refused(why));
+        }
+        let kind = std::mem::discriminant(&question.kind);
+        service.cancel(|asked| asked_kind(asked).is_some_and(|asked| asked == kind));
+        let held =
+            (self.docs.get(&question.file)).filter(|held| held.doc.revision == question.revision);
+        let id = questions::send(service, question, |known, most| {
+            pepe_core::joined(held?.since(known)?, most)
+        });
+        self.askers.insert((service.server.id, id), asker);
+    }
+
+    /// Вопросы, которых серверы больше не ждут (отменены новым того же вида, сервер
+    /// остановлен), - спросившим отказ `Gone`.
+    fn settle(&mut self, fx: &mut Fx<Servers>) {
+        let services = &self.services;
+        let waits = |&(server, id): &(u64, u64)| {
+            (services.values())
+                .any(|service| service.server.id == server && service.asked.contains_key(&id))
+        };
+        let gone: Vec<(u64, u64)> = (self.askers.keys())
+            .filter(|key| !waits(key))
+            .copied()
+            .collect();
+        for key in gone {
+            if let Some(asker) = self.askers.remove(&key) {
+                fx.answer(asker, ServersAnswer::Refused(Why::Gone));
+            }
+        }
+    }
+
+    /// `Reset(part)`: вопросы `part` забыты без ответа и отменены у серверов.
+    fn forget_asks(&mut self, part: Part) {
+        let theirs: Vec<(u64, u64)> = (self.askers.iter())
+            .filter(|(_, asker)| asker.is_from(part))
+            .map(|(key, _)| *key)
+            .collect();
+        for (server, id) in theirs {
+            self.askers.remove(&(server, id));
+            let service = (self.services.values_mut()).find(|service| service.server.id == server);
+            if let Some(service) = service {
+                service.withdraw(id);
+            }
+        }
+    }
+
+    /// Ответ сервера `server` на запрос `id`, заданный по билету, - спросившему.
+    fn tell(
+        &mut self,
+        (server, id): (u64, u64),
+        answer: Option<replies::Answer>,
+        fx: &mut Fx<Servers>,
+    ) {
+        use replies::Answer;
+        let Some(asker) = self.askers.remove(&(server, id)) else {
+            return;
+        };
+        match answer {
+            Some(Answer::Target(file, revision, word, found)) => {
+                fx.answer(asker, ServersAnswer::Target(file, revision, word, found));
+            }
+            Some(Answer::Info(asked, hover)) => fx.answer(asker, ServersAnswer::Info(asked, hover)),
+            Some(Answer::Signature(asked, help)) => {
+                fx.answer(asker, ServersAnswer::Signature(asked, help));
+            }
+            _ => fx.answer(asker, ServersAnswer::Refused(Why::Gone)),
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -618,19 +680,79 @@ mod indexing_tests {
 /// Имя срока в трассе.
 const PAUSE_DEADLINE: &str = "пауза набора";
 
+impl Servers {
+    /// Сервер языка `language` ставит редактор: можно ли его готовить - вопрос `Need`; о его
+    /// модуле уже спрошено - ничего.
+    pub(crate) fn need(&mut self, language: Language, fx: &mut Fx<Self>) {
+        let module = language.module();
+        if self.needing.asks().any(|&asked| asked == module) {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Need>();
+        self.needing.wait(ticket, module);
+        fx.to(NeedMsg::Server { language, asker });
+    }
+
+    /// Ответ `Need`: можно - сервер модуля готовится в фоновом потоке (находится или ставится),
+    /// команда приходит событием `CommandReady`; отказ - модуль не ждёт, следующее открытие
+    /// файла спросит снова.
+    fn need_answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(module) = self.needing.take(ticket) else {
+            return;
+        };
+        let Answer::Need(answer) = answer else {
+            return;
+        };
+        let (NeedAnswer::Present | NeedAnswer::Installed) = *answer else {
+            return;
+        };
+        if self.waits(module)
+            || self.provided.contains_key(&module)
+            || !cx.settings.languages[module]
+        {
+            return;
+        }
+        let entry = registry::entry(module, &cx.settings.servers);
+        self.providing(module);
+        fx.to(BusyMsg::Begin {
+            work: BackgroundWork::Providing,
+            by: fx.by(),
+        });
+        fx.spawn("сервер языка", move |proxy| {
+            let command = entry.map(|entry| registry::provide(&entry)).transpose();
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Lsp(LspEvent::CommandReady(module, command)));
+        });
+    }
+}
+
 impl crate::app::Component for Servers {
     const PART: crate::app::Part = crate::app::Part::Servers;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
+    type Msg = ServersMsg;
+    type Answer = ServersAnswer;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: ServersMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        match msg {
+            ServersMsg::Ask {
+                question,
+                scan,
+                asker,
+            } => self.asked(*question, scan, asker, fx),
+            ServersMsg::Answered(ticket, answer) => {
+                self.need_answered(ticket, answer, cx, fx);
+            }
+        }
+        self.settle(fx);
     }
 
     /// Копии текстов: новый или правленый текст - серверу; закрытый - серверы забывают его и
     /// читают файл с диска, вопрос о нём снят; сменилось, чем заняты серверы, - подпись в
-    /// строке статуса.
+    /// строке статуса; сброшенный `Need` на вопросы о серверах не ответит.
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if let Fact::Reset(part) = fact {
+            self.forget_asks(*part);
+        }
+        self.settle(fx);
         let was = self.activity();
         let mut synced = Vec::new();
         match fact {
@@ -680,6 +802,7 @@ impl crate::app::Component for Servers {
                         .filter(|language| settings.languages[language.module()]);
                 }
             }
+            Fact::Reset(part) => return self.needing.forget(*part),
             _ => return,
         }
         for path in synced {
@@ -705,8 +828,8 @@ impl crate::app::Component for Servers {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.needing.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -729,15 +852,32 @@ impl crate::app::Component for Servers {
                 inlays(path, fx);
             }
         }
+        self.settle(fx);
     }
 
-    /// Отложенный вопрос о местах и паузы набора забываются, копии текстов - тоже (`Resynced`
-    /// вернёт их); серверы работают дальше.
+    /// Отложенный вопрос о местах, паузы набора и вопросы `Need` забываются, копии текстов -
+    /// тоже (`Resynced` вернёт их); серверы работают дальше.
     fn reset_after_panic(&mut self) {
+        self.askers.clear();
         self.deferred_places = None;
         self.due.clear();
         self.docs.clear();
+        self.needing = Default::default();
     }
+}
+
+/// Вид вопроса, ответа на который ждут.
+fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
+    let kind = match asked {
+        PendingRequest::Signature(..) => Kind::Signature(Call::Moved),
+        PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
+        PendingRequest::Info(_, _, word) => Kind::Info(*word),
+        PendingRequest::Complete(..) => Kind::Complete,
+        PendingRequest::Target(_, _, word) => Kind::Target(*word),
+        _ => return None,
+    };
+
+    Some(std::mem::discriminant(&kind))
 }
 
 /// Сервер знает нынешний текст `path`: подсказки в коде его видимых строк.

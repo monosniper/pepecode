@@ -28,8 +28,8 @@ use crate::{
 impl App {
     /// Открыт файл языка `language`: его языковой сервер по записи реестра готовится в фоновом
     /// потоке (находится или ставится) и запускается; команда приходит событием `CommandReady`.
-    /// Языку без проекта, выключенному и уже готовому ничего не нужно. Сервер, которого нет,
-    /// ставится только с согласия в окошке нехватки (`server_ready`).
+    /// Языку без проекта, выключенному и уже готовому ничего не нужно. Сервер, который ставит
+    /// редактор, готовится по ответу `Need` (окошко нехватки, согласие на установку).
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
         if !self.parts.files.has_project()
@@ -42,8 +42,8 @@ impl App {
             return self.serve(&command, module);
         }
         let entry = lsp::registry::entry(module, &self.parts.config.settings().servers);
-        if entry.is_some() && !self.server_ready(language) {
-            return;
+        if (entry.as_ref()).is_some_and(|entry| entry.install != lsp::registry::Install::Nothing) {
+            return self.within(|parts| &mut parts.lsp, |lsp, fx| lsp.need(language, fx));
         }
         self.parts.lsp.providing(module);
         let proxy = self.proxy.clone();
@@ -220,7 +220,7 @@ impl App {
 impl App {
     /// Сообщение языкового сервера с номером запуска `id`: разобранный ответ - его месту.
     pub(crate) fn server_replied(&mut self, id: u64, message: Value) {
-        let reply = command!(self.lsp, |lsp, fx| match lsp.reply(id, message) {
+        let reply = command!(self.lsp, |lsp, fx| match lsp.reply(id, message, fx) {
             // Семантические токены - тексту разбора.
             Some(Reply::Answer(Answer::Tokens(file, revision, tokens))) => {
                 fx.to(ParseMsg::Tokens(file, revision, tokens));
@@ -263,11 +263,10 @@ impl App {
                 };
                 self.fail(failure.to_string());
             }
-            Answer::Target(file, revision, word, found) => {
-                self.answered_hover(file, revision, word, found);
-            }
+            // Ответ на вопрос по билету ушёл спросившему; здесь - лишь свежий после ответа из
+            // кэша, на который уже ответили.
+            Answer::Target(..) | Answer::Info(..) | Answer::Signature(..) => {}
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
-            Answer::Info(asked, hover) => self.answered_info(asked, hover),
             Answer::Symbols(file, revision, symbols) => {
                 self.answered_symbols(file, revision, symbols);
             }
@@ -276,7 +275,6 @@ impl App {
                 self.resolved(file, revision, action.map(|action| *action));
             }
             Answer::Inlays(asked, hints) => self.inlays_arrived(asked, hints),
-            Answer::Signature(asked, help) => self.answered_signature(asked, help),
             Answer::Hierarchy(step, result) => self.answered_hierarchy(step, result),
             Answer::Places(asked, how, answer) => self.answered_places(asked, how, answer),
         }

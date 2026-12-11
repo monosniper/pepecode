@@ -1,5 +1,5 @@
 //! Сообщения `Disk`: отметки диска открытых файлов, очередь записей (тексты и файл настроек),
-//! меню кодировки; ответ записи настроек.
+//! вопрос о перемене на диске и перечитывание, меню кодировки; ответ записи настроек.
 
 use std::{
     fs,
@@ -7,7 +7,8 @@ use std::{
     time::SystemTime,
 };
 
-use pepe_core::Snapshot;
+use pepe_core::{Buffer, Snapshot};
+use pepe_ui::keys::Act;
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::files::disk::Disk;
@@ -45,6 +46,18 @@ pub(crate) enum DiskMsg {
     Flush,
     /// Нажата кодировка в строке статуса: меню "перечитать в / сохранить в".
     EncodingMenu,
+    /// Клавиша при вопросе о файле показанного текста (слой `Question`).
+    QuestionKey(Act),
+    /// Нажата кнопка `usize` вопроса о файле показанного текста.
+    Answer(usize),
+    /// Ответ потока перечитывания: текст файла `path` и его отметка диска либо отказ; `revision` -
+    /// номер текста при запуске, `force` - текст заменяется и после правок (ответ на вопрос).
+    Read {
+        path: PathBuf,
+        revision: u64,
+        read: Result<(Buffer, Option<Stamp>), String>,
+        force: bool,
+    },
     /// Ответ меню кодировки или окошка о знаке вне кодировки.
     Answered(Ticket, crate::app::Answer),
     /// Файл `path` изменил чат: его вкладка сверяется с диском.

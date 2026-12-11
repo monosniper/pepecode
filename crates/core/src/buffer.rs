@@ -150,6 +150,11 @@ impl Buffer {
             && self.text == other.text
     }
 
+    /// Тот же ли текст и кодировка у снимка `snapshot`.
+    pub fn same_as(&self, snapshot: &Snapshot) -> bool {
+        self.encoding == snapshot.encoding && self.text == snapshot.text
+    }
+
     pub fn encoding(&self) -> Encoding {
         self.encoding
     }
@@ -232,20 +237,7 @@ impl Buffer {
     /// Границы слова (`is_word`), в котором стоит символ `column` строки `index`: номера
     /// первого символа и следующего за последним. `None` - символ не из слова.
     pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
-        let line = self.content(index);
-        if column >= line.len_chars() {
-            return None;
-        }
-        let after = line
-            .chars_at(column)
-            .take_while(|&sign| is_word(sign))
-            .count();
-        let mut back = line.chars_at(column);
-        let before = std::iter::from_fn(|| back.prev())
-            .take_while(|&sign| is_word(sign))
-            .count();
-
-        (after > 0).then_some((column - before, column + after))
+        word_in(self.content(index), column)
     }
 
     /// Куски текста строки без завершающего перевода строки, по порядку.
@@ -262,13 +254,7 @@ impl Buffer {
 
     /// Строка без завершающего перевода строки.
     pub(crate) fn content(&self, index: usize) -> RopeSlice<'_> {
-        let line = self.text.line(index);
-        let mut len = line.len_chars();
-        while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
-            len -= 1;
-        }
-
-        line.slice(..len)
+        trimmed(self.text.line(index))
     }
 
     /// Номер символа от начала текста.
@@ -286,6 +272,12 @@ impl Buffer {
             line,
             column: column.min(self.content(line).len_chars()),
         }
+    }
+
+    /// Новый номер текста при его применении: номер прочитанного в другом потоке мог отстать от
+    /// правок этого текста.
+    pub(crate) fn renumber(&mut self) {
+        self.revision = next_revision();
     }
 
     /// Заменяет символы `range` на `text`.
@@ -499,12 +491,46 @@ impl Snapshot {
         line.to_string().trim_end_matches(['\n', '\r']).to_owned()
     }
 
+    /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; строки нет -
+    /// `None`.
+    pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
+        word_in(trimmed(self.text.get_line(index)?), column)
+    }
+
     /// Текст от места `start` до места `end`.
     pub fn between(&self, start: Spot, end: Spot) -> String {
         let at = |spot: Spot| self.text.line_to_char(spot.line) + spot.chars;
 
         self.text.slice(at(start)..at(end)).to_string()
     }
+}
+
+/// Строка `line` без перевода строки.
+fn trimmed(line: RopeSlice<'_>) -> RopeSlice<'_> {
+    let mut len = line.len_chars();
+    while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
+        len -= 1;
+    }
+
+    line.slice(..len)
+}
+
+/// Границы слова (`is_word`) строки `line` у символа `column`: первый символ и следующий за
+/// последним; `None` - символ не из слова.
+fn word_in(line: RopeSlice<'_>, column: usize) -> Option<(usize, usize)> {
+    if column >= line.len_chars() {
+        return None;
+    }
+    let after = line
+        .chars_at(column)
+        .take_while(|&sign| is_word(sign))
+        .count();
+    let mut back = line.chars_at(column);
+    let before = std::iter::from_fn(|| back.prev())
+        .take_while(|&sign| is_word(sign))
+        .count();
+
+    (after > 0).then_some((column - before, column + after))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

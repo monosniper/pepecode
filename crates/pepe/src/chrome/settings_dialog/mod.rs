@@ -79,8 +79,6 @@ pub(crate) struct Setup {
     pub(crate) scroll: crate::editor::scroll::List,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(crate) style_cards: Option<(String, Vec<paint::Card>)>,
-    /// Итог проверки окружения: помнится до конца работы редактора.
-    pub(crate) needs: Option<Vec<crate::platform::environment::Requirement>>,
     /// Строки последнего отчёта о подключениях.
     pub(crate) report: Vec<String>,
     /// Вкладка "Клавиши".

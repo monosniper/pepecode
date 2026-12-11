@@ -3,11 +3,14 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::{fs, time::Duration};
+    use std::fs;
 
     use crate::app::App;
     use crate::app::Event;
-    use crate::app::FileEvent;
+    use crate::app::harness::{Harness, Part, Scene, scenario};
+    use crate::chrome::{notice::Notice, popup::Popup};
+    use crate::editor::Texts;
+    use crate::files::disk::msg::DiskMsg;
     use pepe_core::Buffer;
     use pepe_core::Command;
     use pepe_core::Encoding;
@@ -78,46 +81,57 @@ pub(crate) mod tests {
         assert!(!app.parts.texts[&app.parts.panes[0]].is_dirty());
     }
 
-    /// Ждёт перечитанный текст и отдаёт его окну; отказ - текстом.
-    fn take_reread(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) -> Option<String> {
-        loop {
-            match events.recv_timeout(Duration::from_secs(5)).unwrap() {
-                Event::File(FileEvent::Restored(Ok(buffer), state, stamp)) => {
-                    app.reloaded(buffer, state, stamp, true);
-                    return None;
-                }
-                Event::File(FileEvent::Restored(Err(error), ..)) => return Some(error),
-                _ => {}
-            }
+    /// Меню кодировки показанного текста, "перечитать в", строка кодировки `to` от отмеченной
+    /// `from`.
+    fn reread_in(h: &mut Harness, from: Encoding, to: Encoding) {
+        h.send(Part::Mouse, DiskMsg::EncodingMenu);
+        h.key("Enter");
+        let at = |wanted| Encoding::readable().position(|encoding| encoding == wanted);
+        let (from, to) = (at(from).unwrap(), at(to).unwrap());
+        for _ in from..to {
+            h.key("Down");
         }
+        for _ in to..from {
+            h.key("Up");
+        }
+        h.key("Enter");
     }
 
+    /// Текст и кодировка показанного текста, есть ли правки.
+    fn shown(h: &Harness) -> (String, Encoding, bool) {
+        let editor = h.view::<Texts>().iter().next().expect("текст");
+        let buffer = editor.buffer();
+        (
+            buffer.snapshot().text(),
+            buffer.encoding(),
+            editor.is_dirty(),
+        )
+    }
+
+    /// Файл `a.txt` переписан в windows-1251, у текста правки: "перечитать в" спрашивает о
+    /// правках, ответ "перечитать" - текст файла в выбранной; байты не в UTF-8 - отказ в строке
+    /// статуса, текст остаётся.
     #[test]
     fn reread_asks_about_edits_and_takes_the_file_in_the_chosen_encoding() {
-        let text = SAMPLE;
-        let bytes = encoded(text, cp1251());
-        let (dir, mut app, events) = with_file("a.txt", &bytes);
-        let path = dir.join("a.txt");
-        let koi8 = Encoding::named("KOI8-R").unwrap();
-        app.parts
-            .texts
-            .apply(app.parts.panes.get(0), Command::Type("!".into()));
-        app.reread_in(path.clone(), koi8);
-        let title = crate::app::tests::modal(&app).map(|view| view.title);
-        assert_eq!(title.as_deref(), Some("Перечитать в KOI8-R?"));
-        app.reread(path.clone(), koi8);
-        assert_eq!(take_reread(&mut app, &events), None);
-        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-        let line = buffer.line(0, 0..buffer.line_len(0)).into_owned();
-        assert_eq!(buffer.encoding(), koi8);
-        assert_eq!(pepe_core::decode(&bytes, Some(koi8)).unwrap().0, line);
-        assert!(!app.parts.texts[&app.parts.panes[0]].is_dirty());
-        app.reread_in(path.clone(), Encoding::UTF8);
-        let refused = take_reread(&mut app, &events).unwrap();
-        assert!(refused.ends_with("не читается в UTF-8"), "{refused}");
-        assert_eq!(
-            app.parts.texts[&app.parts.panes[0]].buffer().encoding(),
-            koi8
+        let steps = |h: &mut Harness| {
+            fs::write(h.path("a.txt"), encoded(SAMPLE, cp1251())).unwrap();
+            reread_in(h, Encoding::UTF8, cp1251());
+            let title = h.view::<Popup>().modal().map(|modal| modal.title.clone());
+            assert_eq!(title.as_deref(), Some("Перечитать в windows-1251?"));
+            h.key("Enter");
+            h.run(Part::Disk, "перечитать файл");
+        };
+        let mut h = scenario!(
+            Disk,
+            scene: |s: Scene| s.project(&[("a.txt", "x")]).open("a.txt").edited("a.txt", "xy"),
+            steps: steps,
         );
+        assert_eq!(shown(&h), (SAMPLE.to_owned(), cp1251(), false));
+        reread_in(&mut h, cp1251(), Encoding::UTF8);
+        h.run(Part::Disk, "перечитать файл");
+        let refused = h.view::<Notice>().text().unwrap_or_default();
+        assert!(refused.ends_with("не читается в UTF-8"), "{refused}");
+        assert_eq!(shown(&h), (SAMPLE.to_owned(), cp1251(), false));
+        h.copies_agree();
     }
 }

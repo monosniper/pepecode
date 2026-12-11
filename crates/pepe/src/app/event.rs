@@ -2,13 +2,12 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Buffer;
 use pepe_ui::git_status::GitStatuses;
 
 use crate::{
     chrome::{menu, status},
-    files::{disk::changes as disk_changes, disk::save::Stamp, file_ops},
-    lang::{diag::checks, hints::hover, syntax},
+    files::{disk::changes as disk_changes, file_ops},
+    lang::{diag::checks, syntax},
     project::session,
     search::{project_search, prompt},
     vcs::git::Blames,
@@ -45,10 +44,8 @@ pub enum Event {
 pub enum FileEvent {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
-    /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
+    /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
-    /// Текст файла прочитан с диска по выбору стереть правки вкладки.
-    Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     FileOp(Result<FileOpResult, String>),
 }
@@ -83,8 +80,6 @@ pub enum SearchEvent {
 pub enum LangEvent {
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::CheckResults),
-    /// Строки подсказки о слове готовы: номер ожидания и подсказка.
-    HoverReady(u64, hover::Info),
     /// Цвета строк файла без вкладки для кусков его кода.
     FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
@@ -127,7 +122,7 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Обвязка окна: буфер обмена, настройки, окружение, значок, шрифты, места, ошибки потоков.
+/// Обвязка окна: буфер обмена, настройки, значок, шрифты, места, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     PasteReply(Result<Option<String>, String>),
@@ -135,14 +130,6 @@ pub enum ChromeEvent {
     PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Текст отчёта о подключениях.
     ConnectionsReport(String),
-    /// Итог проверки окружения.
-    EnvironmentChecked(Vec<crate::platform::environment::Requirement>),
-    /// Установка недостающего закончилась: чего не хватало, что повторить, итог.
-    Installed(
-        crate::chrome::need::Lack,
-        crate::chrome::need::Again,
-        crate::chrome::need::Installed,
-    ),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Собрана база шрифтов системы: запасные шрифты отрисовки.
@@ -161,10 +148,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
         Event::Vcs(VcsEvent::Switched(_)) => Some(BackgroundWork::Switching),
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
-        Event::Chrome(ChromeEvent::EnvironmentChecked(_)) => {
-            Some(BackgroundWork::CheckingEnvironment)
-        }
-        Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
         Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {

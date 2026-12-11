@@ -12,7 +12,8 @@ use crate::{
     },
     editor::texts::msg::{Aim, How, TextsMsg},
     frame::derive::spot,
-    lsp::language_servers::{Places, Spot},
+    lsp::language_servers::Places,
+    lsp::msg::Spot,
 };
 
 impl App {

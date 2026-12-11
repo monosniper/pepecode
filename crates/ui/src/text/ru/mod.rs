@@ -147,6 +147,7 @@ pub(super) const fn text(key: Text) -> &'static str {
         Text::RunInTerminal => "Команда установки скопирована: выполните её в терминале",
         Text::PackageNote => "Пакет ставится системой: она спросит пароль администратора",
         Text::OwnInstallNote => "Редактор поставит его сам, ход установки - в строке статуса",
+        Text::InstallerFailed => "установка остановилась с ошибкой",
         Text::ClaudeSetupNote => "Claude Code ставится по инструкции на странице",
         Text::ForVideo => "видео",
         Text::ForGit => "веток и авторов строк",

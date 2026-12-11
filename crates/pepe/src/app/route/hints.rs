@@ -1,188 +1,59 @@
-//! Маршрутизация к подсказкам языка: у слова под указателем, параметров, в коде, докблоки,
-//! хлебные крошки.
+//! Маршрутизация к подсказкам языка: в коде, докблоки, хлебные крошки.
 
-use std::{ops::Range, path::PathBuf, sync::Arc, time::Instant};
+use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use lsp_types::{DocumentSymbolResponse, Hover, InlayHint, SignatureHelp};
-use pepe_core::{Command, Cursor};
+use lsp_types::{DocumentSymbolResponse, InlayHint};
+use pepe_core::Command;
 
 use crate::editor::texts::msg::TextsMsg;
 use crate::{
+    app::App,
     app::screen,
-    app::{App, Event, LangEvent},
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
         hints::crumbs::{path, symbols},
         hints::docs::rendered,
-        hints::hover::{Info, WordSpan, lines, markdown},
         hints::inlays::{PAGE, inlay},
-        hints::signature::{Call, Tip},
+        hints::msg::HintsMsg,
+        nav::msg::NavMsg,
         syntax::Language,
     },
-    lsp::language_servers::{Kind, Question},
     paint,
 };
 
 impl App {
-    /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
-    pub(crate) fn word_under(&self) -> Option<WordSpan> {
-        let editor = self.parts.texts.shown()?;
-        let cursor = self.pointed(self.parts.mouse.at().y)?;
-        let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
-
-        Some((cursor.line, start, end))
-    }
-
-    /// Указатель двинулся: если он встал на другое слово, прежняя подсказка гаснет, а о новом
-    /// слове спросят, когда указатель на нём постоит.
-    pub(crate) fn pointer_moved(&mut self) {
+    /// Указатель двинулся или сменились модификаторы: место под ним - переходам (ссылка под
+    /// Ctrl, подсказка о переходе), при `hints` - и подсказкам (слово под указателем).
+    pub(crate) fn tell_pointer(&mut self, hints: bool) {
+        let mouse = &self.parts.mouse;
+        let (ctrl, dragging) = (mouse.modifiers().control_key(), mouse.dragging());
+        let held = ctrl
+            && mouse.hovered_target() == paint::Target::Text
+            && !dragging
+            && !self.parts.prompt.grepping()
+            && !self.parts.chrome.setup_shown();
+        let at = (mouse.window().x, mouse.window().y);
+        let pointed = self.pointed(mouse.at().y);
+        self.send(NavMsg::Pointer { at, pointed, held });
+        if !hints {
+            return;
+        }
+        let mouse = &self.parts.mouse;
         // Указатель на карточке подсказки: она остаётся, по её ссылкам можно щёлкнуть.
-        let over = match self.parts.mouse.hovered_target() {
+        let over_card = match mouse.hovered_target() {
             paint::Target::Info => true,
             paint::Target::Link(index) => {
                 (self.painter.link(index)).is_some_and(|link| link.doc.is_none())
             }
             _ => false,
         };
-        if self.parts.hints.hint_info().is_some() && over {
-            return;
-        }
-        let calm = self.pane_free()
-            && !self.parts.mouse.dragging()
-            && !self.parts.mouse.modifiers().control_key()
-            && !self.parts.mouse.hovered();
-        let text = self
-            .parts
-            .texts
-            .shown()
-            .is_some_and(|editor| editor.buffer().is_supported());
-        let word = self.word_under().filter(|_| calm && text);
-        // Наступит срок - о слове спросит цикл событий.
-        if self.parts.hints.hover_moved(word, Instant::now()) {
-            self.redraw();
-        }
-    }
-
-    /// Ответ сервера о слове `word` файла `file` в состоянии текста `revision`: строки
-    /// подсказки готовятся в фоновом потоке. Ответ о другом тексте отбрасывается.
-    pub(crate) fn answered_info(
-        &mut self,
-        (file, revision, word): (PathBuf, u64, WordSpan),
-        hover: Option<Hover>,
-    ) {
-        let shown = (self.parts.texts.shown()).map(|editor| editor.buffer());
-        if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
-            return;
-        }
-        let Some(text) = hover.map(|hover| markdown(hover.contents)) else {
-            return;
-        };
-        if text.trim().is_empty() {
-            return;
-        }
-        let (proxy, id) = (self.proxy.clone(), self.parts.hints.hover_request());
-        let language = Language::of(&file);
-        proxy.spawn(move || {
-            let lines = lines(&text, language).into();
-            let info = Info { file, word, lines };
-            Event::Lang(LangEvent::HoverReady(id, info))
+        let calm = self.pane_free() && !dragging && !ctrl && !mouse.hovered();
+        self.send(HintsMsg::Pointer {
+            pointed,
+            calm,
+            over_card,
         });
-    }
-
-    /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
-    pub(crate) fn hide_info(&mut self) {
-        if self.parts.hints.hide_hover() {
-            self.redraw();
-        }
-    }
-}
-
-impl App {
-    /// Набран текст `typed`: знак вызова сервера спрашивает параметры (видимая подсказка
-    /// следует за правкой и так: `Hints` на `Caret`).
-    pub(crate) fn signature_typed(&mut self, typed: &str) {
-        let Some(last) = typed.chars().last() else {
-            return;
-        };
-        let language = crate::frame::derive::language(&self.parts, self.parts.panes.active());
-        let triggered =
-            language.is_some_and(|language| self.parts.lsp.triggers_signature(language, last));
-        if triggered {
-            self.ask_signature(Call::Typed(last));
-        }
-    }
-
-    /// Спрашивает у сервера параметры вызова у курсора показанной вкладки; прежний вопрос
-    /// отменяется.
-    pub(crate) fn ask_signature(&mut self, call: Call) {
-        let index = self.parts.panes.active();
-        let Some(editor) = self
-            .parts
-            .texts
-            .at(self.parts.panes.get(index))
-            .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
-        else {
-            return self.hide_signature();
-        };
-        let Some(language) = crate::frame::derive::language(&self.parts, index) else {
-            return self.hide_signature();
-        };
-        let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
-        if !self.parts.lsp.put(question, editor.buffer(), false) {
-            self.hide_signature();
-        }
-    }
-
-    /// Ответ о параметрах у места `at` файла `file` с номером текста `revision`: о нынешнем
-    /// месте показанной вкладки - подсказка, без вызова - подсказка гаснет.
-    pub(crate) fn answered_signature(
-        &mut self,
-        (file, revision, at): (PathBuf, u64, Cursor),
-        result: Option<SignatureHelp>,
-    ) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let buffer = editor.buffer();
-        if buffer.path() != file || buffer.revision() != revision || editor.cursor() != at {
-            return;
-        }
-        self.parts.hints.show_signature(file, at, result);
-        self.redraw();
-    }
-
-    /// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
-    /// перегрузки и точка места, о котором ответ.
-    pub(crate) fn signature_at(&mut self) -> Option<Tip> {
-        let file = self.parts.texts.shown()?.buffer().path();
-        let (label, active, hint, at) = self.parts.hints.signature_tip(file)?;
-
-        Some((
-            label,
-            active,
-            hint,
-            crate::frame::derive::spot(
-                &self.parts,
-                crate::app::screen(&self.surface),
-                &mut self.painter,
-                at,
-            )?,
-        ))
-    }
-
-    /// Подсказка параметров гаснет.
-    pub(crate) fn hide_signature(&mut self) {
-        if self.parts.hints.hide_signature() {
-            self.redraw();
-        }
-    }
-
-    /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу.
-    pub(crate) fn turn_signature(&mut self, step: isize) {
-        if self.parts.hints.turn_signature(step) {
-            self.redraw();
-        }
     }
 }
 

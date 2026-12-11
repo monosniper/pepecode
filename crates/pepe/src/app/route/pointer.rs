@@ -70,7 +70,7 @@ impl App {
     /// Нажатие на цель вида показанной вкладки; проигрыватель под меню и вопросом о файле не
     /// запускается - нажатие достаётся им. `true` - нажатие взято.
     pub(crate) fn view_press(&mut self) -> bool {
-        let covered = self.parts.popup.menu().is_some() || self.question().is_some();
+        let covered = self.parts.popup.menu().is_some() || self.parts.disk.question().is_some();
         let target = match self.parts.mouse.hovered_target() {
             paint::Target::Unpack => ViewTarget::Unpack,
             paint::Target::Thumb(page) => ViewTarget::Thumb(page),
@@ -158,7 +158,9 @@ impl App {
                 self.send(PopupMsg::ModalPress(spot));
             }
             // Окошка нет: кнопка вопроса о файле.
-            paint::Target::Modal(paint::ModalSpot::Button(button)) => self.answer(button),
+            paint::Target::Modal(paint::ModalSpot::Button(button)) => {
+                self.send(crate::files::disk::msg::DiskMsg::Answer(button));
+            }
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
@@ -305,10 +307,7 @@ impl App {
             }
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
-            Some(paint::Button::Close) => {
-                let next = self.parts.guard.close(self.parts.texts.any_dirty());
-                self.follow(next);
-            }
+            Some(paint::Button::Close) => self.close_window(),
             None if double => {
                 window.set_maximized(!window.is_maximized());
             }
@@ -357,7 +356,6 @@ impl App {
             self.redraw();
         }
         self.parts.mouse.moved_to(position);
-        self.hide_nav_hint_if_moved();
         self.point();
         if let Some((from, spot)) = self.parts.mouse.tab_press() {
             let at = (position.x, position.y);
@@ -369,9 +367,8 @@ impl App {
         } else if !self.parts.mouse.dragging() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
-            self.point_link();
             self.point_problem();
-            self.pointer_moved();
+            self.tell_pointer(true);
         }
         self.peek_drag();
         self.preview_drag();

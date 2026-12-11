@@ -85,16 +85,18 @@ impl App {
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.parts.hints.hint_word();
-        let info_at = word.and_then(|(line, column, _)| {
-            crate::frame::derive::spot(
-                &self.parts,
-                crate::app::screen(&self.surface),
-                &mut self.painter,
-                Cursor { line, column },
-            )
+        let screen_now = crate::app::screen(&self.surface);
+        let (parts, painter) = (&self.parts, &mut self.painter);
+        let mut spot = |at| crate::frame::derive::spot(parts, screen_now, painter, at);
+        let info_at = word.and_then(|word| {
+            spot(Cursor {
+                line: word.line,
+                column: word.start,
+            })
         });
-        let told = self.told_at();
-        let signature = self.signature_at();
+        let told = derive::told(parts).and_then(|(text, at)| Some((text, spot(at)?)));
+        let signature = derive::signature(parts)
+            .and_then(|(label, active, hint, at)| Some((label, active, hint, spot(at)?)));
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (
             self.parts.prompt.grepping(),
@@ -260,7 +262,8 @@ impl App {
 
     /// Вопрос о файле и окошко окна; закрытое окошко забывает, куда его сдвигали.
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
-        let question = (self.question()).map(|question| question.view(self.parts.disk.answer_at()));
+        let question =
+            (self.parts.disk.question()).map(|question| question.view(self.parts.disk.answer_at()));
         let window_modal = (self.parts.popup).modal_view(self.parts.files.tree().root());
         if window_modal.is_none() && question.is_none() {
             self.parts.popup.dialog_drawn((0.0, 0.0));

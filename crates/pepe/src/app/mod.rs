@@ -234,21 +234,19 @@ impl App {
         if event != WindowEvent::RedrawRequested {
             self.parts.session.touch();
         }
-        // Нажатие кнопки и колесо гасят подсказку о переходе; клавишу - `Nav` на `Acted`.
-        let pressed = match &event {
-            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
-            WindowEvent::MouseWheel { .. } => true,
-            _ => false,
+        // Нажатие кнопки и колесо - факт `Acted`, как клавиша.
+        let input = match &event {
+            WindowEvent::MouseInput { state, .. } if *state == ElementState::Pressed => {
+                Some(InputKind::Button)
+            }
+            WindowEvent::MouseWheel { .. } => Some(InputKind::Wheel),
+            _ => None,
         };
-        if pressed {
-            self.hide_nav_hint();
+        if let Some(input) = input {
+            self.acted_by(input);
         }
         match event {
-            WindowEvent::CloseRequested => {
-                let next = self.parts.guard.close(self.parts.texts.any_dirty());
-                self.follow(next);
-                self.redraw();
-            }
+            WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
                 let rolling = self.tree_drag_scroll(Instant::now());
@@ -275,7 +273,7 @@ impl App {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.parts.mouse.modifiers_changed(modifiers.state());
-                self.point_link();
+                self.tell_pointer(false);
                 self.keys_held();
             }
             WindowEvent::Focused(focused) => {
@@ -637,7 +635,7 @@ pub(crate) mod tests {
                 let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });
-            let question = self.question().map(|question| {
+            let question = self.parts.disk.question().map(|question| {
                 let focus = question.focus(self.parts.disk.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
@@ -701,6 +699,14 @@ pub(crate) mod tests {
                 ("выход", self.fuse.leaving().to_string()),
             ]
         }
+    }
+
+    /// Текст файла настроек на диске, как перечитанный вкладкой: `Config` применяет его.
+    pub(crate) fn settings_on_disk(app: &mut App, text: &str) {
+        app.within(
+            |parts| &mut parts.config,
+            |config, fx| config.took_from_disk(text, fx),
+        );
     }
 
     /// Текст вкладки `index`.

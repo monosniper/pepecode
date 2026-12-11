@@ -1,0 +1,169 @@
+//! Сообщения `Servers`: вопрос серверу о тексте по билету спрашивающего и ответы на него; ответ
+//! `Need`, можно ли запускать сервер языка.
+
+use std::{ops::Range, path::PathBuf};
+
+use lsp_types::{
+    CodeAction, CodeActionOrCommand, CompletionResponse, DocumentSymbolResponse, Hover, InlayHint,
+    SignatureHelp,
+};
+use pepe_core::{Cursor, Snapshot};
+use serde_json::Value;
+
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::lang::{hints::msg::Call, nav::code_nav::Step, syntax::Language};
+use crate::lsp::language_servers::{Places, Servers};
+
+/// Сообщение языковым серверам.
+#[derive(Debug)]
+pub(crate) enum ServersMsg {
+    /// Вопрос серверу языка о тексте `(question.file, question.revision)`; `scan` - только
+    /// серверу, закончившему первый скан проекта.
+    Ask {
+        question: Box<Question>,
+        scan: bool,
+        asker: Asker<Servers>,
+    },
+    /// Ответ `Need` о сервере языка.
+    Answered(Ticket, crate::app::Answer),
+}
+
+impl Message for ServersMsg {
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(ServersMsg::Answered(ticket, answer))
+    }
+}
+
+/// Вопрос серверу: всё о файле и месте на момент вопроса.
+#[derive(Debug)]
+pub(crate) struct Question {
+    pub(crate) kind: Kind,
+    pub(crate) language: Language,
+    pub(crate) file: PathBuf,
+    pub(crate) revision: u64,
+    pub(crate) text: Snapshot,
+    /// Строка и позиция в ней в единицах UTF-16, как их ждёт сервер.
+    pub(crate) position: (usize, usize),
+    /// Место вопроса в символах.
+    pub(crate) at: Cursor,
+}
+
+impl Question {
+    /// Вопрос вида `kind` о месте `at` снимка `text` текста языка `language`.
+    pub(crate) fn of(text: Snapshot, language: Language, kind: Kind, at: Cursor) -> Self {
+        let line = text.line(at.line);
+        let before: String = line.chars().take(at.column).collect();
+
+        Self {
+            kind,
+            language,
+            file: text.path().to_owned(),
+            revision: text.revision(),
+            position: (at.line, before.encode_utf16().count()),
+            text,
+            at,
+        }
+    }
+
+    /// Вопрос вида `kind` о месте `at` текста редактора `editor`.
+    pub(crate) fn at(
+        editor: &pepe_core::Editor,
+        language: Language,
+        kind: Kind,
+        at: Cursor,
+    ) -> Self {
+        Self::of(editor.buffer().snapshot(), language, kind, at)
+    }
+}
+
+/// Точка редактора, у которой встанет список мест; `None` - у курсора.
+pub(crate) type Spot = Option<(f64, f64)>;
+
+/// Что спрашивают о месте в тексте.
+#[derive(Debug)]
+pub(crate) enum Kind {
+    /// Мест определения, реализации или использования, точка их списка и место вопроса.
+    Places(Places, Spot, Cursor),
+    /// Есть ли определение у слова под указателем при зажатом Ctrl: строка и границы слова.
+    Target((usize, usize, usize)),
+    /// Вариантов дополнения.
+    Complete,
+    /// Подсказки о слове под указателем.
+    Info(WordSpan),
+    /// Параметров вызова у курсора.
+    Signature(Call),
+    /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
+    Fixes(Vec<lsp_types::Diagnostic>),
+}
+
+/// Слово текста: строка, начало и конец в символах.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WordSpan {
+    pub(crate) line: usize,
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+/// Ответ серверов спросившему; варианты заморожены (3.11), в коробке - весь ответ (`Answer`).
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum ServersAnswer {
+    /// Спросить некого.
+    Refused(Why),
+    #[expect(dead_code, reason = "отложенный вопрос о местах - Т8")]
+    Deferred,
+    #[expect(dead_code, reason = "места - Т8")]
+    Places(PlacesQuery, Result<Vec<(PathBuf, usize, usize)>, String>),
+    /// Есть ли определение у слова под указателем.
+    Target(PathBuf, u64, (usize, usize, usize), bool),
+    /// Подсказка о слове.
+    Info((PathBuf, u64, WordSpan), Option<Hover>),
+    #[expect(dead_code, reason = "дополнение - Т9б")]
+    Completed(PathBuf, u64, Option<CompletionResponse>),
+    /// Параметры вызова у места.
+    Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),
+    #[expect(dead_code, reason = "подсказки в коде - Т9в")]
+    Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
+    #[expect(dead_code, reason = "структура файла - Т9в")]
+    Symbols(PathBuf, u64, Option<DocumentSymbolResponse>),
+    #[expect(dead_code, reason = "исправления - Т10")]
+    Fixes(FixesQuery, Vec<CodeActionOrCommand>),
+    #[expect(dead_code, reason = "исправления - Т10")]
+    Resolved(PathBuf, u64, Option<CodeAction>),
+    #[expect(dead_code, reason = "иерархия типов - Т8")]
+    Hierarchy(Step, Value),
+}
+
+/// Почему спросить некого.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Why {
+    /// У языка нет сервера.
+    NoServer,
+    /// Сервер не готов или на такой вопрос не отвечает.
+    NotReady,
+    /// Набранный знак не вызывает подсказку параметров.
+    NotTrigger,
+    #[expect(dead_code, reason = "исправления - Т10")]
+    NoFixes,
+    /// Сервер остановлен или вопрос сменился новым.
+    Gone,
+}
+
+/// Вопрос о местах: файл, номер текста, вид мест и место вопроса.
+#[derive(Debug)]
+#[expect(dead_code, reason = "места - Т8")]
+pub(crate) struct PlacesQuery {
+    pub(crate) file: PathBuf,
+    pub(crate) revision: u64,
+    pub(crate) places: Places,
+    pub(crate) at: Cursor,
+}
+
+/// Вопрос об исправлениях: файл, номер текста и место.
+#[derive(Debug)]
+#[expect(dead_code, reason = "исправления - Т10")]
+pub(crate) struct FixesQuery {
+    pub(crate) file: PathBuf,
+    pub(crate) revision: u64,
+    pub(crate) at: Cursor,
+}

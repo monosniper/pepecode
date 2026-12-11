@@ -1,9 +1,6 @@
 //! Маршрутизация к переходам по коду: определения, ссылки, места, иерархия типов.
 
-use std::{
-    borrow::Cow,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
 use serde_json::Value;
@@ -16,64 +13,21 @@ use crate::{
     lang::{
         nav::code_nav::marks::MethodMark,
         nav::code_nav::{
-            JITTER, LinkTarget, NOTHING, NavHint, TOLD, constructs,
+            LinkTarget, NOTHING, constructs,
             hierarchy::{Step, Type},
             is_own_definition,
             links::link_at,
             namespace_at, namespace_dir, own_places,
         },
+        nav::msg::NavMsg,
         syntax::Language,
     },
-    lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot},
+    lsp::language_servers::{PendingRequest, Places},
+    lsp::msg::{Kind, Question, Spot},
     text::{Phrase, Text, t},
 };
 
 impl App {
-    /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
-    /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
-    pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.parts.nav.tell_nav(NavHint {
-            text: text.into(),
-            until: std::time::Instant::now() + TOLD,
-            from: self.parts.mouse.window(),
-        });
-        self.redraw();
-    }
-
-    /// Подсказка о переходе гаснет.
-    pub(crate) fn hide_nav_hint(&mut self) {
-        if self.parts.nav.hide_nav_hint() {
-            self.redraw();
-        }
-    }
-
-    /// Указатель сдвинулся: подсказка о переходе гаснет, если он ушёл от места, где она
-    /// появилась, дальше дрожания руки.
-    pub(crate) fn hide_nav_hint_if_moved(&mut self) {
-        let at = self.parts.mouse.window();
-        let moved = (self.parts.nav.nav_hint())
-            .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
-        if moved {
-            self.hide_nav_hint();
-        }
-    }
-
-    /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
-    pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.parts.nav.nav_hint()?.text.clone();
-        let cursor = self.parts.texts.shown()?.cursor();
-
-        Some((
-            text,
-            crate::frame::derive::spot(
-                &self.parts,
-                crate::app::screen(&self.surface),
-                &mut self.painter,
-                cursor,
-            )?,
-        ))
-    }
-
     pub(crate) fn define(&mut self, method: Places, at: Spot) {
         if let Some(cursor) = self.parts.texts.shown().map(pepe_core::Editor::cursor) {
             self.define_at(method, at, cursor);
@@ -121,26 +75,6 @@ impl App {
         self.rest();
     }
 
-    /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
-    /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
-    /// ещё сканирует проект, не спрашивается.
-    pub(crate) fn ask_info(&mut self, word: crate::lang::hints::hover::WordSpan) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
-            .filter(|_| editor.buffer().is_supported())
-        else {
-            return;
-        };
-        let cursor = Cursor {
-            line: word.0,
-            column: word.1,
-        };
-        let question = Question::at(editor, language, Kind::Info(word), cursor);
-        self.parts.lsp.put(question, editor.buffer(), true);
-    }
-
     /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
     /// событием `Reply`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
@@ -156,28 +90,6 @@ impl App {
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
 
         self.parts.lsp.put(question, editor.buffer(), false)
-    }
-
-    /// Ответ о слове под указателем при зажатом Ctrl: `found` - определение есть. Слово
-    /// становится ссылкой, если указатель с него не ушёл, а текст с тех пор не правили.
-    pub(crate) fn answered_hover(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        word: (usize, usize, usize),
-        found: bool,
-    ) {
-        let editor = self.parts.texts.shown();
-        let same = editor.is_some_and(|editor| {
-            editor.buffer().path() == file && editor.buffer().revision() == revision
-        });
-        // Ответ о слове, с которого указатель уже ушёл, не нужен.
-        let held = self.parts.mouse.modifiers().control_key();
-        self.parts
-            .nav
-            .ctrl_answered((file, word), found && same, held);
-        self.update_cursor_icon();
-        self.redraw();
     }
 
     /// Ответ на вопрос `question` о местах определения, реализации или использования места
@@ -221,7 +133,9 @@ impl App {
             return self.refresh_places(places.into_iter().map(cursor).collect(), question);
         }
         if places.is_empty() && hidden > 0 {
-            return self.nav_tip(Phrase::OnlyInLibraries(hidden).to_string());
+            let tip = Phrase::OnlyInLibraries(hidden).to_string();
+
+            return self.send(NavMsg::Tip(tip.into()));
         }
         match is_own_definition(&places, (&file, from.line), method) {
             true => self.define_at(Places::References, at, from),
@@ -238,7 +152,7 @@ impl App {
         question: u64,
     ) {
         match places.as_slice() {
-            [] => self.nav_tip(NOTHING),
+            [] => self.send(NavMsg::Tip(NOTHING.into())),
             [(file, line, column)] => {
                 let place = Cursor {
                     line: *line,
@@ -312,7 +226,7 @@ impl App {
             return;
         };
         let cursor = editor.cursor();
-        if let Some((_, address)) = link_at(editor, cursor) {
+        if let Some((_, address)) = link_at(&editor.buffer().snapshot(), cursor) {
             return self.open_url(&address);
         }
         let (buffer, file) = (editor.buffer(), editor.buffer().path());
@@ -324,88 +238,8 @@ impl App {
         };
         match namespace_dir(self.parts.files.tree().root(), file, &namespace) {
             Some(dir) => self.show_in_tree(dir),
-            None => self.nav_tip(NOTHING),
+            None => self.send(NavMsg::Tip(NOTHING.into())),
         }
-    }
-
-    /// Ctrl зажат, указатель двинулся или клавиша сменилась: слово под указателем проверяется
-    /// у языкового сервера, и если у него есть определение, рисуется ссылкой.
-    pub(crate) fn point_link(&mut self) {
-        let held = self.parts.mouse.modifiers().control_key()
-            && self.parts.mouse.hovered_target() == crate::paint::Target::Text
-            && !self.parts.mouse.dragging()
-            && !self.parts.prompt.grepping();
-        let held = held && !self.parts.chrome.setup_shown();
-        // Ссылка в тексте важнее перехода к определению: её место - на строке под указателем.
-        if !self.point_url(held) {
-            self.point_word(held);
-        }
-    }
-
-    /// Ссылка под указателем с Ctrl (`held`) подчёркивается; `true` - ссылка есть.
-    fn point_url(&mut self, held: bool) -> bool {
-        let editor = self.parts.texts.shown().filter(|_| held);
-        let url = editor.and_then(|editor| {
-            let cursor = self.pointed(self.parts.mouse.at().y)?;
-            let ((start, end), address) = link_at(editor, cursor)?;
-
-            Some((
-                (editor.buffer().path().to_owned(), (cursor.line, start, end)),
-                address,
-            ))
-        });
-        if let Some((place, address)) = url {
-            self.parts
-                .lsp
-                .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
-            if self.parts.nav.point_url(place, address) {
-                self.update_cursor_icon();
-                self.redraw();
-            }
-            return true;
-        }
-        if self.parts.nav.drop_url() {
-            self.update_cursor_icon();
-            self.redraw();
-        }
-
-        false
-    }
-
-    /// Слово под указателем с Ctrl (`held`) проверяется у сервера: есть определение - ссылка.
-    fn point_word(&mut self, held: bool) {
-        let editor = self.parts.texts.shown().filter(|_| held);
-        let word = editor.and_then(|editor| {
-            let cursor = self.pointed(self.parts.mouse.at().y)?;
-            let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
-
-            Some((cursor.line, start, end))
-        });
-        let Some(dropped) = self.parts.nav.point_word(word.map(|word| (word.0, word.1))) else {
-            return;
-        };
-        if dropped {
-            self.update_cursor_icon();
-            self.redraw();
-        }
-        let (Some(word), Some(editor)) = (word, self.parts.texts.shown()) else {
-            return;
-        };
-        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
-            .filter(|_| editor.buffer().is_supported())
-        else {
-            return;
-        };
-        let at = Cursor {
-            line: word.0,
-            column: word.1,
-        };
-        let question = Question::at(editor, language, Kind::Target(word), at);
-        self.parts
-            .lsp
-            .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
-        // Сервер, который не запущен, не готов или индексирует проект, о слове не спрашивается.
-        self.parts.lsp.put(question, editor.buffer(), true);
     }
 
     /// Щелчок по ссылке кадра с номером `index` (описания подсказки о слове или оформленного
@@ -427,7 +261,7 @@ impl App {
                 );
                 self.define_at(Places::Definition, Some(spot), from);
             }
-            Some(LinkTarget::Lost) => self.nav_tip(NOTHING),
+            Some(LinkTarget::Lost) => self.send(NavMsg::Tip(NOTHING.into())),
             None => {}
         }
     }

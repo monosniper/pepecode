@@ -12,7 +12,9 @@ use crate::{
     config::msg::ConfigMsg,
     editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    files::disk::msg::DiskMsg,
     guard::msg::GuardMsg,
+    lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::PromptMsg,
@@ -136,15 +138,20 @@ fn take(
         }
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag | Layer::Peek | Layer::PromptList | Layer::Signature if cancel => {
+        Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
             old(Some(layer), press, below, fx)
         }
-        Layer::Question if !press.held(Mods::CTRL) => old(Some(layer), press, below, fx),
+        Layer::Signature if cancel => hide_signature(fx),
+        Layer::Question if !press.held(Mods::CTRL) => question(press, fx),
         Layer::Overloads if press.is(Act::SignaturePrev) || press.is(Act::SignatureNext) => {
             // Ctrl+Alt+стрелка - курсор, а не перегрузка.
             let caret = found(press, Context::Editor, false, cx);
+            let step = match press.is(Act::SignaturePrev) {
+                true => -1,
+                false => 1,
+            };
             !matches!(caret, Some(Act::CaretAddAbove | Act::CaretAddBelow))
-                && old(Some(layer), press, below, fx)
+                && turn_signature(step, fx)
         }
         Layer::Search if cancel => dismiss(fx),
         Layer::Search if press.is(Act::FindNext) => jump(1, fx),
@@ -188,6 +195,15 @@ fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Клавиша при вопросе о диске - `Disk`; остальные слои её не видят.
+fn question(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    if let Some(act) = press.act {
+        fx.to(DiskMsg::QuestionKey(act));
+    }
+
+    true
+}
+
 /// Клавиша открытого окошка - ему; остальные слои её не видят.
 fn modal(press: &Press, fx: &mut Fx<Keymap>) -> bool {
     if let Some(act) = press.act {
@@ -217,6 +233,24 @@ fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn signature(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::Signature(Call::Invoked));
+
+    true
+}
+
+fn hide_signature(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::HideSignature);
+
+    true
+}
+
+fn turn_signature(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::TurnSignature(step));
+
+    true
+}
+
 fn notice(text: Text, fx: &mut Fx<Keymap>) -> bool {
     fx.to(NoticeMsg::Show(t(text).into()));
 
@@ -229,21 +263,10 @@ fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-/// Показать вкладку `pick`; уход с прежней - в историю, кроме шагов поиска в файле и
-/// предпросмотра поиска по проекту (`layers`).
+/// Показать вкладку `pick`; уход с прежней - в историю, кроме шагов поисков (`layers`).
 fn switch(pick: Pick, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     let record = !layers.has(Layer::Search) && !layers.has(Layer::Peek);
     fx.to(PanesMsg::Switch { pick, record });
-
-    true
-}
-
-/// Показанную с клавишами - в другую панель (`to` - в правую или левую).
-fn carry(to: bool, fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PanesMsg::MoveTab {
-        path: None,
-        to: Some(to),
-    });
 
     true
 }
@@ -349,18 +372,16 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::PaneRight) => switch(Pick::Pane(Some(true)), layers, fx),
         Some(Act::TabsNext) => switch(Pick::Cycle(1), layers, fx),
         Some(Act::TabsPrev) => switch(Pick::Cycle(-1), layers, fx),
-        Some(Act::TabsToLeftPane) => carry(false, fx),
-        Some(Act::TabsToRightPane) => carry(true, fx),
+        // Показанная с клавишами - в другую панель.
+        Some(act @ (Act::TabsToLeftPane | Act::TabsToRightPane)) => {
+            let to = Some(act == Act::TabsToRightPane);
+            fx.to(PanesMsg::MoveTab { path: None, to });
+            true
+        }
         Some(Act::TabsCloseOthers) if !repeat => close(Closing::Shown(CloseAction::Others), fx),
         Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
-        Some(
-            Act::ProjectOpen
-            | Act::TabsClose
-            | Act::TabsClosePane
-            | Act::FileSave
-            | Act::TabsCloseOthers
-            | Act::TabsCloseRight,
-        ) => true,
+        Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
+        Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
@@ -447,6 +468,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::ViewWrap) if ctrl || shift => return true,
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
+        Some(Act::CodeSignature) => return signature(fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -486,7 +508,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 15] = [
+const EDITOR_OLD: [Act; 14] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -494,7 +516,6 @@ const EDITOR_OLD: [Act; 15] = [
     Act::CodeDefinition,
     Act::CodeImplementation,
     Act::CodeUsages,
-    Act::CodeSignature,
     Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,

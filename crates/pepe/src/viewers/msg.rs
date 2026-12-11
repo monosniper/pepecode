@@ -59,11 +59,13 @@ pub(crate) enum ViewersMsg {
         done: Result<PathBuf, String>,
         next: String,
     },
+    /// Ответ `Need` о недостающей программе.
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for ViewersMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(ViewersMsg::Answered(ticket, answer))
     }
 }
 

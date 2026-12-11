@@ -133,15 +133,18 @@ impl crate::app::Component for super::Vcs {
         self.receive(msg, fx);
     }
 
-    /// Копии открытых текстов: авторы и изменённые строки едут за правками. Записанный файл:
-    /// ответы git о нём устарели, состояния файлов - спросить скоро; авторы строк записанного
-    /// без правок - заново.
+    /// Копии открытых текстов: авторы и изменённые строки едут за правками; сброшенный `Need`
+    /// на вопрос о git не ответит. Записанный файл: ответы git о нём устарели, состояния файлов -
+    /// спросить скоро; авторы строк записанного без правок - заново.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Reset(part) = fact {
+            self.needing.forget(*part);
+        }
         self.texts_fact(fact, fx);
         let crate::app::Fact::Saved { path, clean, .. } = fact else {
             return;
@@ -163,8 +166,8 @@ impl crate::app::Component for super::Vcs {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.needing.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -178,11 +181,12 @@ impl crate::app::Component for super::Vcs {
         self.git_status(fx);
     }
 
-    /// Ожидание списка изменённых файлов, отложенный вопрос, чтение веток и копии текстов
-    /// забываются (`Resynced` вернёт копии); сведения git о строках остаются.
+    /// Ожидание списка изменённых файлов, отложенный вопрос, чтение веток, вопрос `Need` и копии
+    /// текстов забываются (`Resynced` вернёт копии); сведения git о строках остаются.
     fn reset_after_panic(&mut self) {
         (self.listing_review, self.status_due, self.branching) = (false, None, false);
         self.docs.clear();
+        self.needing = Default::default();
     }
 }
 

@@ -10,18 +10,8 @@ use lsp_types::{
 };
 use pepe_core::Cursor;
 
+use crate::lang::hints::msg::Call;
 use crate::text::Phrase;
-
-/// Вид вопроса о параметрах: как он вызван.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Call {
-    /// Вручную: Ctrl+P.
-    Invoked,
-    /// Набран знак вызова сервера.
-    Typed(char),
-    /// Подсказка видна, а курсор или текст сдвинулись.
-    Moved,
-}
 
 impl Call {
     /// `context` вопроса: как он вызван (вручную, знаком, сдвигом) и видна ли уже подсказка.
@@ -245,36 +235,50 @@ mod tests {
 
     #[test]
     fn typed_call_sign_asks_and_only_the_answer_about_the_current_place_shows() {
+        use crate::editor::texts::msg::ScrollAfter;
+        use crate::frame::derive::signature;
+        use crate::lang::hints::msg::HintsMsg;
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php f");
         let abilities = crate::lsp::language_servers::ServerCapabilities {
             signature: Some(vec!['(', ',']),
             ..Default::default()
         };
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        let asked = |app: &mut App| {
+        let asked = |app: &App| {
             let service = app.parts.lsp.service(&command).unwrap();
+            let ids: Vec<u64> = (service.asked.iter())
+                .filter(|(_, asked)| matches!(asked, PendingRequest::Signature(..)))
+                .map(|(id, _)| *id)
+                .collect();
 
-            (service.asked.values())
-                .filter(|asked| matches!(asked, PendingRequest::Signature(..)))
-                .count()
+            (service.server.id, ids)
         };
-        app.signature_typed("x");
-        assert_eq!(asked(&mut app), 0);
-        app.signature_typed("(");
-        assert_eq!(asked(&mut app), 1);
+        let typed = |text: &str| pepe_core::Command::Type(text.into());
+        let reply = |(server, ids): (u64, Vec<u64>), result: Value| {
+            let message = json!({"jsonrpc": "2.0", "id": ids[0], "result": result});
+
+            (server, message)
+        };
+        let answer = || json!({"signatures": [{"label": "f($a)"}]});
+        app.edit_shown(typed("x"), ScrollAfter::Reveal);
+        assert!(asked(&app).1.is_empty(), "знак не вызывает подсказку");
+        app.edit_shown(typed("("), ScrollAfter::Reveal);
+        assert_eq!(asked(&app).1.len(), 1);
         // Новый вопрос отменяет прежний.
-        app.ask_signature(Call::Invoked);
-        assert_eq!(asked(&mut app), 1);
-        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-        let (file, revision) = (buffer.path().to_owned(), buffer.revision());
-        let cursor = app.parts.texts[&app.parts.panes[0]].cursor();
-        let answer = || help(json!({"signatures": [{"label": "f($a)"}]}));
-        app.answered_signature((file.clone(), revision + 1, cursor), answer());
-        assert!(app.parts.hints.signature.is_none(), "ответ о другом тексте");
-        app.answered_signature((file.clone(), revision, cursor), answer());
-        assert!(app.parts.hints.signature.is_some());
+        app.send(HintsMsg::Signature(Call::Invoked));
+        assert_eq!(asked(&app).1.len(), 1);
+        app.edit_shown(typed("a"), ScrollAfter::Reveal);
+        let (server, message) = reply(asked(&app), answer());
+        app.server_replied(server, message);
+        assert!(signature(&app.parts).is_none(), "ответ о другом тексте");
+        app.send(HintsMsg::Signature(Call::Invoked));
+        let (server, message) = reply(asked(&app), answer());
+        app.server_replied(server, message);
+        assert!(signature(&app.parts).is_some());
         // Вызова у курсора больше нет - подсказка гаснет.
-        app.answered_signature((file, revision, cursor), None);
-        assert!(app.parts.hints.signature.is_none());
+        app.send(HintsMsg::Signature(Call::Invoked));
+        let (server, message) = reply(asked(&app), Value::Null);
+        app.server_replied(server, message);
+        assert!(signature(&app.parts).is_none());
     }
 }

@@ -1,9 +1,9 @@
 //! C30 "Просмотрщики": картинка, видео, PDF и архив - `Viewers` читает вид своими потоками
 //! (`Decoded`, `Video`, `ArchiveListed`, `PdfOpened`, `PdfPage`), масштабирует картинку, листает
 //! и распаковывает по `ViewersMsg::{Act, Press, Pan, Wheel}`, отказы и итог распаковки -
-//! `NoticeMsg`. Нехватка программы - мост `Need` (Т7б); клавиши слоя `Viewer` - строка старого
-//! пути `App::keyed` (Т16в); колесо и нажатие мыши обвязка подаёт сообщением от имени `Mouse` до
-//! Т21а.
+//! `NoticeMsg`. Нехватка программы - вопрос `NeedMsg::Lacking`; клавиши слоя `Viewer` - строка
+//! старого пути `App::keyed` (Т16в); колесо и нажатие мыши обвязка подаёт сообщением от имени
+//! `Mouse` до Т21а.
 
 #[cfg(test)]
 mod tests {
@@ -25,16 +25,12 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
     ///   - ..
-    /// - legacy("нехватка")
-    ///   - to(Viewers, Need, "Lacking")
-    ///     - to(Need, Popup, "Ask")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
     - to(Цикл, Viewers, "Act")
-      - legacy("нехватка")
-        - spawn(Viewers, "распаковка")
+      - to(Viewers, Need, "Lacking")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
@@ -44,12 +40,8 @@ mod tests {
     /// - legacy("предпросмотр")
     /// - legacy("авторы и изменения")
     /// - legacy("замечания")
-    /// - legacy("грамматика")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
-    /// - legacy("нехватка")
-    ///   - to(Viewers, Need, "Lacking")
-    ///     - to(Need, Popup, "Ask")
     const TRACE_3: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -73,13 +65,13 @@ mod tests {
   - legacy("авторы и изменения")
     - to(Цикл, Vcs, "Diff")
   - legacy("замечания")
-  - legacy("грамматика")
   - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Viewers, "Video")
   - to(Viewers, Busy, "End")
   - to(Viewers, Notice, "Fail")
-  - legacy("нехватка")
+  - to(Viewers, Need, "Lacking")
+    - to(Need, Popup, "Ask")
 "#;
 
     /// Показан `.png`.
@@ -87,8 +79,8 @@ mod tests {
         s.project(&[("a.png", "")]).open("a.png")
     }
 
-    /// Показан `.7z`; окружение не проверено: на открытии нехватки нет (список `.7z` не читается
-    /// без программы всегда, и проверенное окружение спросило бы о ней раньше Enter).
+    /// Показан `.7z`; окружение не проверено: вопросы `Need` о программе (список на открытии,
+    /// распаковка по Enter) ждут проверки.
     fn archive(s: Scene) -> Scene {
         s.project(&[("a.7z", ""), ("b.zip", "")]).open("a.7z")
     }

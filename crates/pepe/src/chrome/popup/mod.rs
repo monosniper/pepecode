@@ -1,9 +1,12 @@
 //! Всплывающее поверх окна (служба `Popup`): список - меню действий и меню с данными, места,
-//! дополнение, кодировки, исправления - и окошко-вопрос; открыт один список и одно окошко, новое
-//! снимает прежнее, окошко снимает и список.
+//! дополнение, кодировки, исправления - и окошко-вопрос; открыт один список и одно окошко. Новый
+//! список снимает прежний, окошко снимает список; окошко другого спрашивающего ждёт ответа на
+//! открытое, того же - заменяет его.
 
 pub(crate) mod msg;
 mod view;
+
+use std::collections::VecDeque;
 
 use pepe_ui::keys::Act;
 use winit::dpi::PhysicalPosition;
@@ -29,6 +32,8 @@ pub(crate) struct Popup {
     pub(super) usages_hidden: u8,
     /// Окошко-вопрос.
     modal: Option<Modal>,
+    /// Окошки других спрашивающих, пришедшие при открытом: по очереди, после него.
+    waiting: VecDeque<Modal>,
     /// Сдвиг окошка (вопроса или вопроса о файле) от места посреди, пока оно открыто.
     dialog_shift: (f32, f32),
     /// Прошлая точка указателя, пока окошко тянут за шапку.
@@ -122,9 +127,11 @@ impl Component for Popup {
             fx.redraw();
         }
         let asked = |ask: &Ask| matches!(ask, Ask::Asker(asker) if asker.is_from(*part));
+        self.waiting.retain(|modal| !asked(&modal.ask));
         if self.modal.as_ref().is_some_and(|modal| asked(&modal.ask)) {
             self.modal = None;
             fx.redraw();
+            self.next(fx);
         }
     }
 
@@ -153,6 +160,7 @@ impl Component for Popup {
     /// Список и окошко закрываются, протяжка кончается; скрытые виды мест остаются.
     fn reset_after_panic(&mut self) {
         (self.menu, self.modal, self.moving) = (None, None, None);
+        self.waiting.clear();
         self.dialog_shift = (0.0, 0.0);
     }
 
@@ -258,37 +266,60 @@ impl Popup {
 }
 
 impl Popup {
-    /// Окошко `question` вместо открытого: открытое меню и прежнее окошко сняты, их
-    /// спросившим - `Dismissed`.
+    /// Окошко `question`. Открыто окошко другого спрашивающего - новое ждёт в очереди и
+    /// показывается после ответа на открытое (ждущее того же спрашивающего заменяется, ему -
+    /// `Dismissed`). Иначе - вместо открытого окошка того же спрашивающего (ему - `Dismissed`),
+    /// открытое меню снято (его спросившему - `Dismissed`).
     pub(crate) fn ask(&mut self, question: Question, focus: Focus, ask: Ask, fx: &mut Fx<Self>) {
-        self.close(true, fx);
-        self.dismiss(fx);
-        self.modal = Some(Modal {
+        let modal = Modal {
             question,
             focus,
             ask,
-        });
+        };
+        if (self.modal.as_ref()).is_some_and(|open| !same_asker(&open.ask, &modal.ask)) {
+            match (self.waiting.iter()).position(|wait| same_asker(&wait.ask, &modal.ask)) {
+                Some(at) => answer_dismissed(std::mem::replace(&mut self.waiting[at], modal), fx),
+                None => self.waiting.push_back(modal),
+            }
+            return;
+        }
+        self.dismiss(fx);
+        self.show(modal, fx);
+    }
+
+    /// Окошко `modal` открыто, открытое меню снято.
+    fn show(&mut self, modal: Modal, fx: &mut Fx<Self>) {
+        self.close(true, fx);
+        self.modal = Some(modal);
         fx.redraw();
+    }
+
+    /// Окошка нет: следующее ждущее открыто.
+    fn next(&mut self, fx: &mut Fx<Self>) {
+        if self.modal.is_none()
+            && let Some(modal) = self.waiting.pop_front()
+        {
+            self.show(modal, fx);
+        }
     }
 
     /// Открытое окошко снято без нажатия: спросившему - `Dismissed`.
     fn dismiss(&mut self, fx: &mut Fx<Self>) {
-        let Some(modal) = self.modal.take() else {
-            return;
-        };
-        if let Ask::Asker(asker) = modal.ask {
-            fx.answer(asker, PopupAnswer::Dismissed);
+        if let Some(modal) = self.modal.take() {
+            answer_dismissed(modal, fx);
+            fx.redraw();
         }
-        fx.redraw();
     }
 
-    /// Спросивший с билетом `ticket` снял свой вопрос: его окошко снято без ответа.
+    /// Спросивший с билетом `ticket` снял свой вопрос: его окошко, открытое или ждущее, снято
+    /// без ответа.
     fn dismissed(&mut self, ticket: Ticket, fx: &mut Fx<Self>) {
-        if (self.modal.as_ref())
-            .is_some_and(|modal| matches!(&modal.ask, Ask::Asker(asker) if asker.of(ticket)))
-        {
+        let his = |modal: &Modal| matches!(&modal.ask, Ask::Asker(asker) if asker.of(ticket));
+        self.waiting.retain(|modal| !his(modal));
+        if self.modal.as_ref().is_some_and(his) {
             self.modal = None;
             fx.redraw();
+            self.next(fx);
         }
     }
 
@@ -318,7 +349,10 @@ impl Popup {
             ModalSpot::Check(row) => self.toggle(row, fx),
             ModalSpot::Close => match modal.question.cancel {
                 Some(cancel) => self.press(cancel, fx),
-                None => self.dismiss(fx),
+                None => {
+                    self.dismiss(fx);
+                    self.next(fx);
+                }
             },
             ModalSpot::Head => {}
         }
@@ -344,6 +378,7 @@ impl Popup {
             Ask::Asker(asker) => fx.answer(asker, PopupAnswer::Pressed { button, checks }),
             ask => pressed_old(ask, button, checks.first() == Some(&true), fx),
         }
+        self.next(fx);
     }
 
     /// Нажата шапка окошка в точке окна `at`: начало протяжки; второе нажатие подряд
@@ -375,6 +410,22 @@ impl Popup {
     }
 }
 
+/// Один ли спрашивающий у окошек `a` и `b`: спросивший сообщением - по `Part`, старый путь - по
+/// виду вопроса.
+fn same_asker(a: &Ask, b: &Ask) -> bool {
+    match (a, b) {
+        (Ask::Asker(a), Ask::Asker(b)) => a.same_part(b),
+        (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
+    }
+}
+
+/// Окошко `modal` снято без нажатия: спросившему - `Dismissed`.
+fn answer_dismissed(modal: Modal, fx: &mut Fx<Popup>) {
+    if let Ask::Asker(asker) = modal.ask {
+        fx.answer(asker, PopupAnswer::Dismissed);
+    }
+}
+
 /// Нажата кнопка `button` окошка старого пути `ask` (`all` - флажок "ко всем занятым").
 fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
     let taken = match button {
@@ -403,23 +454,13 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 }
             });
         }
-        Ask::Reread(path, encoding) if button == GO => {
-            // мост: Т4б
-            fx.legacy("вопрос о кодировке", move |app| {
-                app.reread(path, encoding)
-            });
-        }
-        Ask::Need(asked) => {
-            // мост: Т7б
-            fx.legacy("нехватка", move |app| app.need_press(asked, button));
-        }
         Ask::ResetKeys => {
             // мост: Т20б
             fx.legacy("сброс сочетаний", move |app| {
                 app.keys_reset_all(button)
             });
         }
-        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) | Ask::Reread(..) => {}
+        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) => {}
     }
 }
 
@@ -533,10 +574,7 @@ mod tests {
     fn second_question_dismisses_the_first() {
         let steps = |h: &mut Harness| {
             let (a, b) = (h.path("a.txt"), h.path("b.txt"));
-            let ask = |path| GuardMsg::Unsaved {
-                paths: vec![path],
-                exit: false,
-            };
+            let ask = |path| GuardMsg::Unsaved { paths: vec![path] };
             h.send(Part::Texts, ask(a));
             h.send(Part::Texts, ask(b.clone()));
             let rows = &h.view::<Popup>().modal().expect("окошко").rows;
@@ -546,6 +584,40 @@ mod tests {
         let scene = |s: Scene| s.project(&[("a.txt", "а"), ("b.txt", "б")]);
         let h = scenario!(Popup, scene: scene, steps: steps);
         assert!(h.view::<Popup>().modal().is_none());
+    }
+
+    /// Окошко нехватки во время вопроса о правках не теряет вопрос: оно ждёт ответа на открытое
+    /// (спросивший другой), "Отмена" вопроса о правках - и показано окошко нехватки.
+    #[test]
+    fn need_question_during_the_unsaved_question_does_not_lose_it() {
+        let steps = |h: &mut Harness| {
+            h.key("Ctrl+W");
+            let path = h.path("b.ts");
+            let how = crate::editor::texts::msg::How::default();
+            h.send(
+                Part::Files,
+                TextsMsg::Open {
+                    path,
+                    at: None,
+                    how,
+                },
+            );
+            h.run(Part::Texts, "открытие файла");
+            let rows = &h.view::<Popup>().modal().expect("вопрос о правках").rows;
+            assert_eq!(rows.len(), 1);
+            h.key("Esc");
+        };
+        let scene = |s: Scene| {
+            (s.project(&[("a.txt", "а"), ("b.ts", "let b = 1;\n")])
+                .open("a.txt"))
+            .tools(&["node", "npm"])
+            .edited("a.txt", "аа")
+        };
+        let h = scenario!(Popup, scene: scene, steps: steps);
+        let modal = h.view::<Popup>().modal().expect("окошко нехватки");
+        assert!(modal.rows.is_empty());
+        assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 2);
+        h.copies_agree();
     }
 
     /// Окошко тянут за шапку, двойное нажатие возвращает его посреди окна.

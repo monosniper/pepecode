@@ -14,6 +14,10 @@ use crate::chat::msg::{ChatUpdate, Launch, TalkMsg};
 use crate::chat::{self, Chat, PermissionRequest, Talk, Talking};
 use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
+    need::{
+        Need,
+        msg::{NeedAnswer, NeedMsg, Purpose},
+    },
     notice::msg::NoticeMsg,
 };
 use crate::editor::texts::msg::{How, TextsMsg};
@@ -29,7 +33,18 @@ impl Talk {
         Self::default()
     }
 
-    /// Ctrl+L: строка сообщения. Нехватку Claude Code спрашивает `Need` (Т7б).
+    /// Ctrl+L: есть ли Claude Code - вопрос `Need`; есть или поставлен - строка сообщения.
+    fn need(&mut self, fx: &mut Fx<Self>) {
+        let (ticket, asker) = fx.ask::<Need>();
+        self.asked.wait(ticket, ());
+        fx.to(NeedMsg::Lacking {
+            programs: vec!["claude"],
+            purpose: Purpose::Chat,
+            asker,
+        });
+    }
+
+    /// Строка сообщения Claude.
     fn ask(&mut self, fx: &mut Fx<Self>) {
         let (ticket, asker) = fx.ask::<Prompt>();
         self.asked.wait(ticket, ());
@@ -43,10 +58,18 @@ impl Talk {
         });
     }
 
-    /// Ответ строки сообщения: Enter - сообщение уходит чату, закрыта - вопрос снят.
+    /// Ответ `Need`: Claude Code есть - строка сообщения; ответ строки: Enter - сообщение уходит
+    /// чату, закрыта - вопрос снят.
     fn answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
-        let Answer::Prompt(answer) = answer else {
-            return;
+        let answer = match answer {
+            Answer::Need(said) => {
+                if self.asked.take(ticket).is_some() && !matches!(*said, NeedAnswer::Dropped) {
+                    self.ask(fx);
+                }
+                return;
+            }
+            Answer::Prompt(answer) => *answer,
+            _ => return,
         };
         match answer {
             PromptAnswer::Typing { .. } => _ = self.asked.get(ticket),
@@ -306,7 +329,7 @@ impl Component for Talk {
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
-            TalkMsg::Ask => self.ask(fx),
+            TalkMsg::Ask => self.need(fx),
             TalkMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
             TalkMsg::Launched { script, launch } => self.launched(script, launch, fx),
             TalkMsg::Update(script, told) => self.update(script, told, fx),
@@ -344,7 +367,7 @@ impl Component for Talk {
                 }
             }
             Fact::Shown { path, .. } => self.shown = path.clone(),
-            Fact::Reset(Part::Prompt) => self.asked.forget(Part::Prompt),
+            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -381,9 +404,13 @@ mod tests {
     use crate::app::harness::{Harness, Scene, Step, scenario};
     use crate::chat::view::fake_claude;
 
-    /// Показан `.txt`; команда claude - `claude` (строка настроек).
-    fn plain(claude: String) -> impl Fn(Scene) -> Scene {
-        move |s: Scene| (s.project(&[("a.txt", "а")]).open("a.txt")).settings(&claude)
+    /// Показан `.txt`; команда claude - `claude` (строка настроек), по проверке окружения есть
+    /// программы `present`.
+    fn plain(claude: String, present: &'static [&'static str]) -> impl Fn(Scene) -> Scene {
+        move |s: Scene| {
+            let scene = s.project(&[("a.txt", "а")]).open("a.txt");
+            scene.settings(&claude).tools(present)
+        }
     }
 
     /// Сообщение из строки: стенограмма нового чата открыта, его поток запущен.
@@ -405,7 +432,7 @@ mod tests {
             h.run(Part::Talk, "чат");
             assert!(!h.view::<Talk>().chatting(&script));
         };
-        scenario!(C31, scene: plain(fake_claude("Привет")), steps: fall).copies_agree();
+        scenario!(C31, scene: plain(fake_claude("Привет"), &["sh"]), steps: fall).copies_agree();
     }
 
     #[test]
@@ -415,7 +442,8 @@ mod tests {
             h.lose(Part::Talk, "чат");
             assert!(!h.view::<Talk>().chatting(&script));
         };
-        let trace = scenario!(C31, scene: plain(fake_claude("Привет")), steps: lost).trace();
+        let trace =
+            scenario!(C31, scene: plain(fake_claude("Привет"), &["sh"]), steps: lost).trace();
         assert!(trace.ends_with(
             "- reply(Talk, \"Update\")\n  - to(Talk, Notice, \"Show\")\n  - to(Talk, Disk, \"Live\")\n  - to(Talk, Busy, \"End\")\n"
         ));
@@ -428,14 +456,14 @@ mod tests {
             h.send(Part::Keymap, TalkMsg::List);
             h.run(Part::Talk, "список чатов");
         };
-        let trace = scenario!(C31, scene: plain(String::new()), steps: list).trace();
+        let trace = scenario!(C31, scene: plain(String::new(), &[]), steps: list).trace();
         assert!(trace.ends_with(
             "- reply(Talk, \"Chats\")\n  - to(Talk, Busy, \"End\")\n  - to(Talk, Notice, \"Show\")\n"
         ));
     }
 
-    /// Без программы claude поток чата не запускает процесс: ошибка - в строку статуса, чат
-    /// остановлен; новый чат ждёт открытия стенограммы.
+    /// Программа claude по проверке окружения есть, но не запускается: ошибка потока чата - в
+    /// строку статуса, чат остановлен; новый чат ждёт открытия стенограммы.
     #[test]
     fn new_chat_starts_only_after_its_script_is_opened() {
         let failed = |h: &mut Harness| {
@@ -450,8 +478,9 @@ mod tests {
             h.run(Part::Talk, "чат");
             assert!(!h.view::<Talk>().chatting(&script));
         };
-        let claude = "claude = /nonexistent/claude\n".to_owned();
-        let trace = scenario!(C31, scene: plain(claude), steps: failed).trace();
+        let claude = "claude = pepe-nonexistent-claude\n".to_owned();
+        let scene = plain(claude, &["pepe-nonexistent-claude"]);
+        let trace = scenario!(C31, scene: scene, steps: failed).trace();
         assert!(trace.contains("- reply(Talk, \"Launched\")\n  - to(Talk, Notice, \"Fail\")"));
     }
 

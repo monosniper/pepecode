@@ -14,8 +14,11 @@ use lsp_types::{
     },
 };
 
-use super::{Kind, PendingRequest, Places, Question, Service, send_text};
-use crate::lsp;
+use super::{PendingRequest, Places, Service, send_text};
+use crate::lsp::{
+    self,
+    msg::{Kind, Question},
+};
 
 /// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
 pub(crate) fn ask(service: &mut Service) {
@@ -23,7 +26,7 @@ pub(crate) fn ask(service: &mut Service) {
         return;
     }
     if let Some(question) = service.wanted.take() {
-        send(service, question, None);
+        send(service, question, |_, _| None);
     }
 }
 
@@ -64,13 +67,16 @@ pub(crate) fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
 }
 
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
-/// `buffer` - буфер файла, правки которого уходят диапазоном.
-pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pepe_core::Buffer>) {
+/// `joined` - правки от известного серверу текста одной правкой (`None` - весь текст). Номер
+/// запроса.
+pub(crate) fn send(
+    service: &mut Service,
+    question: Question,
+    joined: impl FnOnce(u64, usize) -> Option<pepe_core::Change>,
+) -> u64 {
     let revision = question.revision;
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
     if known != Some(revision) {
-        let buffer = buffer.filter(|buffer| buffer.revision() == revision);
-        let joined = |known, most| buffer?.joined_since(known, most);
         send_text(
             service,
             question.file.clone(),
@@ -169,4 +175,6 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
         }
     };
     service.asked.insert(id, asked);
+
+    id
 }

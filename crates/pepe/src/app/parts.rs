@@ -7,7 +7,7 @@ use super::component::{AnyPart, Component, Cx, Fallen, Listed, Slot, Step};
 use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
     chat::Talk,
-    chrome::{Chrome, busy::Busy, notice::Notice, popup::Popup},
+    chrome::{Chrome, busy::Busy, need::Need, notice::Notice, popup::Popup},
     config::Config,
     editor::{Panes, Texts, blink::Blink, board::Board, pointer::Mouse},
     files::{Files, disk::Disk, file_ops::FileOps},
@@ -46,10 +46,11 @@ macro_rules! components {
             $($(#[$on])* $C(<$C as Component>::Msg),)*
         }
 
-        /// Ответ отвечающего спросившему.
+        /// Ответ отвечающего спросившему, в коробке: ответы серверов велики.
         #[derive(Debug)]
+        #[allow(dead_code)]
         pub(crate) enum Answer {
-            $($(#[$on])* $C(<$C as Component>::Answer),)*
+            $($(#[$on])* $C(Box<<$C as Component>::Answer>),)*
         }
 
         $(
@@ -67,7 +68,7 @@ macro_rules! components {
                 }
 
                 fn answer(answer: Self::Answer) -> Answer {
-                    Answer::$C(answer)
+                    Answer::$C(Box::new(answer))
                 }
             }
 
@@ -138,6 +139,7 @@ components!(
     pub(crate) lsp: Servers,
     pub(crate) review: Vcs,
     pub(crate) config: Config,
+    pub(crate) need: Need,
     pub(crate) chrome: Chrome,
     pub(crate) popup: Popup,
     pub(crate) files: Files,

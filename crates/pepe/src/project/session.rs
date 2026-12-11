@@ -149,13 +149,26 @@ pub(crate) fn resume(text: &[u8]) -> Resume {
     }
 }
 
+/// Записанные файлы окна и сеанса с текстом; в сводке - только пути: текст несёт пути проекта
+/// байтами.
+#[derive(Default, PartialEq)]
+struct Written(Vec<(PathBuf, Vec<u8>)>);
+
+impl std::fmt::Debug for Written {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|(path, _)| path))
+            .finish()
+    }
+}
+
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 #[derive(Debug)]
 pub(crate) struct Session {
     /// Прошлый сеанс проекта прочитан: нынешний можно записывать поверх.
     pub(super) session_read: bool,
     /// Последнее записанное состояние окна и сеанса (файл и текст) и время проверки.
-    pub(super) written: Vec<(PathBuf, Vec<u8>)>,
+    written: Written,
     pub(super) checked_at: Instant,
     /// Проверка состояния отложена: с прошлой прошло слишком мало времени.
     pub(super) keep_due: bool,
@@ -183,7 +196,7 @@ impl Default for Session {
     fn default() -> Self {
         Self {
             session_read: false,
-            written: Vec::new(),
+            written: Written::default(),
             checked_at: Instant::now(),
             keep_due: false,
             touched: false,
@@ -225,8 +238,8 @@ impl Session {
     /// Пишет файлы окна и сеанса `files` фоновым потоком, если они изменились; записи идут
     /// друг за другом. `wait` - дождаться записи (выход).
     pub(crate) fn write(&mut self, files: Vec<(PathBuf, Vec<u8>)>, wait: bool) {
-        if files != self.written {
-            self.written.clone_from(&files);
+        if files != self.written.0 {
+            self.written.0.clone_from(&files);
             let previous = self.writer.take();
             self.writer = Some(crate::infra::guard::spawn(KEEP_DEADLINE, move || {
                 if let Some(previous) = previous {

@@ -19,7 +19,6 @@ use crate::{
             server::items,
             shifted, trigger,
         },
-        parse::text_analysis::piece_colorer,
         syntax::Language,
     },
     text::{Text, t},
@@ -27,16 +26,6 @@ use crate::{
 };
 
 impl App {
-    /// Поставлены грамматики: подсветка начинается заново (прежняя помнит грамматики, которых
-    /// не было), тексты подсвечиваются снова.
-    pub(crate) fn restart_highlighting(&mut self) {
-        let pieces = piece_colorer(&self.proxy);
-        self.within(
-            |parts| &mut parts.parse,
-            |parse, fx| parse.restart(pieces, fx),
-        );
-    }
-
     /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
     /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
     /// Скрытые вкладки ждут показа.

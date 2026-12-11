@@ -71,6 +71,7 @@ impl App {
                 lsp: Default::default(),
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
+                need: Default::default(),
                 chrome: crate::chrome::Chrome::new(),
                 popup: Default::default(),
                 files: Default::default(),
@@ -110,7 +111,7 @@ impl App {
             && !self.parts.prompt.grepping()
             && !self.parts.prompt.listing_modal()
             && self.parts.popup.menu().is_none()
-            && self.question().is_none()
+            && self.parts.disk.question().is_none()
             && !self.parts.chrome.setup_shown()
     }
 

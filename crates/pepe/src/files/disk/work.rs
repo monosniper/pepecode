@@ -1,6 +1,7 @@
 //! Вход `Disk`: очередь записей (тексты - `Write`, файл настроек - `WriteSettings`; по одному
 //! заданию, запись вкладки файла настроек и запись значений не затирают одна другую), меню
-//! кодировки и окошко о знаке вне кодировки, копии фактов открытых текстов.
+//! кодировки и окошко о знаке вне кодировки, вопрос о диске и перечитывание (`question`), копии
+//! фактов открытых текстов.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -255,7 +256,7 @@ impl Disk {
         });
     }
 
-    /// Ответ меню кодировки или окошка о знаке.
+    /// Ответ меню кодировки, окошка о знаке или о перечитывании.
     fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
         let Some(popped) = self.popped.take(ticket) else {
             return;
@@ -263,18 +264,13 @@ impl Disk {
         let Answer::Popup(answer) = answer else {
             return;
         };
-        match (popped, answer) {
+        match (popped, *answer) {
             (Popped::Encoding(path), PopupAnswer::Chosen { item, .. }) => {
                 self.encodings(path, item == 0, fx);
             }
             (Popped::Encodings { path, reread, list }, PopupAnswer::Chosen { item, .. }) => {
                 match (list.get(item), reread) {
-                    (Some(&encoding), true) => {
-                        // мост: Т4б
-                        fx.legacy("перечитать в кодировке", move |app| {
-                            app.reread_in(path, encoding)
-                        });
-                    }
+                    (Some(&encoding), true) => self.reread_in(path, encoding, fx),
                     (Some(&encoding), false) => self.save_in(path, encoding, fx),
                     (None, _) => {}
                 }
@@ -282,17 +278,20 @@ impl Disk {
             (Popped::Unencodable(path), PopupAnswer::Pressed { button, .. }) if button == GO => {
                 self.save_in(path, Encoding::UTF8, fx);
             }
+            (Popped::Reread { path, encoding }, PopupAnswer::Pressed { button, .. })
+                if button == GO =>
+            {
+                self.reread(path, Some(encoding), fx);
+            }
             _ => {}
         }
     }
 
     /// Текст `path` сохраняется в кодировке `encoding`: кодировка - правка текста, затем запись.
     fn save_in(&mut self, path: PathBuf, encoding: Encoding, fx: &mut Fx<Self>) {
-        let Some(doc) = self.docs.get_mut(&path) else {
+        let Some(doc) = self.docs.get(&path) else {
             return;
         };
-        // Смена кодировки не меняет ревизию текста и факта о ней нет: копия - сразу.
-        doc.encoding = encoding;
         fx.to(TextsMsg::Apply {
             on: On::At {
                 path: path.clone(),
@@ -345,6 +344,14 @@ impl Component for Disk {
             DiskMsg::SettingsDone(result) => self.settings_done(result, cx, fx),
             DiskMsg::Flush => self.flush(),
             DiskMsg::EncodingMenu => self.encoding_menu(fx),
+            DiskMsg::QuestionKey(act) => self.question_key(act, fx),
+            DiskMsg::Answer(button) => self.answer(button, fx),
+            DiskMsg::Read {
+                path,
+                revision,
+                read,
+                force,
+            } => self.read(path, revision, read, force, fx),
             DiskMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
             DiskMsg::Recheck(path) => {
                 // мост: Т5
@@ -401,12 +408,12 @@ impl Component for Disk {
 
     fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
 
-    /// Вопросы, выбор кнопки, меню кодировки и очередь записей забываются (пути вопросов
-    /// `Texts` снимает на `Reset(Disk)`, `Guard` больше не ждёт записи): ответ живого потока
-    /// придёт без задания и будет отброшен; отметки и копии текстов остаются.
+    /// Выбор кнопки, меню кодировки и очередь записей забываются (`Guard` больше не ждёт
+    /// записи): ответ живого потока записи придёт без задания и будет отброшен. Вопросы о диске,
+    /// отметки и копии текстов остаются; пути вопросов `Texts` снимает на `Reset(Disk)` - текст
+    /// под вопросом правится.
     fn reset_after_panic(&mut self) {
         self.answer_at = None;
-        self.asked.clear();
         self.queue.clear();
         self.running = None;
         self.popped = Pending::default();
@@ -439,9 +446,9 @@ mod tests {
     }
 
     /// Запись отказала: файл изменён на диске - путь под вопросом (`Hold` у `Texts`); сброс
-    /// `Disk` снимает его (обвязка ищет `By` сброшенного в сводке).
+    /// `Disk` снимает его (обвязка ищет `By` сброшенного в сводке), вопрос остаётся.
     #[test]
-    fn reset_after_panic_releases_the_held_text() {
+    fn reset_after_panic_releases_the_held_text_and_keeps_the_question() {
         let fall = |h: &mut Harness| {
             std::fs::write(h.path("a.txt"), "чужое").expect("файл");
             h.key("Ctrl+S");
@@ -450,7 +457,7 @@ mod tests {
             h.send(Part::Mouse, DiskMsg::EncodingMenu);
         };
         let h = scenario!(Disk, scene: edited, steps: fall);
-        assert!(h.view::<Disk>().asked.is_empty());
+        assert!(h.view::<Disk>().question().is_some());
         h.copies_agree();
     }
 

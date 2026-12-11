@@ -170,6 +170,28 @@ pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot
     ))
 }
 
+/// Подсказка о переходе для кадра: текст и курсор показанной вкладки, у которого она встаёт.
+pub(crate) fn told(parts: &Parts) -> Option<(std::borrow::Cow<'static, str>, pepe_core::Cursor)> {
+    let text = parts.nav.nav_hint()?.text.clone();
+
+    Some((text, parts.texts.shown()?.cursor()))
+}
+
+/// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
+/// перегрузки и место, о котором ответ.
+pub(crate) fn signature(
+    parts: &Parts,
+) -> Option<(
+    String,
+    Option<std::ops::Range<usize>>,
+    String,
+    pepe_core::Cursor,
+)> {
+    let file = parts.texts.shown()?.buffer().path();
+
+    parts.hints.signature_tip(file)
+}
+
 /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
 pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
     let Some(editor) = parts.texts.at(parts.panes.get(index)) else {

@@ -153,7 +153,7 @@ impl Texts {
     }
 
     /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
-    /// грамматике и серверу языка, предпросмотру поиска.
+    /// серверу языка, предпросмотру поиска.
     fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
         let language =
@@ -169,13 +169,7 @@ impl Texts {
         let one = path.clone();
         // мост: Т10
         fx.legacy("замечания", move |app| app.remap_problems(&one));
-        let (one, two) = (path.clone(), path.clone());
-        // мост: Т7б
-        fx.legacy("грамматика", move |app| {
-            if let Some(language) = at(app, &one).and_then(|index| language(app, index)) {
-                app.need_grammar(language);
-            }
-        });
+        let two = path.clone();
         // мост: Т7а
         fx.legacy("сервер языка", move |app| {
             if let Some(language) = at(app, &two).and_then(|index| language(app, index)) {
@@ -430,6 +424,12 @@ impl crate::app::Component for Texts {
             TextsMsg::ContextMenu { at, pointed, docs } => {
                 self.context_menu(at, (pointed, docs), cx, fx)
             }
+            TextsMsg::Reload {
+                path,
+                revision,
+                buffer,
+                force,
+            } => self.reload(&path, revision, buffer, force, fx),
             TextsMsg::Hold { path, hold, by } => match hold {
                 true => _ = self.held.insert(path, by),
                 false => _ = self.held.remove(&path),

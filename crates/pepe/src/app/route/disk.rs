@@ -1,26 +1,17 @@
-//! Маршрутизация к переменам на диске, вопросу о файле, закрытию окна и перечитыванию в
-//! кодировке.
+//! Маршрутизация к переменам на диске и сверке открытых текстов с диском.
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::{Buffer, Encoding};
-
 use crate::{
     app::{App, Event, FileEvent},
-    chrome::{modal, modal::Ask, modal::ModalAction, need::Again},
-    editor::texts::msg::TextsMsg,
-    files::{
-        disk::changes::{
-            Action, DiskChange, DiskCheck, DiskEventBatch, OWN, Question, ReloadedText, Reply,
-            action, ask, check_against_disk, reply, sort_out,
+    files::disk::{
+        changes::{
+            Action, DiskChange, DiskCheck, DiskEventBatch, OWN, ReloadedText, action,
+            check_against_disk, sort_out,
         },
-        disk::save::stamp,
+        msg::DiskMsg,
     },
-    guard::{AfterSave, msg::GuardMsg},
-    keymap::msg::Press,
-    paint::Focus,
     platform::Change,
-    project::session,
     text::Phrase,
     viewers::ViewKind,
 };
@@ -132,7 +123,7 @@ impl App {
 
                 let tab = (editor.is_dirty(), editor.buffer().encoding());
 
-                (path, known, editor.state(), tab)
+                (path, known, editor.buffer().revision(), tab)
             })
             .collect();
         if asked.is_empty() {
@@ -140,13 +131,13 @@ impl App {
         }
         let proxy = self.proxy.clone();
         crate::infra::guard::spawn("сверка с диском", move || {
-            for (path, known, state, tab) in asked {
+            for (path, known, revision, tab) in asked {
                 let Some(outcome) = check_against_disk(&path, known, tab) else {
                     continue;
                 };
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy
-                    .send_event(Event::File(FileEvent::Rechecked(path, state, outcome)))
+                    .send_event(Event::File(FileEvent::Rechecked(path, revision, outcome)))
                     .is_err()
                 {
                     return;
@@ -155,8 +146,8 @@ impl App {
         });
     }
 
-    /// Итог сверки файла `path`, который был во вкладке в состоянии текста `state`.
-    pub(crate) fn rechecked(&mut self, path: PathBuf, state: u64, outcome: DiskCheck) {
+    /// Итог сверки файла `path`, который был во вкладке с номером текста `revision`.
+    pub(crate) fn rechecked(&mut self, path: PathBuf, revision: u64, outcome: DiskCheck) {
         let Some(index) = self.parts.panes.index_of(&path) else {
             return;
         };
@@ -171,13 +162,22 @@ impl App {
             }
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
                 self.parts.disk.set_stamp(&path, stamp);
-                return self.again(Again::Reread(path));
+                return self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| viewers.reread(path, fx),
+                );
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };
         match (action(&read, dirty), read) {
             (Action::Reload, ReloadedText::Text(buffer)) => {
-                self.reloaded(buffer, state, stamp, false)
+                let read = Ok((buffer, stamp));
+                self.send(DiskMsg::Read {
+                    path,
+                    revision,
+                    read,
+                    force: false,
+                });
             }
             (Action::Ask, _) => {
                 let changed = |disk: &mut crate::files::disk::Disk, fx: &mut _| {
@@ -203,145 +203,5 @@ impl App {
             _ => {}
         }
         self.redraw();
-    }
-
-    /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
-    pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.parts.texts.shown()?;
-        let disk = self.parts.disk.disk(editor.buffer().path())?;
-
-        let name = editor
-            .buffer()
-            .path()
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-
-        Some(ask(disk, editor.is_dirty(), name.unwrap_or_default()))
-    }
-
-    /// Клавиша при открытом вопросе: стрелки и Tab выбирают кнопку, Enter нажимает её.
-    pub(crate) fn question_key(&mut self, press: &Press) -> bool {
-        let Some(question) = self.question() else {
-            return true;
-        };
-        let focus = Focus::Button(question.focus(self.parts.disk.answer_at()));
-        let shape = (0, question.buttons.len(), None);
-        match crate::chrome::modal::key(focus, press.act, shape) {
-            ModalAction::Moved(Focus::Button(button)) => self.parts.disk.answer_on(Some(button)),
-            ModalAction::Press(button) => {
-                self.answer(button);
-                return true;
-            }
-            _ => return true,
-        }
-        self.redraw();
-
-        true
-    }
-
-    /// Нажата кнопка `button` вопроса о файле показанной вкладки.
-    pub(crate) fn answer(&mut self, button: usize) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let path = editor.buffer().path().to_owned();
-        let (Some(disk), dirty) = (self.parts.disk.disk(&path), editor.is_dirty()) else {
-            return;
-        };
-        self.parts.disk.answer_on(None);
-        match reply(disk, dirty, button) {
-            Reply::Reload => {
-                let (state, proxy) = (editor.state(), self.proxy.clone());
-                let encoding = editor.buffer().encoding();
-                proxy.spawn(move || {
-                    let read = ViewKind::read(&path, Some(encoding))
-                        .map_err(|error| format!("{}: {error}", path.display()));
-                    Event::File(FileEvent::Restored(read, state, stamp(&path)))
-                });
-            }
-            Reply::Overwrite => {
-                self.within(
-                    |parts| &mut parts.disk,
-                    |disk, fx| disk.forget_disk(&path, fx),
-                );
-                // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
-                self.parts.disk.set_stamp(&path, None);
-                self.send(GuardMsg::Save(Some(vec![path])));
-            }
-            Reply::Close => self.send(TextsMsg::Drop(vec![path])),
-        }
-        self.redraw();
-    }
-}
-
-impl App {
-    /// Выполняет решение `Guard` о закрытии окна: вопрос о правках или выход.
-    pub(crate) fn follow(&mut self, next: AfterSave) {
-        match next {
-            AfterSave::Ask => {
-                let dirty = (self
-                    .parts
-                    .texts
-                    .ordered(self.parts.panes.tabs())
-                    .into_iter())
-                .filter(|editor| editor.is_dirty())
-                .map(|editor| editor.buffer().path().to_owned())
-                .collect();
-                self.send(GuardMsg::Unsaved {
-                    paths: dirty,
-                    exit: true,
-                });
-            }
-            AfterSave::Exit => {
-                self.keep(session::SaveTiming::Exit);
-                self.fuse.leave();
-            }
-            AfterSave::Stay => {}
-        }
-    }
-}
-
-impl App {
-    /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.
-    pub(crate) fn reread_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.panes.index_of(&path) else {
-            return;
-        };
-        if !self.parts.texts[&self.parts.panes[index]].is_dirty() {
-            return self.reread(path, encoding);
-        }
-        let question = modal::reread(&path, encoding);
-        let ask = Ask::Reread(path, encoding);
-        let focus = Focus::Button(modal::GO);
-        self.within(
-            |parts| &mut parts.popup,
-            |popup, fx| popup.ask(question, focus, ask, fx),
-        );
-    }
-
-    /// Перечитывает файл `path` с диска в кодировке `encoding`: текст вкладки заменяется,
-    /// правки пропадают. Байты, которые в ней не читаются, - отказ, вкладка остаётся как была.
-    pub(crate) fn reread(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.panes.index_of(&path) else {
-            return;
-        };
-        let (state, proxy) = (
-            self.parts.texts[&self.parts.panes[index]].state(),
-            self.proxy.clone(),
-        );
-        proxy.spawn(move || {
-            let read = crate::infra::util::regular(&path, crate::infra::util::WHOLE)
-                .and_then(|()| Buffer::open_in(&path, Some(encoding)))
-                .map_err(|error| format!("{}: {error}", path.display()))
-                .and_then(|buffer| match buffer.encoding().without_bom() == encoding {
-                    true => Ok(buffer),
-                    false => Err(Phrase::NotReadIn {
-                        path: &path.display(),
-                        encoding: &encoding.name(),
-                    }
-                    .to_string()),
-                });
-            Event::File(FileEvent::Restored(read, state, stamp(&path)))
-        });
     }
 }

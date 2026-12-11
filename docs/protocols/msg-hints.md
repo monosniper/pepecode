@@ -18,7 +18,7 @@
 | `HoverReady` | `id: u64, info: Info` | поток "подсказка" (свой; `lost` - пустые строки) | строки подсказки готовы |
 | `Signature` | `Call` (`Invoked`) | Keymap (Ctrl+P) | подсказка параметров у курсора |
 | `HideSignature` | - | Keymap (Escape, слой `Signature`) | погасить подсказку параметров |
-| `TurnSignature` | `step: isize` | Keymap (стрелки, слой `Overloads`) | перегрузка по кругу |
+| `TurnSignature` | `isize` | Keymap (стрелки, слой `Overloads`) | перегрузка по кругу |
 | `ToggleDoc` | `line: usize` | Mouse (знак докблока, `sign_click`) | оформленный блок - текстом, текстовый - оформленным |
 | `Docs` | `raw: bool` | Keymap (клавиша; пункт меню текста - `KeymapMsg::Act` от `Popup`, C24) | все докблоки показанной вкладки текстом или оформленными |
 | `Crumb` | `part: usize` | Mouse | курсор в начало части крошек |
