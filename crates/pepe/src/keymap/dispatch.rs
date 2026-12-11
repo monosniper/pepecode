@@ -5,8 +5,8 @@ use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
 use super::{
-    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, listed,
-    menu_key, msg::Press, old, peek, prompt_layer, typed,
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, keys_tab,
+    listed, menu_key, msg::Press, old, peek, prompt_layer, typed,
 };
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
@@ -83,9 +83,11 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording | Layer::Keys | Layer::Completion => {
-            old(Some(layer), press, below, fx)
+        Layer::KeysRecording | Layer::Keys if keys_tab(layer, press) => {
+            fx.to(crate::chrome::setup::msg::SetupMsg::Key(press.clone()));
+            true
         }
+        Layer::Completion => old(Some(layer), press, below, fx),
         Layer::Prompt => prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),

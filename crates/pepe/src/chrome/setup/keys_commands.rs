@@ -1,31 +1,33 @@
-//! Команды вкладки "Клавиши" экрана настроек: нажатия (запись, поиск по нажатию, поверхность,
-//! список и поле поиска), щелчки по её местам, поле поиска мышью и вставкой, вид. Буфер обмена -
-//! вопросом `Board`; остальное чужое (запись файла настроек, окошко, прокрутка к строке) - шагом
-//! `KeysStep` маршрутизатору.
+//! Команды вкладки "Клавиши" экрана настроек (C22): нажатия (запись, поиск по нажатию,
+//! поверхность, список и поле поиска), щелчки по её местам, поле поиска мышью и вставкой, вид.
+//! Итог команды - шаг `KeysStep`: запись строк `key.*` - `Config`, буфер обмена - вопрос `Board`,
+//! сброс всех - окошко `Popup`.
 
 use pepe_ui::keys::{KeyName, Mods, Stroke};
 
-use crate::app::Fx;
+use crate::app::{Cx, Fx};
 use crate::{
     chrome::{
-        setup::Setup,
+        notice::msg::NoticeMsg,
+        popup::{Popup, modal::reset_keys, msg::PopupMsg},
         setup::settings_dialog::{
             KEYS, SECTIONS,
             keys::{self, ENTER, ESC, Facts, Heard, Line, Values},
             keys_view::slot,
         },
+        setup::{Asked, Setup},
     },
-    config::settings::Settings,
+    config::{msg::ConfigMsg, settings::Settings},
     editor::board::{Board, msg::BoardMsg},
     editor::{input_field::Field, input_field::KeyOutcome},
     keymap::{Bindings, msg::Press},
-    paint::{KeySpot, KeysView},
+    paint::{self, Focus, KeySpot, KeysView},
 };
 
-/// Что маршрутизатор делает после команды вкладки.
+/// Что делается после команды вкладки.
 #[derive(Debug, PartialEq)]
-pub(crate) enum KeysStep {
-    /// Нажатие не вкладки: идёт обычным путём.
+enum KeysStep {
+    /// Нажатие не вкладки: ничего.
     Passed,
     /// Взято, на экране ничего не меняется.
     Taken,
@@ -56,11 +58,92 @@ impl Setup {
         }
     }
 
-    /// Вид вкладки при зажатых `held`, если она показана; `now` - действующие настройки.
-    pub(crate) fn keys_view(&self, held: Mods, now: &Settings) -> Option<KeysView> {
+    /// Вид вкладки, если она показана; `now` - действующие настройки, зажатые модификаторы -
+    /// по последнему `Fact::Modifiers`.
+    pub(crate) fn keys_view(&self, now: &Settings) -> Option<KeysView> {
         let shown = self.keys_shown();
 
-        shown.then(|| self.dialog.keys.view(Self::key_facts(now), held))
+        shown.then(|| self.dialog.keys.view(Self::key_facts(now), self.mods))
+    }
+
+    /// Нажатие `pressed` во вкладке (C22 шаг 1).
+    pub(super) fn keys_key(&mut self, pressed: &Press, cx: &Cx, fx: &mut Fx<Setup>) {
+        let page = self.keys_page(cx);
+        let now = std::sync::Arc::clone(&cx.settings);
+        let step = self.keys_press(pressed, page, &now, fx);
+        self.keys_step(step, cx, fx);
+    }
+
+    /// Щелчок по месту `spot` вкладки (C22 шаг 2).
+    pub(super) fn keys_spot(&mut self, spot: KeySpot, cx: &Cx, fx: &mut Fx<Setup>) {
+        let step = self.keys_click(spot, &cx.settings);
+        self.keys_step(step, cx, fx);
+        fx.redraw();
+    }
+
+    /// Шаг после команды вкладки (C22 шаг 3).
+    fn keys_step(&mut self, step: KeysStep, cx: &Cx, fx: &mut Fx<Setup>) {
+        match step {
+            KeysStep::Passed | KeysStep::Taken => {}
+            KeysStep::Redraw => fx.redraw(),
+            KeysStep::Reveal => {
+                self.keys_reveal(cx);
+                fx.redraw();
+            }
+            KeysStep::Store(values, notice) => {
+                fx.to(ConfigMsg::Store(values));
+                if let Some(notice) = notice {
+                    fx.to(NoticeMsg::Done(notice));
+                }
+                fx.redraw();
+            }
+            KeysStep::AskResetAll(count) => {
+                let (ticket, asker) = fx.ask::<Popup>();
+                self.asked.wait(ticket, Asked::ResetKeys);
+                fx.to(PopupMsg::Ask {
+                    question: Box::new(reset_keys(count)),
+                    focus: Focus::Button(1),
+                    asker,
+                });
+            }
+            KeysStep::Section(_) | KeysStep::Close => {
+                let section = match step {
+                    KeysStep::Section(section) => Some(section),
+                    _ => None,
+                };
+                // мост: Т15в
+                fx.legacy("экран настроек", move |app| match section {
+                    Some(section) => app.open_setup(section),
+                    None => app.close_setup(),
+                });
+            }
+        }
+    }
+
+    /// Строк 32 в видимой части списка вкладки: страница PgUp и PgDn.
+    fn keys_page(&self, cx: &Cx) -> usize {
+        let Some(view) = self.keys_view(&cx.settings) else {
+            return 1;
+        };
+        let (area, scale) = keys_frame(cx);
+        let (_, visible) = paint::keys_extent(scale, &view, area);
+
+        (visible / (paint::FORM_ROW * scale)).max(1.0) as usize
+    }
+
+    /// Колонка вкладки сдвигается так, чтобы выбранная строка была видна.
+    fn keys_reveal(&mut self, cx: &Cx) {
+        let (area, scale) = keys_frame(cx);
+        let Some(view) = self.keys_view(&cx.settings) else {
+            return;
+        };
+        let (_, visible) = paint::keys_extent(scale, &view, area);
+        let span = view
+            .picked
+            .and_then(|line| paint::keys_span(scale, &view, line));
+        if let Some((from, to)) = span {
+            (self.dialog.scroll).reveal(f64::from(from), f64::from(to), f64::from(visible));
+        }
     }
 
     /// Строки списка вкладки.
@@ -74,8 +157,8 @@ impl Setup {
     }
 
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
-    /// поиск по нажатию, раскладка не работает: вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
-    pub(crate) fn keys_press(
+    /// поиск по нажатию, раскладка не работает: вкладка берёт всё.
+    fn keys_press(
         &mut self,
         pressed: &Press,
         page: usize,
@@ -222,7 +305,8 @@ impl Setup {
     /// стирается после записи) или чтение буфера (`None`).
     fn keys_ask(&mut self, cut: Option<bool>, text: String, fx: &mut Fx<Setup>) -> KeysStep {
         let (ticket, asker) = fx.ask::<Board>();
-        self.clips.wait(ticket, cut);
+        self.asked
+            .wait(ticket, cut.map_or(Asked::Paste, |cut| Asked::Copy { cut }));
         match cut {
             Some(_) => fx.to(BoardMsg::Copy {
                 text,
@@ -292,7 +376,7 @@ impl Setup {
     }
 
     /// Щелчок по месту `spot` вкладки. Щелчок мимо поверхности записи закрывает её.
-    pub(crate) fn keys_click(&mut self, spot: KeySpot, now: &Settings) -> KeysStep {
+    fn keys_click(&mut self, spot: KeySpot, now: &Settings) -> KeysStep {
         let inside = matches!(
             spot,
             KeySpot::PopupChip(_)
@@ -395,14 +479,14 @@ impl Setup {
     }
 
     /// Ответ окошка "Сбросить все сочетания?": удаляемые строки `key.*`.
-    pub(crate) fn keys_reset_all(&mut self, now: &Settings) -> Values {
+    pub(super) fn keys_reset_all(&mut self, now: &Settings) -> Values {
         self.dialog.keys.close_popup();
 
         keys::reset_all(Self::key_facts(now))
     }
 
     /// Окно потеряло фокус: запись прерывается, плашки без изменений; `true` - она шла.
-    pub(crate) fn keys_unfocused(&mut self) -> bool {
+    pub(super) fn keys_unfocused(&mut self) -> bool {
         let recording = self.dialog.keys.recording();
         if recording {
             self.dialog.keys.stop_recording();
@@ -412,7 +496,7 @@ impl Setup {
     }
 
     /// Идёт запись или поиск по нажатию во вкладке: зажатые модификаторы на экране.
-    pub(crate) fn keys_capturing(&self) -> bool {
+    pub(super) fn keys_capturing(&self) -> bool {
         self.keys_shown() && self.dialog.keys.capturing()
     }
 
@@ -425,4 +509,12 @@ impl Setup {
     pub(crate) fn tune_keys(&mut self, change: impl FnOnce(&mut keys::KeysTab)) {
         change(&mut self.dialog.keys);
     }
+}
+
+/// Модалка экрана настроек в окне `cx.screen` и масштаб.
+fn keys_frame(cx: &Cx) -> (paint::Area, f32) {
+    let scale = cx.geometry.scale as f32;
+    let window = (cx.screen.width as usize, cx.screen.height as usize);
+
+    (paint::form_area(window, scale), scale)
 }
