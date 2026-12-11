@@ -110,6 +110,12 @@ pub struct Frozen {
     pub app_fields: Vec<String>,
     pub limits: BTreeMap<String, usize>,
     pub cells: Vec<String>,
+    /// `файл::ИМЯ` статических с внутренней изменяемостью (К7), сокращается.
+    pub statics: Vec<String>,
+    /// Имя до деления -> имя протокола (`Lang` -> `Parse`), сверка трасс (3.12).
+    pub synonyms: Vec<(String, String)>,
+    /// Переведённые владельцы: их открытые `&mut self` методы вне модуля - мимо сообщений.
+    pub translated: Vec<String>,
     pub long: Vec<String>,
     pub counts: BTreeMap<String, usize>,
     pub ratchet: BTreeMap<(String, String), usize>,
@@ -235,6 +241,9 @@ impl Frozen {
                 .map(|v| (v.items()[0].text(), number(&v.items()[1])))
                 .collect(),
             cells: strings("CELLS"),
+            statics: strings("STATICS"),
+            synonyms: pairs("SYNONYMS"),
+            translated: strings("TRANSLATED"),
             long: strings("LONG"),
             counts: get("COUNTS")
                 .items()

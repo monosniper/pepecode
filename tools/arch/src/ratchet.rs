@@ -83,7 +83,7 @@ pub fn settle(ctx: &Ctx, found: Found) -> Report {
         };
         let k = crate::KS
             .iter()
-            .find(|x| **x == k.trim_end_matches('с'))
+            .find(|x| **x == k.split(' ').next().unwrap_or(k).trim_end_matches('с'))
             .copied()
             .unwrap_or("К18");
         let file = if k == "К18" {

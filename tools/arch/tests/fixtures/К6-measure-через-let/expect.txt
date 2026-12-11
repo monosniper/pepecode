@@ -1,0 +1,2 @@
+К6 crates/pepe/src/files/hits.rs:3
+К6 crates/pepe/src/files/hits.rs:8

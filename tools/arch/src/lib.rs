@@ -1,6 +1,7 @@
 //! `pepe-arch`: критерии К1-К19 плана "App без бога" (раздел 4) по исходникам, разбор `syn`.
 
 mod access;
+mod channels;
 mod closure;
 mod edges;
 mod leaves;
@@ -215,6 +216,7 @@ pub fn check(roots: &[PathBuf], frozen: &[PathBuf]) -> Result<Report, String> {
     types::check(&ctx, &mut found);
     edges::check(&ctx, &mut found);
     scenarios::check(&ctx, &mut found);
+    channels::check(&ctx, &mut found);
     Ok(ratchet::settle(&ctx, found))
 }
 
