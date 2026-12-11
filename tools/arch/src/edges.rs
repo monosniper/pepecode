@@ -306,8 +306,7 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
             }
             if let Some(part) = &part
                 && input.contains(part)
-                && file.local
-                    == format!("{}/dispatch.rs", ctx.module_path(part).unwrap_or_default())
+                && in_dispatch(&file.local, ctx.module_path(part).unwrap_or_default())
             {
                 dispatch_params(&sig, file, found);
             }
@@ -340,10 +339,11 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
                     push(format!("служба {part} шлёт {x}Msg::{v}"));
                 }
                 if input.contains(part) {
-                    let dispatch =
-                        format!("{}/dispatch.rs", ctx.module_path(part).unwrap_or_default());
-                    if site.file.local != dispatch {
-                        push(format!("{part}: .to вне {dispatch}"));
+                    let module = ctx.module_path(part).unwrap_or_default();
+                    if !in_dispatch(&site.file.local, module) {
+                        push(format!(
+                            "{part}: .to вне {module}/dispatch.rs и {module}/dispatch/"
+                        ));
                     } else {
                         per_fn
                             .entry((part.clone(), rel.to_string(), call.func.clone()))
@@ -518,6 +518,21 @@ fn fx_fields(ctx: &Ctx, found: &mut Found) {
             }
         });
     }
+}
+
+/// Файл таблицы ввода модуля `module`: `dispatch.rs` и его подмодули по слоям `dispatch/*.rs`
+/// (И104(е)).
+fn in_dispatch(local: &str, module: &str) -> bool {
+    let rest = local
+        .strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix("/dispatch"));
+
+    rest.is_some_and(|rest| {
+        rest == ".rs"
+            || rest
+                .strip_prefix('/')
+                .is_some_and(|file| file.ends_with(".rs"))
+    })
 }
 
 /// Параметры функций `dispatch.rs` ввода: `&self`, `&T`, значения и ровно один `&mut Fx<Self>`.
