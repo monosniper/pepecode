@@ -11,6 +11,7 @@ use winit::{
 
 use crate::{
     app::{App, screen},
+    chrome::popup::msg::PopupMsg,
     editor::panes::msg::Pick,
     editor::pointer::{
         commands::Sizing,
@@ -84,9 +85,21 @@ impl App {
                 true
             })
             || self.picture_press()
-            || (self.parts.popup.menu().is_some() && self.menu_click())
         {
             return true;
+        }
+        // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
+        // достаётся тому, что под указателем.
+        if self.parts.popup.menu().is_some() && self.surface.is_some() {
+            match self.parts.mouse.hovered_target() {
+                paint::Target::Popup(spot) => {
+                    let aside = self.parts.mouse.modifiers().shift_key();
+                    self.send(PopupMsg::Press { spot, aside });
+                    return true;
+                }
+                _ if self.parts.mouse.zone() == Zone::Float => return true,
+                _ => self.send(PopupMsg::Close),
+            }
         }
         if self.parts.mouse.zone() == Zone::Aside && self.preview_press() {
             return true;

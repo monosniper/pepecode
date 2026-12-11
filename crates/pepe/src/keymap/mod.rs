@@ -28,7 +28,13 @@ pub(crate) struct Keymap;
 /// Таблица `dispatch.rs`: только чтение себя и `Cx`, эффекты - через `Fx`.
 trait Dispatch {
     fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>);
-    fn act(&self, act: pepe_ui::keys::Act, context: pepe_ui::keys::Context, fx: &mut Fx<Keymap>);
+    fn act(
+        &self,
+        act: pepe_ui::keys::Act,
+        context: pepe_ui::keys::Context,
+        cx: &Cx,
+        fx: &mut Fx<Keymap>,
+    );
 }
 
 impl Component for Keymap {
@@ -39,7 +45,7 @@ impl Component for Keymap {
     fn handle(&mut self, msg: KeymapMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             KeymapMsg::Key { press, layers } => self.key(&press, layers, cx, fx),
-            KeymapMsg::Act { act, context } => self.act(act, context, fx),
+            KeymapMsg::Act { act, context } => self.act(act, context, cx, fx),
         }
     }
 
