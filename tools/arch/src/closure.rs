@@ -167,7 +167,7 @@ impl Walker<'_> {
                             "Effect достижим из сообщений и фактов".into(),
                         );
                     }
-                    if !self.allowed(file) {
+                    if !self.allowed(file, n) {
                         bad(
                             found,
                             site.rel,
@@ -195,12 +195,18 @@ impl Walker<'_> {
         }
     }
 
-    fn allowed(&self, file: &File) -> bool {
+    /// Тип `name` из файла `file` допустим в замыкании: не крейт `pepe`, `msg.rs`, `app/ask.rs`,
+    /// `app/effect.rs`, нейтральный или тип `код bebc3d6` на своём месте заморозки.
+    fn allowed(&self, file: &File, name: &str) -> bool {
         if file.krate != Krate::Pepe {
             return true;
         }
         let local = file.local.as_str();
-        local.ends_with("/msg.rs")
+        let frozen = &self.ctx.frozen;
+        let coded =
+            frozen.code.contains(name) && frozen.places.get(name).is_some_and(|p| p == local);
+        coded
+            || local.ends_with("/msg.rs")
             || local == "msg.rs"
             || local == "app/ask.rs"
             || local == "app/effect.rs"
