@@ -7,34 +7,92 @@ use syn::{Item, Type};
 use crate::model::{DefItem, File, Krate, Res, line, segs, walk};
 use crate::{Ctx, Finding, Found};
 
-/// `enum <X>Msg` в `msg.rs`: `X` -> вариант -> типы полей текстом.
-pub(crate) fn msg_enums(ctx: &Ctx) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
-    let mut out = BTreeMap::new();
-    for (_, file) in ctx.model.pepe() {
-        if !file.local.ends_with("msg.rs") {
-            continue;
-        }
+/// Вход компонента: `enum <X>Msg` в `*/msg.rs` (ключ `X`) и перечисление `type Msg` у
+/// `impl Component for C` (ключ `C`), где бы оно ни лежало: (ключ, файл, перечисление).
+pub(crate) fn msg_roots(ctx: &Ctx) -> Vec<(String, usize, syn::ItemEnum)> {
+    let mut out: Vec<(String, usize, syn::ItemEnum)> = Vec::new();
+    let mut seen = BTreeSet::new();
+    for (index, file) in ctx.model.pepe() {
         walk(&file.ast.items, file.test, &mut |item, test| {
-            if let Item::Enum(e) = item
-                && !test
-                && let Some(x) = e.ident.to_string().strip_suffix("Msg")
-            {
-                let variants = e
-                    .variants
-                    .iter()
-                    .map(|v| {
-                        (
-                            v.ident.to_string(),
-                            v.fields
-                                .iter()
-                                .map(|f| crate::types::norm_ty(&f.ty))
-                                .collect(),
-                        )
-                    })
-                    .collect();
-                out.insert(x.to_string(), variants);
+            if test {
+                return;
+            }
+            match item {
+                Item::Enum(e) if file.local.ends_with("msg.rs") => {
+                    if let Some(x) = e.ident.to_string().strip_suffix("Msg")
+                        && seen.insert((file.module.clone(), e.ident.to_string()))
+                    {
+                        out.push((x.to_string(), index, e.clone()));
+                    }
+                }
+                Item::Impl(i)
+                    if i.trait_.as_ref().is_some_and(|(p, _)| {
+                        p.segments.last().is_some_and(|s| s.ident == "Component")
+                    }) =>
+                {
+                    let Some(part) = crate::model::last_ident(&i.self_ty) else {
+                        return;
+                    };
+                    for it in &i.items {
+                        let syn::ImplItem::Type(t) = it else {
+                            continue;
+                        };
+                        let Type::Path(p) = &t.ty else {
+                            continue;
+                        };
+                        if t.ident != "Msg" {
+                            continue;
+                        }
+                        let res = ctx.model.resolve(Krate::Pepe, &file.module, &segs(&p.path));
+                        let Some(def) = ctx.model.def(&res) else {
+                            continue;
+                        };
+                        let (DefItem::Enum(e), Res::Local(_, m, n)) = (&def.item, &res) else {
+                            continue;
+                        };
+                        if seen.insert((m.clone(), n.clone())) {
+                            out.push((part.clone(), def.file, e.clone()));
+                        } else if let Some(slot) = out
+                            .iter_mut()
+                            .find(|(_, f, x)| *f == def.file && x.ident == e.ident)
+                        {
+                            slot.0 = part.clone();
+                        }
+                    }
+                }
+                _ => {}
             }
         });
+    }
+    out
+}
+
+/// Имя перечисления входа -> ключ компонента (`LangMsg` -> `Lang`, `Claude` -> `Talk`).
+pub(crate) fn msg_names(ctx: &Ctx) -> BTreeMap<String, String> {
+    msg_roots(ctx)
+        .into_iter()
+        .map(|(x, _, e)| (e.ident.to_string(), x))
+        .collect()
+}
+
+/// Вход компонентов: ключ -> вариант -> типы полей текстом.
+pub(crate) fn msg_enums(ctx: &Ctx) -> BTreeMap<String, BTreeMap<String, Vec<String>>> {
+    let mut out = BTreeMap::new();
+    for (x, _, e) in msg_roots(ctx) {
+        let variants = e
+            .variants
+            .iter()
+            .map(|v| {
+                (
+                    v.ident.to_string(),
+                    v.fields
+                        .iter()
+                        .map(|f| crate::types::norm_ty(&f.ty))
+                        .collect(),
+                )
+            })
+            .collect();
+        out.insert(x, variants);
     }
     out
 }
@@ -51,52 +109,39 @@ pub(crate) fn leaves(
     let mut shared: BTreeSet<String> = ctx.frozen.types.keys().cloned().collect();
     shared.extend(ctx.frozen.opaque.keys().cloned());
     let mut out = BTreeMap::new();
-    for (_, file) in ctx.model.pepe() {
-        if !file.local.ends_with("msg.rs") {
-            continue;
+    for (x, index, e) in msg_roots(ctx) {
+        let file = &ctx.model.files[index];
+        let (mut total, mut detail) = (0, Vec::new());
+        for v in &e.variants {
+            let mut k = 1;
+            if v.ident == "Answered" {
+                let got: BTreeSet<&String> = asks
+                    .get(&x)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|a| answers.get(a))
+                    .flatten()
+                    .collect();
+                k = got.len().max(1);
+            } else {
+                for f in &v.fields {
+                    k += command(ctx, file, &f.ty, v.fields.len() == 1, &x, msgs, &shared)
+                        .saturating_sub(1);
+                }
+            }
+            total += k;
+            if k > 1 {
+                detail.push(format!("{}={k}", v.ident));
+            }
         }
-        walk(&file.ast.items, file.test, &mut |item, test| {
-            let Item::Enum(e) = item else {
-                return;
-            };
-            let Some(x) = e.ident.to_string().strip_suffix("Msg").map(String::from) else {
-                return;
-            };
-            if test {
-                return;
-            }
-            let (mut total, mut detail) = (0, Vec::new());
-            for v in &e.variants {
-                let mut k = 1;
-                if v.ident == "Answered" {
-                    let got: BTreeSet<&String> = asks
-                        .get(&x)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|a| answers.get(a))
-                        .flatten()
-                        .collect();
-                    k = got.len().max(1);
-                } else {
-                    for f in &v.fields {
-                        k += command(ctx, file, &f.ty, v.fields.len() == 1, &x, msgs, &shared)
-                            .saturating_sub(1);
-                    }
-                }
-                total += k;
-                if k > 1 {
-                    detail.push(format!("{}={k}", v.ident));
-                }
-            }
-            if total > max {
-                let text = format!(
-                    "у {x} листьев входа {total} > {max} ({})",
-                    detail.join(", ")
-                );
-                found.push(Finding::new("К19", &file.rel, line(e.ident.span()), text));
-            }
-            out.insert(x, (total, detail));
-        });
+        if total > max {
+            let text = format!(
+                "у {x} листьев входа {total} > {max} ({})",
+                detail.join(", ")
+            );
+            found.push(Finding::new("К19", &file.rel, line(e.ident.span()), text));
+        }
+        out.insert(x, (total, detail));
     }
     let most = out.values().map(|(n, _)| *n).max().unwrap_or(0);
     found.row(
@@ -286,7 +331,8 @@ pub(crate) fn architecture(ctx: &Ctx, found: &mut Found) {
     }
 }
 
-/// К16: у моста `fx.legacy` строкой выше `// мост: Т<N>`, задача позже текущей и не слита.
+/// К16: у моста `fx.legacy` строкой выше `// мост: Т<N>`, задача не слита (`DONE`) и не раньше первой
+/// не слитой: задача вписывает себя в `DONE` строкой задания, и её мосты становятся ошибкой.
 pub(crate) fn bridges_check(ctx: &Ctx, bridges: &[(&File, usize)], found: &mut Found) {
     let current = ctx.frozen.current();
     for (file, at) in bridges {
@@ -303,9 +349,11 @@ pub(crate) fn bridges_check(ctx: &Ctx, bridges: &[(&File, usize)], found: &mut F
         };
         match ctx.frozen.order.iter().position(|t| t == label) {
             None => push(format!("метка моста {label} - нет такой задачи")),
-            Some(i) if i <= current => {
+            Some(i) if i < current => {
                 let now = ctx.frozen.order.get(current).cloned().unwrap_or_default();
-                push(format!("метка моста {label} не позже текущей задачи {now}"));
+                push(format!(
+                    "метка моста {label} раньше первой не слитой задачи {now}"
+                ));
             }
             Some(_) if ctx.frozen.done.iter().any(|d| d == label) => {
                 push(format!("метка моста {label} - задача слита"))

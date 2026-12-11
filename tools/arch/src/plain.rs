@@ -33,8 +33,11 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         "только вниз, 0 к Т23",
     );
     let total: usize = ctx.model.pepe().map(|(_, f)| ctx.model.code_lines(f)).sum();
+    // К9 до Т23 - сообщение (переход держит оба пути); с Т23 - ошибка по итоговому числу мастера.
     let limit = ctx.frozen.limit("К9");
-    if total > limit {
+    let last = ctx.frozen.order.iter().position(|t| t == "Т23");
+    let final_ = last.is_some_and(|t| ctx.frozen.current() >= t);
+    if total > limit && final_ {
         found.push(Finding::new(
             "К9",
             "crates/pepe/src",
@@ -42,7 +45,11 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
             format!("строк крейта {total} > {limit}"),
         ));
     }
-    found.row("К9", total, format!("≤ {limit}"));
+    let value = match total > limit && !final_ {
+        true => format!("{total} (сверх {limit}: до Т23 - сообщение, не ошибка)"),
+        false => total.to_string(),
+    };
+    found.row("К9", value, format!("≤ {limit}"));
     let frame = ctx.model.pepe().any(|(_, f)| {
         f.local.starts_with("app/")
             && fns(f)

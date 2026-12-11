@@ -27,6 +27,11 @@ struct Calls {
     calls: Vec<Call>,
     fx: BTreeSet<String>,
     func: String,
+    /// `fx` не получателем вызова и не аргументом: строка, как употреблён.
+    misuse: Vec<(usize, String)>,
+    /// `app.send(..)` внутри моста `fx.legacy(..)`: строка, путь сообщения.
+    sends: Vec<(usize, Option<Vec<String>>)>,
+    bridge: usize,
 }
 
 fn path_of(expr: &Expr) -> Option<Vec<String>> {
@@ -59,9 +64,49 @@ impl<'ast> Visit<'ast> for Calls {
         }
     }
 
+    fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+        // Параметр замыкания `fx` (без типа) или с типом `Fx` - тот же `Fx`.
+        let mut added = Vec::new();
+        for input in &c.inputs {
+            let (pat, ty) = match input {
+                Pat::Type(t) => (&*t.pat, Some(&*t.ty)),
+                other => (other, None),
+            };
+            if let Pat::Ident(i) = pat {
+                let name = i.ident.to_string();
+                let typed = ty.is_some_and(|t| last_ident(t).is_some_and(|n| n == "Fx"));
+                if (typed || (ty.is_none() && name == "fx")) && self.fx.insert(name.clone()) {
+                    added.push(name);
+                }
+            }
+        }
+        visit::visit_expr_closure(self, c);
+        for name in added {
+            self.fx.remove(&name);
+        }
+    }
+
+    fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+        if let Some(i) = p.path.get_ident()
+            && self.fx.contains(&i.to_string())
+        {
+            self.misuse.push((line(i.span()), i.to_string()));
+        }
+        visit::visit_expr_path(self, p);
+    }
+
+    fn visit_expr_call(&mut self, c: &'ast syn::ExprCall) {
+        self.visit_expr(&c.func);
+        for a in &c.args {
+            if !is_fx(a, &self.fx) {
+                self.visit_expr(a);
+            }
+        }
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        let method = call.method.to_string();
         if is_fx(&call.receiver, &self.fx) {
-            let method = call.method.to_string();
             let arg = match method.as_str() {
                 "update" | "answer" => call.args.iter().nth(1),
                 _ => call.args.first(),
@@ -75,14 +120,28 @@ impl<'ast> Visit<'ast> for Calls {
                     _ => None,
                 });
             self.calls.push(Call {
-                method,
+                method: method.clone(),
                 line: line(call.method.span()),
                 func: self.func.clone(),
                 target: arg.and_then(path_of),
                 ask,
             });
+        } else {
+            self.visit_expr(&call.receiver);
         }
-        visit::visit_expr_method_call(self, call);
+        let app = matches!(&*call.receiver, Expr::Path(p) if p.path.is_ident("app"));
+        if self.bridge > 0 && app && method == "send" {
+            let target = call.args.first().and_then(path_of);
+            self.sends.push((line(call.method.span()), target));
+        }
+        let bridge = is_fx(&call.receiver, &self.fx) && method == "legacy";
+        self.bridge += usize::from(bridge);
+        for a in &call.args {
+            if !is_fx(a, &self.fx) {
+                self.visit_expr(a);
+            }
+        }
+        self.bridge -= usize::from(bridge);
     }
 }
 
@@ -162,8 +221,11 @@ impl<'ast> Visit<'ast> for Listens {
     }
 }
 
-/// `<X>Msg::V` в пути: `X`, `V`.
-fn msg_target(path: &[String]) -> Option<(String, String)> {
+/// `<X>Msg::V` или `<вход X>::V` в пути: `X`, `V`.
+fn msg_target(path: &[String], names: &BTreeMap<String, String>) -> Option<(String, String)> {
+    if let Some(at) = path.iter().position(|s| names.contains_key(s)) {
+        return Some((names[&path[at]].clone(), path.get(at + 1)?.clone()));
+    }
     let at = path
         .iter()
         .position(|s| s.ends_with("Msg") && s.len() > 3)?;
@@ -188,6 +250,7 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     let limit = ctx.frozen.number("Предел");
     let mid = ctx.frozen.names("Промежуточные");
     let any = ctx.frozen.names("Любые");
+    let names = crate::leaves::msg_names(ctx);
     let mut sites: Vec<Site> = Vec::new();
     let mut listens: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut bridges = Vec::new();
@@ -195,13 +258,27 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         let part = ctx.part(file);
         for (sig, block) in functions(file) {
             let fx = fx_params(&sig);
-            if !fx.is_empty() {
+            {
                 let mut v = Calls {
-                    calls: Vec::new(),
                     fx,
                     func: sig.ident.to_string(),
+                    ..Calls::default()
                 };
                 v.visit_block(&block);
+                for (at, name) in &v.misuse {
+                    let text = format!(
+                        "`{name}` (Fx) не получатель вызова и не аргумент: эффекты мимо матрицы"
+                    );
+                    found.push(Finding::new("К14", &file.rel, *at, text));
+                }
+                for (at, target) in &v.sends {
+                    let shown = target.as_ref().map_or("?".to_string(), |p| p.join("::"));
+                    let text = format!("app.send({shown}) в мосте - ребро мимо матрицы К14");
+                    found.push(
+                        Finding::new("К14", &file.rel, *at, text)
+                            .keyed(format!("мост {}", file.rel)),
+                    );
+                }
                 for call in v.calls {
                     if call.method == "legacy" {
                         bridges.push((file, call.line));
@@ -246,7 +323,8 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         let mut push = |text: String| found.push(Finding::new("К14", rel, call.line, text));
         match call.method.as_str() {
             "to" => {
-                let Some((x, v)) = call.target.as_deref().and_then(msg_target) else {
+                let Some((x, v)) = call.target.as_deref().and_then(|p| msg_target(p, &names))
+                else {
                     push(format!(
                         "{part}: аргумент to - только конструктор <X>Msg::.."
                     ));
@@ -305,7 +383,15 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
                 }
             }
             "update" | "answer" => {
-                let Some(v) = call.target.as_ref().and_then(|p| p.last().cloned()) else {
+                let constructor = |p: &Vec<String>| {
+                    p.len() >= 2 && p[..p.len() - 1].iter().any(|s| s.ends_with("Answer"))
+                };
+                let target = call.target.as_ref().filter(|p| constructor(p));
+                let Some(v) = target.and_then(|p| p.last().cloned()) else {
+                    push(format!(
+                        "{part}: ответ fx.{} - только конструктор <A>Answer::..",
+                        call.method
+                    ));
                     continue;
                 };
                 if call.method == "update" && !mid.contains(&v) && !any.contains(&v) {
@@ -333,7 +419,11 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         }
     }
     for site in sites.iter().filter(|s| s.call.method == "to") {
-        if let Some((x, v)) = site.call.target.as_deref().and_then(msg_target)
+        if let Some((x, v)) = site
+            .call
+            .target
+            .as_deref()
+            .and_then(|p| msg_target(p, &names))
             && msgs
                 .get(&x)
                 .and_then(|m| m.get(&v))
@@ -343,7 +433,12 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         }
     }
     for site in sites.iter().filter(|s| s.call.method == "to") {
-        let Some((x, v)) = site.call.target.as_deref().and_then(msg_target) else {
+        let Some((x, v)) = site
+            .call
+            .target
+            .as_deref()
+            .and_then(|p| msg_target(p, &names))
+        else {
             continue;
         };
         let Some(fields) = msgs.get(&x).and_then(|m| m.get(&v)) else {
@@ -388,6 +483,40 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     found.matrix = matrix(&to, &asks, &listens, &leaves, &services);
     architecture(ctx, found);
     bridges_check(ctx, &bridges, found);
+    fx_fields(ctx, found);
+}
+
+/// К14: `Fx` в поле структуры или варианта вне `app/` - эффекты мимо обработчика.
+fn fx_fields(ctx: &Ctx, found: &mut Found) {
+    struct Names(Vec<usize>);
+    impl<'ast> Visit<'ast> for Names {
+        fn visit_path_segment(&mut self, s: &'ast syn::PathSegment) {
+            if s.ident == "Fx" {
+                self.0.push(line(s.ident.span()));
+            }
+            visit::visit_path_segment(self, s);
+        }
+    }
+    for (_, file) in ctx.model.pepe() {
+        if file.local.starts_with("app/") {
+            continue;
+        }
+        walk(&file.ast.items, file.test, &mut |item, test| {
+            let fields: Vec<&syn::Field> = match item {
+                Item::Struct(s) if !test => s.fields.iter().collect(),
+                Item::Enum(e) if !test => e.variants.iter().flat_map(|v| &v.fields).collect(),
+                _ => return,
+            };
+            for f in fields {
+                let mut names = Names(Vec::new());
+                names.visit_type(&f.ty);
+                for at in names.0 {
+                    let text = "Fx в поле: эффекты мимо обработчика".to_string();
+                    found.push(Finding::new("К14", &file.rel, at, text));
+                }
+            }
+        });
+    }
 }
 
 /// Параметры функций `dispatch.rs` ввода: `&self`, `&T`, значения и ровно один `&mut Fx<Self>`.

@@ -46,6 +46,24 @@ fn marks(ctx: &Ctx, found: &mut Found) {
     let mut listed = BTreeSet::new();
     let mut lines: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut cells_used = BTreeSet::new();
+    let mut statics_used = BTreeSet::new();
+    for (_, file) in ctx.model.pepe() {
+        let mut v = Statics(Vec::new());
+        walk(&file.ast.items, file.test, &mut |item, test| {
+            if !test && !matches!(item, Item::Mod(_)) {
+                v.visit_item(item);
+            }
+        });
+        for (name, at) in v.0 {
+            let key = format!("{}::{name}", file.local);
+            if ctx.frozen.statics.contains(&key) {
+                statics_used.insert(key);
+            } else {
+                let text = format!("static {key} с внутренней изменяемостью вне STATICS");
+                found.push(Finding::new("К7", &file.rel, at, text));
+            }
+        }
+    }
     for (_, file) in ctx.model.pepe() {
         let owner = ctx.owner(file);
         let key = match &owner {
@@ -90,6 +108,12 @@ fn marks(ctx: &Ctx, found: &mut Found) {
                         ));
                     } else {
                         listed.insert(name.clone());
+                    }
+                    if !matches!(&owner, Owner::Component(part, _) if *part == name) {
+                        let text = format!(
+                            "impl Component for {name} вне модуля {name} (MODULES): pepe-arch его не видит"
+                        );
+                        found.push(Finding::new("К7", &file.rel, at, text));
                     }
                     if neutral {
                         found.push(Finding::new(
@@ -174,6 +198,12 @@ fn marks(ctx: &Ctx, found: &mut Found) {
             );
         }
     }
+    for key in &ctx.frozen.statics {
+        if !statics_used.contains(key) {
+            let text = format!("STATICS: `{key}` нет - убери из списка (сократи)");
+            found.push(Finding::new("К18", "tools/arch/src/frozen.rs", 0, text));
+        }
+    }
     for cell in &ctx.frozen.cells {
         if !cells_used.iter().any(|f| under(f, cell)) {
             let text = format!("CELLS: `{cell}` без Cell/Mutex - убери из списка (сократи)");
@@ -191,6 +221,48 @@ fn marks(ctx: &Ctx, found: &mut Found) {
         format!("наибольший модуль `{}` {}", biggest.1, biggest.0),
         format!("≤ {limit}"),
     );
+}
+
+/// `static` с внутренней изменяемостью на любой глубине (в теле функции, в `thread_local!`).
+struct Statics(Vec<(String, usize)>);
+
+impl<'ast> Visit<'ast> for Statics {
+    fn visit_item(&mut self, item: &'ast Item) {
+        if crate::model::is_test(crate::model::attrs(item)) {
+            return;
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_item_static(&mut self, s: &'ast syn::ItemStatic) {
+        if mutable(&s.ty) {
+            self.0.push((s.ident.to_string(), line(s.ident.span())));
+        }
+        visit::visit_item_static(self, s);
+    }
+
+    fn visit_macro(&mut self, m: &'ast syn::Macro) {
+        if m.path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "thread_local")
+            && let Ok(file) = syn::parse2::<syn::File>(m.tokens.clone())
+        {
+            for item in &file.items {
+                self.visit_item(item);
+            }
+        }
+        visit::visit_macro(self, m);
+    }
+}
+
+/// Тип `static` с внутренней изменяемостью: ячейки, замки, `Atomic*`, `LazyLock`.
+fn mutable(ty: &syn::Type) -> bool {
+    let mut names = TypeNames(BTreeSet::new());
+    names.visit_type(ty);
+    names.0.iter().any(|(n, _)| {
+        FORBIDDEN_STATIC.contains(&n.as_str()) || n.starts_with("Atomic") || n == "LazyLock"
+    })
 }
 
 /// Импорт нейтрального модуля: только нейтральные и `msg` компонентов.

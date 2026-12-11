@@ -388,12 +388,15 @@ impl Protocols<'_> {
     pub(super) fn scenarios(&mut self) {
         let mut found = Found::default();
         crate::scenarios::check(self.ctx, &mut found);
-        self.errors.extend(
-            found
-                .findings
-                .iter()
-                .filter(|f| f.k == "К11")
-                .map(|f| f.to_string()),
-        );
+        // Расхождение под храповиком `RATCHET` (К11, `файл::TRACE_k`) - не ошибка, как в `pepe-arch`.
+        let k11: Vec<_> = found.findings.iter().filter(|f| f.k == "К11").collect();
+        let ratchet = &self.ctx.frozen.ratchet;
+        for f in &k11 {
+            let same = k11.iter().filter(|g| g.key == f.key).count();
+            let allowed = ratchet.get(&(f.k.to_string(), f.key.clone()));
+            if allowed.is_none_or(|a| same > *a) {
+                self.errors.push(f.to_string());
+            }
+        }
     }
 }

@@ -169,8 +169,249 @@ pub fn protocol_traces(text: &str) -> Vec<(usize, String, String)> {
     out
 }
 
-fn same(a: &[Node], b: &[Node]) -> bool {
-    a == b
+/// Строка таблицы мостов: имя моста и записи протокола на его месте (глубина от 0), `slot` -
+/// место детей моста (`- ..`); нет места - дети моста (внутренность старого пути) не сверяются.
+#[derive(Clone, Debug)]
+pub struct Bridge {
+    pub name: String,
+    pub nodes: Vec<Node>,
+    pub slot: Option<usize>,
+}
+
+/// Таблица мостов из строк документации константы трассы: `- legacy("имя")` и под ней записи
+/// протокола с отступом, `- ..` - дети моста; ошибки - (номер строки документации, что).
+pub fn bridges(doc: &[String]) -> (Vec<Bridge>, Vec<(usize, String)>) {
+    let (mut out, mut errors): (Vec<Bridge>, _) = (Vec::new(), Vec::new());
+    for (i, raw) in doc.iter().enumerate() {
+        let raw = raw.strip_prefix(' ').unwrap_or(raw);
+        if !raw.trim_start().starts_with("- ") {
+            continue;
+        }
+        let depth = (raw.len() - raw.trim_start().len()) / 2;
+        if raw.trim() == "- .." {
+            match out.last_mut() {
+                Some(b) if depth > 0 && b.slot.is_none() => {
+                    b.slot = Some(b.nodes.len());
+                    b.nodes.push(Node {
+                        depth: depth - 1,
+                        kind: "..".into(),
+                        args: Vec::new(),
+                    });
+                }
+                _ => errors.push((i, "`- ..` вне строки моста или второй раз".into())),
+            }
+            continue;
+        }
+        match parse_line(raw) {
+            Ok(node) if node.depth == 0 && node.kind == "legacy" => out.push(Bridge {
+                name: node.args[0].clone(),
+                nodes: Vec::new(),
+                slot: None,
+            }),
+            Ok(node) if node.depth > 0 && node.kind != "legacy" && !out.is_empty() => {
+                if let Some(b) = out.last_mut() {
+                    b.nodes.push(Node {
+                        depth: node.depth - 1,
+                        ..node
+                    });
+                }
+            }
+            Ok(_) => errors.push((
+                i,
+                "строка моста: `- legacy(..)`, под ней записи протокола".into(),
+            )),
+            Err(e) => errors.push((i, format!("строка моста: {e}"))),
+        }
+    }
+    (out, errors)
+}
+
+/// Получатель записи: его эффекты - дети записи.
+fn receiver(node: &Node) -> Option<&str> {
+    match node.kind.as_str() {
+        "to" => node.args.get(1).map(String::as_str),
+        "reply" | "deadline" => node.args.first().map(String::as_str),
+        _ => None,
+    }
+}
+
+/// Запись с детьми.
+struct Tree {
+    node: Node,
+    at: usize,
+    kids: Vec<Tree>,
+}
+
+/// Записи списком -> деревья (номер записи сохранён).
+fn trees(nodes: &[Node]) -> Vec<Tree> {
+    fn take(nodes: &[Node], i: &mut usize, depth: usize) -> Vec<Tree> {
+        let mut out = Vec::new();
+        while *i < nodes.len() && nodes[*i].depth == depth {
+            let at = *i;
+            *i += 1;
+            let kids = take(nodes, i, depth + 1);
+            out.push(Tree {
+                node: nodes[at].clone(),
+                at,
+                kids,
+            });
+        }
+        out
+    }
+    let mut i = 0;
+    let mut out = Vec::new();
+    while i < nodes.len() {
+        let depth = nodes[i].depth;
+        out.extend(take(nodes, &mut i, depth));
+    }
+    out
+}
+
+fn flatten(trees: &[Tree], depth: usize, out: &mut Vec<Node>) {
+    for t in trees {
+        out.push(Node {
+            depth,
+            ..t.node.clone()
+        });
+        flatten(&t.kids, depth + 1, out);
+    }
+}
+
+struct Expand<'a> {
+    table: &'a [Bridge],
+    total: Vec<(String, usize)>,
+    seen: Vec<String>,
+    errors: Vec<(usize, String)>,
+}
+
+impl Expand<'_> {
+    fn trees(&mut self, list: Vec<Tree>) -> Vec<Tree> {
+        let mut out = Vec::new();
+        for mut t in list {
+            if t.node.kind != "legacy" {
+                t.kids = self.trees(t.kids);
+                out.push(t);
+                continue;
+            }
+            let name = t.node.args[0].clone();
+            let mine: Vec<&Bridge> = self.table.iter().filter(|b| b.name == name).collect();
+            let k = self.seen.iter().filter(|s| **s == name).count();
+            self.seen.push(name.clone());
+            let total = self
+                .total
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map_or(0, |(_, c)| *c);
+            let entry = match mine.len() {
+                0 => {
+                    let text = format!("legacy(\"{name}\") без строки в таблице мостов");
+                    self.errors.push((t.at, text));
+                    None
+                }
+                1 => Some(mine[0]),
+                n => {
+                    if k == 0 && n != total {
+                        let text = format!("legacy(\"{name}\"): строк таблицы {n}, мостов {total}");
+                        self.errors.push((t.at, text));
+                    }
+                    mine.get(k).copied()
+                }
+            };
+            let kids = self.trees(t.kids);
+            let Some(b) = entry else {
+                continue;
+            };
+            let mut frag = trees(&b.nodes);
+            let mut kids = Some(kids);
+            place(&mut frag, None, &mut kids);
+            out.extend(frag);
+        }
+        out
+    }
+}
+
+/// Ставит дети моста на место `..`; у прямых детей отправитель `Цикл` - получатель записи над `..`.
+fn place(frag: &mut Vec<Tree>, above: Option<&Node>, kids: &mut Option<Vec<Tree>>) {
+    let Some(i) = frag.iter().position(|t| t.node.kind == "..") else {
+        for t in frag.iter_mut() {
+            let node = t.node.clone();
+            place(&mut t.kids, Some(&node), kids);
+        }
+        return;
+    };
+    let mut list = kids.take().unwrap_or_default();
+    let r = above.and_then(receiver).map(String::from);
+    for t in &mut list {
+        if let Some(r) = &r
+            && t.node.args.first().is_some_and(|a| a == "Цикл")
+        {
+            t.node.args[0] = r.clone();
+        }
+    }
+    frag.splice(i..=i, list);
+}
+
+/// Нынешняя трасса -> целевая: каждый `legacy` заменён записями своей строки таблицы (дети моста -
+/// на место `..`, отправитель `Цикл` у них - получатель записи над `..`; без `..` - отброшены).
+/// Ошибки - (номер записи, что).
+pub fn expand(nodes: &[Node], table: &[Bridge]) -> (Vec<Node>, Vec<(usize, String)>) {
+    let mut total: Vec<(String, usize)> = Vec::new();
+    for n in nodes.iter().filter(|n| n.kind == "legacy") {
+        match total.iter_mut().find(|(name, _)| *name == n.args[0]) {
+            Some((_, c)) => *c += 1,
+            None => total.push((n.args[0].clone(), 1)),
+        }
+    }
+    let mut e = Expand {
+        table,
+        total,
+        seen: Vec::new(),
+        errors: Vec::new(),
+    };
+    let done = e.trees(trees(nodes));
+    for b in table {
+        if !e.seen.contains(&b.name) {
+            let text = format!(
+                "строка таблицы мостов legacy(\"{}\") без моста в трассе",
+                b.name
+            );
+            e.errors.push((0, text));
+        }
+    }
+    let mut out = Vec::new();
+    flatten(&done, 0, &mut out);
+    (out, e.errors)
+}
+
+/// Имена до деления (`Lang` -> `Parse`, ...): `SYNONYMS` в `frozen.rs`.
+fn same_name(have: &str, want: &str, synonyms: &[(String, String)]) -> bool {
+    have == want || synonyms.iter().any(|(a, b)| a == have && b == want)
+}
+
+/// Первая запись, где трассы расходятся: (номер, нынешняя, протокола).
+fn differ(
+    have: &[Node],
+    want: &[Node],
+    synonyms: &[(String, String)],
+) -> Option<(usize, String, String)> {
+    let show = |n: Option<&Node>| {
+        n.map_or("-".to_string(), |n| {
+            let args: Vec<String> = n.args.iter().map(|a| a.to_string()).collect();
+            format!("{}{}({})", "  ".repeat(n.depth), n.kind, args.join(", "))
+        })
+    };
+    let eq = |a: &Node, b: &Node| {
+        a.depth == b.depth
+            && a.kind == b.kind
+            && a.args.len() == b.args.len()
+            && a.args
+                .iter()
+                .zip(&b.args)
+                .all(|(x, y)| same_name(x, y, synonyms))
+    };
+    (0..have.len().max(want.len()))
+        .find(|&i| !matches!((have.get(i), want.get(i)), (Some(a), Some(b)) if eq(a, b)))
+        .map(|i| (i, show(have.get(i)), show(want.get(i))))
 }
 
 pub fn check(ctx: &Ctx, found: &mut Found) {
@@ -189,7 +430,6 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         legacy += scenario(ctx, file, chain, &protocol, found);
     }
     found.count("К11", present, true);
-    found.count("К16с", legacy, false);
     found.row(
         "К11",
         format!("{present} из {}", ctx.frozen.chains.len()),
@@ -198,8 +438,27 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     found.row(
         "К16",
         format!("legacy( в сценариях {legacy}"),
-        "только вниз, 0 к Т23",
+        "по сценарию только вниз, 0 к Т23",
     );
+}
+
+/// Строки документации элемента и строка первой из них.
+fn doc(attrs: &[syn::Attribute]) -> (Vec<String>, usize) {
+    let mut lines = Vec::new();
+    let mut first = 0;
+    for a in attrs {
+        if let syn::Meta::NameValue(nv) = &a.meta
+            && nv.path.is_ident("doc")
+            && let Expr::Lit(l) = &nv.value
+            && let Lit::Str(s) = &l.lit
+        {
+            if lines.is_empty() {
+                first = line(a.span());
+            }
+            lines.push(s.value());
+        }
+    }
+    (lines, first)
 }
 
 #[derive(Default)]
@@ -255,7 +514,8 @@ fn scenario(ctx: &Ctx, file: &File, chain: &str, protocol: &str, found: &mut Fou
             if let Expr::Lit(l) = &*c.expr
                 && let Lit::Str(s) = &l.lit
             {
-                consts.push((c.ident.to_string(), s.value(), line(c.ident.span())));
+                let at = line(c.ident.span());
+                consts.push((c.ident.to_string(), s.value(), at, doc(&c.attrs)));
             }
         }
         Item::Fn(f) => {
@@ -297,7 +557,8 @@ fn scenario(ctx: &Ctx, file: &File, chain: &str, protocol: &str, found: &mut Fou
         found.push(Finding::new("К11", rel, 1, text));
     }
     let mut legacy = 0;
-    for (k, (name, text, at)) in consts.iter().enumerate() {
+    let synonyms = &ctx.frozen.synonyms;
+    for (k, (name, text, at, (doc, doc_at))) in consts.iter().enumerate() {
         let (nodes, errors) = parse(text);
         for (i, e) in errors {
             found.push(Finding::new("К11", rel, at + i, format!("{name}: {e}")));
@@ -306,17 +567,38 @@ fn scenario(ctx: &Ctx, file: &File, chain: &str, protocol: &str, found: &mut Fou
         for (i, e) in rules(&nodes, &owner) {
             found.push(Finding::new("К11", rel, at + i, format!("{name}: {e}")));
         }
-        let bridges = nodes.iter().filter(|n| n.kind == "legacy").count();
-        legacy += bridges;
-        if bridges == 0
-            && let Some((_, _, body)) = traces.get(k)
-            && !same(&nodes, &parse(body).0)
+        let lines: Vec<usize> = (text.lines().enumerate())
+            .filter(|(_, l)| !l.trim().is_empty())
+            .map(|(i, _)| at + i)
+            .collect();
+        let line_of = |i: usize| lines.get(i).copied().unwrap_or(*at);
+        // К16 (3.12): `legacy(` в сценарии - храповик по файлу сценария, только вниз.
+        for (i, n) in nodes.iter().enumerate() {
+            if n.kind == "legacy" {
+                legacy += 1;
+                let text = format!("{name}: legacy(\"{}\") в сценарии", n.args[0]);
+                found.push(Finding::new("К16", rel, line_of(i), text));
+            }
+        }
+        let (table, errors) = bridges(doc);
+        for (i, e) in errors {
+            found.push(Finding::new("К11", rel, doc_at + i, format!("{name}: {e}")));
+        }
+        let (target, errors) = expand(&nodes, &table);
+        for (i, e) in errors {
+            found.push(Finding::new("К11", rel, line_of(i), format!("{name}: {e}")));
+        }
+        if let Some((_, _, body)) = traces.get(k)
+            && let Some((i, have, want)) = differ(&target, &parse(body).0, synonyms)
         {
             let text = format!(
-                "{name} без legacy не равна трассе {} протокола {chain}",
-                k + 1
+                "{name} (мосты заменены строками таблицы) не равна трассе {} протокола {chain}: запись {} `{}` вместо `{}`",
+                k + 1,
+                i + 1,
+                have.trim(),
+                want.trim()
             );
-            found.push(Finding::new("К11", rel, *at, text));
+            found.push(Finding::new("К11", rel, *at, text).keyed(format!("{rel}::{name}")));
         }
         let tested = tests.iter().any(|t| {
             t.calls

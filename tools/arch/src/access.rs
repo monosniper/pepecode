@@ -20,11 +20,21 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     crate::marks::check(ctx, found);
 }
 
-/// К4: `app/parts.rs` - тело `components!` ≤ 100 строк, у полей шаблона нет `pub`, вне макроса `fn` нет.
+/// К4: `app/parts.rs` - тело `components!` ≤ 100 строк, у полей шаблона нет `pub`, вне макроса `fn` нет;
+/// поля с `pub` в вызове `components!(..)` (через `$vis` шаблона) - храповик "К4 pub", только вниз.
 fn parts(ctx: &Ctx, found: &mut Found) {
     let Some(file) = ctx.model.by_rel("crates/pepe/src/app/parts.rs") else {
         return;
     };
+    if let Some((_, entries)) = crate::types::parts_entries(file) {
+        let open = entries.iter().filter(|(_, open)| *open).count();
+        found.count("К4 pub", open, false);
+        found.row(
+            "К4",
+            format!("полей Parts с pub в components!(..) {open}"),
+            "0, только вниз",
+        );
+    }
     for item in &file.ast.items {
         match item {
             Item::Macro(m) if m.ident.as_ref().is_some_and(|i| i == "components") => {
@@ -402,6 +412,48 @@ struct MeasureCalls<'a> {
     part: Option<String>,
     rel: &'a str,
     out: Vec<Finding>,
+    /// Имена, за которыми мерка: `let m = &cx.measure;`, параметр типа `Measure`.
+    held: Vec<String>,
+}
+
+/// Выражение - мерка: поле `measure`, имя за которым мерка, ссылка или скобки вокруг них.
+fn measure_expr(e: &syn::Expr, held: &[String]) -> bool {
+    match e {
+        syn::Expr::Field(f) => matches!(&f.member, syn::Member::Named(n) if n == "measure"),
+        syn::Expr::Path(p) => p
+            .path
+            .get_ident()
+            .is_some_and(|i| held.contains(&i.to_string())),
+        syn::Expr::Reference(r) => measure_expr(&r.expr, held),
+        syn::Expr::Paren(p) => measure_expr(&p.expr, held),
+        syn::Expr::Unary(u) => measure_expr(&u.expr, held),
+        syn::Expr::MethodCall(m) => {
+            ["clone", "as_ref", "borrow"].contains(&m.method.to_string().as_str())
+                && measure_expr(&m.receiver, held)
+        }
+        _ => false,
+    }
+}
+
+fn pat_names(pat: &syn::Pat, out: &mut Vec<String>) {
+    match pat {
+        syn::Pat::Ident(i) => out.push(i.ident.to_string()),
+        syn::Pat::Type(t) => pat_names(&t.pat, out),
+        syn::Pat::Reference(r) => pat_names(&r.pat, out),
+        _ => {}
+    }
+}
+
+impl MeasureCalls<'_> {
+    fn check(&mut self, method: &str, at: usize) {
+        if let Some((_, who)) = self.only.iter().find(|(m, _)| m == method) {
+            let allowed = self.part.as_ref().is_some_and(|p| who.contains(p));
+            if !allowed {
+                let text = format!("Cx.measure.{method}() - только {}", who.join(", "));
+                self.out.push(Finding::new("К6", self.rel, at, text));
+            }
+        }
+    }
 }
 
 impl<'ast> Visit<'ast> for MeasureCalls<'_> {
@@ -411,19 +463,61 @@ impl<'ast> Visit<'ast> for MeasureCalls<'_> {
         }
     }
 
-    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        let method = call.method.to_string();
-        let on_measure = matches!(&*call.receiver, syn::Expr::Field(f)
-            if matches!(&f.member, syn::Member::Named(n) if n == "measure"));
-        if on_measure && let Some((_, who)) = self.only.iter().find(|(m, _)| *m == method) {
-            let allowed = self.part.as_ref().is_some_and(|p| who.contains(p));
-            if !allowed {
-                let text = format!("Cx.measure.{method}() - только {}", who.join(", "));
-                self.out
-                    .push(Finding::new("К6", self.rel, line(call.method.span()), text));
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        let held = std::mem::take(&mut self.held);
+        visit::visit_impl_item_fn(self, f);
+        self.held = held;
+    }
+
+    fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+        let held = std::mem::take(&mut self.held);
+        visit::visit_item_fn(self, f);
+        self.held = held;
+    }
+
+    fn visit_local(&mut self, l: &'ast syn::Local) {
+        if let Some(init) = &l.init
+            && measure_expr(&init.expr, &self.held)
+        {
+            pat_names(&l.pat, &mut self.held);
+        }
+        visit::visit_local(self, l);
+    }
+
+    fn visit_fn_arg(&mut self, a: &'ast syn::FnArg) {
+        if let syn::FnArg::Typed(t) = a
+            && crate::model::last_ident(&t.ty).is_some_and(|n| n == "Measure")
+        {
+            pat_names(&t.pat, &mut self.held);
+        }
+        visit::visit_fn_arg(self, a);
+    }
+
+    fn visit_expr_closure(&mut self, c: &'ast syn::ExprClosure) {
+        for input in &c.inputs {
+            if let syn::Pat::Type(t) = input
+                && crate::model::last_ident(&t.ty).is_some_and(|n| n == "Measure")
+            {
+                pat_names(&t.pat, &mut self.held);
             }
         }
+        visit::visit_expr_closure(self, c);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if measure_expr(&call.receiver, &self.held) {
+            self.check(&call.method.to_string(), line(call.method.span()));
+        }
         visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_path(&mut self, p: &'ast syn::ExprPath) {
+        // `Measure::hits` - вызов или значение функции.
+        let s = segs(&p.path);
+        if s.len() >= 2 && s[s.len() - 2] == "Measure" {
+            self.check(&s[s.len() - 1], line(p.span()));
+        }
+        visit::visit_expr_path(self, p);
     }
 }
 
@@ -434,6 +528,7 @@ fn measure_calls(ctx: &Ctx, file: &File, found: &mut Found, total: &mut usize) {
         part: ctx.part(file),
         rel: &file.rel,
         out: Vec::new(),
+        held: Vec::new(),
     };
     walk(&file.ast.items, file.test, &mut |item, test| {
         if !test && !matches!(item, Item::Mod(_)) {
