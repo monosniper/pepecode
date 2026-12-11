@@ -20,6 +20,8 @@ pub(crate) use super::effect::Fx;
 use super::effect::{Audience, Effect, Fact};
 use super::{App, Msg, Part, Parts, measure::Measure};
 use crate::config::settings::Settings;
+use crate::frame::derive::{self, Geometry};
+use crate::layout::msg::Split;
 
 /// Подсистема со своим состоянием. Чужого состояния не видит: другим пишет эффектами `Fx`,
 /// кадр читает её узкие методы.
@@ -102,13 +104,39 @@ pub(crate) struct Screen {
     pub(crate) maximized: bool,
 }
 
+impl From<&Window> for Screen {
+    fn from(window: &Window) -> Self {
+        let size = window.inner_size();
+        Screen {
+            width: size.width,
+            height: size.height,
+            factor: window.scale_factor(),
+            maximized: window.is_maximized(),
+        }
+    }
+}
+
+/// Окно кадра; `None` - окна ещё нет (в тестах - окно обвязки или теста).
+pub(crate) fn screen(surface: &Option<Surface<OwnedDisplayHandle, Window>>) -> Option<Screen> {
+    let screen = surface.as_ref().map(|surface| surface.window().into());
+    #[cfg(test)]
+    let screen = screen.or_else(super::harness::screen);
+
+    screen
+}
+
 /// Окружение одной доставки: снимок один на сообщение, срок или рассылку факта.
 pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
-    #[expect(dead_code, reason = "окно читают Layout (Т17а) и Mouse")]
     pub(crate) screen: Screen,
     #[expect(dead_code, reason = "настройки читают получатели Configured (Т15б)")]
     pub(crate) settings: Arc<Settings>,
+    #[expect(
+        dead_code,
+        reason = "раскладку читают Keymap, Mouse, Panes (Т17б, Т20а, Т21а)"
+    )]
+    pub(crate) split: Split,
+    pub(crate) geometry: Geometry,
     #[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
     pub(crate) measure: Measure<'a>,
 }
@@ -280,32 +308,22 @@ impl<C: Listed> AnyPart for Slot<C> {
     }
 }
 
-/// Окружение доставки: снимок окна и мерка прошлого кадра; в сценарии - часы и окно обвязки.
+/// Окружение доставки: снимок окна, настроек, раскладки и её производного, мерка прошлого
+/// кадра; в сценарии - часы и окно обвязки.
 fn cx<'a>(
-    surface: &Option<Surface<OwnedDisplayHandle, Window>>,
+    screen: Screen,
     painter: &'a mut Painter,
-    settings: &Arc<Settings>,
+    (settings, split, geometry): (Arc<Settings>, Split, Geometry),
 ) -> Cx<'a> {
-    let screen = surface.as_ref().map_or_else(Screen::default, |surface| {
-        let window = surface.window();
-        let size = window.inner_size();
-        Screen {
-            width: size.width,
-            height: size.height,
-            factor: window.scale_factor(),
-            maximized: window.is_maximized(),
-        }
-    });
-    #[cfg(test)]
-    let screen = super::harness::screen().unwrap_or(screen);
-
     Cx {
         #[cfg(not(test))]
         now: Instant::now(),
         #[cfg(test)]
         now: super::harness::now().unwrap_or_else(Instant::now),
         screen,
-        settings: Arc::clone(settings),
+        settings,
+        split,
+        geometry,
         measure: Measure(painter),
     }
 }
@@ -371,11 +389,8 @@ impl App {
                 Step::Effect(Effect::To(msg)) => {
                     #[cfg(test)]
                     let mark = super::harness::to(mark, &msg);
-                    let mut cx = cx(
-                        &self.surface,
-                        &mut self.painter,
-                        self.parts.config.settings(),
-                    );
+                    let (screen, around) = self.around();
+                    let mut cx = cx(screen, &mut self.painter, around);
                     match self.parts.deliver(msg, &mut cx) {
                         Ok(steps) => marked(steps, mark),
                         Err(fallen) => self.fell(vec![fallen], mark),
@@ -399,14 +414,23 @@ impl App {
         }
     }
 
+    /// Окно и снимок окружения доставки: настройки, раскладка, производное до доставки.
+    fn around(&self) -> (Screen, (Arc<Settings>, Split, Geometry)) {
+        let screen = screen(&self.surface).unwrap_or_default();
+        let geometry = derive::geometry(&self.parts, screen);
+        let split = self.parts.layout.split();
+
+        (
+            screen,
+            (Arc::clone(self.parts.config.settings()), split, geometry),
+        )
+    }
+
     /// Атомарная рассылка: все получатели видят факт с одним снимком `Cx`, их шаги копятся
     /// отдельно; упавшие сбрасываются до следствий остальных.
     fn broadcast(&mut self, fact: &Fact, audience: Audience, mark: Mark) -> Vec<(Step, Mark)> {
-        let mut cx = cx(
-            &self.surface,
-            &mut self.painter,
-            self.parts.config.settings(),
-        );
+        let (screen, around) = self.around();
+        let mut cx = cx(screen, &mut self.painter, around);
         let (mut steps, mut fallen) = (Vec::new(), Vec::new());
         let parts = self.parts.all();
         #[cfg(test)]
@@ -512,11 +536,8 @@ impl App {
             let mark = Mark;
             #[cfg(test)]
             let mark = super::harness::deadline(part, _name);
-            let mut cx = cx(
-                &self.surface,
-                &mut self.painter,
-                self.parts.config.settings(),
-            );
+            let (screen, around) = self.around();
+            let mut cx = cx(screen, &mut self.painter, around);
             cx.now = now;
             let steps = match self.parts.get(part).on_deadline(&mut cx) {
                 Ok(steps) => marked(steps, mark),

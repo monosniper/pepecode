@@ -10,8 +10,9 @@ use std::{
 
 use pepe_core::Editor;
 
+use crate::frame::derive;
 use crate::paint::{self, Canvas, Painter};
-use crate::{app::App, viewers, viewers::pdf_viewer};
+use crate::{app::App, app::screen, viewers, viewers::pdf_viewer};
 
 mod draw;
 #[cfg(test)]
@@ -27,7 +28,7 @@ impl App {
         self.compose(None)
     }
 
-    /// Кадр в память `frame` под окно теста (`Split::screen`) тем же путём, что в окно.
+    /// Кадр в память `frame` под окно теста (`harness::window`) тем же путём, что в окно.
     #[cfg(test)]
     pub(crate) fn draw_to(&mut self, frame: &mut Vec<u32>) -> crate::app::Outcome {
         self.compose(Some(frame))
@@ -90,24 +91,10 @@ impl App {
         decor
     }
 
-    /// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
-    /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
-    pub(crate) fn caret_drawn(&self) -> bool {
-        let text = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .is_some_and(|editor| editor.buffer().is_supported());
-
-        text && !self.parts.panes.browsing()
-            && !self.parts.chrome.setup_shown()
-            && (!self.parts.prompt.grepping() || self.parts.search.peeking(true))
-    }
-
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
     /// колонки авторов и предпросмотра, доезды прокруток. `true` - что-то ещё едет.
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
-        let drawn = self.caret_drawn();
+        let drawn = derive::caret_drawn(&self.parts);
         self.parts.blink.frame(drawn, now);
         let spun = self.parts.busy.spinner_frame().map(|(frame, _)| frame);
         self.parts.busy.spin_drawn(spun);
@@ -122,7 +109,7 @@ impl App {
         // Сколько колонок вкладки уходит за край: столько можно листать вбок.
         let index = rolled.and_then(|path| self.parts.panes.index_of(path));
         let room = index
-            .and_then(|index| self.sheet(index))
+            .and_then(|index| derive::sheet(&self.parts, screen(&self.surface), index))
             .and_then(|(area, scale)| {
                 let editor = self.parts.texts.at(rolled)?;
                 let visible = self.painter.text_columns(area.width, scale, editor);
@@ -138,33 +125,11 @@ impl App {
         gliding
     }
 
-    /// Раскладка из состояния: колонка авторов, предпросмотр, полоса просмотра, две панели,
-    /// ряды вкладок.
+    /// Раскладка перед кадром: разложенные строки панели с клавишами у отрисовки, ряды вкладок.
     pub(crate) fn derive(&mut self) {
-        let blamed = crate::lang::git_facts::authors(
-            &self.parts.review,
-            self.parts.texts.at(self.parts.panes.shown()),
-            &self.parts.lang,
-        )
-        .is_some();
-        self.split.blame = if blamed { self.split.blame_width } else { 0.0 };
-        // Предпросмотр стоит справа, пока он включён и показан файл Markdown, таблица или SVG.
-        let previewed = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
-        self.split.preview =
-            self.parts.viewers.preview_shown() && previewed && !self.parts.prompt.grepping();
-        self.split.viewer = self.viewing();
-        self.split.crumbs =
-            !self.parts.prompt.grepping() && self.has_crumbs(self.parts.panes.active());
-        self.split.island = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .is_some_and(|editor| crate::viewers::preview::is_table(editor.buffer().path()));
-        self.halve();
+        if let Some(halves) = derive::halves(&self.parts) {
+            self.painter.side(halves.right);
+        }
         self.slide_tabs(0, false);
     }
 
@@ -281,12 +246,12 @@ mod tests {
     #[test]
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
-        assert!(app.caret_drawn());
+        assert!(derive::caret_drawn(&app.parts));
         app.parts.chrome.set_setup(Some((0, 0)));
-        assert!(!app.caret_drawn());
+        assert!(!derive::caret_drawn(&app.parts));
         app.parts.chrome.set_setup(None);
         app.open_prompt(Line::new(PromptKind::Grep, String::new()));
-        assert!(app.parts.prompt.grepping() && !app.caret_drawn());
+        assert!(app.parts.prompt.grepping() && !derive::caret_drawn(&app.parts));
     }
 
     #[test]

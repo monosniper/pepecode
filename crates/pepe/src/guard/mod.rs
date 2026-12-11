@@ -231,7 +231,7 @@ impl crate::app::Component for Guard {
         match fact {
             Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
             Fact::Reset(part) => self.asked.forget(*part),
-            Fact::Configured(..) => {}
+            _ => {}
         }
     }
 

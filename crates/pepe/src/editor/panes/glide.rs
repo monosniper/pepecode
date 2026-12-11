@@ -40,9 +40,9 @@ impl Panes {
         self.sides.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
     }
 
-    /// Верхний ряд полосы другой панели.
-    pub(crate) fn set_other_top(&mut self, top: usize) {
-        self.sides.other_top = top;
+    /// Верхний ряд полосы другой панели - `top`, рядов на экране - `rows`.
+    pub(crate) fn set_other_top(&mut self, top: usize, rows: usize) {
+        (self.sides.other_top, self.rows.1) = (top, rows);
     }
 
     /// Файл `path` просили открыть в соседней панели; `None` - просьба снята.

@@ -10,6 +10,7 @@ use crate::{
     app::{App, command},
     chrome::menu::{Kind, Menu},
     editor::commands::ScrollAfter,
+    frame::derive,
     lang::{
         completion::{
             Completing, Item, Pick, TypedPrefix,
@@ -40,11 +41,7 @@ impl App {
     /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
     /// порога.
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.parts.config.settings().languages[language.module()]);
-
-        language.filter(|language| buffer.len_bytes() <= language.limit())
+        derive::language(&self.parts, index)
     }
 
     /// Текст вкладки `index` новый (открыт, изменён, перечитан): он уходит в предпросмотр,

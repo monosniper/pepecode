@@ -12,17 +12,15 @@ use winit::{
 };
 
 use crate::{
-    app::App,
+    app::{App, screen},
     editor::{
         commands::{ScrollAfter, slide},
         jump::{JumpOptions, JumpTarget, landing_top},
-        layout::{
-            BLAME_MAX, BLAME_MIN, PANEL_MIN, Screen, layout, other_layout, pane, rows, scale,
-        },
         scroll::{WheelInput, wheel_of},
     },
+    frame::derive::{self, layout, pane, rows, scale},
     keymap::pressed::Pressed,
-    paint,
+    layout::msg::{LayoutMsg, Sizing},
     paint::Target,
     search::prompt::PromptKind,
     viewers,
@@ -48,20 +46,6 @@ impl App {
             && viewers::ViewKind::of(path).edits_text()
     }
 
-    /// Строк на страницу: в предпросмотре поиска по проекту - его высота, иначе - редактора.
-    pub(crate) fn page_rows(&mut self) -> Option<usize> {
-        let view = self.peek_view();
-        self.page_rows_in(view)
-    }
-
-    /// Строк на страницу при уже найденной области предпросмотра `view`.
-    pub(crate) fn page_rows_in(&self, view: Option<(usize, usize)>) -> Option<usize> {
-        view.map(|view| view.0).or_else(|| {
-            let window = self.surface.as_ref()?.window();
-            Some(rows(window, self.split))
-        })
-    }
-
     /// Применяет команду к показанной вкладке и ведёт область просмотра за курсором. Начатое
     /// движение прерывается, предупреждение в строке статуса гаснет. Возвращает, изменился
     /// ли текст.
@@ -73,7 +57,11 @@ impl App {
         }
         // В предпросмотре поиска по проекту курсор следует за областью предпросмотра.
         let view = self.peek_view();
-        let page = self.page_rows_in(view).unwrap_or(1);
+        let page = view.map(|view| view.0).or_else(|| {
+            let window = self.surface.as_ref()?.window();
+            Some(rows(&self.parts, window))
+        });
+        let page = page.unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
         if self.parts.texts.at(self.parts.panes.shown()).is_none() {
@@ -87,8 +75,8 @@ impl App {
         self.parts.texts.stop_scrolling();
         self.parts.blink.restart();
         let room = window.map(|window| {
-            let width = view.map_or(pane(window, self.split).width, |view| view.1);
-            (scale(window, self.split), width, page)
+            let width = view.map_or(pane(&self.parts, window).width, |view| view.1);
+            (scale(&self.parts, window), width, page)
         });
         let applied = self.parts.texts.run(
             self.parts.panes.shown(),
@@ -116,7 +104,7 @@ impl App {
     /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее
     /// начала строк и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
     pub(crate) fn slide(&mut self, tab: usize, columns: f64) -> bool {
-        let Some((area, scale)) = self.sheet(tab) else {
+        let Some((area, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab) else {
             return false;
         };
         let Some(editor) = self.parts.texts.at(self.parts.panes.get(tab)) else {
@@ -216,7 +204,7 @@ impl App {
             &self.surface,
             self.parts.texts.at(self.parts.panes.get(active)),
         ) {
-            let page = crate::editor::layout::rows(surface.window(), self.split);
+            let page = derive::rows(&self.parts, surface.window());
             let row = editor.row_at(editor.cursor());
             if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
                 let shift = top - editor.top();
@@ -324,70 +312,36 @@ impl App {
         let Some(surface) = &self.surface else {
             return;
         };
-        let window = surface.window();
+        let left = layout(&self.parts, surface.window()).blame.left as f64;
         if self.parts.mouse.resizing() {
-            let scale = scale(window, self.split);
-            let half = window.inner_size().width as f32 / scale / 2.0;
-            let width = paint::panel_width(position.x, scale);
-            self.split.panel = width.min(half).max(PANEL_MIN);
-            window.request_redraw();
+            self.send(LayoutMsg::Pull {
+                sizing: Sizing::Panel,
+                at: position.x,
+            });
         }
         if self.parts.mouse.blame_sizing() {
-            let scale = f64::from(scale(window, self.split));
-            let left = layout(window, self.split).blame.left as f64;
-            let width = (((position.x - left) / scale) as f32).clamp(BLAME_MIN, BLAME_MAX);
-            (self.split.blame_width, self.split.blame) = (width, width);
-            window.request_redraw();
+            self.send(LayoutMsg::Pull {
+                sizing: Sizing::Blame,
+                at: position.x - left,
+            });
         }
-        // Граница предпросмотра Markdown идёт за указателем: от 15 до 85% места.
         if self.parts.mouse.sizing() {
-            let layout = layout(window, self.split);
-            let (left, right) = (
-                layout.pane.left as f64,
-                (layout.preview.left + layout.preview.width) as f64,
-            );
-            let share = ((right - position.x) / (right - left).max(1.0)) as f32;
-            self.split.share = share.clamp(0.15, 0.85);
-            window.request_redraw();
+            self.send(LayoutMsg::Pull {
+                sizing: Sizing::Preview,
+                at: position.x,
+            });
         }
-    }
-
-    /// Область редактора и масштаб при нынешнем размере окна; `None` - окна ещё нет.
-    pub(crate) fn pane_frame(&self) -> Option<(paint::Area, f32)> {
-        self.sheet(self.parts.panes.active())
-    }
-
-    /// Область редактора панели, в которой показана вкладка `tab`, и масштаб; `None` - окна
-    /// нет или вкладка не показана.
-    pub(crate) fn sheet(&self, tab: usize) -> Option<(paint::Area, f32)> {
-        let window = self.screen()?;
-        let area = match tab == self.parts.panes.active() {
-            true => pane(window, self.split),
-            false if self.parts.panes.sides().shown_other() == Some(tab) => {
-                other_layout(window, self.split)?.pane
-            }
-            false => return None,
-        };
-
-        Some((area, scale(window, self.split)))
-    }
-}
-
-impl App {
-    /// Окно кадра; `None` - окна ещё нет.
-    pub(crate) fn screen(&self) -> Option<Screen> {
-        let screen = self.surface.as_ref().map(|surface| surface.window().into());
-        #[cfg(test)]
-        let screen = (screen.or(self.split.screen)).or_else(crate::app::harness::layout_screen);
-
-        screen
     }
 }
 
 impl App {
     /// Событие колеса или тачпада в строках при нынешнем масштабе.
     pub(crate) fn wheel(&self, delta: MouseScrollDelta, phase: TouchPhase) -> WheelInput {
-        wheel_of(delta, phase, self.line_px())
+        wheel_of(
+            delta,
+            phase,
+            derive::line_px(&self.parts, screen(&self.surface)),
+        )
     }
 }
 
@@ -396,7 +350,7 @@ impl App {
     /// указателя: по месту поля в карте кадра, за краями поля - ближайший.
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
-        let scale = self.pane_frame()?.1;
+        let scale = scale(&self.parts, screen(&self.surface)?);
         let field = (self.parts.chrome.keys_field())
             .or_else(|| Some(self.parts.prompt.line()?.field(id)))?;
         let input = field.input();

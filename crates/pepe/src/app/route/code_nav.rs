@@ -10,6 +10,8 @@ use serde_json::Value;
 
 use crate::{
     app::App,
+    app::screen,
+    frame::derive,
     lang::{
         code_nav::{
             JITTER, LinkTarget, NOTHING, NavHint, TOLD, constructs,
@@ -416,7 +418,12 @@ impl App {
         match self.link_goal(index) {
             Some(LinkTarget::Page(url)) => self.open_url(&url),
             Some(LinkTarget::Code(from)) => {
-                let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+                let scale = derive::sheet(
+                    &self.parts,
+                    screen(&self.surface),
+                    self.parts.panes.active(),
+                )
+                .map_or(1.0, |(_, scale)| scale);
                 let spot = (
                     self.parts.mouse.at().x,
                     self.parts.mouse.at().y + crate::paint::line_height(scale) as f64 / 2.0,

@@ -42,13 +42,7 @@ impl App {
         self.stop_servers();
         self.parts.search.forget_project();
         self.parts.prompt.forget_project();
-        self.parts.files.open_project(root.clone());
-        self.show_panel();
-        self.split.project = true;
-        self.send(crate::files::msg::FilesMsg::List {
-            dir: root.clone(),
-            quiet: false,
-        });
+        self.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
         self.parts.session.set_read(false);
         self.parts.session.forget_places();
         self.recall_session();
@@ -90,7 +84,7 @@ impl App {
         let mut text = self.parts.files.session_text();
         text.extend(self.parts.panes.session_text());
         text.extend(self.parts.texts.session_text());
-        if self.split.panel == 0.0 {
+        if self.parts.layout.split().panel == 0.0 {
             text.extend(b"hidden\n");
         }
         text.extend(crate::project::places::places_text(
@@ -162,7 +156,7 @@ impl App {
         } = resume;
         self.parts.session.set_read(true);
         self.parts.session.resume_places(places);
-        if hidden && self.split.panel != 0.0 {
+        if hidden && self.parts.layout.split().panel != 0.0 {
             self.flip_panel();
         }
         self.parts.files.unfold_later(dirs);

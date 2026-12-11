@@ -6,7 +6,6 @@ pub(crate) mod commands;
 pub(crate) mod input_field;
 pub(crate) mod jump;
 pub(crate) mod keys;
-pub(crate) mod layout;
 pub(crate) mod panes;
 pub(crate) mod pointer;
 pub(crate) mod scroll;

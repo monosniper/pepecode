@@ -10,14 +10,13 @@ use winit::{
 };
 
 use crate::{
-    app::App,
-    editor::{
-        layout::{layout, pane, scale, text_height},
-        pointer::{
-            commands::Sizing,
-            drag::{DRAG_STEP, drag_speed},
-        },
+    app::{App, screen},
+    editor::pointer::{
+        commands::Sizing,
+        drag::{DRAG_STEP, drag_speed},
     },
+    frame::derive::{self, layout, pane, scale, text_height},
+    layout::msg::{LayoutMsg, Sizing as Border},
     paint,
     paint::Zone,
 };
@@ -121,8 +120,7 @@ impl App {
             }
             // Двойное нажатие на границе возвращает панели ширину по умолчанию.
             Zone::Grip if self.parts.mouse.grip_press(Zone::Grip, now) => {
-                self.split.panel = crate::app::PANEL_WIDTH;
-                self.redraw();
+                self.send(LayoutMsg::ResetSize(Border::Panel));
             }
             Zone::Grip => self.parts.mouse.start_sizing(Sizing::Panel),
             // Двойное нажатие на границе между панелями делит место поровну.
@@ -254,7 +252,7 @@ impl App {
         if self.parts.mouse.pane_sizing() {
             self.pull_panes(position.x);
         }
-        if self.screen().is_none() {
+        if screen(&self.surface).is_none() {
             return;
         }
         self.pull_borders(position);
@@ -287,10 +285,10 @@ impl App {
     /// Часть окна, элемент под указателем, его вид, подсказка и место указателя относительно
     /// редактора: по карте прошлого кадра, заново после движения мыши и после кадра.
     pub(crate) fn point(&mut self) {
-        let Some(window) = self.screen() else {
+        let Some(window) = screen(&self.surface) else {
             return;
         };
-        let layout = layout(window, self.split);
+        let layout = layout(&self.parts, window);
         let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         let hits = self.painter.hits();
         let zone = hits.zone(at).unwrap_or(Zone::Pane);
@@ -356,7 +354,11 @@ impl App {
     /// ставит ползунок серединой под указатель.
     pub(crate) fn grab_thumb(&mut self) {
         let (Some((area, scale)), Some(editor)) = (
-            self.pane_frame(),
+            derive::sheet(
+                &self.parts,
+                screen(&self.surface),
+                self.parts.panes.active(),
+            ),
             self.parts.texts.at(self.parts.panes.shown()),
         ) else {
             return;
@@ -389,8 +391,8 @@ impl App {
         let window = surface.window();
         let lines = paint::thumb_scroll(
             self.parts.mouse.at().y - grip,
-            pane(window, self.split).height,
-            scale(window, self.split),
+            pane(&self.parts, window).height,
+            scale(&self.parts, window),
             editor,
         );
         if self
@@ -416,7 +418,7 @@ impl App {
             .mouse
             .at()
             .y
-            .clamp(0.0, text_height(surface.window(), self.split) - 1.0);
+            .clamp(0.0, text_height(&self.parts, surface.window()) - 1.0);
         if let Some(cursor) = self.pointed(y) {
             let select = true;
             if self.parts.texts.apply(
@@ -441,14 +443,14 @@ impl App {
             return (0.0, 0.0);
         };
         let window = surface.window();
-        let scale = scale(window, self.split);
-        let (width, at) = (pane(window, self.split).width, self.parts.mouse.at());
+        let scale = scale(&self.parts, window);
+        let (width, at) = (pane(&self.parts, window).width, self.parts.mouse.at());
         let cell = f64::from(self.painter.cell_width(scale));
         let numbers = width as f64 - self.painter.text_columns(width, scale, editor) * cell;
         let line_height = paint::line_height(scale) as f64;
 
         (
-            drag_speed(at.y, 0.0, text_height(window, self.split), line_height),
+            drag_speed(at.y, 0.0, text_height(&self.parts, window), line_height),
             drag_speed(at.x, numbers, paint::bar_left(width, scale) as f64, cell),
         )
     }

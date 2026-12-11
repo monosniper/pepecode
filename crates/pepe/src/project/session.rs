@@ -351,6 +351,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
+    use crate::layout::{msg::LayoutMsg, view::PANEL_WIDTH};
     use crate::paint;
 
     #[test]
@@ -371,7 +372,7 @@ mod tests {
     fn hidden_panel_comes_back_from_the_rail_and_the_session_keeps_it_hidden() {
         let (mut app, _events) = crate::app::tests::headless();
         app.parts.files.open_project(PathBuf::from("/p"));
-        (app.split.panel, app.split.project) = (200.0, true);
+        app.send(LayoutMsg::ShowPanel);
         app.parts.session.session_read = true;
         let hidden = |app: &App| {
             let (_, text) = app.session_state().expect("сеанс проекта");
@@ -384,14 +385,12 @@ mod tests {
             .mouse
             .set_hot(paint::Target::Head(paint::HeadSpot::Hide));
         app.toggling(App::pick);
-        assert_eq!(
-            (app.split.panel, app.parts.files.hidden_width()),
-            (0.0, 200.0)
-        );
+        let panel = |app: &App| (app.parts.layout.split().panel, app.parts.layout.restore());
+        assert_eq!(panel(&app), (0.0, PANEL_WIDTH));
         assert!(hidden(&app) && !app.parts.panes.browsing());
         app.parts.mouse.set_hot(paint::Target::Rail);
         app.toggling(App::pick);
-        assert_eq!(app.split.panel, 200.0);
+        assert_eq!(panel(&app).0, PANEL_WIDTH);
         assert!(!hidden(&app) && app.parts.panes.browsing());
         // Сеанс, где панель была спрятана, прячет её снова.
         app.resume(Resume {
@@ -406,10 +405,7 @@ mod tests {
             wraps: Vec::new(),
             places: Vec::new(),
         });
-        assert_eq!(
-            (app.split.panel, app.parts.files.hidden_width()),
-            (0.0, 200.0)
-        );
+        assert_eq!(panel(&app), (0.0, PANEL_WIDTH));
     }
 
     #[test]
@@ -427,7 +423,6 @@ mod tests {
         let opened = pepe_core::Buffer::open(&dir.join("d.txt")).unwrap();
         crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(opened));
         app.parts.files.open_project(PathBuf::from("/p"));
-        app.split.project = true;
         app.parts.session.session_read = true;
         let (_, kept) = app.session_state().expect("сеанс проекта");
         let paths = |index: usize| app.parts.panes[index].to_owned();
@@ -440,7 +435,6 @@ mod tests {
     fn toggled_wrap_is_kept_in_the_session_and_comes_back_with_it() {
         let (mut app, _events) = crate::app::tests::with_tab("kept wrap.txt", "x");
         app.parts.files.open_project(PathBuf::from("/p"));
-        app.split.project = true;
         app.parts.session.session_read = true;
         app.toggle_wrap();
         let (_, kept) = app.session_state().expect("сеанс проекта");

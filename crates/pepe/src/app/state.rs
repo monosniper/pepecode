@@ -10,12 +10,10 @@ use crate::app::{Proxy, component::Slot};
 use crate::{
     chat::chats,
     config::settings,
-    editor::layout,
     guard,
     paint::{self, Painter, Zone},
 };
 use guard::Guard;
-use layout::Split;
 
 /// Пустое поле ввода.
 pub(crate) const EMPTY: paint::Input = paint::Input {
@@ -23,11 +21,6 @@ pub(crate) const EMPTY: paint::Input = paint::Input {
     caret: Some(0),
     selection: None,
 };
-/// Ширина панели файлов при запуске и наименьшая, до которой её можно сузить.
-pub(crate) const PANEL_WIDTH: f32 = 272.0;
-/// Ширина колонки авторов строк в пикселях до масштабирования.
-const BLAME: f32 = 160.0;
-
 pub(crate) type Outcome = Result<(), Box<dyn Error>>;
 /// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
 pub(crate) type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
@@ -49,7 +42,6 @@ pub(crate) struct App {
     pub(crate) parts: super::Parts,
     pub(crate) painter: Painter,
     pub(crate) surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    pub(crate) split: Split,
     pub(crate) proxy: Proxy,
     /// Череда паник, ошибка, с которой цикл событий завершается, и потоки, которые ждёт выход.
     pub(crate) fuse: crate::infra::guard::Fuse,
@@ -66,6 +58,7 @@ impl App {
                 history: Slot::new(Default::default()),
                 session: Slot::new(Default::default()),
                 guard: Slot::new(Guard::default()),
+                layout: Slot::new(crate::layout::Layout::new(zoom)),
                 blink: Slot::new(Default::default()),
                 busy: Slot::new(Default::default()),
                 notice: Slot::new(Default::default()),
@@ -95,25 +88,6 @@ impl App {
             },
             painter: Painter::new(),
             surface: None,
-            split: Split {
-                #[cfg(test)]
-                screen: None,
-                panel: 0.0,
-                project: false,
-                tab_rows: 1,
-                zoom,
-                blame: 0.0,
-                blame_width: BLAME,
-                preview: false,
-                share: 0.5,
-                viewer: false,
-                crumbs: false,
-                island: false,
-                halves: None,
-                other_rows: 1,
-                other_viewer: false,
-                other_crumbs: false,
-            },
             proxy,
             fuse: Default::default(),
         };
@@ -134,12 +108,6 @@ impl App {
             && self.parts.chrome.menu().is_none()
             && self.question().is_none()
             && !self.parts.chrome.setup_shown()
-    }
-
-    /// Высота строки кода в пикселях при нынешнем масштабе; окна ещё нет - 20.
-    pub(crate) fn line_px(&self) -> f64 {
-        self.pane_frame()
-            .map_or(20.0, |(_, scale)| paint::line_height(scale) as f64)
     }
 
     pub(crate) fn redraw(&self) {

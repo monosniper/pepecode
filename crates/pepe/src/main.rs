@@ -10,9 +10,11 @@ mod chrome;
 mod config;
 mod editor;
 mod files;
+mod frame;
 mod guard;
 mod keymap;
 mod lang;
+mod layout;
 mod lsp;
 #[cfg(feature = "measure")]
 mod measure;

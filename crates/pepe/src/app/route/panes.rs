@@ -5,34 +5,16 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::Cursor;
 
 use crate::{
-    app::App,
-    editor::{
-        layout::{layout, other_layout, scale},
-        panes::{
-            Panes, Sides,
-            tab_drag::{Strip, TAB_DRAG_START},
-        },
+    app::{App, screen},
+    editor::panes::{
+        Panes, Sides,
+        tab_drag::{Strip, TAB_DRAG_START},
     },
+    frame::derive::{layout, other_layout, scale},
     paint,
 };
 
 impl App {
-    /// Раскладка окна по двум панелям: доля левой, какая раскладывается, что показано в другой.
-    pub(crate) fn halve(&mut self) {
-        let other = (self.parts.panes.sides().shown_other())
-            .and_then(|other| self.parts.texts.at(self.parts.panes.get(other)));
-        self.split.halves = other.map(|_| paint::PaneSplit {
-            share: self.parts.panes.sides().share,
-            right: self.parts.panes.sides().right(self.parts.panes.active()),
-        });
-        self.split.other_viewer = other.is_some_and(|editor| !editor.buffer().is_supported());
-        self.split.other_crumbs =
-            (self.parts.panes.sides().shown_other()).is_some_and(|other| self.has_crumbs(other));
-        if let Some(halves) = self.split.halves {
-            self.painter.side(halves.right);
-        }
-    }
-
     /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
     pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
         let Some(other) = self.parts.panes.sides().shown_other() else {
@@ -110,7 +92,7 @@ impl App {
         let Some(window) = self.surface.as_ref().map(|surface| surface.window()) else {
             return;
         };
-        let layout = layout(window, self.split);
+        let layout = layout(&self.parts, window);
         let (own, other) = (layout.own, layout.other);
         let gap = paint::pane_gap(&layout).map_or(0, |(_, gap)| gap) as f64;
         let left = own.left.min(other.left) as f64;
@@ -119,31 +101,19 @@ impl App {
         self.parts.panes.set_share(share);
         window.request_redraw();
     }
-
-    /// Ширина левой панели при масштабе 1 для подписи у границы.
-    pub(crate) fn left_pane_width(&self) -> Option<usize> {
-        let window = self.screen()?;
-        let layout = layout(window, self.split);
-        let left = match layout.own.left < layout.other.left {
-            true => layout.own,
-            false => other_layout(window, self.split)?.own,
-        };
-
-        Some((left.width as f32 / scale(window, self.split)).round() as usize)
-    }
 }
 
 impl App {
     /// Нажатая вкладка идёт за указателем: дальше порога начинается протяжка, цель броска
     /// следует за указателем.
     pub(crate) fn pull_tab(&mut self) {
-        let Some(window) = self.screen() else {
+        let Some(window) = screen(&self.surface) else {
             return;
         };
-        let far = f64::from(scale(window, self.split)) * TAB_DRAG_START;
+        let far = f64::from(scale(&self.parts, window)) * TAB_DRAG_START;
         let (at, strips) = (self.pointer(), self.strips());
-        let sheet = layout(window, self.split).sheet;
-        let (scale, painter) = (scale(window, self.split), &mut self.painter);
+        let sheet = layout(&self.parts, window).sheet;
+        let (scale, painter) = (scale(&self.parts, window), &mut self.painter);
         let texts = self.parts.texts.ordered(self.parts.panes.tabs());
         let target = |panes: &Panes, index| {
             panes.drop_target((&texts, &strips), at, scale, painter, sheet, index)
@@ -164,7 +134,7 @@ impl App {
 
     /// Полосы вкладок панелей: своя и другой, если панелей две.
     pub(crate) fn strips(&self) -> Vec<Strip> {
-        let Some(window) = self.screen() else {
+        let Some(window) = screen(&self.surface) else {
             return Vec::new();
         };
         let (len, right) = (
@@ -172,12 +142,12 @@ impl App {
             self.parts.panes.sides().right(self.parts.panes.active()),
         );
         let own = (
-            layout(window, self.split).tabs,
+            layout(&self.parts, window).tabs,
             right,
             self.parts.panes.sides().span(right, len),
             self.parts.panes.top(),
         );
-        let other = other_layout(window, self.split).map(|other| {
+        let other = other_layout(&self.parts, window).map(|other| {
             (
                 other.tabs,
                 !right,
@@ -191,7 +161,7 @@ impl App {
 
     /// Шаг сдвигов вкладок и призрака к их цели в кадре; `true` - ещё едут.
     pub(crate) fn animate_tabs(&mut self, now: Instant) -> bool {
-        let scale = self.screen().map(|window| scale(window, self.split));
+        let scale = screen(&self.surface).map(|window| scale(&self.parts, window));
         let (strips, at) = (self.strips(), self.pointer());
 
         let texts = self.parts.texts.ordered(self.parts.panes.tabs());

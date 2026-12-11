@@ -79,16 +79,6 @@ impl Files {
         self.tree.reveal(page, lead);
     }
 
-    /// Ширина, которую панель вернёт при показе.
-    pub(crate) fn restore_width(&self) -> f32 {
-        self.restore_width
-    }
-
-    /// Панель прячется с шириной `width`.
-    pub(crate) fn keep_width(&mut self, width: f32) {
-        self.restore_width = width;
-    }
-
     /// Показать в дереве `path`: каталоги `dirs` над ним раскроются, строка выберется и
     /// будет видна, как только появится.
     pub(crate) fn seek(&mut self, path: PathBuf, dirs: Vec<PathBuf>) {

@@ -8,7 +8,7 @@ pub(crate) use bench::*;
 #[cfg(test)]
 mod bench {
     use std::{
-        cell::RefCell,
+        cell::{Cell, RefCell},
         collections::VecDeque,
         fmt::{self, Debug},
         fs,
@@ -22,7 +22,6 @@ mod bench {
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, FileEvent, Msg, Parts, ProjectEvent, Proxy};
     use crate::config::settings::{self, Settings};
-    use crate::editor::layout;
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     use crate::project::{places::Placement, session};
 
@@ -145,6 +144,8 @@ mod bench {
 
     thread_local! {
         static RIG: RefCell<Option<Rig>> = const { RefCell::new(None) };
+        /// Окно теста старого пути без дисплея.
+        static WINDOW: Cell<Option<Screen>> = const { Cell::new(None) };
     }
 
     fn with<R>(work: impl FnOnce(&mut Rig) -> R) -> Option<R> {
@@ -183,18 +184,14 @@ mod bench {
         with(|rig| rig.now)
     }
 
+    /// Окно прогона; без прогона - окно теста старого пути, если его задали.
     pub(crate) fn screen() -> Option<Screen> {
-        with(|_| SCREEN)
+        with(|_| SCREEN).or_else(|| WINDOW.get())
     }
 
-    /// Окно кадра старого пути (`App::screen`).
-    pub(crate) fn layout_screen() -> Option<layout::Screen> {
-        with(|_| layout::Screen {
-            width: SCREEN.width,
-            height: SCREEN.height,
-            factor: SCREEN.factor,
-            maximized: SCREEN.maximized,
-        })
+    /// Тест старого пути рисует и раскладывает под окно `screen`.
+    pub(crate) fn window(screen: Screen) {
+        WINDOW.set(Some(screen));
     }
 
     /// Впрыск в `part` сработал.
@@ -1617,6 +1614,7 @@ mod bench {
                   - to(Probe, Echo, "Note")
                     - panic(Echo)
                       - fact(Исполнитель, "Reset")
+                      - fact(Layout, "Laid")
                       - fact(Config, "Configured")
                   - to(Probe, Echo, "Note")
                   - to(Probe, Tally, "Heard")
@@ -1642,6 +1640,7 @@ mod bench {
                     - to(Echo, Tally, "Heard")
                     - panic(Tally)
                       - fact(Исполнитель, "Reset")
+                      - fact(Layout, "Laid")
                       - fact(Config, "Configured")
                 "#,
             );
@@ -1661,6 +1660,7 @@ mod bench {
                     - fact(Исполнитель, "Reset")
                       - to(Echo, Tally, "Heard")
                       - to(Tally, Tally, "Heard")
+                    - fact(Layout, "Laid")
                     - fact(Config, "Configured")
                 "#,
             );

@@ -17,7 +17,6 @@ mod tests {
     - spawn(Files, "чтение каталога")
 - reply(Files, "Listed")
   - to(Files, Busy, "End")
-  - legacy("страница дерева")
 "#;
 
     const TRACE_2: &str = r#"

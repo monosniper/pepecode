@@ -1,4 +1,4 @@
-//! Сообщения `Files`: чтение каталогов дерева.
+//! Сообщения `Files`: проект и чтение каталогов дерева.
 
 use std::path::PathBuf;
 
@@ -19,6 +19,8 @@ pub(crate) enum FilesMsg {
         entries: Result<Vec<Entry>, String>,
         loud: bool,
     },
+    /// Открыть проект с этим корнем.
+    OpenProject(PathBuf),
 }
 
 impl Message for FilesMsg {

@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn alt_enter_asks_the_server_and_several_fixes_are_a_list_to_choose() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nnew B;\n");
-        app.split.screen = Some(crate::editor::layout::Screen {
+        crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,
             factor: 1.0,
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn single_fix_is_a_list_too_and_enter_keeps_the_cursor_on_its_text() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nnew B;\n");
-        app.split.screen = Some(crate::editor::layout::Screen {
+        crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,
             factor: 1.0,

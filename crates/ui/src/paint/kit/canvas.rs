@@ -9,6 +9,17 @@ pub struct Area {
     pub height: usize,
 }
 
+impl From<Area> for crate::paint::Rect {
+    fn from(area: Area) -> Self {
+        crate::paint::Rect {
+            left: area.left as f32,
+            top: area.top as i32,
+            width: area.width as f32,
+            height: area.height,
+        }
+    }
+}
+
 /// Область кадра, в которую рисуют: координаты отсчитываются от её левого верхнего угла,
 /// за её края рисунок не выходит.
 pub struct Canvas<'a> {

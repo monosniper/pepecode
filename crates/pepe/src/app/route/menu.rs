@@ -12,8 +12,9 @@ use crate::{
         actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction, project_rows},
         keys::{MenuKey, MenuStep},
     },
+    editor::commands::ScrollAfter,
     editor::panes::msg::{Closing, PanesMsg},
-    editor::{commands::ScrollAfter, layout::layout},
+    frame::derive::layout,
     keymap::pressed::Pressed,
     paint,
     text::Phrase,
@@ -205,7 +206,7 @@ impl App {
         let Some(surface) = &self.surface else {
             return;
         };
-        let top = layout(surface.window(), self.split).title.height;
+        let top = layout(&self.parts, surface.window()).title.height;
         let at = (self.parts.mouse.window().x, top as f64);
         let mut menu = Menu::new(at, rows, Kind::Projects(projects)).over_window();
         menu.tall = true;

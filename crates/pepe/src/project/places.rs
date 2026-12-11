@@ -254,7 +254,7 @@ mod tests {
     fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let (mut app, _dir, path) = tab("placed.txt");
         app.parts.files.open_project(PathBuf::from("/p"));
-        (app.split.project, app.parts.session.session_read) = (true, true);
+        app.parts.session.session_read = true;
         placed(&mut app);
         let kept = Placement::of(crate::app::tests::tab(&app, 0)).expect("место");
         assert_eq!(kept.carets, [(at(1, 1), at(1, 1)), (at(20, 2), at(22, 5))]);

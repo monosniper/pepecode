@@ -7,6 +7,7 @@ use winit::keyboard::Key;
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
+    frame::derive,
     paint,
     search::{
         fuzzy,
@@ -276,9 +277,8 @@ impl App {
 impl App {
     /// Окошко веток: левый край кнопки ветки и строки списка.
     pub(crate) fn branch_lines(&mut self) -> (f32, Vec<(String, Option<bool>)>) {
-        let scale = (self.surface.as_ref()).map_or(1.0, |surface| {
-            crate::editor::layout::scale(surface.window(), self.split)
-        });
+        let scale = (self.surface.as_ref())
+            .map_or(1.0, |surface| derive::scale(&self.parts, surface.window()));
         let (project, branch) = crate::project::heading(&self.parts.files, &self.parts.review);
         let heading = paint::Heading {
             project: &project,
@@ -307,8 +307,8 @@ impl App {
         };
         let window = surface.window();
         let (title, scale) = (
-            crate::editor::layout::layout(window, self.split).title,
-            crate::editor::layout::scale(window, self.split),
+            derive::layout(&self.parts, window).title,
+            derive::scale(&self.parts, window),
         );
         let size = window.inner_size();
         let area = (

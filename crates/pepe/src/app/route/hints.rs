@@ -7,8 +7,10 @@ use lsp_types::{DocumentSymbolResponse, Hover, InlayHint, SignatureHelp};
 use pepe_core::{Command, Cursor};
 
 use crate::{
+    app::screen,
     app::{App, Event, LangEvent},
     editor::commands::ScrollAfter,
+    frame::derive,
     lang::{
         crumbs::{path, symbols},
         docs::rendered,
@@ -207,9 +209,10 @@ impl App {
         let Some(language) = self.language(index) else {
             return;
         };
-        let page = (self.sheet(index)).map_or(PAGE, |(area, scale)| {
-            area.height / paint::line_height(scale) + 1
-        });
+        let page = (derive::sheet(&self.parts, screen(&self.surface), index))
+            .map_or(PAGE, |(area, scale)| {
+                area.height / paint::line_height(scale) + 1
+            });
         let editor = &self.parts.texts[&self.parts.panes[index]];
         let buffer = editor.buffer();
         let (file, revision) = (buffer.path(), buffer.revision());
@@ -404,20 +407,9 @@ impl App {
         self.tab_outlined(file, types);
     }
 
-    /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
-    pub(crate) fn has_crumbs(&self, index: usize) -> bool {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.get(index)) else {
-            return false;
-        };
-        let language = self.language(index);
-
-        editor.buffer().is_supported()
-            && language.is_some_and(|language| self.parts.lsp.provides_symbols(language))
-    }
-
     /// Крошки вкладки `index`: имена частей у её курсора от внешней; `None` - крошек нет.
     pub(crate) fn crumbs(&self, index: usize) -> Option<Vec<String>> {
-        if !self.has_crumbs(index) {
+        if !derive::has_crumbs(&self.parts, index) {
             return None;
         }
         let editor = &self.parts.texts[&self.parts.panes[index]];

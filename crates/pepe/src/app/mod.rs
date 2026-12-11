@@ -15,7 +15,7 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Layers, Silent};
+pub(crate) use component::{Component, Cx, Fx, Layers, Silent, screen};
 pub(crate) use effect::{Effect, Fact, Keep, PaintOp, Reply, WindowOp};
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
@@ -24,7 +24,7 @@ pub use event::{
     ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
     SearchEvent, VcsEvent, ViewEvent,
 };
-pub(crate) use state::{App, EMPTY, Outcome, PANEL_WIDTH, PasteTarget, Place};
+pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
 use std::{fs, path::PathBuf, time::Instant};
 
@@ -427,9 +427,10 @@ pub(crate) mod tests {
 
     /// Каталог `dir` дерева прочитан со строками `entries`, как ответ потока чтения.
     pub(crate) fn listed(app: &mut App, dir: &std::path::Path, entries: Vec<pepe_core::Entry>) {
+        let page = app.tree_page();
         app.within(
             |parts| &mut parts.files,
-            |files, fx| files.listed_now(dir, entries, fx),
+            |files, fx| files.listed_now(dir, entries, page, fx),
         );
     }
 
@@ -540,7 +541,7 @@ pub(crate) mod tests {
             );
             let busy = self.parts.busy.shown().map(|(work, _)| format!("{work:?}"));
             let zoom = (
-                self.split.zoom,
+                self.parts.layout.split().zoom,
                 self.parts.config.settings().code_size(),
                 self.picture_zoom().map(|zoom| zoom.scale),
             );
@@ -575,7 +576,11 @@ pub(crate) mod tests {
                 ("подсказка", some(signature)),
                 (
                     "панель",
-                    format!("{} {}", self.split.panel, self.split.preview),
+                    format!(
+                        "{} {}",
+                        self.parts.layout.split().panel,
+                        crate::frame::derive::previewed(&self.parts)
+                    ),
                 ),
                 ("авторы", self.parts.review.blaming().to_string()),
                 ("распаковка", format!("{archive:?}")),

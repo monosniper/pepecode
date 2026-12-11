@@ -7,7 +7,7 @@ use pepe_core::Command;
 
 use super::{color, frame, in_tabs, project, screen};
 use crate::app::{App, Event, FileEvent, VcsEvent};
-use crate::editor::layout::layout;
+use crate::frame::derive::layout;
 use crate::infra::process::LOCAL;
 use crate::paint::drawn::{self, Drawn, Place};
 
@@ -45,7 +45,7 @@ fn take_statuses(app: &mut App, events: &Receiver<Event>) {
 
 /// Нарисованное в панели файлов.
 fn in_panel(app: &App, list: &[Drawn]) -> Vec<Drawn> {
-    let panel = Place::from(layout(screen(app), app.split).panel);
+    let panel = Place::from(layout(&app.parts, screen(app)).panel);
 
     (list.iter())
         .filter(|drawn| drawn.place.within(&panel))

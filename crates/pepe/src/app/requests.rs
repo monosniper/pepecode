@@ -7,8 +7,10 @@ use pepe_core::{Command, Cursor};
 
 use super::App;
 use crate::{
+    app::screen,
     chat::chats::Claude,
     editor::commands::ScrollAfter,
+    frame::derive,
     lang::git_facts,
     lang::syntax::{Colors, Language},
     search::prompt::PromptKind,
@@ -29,7 +31,11 @@ impl App {
     /// Клавиша на стартовом экране: видно столько строк недавних, сколько входит в область
     /// редактора.
     pub(crate) fn welcome_key(&mut self, key: winit::keyboard::Key, repeat: bool) {
-        let Some((area, scale)) = self.pane_frame() else {
+        let Some((area, scale)) = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        ) else {
             return;
         };
         let fit = crate::paint::welcome_fit(area.height, scale);
@@ -132,7 +138,7 @@ impl App {
         let shown = index == self.parts.panes.active();
         let page = (self.surface.as_ref())
             .filter(|_| shown)
-            .map(|surface| crate::editor::layout::rows(surface.window(), self.split) as f64);
+            .map(|surface| derive::rows(&self.parts, surface.window()) as f64);
         self.parts
             .texts
             .append(&self.parts.panes[index], text, page);

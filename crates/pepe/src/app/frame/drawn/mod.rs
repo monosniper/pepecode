@@ -7,8 +7,9 @@ use std::{fs, sync::Arc, sync::mpsc::Receiver, time::Duration};
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
 use winit::dpi::PhysicalPosition;
 
+use crate::app::component::Screen;
 use crate::app::{App, Event, tests::headless};
-use crate::editor::layout::{Screen, layout, other_layout};
+use crate::frame::derive::{layout, other_layout};
 use crate::infra::util::TempDir;
 use crate::paint::{
     self, Icon, Target,
@@ -46,8 +47,8 @@ fn frame(app: &mut App) -> (Vec<u32>, Vec<Drawn>) {
 
 /// Окно без дисплея шириной `width` при масштабе 1.
 fn sized(width: u32) -> (App, Receiver<Event>) {
-    let (mut app, events) = headless();
-    app.split.screen = Some(Screen {
+    let (app, events) = headless();
+    crate::app::harness::window(crate::app::component::Screen {
         width,
         height: HEIGHT,
         factor: 1.0,
@@ -73,7 +74,6 @@ fn project(
     }
     let (mut app, events) = sized(width);
     app.parts.files.open_project(dir.to_path_buf());
-    app.split.project = true;
     app.show_panel();
     let mut entries: Vec<_> = (names.iter())
         .map(|name| match name.split_once('/') {
@@ -126,13 +126,13 @@ fn hit(app: &App, target: Target) -> Place {
     }
 }
 
-fn screen(app: &App) -> Screen {
-    app.screen().unwrap()
+fn screen(_: &App) -> Screen {
+    crate::app::harness::screen().expect("окно теста")
 }
 
 /// Нарисованное в полосе вкладок.
 fn in_tabs(app: &App, list: &[Drawn]) -> Vec<Drawn> {
-    let tabs = Place::from(layout(screen(app), app.split).tabs);
+    let tabs = Place::from(layout(&app.parts, screen(app)).tabs);
 
     (list.iter())
         .filter(|drawn| drawn.place.within(&tabs))
@@ -145,7 +145,7 @@ fn known_file_types_have_their_logo_in_tabs_and_tree_and_others_the_plain_file()
     let names = ["a.php", "b.rs", "c.ts", "d.json", "e.xyz"];
     let (_dir, mut app, _events) = project(1600, &names, &names, "x\n");
     let (_, list) = frame(&mut app);
-    let parts = layout(screen(&app), app.split);
+    let parts = layout(&app.parts, screen(&app));
     let (tabs, panel) = (Place::from(parts.tabs), Place::from(parts.panel));
     let list: Vec<Drawn> = (list.into_iter())
         .filter(|drawn| drawn.place.within(&tabs) || drawn.place.within(&panel))
@@ -204,7 +204,7 @@ fn three_tab_rows_fill_in_order_and_the_shown_tab_has_its_sheet_in_any_row() {
         let mut tops: Vec<i32> = places.iter().map(|place| place.top as i32).collect();
         tops.dedup();
         assert_eq!(tops.len(), 3, "три ряда");
-        let area = Place::from(layout(screen(&app), app.split).tabs);
+        let area = Place::from(layout(&app.parts, screen(&app)).tabs);
         let first = places[0].left;
         for pair in places.windows(2) {
             let (before, after) = (pair[0], pair[1]);
@@ -254,8 +254,9 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             app.move_tab_to_other_pane(1, Some(true));
         }
         frame(&mut app);
-        let parts = layout(screen(&app), app.split);
-        assert_eq!(split, app.split.halves.is_some_and(|halves| halves.right));
+        let parts = layout(&app.parts, screen(&app));
+        let halves = crate::frame::derive::halves(&app.parts);
+        assert_eq!(split, halves.is_some_and(|halves| halves.right));
         let (left, gap) = paint::panel_gap(&parts).unwrap();
         let at = (
             (left + gap / 2) as f64,
@@ -266,7 +267,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
         let strips = grip_strips(&app, &list);
         assert!(!strips.is_empty(), "полоса видна");
         let mut panes = vec![Place::from(parts.pane)];
-        panes.extend(other_layout(screen(&app), app.split).map(|other| Place::from(other.pane)));
+        panes.extend(other_layout(&app.parts, screen(&app)).map(|other| Place::from(other.pane)));
         for strip in strips {
             let place = strip.place;
             assert!(place.left >= left as f32 && place.right <= (left + gap) as f32);
@@ -288,7 +289,7 @@ fn rendered_docblock_has_no_darker_backing_a_left_guide_and_a_capped_width() {
     let names = ["vendor/lib.php"];
     let (_dir, mut app, _events) = project(2400, &names, &names, &source);
     let (_, list) = frame(&mut app);
-    let pane = Place::from(layout(screen(&app), app.split).pane);
+    let pane = Place::from(layout(&app.parts, screen(&app)).pane);
     let prose: Vec<&Drawn> = (list.iter())
         .filter(|drawn| {
             matches!(
@@ -377,9 +378,9 @@ fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
         lines.clone(),
     )));
     let (_, list) = frame(&mut app);
-    let column = Place::from(layout(screen(&app), app.split).blame);
+    let column = Place::from(layout(&app.parts, screen(&app)).blame);
     assert!(column.width() > 0.0, "колонка показана");
-    let line = app.line_px() as f32;
+    let line = crate::frame::derive::line_px(&app.parts, Some(screen(&app))) as f32;
     let row = |at: usize| Place {
         top: column.top + at as f32 * line,
         bottom: column.top + (at + 1) as f32 * line,
@@ -491,7 +492,7 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     .unwrap();
     crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
     let (_, list) = frame(&mut app);
-    let status = Place::from(layout(screen(&app), app.split).status);
+    let status = Place::from(layout(&app.parts, screen(&app)).status);
     let label = drawn::text(&list, "windows-1251").expect("кодировка в строке статуса");
     let button = hit(&app, Target::Encoding);
     assert!(label.place.within(&button) && button.within(&status));
@@ -539,7 +540,7 @@ fn every_caret_and_selection_is_drawn_and_the_status_counts_carets() {
     ]));
     app.parts.blink.set_focused(true);
     let (_, list) = frame(&mut app);
-    let text = Place::from(layout(screen(&app), app.split).pane);
+    let text = Place::from(layout(&app.parts, screen(&app)).pane);
     let rects = |name: &str| -> Vec<Place> {
         let color = color(&app, name);
         (list.iter())
