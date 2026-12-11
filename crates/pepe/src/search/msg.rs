@@ -102,7 +102,6 @@ pub(crate) enum SearchKind {
     /// По проекту.
     Grep,
     /// Файла по имени.
-    #[expect(dead_code, reason = "поиск файла по имени - Т12а")]
     File,
 }
 

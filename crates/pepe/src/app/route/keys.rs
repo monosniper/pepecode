@@ -12,7 +12,7 @@ use crate::{
         texts::msg::{Exchange, ScrollAfter, TextsMsg},
     },
     keymap::msg::{KeymapMsg, Press},
-    search::prompt::msg::PromptKind,
+    search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
     text::{Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -31,7 +31,7 @@ impl App {
             Some(Layer::Completion) => self.completion_key(&press),
             // мост: Т11в
             Some(Layer::Peek) => {
-                self.dismiss();
+                self.send(PromptMsg::Dismiss);
                 true
             }
             // мост: Т12в
@@ -39,8 +39,8 @@ impl App {
                 self.close_listing();
                 true
             }
-            // мост: Т12а
-            Some(Layer::Prompt) => self.prompt_key(&press),
+            // мост: Т24б
+            Some(Layer::Prompt) => self.prompt_old(&press),
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
@@ -68,8 +68,6 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а
-            Some(Act::FindFile) => self.ask(PromptKind::File),
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -79,6 +77,29 @@ impl App {
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
             _ => {}
+        }
+
+        true
+    }
+
+    /// Enter и Esc в поле значения настройки записывают набранное (удержание Enter - не
+    /// снова); копия и вставка поля и клавиши другой строки - `Prompt`.
+    fn prompt_old(&mut self, press: &Press) -> bool {
+        let clip = matches!(
+            press.act,
+            Some(Act::EditCopy | Act::EditCut | Act::EditPaste)
+        );
+        if clip || !self.parts.prompt.asking(&[PromptKind::Gitlab]) {
+            self.send(PromptMsg::Key(PromptKey {
+                act: press.act,
+                text: press.text.clone(),
+                repeat: press.repeat,
+                mods: press.mods(),
+            }));
+        } else if (!press.repeat || press.act == Some(Act::CommonCancel))
+            && let Some(text) = self.parts.prompt.take_setting()
+        {
+            self.typed_setting(text);
         }
 
         true

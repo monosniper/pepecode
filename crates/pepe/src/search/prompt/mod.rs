@@ -13,7 +13,6 @@ use crate::editor::input_field::Field;
 use crate::editor::scroll::{List, WheelInput};
 use crate::paint;
 use crate::text::{Phrase, Text, t};
-use keys::PromptStep;
 use msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
 
 pub(crate) mod branches;
@@ -91,20 +90,6 @@ impl Line {
     /// Текст замены; без строки замены - `None`.
     pub(crate) fn with(&self) -> Option<&str> {
         self.replace.as_ref().map(|field| field.text.as_str())
-    }
-}
-
-/// Строка ввода, которую открывает действие `act`.
-pub(crate) fn asked(act: pepe_ui::keys::Act) -> Option<PromptKind> {
-    use pepe_ui::keys::Act;
-    match act {
-        Act::FindInFile => Some(PromptKind::Find),
-        Act::FindProject => Some(PromptKind::Grep),
-        Act::FindFile => Some(PromptKind::File),
-        Act::GitBranches => Some(PromptKind::Branch),
-        Act::GitCheckout => Some(PromptKind::Checkout),
-        Act::GitReview => Some(PromptKind::Review),
-        _ => None,
     }
 }
 
@@ -319,9 +304,11 @@ impl Prompt {
         self.hits_scroll.show(self.hit, page);
     }
 
-    /// Закрывает строку ввода и отдаёт её.
-    pub(crate) fn take_line(&mut self) -> Option<Line> {
-        self.line.take()
+    /// Закрывает строку ввода значения настройки и отдаёт набранное в ней.
+    pub(crate) fn take_setting(&mut self) -> Option<String> {
+        let line = self.line.take_if(|line| line.ask == PromptKind::Gitlab)?;
+
+        Some(line.field.text)
     }
 }
 
@@ -330,8 +317,8 @@ impl crate::app::Component for Prompt {
     type Msg = PromptMsg;
     type Answer = PromptAnswer;
 
-    fn handle(&mut self, msg: PromptMsg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.handle_msg(msg, fx);
+    fn handle(&mut self, msg: PromptMsg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.handle_msg(msg, cx, fx);
     }
 
     /// Строка сброшенного спросившего закрывается без ответа.
@@ -382,7 +369,7 @@ impl crate::app::Component for Prompt {
 /// Строка ввода по вопросу (`PromptMsg`): открыть вместо прежней, закрыть, клавиши - полю или
 /// тексту, поле замены; ответы спросившему - набранное, Enter, закрытие.
 impl Prompt {
-    fn handle_msg(&mut self, msg: PromptMsg, fx: &mut Fx<Self>) {
+    fn handle_msg(&mut self, msg: PromptMsg, cx: &crate::app::Cx, fx: &mut Fx<Self>) {
         match msg {
             PromptMsg::Ask {
                 kind,
@@ -407,7 +394,7 @@ impl Prompt {
                 }
                 (line.asker, line.close_on_submit) = (Some(asker), close_on_submit);
                 if let Some(old) = self.replace_line(line) {
-                    dropped(old, kind, fx);
+                    dropped(old, fx);
                 }
             }
             PromptMsg::Offer { to, seq, hits } => {
@@ -430,6 +417,7 @@ impl Prompt {
                 }
             }
             PromptMsg::Dismiss => self.dismiss(fx),
+            PromptMsg::Key(key) => return self.key(key, cx, fx),
             PromptMsg::KeysTo { field } => {
                 if !self.keys_in_text(!field) {
                     return;
@@ -451,11 +439,8 @@ impl Prompt {
         (self.line.as_ref()).is_some_and(|line| line.asker.is_some())
     }
 
-    /// Строка по вопросу закрыта: спросившему - `Dismissed`.
+    /// Строка закрыта: спросившему - `Dismissed`.
     fn dismiss(&mut self, fx: &mut Fx<Self>) {
-        if !self.by_question() {
-            return;
-        }
         if let Some(asker) = self.line.take().and_then(|line| line.asker) {
             fx.answer(asker, PromptAnswer::Dismissed);
         }
@@ -544,44 +529,12 @@ impl Prompt {
             }
         }
     }
-
-    /// Шаг клавиши строки по вопросу - ответом спросившему; остальное - старым путём
-    /// (`App::prompt_key`). Стрелки и F3 в поле поиска в файле - Enter вперёд или назад.
-    fn answer_step(&mut self, step: PromptStep, fx: &mut Fx<Self>) -> PromptStep {
-        if !self.by_question() {
-            return step;
-        }
-        match step {
-            PromptStep::Refresh => self.retyped(fx),
-            PromptStep::ToggleReplace => {
-                self.toggle_replace();
-                self.retyped(fx);
-            }
-            PromptStep::Submit(back) => self.typed(back, fx),
-            PromptStep::Jump(step) => self.typed(step < 0, fx),
-            PromptStep::Dismiss => self.dismiss(fx),
-            step => return step,
-        }
-
-        PromptStep::Redraw
-    }
 }
 
-/// Строка закрыта строкой `new` вместо неё: спросившему - `Dismissed`; у строки старого пути
-/// другого вида забывается место, открывшее её.
-fn dropped(old: Line, new: PromptKind, fx: &mut Fx<Prompt>) {
-    let kind = old.ask;
-    match old.asker {
-        Some(asker) => fx.answer(asker, PromptAnswer::Dismissed),
-        None if kind != new => {
-            // мост: Т12а
-            fx.legacy("строка старого пути", move |app| {
-                let opened = crate::chrome::toggle_buttons::OpenOverlay::Prompt(kind);
-                app.parts.chrome.forget_opener(opened);
-                app.left_prompt(kind);
-            });
-        }
-        None => {}
+/// Строка закрыта строкой вместо неё: спросившему - `Dismissed`.
+fn dropped(old: Line, fx: &mut Fx<Prompt>) {
+    if let Some(asker) = old.asker {
+        fx.answer(asker, PromptAnswer::Dismissed);
     }
 }
 

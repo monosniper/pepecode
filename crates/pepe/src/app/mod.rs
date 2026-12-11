@@ -418,6 +418,24 @@ pub(crate) mod tests {
         component::Has::<crate::editor::board::Board>::part(&app.parts).text()
     }
 
+    /// Проект с корнем `root` открыт, как после выбора папки.
+    pub(crate) fn open_project(app: &mut App, root: std::path::PathBuf) {
+        app.within(
+            |parts| &mut parts.files,
+            |files, _| files.open_project(root),
+        );
+    }
+
+    /// Строка ввода и списки для чтения.
+    pub(crate) fn prompt(app: &App) -> &crate::search::prompt::Prompt {
+        component::Has::<crate::search::prompt::Prompt>::part(&app.parts)
+    }
+
+    /// Набранное в строке ввода (`Prompt::type_in`) уходит спросившему, как после набора.
+    pub(crate) fn retyped(app: &mut App) {
+        app.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
+    }
+
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
     pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
         let (sender, events) = std::sync::mpsc::channel();

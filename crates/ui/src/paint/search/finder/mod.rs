@@ -27,6 +27,16 @@ const TALL: f32 = 36.0;
 const ROW_GAP: f32 = 1.0;
 const FILES_ROWS: usize = 10;
 
+/// Сколько строк из `count` видно в окне поиска файла посреди области высотой `height`.
+pub fn files_rows(scale: f32, height: usize, count: usize) -> usize {
+    let pitch = size(TALL + ROW_GAP, scale);
+    let top = size(FILES_TOP, scale);
+    let fixed = size(NAME_ROW, scale) + size(QUERY, scale) + 2 * size(LIST_PAD, scale);
+    let room = height.saturating_sub(fixed + size(FOOT, scale) + 2 * top);
+
+    count.clamp(1, (room / pitch).clamp(1, FILES_ROWS))
+}
+
 /// Строка списка поиска файла: путь (по нему цвет имени), имя, каталог, номера символов
 /// набранного в имени и место перехода в файле.
 pub struct FileRow<'a> {
@@ -67,9 +77,7 @@ impl Painter {
         let top = size(FILES_TOP, scale) as i32;
         let fixed = size(NAME_ROW, scale) + size(QUERY, scale) + 2 * size(LIST_PAD, scale);
         let foot = size(FOOT, scale);
-        let room = area.height.saturating_sub(fixed + foot + 2 * top as usize);
-        let most = (room / pitch).clamp(1, FILES_ROWS);
-        let shown = count.clamp(1, most);
+        let shown = files_rows(scale, area.height, count);
         let width = (FILES_WIDTH * scale).min(area.width.saturating_sub(2 * top as usize) as f32);
         let height = fixed + shown * pitch + foot;
         let left = ((area.width as f32 - width) / 2.0).max(0.0);
@@ -97,20 +105,6 @@ impl Painter {
                 height: foot,
                 ..rect
             },
-        }
-    }
-
-    /// Сколько строк списка видно в окне: поиска файла (`compact`, со списком из `count`
-    /// строк) или поиска по проекту.
-    pub fn finder_page(
-        &mut self,
-        scale: f32,
-        area: Area,
-        (compact, count): (bool, usize),
-    ) -> usize {
-        match compact {
-            true => self.files_frame(scale, area, FILES_ROWS.max(count)).shown,
-            false => self.grep_frame(scale, area).rows,
         }
     }
 

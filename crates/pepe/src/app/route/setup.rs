@@ -23,7 +23,10 @@ use crate::{
     keymap::msg::Press,
     paint,
     paint::{Part, Spot},
-    search::prompt::{Line, msg::PromptKind},
+    search::prompt::{
+        Line,
+        msg::{PromptKind, PromptMsg},
+    },
 };
 
 impl App {
@@ -39,8 +42,8 @@ impl App {
     /// Закрывает настройки любым путём: набранное в поле значения записывается, строка ввода
     /// закрывается вместе с ними.
     pub(crate) fn close_setup(&mut self) {
-        if self.parts.prompt.asking(&[PromptKind::Gitlab]) {
-            self.typed_setting();
+        if let Some(text) = self.parts.prompt.take_setting() {
+            self.typed_setting(text);
         }
         if self.parts.chrome.close_setup() {
             self.parts
@@ -207,8 +210,8 @@ impl App {
             return;
         };
         // Нажатие мимо правящегося поля значения записывает набранное.
-        if self.parts.prompt.asking(&[PromptKind::Gitlab]) {
-            self.typed_setting();
+        if let Some(text) = self.parts.prompt.take_setting() {
+            self.typed_setting(text);
         }
         // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
         let spot = self.setup_spot();
@@ -323,16 +326,14 @@ impl App {
 
     /// Открывает строку ввода значения настройки с нынешним значением.
     pub(crate) fn edit(&mut self, ask: PromptKind, text: String) {
-        self.open_prompt(Line::new(ask, text));
+        self.send(PromptMsg::Dismiss);
+        self.parts.prompt.replace_line(Line::new(ask, text));
         self.redraw();
     }
 
-    /// Enter в строке ввода значения настройки.
-    pub(crate) fn typed_setting(&mut self) {
-        let Some(prompt) = self.take_prompt() else {
-            return;
-        };
-        let gitlab = prompt.field.text.trim().to_owned();
+    /// Набранное в строке ввода значения настройки `text` записывается.
+    pub(crate) fn typed_setting(&mut self, text: String) {
+        let gitlab = text.trim().to_owned();
         self.send(ConfigMsg::Store(vec![("gitlab".into(), Some(gitlab))]));
         // Отчёт о подключениях относился к прежнему узлу.
         self.parts.chrome.forget_report();

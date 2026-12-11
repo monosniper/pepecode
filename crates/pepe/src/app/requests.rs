@@ -2,7 +2,7 @@
 //! сообщения, которые компоненту нужны целиком.
 
 use super::App;
-use crate::{app::screen, frame::derive, search::prompt::msg::PromptKind};
+use crate::{app::screen, frame::derive};
 
 impl App {
     /// Сообщение компоненту сеанса.
@@ -30,7 +30,10 @@ impl App {
     /// Нажатие на пункт пустого редактора `item`: то же, что его сочетание.
     pub(crate) fn empty_click(&mut self, item: crate::paint::EmptyItem) {
         match item {
-            crate::paint::EmptyItem::File => self.ask(PromptKind::File),
+            crate::paint::EmptyItem::File => self.send(crate::search::msg::SearchMsg::Open {
+                kind: crate::search::msg::SearchKind::File,
+                replace: false,
+            }),
             crate::paint::EmptyItem::Grep => self.send(crate::search::msg::SearchMsg::Open {
                 kind: crate::search::msg::SearchKind::Grep,
                 replace: false,

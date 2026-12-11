@@ -4,7 +4,10 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, EDITS, Keymap, LAYERS, below, chord, edit, found, msg::Press};
+use super::{
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, below, chord, edit, found, msg::Press, old, peek,
+    prompt_layer, typed,
+};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -20,6 +23,7 @@ use crate::{
     lang::hints::msg::{Call, HintsMsg},
     lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
+    paint::SearchToggle,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::{PromptKind, PromptMsg},
@@ -80,9 +84,10 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Prompt => {
+        Layer::KeysRecording | Layer::Keys | Layer::Completion => {
             old(Some(layer), press, below, fx)
         }
+        Layer::Prompt => prompt(press, below, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
@@ -118,16 +123,6 @@ fn take(
         Layer::Viewer => viewer(press, below, fx),
         _ => false,
     }
-}
-
-/// Старый путь владельца слоя `layer` (`None` - сочетания окна); он же отдаёт нажатие слоям
-/// `below`, если оно не его.
-fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    let press = press.clone();
-    // мост: Т21б
-    fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
-
-    true
 }
 
 /// Клавиша открытого списка - ему.
@@ -168,15 +163,6 @@ fn apply(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
         on: On::Shown,
         command,
         scroll,
-    });
-
-    true
-}
-
-fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
-    // мост: Т11в
-    fx.legacy("правка предпросмотра", move |app| {
-        app.edit_shown(command, scroll)
     });
 
     true
@@ -308,6 +294,37 @@ fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Клавиша строки ввода (C17): строка слоя - `prompt_layer`.
+fn prompt(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    match prompt_layer(press, layers, cx) {
+        PromptLayer::Dismiss => dismiss(fx),
+        PromptLayer::ToggleReplace => toggle_replace(fx),
+        PromptLayer::Switch(switch) => search_switch(switch, fx),
+        PromptLayer::Jump(step) => jump(step, fx),
+        PromptLayer::Old => old(Some(Layer::Prompt), press, below, fx),
+        PromptLayer::Pass => false,
+        PromptLayer::Key => prompt_key(press, fx),
+    }
+}
+
+fn prompt_key(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Key(typed(press)));
+
+    true
+}
+
+fn toggle_replace(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::ToggleReplace);
+
+    true
+}
+
+fn search_switch(switch: SearchToggle, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(SearchMsg::Switch(switch));
+
+    true
+}
+
 fn code_size(fx: &mut Fx<Keymap>) -> bool {
     fx.to(ConfigMsg::CodeSize { step: None });
 
@@ -362,6 +379,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(SearchKind::Find, false, fx),
         Some(Act::ReplaceInFile) => find(SearchKind::Find, true, fx),
         Some(Act::FindProject) => find(SearchKind::Grep, false, fx),
+        Some(Act::FindFile) => find(SearchKind::File, false, fx),
         Some(Act::ReplaceProject) => find(SearchKind::Grep, true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
         Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
@@ -378,13 +396,9 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
         Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
-        Some(
-            Act::SettingsOpen
-            | Act::SettingsConnections
-            | Act::FindFile
-            | Act::ViewPreview
-            | Act::PanelFiles,
-        ) => old(None, press, layers, fx),
+        Some(Act::SettingsOpen | Act::SettingsConnections | Act::ViewPreview | Act::PanelFiles) => {
+            old(None, press, layers, fx)
+        }
         Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
         Some(Act::PathCopyFromRoot) => copy_path(PathForm::FromRoot, fx),
         Some(Act::PathCopyName) => copy_path(PathForm::Name, fx),

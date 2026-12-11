@@ -1,103 +1,92 @@
-//! Клавиши открытой строки ввода: переключатели поиска, строка замены, Enter и Esc, ход по
-//! вхождениям, набор в поле.
+//! Клавиши открытой строки ввода (`PromptMsg::Key`): набор в поле, Enter и Esc, поле замены,
+//! ход по списку окошка поиска файла и веток, копия и вставка поля через `Board`.
 
 use pepe_ui::keys::{Act, Mods};
 
-use super::msg::PromptKind;
-use super::{Prompt, asked};
+use super::Prompt;
+use super::msg::{PromptKey, PromptKind, RowTarget};
 use crate::app::ask::Ticket;
-use crate::app::{Answer, Fx};
+use crate::app::{Answer, Cx, Fx};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
 };
+use crate::editor::input_field::KeyOutcome;
+use crate::frame::derive::hits_page;
+use crate::search::msg::SearchMsg;
 use crate::text::{Text, t};
-use crate::{editor::input_field::KeyOutcome, paint::SearchToggle};
 
 /// Что делать после клавиши в строке ввода.
 #[derive(Debug, PartialEq)]
-pub(crate) enum PromptStep {
-    /// Строки ввода нет или клавиша ей не нужна.
+enum PromptStep {
+    /// Клавиша строке не нужна.
     Nothing,
     Redraw,
-    /// Текст поля изменился: списки и поиск идут за ним.
+    /// Текст поля изменился: спросившему - набранное.
     Refresh,
-    Switch(SearchToggle),
-    ToggleReplace,
     ReplaceOne,
-    /// Набранное в поле настройки записывается.
-    TypedSetting,
-    Dismiss,
     SelectFound,
-    /// Выполнить набранное; `true` - с Shift.
+    Dismiss,
+    /// Enter; `true` - с Shift.
     Submit(bool),
-    /// Шаг по вхождениям поиска в файле.
-    Jump(isize),
-    /// Ctrl+C или Ctrl+X (`true`) в поле: выделенное поля - в буфер (`Board` спрашивает сама
-    /// строка, наружу шаг не выходит).
-    Copy(bool, Option<String>),
-    /// Ctrl+V в поле строки с номером: чтение буфера (так же).
-    Paste(u64),
+    /// Ctrl+C или Ctrl+X (`true`) в поле: выделенное - в буфер.
+    Copy(bool),
+    Paste,
 }
 
-/// Вопрос `Board` о поле строки ввода с номером `id`.
+/// Вопрос `Board` о поле строки ввода с номером `id`: копия (`cut` - вырезание) или вставка.
 #[derive(Debug)]
 pub(super) enum Clip {
     Copy { id: u64, cut: bool },
     Paste(u64),
 }
 
-/// Клавиша строки ввода: действие раскладки, набранный текст, автоповтор, модификаторы.
-pub(crate) struct PromptKey<'a> {
-    pub(crate) act: Option<Act>,
-    /// Сочетание окна на это нажатие.
-    pub(crate) global: Option<Act>,
-    pub(crate) text: Option<&'a str>,
-    pub(crate) repeat: bool,
-    pub(crate) mods: Mods,
-    /// Под строкой список: быстрое открытие и выбор ветки.
-    pub(crate) listed: bool,
-}
-
 impl Prompt {
-    /// Клавиша при открытой строке ввода; у строки по вопросу набор, Enter, поле замены и
-    /// закрытие - ответом спросившему.
-    pub(crate) fn prompt_key(&mut self, pressed: PromptKey, fx: &mut Fx<Self>) -> PromptStep {
-        let step = match self.step(pressed) {
-            PromptStep::Copy(cut, Some(text)) => self.copy_field(cut, text, fx),
-            PromptStep::Copy(_, None) => PromptStep::Redraw,
-            PromptStep::Paste(id) => self.paste_field(id, fx),
-            step => step,
-        };
-
-        self.answer_step(step, fx)
+    /// Нажатие у поля открытой строки: стрелки и страницы - списку окошка поиска файла и веток,
+    /// остальное - полю и строке.
+    pub(super) fn key(&mut self, key: PromptKey, cx: &Cx, fx: &mut Fx<Self>) {
+        if self.hit_key(key.act, cx) {
+            return fx.redraw();
+        }
+        match self.step(&key) {
+            PromptStep::Nothing => return,
+            PromptStep::Redraw => {}
+            PromptStep::Refresh => self.retyped(fx),
+            PromptStep::ReplaceOne => fx.to(SearchMsg::ReplaceOne),
+            PromptStep::SelectFound => fx.to(SearchMsg::SelectFound),
+            PromptStep::Dismiss => self.dismiss(fx),
+            PromptStep::Submit(back) => self.typed(back, fx),
+            PromptStep::Copy(cut) => self.copy_field(cut, fx),
+            PromptStep::Paste => self.paste_field(fx),
+        }
+        fx.redraw();
     }
 
-    /// Выделенное `text` поля открытой строки - в буфер (`cut` - стирается после записи).
-    fn copy_field(&mut self, cut: bool, text: String, fx: &mut Fx<Self>) -> PromptStep {
-        let Some(id) = self.line.as_ref().map(|line| line.id) else {
-            return PromptStep::Nothing;
+    /// Выделенное в поле открытой строки - в буфер (`cut` - стирается после записи); без
+    /// выделения - ничего.
+    fn copy_field(&mut self, cut: bool, fx: &mut Fx<Self>) {
+        let Some((id, Some(text))) = self.selection() else {
+            return;
         };
         let (ticket, asker) = fx.ask::<Board>();
         self.clips.wait(ticket, Clip::Copy { id, cut });
         let lines = false;
         fx.to(BoardMsg::Copy { text, lines, asker });
-
-        PromptStep::Redraw
     }
 
-    /// Ctrl+V в поле строки `id`: чтение буфера.
-    fn paste_field(&mut self, id: u64, fx: &mut Fx<Self>) -> PromptStep {
+    /// Чтение буфера в поле открытой строки.
+    fn paste_field(&mut self, fx: &mut Fx<Self>) {
+        let Some((id, _)) = self.selection() else {
+            return;
+        };
         let (ticket, asker) = fx.ask::<Board>();
         self.clips.wait(ticket, Clip::Paste(id));
         fx.to(BoardMsg::Paste { asker });
-
-        PromptStep::Redraw
     }
 
     /// Ответ `Board`: отказ - "буфер занят"; вырезанное стирается после `Copied`, прочитанное
-    /// встаёт в поле, если строка та же; набор сменился - как от клавиши.
+    /// встаёт в поле, если строка та же; набор сменился - спросившему, как от клавиши.
     pub(super) fn clipped(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
         let (Answer::Board(answer), Some(clip)) = (answer, self.clips.take(ticket)) else {
             return;
@@ -119,96 +108,72 @@ impl Prompt {
             ) => self.paste_typed(id, &text),
             _ => false,
         };
-        if !typed {
-            return;
+        if typed {
+            self.retyped(fx);
+            fx.redraw();
         }
-        if self.answer_step(PromptStep::Refresh, fx) == PromptStep::Refresh {
-            // мост: Т12а
-            fx.legacy("набор строки старого пути", |app| {
-                app.refresh()
-            });
-        }
-        fx.redraw();
     }
 
-    /// Шаг клавиши при открытой строке ввода.
-    fn step(&mut self, pressed: PromptKey) -> PromptStep {
-        let PromptKey {
-            act,
-            global,
-            text,
-            repeat,
-            mods,
-            listed,
-        } = pressed;
+    /// Стрелка или страница в списке окошка поиска файла или веток: выбор встаёт на строку
+    /// (заголовок группы пропускается) и список прокручивается за ним; `false` - клавиша не
+    /// списку.
+    fn hit_key(&mut self, act: Option<Act>, cx: &Cx) -> bool {
+        if !self.asking(&[PromptKind::File, PromptKind::Branch, PromptKind::Checkout]) {
+            return false;
+        }
+        let count = self.hits.len();
+        let page = hits_page(&cx.geometry, cx.screen, self.branch_popup(), count);
+        let title = |row: usize| matches!(self.hits[row].aim, RowTarget::Title);
+        let Some(hit) = crate::editor::keys::pick(act, self.hit, (count, page), false, title)
+        else {
+            return false;
+        };
+        if self.hit != hit {
+            self.hit = hit;
+            self.hits_scroll.show(hit, page);
+        }
+
+        true
+    }
+
+    /// Шаг клавиши у поля открытой строки.
+    fn step(&mut self, key: &PromptKey) -> PromptStep {
+        let listed = self.asking(&[PromptKind::File, PromptKind::Branch, PromptKind::Checkout]);
+        // Enter в пустом списке поиска файла ничего не открывает, строка остаётся.
+        let nothing = self.asking(&[PromptKind::File]) && self.hits.is_empty();
         let Some(prompt) = self.line_mut() else {
             return PromptStep::Nothing;
         };
-        let searching = matches!(prompt.ask, PromptKind::Find | PromptKind::Grep);
-        let ctrl = mods.has(Mods::CTRL);
-        // Переключатели поиска - Alt с буквой.
-        let switch = match act {
-            Some(Act::FindCase) => Some(SearchToggle::Case),
-            Some(Act::FindWord) => Some(SearchToggle::Word),
-            Some(Act::FindRegex) => Some(SearchToggle::Regex),
-            _ => None,
-        };
-        if let Some(switch) = switch.filter(|_| searching && !ctrl) {
-            return PromptStep::Switch(switch);
-        }
-        // Строку замены открывает и закрывает её сочетание: Ctrl+R в файле, Ctrl+Shift+R по
-        // проекту.
-        let replacer = match global {
-            Some(Act::ReplaceInFile) => Some(PromptKind::Find),
-            Some(Act::ReplaceProject) => Some(PromptKind::Grep),
-            _ => None,
-        };
-        if replacer == Some(prompt.ask) {
-            return PromptStep::ToggleReplace;
-        }
         let find = prompt.ask == PromptKind::Find;
-        match act {
+        let accept = matches!(
+            key.act,
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
+        );
+        match key.act {
             Some(Act::FocusNext | Act::FocusPrev) if prompt.replace.is_some() => {
                 prompt.on_replace = !prompt.on_replace;
                 return PromptStep::Redraw;
             }
-            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
-                if find && prompt.on_replace =>
-            {
-                return PromptStep::ReplaceOne;
-            }
-            // Набранное в поле настройки не теряется ни одним путём закрытия.
-            Some(Act::CommonCancel) if prompt.ask == PromptKind::Gitlab => {
-                return PromptStep::TypedSetting;
-            }
+            _ if accept && find && prompt.on_replace => return PromptStep::ReplaceOne,
             Some(Act::CommonCancel) => return PromptStep::Dismiss,
             Some(Act::FindSelectFound) if find => return PromptStep::SelectFound,
             // Удержание Enter не запускает поиск по проекту раз за разом.
-            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
-                if listed || !repeat || find =>
-            {
-                return PromptStep::Submit(mods.has(Mods::SHIFT));
+            _ if accept && nothing => return PromptStep::Nothing,
+            _ if accept && (listed || !key.repeat || find) => {
+                return PromptStep::Submit(key.mods.has(Mods::SHIFT));
             }
-            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound) => {
-                return PromptStep::Nothing;
-            }
-            // По вхождениям поиска в файле ходят и стрелки, и F3.
-            Some(Act::ListDown | Act::FindNext) if find => return PromptStep::Jump(1),
-            Some(Act::ListUp | Act::FindPrev) if find => return PromptStep::Jump(-1),
+            _ if accept => return PromptStep::Nothing,
             _ => {}
         }
-        // Сочетание, открывшее эту строку ввода, закрывает её.
-        if global.and_then(asked) == Some(prompt.ask) {
-            return PromptStep::Dismiss;
-        }
-        // Переключатель с Ctrl полю не нужен.
-        let act = act.filter(|_| switch.is_none());
-        match prompt.typing().key(act, text, mods) {
+        // Переключатели поиска с Alt - у `Search`, полю они не нужны.
+        let act =
+            (key.act).filter(|act| !matches!(act, Act::FindCase | Act::FindWord | Act::FindRegex));
+        match prompt.typing().key(act, key.text.as_deref(), key.mods) {
             KeyOutcome::Passed => PromptStep::Nothing,
+            KeyOutcome::Copy(cut) => PromptStep::Copy(cut),
+            KeyOutcome::Paste => PromptStep::Paste,
             KeyOutcome::Moved => PromptStep::Redraw,
             KeyOutcome::Edited => PromptStep::Refresh,
-            KeyOutcome::Copy(cut) => PromptStep::Copy(cut, prompt.typing().selected_text()),
-            KeyOutcome::Paste => PromptStep::Paste(prompt.id),
         }
     }
 
@@ -233,7 +198,7 @@ impl Prompt {
 
     /// Вставка из буфера обмена в строку ввода `id`, если она ещё открыта: первая строка
     /// текста. `false` - строка закрыта.
-    pub(crate) fn paste_typed(&mut self, id: u64, text: &str) -> bool {
+    fn paste_typed(&mut self, id: u64, text: &str) -> bool {
         let Some(prompt) = self.line_mut().filter(|prompt| prompt.id == id) else {
             return false;
         };
@@ -288,8 +253,19 @@ impl Prompt {
             .set(text.into());
     }
 
+    /// Номер открытой строки ввода и выделенное в её поле, у которого клавиши.
+    fn selection(&self) -> Option<(u64, Option<String>)> {
+        let line = self.line.as_ref()?;
+        let field = match (line.on_replace, &line.replace) {
+            (true, Some(replace)) => replace,
+            _ => &line.field,
+        };
+
+        Some((line.id, field.selected_text()))
+    }
+
     /// Вырезанное из поля строки ввода ушло в буфер обмена: выделенное стирается.
-    pub(crate) fn cut_typed(&mut self) {
+    fn cut_typed(&mut self) {
         if let Some(prompt) = self.line_mut() {
             prompt.typing().erase(true, false);
         }
@@ -302,18 +278,17 @@ mod tests {
     use crate::search::prompt::Line;
 
     fn press(finder: &mut Prompt, act: Act, mods: Mods) -> PromptStep {
-        finder.step(PromptKey {
+        let key = PromptKey {
             act: Some(act),
-            global: None,
             text: None,
             repeat: false,
             mods,
-            listed: false,
-        })
+        };
+        finder.step(&key)
     }
 
     #[test]
-    fn find_prompt_keys_walk_found_and_close() {
+    fn find_prompt_keys_submit_and_close() {
         let mut finder = Prompt::default();
         let none = Mods::NONE;
         assert_eq!(
@@ -321,16 +296,14 @@ mod tests {
             PromptStep::Nothing
         );
         finder.replace_line(Line::new(PromptKind::Find, "a".into()));
-        let down = press(&mut finder, Act::ListDown, none);
-        assert_eq!(down, PromptStep::Jump(1));
         let shift = Mods::SHIFT;
-        assert_eq!(
-            press(&mut finder, Act::FindPrev, shift),
-            PromptStep::Jump(-1)
-        );
         assert_eq!(
             press(&mut finder, Act::ListOpenAside, shift),
             PromptStep::Submit(true)
+        );
+        assert_eq!(
+            press(&mut finder, Act::FindSelectFound, none),
+            PromptStep::SelectFound
         );
         assert_eq!(
             press(&mut finder, Act::CommonCancel, none),

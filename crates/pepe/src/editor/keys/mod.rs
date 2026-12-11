@@ -100,7 +100,7 @@ mod tests {
         crate::app::tests::opened(&mut app, 0);
         press(&mut app, "Ctrl+F");
         app.parts.prompt.type_in("foo");
-        app.refresh();
+        crate::app::tests::retyped(&mut app);
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
         let place = |app: &mut App, cursor| {

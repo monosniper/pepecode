@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
+use pepe_ui::keys::{Act, Mods};
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::search::prompt::Prompt;
@@ -36,12 +37,24 @@ pub(crate) enum PromptMsg {
     Close(Ticket),
     /// Открытая строка закрыта: спросившему - `Dismissed`.
     Dismiss,
+    /// Нажатие у поля открытой строки (слой `Prompt`).
+    Key(PromptKey),
     /// Клавиши - полю открытой строки поиска в файле (`field`) или тексту под ней.
     KeysTo { field: bool },
     /// Поле замены строки поиска открыто или закрыто; спросившему - `Typing` с `with`.
     ToggleReplace,
     /// Ответ `Board`: копия или вставка в поле строки.
     Answered(Ticket, crate::app::Answer),
+}
+
+/// Нажатие у поля строки ввода: действие раскладки в контексте строки, набранный текст,
+/// автоповтор, модификаторы.
+#[derive(Debug)]
+pub(crate) struct PromptKey {
+    pub(crate) act: Option<Act>,
+    pub(crate) text: Option<String>,
+    pub(crate) repeat: bool,
+    pub(crate) mods: Mods,
 }
 
 impl Message for PromptMsg {

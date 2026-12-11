@@ -358,6 +358,24 @@ pub(crate) fn finder_page(geometry: &Geometry) -> usize {
     paint::grep_rows(geometry.scale as f32, geometry.pane.0.height)
 }
 
+/// Строк списка окошка строки ввода: поиска файла посреди области текста панели с клавишами
+/// или веток (`branches`) под заголовком окна `screen`; `count` - строк в списке.
+pub(crate) fn hits_page(
+    geometry: &Geometry,
+    screen: Screen,
+    branches: bool,
+    count: usize,
+) -> usize {
+    let scale = geometry.scale as f32;
+    match branches {
+        true => {
+            let height = (screen.height as usize).saturating_sub(geometry.title.height);
+            paint::branches_rows(scale, height, count)
+        }
+        false => paint::files_rows(scale, geometry.pane.0.height, usize::MAX),
+    }
+}
+
 /// Строк дерева в панели файлов: её высота без шапки (`head` - она есть) и подвала.
 pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let scale = geometry.scale as f32;
