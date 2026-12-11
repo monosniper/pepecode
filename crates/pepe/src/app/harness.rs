@@ -146,6 +146,10 @@ mod bench {
         /// номер запуска и сообщение.
         servers: Vec<(usize, fake::Replies)>,
         said: VecDeque<(u64, serde_json::Value)>,
+        /// Номер запуска подложного сервера, который слышал последним: его говорит `Harness::say`.
+        speaker: Option<u64>,
+        /// Корень проекта обстановки: им заменяется `<проект>` в сказанном подложным сервером.
+        root: Option<PathBuf>,
     }
 
     impl Rig {
@@ -205,7 +209,8 @@ mod bench {
         use super::with;
 
         /// Ответы подложного сервера: на запрос метода - `result`, на уведомление метода -
-        /// сообщение сервера целиком; запрос без ответа в списке ждёт.
+        /// сообщение сервера целиком; запрос без ответа в списке ждёт. `<проект>` в строках
+        /// значений - корень проекта обстановки.
         #[derive(Clone, Debug, Default)]
         pub(crate) struct Replies(Vec<(&'static str, Value)>);
 
@@ -256,7 +261,23 @@ mod bench {
                 Some(asked) => json!({"jsonrpc": "2.0", "id": asked, "result": value}),
                 None => value.clone(),
             };
-            with(|rig| rig.said.push_back((id, said)));
+            with(|rig| {
+                rig.speaker = Some(id);
+                rig.said.push_back((id, placed(rig, &said)));
+            });
+        }
+
+        /// `said` с корнем проекта обстановки вместо `<проект>`.
+        pub(super) fn placed(rig: &super::Rig, said: &Value) -> Value {
+            let Some(root) = &rig.root else {
+                return said.clone();
+            };
+            let root = serde_json::to_string(&root.display().to_string()).expect("строка в JSON");
+            let text = said
+                .to_string()
+                .replace(super::PROJECT, root.trim_matches('"'));
+
+            serde_json::from_str(&text).expect("сказанное с корнем - JSON")
         }
     }
 
@@ -700,6 +721,8 @@ mod bench {
                     abandoned: Vec::new(),
                     servers: self.servers.clone(),
                     said: VecDeque::new(),
+                    speaker: None,
+                    root: None,
                 }),
                 project: None,
                 config,
@@ -849,6 +872,7 @@ mod bench {
                 self.project = Some(dir);
             }
             let root = self.project.as_ref().map(|dir| dir.to_path_buf());
+            self.rig.as_mut().expect("прогон").root = root.clone();
             let settings = self.config.as_ref().map(|dir| dir.join("settings.conf"));
             let at = |path: &str| match path {
                 SETTINGS => settings.clone().expect("файл настроек обстановки"),
@@ -970,6 +994,16 @@ mod bench {
                 });
             }
             panic!("подложной сервер не умолкает");
+        }
+
+        /// Подложной сервер, слышавший последним, говорит `message` сейчас (`<проект>` - корень
+        /// проекта обстановки): корень `reply(Servers, "Reply")`, как у `replies`.
+        pub fn say(&mut self, message: serde_json::Value) {
+            let rig = self.rig.as_mut().expect("прогон");
+            let id = rig.speaker.expect("подложной сервер ещё ничего не слышал");
+            let said = fake::placed(rig, &message);
+            rig.said.push_back((id, said));
+            self.replies();
         }
 
         /// Окно получило фокус: корень `fact(Цикл, "Focused")`.

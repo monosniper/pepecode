@@ -139,7 +139,7 @@ const SYNONYMS: &[(&str, &str)] = &[
 /// храповик по файлу (К6), растёт по задачам.
 const TRANSLATED: &[&str] = &[
     "Texts", "Panes", "History", "Guard", "Layout", "Config", "Files", "Keymap", "Popup", "Search",
-    "Disk", "Talk", "Need", "Hints", "Vcs", "FileOps", "Notice", "Busy", "Diag", "Nav",
+    "Disk", "Talk", "Need", "Hints", "Vcs", "FileOps", "Notice", "Busy", "Diag", "Nav", "Servers",
 ];
 
 /// Тип заморозки -> файл его объявления (от `crates/pepe/src`). `Part` и `Answer` генерирует
@@ -244,7 +244,7 @@ const ORDER: &[&str] = &[
 const DONE: &[&str] = &[
     "Т0", "Р1", "Т1а", "Т1д", "Т1е", "Т1б", "Т1г", "Т1ж", "Т1в", "Т15а", "Т17а", "Т2а", "Т2б", "Т3а",
     "Т3б", "Т20а", "Т19а", "Т19в", "Т16а", "Т11а", "Т19б", "Т16б", "Т24а", "Т4а", "Т12б", "Т7б", "Т9а", "Т4б", "Т17б",
-    "Т13", "Т6а", "Т9в", "Т18а", "Т11б", "Т10", "Т8", "Т5",
+    "Т13", "Т6а", "Т9в", "Т18а", "Т11б", "Т10", "Т8", "Т5", "Т7а",
 ];
 
 /// Компоненты с приватным полем в `Parts` (К15), растёт по задачам.
@@ -344,14 +344,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К10", "Board", 1),
     ("К10", "Mouse", 1),
     ("К10", "Session", 1),
-    ("К11", "crates/pepe/src/scenarios/c10.rs::TRACE", 1),
-    ("К11", "crates/pepe/src/scenarios/c11.rs::TRACE_1", 1),
     ("К11", "crates/pepe/src/scenarios/c11.rs::TRACE_2", 1),
-    ("К11", "crates/pepe/src/scenarios/c11.rs::TRACE_3", 1),
-    ("К11", "crates/pepe/src/scenarios/c11.rs::TRACE_4", 1),
-    ("К11", "crates/pepe/src/scenarios/c13.rs::TRACE_1", 1),
-    ("К11", "crates/pepe/src/scenarios/c13.rs::TRACE_2", 1),
-    ("К11", "crates/pepe/src/scenarios/c14.rs::TRACE", 1),
     ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_1", 1),
     ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_2", 1),
     ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_4", 1),
@@ -548,6 +541,9 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "Search::peek_release crates/pepe/src/app/route/pointer.rs", 1),
     ("К6", "Search::set_files crates/pepe/src/app/route/prompt_lists.rs", 1),
     ("К6", "Search::take_peek_at crates/pepe/src/app/route/grep.rs", 1),
+    ("К6", "Servers::cancel crates/pepe/src/chrome/popup/mod.rs", 1),
+    ("К6", "Servers::close_file crates/pepe/src/app/route/file_ops.rs", 1),
+    ("К6", "Servers::put crates/pepe/src/app/route/text.rs", 1),
     ("К6", "Texts::apply crates/pepe/src/app/route/edit.rs", 1),
     ("К6", "Texts::apply crates/pepe/src/app/route/pointer.rs", 2),
     ("К6", "Texts::bar_touched crates/pepe/src/app/route/pointer.rs", 1),
