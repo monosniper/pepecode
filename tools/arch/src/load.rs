@@ -1,6 +1,6 @@
 //! Замороженные списки: константы `frozen.rs` (разбор `syn`), блоки 3.11 `frozen` и `types`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use syn::{Expr, Item, Lit};
@@ -103,6 +103,8 @@ pub struct Frozen {
     pub measure: Vec<(String, Vec<String>, String)>,
     pub modules: Vec<(String, String)>,
     pub places: BTreeMap<String, String>,
+    /// Типы `код bebc3d6` (`CODE`): на своём месте из `places` они - лист замыкания К13.
+    pub code: BTreeSet<String>,
     pub chains: Vec<String>,
     pub order: Vec<String>,
     pub done: Vec<String>,
@@ -230,6 +232,7 @@ impl Frozen {
             measure: Vec::new(),
             modules: pairs("MODULES"),
             places: pairs("PLACES").into_iter().collect(),
+            code: pairs("CODE").into_iter().map(|(name, _)| name).collect(),
             chains: strings("CHAINS"),
             order: strings("ORDER"),
             done: strings("DONE"),

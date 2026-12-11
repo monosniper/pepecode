@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::lang::hints::msg::HintsMsg;
+use crate::lsp::language_servers::PendingRequest;
 
 #[test]
 fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
@@ -65,7 +66,13 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         symbols: true,
         ..Default::default()
     };
-    crate::lsp::language_servers::tests::serving(&mut app, abilities);
+    let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+    // Сервер узнаёт текст - вопрос `Hints` о структуре, ждавший его, уходит ему.
+    crate::app::tests::opened(&mut app, 0);
+    let (server, ids) = crate::lsp::language_servers::tests::asked(&app, &command, |asked| {
+        matches!(asked, PendingRequest::Symbols(..))
+    });
+    let id = ids[0];
     let range = |from: (usize, usize), to: (usize, usize)| {
         serde_json::json!({"start": {"line": from.0, "character": from.1},
                            "end": {"line": to.0, "character": to.1}})
@@ -74,10 +81,10 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
     let answer = serde_json::json!([{"name": "A", "kind": 5, "range": class,
         "selectionRange": class, "children": [
             {"name": "b", "kind": 6, "range": method, "selectionRange": method}]}]);
-    let answer = serde_json::from_value(answer).unwrap();
-    let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-    let (file, revision) = (buffer.path().to_owned(), buffer.revision());
-    app.answered_symbols(file, revision, Some(answer));
+    app.server_replied(
+        server,
+        serde_json::json!({"jsonrpc": "2.0", "id": id, "result": answer}),
+    );
     let inside = Cursor { line: 5, column: 8 };
     let place = Command::Place {
         cursor: inside,
@@ -117,7 +124,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
         chevron.place.left >= outer.right && chevron.place.right <= inner.left,
         "{chevron:?} {outer:?} {inner:?}"
     );
-    app.crumb_clicked(0);
+    app.send(HintsMsg::Crumb(0));
     assert_eq!(
         crate::app::tests::tab(&app, 0).cursor(),
         Cursor { line: 1, column: 0 }

@@ -15,7 +15,7 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Silent, screen};
+pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
 pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};

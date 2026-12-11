@@ -117,7 +117,9 @@ impl App {
             paint::Target::Fold(line) => {
                 return self.fold_click(text_click::fold_span(editor, &decor, line));
             }
-            paint::Target::Doc(line) => self.toggle_doc(line),
+            paint::Target::Doc(line) => {
+                self.send(crate::lang::hints::msg::HintsMsg::ToggleDoc(line))
+            }
             paint::Target::Plate(line) => return self.fold_click(text_click::folded(editor, line)),
             _ => return false,
         }

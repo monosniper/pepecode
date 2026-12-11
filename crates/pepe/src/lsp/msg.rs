@@ -18,11 +18,13 @@ use crate::lsp::language_servers::{Places, Servers};
 #[derive(Debug)]
 pub(crate) enum ServersMsg {
     /// Вопрос серверу языка о тексте `(question.file, question.revision)`; `scan` - только
-    /// серверу, закончившему первый скан проекта.
+    /// серверу, закончившему первый скан проекта. `fresh` - право второго ответа: ответил
+    /// известным из кэша - свежий ответ сервера, если он другой, иначе отказ.
     Ask {
         question: Box<Question>,
         scan: bool,
         asker: Asker<Servers>,
+        fresh: Option<Asker<Servers>>,
     },
     /// Ответ `Need` о сервере языка.
     Answered(Ticket, crate::app::Answer),
@@ -94,6 +96,10 @@ pub(crate) enum Kind {
     Signature(Call),
     /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
     Fixes(Vec<lsp_types::Diagnostic>),
+    /// Подсказок в коде этих строк.
+    Inlays(Range<usize>),
+    /// Структуры файла.
+    Symbols,
 }
 
 /// Слово текста: строка, начало и конец в символах.
@@ -122,9 +128,9 @@ pub(crate) enum ServersAnswer {
     Completed(PathBuf, u64, Option<CompletionResponse>),
     /// Параметры вызова у места.
     Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),
-    #[expect(dead_code, reason = "подсказки в коде - Т9в")]
+    /// Подсказки в коде строк файла.
     Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
-    #[expect(dead_code, reason = "структура файла - Т9в")]
+    /// Структура файла.
     Symbols(PathBuf, u64, Option<DocumentSymbolResponse>),
     #[expect(dead_code, reason = "исправления - Т10")]
     Fixes(FixesQuery, Vec<CodeActionOrCommand>),

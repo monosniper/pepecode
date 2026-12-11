@@ -229,6 +229,12 @@ fn signature(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn docs(raw: bool, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::Docs { raw });
+
+    true
+}
+
 fn hide_signature(fx: &mut Fx<Keymap>) -> bool {
     fx.to(HintsMsg::HideSignature);
 
@@ -477,6 +483,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::CodeNextChange) => return change(1, fx),
         Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
+        Some(Act::DocsRaw) => return docs(true, fx),
+        Some(Act::DocsRendered) => return docs(false, fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -516,7 +524,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 12] = [
+const EDITOR_OLD: [Act; 10] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -525,8 +533,6 @@ const EDITOR_OLD: [Act; 12] = [
     Act::CodeImplementation,
     Act::CodeUsages,
     Act::CodeFixes,
-    Act::DocsRaw,
-    Act::DocsRendered,
     Act::NavBack,
     Act::NavForward,
 ];

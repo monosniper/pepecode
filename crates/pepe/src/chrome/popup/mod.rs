@@ -514,8 +514,7 @@ mod tests {
     /// Правая кнопка в показанном тексте.
     fn menu(h: &mut Harness) {
         let at = (10.0, 10.0);
-        let (pointed, docs) = (None, None);
-        h.send(Part::Mouse, TextsMsg::ContextMenu { at, pointed, docs });
+        h.send(Part::Mouse, TextsMsg::ContextMenu { at, pointed: None });
     }
 
     /// Пункт меню действий делает то же, что его сочетание.
