@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::app::{Event, FileEvent};
+use crate::app::{Event, Msg};
+use crate::files::msg::FilesMsg;
 
 use super::*;
 
@@ -51,7 +52,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .recv_timeout(left)
             .expect("фоновая работа не закончилась")
         {
-            Event::File(FileEvent::Listed(dir, Ok(entries), _)) => app.dir_listed(dir, entries),
+            Event::Reply(msg @ Msg::Files(_)) => app.send(msg),
             Event::Lang(event) => app.on_lang(event),
             _ => {}
         }
@@ -89,7 +90,10 @@ fn screenshot() {
     app.show_panel();
     let dirs: Vec<PathBuf> = UNFOLDED.iter().map(|dir| root.join(dir)).collect();
     app.parts.files.unfold_later(dirs.clone());
-    app.list(root.clone(), true);
+    app.send(FilesMsg::List {
+        dir: root.clone(),
+        quiet: true,
+    });
     for name in TABS {
         app.parts
             .tabs

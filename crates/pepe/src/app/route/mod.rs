@@ -48,8 +48,6 @@ impl App {
         match event {
             FileEvent::Loaded(Ok(buffer)) => self.show(buffer),
             FileEvent::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
-            FileEvent::Listed(dir, Ok(entries), _) => self.dir_listed(dir, entries),
-            FileEvent::Listed(_, Err(message), _) => return self.fail(message),
             FileEvent::Disk(paths, lost) => return self.disk_changed(paths, lost),
             FileEvent::Rechecked(path, state, outcome) => {
                 return self.rechecked(path, state, outcome);

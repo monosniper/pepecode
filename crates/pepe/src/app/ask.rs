@@ -27,6 +27,13 @@ pub(crate) struct By {
     part: Part,
 }
 
+impl By {
+    /// Обязательство взял `part`.
+    pub(crate) fn is(&self, part: Part) -> bool {
+        self.part == part
+    }
+}
+
 /// Ответа нет: тип ответа компонента, которого не спрашивают.
 #[derive(Debug)]
 pub(crate) enum Never {}
@@ -38,7 +45,7 @@ pub(crate) trait Message: Debug + Send + Sized + 'static {
 }
 
 /// Билеты, ждущие ответа, и что спрашивающий помнит о каждом.
-#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1б"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1в"))]
 #[derive(Debug)]
 pub(crate) struct Pending<T>(HashMap<Ticket, T>);
 
@@ -48,7 +55,7 @@ impl<T> Default for Pending<T> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1б"))]
+#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1в"))]
 impl<T> Pending<T> {
     pub(crate) fn wait(&mut self, ticket: Ticket, ask: T) {
         self.0.insert(ticket, ask);

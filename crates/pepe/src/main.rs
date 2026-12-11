@@ -16,6 +16,7 @@ mod lsp;
 mod measure;
 mod platform;
 mod project;
+mod scenarios;
 mod search;
 mod vcs;
 mod viewers;

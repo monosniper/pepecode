@@ -2,6 +2,9 @@
 
 use crate::app::ask::Never;
 use crate::paint::Tone;
+use msg::NoticeMsg;
+
+pub(crate) mod msg;
 
 #[derive(Debug, Default)]
 pub(crate) struct Notice {
@@ -32,11 +35,14 @@ impl Notice {
 
 impl crate::app::Component for Notice {
     const PART: crate::app::Part = crate::app::Part::Notice;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = NoticeMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        match msg {
+            NoticeMsg::Fail(text) => self.show(text, Tone::Error),
+        }
+        fx.redraw();
     }
 
     fn on_fact(

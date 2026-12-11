@@ -546,7 +546,7 @@ mod tests {
     use crate::app::effect::{Keep, Reply};
     use crate::app::tests::{text, with_tab};
     use crate::app::{Event, Fx};
-    use crate::chrome::{busy::Busy, busy::Work, status::BackgroundWork};
+    use crate::chrome::{busy::Busy, busy::msg::BusyMsg, status::BackgroundWork};
     use crate::editor::pointer::Mouse;
 
     fn fall_in_mouse(app: &mut App) {
@@ -651,7 +651,7 @@ mod tests {
     fn effects_keep_their_order_and_tickets_are_new() {
         let (mut app, _events) = with_tab("a.rs", "");
         let mut fx = Fx::<Busy>::new(0);
-        fx.to(Work::Start(BackgroundWork::Saving));
+        fx.to(BusyMsg::Start(BackgroundWork::Saving));
         fx.redraw();
         fx.fact(Fact::Reset(Part::Mouse));
         let (first, _) = fx.ask::<Mouse>();
@@ -661,7 +661,7 @@ mod tests {
         assert_eq!(fx.by(), ask::by(Part::Busy));
         let kinds: Vec<&str> = (fx.steps.iter())
             .map(|step| match step {
-                Step::Effect(Effect::To(Msg::Busy(Work::Start(_)))) => "to",
+                Step::Effect(Effect::To(Msg::Busy(BusyMsg::Start(_)))) => "to",
                 Step::Effect(Effect::Redraw) => "redraw",
                 Step::Effect(Effect::Fact(Fact::Reset(Part::Mouse), Audience::All)) => "reset",
                 Step::Legacy(..) => "legacy",
@@ -679,12 +679,12 @@ mod tests {
         app.within(
             |parts| &mut parts.busy,
             |_, fx| {
-                let lost = Work::Start(BackgroundWork::Saving);
+                let lost = BusyMsg::Start(BackgroundWork::Saving);
                 fx.background("проба отказа", || panic!("поток упал"), lost);
             },
         );
         let reply = events.recv_timeout(Duration::from_secs(10));
-        let lost = Work::Start(BackgroundWork::Saving);
+        let lost = BusyMsg::Start(BackgroundWork::Saving);
         assert!(matches!(reply, Ok(Event::Reply(Msg::Busy(work))) if work == lost));
         assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     }
@@ -695,14 +695,15 @@ mod tests {
         app.within(
             |parts| &mut parts.busy,
             |_, fx| {
-                let job = |reply: Reply<Busy>| reply.last(Work::Set(BackgroundWork::Saving, true));
-                let lost = Work::Start(BackgroundWork::Opening);
+                let job =
+                    |reply: Reply<Busy>| reply.last(BusyMsg::Set(BackgroundWork::Saving, true));
+                let lost = BusyMsg::Start(BackgroundWork::Opening);
                 fx.stream("проба ответа", job, lost, Keep::JoinOnExit);
             },
         );
         app.fuse.join_threads();
         let replies: Vec<Event> = events.try_iter().collect();
-        let answer = Work::Set(BackgroundWork::Saving, true);
+        let answer = BusyMsg::Set(BackgroundWork::Saving, true);
         assert!(matches!(&replies[..], [Event::Reply(Msg::Busy(work))] if *work == answer));
     }
 

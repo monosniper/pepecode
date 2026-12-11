@@ -7,6 +7,7 @@ pub(crate) mod file_moves;
 pub(crate) mod file_ops;
 pub(crate) mod file_undo;
 pub(crate) mod files_panel;
+pub(crate) mod msg;
 pub(crate) mod panel_view;
 pub(crate) mod save;
 pub(crate) mod save_and_close;

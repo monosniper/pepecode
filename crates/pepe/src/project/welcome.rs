@@ -7,7 +7,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use crate::app::{Effect, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
-    chrome::{busy::Work, status::BackgroundWork},
+    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
     editor::Tabs,
     files::Files,
     paint,
@@ -73,7 +73,7 @@ impl Session {
                 if std::mem::replace(&mut self.choosing, true) {
                     return;
                 }
-                fx.push(Effect::Busy(Work::Start(BackgroundWork::Choosing)));
+                fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Choosing)));
                 fx.legacy_background(|| {
                     Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder()))
                 });

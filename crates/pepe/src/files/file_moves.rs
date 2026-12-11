@@ -2,12 +2,11 @@
 //! вставить, пунктов меню и переименования. Занятые имена проверяются и разрешаются окошком,
 //! работа с диском - в фоне.
 
-use crate::app::ask::Never;
 use crate::files::Files;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use crate::files::file_undo::{Step, mark};
@@ -16,8 +15,6 @@ use crate::text::{Phrase, Text, t};
 
 /// Сдвиг призрака перетаскиваемых строк от указателя при масштабе 1.
 pub(crate) const GHOST_SHIFT: f32 = 12.0;
-/// Задержка над свёрнутой папкой, после которой она раскрывается.
-const UNFOLD: Duration = Duration::from_millis(600);
 /// Наибольший учитываемый шаг прокрутки у края, в секундах.
 pub(crate) const SCROLL_STEP: f64 = 0.05;
 
@@ -290,60 +287,6 @@ impl Files {
         let first = drag.paths.first()?;
 
         Some((crate::infra::util::name(first), drag.paths.len()))
-    }
-}
-
-/// Имя срока в трассе.
-const UNFOLD_DEADLINE: &str = "раскрытие папки под протяжкой";
-
-impl crate::app::Component for crate::files::Files {
-    const PART: crate::app::Part = crate::app::Part::Files;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
-    }
-
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
-
-        (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE))
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
-            return;
-        };
-        let row = (self.tree.nodes().iter()).position(|node| node.path == path);
-        if let Some(dir) = row.and_then(|row| self.tree.toggle(row)) {
-            fx.push(crate::app::Effect::ListDir(dir.to_owned()));
-        }
-        fx.redraw();
-    }
-
-    /// Протяжка строк отменяется.
-    fn reset_after_panic(&mut self) {
-        (self.drag, self.seek) = (None, None);
     }
 }
 

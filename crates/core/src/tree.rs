@@ -21,6 +21,7 @@ pub fn is_outside_project(path: &Path, root: &Path) -> bool {
 }
 
 /// Запись каталога, прочитанная с диска.
+#[derive(Debug)]
 pub struct Entry {
     pub name: OsString,
     pub dir: bool,

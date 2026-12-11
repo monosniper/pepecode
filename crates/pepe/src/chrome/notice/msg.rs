@@ -1,0 +1,16 @@
+//! Сообщения `Notice`: что показать в строке статуса.
+
+use crate::app::ask::{Message, Ticket};
+
+/// Сообщение строке статуса.
+#[derive(Debug)]
+pub(crate) enum NoticeMsg {
+    /// Ошибка: красным со значком.
+    Fail(String),
+}
+
+impl Message for NoticeMsg {
+    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}

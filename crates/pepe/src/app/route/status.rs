@@ -65,7 +65,7 @@ impl App {
 impl App {
     /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
     pub(crate) fn begin(&mut self, work: BackgroundWork) {
-        self.send(crate::chrome::busy::Work::Start(work));
+        self.send(crate::chrome::busy::msg::BusyMsg::Start(work));
     }
 
     /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.

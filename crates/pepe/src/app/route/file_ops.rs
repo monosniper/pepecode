@@ -42,7 +42,10 @@ impl App {
             let dirs = std::iter::once(self.parts.files.tree().root().to_owned())
                 .chain(open.map(|node| node.path.clone()))
                 .collect();
-            self.list_all(dirs);
+            self.within(
+                |parts| &mut parts.files,
+                |files, fx| files.list_all(dirs, fx),
+            );
         }
         let tabs: Vec<usize> = (0..self.parts.tabs.len()).collect();
         self.recheck_all(&tabs);
@@ -160,7 +163,10 @@ impl App {
             .take_while(|dir| dir.starts_with(root))
             .find(|dir| shown(dir));
         if let Some(dir) = nearest.map(Path::to_owned) {
-            self.list_all(vec![dir]);
+            self.within(
+                |parts| &mut parts.files,
+                |files, fx| files.list_all(vec![dir], fx),
+            );
         }
     }
 
@@ -360,7 +366,7 @@ impl App {
                 if !self.parts.files.tree().nodes()[row].open
                     && let Some(dir) = self.parts.files.fold(row)
                 {
-                    self.list(dir, false);
+                    self.send(crate::files::msg::FilesMsg::List { dir, quiet: false });
                 }
                 self.parts.files.select(row);
                 // Под каталогом - строки поля и ошибки.

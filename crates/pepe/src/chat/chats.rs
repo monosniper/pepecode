@@ -14,7 +14,7 @@ use crate::chat::{self, Chat, ChatUpdate};
 use crate::text::{Text, t};
 use crate::{
     app::Event,
-    chrome::{busy::Work, status::BackgroundWork},
+    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
     search::prompt::Hit,
 };
 
@@ -242,7 +242,10 @@ impl Talk {
     /// Подпись в строке статуса, пока хоть один чат занят ходом.
     fn update_busy_label(&mut self, fx: &mut Fx<Talk>) {
         let chatting = self.chats.values().any(|(_, turns)| *turns > 0);
-        fx.push(Effect::Busy(Work::Set(BackgroundWork::Chatting, chatting)));
+        fx.push(Effect::Busy(BusyMsg::Set(
+            BackgroundWork::Chatting,
+            chatting,
+        )));
     }
 }
 
@@ -257,7 +260,7 @@ fn list_chats(fx: &mut Fx<Talk>) {
     let Some(home) = chat::home() else {
         return;
     };
-    fx.push(Effect::Busy(Work::Start(BackgroundWork::Searching)));
+    fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Searching)));
     fx.legacy_background(move || {
         let files = fs::read_dir(home).into_iter().flatten().flatten();
         let mut chats: Vec<_> = files

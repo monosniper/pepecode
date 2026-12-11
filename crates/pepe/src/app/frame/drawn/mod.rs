@@ -88,7 +88,7 @@ fn project(
             dir,
         })
         .collect();
-    app.dir_listed(dir.to_path_buf(), entries);
+    crate::app::tests::listed(&mut app, &dir, entries);
     for name in tabs {
         let path = match name.starts_with('/') {
             true => name.into(),

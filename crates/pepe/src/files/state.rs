@@ -5,15 +5,19 @@ use crate::app::ask::Never;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
-use pepe_core::Tree;
+use pepe_core::{Entry, Tree};
 
-use crate::app::PANEL_WIDTH;
+use crate::app::{Fx, Keep, PANEL_WIDTH, Reply};
+use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
+use crate::files::files_panel::read;
+use crate::files::msg::FilesMsg;
 use crate::files::save::Stamp;
+use crate::infra::guard::NOTICE;
 use crate::platform::Watcher;
 
 /// Действия с файлами: что создаётся или удаляется, отметки диска, вопросы о переменах на диске.
@@ -95,6 +99,10 @@ pub(crate) struct Files {
     pub(super) found: Option<PathBuf>,
     /// Слежка за каталогами дерева и вкладок.
     pub(super) watcher: Option<Watcher>,
+    /// Каталоги, которые читаются: номер чтения и начинало ли оно знак работы.
+    listing: HashMap<PathBuf, (u64, bool)>,
+    /// Номер последнего чтения каталога.
+    reads: u64,
 }
 
 impl Default for Files {
@@ -109,6 +117,8 @@ impl Default for Files {
             seek: None,
             found: None,
             watcher: None,
+            listing: HashMap::new(),
+            reads: 0,
         }
     }
 }
@@ -196,6 +206,224 @@ impl Files {
     }
 }
 
+/// Задержка над свёрнутой папкой, после которой она раскрывается.
+const UNFOLD: Duration = Duration::from_millis(600);
+/// Имя срока в трассе.
+const UNFOLD_DEADLINE: &str = "раскрытие папки под протяжкой";
+/// Имена потоков чтения в трассе.
+const LIST_THREAD: &str = "чтение каталога";
+const LIST_ALL_THREAD: &str = "чтение каталогов";
+
+impl Files {
+    /// Номер нового чтения каталога `dir`: прежнее его чтение устаревает, его знак работы
+    /// гаснет.
+    fn read_number(&mut self, dir: PathBuf, loud: bool, fx: &mut Fx<Files>) -> u64 {
+        self.reads += 1;
+        if let Some((_, true)) = self.listing.insert(dir, (self.reads, loud)) {
+            let by = fx.by();
+            fx.to(BusyMsg::End {
+                work: BackgroundWork::Listing,
+                by,
+            });
+        }
+
+        self.reads
+    }
+
+    /// Читает каталог `dir` в фоне, ответ - `Listed`; `quiet` - без знака работы, нечитаемый
+    /// каталог - пустой.
+    fn list(&mut self, dir: PathBuf, quiet: bool, fx: &mut Fx<Files>) {
+        let seq = self.read_number(dir.clone(), !quiet, fx);
+        if !quiet {
+            let by = fx.by();
+            fx.to(BusyMsg::Begin {
+                work: BackgroundWork::Listing,
+                by,
+            });
+        }
+        let lost = FilesMsg::Listed {
+            dir: dir.clone(),
+            seq,
+            entries: Err(NOTICE.to_owned()),
+            loud: !quiet,
+        };
+        let job = move || {
+            let entries = match read(&dir) {
+                Err(_) if quiet => Ok(Vec::new()),
+                read => read.map_err(|error| format!("{}: {error}", dir.display())),
+            };
+            FilesMsg::Listed {
+                dir,
+                seq,
+                entries,
+                loud: !quiet,
+            }
+        };
+        fx.background(LIST_THREAD, job, lost);
+    }
+
+    /// Перечитывает каталоги `dirs` одним потоком, молча: каждый приходит своим `Listed`.
+    pub(crate) fn list_all(&mut self, dirs: Vec<PathBuf>, fx: &mut Fx<Files>) {
+        let reads: Vec<(PathBuf, u64)> = (dirs.into_iter())
+            .map(|dir| (dir.clone(), self.read_number(dir, false, fx)))
+            .collect();
+        let Some((dir, seq)) = reads.first().cloned() else {
+            return;
+        };
+        // ponytail: упавший поток гасит только первое чтение, остальные ждут следующего.
+        let lost = FilesMsg::Listed {
+            dir,
+            seq,
+            entries: Err(NOTICE.to_owned()),
+            loud: false,
+        };
+        let job = move |reply: Reply<Files>| {
+            let mut reads = reads.into_iter().peekable();
+            while let Some((dir, seq)) = reads.next() {
+                let entries = Ok(read(&dir).unwrap_or_default());
+                let listed = FilesMsg::Listed {
+                    dir,
+                    seq,
+                    entries,
+                    loud: false,
+                };
+                if reads.peek().is_none() {
+                    return reply.last(listed);
+                }
+                reply.send(listed);
+            }
+        };
+        fx.stream(LIST_ALL_THREAD, job, lost, Keep::Detach);
+    }
+
+    /// Ответ потока чтения: устаревший отбрасывается, ошибка - в строку статуса, строки - в
+    /// дерево.
+    fn listed(
+        &mut self,
+        dir: PathBuf,
+        seq: u64,
+        entries: Result<Vec<Entry>, String>,
+        loud: bool,
+        fx: &mut Fx<Files>,
+    ) {
+        // Каталог прочитали заново или чтения сброшены.
+        if self.listing.get(&dir).map(|&(at, _)| at) != Some(seq) {
+            return;
+        }
+        self.listing.remove(&dir);
+        if loud {
+            let by = fx.by();
+            fx.to(BusyMsg::End {
+                work: BackgroundWork::Listing,
+                by,
+            });
+        }
+        match entries {
+            Ok(entries) => self.put(&dir, entries, fx),
+            Err(message) if loud => fx.to(NoticeMsg::Fail(message)),
+            Err(_) => {}
+        }
+    }
+
+    /// Строки прочитанного каталога `dir` встают в дерево; свёрнутый, пока читался, - ничего.
+    fn put(&mut self, dir: &Path, entries: Vec<Entry>, fx: &mut Fx<Files>) {
+        let Some(unread) = self.tree.list(dir, entries) else {
+            return;
+        };
+        for dir in unread {
+            self.list(dir, true, fx);
+        }
+        // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
+        self.watch(dir);
+        self.unfold(fx);
+        // Строк могло стать меньше, чем над областью просмотра дерева.
+        self.scroller.stop();
+        // мост: Т17а
+        fx.legacy("страница дерева", |app| {
+            let page = app.tree_page();
+            app.parts.files.scroll_rows(0.0, page);
+            app.seek_in_tree();
+        });
+    }
+
+    /// Каталог `dir` прочитан со строками `entries`, как ответ потока.
+    #[cfg(test)]
+    pub(crate) fn listed_now(&mut self, dir: &Path, entries: Vec<Entry>, fx: &mut Fx<Files>) {
+        self.put(dir, entries, fx);
+    }
+
+    /// Каталоги, ждущие раскрытия, которые уже есть в дереве, раскрываются и читаются молча.
+    pub(crate) fn unfold(&mut self, fx: &mut Fx<Files>) {
+        let nodes = self.tree.nodes();
+        let unfold = &mut self.unfold;
+        let rows: Vec<usize> = (0..nodes.len())
+            .filter(|&row| {
+                let node = &nodes[row];
+                node.dir && !node.open && unfold.remove(&node.path)
+            })
+            .collect();
+        for row in rows {
+            if let Some(dir) = self.tree.toggle(row).map(Path::to_owned) {
+                self.list(dir, true, fx);
+            }
+        }
+    }
+}
+
+impl crate::app::Component for Files {
+    const PART: crate::app::Part = crate::app::Part::Files;
+    type Msg = FilesMsg;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        match msg {
+            FilesMsg::List { dir, quiet } => self.list(dir, quiet, fx),
+            FilesMsg::Listed {
+                dir,
+                seq,
+                entries,
+                loud,
+            } => self.listed(dir, seq, entries, loud, fx),
+        }
+    }
+
+    fn on_fact(&mut self, _: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {}
+
+    fn layers(&self) -> crate::app::Layers {
+        crate::app::Layers::default()
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, _: &mut Fx<Self>) {}
+
+    /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
+
+        (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE))
+    }
+
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
+            return;
+        };
+        let row = (self.tree.nodes().iter()).position(|node| node.path == path);
+        if let Some(dir) = row.and_then(|row| self.tree.toggle(row).map(Path::to_owned)) {
+            self.list(dir, false, fx);
+        }
+        fx.redraw();
+    }
+
+    /// Протяжка строк и чтения каталогов отменяются; корень и дерево остаются.
+    fn reset_after_panic(&mut self) {
+        (self.drag, self.seek) = (None, None);
+        self.listing.clear();
+    }
+}
+
 impl crate::app::Component for FileOps {
     const PART: crate::app::Part = crate::app::Part::FileOps;
     type Msg = crate::app::Silent<Self>;
@@ -238,5 +466,49 @@ impl crate::app::Component for FileOps {
     /// Ошибка поля имени и выбор кнопки вопроса забываются; отметки диска и отмена остаются.
     fn reset_after_panic(&mut self) {
         (self.error, self.answer_at) = (None, None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::chrome::{busy::Busy, notice::Notice, status::BackgroundWork};
+    use crate::files::Files;
+
+    /// Проект со свёрнутым каталогом; клавиши у дерева, каталог раскрыт, его чтение ждёт.
+    fn reading(steps: impl Fn(&mut Harness)) -> Harness {
+        scenario!(
+            Files,
+            scene: |s: Scene| s.project(&[("src/a.txt", "а"), ("b.txt", "б")]),
+            steps: |h| {
+                h.key("Alt+1");
+                h.key("Down");
+                h.key("Right");
+                steps(h);
+            },
+        )
+    }
+
+    #[test]
+    fn reset_after_panic_drops_reads_and_their_work() {
+        let h = reading(|h| {
+            h.panic_in(Part::Files, Step::Msg("Listed"));
+            h.run(Part::Files, super::LIST_THREAD);
+        });
+        assert!(!h.view::<Busy>().has(BackgroundWork::Listing));
+        // Корень и дерево целы; каталог раскрыт без строк.
+        let files: &Files = h.view();
+        assert_eq!(files.tree().nodes().len(), 2);
+        assert!(files.listing.is_empty());
+        h.copies_agree();
+    }
+
+    #[test]
+    fn lost_read_fails_into_the_status_and_ends_its_work() {
+        let h = reading(|h| h.lose(Part::Files, super::LIST_THREAD));
+        assert!(!h.view::<Busy>().has(BackgroundWork::Listing));
+        let notice = h.view::<Notice>().text();
+        assert_eq!(notice, Some(crate::infra::guard::NOTICE));
+        assert!(h.view::<Files>().listing.is_empty());
     }
 }
