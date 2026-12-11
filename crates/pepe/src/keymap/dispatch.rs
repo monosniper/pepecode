@@ -8,6 +8,7 @@ use super::{Dispatch, Keymap, msg::Press, parent};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
+    chrome::popup::msg::{MenuKey, PopupMsg},
     config::msg::ConfigMsg,
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
@@ -97,13 +98,20 @@ impl Dispatch for Keymap {
         editor(&press, layers, cx, fx);
     }
 
-    /// Действие, выбранное в меню действий: пункты меню текста и дерева - старым путём.
-    fn act(&self, act: Act, context: Context, fx: &mut Fx<Keymap>) {
-        // мост: Т19в
-        fx.legacy("пункт меню", move |app| match context {
-            Context::Tree => app.tree_action(act),
-            _ => app.text_action(act),
-        });
+    /// Действие, выбранное не клавишей (меню действий): строка таблицы слоя контекста, как у
+    /// нажатия этого действия без модификаторов.
+    fn act(&self, act: Act, context: Context, cx: &Cx, fx: &mut Fx<Keymap>) {
+        let press = Press {
+            stroke: None,
+            modifier: false,
+            text: None,
+            repeat: false,
+            act: Some(act),
+        };
+        match context {
+            Context::Tree => tree(&press, Layers::default(), cx, fx),
+            _ => editor(&press, Layers::default(), cx, fx),
+        };
     }
 }
 
@@ -118,12 +126,10 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording
-        | Layer::Keys
-        | Layer::Completion
-        | Layer::Modal
-        | Layer::Menu
-        | Layer::Prompt => old(Some(layer), press, below, fx),
+        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Modal | Layer::Prompt => {
+            old(Some(layer), press, below, fx)
+        }
+        Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek | Layer::PromptList | Layer::Signature if cancel => {
             old(Some(layer), press, below, fx)
         }
@@ -158,6 +164,20 @@ fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) 
     let press = press.clone();
     // мост: Т21б
     fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
+
+    true
+}
+
+/// Клавиша открытого списка - ему.
+fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PopupMsg::Key(MenuKey {
+        act: press.act,
+        stroke: press.stroke,
+        text: press.text.clone(),
+        repeat: press.repeat,
+        held: press.held(Mods::CTRL) || press.held(Mods::ALT),
+        shift: press.held(Mods::SHIFT),
+    }));
 
     true
 }

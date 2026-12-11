@@ -447,12 +447,18 @@ pub(crate) mod tests {
         app.key(pressed);
     }
 
-    /// Выбрана строка `row` видимого списка (без неё - выбранная), как щелчком или Enter.
+    /// Выбрана строка `row` видимого списка щелчком (без неё - выбранная).
     pub(crate) fn choose_row(app: &mut App, row: Option<usize>) {
-        app.within(
-            |parts| &mut parts.popup,
-            |popup, fx| popup.choose(row, false, fx),
-        );
+        match row {
+            Some(row) => app.send(crate::chrome::popup::msg::PopupMsg::Press {
+                spot: crate::paint::PopupSpot::Row(row),
+                aside: false,
+            }),
+            None => app.within(
+                |parts| &mut parts.popup,
+                |popup, fx| popup.choose(None, false, fx),
+            ),
+        }
     }
 
     /// Открытый список снят без выбора, как Esc.

@@ -8,10 +8,10 @@
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
 | `Show` | `menu: MenuView { at: Anchor, over_window: bool, tall: bool, completing: bool, filter: Option<u8> }, items: Vec<Item>, asker: Asker<Popup>` (меню с данными: строки - у спрашивающего) | Panes (вкладка), Session (проекты, недавние), Disk (кодировки), Nav (места), Diag (исправления), Hints (дополнение) | C24, C4, C10, C12, C13 |
-| `Offer` | `menu: MenuView, acts: Vec<Act>, context: Context` (меню действий: вопроса нет, выбор - `KeymapMsg::Act`) | Texts (меню текста), Files (меню дерева, "+") | C24 |
+| `Offer` | `menu: MenuView, acts: Vec<Act>, on: Vec<Act>, context: Context` (меню действий: вопроса нет, выбор - `KeymapMsg::Act`; `on` - включённые переключатели, подпись - выключить) | Texts (меню текста), Files (меню дерева, "+") | C24 |
 | `Reload` | `ticket: Ticket, items: Vec<Item>` (открыто меню этого билета - строки заменены; иначе ничего; `filter` нет: отметки вида в шапке `Popup` переключает сам, отвечая `Filter`) | Session, Nav | C24, C10 |
-| `Key` | `MenuKey { act: Option<Act>, text: Option<String>, repeat: bool, held: bool, shift: bool }` | Keymap (слой `Menu`/`Completion`) | C24 |
-| `Press` | `PopupSpot` | Mouse | C24 |
+| `Key` | `MenuKey { act: Option<Act>, stroke: Option<Stroke>, text: Option<String>, repeat: bool, held: bool, shift: bool }` (`stroke` - цифра вида мест, И77) | Keymap (слой `Menu`/`Completion`) | C24 |
+| `Press` | `spot: PopupSpot, aside: bool` (`aside` - Shift, Р1) | Mouse | C24 |
 | `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints; Session (меню недавнего после `Forget`, И76); Chrome (окошко до Т19б, И76) | C24 |
 | `Wheel` | `WheelInput` | Mouse | C24 |
 | `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |

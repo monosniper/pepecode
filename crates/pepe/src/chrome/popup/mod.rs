@@ -7,10 +7,11 @@ mod view;
 use pepe_ui::keys::Act;
 
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part};
-use crate::chrome::menu::{Kind, Menu};
+use crate::chrome::menu::{Kind, Menu, keys::MenuStep};
 use crate::keymap::msg::KeymapMsg;
+use crate::paint;
 use crate::text::{Text, t};
-use msg::{Item, PopupAnswer, PopupMsg};
+use msg::{Item, MenuKey, PopupAnswer, PopupMsg};
 
 /// Всплывающий список и что о нём помнится до закрытия редактора.
 #[derive(Debug, Default)]
@@ -35,9 +36,11 @@ impl Component for Popup {
             PopupMsg::Offer {
                 menu,
                 acts,
+                on,
                 context,
             } => {
-                let items = acts.iter().map(|&act| item(act, cx)).collect();
+                let items = acts.iter().map(|&act| item(act, on.contains(&act), cx));
+                let items = items.collect();
                 self.open(Menu::shown(menu, items, Kind::Acts { acts, context }), fx);
             }
             PopupMsg::Reload { ticket, items } => {
@@ -48,6 +51,13 @@ impl Component for Popup {
                     fx.redraw();
                 }
             }
+            PopupMsg::Key(key) => self.key(key, fx),
+            PopupMsg::Press { spot, aside } => match spot {
+                paint::PopupSpot::Filter(bit) => self.filter(bit, fx),
+                paint::PopupSpot::Forget(row) => self.forget(row, fx),
+                paint::PopupSpot::Row(row) => self.choose(Some(row), aside, fx),
+                paint::PopupSpot::Name => {}
+            },
             PopupMsg::Close => self.close(true, fx),
         }
     }
@@ -131,16 +141,21 @@ impl Popup {
                 fx.answer(asker, PopupAnswer::Chosen { item, aside });
             }
             (Kind::Asked(asker), None) => fx.answer(asker, PopupAnswer::Dismissed),
-            (kind, _) => {
-                if matches!(kind, Kind::Completion(_)) {
-                    cancel_completion(fx);
+            (Kind::Completion(completing), item) => {
+                cancel_completion(fx);
+                if item.is_some() {
+                    let menu = Menu {
+                        kind: Kind::Completion(completing),
+                        ..menu
+                    };
+                    // мост: Т9б
+                    fx.legacy("вариант дополнения", move |app| {
+                        app.insert_completion(menu, row)
+                    });
                 }
-                let menu = Menu { kind, ..menu };
-                // мост: Т19в
-                fx.legacy("пункт списка", move |app| {
-                    app.choose_item(menu, row, aside)
-                });
             }
+            (kind, Some(item)) => old_list(kind, item, aside, fx),
+            (_, None) => {}
         }
     }
 
@@ -155,9 +170,64 @@ impl Popup {
         }
     }
 
+    /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные
+    /// закрывают.
+    fn key(&mut self, key: MenuKey, fx: &mut Fx<Self>) {
+        match self.menu_key(key) {
+            MenuStep::Redraw => fx.redraw(),
+            MenuStep::ToggleUsage(bit) => self.filter(bit, fx),
+            MenuStep::Forget(row) => self.forget(row, fx),
+            MenuStep::Choose(aside) => self.choose(None, aside, fx),
+            MenuStep::Close => self.close(true, fx),
+            MenuStep::Nothing => {}
+        }
+    }
+
+    /// Вид мест `bit` в списке использований скрыт или возвращён.
+    fn filter(&mut self, bit: usize, fx: &mut Fx<Self>) {
+        if self.toggle_usage(bit) {
+            fx.redraw();
+        }
+    }
+
     /// Номер открытого списка: новый список - новый номер.
     pub(crate) fn opened(&self) -> Option<u64> {
         self.menu.as_ref().map(|_| self.opened)
+    }
+}
+
+/// Выбрана строка `item` списка старого пути: место, кодировка, исправление.
+fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
+    match kind {
+        Kind::Places { mut places, .. } if item < places.len() => {
+            let (path, place) = places.swap_remove(item);
+            // мост: Т8
+            fx.legacy("место списка", move |app| {
+                app.open_place(path, place, aside)
+            });
+        }
+        kind @ (Kind::Encoding(_) | Kind::Encodings { .. }) => {
+            // мост: Т4а
+            fx.legacy("кодировка", move |app| match kind {
+                Kind::Encoding(path) => app.encodings_menu(path, item == 0),
+                Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
+                    (Some(&encoding), true) => app.reread_in(path, encoding),
+                    (Some(&encoding), false) => app.save_in(path, encoding),
+                    (None, _) => {}
+                },
+                _ => {}
+            });
+        }
+        Kind::Fixes(asking, mut list) if item < list.len() => {
+            let fix = list.swap_remove(item);
+            // мост: Т10
+            fx.legacy("исправление", move |app| app.fix(asking, fix));
+        }
+        Kind::Places { .. }
+        | Kind::Fixes(..)
+        | Kind::Acts { .. }
+        | Kind::Asked(_)
+        | Kind::Completion(_) => {}
     }
 }
 
@@ -175,9 +245,12 @@ fn cancel_completion(fx: &mut Fx<Popup>) {
     });
 }
 
-/// Строка меню действия `act`: подпись и клавиша действия раскладки, которое оно повторяет.
-fn item(act: Act, cx: &Cx) -> Item {
+/// Строка меню действия `act`: подпись и клавиша действия раскладки, которое оно повторяет;
+/// `on` - переключатель включён.
+fn item(act: Act, on: bool, cx: &Cx) -> Item {
     let (text, key) = match act {
+        Act::ViewWrap if on => (t(Text::NoWrapLines), act),
+        Act::ViewWrap => (t(Text::WrapLines), act),
         Act::GitBlame => ("Git Blame", act),
         Act::EditCut => (t(Text::Cut), act),
         Act::EditCopy => (t(Text::Copy), act),

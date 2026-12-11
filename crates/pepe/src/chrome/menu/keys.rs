@@ -1,11 +1,11 @@
 //! Клавиши открытого всплывающего списка: быстрый поиск по строкам, выбор строки, виды мест,
 //! удаление недавнего проекта; список дополнения.
 
-use pepe_ui::keys::{Act, KeyName, Stroke};
+use pepe_ui::keys::{Act, KeyName};
 
 use super::{FEW, Kind, Menu};
 use crate::{
-    chrome::popup::Popup,
+    chrome::popup::{Popup, msg::MenuKey},
     lang::completion::{Pick, pick},
 };
 
@@ -23,17 +23,6 @@ pub(crate) enum MenuStep {
     Close,
     /// Клавиша не о списке.
     Nothing,
-}
-
-/// Клавиша открытого списка: действие раскладки, сочетание и набранный текст.
-pub(crate) struct MenuKey<'a> {
-    pub(crate) act: Option<Act>,
-    pub(crate) stroke: Option<Stroke>,
-    pub(crate) text: Option<&'a str>,
-    pub(crate) repeat: bool,
-    /// Зажаты Ctrl или Alt.
-    pub(crate) held: bool,
-    pub(crate) shift: bool,
 }
 
 impl Popup {
@@ -71,7 +60,7 @@ impl Popup {
                 false => MenuStep::Forget(menu.picked),
             };
         }
-        if let Some(step) = typed(menu, act, text, held) {
+        if let Some(step) = typed(menu, act, text.as_deref(), held) {
             return step;
         }
         let count = menu.count();
@@ -213,11 +202,11 @@ mod tests {
     use super::*;
     use crate::chrome::popup::msg::Item;
 
-    fn press(act: Option<Act>, text: Option<&str>) -> MenuKey<'_> {
+    fn press(act: Option<Act>, text: Option<&str>) -> MenuKey {
         MenuKey {
             act,
             stroke: None,
-            text,
+            text: text.map(String::from),
             repeat: false,
             held: false,
             shift: false,
