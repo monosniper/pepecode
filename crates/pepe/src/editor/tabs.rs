@@ -1,7 +1,6 @@
 //! Вкладки: открытие файла и чтение его в фоне, переключение и закрытие, раскладка вкладок по
 //! рядам и их прокрутка.
 
-use crate::app::ViewEvent;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
@@ -10,29 +9,7 @@ use std::{
 
 use pepe_core::Editor;
 
-use crate::{app::Event, editor::commands::reveal, viewers::ViewKind};
-use crate::{paint, viewers::picture};
-
-/// Картинка файла `path` вместо текста; PDF и архив читает `Viewers` своими потоками.
-pub(crate) fn read_view(path: &Path, proxy: &crate::app::Proxy) {
-    if ViewKind::of(path) == ViewKind::Picture {
-        let _ = proxy.send_event(Event::View(ViewEvent::PictureDecoded(
-            path.to_owned(),
-            picture::open(path),
-        )));
-    }
-}
-
-/// Кадр-превью и сведения о видео `path`; `read` - файл прочитался. Событие `Video` приходит
-/// на каждое чтение видео: оно закрывает работу `ReadingVideoFrame`.
-pub(crate) fn read_frame(path: PathBuf, read: bool, proxy: &crate::app::Proxy) {
-    let (frame, info) = match read.then(|| crate::viewers::video::open(&path)) {
-        Some(Ok((frame, info))) => (Ok(frame), info),
-        Some(Err(error)) => (Err(error), String::new()),
-        None => (Err(String::new()), String::new()),
-    };
-    let _ = proxy.send_event(Event::View(ViewEvent::Video(path, frame, info)));
-}
+use crate::{editor::commands::reveal, paint};
 
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
 /// сеанса, стоящей в нём дальше неё; остальные - в конец.

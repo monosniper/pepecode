@@ -85,14 +85,6 @@ impl App {
         self.notify(notice, Tone::Error);
     }
 
-    /// Итог работы владельца: ошибка - в строку статуса, без неё - новый кадр.
-    pub(crate) fn report(&mut self, failure: Option<String>) {
-        match failure {
-            Some(failure) => self.fail(failure),
-            None => self.redraw(),
-        }
-    }
-
     /// Сообщает о сделанном: с галочкой.
     pub(crate) fn done(&mut self, notice: String) {
         self.notify(notice, Tone::Done);

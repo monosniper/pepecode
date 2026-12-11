@@ -1,23 +1,20 @@
 //! Маршрутизация к вкладкам: открытие, показ, закрытие, порядок, прокрутка полосы.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
-    app::{App, Event, FileEvent, screen},
-    chrome::status::BackgroundWork,
+    app::{App, screen},
     config::settings,
     editor::{
         panes::msg::{Closing, PanesMsg, Pick},
-        tabs::{read_frame, read_view, tab_row, tab_top},
+        tabs::{tab_row, tab_top},
         texts::msg::{How, TextsMsg},
     },
-    files::disk::save::stamp,
     frame::derive::{layout, other_layout, scale},
     paint,
     text::{Text, t},
-    viewers::ViewKind,
 };
 
 impl App {
@@ -34,33 +31,6 @@ impl App {
             path,
             at: None,
             how,
-        });
-    }
-
-    /// Файл вкладки картинки, видео, PDF или архива `path` изменился на диске: вид читается
-    /// заново тем же путём, что при открытии.
-    pub(crate) fn reread_view(&mut self, path: PathBuf) {
-        if matches!(ViewKind::of(&path), ViewKind::Pdf | ViewKind::Archive(_)) {
-            let again = path.clone();
-            self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| viewers.read(again, fx),
-            );
-        }
-        let video = ViewKind::of(&path) == ViewKind::Video;
-        if video {
-            self.begin(BackgroundWork::ReadingVideoFrame);
-        }
-        let proxy = self.proxy.clone();
-        crate::infra::guard::spawn("чтение вида", move || {
-            let _ = proxy.send_event(Event::File(FileEvent::StampRead(
-                path.clone(),
-                stamp(&path),
-            )));
-            read_view(&path, &proxy);
-            if video {
-                read_frame(path, true, &proxy);
-            }
         });
     }
 

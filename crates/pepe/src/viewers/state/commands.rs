@@ -1,6 +1,6 @@
-//! Вход просмотрщиков: листание и доезд PDF и архива в обеих панелях, переход по миниатюре,
-//! распаковка, ответы потоков чтения вида. Место вида - `Cx.geometry`, ширина знака -
-//! `Cx.measure`.
+//! Вход просмотрщиков: масштаб и протяжка картинки, проигрыватель видео, листание и доезд PDF
+//! и архива в обеих панелях, переход по миниатюре, распаковка, ответы потоков чтения вида. Место
+//! вида - `Cx.geometry`, ширина знака - `Cx.measure`.
 
 use std::{
     path::{Path, PathBuf},
@@ -17,23 +17,22 @@ use crate::{
         notice::msg::NoticeMsg,
         status::BackgroundWork,
     },
-    editor::{
-        keys::scroll_lines,
-        scroll::WheelInput,
-        tabs::{read_frame, read_view},
-    },
-    paint::{self, Area, Rect, Zoom},
+    editor::{keys::scroll_lines, scroll::WheelInput},
+    paint::{self, Area, Rect, ZoomButton},
     text::Phrase,
     viewers::{
         View, ViewKind, archive,
         msg::{Format, Listing, Pane, ViewTarget, ViewersMsg},
         pdf,
         pdf_viewer::{ARROW, Frame, PdfPart, part_at, pdf_size, strip_size},
+        picture::{self, Picture},
+        picture_viewer::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
+        video,
         view::pdf_frame,
     },
 };
 
-use super::Viewers;
+use super::{Viewers, lacking};
 
 /// Шаг доезда прокрутки: кадр за кадром.
 const GLIDE_EVERY: Duration = Duration::from_millis(16);
@@ -67,8 +66,21 @@ impl Viewers {
     pub(super) fn command(&mut self, msg: ViewersMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             ViewersMsg::Act(act) => self.act(act, cx, fx),
-            ViewersMsg::Press { target } => self.press(target, cx, fx),
+            ViewersMsg::Press { target, at } => self.press(target, at, cx, fx),
+            ViewersMsg::Pan { at } => {
+                if let Some((from, path)) = self.pan.replace(at).zip(self.shown.clone()) {
+                    let shift = (at.0 - from.0, at.1 - from.1);
+                    self.zoom(path, ZoomOp::Pan(shift), cx, fx);
+                }
+            }
             ViewersMsg::Wheel { pane, at, wheel } => self.wheel(pane, at, wheel, cx, fx),
+            ViewersMsg::Decoded { path, picture } => {
+                if let Some(failure) = self.picture_decoded(path, picture) {
+                    fx.to(NoticeMsg::Fail(failure));
+                }
+                fx.redraw();
+            }
+            ViewersMsg::Video { path, frame, info } => self.video_read(path, frame, info, fx),
             ViewersMsg::PdfOpened { path, read, pages } => self.pdf_read(path, read, pages, fx),
             ViewersMsg::PdfPage { path, job, picture } => {
                 if self.pdf_page(&path, job, picture) {
@@ -87,25 +99,86 @@ impl Viewers {
     /// Открыт или перечитывается файл `path`: вид картинки, PDF, архива читается потоком; у
     /// видео до кадра-превью на месте вида надпись о ходе.
     pub(crate) fn read(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
-        let video = match ViewKind::of(&path) {
-            ViewKind::Text => return,
-            ViewKind::Archive(format) => return self.read_archive(path, format, fx),
-            ViewKind::Pdf => return self.read_pdf(path, fx),
-            kind => kind == ViewKind::Video,
+        match ViewKind::of(&path) {
+            ViewKind::Text => {}
+            ViewKind::Archive(format) => self.read_archive(path, format, fx),
+            ViewKind::Pdf => self.read_pdf(path, fx),
+            ViewKind::Picture => {
+                self.views.entry(path.clone()).or_insert(View::Reading);
+                let lost = ViewersMsg::Decoded {
+                    path: path.clone(),
+                    picture: Err(Phrase::ReadFailed(&path.display()).to_string()),
+                };
+                let job = move || {
+                    let picture = picture::open(&path);
+                    ViewersMsg::Decoded { path, picture }
+                };
+                fx.background("чтение картинки", job, lost);
+            }
+            ViewKind::Video => {
+                self.views.entry(path.clone()).or_insert(View::Frame(None));
+                *self.frames.entry(path.clone()).or_default() += 1;
+                fx.to(BusyMsg::Begin {
+                    work: BackgroundWork::ReadingVideoFrame,
+                    by: fx.by(),
+                });
+                let lost = ViewersMsg::Video {
+                    path: path.clone(),
+                    frame: Err(Phrase::ReadFailed(&path.display()).to_string()),
+                    info: String::new(),
+                };
+                let job = move || {
+                    let (frame, info) = match video::open(&path) {
+                        Ok((frame, info)) => (Ok(frame), info),
+                        Err(error) => (Err(error), String::new()),
+                    };
+                    ViewersMsg::Video { path, frame, info }
+                };
+                fx.background("кадр видео", job, lost);
+            }
+        }
+    }
+
+    /// Пришёл кадр видео `path`: работа кадра кончилась; вкладка закрыта - отброшен; ошибка -
+    /// в строку статуса и вопрос о недостающей программе.
+    fn video_read(
+        &mut self,
+        path: PathBuf,
+        frame: Result<Picture, String>,
+        info: String,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(count) = self.frames.get_mut(&path) else {
+            return;
         };
-        if video {
-            self.views.insert(path.clone(), View::Frame(None));
-            fx.to(BusyMsg::Begin {
+        *count -= 1;
+        if *count == 0 {
+            self.frames.remove(&path);
+        }
+        fx.to(BusyMsg::End {
+            work: BackgroundWork::ReadingVideoFrame,
+            by: fx.by(),
+        });
+        let Some(failure) = self.video(path.clone(), frame, info) else {
+            return fx.redraw();
+        };
+        fx.to(NoticeMsg::Fail(failure));
+        lacking(
+            &["ffprobe", "ffmpeg"],
+            Purpose::Video,
+            Again::Reread(path),
+            fx,
+        );
+    }
+
+    /// Вкладка видео `path` закрылась: идущие чтения его кадра больше не ждут.
+    pub(super) fn framed(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        for _ in 0..self.frames.remove(path).unwrap_or_default() {
+            fx.to(BusyMsg::End {
                 work: BackgroundWork::ReadingVideoFrame,
                 by: fx.by(),
             });
         }
-        fx.spawn("чтение вида", move |proxy| {
-            read_view(&path, &proxy);
-            if video {
-                read_frame(path, true, &proxy);
-            }
-        });
     }
 
     /// Архив встаёт видом сразу (формат - по имени), список содержимого читается потоком.
@@ -165,17 +238,18 @@ impl Viewers {
         }
     }
 
-    /// Действие `act` слоя `Viewer` - о показанном архиве или PDF: распаковка архива, листание
-    /// архива и документа.
+    /// Действие `act` слоя `Viewer` - о показанном виде: масштаб картинки, распаковка архива,
+    /// листание архива и документа.
     pub(crate) fn takes(&self, act: Act) -> bool {
         let Some(path) = self.shown.as_deref() else {
             return false;
         };
         let scrolls = scroll_lines(Some(act), 1.0, 1.0).is_some();
 
-        match (self.archive(path).is_some(), self.pdf(path).is_some()) {
-            (true, _) => scrolls || act == Act::ArchiveUnpack,
-            (_, true) => scrolls,
+        match self.views.get(path) {
+            Some(View::Picture(_)) => zoom_key(act).is_some(),
+            Some(View::Archive(_)) => scrolls || act == Act::ArchiveUnpack,
+            Some(View::Pdf(_)) => scrolls,
             _ => false,
         }
     }
@@ -195,12 +269,16 @@ impl Viewers {
         Some(pdf_frame(area, scale, cx.measure.cell_width(scale)))
     }
 
-    /// Клавиша слоя `Viewer` у показанного вида: Enter распаковывает архив, стрелки, страницы,
-    /// начало и конец листают список архива или документ PDF.
+    /// Клавиша слоя `Viewer` у показанного вида: `+`, `-`, `0` масштабируют картинку, Enter
+    /// распаковывает архив, стрелки, страницы, начало и конец листают список архива или
+    /// документ PDF.
     fn act(&mut self, act: Act, cx: &mut Cx, fx: &mut Fx<Self>) {
         let Some(path) = self.shown.clone() else {
             return;
         };
+        if let Some(op) = zoom_key(act).filter(|_| self.picture(&path).is_some()) {
+            return self.zoom(path, op, cx, fx);
+        }
         if act == Act::ArchiveUnpack {
             return self.unpack(path, fx);
         }
@@ -226,12 +304,29 @@ impl Viewers {
         }
     }
 
-    /// Нажатие на цель вида показанной вкладки: распаковка, миниатюра страницы PDF.
-    fn press(&mut self, target: ViewTarget, cx: &mut Cx, fx: &mut Fx<Self>) {
+    /// Нажатие на цель вида показанной вкладки: проигрыватель, масштаб и начало протяжки
+    /// картинки, распаковка, миниатюра страницы PDF.
+    fn press(&mut self, target: ViewTarget, at: (f64, f64), cx: &mut Cx, fx: &mut Fx<Self>) {
         let Some(path) = self.shown.clone() else {
             return;
         };
         match target {
+            ViewTarget::Play | ViewTarget::Player if self.playable(&path) => {
+                if let Err(error) = crate::platform::open(path.as_os_str()) {
+                    fx.to(NoticeMsg::Fail(error));
+                }
+            }
+            ViewTarget::Play | ViewTarget::Player => {}
+            ViewTarget::Zoom(button) => {
+                let op = match button {
+                    ZoomButton::Out => ZoomOp::By(1.0 / STEP, None),
+                    ZoomButton::Toggle => ZoomOp::Toggle,
+                    ZoomButton::In => ZoomOp::By(STEP, None),
+                    ZoomButton::Fit => ZoomOp::Fit,
+                };
+                self.zoom(path, op, cx, fx);
+            }
+            ViewTarget::Picture => self.pan = Some(at),
             ViewTarget::Unpack => self.unpack(path, fx),
             ViewTarget::Thumb(page) => {
                 let frame = Self::frame(Pane::Own, cx);
@@ -242,7 +337,8 @@ impl Viewers {
         }
     }
 
-    /// Колесо над видом панели `pane`: архив листается, у PDF - часть под точкой `at`.
+    /// Колесо над видом панели `pane`: картинка и SVG предпросмотра масштабируются вокруг точки
+    /// `at`, архив листается, у PDF - часть под точкой.
     fn wheel(
         &mut self,
         pane: Pane,
@@ -254,6 +350,18 @@ impl Viewers {
         let (Some(path), Some((area, scale))) = (self.path_in(pane), sheet(pane, cx)) else {
             return;
         };
+        let picture = self
+            .views
+            .get(&path)
+            .is_none_or(|view| view.as_picture().is_some());
+        if pane == Pane::Own && picture {
+            if let WheelInput::Push(lines) | WheelInput::Drag(lines) = wheel {
+                let at = (at.0 - area.left as f64, at.1 - area.top as f64);
+                let op = ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at));
+                self.zoom(path, op, cx, fx);
+            }
+            return;
+        }
         let moved = match (self.archive(&path).is_some(), self.pdf(&path).is_some()) {
             (true, _) => self.archive_wheel(&path, wheel, archive_page(area, scale), cx.now),
             (_, true) => {
@@ -300,10 +408,12 @@ impl Viewers {
         let failed = listing.is_err();
         self.archive_listed(&path, listing, target);
         if let Some((program, extension)) = archive::program(&path, format).filter(|_| failed) {
-            // мост: Т7б
-            fx.legacy("нехватка", move |app| {
-                app.lacking(program, Purpose::Archive(extension), Again::Reread(path));
-            });
+            lacking(
+                &[program],
+                Purpose::Archive(extension),
+                Again::Reread(path),
+                fx,
+            );
         }
         fx.redraw();
     }
@@ -316,20 +426,16 @@ impl Viewers {
         let Some((program, extension)) = archive::program(&path, format) else {
             return self.start_unpacking(path, fx);
         };
-        // мост: Т7б
-        fx.legacy("нехватка", move |app| {
-            let again = Again::Unpack(path.clone());
-            if !app.lacking(program, Purpose::Archive(extension), again) {
-                let start = |viewers: &mut Viewers, fx: &mut Fx<Viewers>| {
-                    viewers.start_unpacking(path, fx);
-                };
-                app.within(|parts| &mut parts.viewers, start);
-            }
-        });
+        lacking(
+            &[program],
+            Purpose::Archive(extension),
+            Again::Unpack(path),
+            fx,
+        );
     }
 
     /// Распаковка архива `path` начинается в фоне; уже идёт - ничего.
-    pub(crate) fn start_unpacking(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
+    fn start_unpacking(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         let Some(view) = self.archive_mut(&path).filter(|view| !view.unpacking) else {
             return;
         };
@@ -450,10 +556,33 @@ impl Viewers {
         view.scroll.step(count, page, now)
     }
 
-    /// Заданный масштаб картинки файла `path`; `None` - вписана целиком.
-    pub(crate) fn set_picture_zoom(&mut self, path: &Path, zoom: Option<Zoom>) {
-        if let Some(view) = self.views.get_mut(path).and_then(View::as_picture_mut) {
-            view.zoom = zoom;
+    /// Масштаб картинки файла `path` во вкладке после `op`; у текста - масштаб SVG его
+    /// предпросмотра.
+    fn zoom(&mut self, path: PathBuf, op: ZoomOp, cx: &Cx, fx: &mut Fx<Self>) {
+        let room = sheet(Pane::Own, cx).map(|(area, _)| (area.width, area.height));
+        match self.views.get_mut(&path) {
+            Some(View::Picture(view)) => {
+                if let Some(room) = room {
+                    let spot = Spot::new(&view.picture, view.zoom, room, (0.0, 0.0));
+                    view.zoom = spot.apply(op);
+                    fx.redraw();
+                }
+            }
+            Some(_) => {}
+            // мост: Т16в
+            None => fx.legacy("масштаб предпросмотра", move |app| {
+                app.zoom_preview(op)
+            }),
+        }
+    }
+
+    /// Сделать снова: вид открытой вкладки читается заново (файл изменился на диске, поставлена
+    /// недостающая программа), распаковка начинается.
+    pub(crate) fn again(&mut self, again: Again, fx: &mut Fx<Self>) {
+        match again {
+            Again::Reread(path) if self.reads(&path) => self.read(path, fx),
+            Again::Unpack(path) => self.start_unpacking(path, fx),
+            _ => {}
         }
     }
 }

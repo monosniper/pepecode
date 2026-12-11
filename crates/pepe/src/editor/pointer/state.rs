@@ -218,14 +218,6 @@ impl Mouse {
         self.panning = Some((self.at.x, self.at.y));
     }
 
-    /// Картинку тянут: прошлая точка указателя, нынешняя становится прошлой.
-    pub(crate) fn pan(&mut self) -> Option<(f64, f64)> {
-        let last = self.panning?;
-        self.panning = Some((self.at.x, self.at.y));
-
-        Some(last)
-    }
-
     /// Кадр с подсказкой под указателем нужен к `due`.
     pub(crate) fn tip_due_by(&mut self, due: Option<Instant>) {
         self.tip_due = due;

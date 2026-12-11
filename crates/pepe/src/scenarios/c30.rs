@@ -1,8 +1,9 @@
-//! C30 "Просмотрщики": PDF и архив - `Viewers` читает вид своими потоками (`ArchiveListed`,
-//! `PdfOpened`, `PdfPage`), листает и распаковывает по `ViewersMsg::{Act, Press, Wheel}`, итог
-//! распаковки - `NoticeMsg`. Нехватка программы - мост `Need` (Т7б); клавиши слоя `Viewer` -
-//! строка старого пути `App::keyed` (Т16б, Т16в); колесо и нажатие мыши обвязка подаёт
-//! сообщением от имени `Mouse` до Т21а; картинка и видео - старым путём до Т16б.
+//! C30 "Просмотрщики": картинка, видео, PDF и архив - `Viewers` читает вид своими потоками
+//! (`Decoded`, `Video`, `ArchiveListed`, `PdfOpened`, `PdfPage`), масштабирует картинку, листает
+//! и распаковывает по `ViewersMsg::{Act, Press, Pan, Wheel}`, отказы и итог распаковки -
+//! `NoticeMsg`. Нехватка программы - мост `Need` (Т7б); клавиши слоя `Viewer` - строка старого
+//! пути `App::keyed` (Т16в); колесо и нажатие мыши обвязка подаёт сообщением от имени `Mouse` до
+//! Т21а.
 
 #[cfg(test)]
 mod tests {
@@ -14,8 +15,9 @@ mod tests {
     /// Потоки в трассе.
     const READ: &str = "открытие файла";
     const LIST: &str = "чтение архива";
+    const FRAME: &str = "кадр видео";
 
-    /// Колесо над видом: `Mouse` до Т21а - сообщение обвязки; вид картинки - Т16б.
+    /// Колесо над видом: `Mouse` до Т21а - сообщение обвязки.
     const TRACE_1: &str = r#"
 - to(Mouse, Viewers, "Wheel")
 "#;
@@ -35,8 +37,7 @@ mod tests {
         - spawn(Viewers, "распаковка")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста. Кадр видео -
-    /// поток и событие старого пути до Т16б.
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
@@ -47,9 +48,9 @@ mod tests {
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     /// - legacy("чат стенограммы")
-    /// - legacy("View")
-    ///   - reply(Viewers, "Video")
-    ///     - to(Viewers, Busy, "End")
+    /// - legacy("нехватка")
+    ///   - to(Viewers, Need, "Lacking")
+    ///     - to(Need, Popup, "Ask")
     const TRACE_3: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -61,7 +62,7 @@ mod tests {
   - to(Texts, Disk, "Stamp")
   - fact(Texts, "Opened")
     - to(Viewers, Busy, "Begin")
-    - spawn(Viewers, "чтение вида")
+    - spawn(Viewers, "кадр видео")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
     - legacy("экран настроек")
@@ -78,7 +79,10 @@ mod tests {
   - legacy("предпросмотр поиска")
   - legacy("чат стенограммы")
     - to(Цикл, Talk, "ScriptShown")
-- legacy("View")
+- reply(Viewers, "Video")
+  - to(Viewers, Busy, "End")
+  - to(Viewers, Notice, "Fail")
+  - legacy("нехватка")
 "#;
 
     /// Показан `.png`.
@@ -92,9 +96,9 @@ mod tests {
         s.project(&[("a.7z", ""), ("b.zip", "")]).open("a.7z")
     }
 
-    /// Показан `.txt`, видео не открыто.
+    /// Показан `.txt`, видео не открыто; ffprobe и ffmpeg нет.
     fn video(s: Scene) -> Scene {
-        s.project(&[("a.txt", "а"), ("clip.mp4", "")]).open("a.txt")
+        (s.project(&[("a.txt", "а"), ("clip.mp4", "")]).open("a.txt")).tools(&[])
     }
 
     fn open(h: &mut Harness, name: &str) {
@@ -128,7 +132,7 @@ mod tests {
         scenario!(C30, scene: archive, steps: steps).expect_trace(TRACE_2);
     }
 
-    /// Открытие не открытого `.mp4`.
+    /// Открытие не открытого `.mp4` без ffmpeg.
     #[test]
     fn trace_3() {
         let steps = |h: &mut Harness| {
@@ -149,6 +153,19 @@ mod tests {
             h.late_reply(held);
         };
         scenario!(C30, scene: archive, steps: closed);
+    }
+
+    /// Кадр видео пришёл после закрытия его вкладки: отброшен, работа кадра погасла с вкладкой.
+    #[test]
+    fn frame_of_a_closed_video_is_dropped() {
+        let closed = |h: &mut Harness| {
+            open(h, "clip.mp4");
+            let held = h.hold(Part::Viewers, FRAME);
+            let path = h.path("clip.mp4");
+            h.send(Part::Guard, TextsMsg::Drop(vec![path]));
+            h.late_reply(held);
+        };
+        scenario!(C30, scene: video, steps: closed);
     }
 
     /// `Viewers` упал на Enter: виды забыты и читаются заново по повтору `Resynced`.

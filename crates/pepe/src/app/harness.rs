@@ -677,7 +677,6 @@ mod bench {
                 Event::Search(_) => "Search",
                 Event::Lang(_) => "Lang",
                 Event::Vcs(_) => "Vcs",
-                Event::View(_) => "View",
                 Event::Lsp(_) => "Lsp",
                 Event::Claude(_) => "Claude",
                 Event::Chrome(_) => "Chrome",
