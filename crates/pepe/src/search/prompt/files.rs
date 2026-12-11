@@ -8,7 +8,7 @@ use std::{
 
 use pepe_core::Cursor;
 
-use crate::{infra::process::LOCAL, search::fuzzy, vcs::git};
+use crate::{infra::process::LOCAL, vcs::git};
 
 /// Наибольшее число файлов в списке быстрого открытия.
 pub(crate) const FILES: usize = 200;
@@ -16,43 +16,6 @@ pub(crate) const FILES: usize = 200;
 const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
 /// Больше стольких файлов обход проекта без git не собирает.
 pub(crate) const WALKED: usize = 200_000;
-
-/// Не больше `limit` имён из `names`, подходящих к набранному `typed`, лучшие первыми; при
-/// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
-/// имена файлов, близкие к набранному: возможно, в нём опечатка.
-pub(crate) fn rank<'a>(
-    names: &'a [String],
-    typed: &str,
-    typos: bool,
-    limit: usize,
-) -> Vec<&'a String> {
-    let query = fuzzy::Query::new(typed);
-    let scored = names
-        .iter()
-        .filter_map(|file| Some((query.path(file)?, file)));
-    let mut scored: Vec<_> = scored.collect();
-    if scored.is_empty() && typed.chars().count() >= 3 && typos {
-        let close = names.iter().filter_map(|file| {
-            let name = file.rsplit('/').next().unwrap_or(file);
-            let distance = fuzzy::typo_distance(typed, name)?;
-
-            Some((-(distance as i32), file))
-        });
-        scored = close.collect();
-    }
-    let order = |a: &(i32, &String), b: &(i32, &String)| {
-        (b.0.cmp(&a.0))
-            .then_with(|| a.1.len().cmp(&b.1.len()))
-            .then_with(|| a.1.cmp(b.1))
-    };
-    if scored.len() > limit {
-        scored.select_nth_unstable_by(limit, order);
-        scored.truncate(limit);
-    }
-    scored.sort_by(order);
-
-    scored.into_iter().map(|(_, file)| file).collect()
-}
 
 /// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
 /// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
@@ -170,6 +133,7 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::paint;
+    use crate::search::fuzzy::rank;
     use crate::search::prompt::msg::Hit;
     use crate::search::prompt::msg::PromptKind;
 

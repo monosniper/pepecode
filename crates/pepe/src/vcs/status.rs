@@ -2,7 +2,6 @@
 //! вопрос с задержкой после записи, изменений на диске и в `.git` (подряд идущие сливаются
 //! в один), разбор вывода `--porcelain=v2 -z`.
 
-use crate::app::ask::Never;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -12,8 +11,9 @@ use std::{
 use pepe_ui::git_status::{GitStatus, GitStatuses};
 
 use super::git;
+use super::msg::{VcsEvent, VcsMsg};
 use crate::{
-    app::{Event, Fx, VcsEvent},
+    app::{Fx, Keep, Reply},
     infra::{answers::Key, process::LOCAL},
 };
 
@@ -40,7 +40,7 @@ impl super::Vcs {
         }
     }
 
-    /// Спрашивает у git в фоновом потоке состояния файлов проекта; ответ приходит событием
+    /// Спрашивает у git в фоновом потоке состояния файлов проекта; ответ приходит итогом
     /// `Statuses`: известный - сразу, свежий - следом, если другой.
     pub(super) fn git_status(&mut self, fx: &mut Fx<super::Vcs>) {
         self.status_due = None;
@@ -52,7 +52,8 @@ impl super::Vcs {
         let root = self.root.clone();
         let key = Key::project(format!("status {}", root.display()));
         let answers = self.answers.clone();
-        fx.spawn("состояния файлов", move |proxy| {
+        let lost = VcsMsg::Done(VcsEvent::Statuses(asked, Arc::clone(&self.statuses)));
+        let job = move |reply: Reply<super::Vcs>| {
             let fetch = || {
                 let top = git::run(&root, &["rev-parse", "--show-toplevel"], LOCAL).ok()?;
                 let listed = git::run(&root, &STATUS, LOCAL).ok()?;
@@ -65,11 +66,12 @@ impl super::Vcs {
                 || Some(fetch().unwrap_or_default()),
                 |answer| {
                     let statuses = Arc::new(GitStatuses::new(&root, parse(&answer)));
-                    // Ошибка отправки означает, что цикл событий уже завершён.
-                    let _ = proxy.send_event(Event::Vcs(VcsEvent::Statuses(asked, statuses)));
+                    reply.send(VcsMsg::Done(VcsEvent::Statuses(asked, statuses)));
                 },
             );
-        });
+            reply.end();
+        };
+        fx.stream("состояния файлов", job, lost, Keep::Detach);
     }
 }
 
@@ -118,75 +120,6 @@ pub(super) fn of_letter(letter: &str) -> GitStatus {
         Some(b'R' | b'C') => GitStatus::Renamed,
         Some(b'U') => GitStatus::Conflict,
         _ => GitStatus::Modified,
-    }
-}
-
-/// Имя срока в трассе.
-const STATUS_DEADLINE: &str = "состояния файлов";
-
-impl crate::app::Component for super::Vcs {
-    const PART: crate::app::Part = crate::app::Part::Vcs;
-    type Msg = super::Git;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.receive(msg, fx);
-    }
-
-    /// Копии открытых текстов: авторы и изменённые строки едут за правками; сброшенный `Need`
-    /// на вопрос о git не ответит. Записанный файл: ответы git о нём устарели, состояния файлов -
-    /// спросить скоро; авторы строк записанного без правок - заново.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        if let crate::app::Fact::Reset(part) = fact {
-            self.needing.forget(*part);
-        }
-        self.texts_fact(fact, fx);
-        let crate::app::Fact::Saved { path, clean, .. } = fact else {
-            return;
-        };
-        self.stale(Some(std::slice::from_ref(path)));
-        self.status_soon();
-        if *clean && self.repo {
-            let path = path.clone();
-            // мост: Т13
-            fx.legacy("авторы записанного", move |app| {
-                if let Some(index) = app.parts.panes.index_of(&path) {
-                    app.ask_blame(index);
-                }
-            });
-        }
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
-    }
-
-    fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.needing.waits_on(part)
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    /// Вопрос о состояниях файлов: изменения подряд сливаются в один.
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.status_due.map(|at| (at, STATUS_DEADLINE))
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.git_status(fx);
-    }
-
-    /// Ожидание списка изменённых файлов, отложенный вопрос, чтение веток, вопрос `Need` и копии
-    /// текстов забываются (`Resynced` вернёт копии); сведения git о строках остаются.
-    fn reset_after_panic(&mut self) {
-        (self.listing_review, self.status_due, self.branching) = (false, None, false);
-        self.docs.clear();
-        self.needing = Default::default();
     }
 }
 

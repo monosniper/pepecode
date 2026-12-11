@@ -7,7 +7,7 @@ use pepe_ui::keys::{Act, Context};
 use crate::app::{Parts, component::Screen};
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
-use crate::vcs::lines as git_facts;
+use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -54,7 +54,7 @@ pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout 
     let screen = screen.into();
     let (split, scale) = (parts.layout.split(), scale(parts, screen));
     let shown = parts.texts.shown();
-    let blame = match git_facts::authors(&parts.review, shown) {
+    let blame = match parts.review.authors(shown) {
         Some(_) => split.blame_width,
         None => 0.0,
     };
@@ -332,4 +332,19 @@ pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let taken = footer + if head { footer } else { 0 };
 
     paint::tree_page(geometry.panel.height.saturating_sub(taken), scale)
+}
+
+/// Строки окошка веток: подпись и у ветки - текущая ли она (при переходе на ветку).
+pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
+    let checkout = parts.prompt.asking(&[PromptKind::Checkout]);
+
+    (parts.prompt.hits().iter())
+        .map(|hit| match &hit.aim {
+            RowTarget::Branch { name, remote } => {
+                let current = checkout && !remote && *name == parts.review.head();
+                (hit.label.clone(), Some(current))
+            }
+            _ => (hit.label.clone(), None),
+        })
+        .collect()
 }

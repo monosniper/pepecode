@@ -1,35 +1,27 @@
 //! Сведения git о тексте файла: авторы строк и строки, изменённые от ревизии просмотра, у
-//! копий открытых текстов; сдвигаются вслед за правками до нового ответа.
+//! копий открытых текстов; сдвигаются вслед за правками до нового ответа. Факты о текстах,
+//! показанном и курсоре; F7 по изменённым местам.
 
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use pepe_core::Editor;
+use pepe_core::Cursor;
 
 use crate::{
-    app::{Fact, Fx},
-    editor::texts::msg::{Doc, Held},
+    app::{Fact, Fx, Keep, Reply},
+    chrome::notice::msg::NoticeMsg,
+    editor::texts::msg::{Doc, Held, TextsMsg},
+    infra::{answers::Key, process::LOCAL},
     lang::syntax::follow::{self, moved_line},
-    vcs::{Vcs, git},
+    text::{Text, t},
+    vcs::{
+        Lines, Vcs, git,
+        msg::{VcsEvent, VcsMsg},
+    },
     viewers::ViewKind,
 };
-
-/// Сведения git о тексте открытого файла.
-#[derive(Debug, Default)]
-pub(crate) struct Lines {
-    /// Строки, изменённые от ревизии просмотра, по сведениям git.
-    changes: Arc<Vec<usize>>,
-    /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
-    blame: Option<Arc<git::Blames>>,
-    /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
-    blame_asked: u64,
-    /// Номер текста, о строках которого спрошен git.
-    blame_text: u64,
-    /// Номер текста, к которому относятся строки; `None` - текста ещё не было.
-    at: Option<u64>,
-}
 
 impl Lines {
     /// Строки едут вслед за правками копии `held`.
@@ -62,67 +54,23 @@ impl Lines {
 }
 
 impl Vcs {
-    /// Авторов строк файла `path` спросили вопросом `asked` о тексте номер `revision`; у
-    /// скрытой вкладки (`shown` ложно) прежние авторы забываются до показа.
-    pub(crate) fn blame_asked(&mut self, path: PathBuf, asked: u64, revision: u64, shown: bool) {
-        let parsed = self.lines.entry(path).or_default();
-        (parsed.blame_asked, parsed.blame_text) = (asked, revision);
-        if !shown {
-            parsed.blame = None;
-        }
-    }
-
-    /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
-    /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними по копии текста.
-    /// `true` - авторы сменились.
-    pub(crate) fn blamed(&mut self, path: &Path, asked: u64, lines: git::Blames) -> bool {
-        let held = self.docs.get(path);
-        let parsed = self.lines.entry(path.to_owned()).or_default();
-        if parsed.blame_asked != asked {
-            return false;
-        }
-        // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
-        // в каждом кадре без прохода по строкам.
-        let recorded = lines.iter().any(Option::is_some);
-        let mut fresh = Lines {
-            blame: Some(Arc::new(if recorded { lines } else { Vec::new() })),
-            at: Some(parsed.blame_text),
-            ..Lines::default()
-        };
-        if let Some(held) = held {
-            fresh.follow(held);
-        }
-        parsed.blame = fresh.blame;
-
-        true
-    }
-
-    /// Строки файла `path`, изменённые от ревизии просмотра.
-    pub(crate) fn changed_lines(&mut self, path: PathBuf, lines: Vec<usize>) {
-        self.lines.entry(path).or_default().changes = Arc::new(lines);
-    }
-
-    /// Вкладки файла `path` больше нет: копия и сведения git о его тексте забываются.
-    pub(crate) fn forget_lines(&mut self, path: &Path) {
-        self.docs.remove(path);
-        self.lines.remove(path);
-    }
-
-    /// Копии открытых текстов: сведения git едут за правками; текст без правок сменился разрывом
-    /// (перечитан с диска) - авторы строк заново; закрытый текст забыт.
+    /// Факты о текстах, показанном и курсоре: копии, авторы и изменённые строки едут за
+    /// правками; записанный или перечитанный текст - авторы заново.
     pub(super) fn texts_fact(&mut self, fact: &Fact, fx: &mut Fx<Self>) {
         match fact {
-            Fact::Opened(doc) => self.text_changed(doc, &[]),
+            Fact::Opened(doc) => {
+                self.text_changed(doc, &[]);
+                self.diff(doc.path.clone(), fx);
+            }
             Fact::Edited { doc, changes } => {
+                let new = !self.docs.contains_key(&doc.path);
                 self.text_changed(doc, changes);
-                if changes.is_empty() && !doc.dirty && self.repo {
-                    let path = doc.path.clone();
-                    // мост: Т13
-                    fx.legacy("авторы перечитанного", move |app| {
-                        if let Some(index) = app.parts.panes.index_of(&path) {
-                            app.ask_blame(index);
-                        }
-                    });
+                if new {
+                    self.diff(doc.path.clone(), fx);
+                }
+                // Разрыв без правок (перечитан с диска, переехал) - авторы заново.
+                if changes.is_empty() && !doc.dirty {
+                    self.ask_blame(&doc.path, fx);
                 }
             }
             Fact::Resynced(state) => {
@@ -134,12 +82,29 @@ impl Vcs {
                 for (doc, _) in fresh {
                     self.text_changed(doc, &[]);
                 }
+                if let Some(caret) = &state.caret {
+                    self.caret = Some((caret.path.clone(), caret.caret));
+                }
             }
             Fact::Closed { path, .. } => {
                 self.forget_lines(path);
                 fx.redraw();
             }
-            Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
+            Fact::Saved { path, clean, .. } => {
+                follow::saved(&mut self.docs, path, *clean);
+                self.stale(Some(std::slice::from_ref(path)));
+                self.status_soon();
+                if *clean {
+                    self.ask_blame(path, fx);
+                }
+            }
+            Fact::Shown { path, .. } => {
+                self.shown.clone_from(path);
+                self.blame_shown(fx);
+            }
+            Fact::Caret(caret) if !caret.peek => {
+                self.caret = Some((caret.path.clone(), caret.caret));
+            }
             _ => {}
         }
     }
@@ -151,47 +116,143 @@ impl Vcs {
             self.lines.entry(doc.path.clone()).or_default().follow(held);
         }
     }
-}
 
-/// Авторы строк показанного файла для колонки авторов: она включена и показан текст файла
-/// из репозитория. Строки, вставленные после записи, без автора.
-pub(crate) fn authors(vcs: &Vcs, shown: Option<&Editor>) -> Option<Arc<git::Blames>> {
-    if !vcs.blaming() {
-        return None;
+    /// Вкладки файла `path` больше нет: копия и сведения git о его тексте забываются.
+    pub(crate) fn forget_lines(&mut self, path: &Path) {
+        self.docs.remove(path);
+        self.lines.remove(path);
     }
-    let editor = shown?;
-    // У файла вне репозитория авторов нет: колонка для него не нужна.
-    let blames = vcs.lines.get(editor.buffer().path())?.blame.as_ref()?;
 
-    (!blames.is_empty()).then(|| blames.clone())
-}
+    /// Показанному тексту без авторов строк они нужны.
+    pub(super) fn blame_shown(&mut self, fx: &mut Fx<Self>) {
+        let Some(path) = self.shown.clone() else {
+            return;
+        };
+        if (self.lines.get(&path)).is_none_or(|known| known.blame.is_none()) {
+            self.ask_blame(&path, fx);
+        }
+    }
 
-/// Подпись строки под курсором показанного файла: кто и когда менял её последним.
-pub(crate) fn note(vcs: &Vcs, shown: Option<&Editor>) -> Option<(usize, String)> {
-    let editor = shown?;
-    let line = editor.cursor().line;
-    let blames = vcs.lines.get(editor.buffer().path())?.blame.as_ref()?;
-    let blame = blames.get(line)?.as_ref()?;
-    let date = git::date(blame.time);
+    /// Авторы строк текста `path` заново: показанный - вопрос git, скрытый - прежние забыты до
+    /// показа. О тексте с правками git не спрашивают: он знает только записанный; без
+    /// репозитория спрашивать некого.
+    fn ask_blame(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let Some(held) = self.docs.get(path) else {
+            return;
+        };
+        if !self.repo || !held.doc.supported || held.doc.dirty {
+            return;
+        }
+        let revision = held.doc.revision;
+        self.blame_question += 1;
+        let asked = self.blame_question;
+        let shown = self.shown.as_deref() == Some(path);
+        let known = self.lines.entry(path.to_owned()).or_default();
+        (known.blame_asked, known.blame_text) = (asked, revision);
+        if !shown {
+            known.blame = None;
+            return;
+        }
+        let path = path.to_owned();
+        let key = Key::file(path.clone(), "blame".into());
+        let answers = self.answers.clone();
+        let lost = VcsMsg::Done(VcsEvent::BlameReady(path.clone(), asked, Vec::new()));
+        let job = move |reply: Reply<Vcs>| {
+            // Файл вне репозитория - пустой ответ: авторов у его строк нет.
+            let fetch = || git::about(&path, &["blame", "--porcelain", "--"], LOCAL);
+            answers.answer(
+                key,
+                || Some(fetch().unwrap_or_default()),
+                |blamed| {
+                    let blamed = VcsEvent::BlameReady(path.clone(), asked, git::blame(&blamed));
+                    reply.send(VcsMsg::Done(blamed));
+                },
+            );
+            reply.end();
+        };
+        fx.stream("авторы строк", job, lost, Keep::Detach);
+    }
 
-    Some((
-        line,
-        format!("{}, {date} · {}", blame.author, blame.summary),
-    ))
-}
+    /// Ответ git о строках открытого файла `path` на вопрос номер `asked`; ответ на прежний
+    /// вопрос отбрасывается, ответ о тексте до правок сдвигается вслед за ними по копии текста.
+    /// `true` - авторы сменились.
+    pub(super) fn blamed(&mut self, path: &Path, asked: u64, lines: git::Blames) -> bool {
+        let Some(held) = self.docs.get(path) else {
+            return false;
+        };
+        let known = self.lines.entry(path.to_owned()).or_default();
+        if known.blame_asked != asked {
+            return false;
+        }
+        // Без записанных строк (файл вне репозитория) авторов нет: пустой список проверяется
+        // в каждом кадре без прохода по строкам.
+        let recorded = lines.iter().any(Option::is_some);
+        let mut fresh = Lines {
+            blame: Some(Arc::new(if recorded { lines } else { Vec::new() })),
+            at: Some(known.blame_text),
+            ..Lines::default()
+        };
+        fresh.follow(held);
+        known.blame = fresh.blame;
 
-/// Строки показанного файла, изменённые от ревизии просмотра.
-pub(crate) fn changed(vcs: &Vcs, shown: Option<&Editor>) -> Arc<Vec<usize>> {
-    let parsed = shown.and_then(|editor| vcs.lines.get(editor.buffer().path()));
+        true
+    }
 
-    parsed.map_or_else(Arc::default, |parsed| Arc::clone(&parsed.changes))
-}
+    /// Строки открытого файла `path`, изменённые от ревизии просмотра; курсор только что
+    /// открытого и показанного файла встаёт на первую из них.
+    pub(super) fn review_lines(&mut self, path: PathBuf, lines: Vec<usize>, fx: &mut Fx<Self>) {
+        let Some(revision) = self.docs.get(&path).map(|held| held.doc.revision) else {
+            return;
+        };
+        let start = Cursor { line: 0, column: 0 };
+        let fresh = self.shown.as_ref() == Some(&path)
+            && self.caret.as_ref() == Some(&(path.clone(), start));
+        let first = lines
+            .first()
+            .copied()
+            .filter(|_| fresh && self.base.is_some());
+        self.lines.entry(path.clone()).or_default().changes = Arc::new(lines);
+        match first {
+            Some(line) => fx.to(TextsMsg::Select {
+                path,
+                revision,
+                from: Cursor { line, column: 0 },
+                to: None,
+                center: false,
+                record: false,
+                row: None,
+            }),
+            None => fx.redraw(),
+        }
+    }
 
-/// Нужны ли авторы строк показанной вкладке: показан файл, о котором их ещё не знают.
-pub(crate) fn blame_missing(vcs: &Vcs, shown: Option<&Editor>) -> bool {
-    let shown = shown.map(|editor| editor.buffer().path());
-
-    shown.is_some_and(|path| (vcs.lines.get(path)).is_none_or(|parsed| parsed.blame.is_none()))
+    /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
+    /// места показанного файла, по кругу.
+    pub(super) fn jump(&mut self, step: isize, fx: &mut Fx<Self>) {
+        let Some(path) = self.shown.clone() else {
+            return;
+        };
+        let Some(revision) = self.docs.get(&path).map(|held| held.doc.revision) else {
+            return;
+        };
+        let changed =
+            (self.lines.get(&path)).map_or_else(Arc::default, |known| known.changes.clone());
+        let line = (self.caret.as_ref())
+            .filter(|(at, _)| *at == path)
+            .map_or(0, |(_, caret)| caret.line);
+        match git::next_change(&changed, line, step) {
+            Some(line) => fx.to(TextsMsg::Select {
+                path,
+                revision,
+                from: Cursor { line, column: 0 },
+                to: None,
+                center: true,
+                record: true,
+                row: None,
+            }),
+            None => fx.to(NoticeMsg::Show(t(Text::NoChangedLines).into())),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -218,7 +279,8 @@ mod tests {
 
         let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert_eq!(*decor.changed, vec![4]);
-        let authors = authors(&app.parts.review, app.parts.texts.shown())
+        let authors = (app.parts.review)
+            .authors(app.parts.texts.shown())
             .expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
     }

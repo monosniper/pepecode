@@ -46,7 +46,7 @@ impl App {
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
-                self.git(crate::vcs::Git::Review { list: true })
+                self.send(crate::vcs::msg::VcsMsg::Review { list: true })
             }
             paint::Target::Row(row) if self.parts.prompt.listing() => {
                 self.open_hit(row, self.parts.mouse.modifiers().shift_key());

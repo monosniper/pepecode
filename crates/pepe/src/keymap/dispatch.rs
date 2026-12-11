@@ -4,7 +4,7 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, chord, found, msg::Press};
+use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -18,9 +18,9 @@ use crate::{
     lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
-    search::prompt::msg::PromptMsg,
+    search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
-    vcs::Git,
+    vcs::msg::VcsMsg,
 };
 
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
@@ -262,7 +262,19 @@ fn switch(pick: Pick, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
 }
 
 fn blame(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(Git::ToggleBlame);
+    fx.to(VcsMsg::ToggleBlame);
+
+    true
+}
+
+fn vcs_prompt(kind: PromptKind, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::Prompt(kind));
+
+    true
+}
+
+fn change(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::JumpToChange(step));
 
     true
 }
@@ -347,6 +359,9 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
         Some(Act::TabsClosePane) if !repeat => close(Closing::Pane, fx),
         Some(Act::GitBlame) => blame(fx),
+        Some(Act::GitBranches) => vcs_prompt(PromptKind::Branch, fx),
+        Some(Act::GitCheckout) => vcs_prompt(PromptKind::Checkout, fx),
+        Some(Act::GitReview) => vcs_prompt(PromptKind::Review, fx),
         Some(Act::CodeSizeReset) if !shift => code_size(fx),
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
@@ -375,10 +390,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::PanelFiles
             | Act::PathCopy
             | Act::PathCopyFromRoot
-            | Act::PathCopyName
-            | Act::GitBranches
-            | Act::GitCheckout
-            | Act::GitReview,
+            | Act::PathCopyName,
         ) => old(None, press, layers, fx),
         _ => false,
     }
@@ -462,6 +474,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::ViewWrap) if ctrl || shift => return true,
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
+        Some(Act::CodeNextChange) => return change(1, fx),
+        Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
         Some(
             Act::CaretPageUp
@@ -502,7 +516,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 14] = [
+const EDITOR_OLD: [Act; 12] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -513,8 +527,6 @@ const EDITOR_OLD: [Act; 14] = [
     Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,
-    Act::CodeNextChange,
-    Act::CodePrevChange,
     Act::NavBack,
     Act::NavForward,
 ];
@@ -525,52 +537,6 @@ const REPEATLESS: [Act; 3] = [
     Act::CodeImplementation,
     Act::CodeUsages,
 ];
-
-/// Команда текста по действию; `None` - действие не о курсоре и правке.
-fn edit(act: Act, ctrl: bool) -> Option<Command> {
-    let motion = |motion, select| Some(Command::Move { motion, select });
-    match act {
-        Act::CaretLeft => motion(Motion::Left, false),
-        Act::CaretRight => motion(Motion::Right, false),
-        Act::CaretUp => motion(Motion::Lines(-1), false),
-        Act::CaretDown => motion(Motion::Lines(1), false),
-        Act::CaretWordLeft => motion(Motion::WordLeft, false),
-        Act::CaretWordRight => motion(Motion::WordRight, false),
-        Act::CaretLineStart => motion(Motion::LineStart, false),
-        Act::CaretLineEnd => motion(Motion::LineEnd, false),
-        Act::CaretFileStart => motion(Motion::FileStart, false),
-        Act::CaretFileEnd => motion(Motion::FileEnd, false),
-        Act::CaretLeftSelect => motion(Motion::Left, true),
-        Act::CaretRightSelect => motion(Motion::Right, true),
-        Act::CaretUpSelect => motion(Motion::Lines(-1), true),
-        Act::CaretDownSelect => motion(Motion::Lines(1), true),
-        Act::CaretWordLeftSelect => motion(Motion::WordLeft, true),
-        Act::CaretWordRightSelect => motion(Motion::WordRight, true),
-        Act::CaretLineStartSelect => motion(Motion::LineStart, true),
-        Act::CaretLineEndSelect => motion(Motion::LineEnd, true),
-        Act::CaretFileStartSelect => motion(Motion::FileStart, true),
-        Act::CaretFileEndSelect => motion(Motion::FileEnd, true),
-        Act::EditNewline => Some(Command::NewLine),
-        Act::EditIndent => Some(Command::Indent),
-        Act::EditBackspace => Some(Command::Delete(Motion::Left)),
-        Act::EditDelete => Some(Command::Delete(Motion::Right)),
-        Act::EditDeleteWordLeft => Some(Command::Delete(Motion::WordLeft)),
-        Act::EditDeleteWordRight => Some(Command::Delete(Motion::WordRight)),
-        Act::EditDuplicate => Some(Command::Duplicate),
-        Act::EditUndo => Some(Command::Undo),
-        Act::EditRedo => Some(Command::Redo),
-        Act::EditSelectAll => Some(Command::SelectAll),
-        // Alt+J с Ctrl без Shift - не курсоры.
-        Act::CaretSelectNext if ctrl => None,
-        Act::CaretSelectNext => Some(Command::SelectNext),
-        Act::CaretDropLast if !ctrl => Some(Command::DropLast),
-        Act::CaretSelectEvery => Some(Command::SelectEvery),
-        Act::CaretAddAbove => Some(Command::CaretLine(-1)),
-        Act::CaretAddBelow => Some(Command::CaretLine(1)),
-        Act::CaretSingle => Some(Command::SingleCaret),
-        _ => None,
-    }
-}
 
 /// Страница вверх или вниз: курсор и область просмотра вместе; без окна - ничего.
 fn page(act: Act, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {

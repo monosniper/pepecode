@@ -352,10 +352,19 @@ impl crate::app::Component for Files {
     }
 
     /// Каталог открытого текста отслеживается: изменения файла на диске сразу доходят до
-    /// вкладки; каталог закрытого текста без других открытых - больше нет.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+    /// вкладки; каталог закрытого текста без других открытых - больше нет. Сменилась ветка -
+    /// дерево перечитывается.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Reset(part) => self.asked.forget(*part),
+            // Всё на диске могло смениться (ветка): корень и раскрытые каталоги - заново.
+            Fact::Resync if self.has_project() => {
+                let open = (self.tree.nodes().iter()).filter(|node| node.open);
+                let dirs = std::iter::once(self.tree.root().to_owned())
+                    .chain(open.map(|node| node.path.clone()))
+                    .collect();
+                self.list_all(dirs, fx);
+            }
             Fact::Opened(doc) => {
                 if let Some(dir) = doc.path.parent() {
                     self.watch(dir);

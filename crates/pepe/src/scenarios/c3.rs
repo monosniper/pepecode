@@ -12,7 +12,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
@@ -23,13 +22,11 @@ mod tests {
         - fact(Panes, "Shown")
           - fact(Texts, "Caret")
         - legacy("указатель")
-        - legacy("авторы строк")
         - legacy("предпросмотр")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
@@ -50,7 +47,6 @@ mod tests {
           - fact(Panes, "Shown")
             - fact(Texts, "Caret")
           - legacy("указатель")
-          - legacy("авторы строк")
           - legacy("предпросмотр")
 "#;
 

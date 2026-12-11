@@ -52,7 +52,7 @@ impl App {
         };
         self.forget_hierarchy(declared.iter().map(PathBuf::as_path));
         self.invalidate(&sorted, lost);
-        self.git(crate::vcs::Git::StatusSoon);
+        self.send(crate::vcs::msg::VcsMsg::Stale { heads: false });
         if !lost {
             // Своя запись могла попасть под чужую правку (форматтер на сохранение): вкладки
             // сверяются по отметке диска всегда.

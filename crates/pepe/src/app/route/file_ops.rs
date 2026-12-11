@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{app::App, infra::util::moved, vcs::Git};
+use crate::{app::App, infra::util::moved};
 
 impl App {
     /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
@@ -26,8 +26,7 @@ impl App {
         }
         let tabs: Vec<usize> = (0..self.parts.panes.len()).collect();
         self.recheck_all(&tabs);
-        self.git(Git::Heads);
-        self.git(Git::StatusSoon);
+        self.send(crate::vcs::msg::VcsMsg::Stale { heads: true });
     }
 
     /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
@@ -70,8 +69,6 @@ impl App {
                 |parts| &mut parts.panes,
                 |panes, fx| panes.retarget(index, moved, fx),
             );
-            self.ask_blame(index);
-            self.ask_diff(index);
         }
     }
 }
