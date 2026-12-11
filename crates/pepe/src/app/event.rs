@@ -147,7 +147,7 @@ pub enum ClaudeEvent {
     Launched(PathBuf, Result<crate::chat::Launch, String>),
 }
 
-/// Обвязка окна: буфер обмена, настройки, окружение, значок, шрифты, места, ошибки потоков.
+/// Обвязка окна: буфер обмена, настройки, значок, шрифты, места, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     PasteReply(Result<Option<String>, String>),
@@ -155,14 +155,6 @@ pub enum ChromeEvent {
     PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Текст отчёта о подключениях.
     ConnectionsReport(String),
-    /// Итог проверки окружения.
-    EnvironmentChecked(Vec<crate::platform::environment::Requirement>),
-    /// Установка недостающего закончилась: чего не хватало, что повторить, итог.
-    Installed(
-        crate::chrome::need::Lack,
-        crate::chrome::need::Again,
-        crate::chrome::need::Installed,
-    ),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Собрана база шрифтов системы: запасные шрифты отрисовки.
@@ -182,10 +174,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
         Event::Vcs(VcsEvent::Switched(_)) => Some(BackgroundWork::Switching),
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
-        Event::Chrome(ChromeEvent::EnvironmentChecked(_)) => {
-            Some(BackgroundWork::CheckingEnvironment)
-        }
-        Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
         Event::Search(SearchEvent::Files(..)) | Event::Claude(ClaudeEvent::Chats(_)) => {
             Some(BackgroundWork::Searching)
         }

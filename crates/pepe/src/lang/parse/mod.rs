@@ -69,16 +69,25 @@ impl Parse {
         known
     }
 
-    /// Поставлены грамматики: поток цветов кусков - новый `pieces`, подсветка готовит
-    /// грамматики заново, тексты подсвечиваются снова.
-    pub(crate) fn restart(&mut self, pieces: Sender<pieces::Ask>, fx: &mut Fx<Self>) {
-        self.pieces = pieces;
+    /// Поставлены грамматики: подсветка готовит грамматики заново, тексты подсвечиваются
+    /// снова; поток цветов кусков - новый (прежний помнит грамматики, которых не было).
+    fn restart(&mut self, fx: &mut Fx<Self>) {
+        // мост: Т11б
+        fx.legacy("цвета кусков", |app| {
+            let pieces = text_analysis::piece_colorer(&app.proxy);
+            app.parts.parse.repiece(pieces);
+        });
         crate::lang::syntax::forget_grammars();
         self.asked.clear();
         let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
         for path in paths {
             self.highlight(&path, fx);
         }
+    }
+
+    /// Поток цветов кусков - новый `pieces`.
+    pub(crate) fn repiece(&mut self, pieces: Sender<pieces::Ask>) {
+        self.pieces = pieces;
     }
 
     /// Вкладки файла `path` больше нет: копия и всё известное о его тексте забываются.
@@ -100,6 +109,7 @@ impl crate::app::Component for Parse {
                 self.colored(path, revision, colored, fx);
             }
             ParseMsg::Tokens(path, revision, tokens) => self.tokens(path, revision, tokens, fx),
+            ParseMsg::Restart => self.restart(fx),
         }
     }
 

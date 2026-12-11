@@ -404,10 +404,6 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 _ => {}
             });
         }
-        Ask::Need(asked) => {
-            // мост: Т7б
-            fx.legacy("нехватка", move |app| app.need_press(asked, button));
-        }
         Ask::ResetKeys => {
             // мост: Т20б
             fx.legacy("сброс сочетаний", move |app| {

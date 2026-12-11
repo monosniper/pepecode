@@ -398,8 +398,6 @@ pub(crate) enum Effect {
     Retext(Vec<PathBuf>),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// У проекта есть git: нет программы - окошко нехватки.
-    NeedGit,
     /// Открытая строка ввода одного из этих видов пересобирает свой список.
     RefreshPrompt(&'static [PromptKind]),
     /// Ветки origin сменились: открытый выбор ветки показывает их, выбор остаётся на той же.
@@ -465,7 +463,6 @@ impl App {
                 );
             }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
                 if self.parts.prompt.asking(asks) {
                     self.refresh();

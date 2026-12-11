@@ -11,7 +11,6 @@ use crate::{
         modal,
         modal::Ask,
         modal::ModalAction,
-        need::Again,
         popup::msg::{Anchor, Item, MenuView, RowSign},
         status::BackgroundWork,
     },
@@ -179,7 +178,10 @@ impl App {
             }
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
                 self.parts.disk.set_stamp(&path, stamp);
-                return self.again(Again::Reread(path));
+                return self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| viewers.reread(path, fx),
+                );
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };

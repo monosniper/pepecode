@@ -12,8 +12,6 @@ use crate::editor::pointer::Clicks;
 pub(crate) struct Chrome {
     /// Экран настроек.
     pub(super) setup: Setup,
-    /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
-    pub(super) need: super::need::Needs,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(super) opener: Option<(Source, OpenOverlay)>,
     /// Прошлая точка указателя, пока экран настроек тянут за шапку.
@@ -26,7 +24,6 @@ impl Chrome {
     pub(crate) fn new() -> Self {
         Self {
             setup: Setup::default(),
-            need: Default::default(),
             opener: None,
             moving: None,
             head_clicks: Clicks::default(),

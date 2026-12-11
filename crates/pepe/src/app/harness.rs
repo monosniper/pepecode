@@ -22,10 +22,13 @@ mod bench {
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
+    use crate::chrome::need::msg::NeedMsg;
     use crate::config::settings::{self, Settings};
     use crate::editor::texts::msg::{How, TextsMsg};
     use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
+    /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
+    pub(crate) use crate::paint::ModalSpot;
     use crate::project::{places::Placement, session};
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
@@ -736,10 +739,17 @@ mod bench {
                     let read = Event::Project(ProjectEvent::SessionRead(resume));
                     app.on_user_event(read);
                 }
-                if let Some(present) = &scene.tools {
-                    app.environment_checked(environment(servers, present));
+                if scene.tools.is_some() {
+                    app.send(NeedMsg::Survey);
                 }
             });
+            // Проверка окружения - только по обстановке: поток проверки машины в прогоне не идёт.
+            let rig = self.rig.as_mut().expect("прогон");
+            (rig.jobs).retain(|(job, _)| (job.part, job.name) != (Part::Need, SURVEY));
+            if let Some(present) = &scene.tools {
+                let needs = environment(servers, present);
+                self.event(None, |app| app.send(NeedMsg::Surveyed(needs)));
+            }
             for path in &scene.open {
                 let path = at(path);
                 self.event(None, |app| {
@@ -1214,7 +1224,11 @@ mod bench {
         git(&["commit", "-qm", "обстановка"]);
     }
 
-    /// Проверка окружения, где есть только программы `present`.
+    /// Поток проверки окружения `Need`.
+    const SURVEY: &str = "проверка окружения";
+
+    /// Проверка окружения, где есть только программы `present` и грамматики; серверов, которые
+    /// ставит редактор, нет.
     fn environment(
         servers: &[crate::lsp::registry::Entry],
         present: &[String],
@@ -1223,7 +1237,7 @@ mod bench {
             (present.iter().any(|program| program == name))
                 .then(|| PathBuf::from("/usr/bin").join(name))
         };
-        let grammar = |_: &Path| true;
+        let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
 
         crate::platform::environment::check_environment(
             "claude",
@@ -2028,9 +2042,16 @@ mod bench {
                 .build(Order::Forward);
             let session = h.view::<crate::project::session::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
-            let chrome = h.view::<crate::chrome::Chrome>();
-            assert_eq!(chrome.lacks("git"), Some(false));
-            assert_eq!(chrome.lacks("claude"), Some(true));
+            let needs = h
+                .view::<crate::chrome::need::Need>()
+                .surveyed()
+                .expect("проверка");
+            let found = |name: &str| {
+                needs
+                    .iter()
+                    .any(|need| need.name == name && need.found.is_some())
+            };
+            assert!(found("git") && !found("claude"));
         }
 
         #[test]

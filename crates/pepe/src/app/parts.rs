@@ -7,7 +7,7 @@ use super::component::{AnyPart, Component, Cx, Fallen, Listed, Slot, Step};
 use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
     chat::chats::Talk,
-    chrome::{Chrome, busy::Busy, notice::Notice, popup::Popup},
+    chrome::{Chrome, busy::Busy, need::Need, notice::Notice, popup::Popup},
     config::Config,
     editor::{Panes, Texts, blink::Blink, board::Board, pointer::Mouse},
     files::{Files, disk::Disk, file_ops::FileOps},
@@ -139,6 +139,7 @@ components!(
     pub(crate) lsp: Servers,
     pub(crate) review: Vcs,
     pub(crate) config: Config,
+    pub(crate) need: Need,
     pub(crate) chrome: Chrome,
     pub(crate) popup: Popup,
     pub(crate) files: Files,

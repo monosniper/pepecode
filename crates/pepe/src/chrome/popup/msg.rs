@@ -40,10 +40,6 @@ pub(crate) enum PopupMsg {
         asker: Asker<Popup>,
     },
     /// Спросивший снимает своё окошко без ответа; окошко другого вопроса остаётся.
-    #[expect(
-        dead_code,
-        reason = "снятие вопроса спросившим - Т4б (Guard при записи)"
-    )]
     Dismiss(Ticket),
     /// Клавиша при открытом окошке (слой `Modal`).
     ModalKey(Act),

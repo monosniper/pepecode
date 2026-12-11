@@ -83,6 +83,10 @@ pub(crate) enum PromptKind {
     /// Ссылка на merge request или pull request.
     Review,
     /// Сообщение Claude.
+    #[expect(
+        dead_code,
+        reason = "чаты спрятаны: строку сообщения Claude откроет Talk по ответу Need (Т12б)"
+    )]
     Chat,
     /// Узел GitLab: значение настройки с экрана настроек.
     Gitlab,
