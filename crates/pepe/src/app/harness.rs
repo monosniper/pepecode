@@ -2144,7 +2144,7 @@ mod bench {
         }
 
         #[test]
-        fn key_and_frame_go_the_old_way_under_their_roots() {
+        fn frame_goes_the_old_way_and_a_key_through_keymap() {
             let mut h = Scene::new()
                 .project(&[("a.txt", "один")])
                 .open("a.txt")
@@ -2154,7 +2154,8 @@ mod bench {
             let trace = h.trace();
             let frame = "- legacy(\"кадр\")\n  - fact(Исполнитель, \"Frame\")\n";
             assert!(trace.starts_with(frame), "{trace}");
-            assert!(trace.contains("- legacy(\"клавиша\")\n"), "{trace}");
+            // Клавиша идёт входом Keymap: Acted и Key от цикла.
+            assert!(trace.contains("- to(Цикл, Keymap, \"Key\")\n"), "{trace}");
         }
 
         #[test]
