@@ -22,10 +22,13 @@ mod bench {
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
+    use crate::chrome::need::msg::NeedMsg;
     use crate::config::settings::{self, Settings};
     use crate::editor::texts::msg::{How, TextsMsg};
     use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
+    /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
+    pub(crate) use crate::paint::ModalSpot;
     use crate::project::{places::Placement, session};
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
@@ -556,6 +559,7 @@ mod bench {
                     settings
                 });
             let servers = crate::lsp::registry::entries(&settings.servers);
+            let claude = settings.claude.clone();
             let config = self.settings.as_deref().map(|text| {
                 let dir = TempDir::new("config");
                 fs::write(dir.join("settings.conf"), text).expect("файл настроек обстановки");
@@ -590,7 +594,7 @@ mod bench {
                 .map(|part| (format!("{:?}", part.part()), part.part()))
                 .collect();
             harness.rig.as_mut().expect("прогон").parts = parts;
-            harness.stage(self, &servers);
+            harness.stage(self, &servers, &claude);
             harness.run_all();
             let rig = harness.rig.as_mut().expect("прогон");
             (rig.order, rig.recording) = (order, true);
@@ -702,7 +706,7 @@ mod bench {
         }
 
         /// Обстановка: всё молча, в порядке, не зависящем от вызовов `Scene`.
-        fn stage(&mut self, scene: Scene, servers: &[crate::lsp::registry::Entry]) {
+        fn stage(&mut self, scene: Scene, servers: &[crate::lsp::registry::Entry], claude: &str) {
             if let Some(files) = &scene.files {
                 let dir = TempDir::new("scene");
                 for (path, text) in files {
@@ -739,10 +743,17 @@ mod bench {
                     let read = Event::Project(ProjectEvent::SessionRead(resume));
                     app.on_user_event(read);
                 }
-                if let Some(present) = &scene.tools {
-                    app.environment_checked(environment(servers, present));
+                if scene.tools.is_some() {
+                    app.send(NeedMsg::Survey);
                 }
             });
+            // Проверка окружения - только по обстановке: поток проверки машины в прогоне не идёт.
+            let rig = self.rig.as_mut().expect("прогон");
+            (rig.jobs).retain(|(job, _)| (job.part, job.name) != (Part::Need, SURVEY));
+            if let Some(present) = &scene.tools {
+                let needs = environment(claude, servers, present);
+                self.event(None, |app| app.send(NeedMsg::Surveyed(needs)));
+            }
             for path in &scene.open {
                 let path = at(path);
                 self.event(None, |app| {
@@ -1222,8 +1233,13 @@ mod bench {
         git(&["commit", "-qm", "обстановка"]);
     }
 
-    /// Проверка окружения, где есть только программы `present`.
+    /// Поток проверки окружения `Need`.
+    const SURVEY: &str = "проверка окружения";
+
+    /// Проверка окружения с командой чата `claude`, где есть только программы `present` и
+    /// грамматики; серверов, которые ставит редактор, нет.
     fn environment(
+        claude: &str,
         servers: &[crate::lsp::registry::Entry],
         present: &[String],
     ) -> Vec<crate::platform::environment::Requirement> {
@@ -1231,10 +1247,10 @@ mod bench {
             (present.iter().any(|program| program == name))
                 .then(|| PathBuf::from("/usr/bin").join(name))
         };
-        let grammar = |_: &Path| true;
+        let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
 
         crate::platform::environment::check_environment(
-            "claude",
+            claude,
             servers,
             look,
             grammar,
@@ -2036,9 +2052,16 @@ mod bench {
                 .build(Order::Forward);
             let session = h.view::<crate::project::session::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
-            let chrome = h.view::<crate::chrome::Chrome>();
-            assert_eq!(chrome.lacks("git"), Some(false));
-            assert_eq!(chrome.lacks("claude"), Some(true));
+            let needs = h
+                .view::<crate::chrome::need::Need>()
+                .surveyed()
+                .expect("проверка");
+            let found = |name: &str| {
+                needs
+                    .iter()
+                    .any(|need| need.name == name && need.found.is_some())
+            };
+            assert!(found("git") && !found("claude"));
         }
 
         #[test]

@@ -42,7 +42,7 @@ pub(crate) struct Talk {
     /// Новые чаты, ждущие открытия своей стенограммы: каталог и первое сообщение.
     waiting: HashMap<PathBuf, (PathBuf, String)>,
     permits: VecDeque<PermissionRequest>,
-    /// Вопросы к `Prompt`: строка сообщения.
+    /// Вопросы к `Need` (есть ли Claude Code) и к `Prompt` (строка сообщения).
     asked: Pending<()>,
     /// Первые строки открытых стенограмм с номером текста (копия `Opened`/`Edited`).
     heads: HashMap<PathBuf, (u64, String)>,

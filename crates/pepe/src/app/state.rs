@@ -71,6 +71,7 @@ impl App {
                 lsp: Default::default(),
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
+                need: Default::default(),
                 chrome: crate::chrome::Chrome::new(),
                 popup: Default::default(),
                 files: Default::default(),

@@ -14,11 +14,13 @@ use crate::{
     theme::{self, Theme},
 };
 
-/// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab.
+/// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab,
+/// итог проверки окружения.
 pub(crate) struct Around<'a> {
     pub(crate) keys: &'a Painter,
     pub(crate) lsp: &'a Servers,
     pub(crate) typed_gitlab: Option<&'a str>,
+    pub(crate) needs: Option<&'a [crate::platform::environment::Requirement]>,
 }
 
 impl crate::chrome::Chrome {
@@ -34,7 +36,7 @@ impl crate::chrome::Chrome {
             LANGUAGES => languages(now, around.lsp, around.keys),
             CONNECTIONS => connections(now, around.typed_gitlab, &self.setup.report),
             CHECKS => checks(now),
-            ENVIRONMENT => self.environment_rows(),
+            ENVIRONMENT => super::environment::environment_rows(around.needs),
             _ => Vec::new(),
         }
     }

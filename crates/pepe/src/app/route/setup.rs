@@ -1,9 +1,10 @@
 //! Маршрутизация к экрану настроек: открытие и закрытие, разделы, клавиши и щелчки, поле значения.
 
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 
 use pepe_ui::keys::Act;
 
+use crate::chrome::need::msg::NeedMsg;
 use crate::editor::panes::msg::PanesMsg;
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
@@ -21,9 +22,7 @@ use crate::{
     keymap::msg::Press,
     paint,
     paint::{Part, Spot},
-    platform::{environment, environment::Requirement},
     search::prompt::{Line, msg::PromptKind},
-    text::Phrase,
 };
 
 impl App {
@@ -65,8 +64,8 @@ impl App {
         if section == CONNECTIONS && self.parts.chrome.setup().report.is_empty() {
             self.connectors();
         }
-        if section == ENVIRONMENT && self.parts.chrome.setup().needs.is_none() {
-            self.check_environment();
+        if section == ENVIRONMENT && self.parts.need.surveyed().is_none() {
+            self.send(NeedMsg::Survey);
         }
         self.redraw();
     }
@@ -278,8 +277,8 @@ impl App {
             }
             Change::CheckCode(None) => self.open_settings(),
             Change::AddCheck => self.add_check(),
-            Change::Survey => self.check_environment(),
-            Change::Copy(index) => self.copy_need(index),
+            Change::Survey => self.send(NeedMsg::Survey),
+            Change::Copy(row) => self.send(NeedMsg::Row { row }),
             Change::Nothing => {}
         }
     }
@@ -365,57 +364,5 @@ impl App {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
             Event::Chrome(ChromeEvent::ConnectionsReport(report))
         });
-    }
-}
-
-impl App {
-    /// Проверяет окружение в фоне; итог приходит событием `EnvironmentChecked` и помнится до конца
-    /// работы редактора.
-    pub(crate) fn check_environment(&mut self) {
-        if self.parts.busy.has(BackgroundWork::CheckingEnvironment) {
-            return;
-        }
-        let claude = self.parts.config.settings().claude.clone();
-        let servers = crate::lsp::registry::entries(&self.parts.config.settings().servers);
-        let home = crate::platform::home().unwrap_or_default();
-        let data = crate::platform::data().unwrap_or_default();
-        self.begin(BackgroundWork::CheckingEnvironment);
-        self.proxy.clone().spawn(move || {
-            let look = |name: &str| crate::infra::process::tool(name, &home);
-            Event::Chrome(ChromeEvent::EnvironmentChecked(
-                environment::check_environment(&claude, &servers, look, Path::is_file, &data),
-            ))
-        });
-    }
-
-    /// Открыт проект: окружение проверяется один раз, нехватки проекта спрашиваются по нему.
-    pub(crate) fn survey_project(&mut self) {
-        match self.parts.chrome.setup().needs.is_some() {
-            true => self.needs_surveyed(),
-            false => self.check_environment(),
-        }
-    }
-
-    /// Пришёл итог проверки окружения.
-    pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
-        self.parts.chrome.environment_checked(needs);
-        self.needs_surveyed();
-        self.redraw();
-    }
-
-    /// Строка `index` раздела окружения нажата: в буфер обмена - найденный путь или команда
-    /// установки.
-    pub(crate) fn copy_need(&mut self, index: usize) {
-        let Some(need) =
-            (self.parts.chrome.setup().needs.as_ref()).and_then(|needs| needs.get(index))
-        else {
-            return;
-        };
-        let text = match &need.found {
-            Some(path) => path.display().to_string(),
-            None => need.install.clone(),
-        };
-        self.parts.board.copy(text.clone());
-        self.done(Phrase::CopiedText(&text).to_string());
     }
 }

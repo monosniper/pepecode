@@ -1,11 +1,8 @@
-//! Команды экрана настроек: показ раздела и строки, прокрутка колонки, итоги проверок.
+//! Команды экрана настроек: показ раздела и строки, прокрутка колонки, отчёт о подключениях.
 
 use std::time::Instant;
 
-use crate::{
-    chrome::Chrome, config::settings::Settings, editor::scroll::WheelInput,
-    platform::environment::Requirement,
-};
+use crate::{chrome::Chrome, config::settings::Settings, editor::scroll::WheelInput};
 
 impl Chrome {
     /// Экран настроек открывается на разделе `section` со строкой `row`; `now` - действующие
@@ -46,10 +43,5 @@ impl Chrome {
     /// Отчёт о подключениях устарел.
     pub(crate) fn forget_report(&mut self) {
         self.setup.report.clear();
-    }
-
-    /// Пришёл итог проверки окружения.
-    pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
-        self.setup.needs = Some(needs);
     }
 }

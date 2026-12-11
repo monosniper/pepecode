@@ -7,7 +7,7 @@ use pepe_core::{Buffer, Encoding};
 
 use crate::{
     app::{App, Event, FileEvent},
-    chrome::{modal, modal::Ask, modal::ModalAction, need::Again},
+    chrome::{modal, modal::Ask, modal::ModalAction},
     editor::texts::msg::TextsMsg,
     files::{
         disk::changes::{
@@ -171,7 +171,10 @@ impl App {
             }
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
                 self.parts.disk.set_stamp(&path, stamp);
-                return self.again(Again::Reread(path));
+                return self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| viewers.reread(path, fx),
+                );
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };

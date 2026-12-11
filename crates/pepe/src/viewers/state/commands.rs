@@ -10,10 +10,10 @@ use std::{
 use pepe_ui::keys::Act;
 
 use crate::{
-    app::{Cx, Fx, Keep},
+    app::{Answer, Cx, Fx, Keep, ask::Ticket},
     chrome::{
         busy::msg::BusyMsg,
-        need::{Again, Purpose},
+        need::msg::{NeedAnswer, Purpose},
         notice::msg::NoticeMsg,
         status::BackgroundWork,
     },
@@ -32,7 +32,7 @@ use crate::{
     },
 };
 
-use super::{Viewers, lacking};
+use super::{Retry, Viewers};
 
 /// Шаг доезда прокрутки: кадр за кадром.
 const GLIDE_EVERY: Duration = Duration::from_millis(16);
@@ -93,6 +93,7 @@ impl Viewers {
                 target,
             } => self.listed(path, listing, target, fx),
             ViewersMsg::Unpacked { path, done, next } => self.unpacked(path, done, next, cx, fx),
+            ViewersMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
 
@@ -163,10 +164,10 @@ impl Viewers {
             return fx.redraw();
         };
         fx.to(NoticeMsg::Fail(failure));
-        lacking(
-            &["ffprobe", "ffmpeg"],
+        self.lacking(
+            vec!["ffprobe", "ffmpeg"],
             Purpose::Video,
-            Again::Reread(path),
+            Retry::Reread(path),
             fx,
         );
     }
@@ -408,10 +409,10 @@ impl Viewers {
         let failed = listing.is_err();
         self.archive_listed(&path, listing, target);
         if let Some((program, extension)) = archive::program(&path, format).filter(|_| failed) {
-            lacking(
-                &[program],
+            self.lacking(
+                vec![program],
                 Purpose::Archive(extension),
-                Again::Reread(path),
+                Retry::Reread(path),
                 fx,
             );
         }
@@ -426,10 +427,10 @@ impl Viewers {
         let Some((program, extension)) = archive::program(&path, format) else {
             return self.start_unpacking(path, fx);
         };
-        lacking(
-            &[program],
+        self.lacking(
+            vec![program],
             Purpose::Archive(extension),
-            Again::Unpack(path),
+            Retry::Unpack(path),
             fx,
         );
     }
@@ -576,12 +577,17 @@ impl Viewers {
         }
     }
 
-    /// Сделать снова: вид открытой вкладки читается заново (файл изменился на диске, поставлена
-    /// недостающая программа), распаковка начинается.
-    pub(crate) fn again(&mut self, again: Again, fx: &mut Fx<Self>) {
-        match again {
-            Again::Reread(path) if self.reads(&path) => self.read(path, fx),
-            Again::Unpack(path) => self.start_unpacking(path, fx),
+    /// Ответ `Need` о недостающей программе: распаковка начинается, когда программа есть или
+    /// поставлена; вид перечитывается после установки.
+    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let (Some(retry), Answer::Need(answer)) = (self.asked.take(ticket), answer) else {
+            return;
+        };
+        match (retry, answer) {
+            (Retry::Unpack(path), NeedAnswer::Present | NeedAnswer::Installed) => {
+                self.start_unpacking(path, fx)
+            }
+            (Retry::Reread(path), NeedAnswer::Installed) => self.reread(path, fx),
             _ => {}
         }
     }

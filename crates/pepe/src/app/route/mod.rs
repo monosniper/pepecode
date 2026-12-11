@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod need;
 mod panes;
 mod pointer;
 mod preview;
@@ -99,7 +98,7 @@ impl App {
         }
     }
 
-    /// Событие обвязки окна: вставка, настройки, окружение, значок, места, ошибки потоков.
+    /// Событие обвязки окна: вставка, настройки, значок, места, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
@@ -110,10 +109,6 @@ impl App {
                     fx.redraw();
                 },
             ),
-            ChromeEvent::EnvironmentChecked(needs) => self.environment_checked(needs),
-            ChromeEvent::Installed(lack, again, installed) => {
-                self.installed(lack, again, installed);
-            }
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();

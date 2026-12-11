@@ -406,8 +406,6 @@ pub(crate) enum Effect {
     Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// У проекта есть git: нет программы - окошко нехватки.
-    NeedGit,
     /// Открытая строка ввода одного из этих видов пересобирает свой список.
     RefreshPrompt(&'static [PromptKind]),
     /// Ветки origin сменились: открытый выбор ветки показывает их, выбор остаётся на той же.
@@ -463,7 +461,6 @@ impl App {
             Effect::AskHover(word) => self.ask_info(word),
             Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
                 if self.parts.prompt.asking(asks) {
                     self.refresh();

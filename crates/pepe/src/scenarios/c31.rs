@@ -1,7 +1,7 @@
 //! C31 "Чаты Claude": строка сообщения у `Prompt` по вопросу `Talk`; Enter вне стенограммы -
 //! новый чат: `TextsMsg::Open` стенограммы с заголовком, на её `Fact::Opened` - поток чата
 //! (`Launched`, `Update`), текст чата - `TextsMsg::Append`. Ctrl+L нет (чаты спрятаны), вход
-//! `TalkMsg::Ask` обвязка подаёт от имени `Keymap`; нехватку Claude Code спрашивает `Need` (Т7б).
+//! `TalkMsg::Ask` обвязка подаёт от имени `Keymap`; есть ли Claude Code - вопрос `Need`.
 //! Поддельный claude пишет одно событие текста и выходит: последний ответ потока - конец чата.
 
 #[cfg(test)]
@@ -24,12 +24,13 @@ mod tests {
     /// - legacy("авторы строк")
     /// - legacy("авторы и изменения")
     /// - legacy("замечания")
-    /// - legacy("грамматика")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE: &str = r#"
 - to(Keymap, Talk, "Ask")
-  - to(Talk, Prompt, "Ask")
+  - to(Talk, Need, "Lacking")
+    - to(Need, Talk, "Answered")
+      - to(Talk, Prompt, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
@@ -67,7 +68,6 @@ mod tests {
       - spawn(Vcs, "авторы строк")
     - to(Цикл, Vcs, "Diff")
   - legacy("замечания")
-  - legacy("грамматика")
   - legacy("сервер языка")
     - to(Цикл, Busy, "Start")
   - legacy("предпросмотр поиска")
@@ -83,9 +83,11 @@ mod tests {
   - to(Talk, Busy, "End")
 "#;
 
-    /// Показан `.txt`; claude поддельный: отвечает текстом и выходит.
+    /// Показан `.txt`; claude поддельный (команда `sh` со сценарием): отвечает текстом и
+    /// выходит; окружение проверено, программа команды есть.
     fn plain(s: Scene) -> Scene {
-        (s.project(&[("a.txt", "а")]).open("a.txt")).settings(&fake_claude("Привет"))
+        let scene = s.project(&[("a.txt", "а")]).open("a.txt");
+        scene.settings(&fake_claude("Привет")).tools(&["sh"])
     }
 
     /// Сообщение набрано в строке, Enter: стенограмма нового чата открыта.
