@@ -124,7 +124,7 @@ impl App {
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.parts.talk.has_chat(path)
+                    && !self.parts.disk.live(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();

@@ -84,7 +84,7 @@ pub(crate) enum Fact {
         placement: Option<Placement>,
     },
     /// Файл `path` не открылся.
-    OpenFailed(#[expect(dead_code, reason = "путь читают Talk (Т12б), Search (Т11в)")] PathBuf),
+    OpenFailed(PathBuf),
     /// Текст `path` записан в состоянии `state`; `clean` - правок после снимка нет.
     Saved {
         path: PathBuf,
@@ -404,8 +404,6 @@ pub(crate) enum Effect {
     AskHover(crate::lang::hints::hover::WordSpan),
     /// Искать по проекту набранное в окошке.
     Grep,
-    /// Тексты стенограмм дописаны: факт `Edited` о них (подсветка, предпросмотр, проверка).
-    Retext(Vec<PathBuf>),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// У проекта есть git: нет программы - окошко нехватки.
@@ -417,10 +415,6 @@ pub(crate) enum Effect {
     /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
     /// сверяются.
     Resync,
-    /// Дописать текст во вкладку стенограммы.
-    Transcribe(PathBuf, String),
-    /// Сверить вкладку файла с диском.
-    Recheck(PathBuf),
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
     /// Список в панель файлов с фокусом клавиш.
@@ -468,12 +462,6 @@ impl App {
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
             Effect::AskHover(word) => self.ask_info(word),
             Effect::Grep => self.grep_due(),
-            Effect::Retext(paths) => {
-                self.within(
-                    |parts| &mut parts.texts,
-                    |texts, fx| texts.announce(&paths, fx),
-                );
-            }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
@@ -487,12 +475,6 @@ impl App {
                 self.sync();
             }
             Effect::SwitchProject(root) => self.switch_project(root),
-            Effect::Transcribe(script, text) => self.transcribe(&script, text),
-            Effect::Recheck(path) => {
-                if let Some(index) = self.parts.panes.index_of(&path) {
-                    self.recheck(index);
-                }
-            }
             Effect::Listed(hits) => {
                 self.offer(hits);
                 self.focus(true);

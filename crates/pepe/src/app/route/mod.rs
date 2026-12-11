@@ -30,13 +30,8 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{
-    App, ChromeEvent, ClaudeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent,
-};
-use crate::{
-    chat::chats::Claude,
-    project::{rescue::Rescue, welcome::Project},
-};
+use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
     /// Событие файлов: чтение, перемены на диске, действия с файлами.
@@ -101,22 +96,6 @@ impl App {
             LspEvent::CommandReady(module, command) => self.provided(module, command),
             LspEvent::Reply(id, message) => self.server_replied(id, message),
             LspEvent::Stopped(id) => self.stopped(id),
-        }
-    }
-
-    /// Событие чатов Claude: сохранённые чаты, событие чата, запуск.
-    pub(crate) fn on_claude(&mut self, event: ClaudeEvent) {
-        match event {
-            ClaudeEvent::Chats(chats) => self.chats_listed(chats),
-            ClaudeEvent::Chat(script, told) => self.claude(Claude::Update(script, told)),
-            ClaudeEvent::Launched(script, launch) => {
-                let open = self.parts.panes.index_of(&script).is_some();
-                self.claude(Claude::Launched {
-                    script,
-                    launch,
-                    open,
-                });
-            }
         }
     }
 

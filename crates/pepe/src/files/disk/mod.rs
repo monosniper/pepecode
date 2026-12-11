@@ -19,6 +19,7 @@ pub(crate) mod changes;
 pub(crate) mod encodings;
 pub(crate) mod msg;
 pub(crate) mod save;
+pub(crate) mod view;
 mod work;
 
 /// Задание очереди записей.
@@ -74,6 +75,8 @@ pub(crate) struct Disk {
     running: Option<Running>,
     /// Меню кодировки и окошки о знаке вне кодировки: что спрошено по билету.
     popped: Pending<Popped>,
+    /// Стенограммы идущих чатов (`DiskMsg::Live` от `Talk`).
+    live: HashSet<PathBuf>,
 }
 
 impl Disk {

@@ -47,6 +47,11 @@ pub(crate) enum DiskMsg {
     EncodingMenu,
     /// Ответ меню кодировки или окошка о знаке вне кодировки.
     Answered(Ticket, crate::app::Answer),
+    /// Файл `path` изменил чат: его вкладка сверяется с диском.
+    Recheck(PathBuf),
+    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
+    /// не сверяется - вкладка полнее файла.
+    Live { path: PathBuf, live: bool },
 }
 
 impl Message for DiskMsg {
