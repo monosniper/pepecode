@@ -308,7 +308,6 @@ mod tests {
                 crate::lsp::language_servers::PendingRequest::Complete(file, 0),
             )]),
             opened: std::collections::HashMap::new(),
-            wanted: None,
             indexing: Default::default(),
             legend: Vec::new(),
             abilities: Default::default(),

@@ -38,6 +38,8 @@ const ENCODING: MenuView = MenuView {
     at: Anchor::Encoding,
     over_window: true,
     tall: false,
+    places: None,
+    filter: None,
 };
 
 impl Disk {

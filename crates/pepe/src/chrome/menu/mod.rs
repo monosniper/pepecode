@@ -1,9 +1,8 @@
 //! Всплывающие списки в редакторе: список, его строки, фильтр набранным, клавиши и щелчок,
 //! открытие и закрытие. Меню по правой кнопке - `actions`, выбор из нескольких мест - `places`.
 
-use std::{ffi::OsStr, path::PathBuf};
+use std::ffi::OsStr;
 
-use pepe_core::Cursor;
 use pepe_ui::keys::{Act, Context};
 
 use crate::app::ask::Asker;
@@ -18,7 +17,6 @@ pub(crate) mod actions;
 pub(crate) mod keys;
 pub(crate) mod places;
 
-pub(crate) use places::PlaceLine;
 use places::USAGES;
 
 /// Что за список и к чему ведут его строки (по номеру среди всех строк).
@@ -28,16 +26,6 @@ pub(crate) enum Kind {
     Acts { acts: Vec<Act>, context: Context },
     /// Меню с данными: строки у спросившего, выбор - ответ ему.
     Asked(Asker<Popup>),
-    /// Места в файлах: ответ сервера на вопрос `method` об имени `name`; `id` - номер списка,
-    /// по нему находят его строки кода, прочитанные в фоне.
-    Places {
-        places: Vec<(PathBuf, Cursor)>,
-        method: Places,
-        name: String,
-        id: u64,
-        /// Номер вопроса серверу, на который это ответ: свежий ответ на него обновляет список.
-        question: u64,
-    },
     /// Варианты дополнения.
     Completion(Completing),
     /// Быстрые исправления на выбор и место, о котором их спросили.
@@ -78,6 +66,10 @@ pub(crate) struct Menu {
     pub(crate) tall: bool,
     /// Скрытые виды мест списка использований битами `USAGES`.
     pub(crate) hidden: u8,
+    /// Список мест: вид мест и имя, о котором спросили.
+    pub(crate) places: Option<(Places, String)>,
+    /// В шапке - переключатели видов мест использования.
+    pub(crate) usages: bool,
 }
 
 impl Menu {
@@ -95,6 +87,8 @@ impl Menu {
             window: false,
             tall: false,
             hidden: 0,
+            places: None,
+            usages: false,
         }
     }
 
@@ -104,8 +98,21 @@ impl Menu {
             at: view.at,
             window: view.over_window,
             tall: view.tall,
+            hidden: view.filter.unwrap_or(0),
+            places: view.places,
+            usages: view.filter.is_some(),
             ..Self::new((0.0, 0.0), rows, kind)
         }
+        .refiltered()
+    }
+
+    /// Скрытые виды мест уже сняты со строк.
+    fn refiltered(mut self) -> Self {
+        if self.hidden != 0 {
+            self.refilter();
+        }
+
+        self
     }
 
     /// Число видимых строк.
@@ -115,17 +122,6 @@ impl Menu {
 
     pub(crate) fn completing(&self) -> bool {
         matches!(self.kind, Kind::Completion(_))
-    }
-
-    /// Список использований: у него есть переключатель скрытия обращений через сам объект.
-    pub(crate) fn usages(&self) -> bool {
-        matches!(
-            self.kind,
-            Kind::Places {
-                method: Places::References,
-                ..
-            }
-        )
     }
 
     /// Набранное или переключатель изменились: остаются подходящие строки (общий нечёткий
@@ -157,13 +153,18 @@ impl Menu {
         self.origin.get(row).copied()
     }
 
-    /// Строки `rows` вместо прежних: набранное остаётся, выбор - на том же месте или на
-    /// последней строке.
+    /// Строки `rows` вместо прежних: набранное остаётся, выбор - на строке того же места в
+    /// файле, если она видна, иначе на том же месте или на последней строке.
     pub(crate) fn reload(&mut self, rows: Vec<Item>) {
         let picked = self.picked;
+        let place = (self.original(picked)).and_then(|row| self.all[row].place.clone());
         self.all = rows;
         self.refilter();
-        self.picked = picked.min(self.count().saturating_sub(1));
+        let same = place.and_then(|place| {
+            (self.all.iter()).position(|item| item.place.as_ref() == Some(&place))
+        });
+        let kept = same.and_then(|row| self.origin.iter().position(|&at| at == row));
+        self.picked = kept.unwrap_or(picked.min(self.count().saturating_sub(1)));
         self.scroll.show(self.picked, FEW);
     }
 
@@ -183,12 +184,12 @@ impl Menu {
                     sub: &item.sub,
                     key: &item.key,
                     marks: (&marks.0, &marks.1),
-                    sign: match &self.kind {
-                        Kind::Places { places, .. } => {
-                            let file = places.get(index).and_then(|(file, _)| file.file_name());
-                            paint::Sign::File(file.and_then(OsStr::to_str).unwrap_or_default())
+                    sign: match &item.place {
+                        Some((file, _)) => {
+                            let file = file.file_name().and_then(OsStr::to_str);
+                            paint::Sign::File(file.unwrap_or_default())
                         }
-                        _ => item.sign.map_or(paint::Sign::None, RowSign::sign),
+                        None => item.sign.map_or(paint::Sign::None, RowSign::sign),
                     },
                     code: (item.code.as_ref())
                         .map(|(colors, found, _)| (colors.as_slice(), *found)),
@@ -198,14 +199,14 @@ impl Menu {
             })
             .collect();
         let (title, counter, summary);
-        let filters: Vec<(paint::Icon, &str, bool)> = match self.usages() {
+        let filters: Vec<(paint::Icon, &str, bool)> = match self.usages {
             true => (USAGES.iter().enumerate())
                 .map(|(bit, &(sign, tip))| (sign, tip, self.hidden & 1 << bit != 0))
                 .collect(),
             false => Vec::new(),
         };
-        let look = match &self.kind {
-            Kind::Places { method, name, .. } => {
+        let look = match (&self.places, &self.kind) {
+            (Some((method, name)), _) => {
                 title = format!(
                     "{} · {}",
                     match method {
@@ -241,7 +242,7 @@ impl Menu {
                     wide: self.all.iter().any(|item| item.code.is_some()),
                 }
             }
-            Kind::Completion(completing) => {
+            (None, Kind::Completion(completing)) => {
                 summary = completing.summary();
                 paint::PopupKind::Completion { summary: &summary }
             }
@@ -260,15 +261,20 @@ impl Menu {
 }
 
 /// Слой всплывающего списка `menu` с серыми видимыми строками `off`; `line` - высота строки
-/// кода: меню кодировки встаёт на неё ниже верха кодировки.
+/// кода: меню кодировки встаёт на неё ниже верха кодировки; `caret` - точка под местом
+/// показанного текста, у которого встаёт список (`Anchor::Text`).
 pub(crate) fn paint_menu(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
-    (scale, line): (f32, f64),
+    (scale, line, caret): (f32, f64, Option<(f64, f64)>),
     (menu, off): (&Menu, &[bool]),
 ) {
     let at = match menu.at {
         Anchor::Point(at) => at,
+        Anchor::Text(_) => match caret {
+            Some((x, y)) => (x.max(0.0), y.max(0.0)),
+            None => return,
+        },
         Anchor::Encoding => match painter.hits().find(paint::Target::Encoding) {
             Some(hit) => (f64::from(hit.rect.left), f64::from(hit.rect.top) + line),
             None => return,

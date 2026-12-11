@@ -173,6 +173,7 @@ impl App {
             chosen,
             crumbs,
             menu_off: derive::menu_off(&self.parts),
+            menu_caret: derive::menu_caret(&self.parts, screen, &mut self.painter),
         }
     }
 

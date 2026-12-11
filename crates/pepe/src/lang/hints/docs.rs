@@ -49,13 +49,10 @@ mod tests {
 
     use super::*;
     use crate::app::App;
+    use crate::app::tests::{text, with_tab};
     use crate::editor::texts::msg::ScrollAfter;
     use crate::lang::hints::msg::HintsMsg;
     use crate::lang::syntax::Language;
-    use crate::{
-        app::tests::{text, with_tab},
-        lang::nav::code_nav::LinkTarget,
-    };
     use pepe_core::Command;
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
@@ -182,7 +179,7 @@ mod tests {
     #[test]
     fn link_in_a_block_opens_the_page_or_asks_where_the_name_is_defined() {
         let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
-        let (mut app, _events) = with_tab("links.php", source);
+        let (mut app, events) = with_tab("links.php", source);
         // Корень проекта - существующий каталог: в нём запускается языковой сервер.
         app.parts
             .files
@@ -210,28 +207,20 @@ mod tests {
         app.painter.begin();
         let canvas = &mut paint::Canvas::new(&mut pixels, width, area);
         (app.painter).pane(canvas, 1.0, (Some(editor), &decor, None, None), false);
+        let link = |index| app.painter.link(index).cloned().unwrap();
+        let (page, name) = (link(0), link(1));
         assert_eq!(
-            app.link_goal(0),
-            Some(LinkTarget::Page("https://x.y".into()))
+            (page.url.as_str(), name.doc.is_some()),
+            ("https://x.y", true)
         );
         // Имя кода - вопрос об определении в месте имени в тексте блока, курсор и блок на месте.
-        let make = Cursor {
-            line: 6,
-            column: 21,
-        };
-        assert_eq!(app.link_goal(1), Some(LinkTarget::Code(make)));
         let php = Language::Php.module();
         let command: crate::lsp::Program = vec!["cat".into()];
         app.parts.lsp.provide(php, command.clone());
-        app.open_link(1);
-        let asked = app
-            .parts
-            .lsp
-            .service(&command)
-            .unwrap()
-            .wanted
-            .as_ref()
-            .unwrap();
+        let at = (10.0, 10.0);
+        app.send(HintsMsg::OpenLink { link: name, at });
+        crate::app::tests::command_ready(&mut app, &events);
+        let asked = app.parts.lsp.wanted().expect("вопрос ждёт сервер");
         assert_eq!(asked.position, (6, 21));
         assert_eq!(
             crate::app::tests::tab(&app, 0).cursor(),

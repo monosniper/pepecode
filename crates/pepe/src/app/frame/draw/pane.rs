@@ -86,7 +86,7 @@ pub(super) fn editor(
         menu::paint_menu(
             painter,
             &mut pane,
-            (scale, sheet.line),
+            (scale, sheet.line, scene.menu_caret),
             (menu, &scene.menu_off),
         );
     }

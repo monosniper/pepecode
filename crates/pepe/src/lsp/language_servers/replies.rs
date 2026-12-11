@@ -17,12 +17,12 @@ use pepe_core::Cursor;
 use serde_json::Value;
 
 use super::{
-    PendingRequest, Places, ProgressUpdate, Servers, Service, Spot,
+    PendingRequest, Places, ProgressUpdate, Servers, Service,
     answers::{legend, offers_hierarchy, places},
-    ask,
 };
 use crate::{
     app::Fx,
+    lang::nav::msg::NavMsg,
     lang::{nav::code_nav::Step, parse::semantic_tokens::Token},
     lsp::{
         self,
@@ -60,10 +60,10 @@ pub(crate) enum Answer {
     Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
     Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),
     Hierarchy(Step, Value),
-    /// Места: файл, текст и номер вопроса, вид мест, точка списка и место вопроса.
+    /// Места: файл и номер его текста, вид мест и место вопроса.
     Places(
-        (PathBuf, u64, u64),
-        (Places, Spot, Cursor),
+        (PathBuf, u64),
+        (Places, Cursor),
         Result<Vec<(PathBuf, usize, usize)>, String>,
     ),
 }
@@ -91,7 +91,14 @@ impl Servers {
             };
         }
         if method.is_some() {
-            return self.progress(id, &message);
+            let progress = self.progress(id, &message);
+            self.ask_wanted();
+            // Знаки у методов всех текстов пересчитываются один раз - когда первый скан
+            // закончился.
+            if let Some(Reply::Rested(true)) = progress {
+                fx.to(NavMsg::ServersReady);
+            }
+            return progress;
         }
         let (command, service) = self.by_id(id)?;
         let number = message.get("id").and_then(Value::as_u64);
@@ -121,7 +128,8 @@ impl Servers {
             return Some(Reply::Answer(Answer::Refused(failure.clone())));
         }
         let (_, service) = self.by_id(id)?;
-        let answer = answer(service, asked, failure, result, key.1);
+        let answer = answer(service, asked, failure, result);
+        self.ask_wanted();
         let asker = (self.askers.remove(&key)).or_else(|| self.freshers.remove(&key));
         let Some(asker) = asker else {
             return answer.map(Reply::Answer);
@@ -151,9 +159,6 @@ impl Servers {
             ProgressUpdate::Other => return None,
             ProgressUpdate::Changed => {}
         }
-        ask(service);
-        // Знаки интерфейсов всех вкладок пересчитываются один раз - когда первый скан
-        // закончился.
         let ready = scanning && !service.scanning();
         self.note_indexed(done, busy);
 
@@ -161,13 +166,12 @@ impl Servers {
     }
 }
 
-/// Ответ `result` (или отказ `failure`) на запрос `asked` с номером `question`.
+/// Ответ `result` (или отказ `failure`) на запрос `asked`.
 fn answer(
     service: &mut Service,
     asked: PendingRequest,
     failure: Option<String>,
     result: Value,
-    question: u64,
 ) -> Option<Answer> {
     let ok = failure.is_none();
     let why = failure.clone().unwrap_or_default();
@@ -240,12 +244,12 @@ fn answer(
             Answer::Signature((file, revision, at), help.flatten().flatten())
         }
         PendingRequest::Hierarchy(step) => Answer::Hierarchy(step, result),
-        PendingRequest::Places(file, revision, method, at, from) => {
+        PendingRequest::Places(file, revision, method, from) => {
             let answer = match failure {
                 Some(failure) => Err(failure),
                 None => Ok(lsp::locations(places(method, result))),
             };
-            Answer::Places((file, revision, question), (method, at, from), answer)
+            Answer::Places((file, revision), (method, from), answer)
         }
     })
 }
@@ -262,5 +266,4 @@ fn started(service: &mut Service, result: Value) {
         ..super::ServerCapabilities::of(&capabilities)
     };
     (service.server).notify::<Initialized>(InitializedParams {}, None);
-    ask(service);
 }

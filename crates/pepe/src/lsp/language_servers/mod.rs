@@ -27,7 +27,7 @@ use crate::{
     lang::syntax::Language,
     lsp::{
         self, Server,
-        msg::{Kind, Question, ServersAnswer, Spot, Why, WordSpan},
+        msg::{Kind, PlacesQuery, Question, ServersAnswer, Why, WordSpan},
         registry,
     },
 };
@@ -35,11 +35,11 @@ use crate::{
 pub(crate) mod answers;
 mod asks;
 pub(crate) mod lifecycle;
+mod places;
 pub(crate) mod questions;
 pub(crate) mod replies;
 pub(crate) mod sync;
 
-pub(crate) use questions::ask;
 use sync::send_text;
 
 /// Чего редактор ждёт в ответ на запрос.
@@ -47,9 +47,9 @@ use sync::send_text;
 pub(crate) enum PendingRequest {
     /// Ответа на `initialize`: после него сервер готов к вопросам.
     Start,
-    /// Мест определения, реализации или использования для файла с этим номером текста,
-    /// точка, у которой встанет список мест, и место, о котором спросили.
-    Places(PathBuf, u64, Places, Spot, Cursor),
+    /// Мест определения, реализации или использования для файла с этим номером текста и место,
+    /// о котором спросили.
+    Places(PathBuf, u64, Places, Cursor),
     /// Иерархии типов ради знаков у методов.
     Hierarchy(crate::lang::nav::code_nav::Step),
     /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
@@ -82,8 +82,6 @@ pub(crate) struct Service {
     pub(crate) asked: HashMap<u64, PendingRequest>,
     /// Файлы, открытые у сервера: номер текста, который он знает, и номер версии.
     pub(crate) opened: HashMap<PathBuf, (u64, i32)>,
-    /// Вопрос, заданный до готовности сервера.
-    pub(crate) wanted: Option<Question>,
     pub(crate) indexing: Indexing,
     /// Класс цвета каждого вида семантических токенов сервера; пусто - сервер их не даёт.
     pub(crate) legend: Vec<Option<crate::lang::syntax::Class>>,
@@ -272,9 +270,11 @@ pub(crate) struct Servers {
     deferred_start: HashSet<usize>,
     /// Сколько процентов проекта проиндексировал языковой сервер, если он это сообщает.
     indexed: Option<u64>,
-    /// Вопрос о местах, заданный, пока сервер языка готовился: точка списка, место вопроса,
-    /// файл и номер его текста.
-    deferred_places: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
+    /// Вопрос о местах, заданный, пока команда сервера языка находилась или ставилась: модуль
+    /// языка и право ответа (`Deferred` - когда команда готова).
+    deferred: Option<(usize, Asker<Servers>)>,
+    /// Вопрос о местах, ждущий готовности сервера (запуск, первый скан), и право ответа.
+    wanted: Option<(Question, Asker<Servers>)>,
     /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
     due: HashMap<PathBuf, Instant>,
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`): из них текст - серверам.
@@ -349,11 +349,6 @@ impl Servers {
         true
     }
 
-    /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
-    pub(crate) fn server_command(&self, module: usize) -> Option<&lsp::Program> {
-        self.provided.get(&module)
-    }
-
     /// Готовый сервер языка `language` отдаёт структуру файла: у его вкладок хлебные крошки.
     pub(crate) fn provides_symbols(&self, language: Language) -> bool {
         let command = self.provided.get(&language.module());
@@ -376,26 +371,6 @@ impl Servers {
     /// Сервер модуля `module` больше не придержан: его можно готовить и запускать.
     pub(crate) fn allow_start(&mut self, module: usize) {
         self.deferred_start.remove(&module);
-    }
-
-    /// Вопрос о местах ждёт, пока сервер найдётся или поставится.
-    pub(crate) fn defer_places(&mut self, wish: (Places, Spot, Cursor, (PathBuf, u64))) {
-        self.deferred_places = Some(wish);
-    }
-
-    /// Вопрос о местах `question` - серверу `command`, прежние такие вопросы всех серверов
-    /// отменяются; готовый сервер получает его сразу.
-    pub(crate) fn want(&mut self, command: &lsp::Program, question: Question) {
-        for service in self.services.values_mut() {
-            service.wanted = None;
-        }
-        let Some(service) = self.services.get_mut(command) else {
-            return;
-        };
-        service.wanted = Some(question);
-        if service.ready {
-            ask(service);
-        }
     }
 
     /// Команды серверов в настройках сменились с `before` на `after`: модули со сменённой
@@ -437,6 +412,12 @@ impl Servers {
         self.services.get(command)
     }
 
+    /// Вопрос о местах, ждущий готовности сервера.
+    #[cfg(test)]
+    pub(crate) fn wanted(&self) -> Option<&Question> {
+        self.wanted.as_ref().map(|(question, _)| question)
+    }
+
     #[cfg(test)]
     pub(crate) fn asking(&self) -> bool {
         (self.services.values()).any(|service| !service.asked.is_empty())
@@ -472,6 +453,9 @@ impl Servers {
         cx: &Cx,
         fx: &mut Fx<Servers>,
     ) {
+        if matches!(question.kind, Kind::Places(_)) {
+            return self.places(question, (asker, fresh), cx, fx);
+        }
         let command = self.provided.get(&question.language.module());
         if command.is_some_and(|command| command.is_empty()) {
             return refuse((asker, fresh), Why::NoServer, fx);
@@ -492,6 +476,7 @@ impl Servers {
         let signs = service.abilities.signature.as_ref();
         let refusal = match &question.kind {
             Kind::Signature(_) if signs.is_none() => Some(Why::NotReady),
+            Kind::Hierarchy(..) if !service.abilities.hierarchy => Some(Why::NotReady),
             Kind::Signature(Call::Typed(sign)) if !signs.is_some_and(|it| it.contains(sign)) => {
                 Some(Why::NotTrigger)
             }
@@ -538,10 +523,13 @@ impl Servers {
             }
         }
         self.unserved(fx);
+        self.drop_wanted(fx);
     }
 
     /// `Reset(part)`: вопросы `part` забыты без ответа и отменены у серверов.
     fn forget_asks(&mut self, part: Part) {
+        self.wanted.take_if(|(_, asker)| asker.is_from(part));
+        self.deferred.take_if(|(_, asker)| asker.is_from(part));
         let theirs: Vec<(u64, u64)> = (self.askers.iter().chain(self.freshers.iter()))
             .filter(|(_, asker)| asker.is_from(part))
             .map(|(key, _)| *key)
@@ -574,6 +562,18 @@ impl Servers {
             Some(Answer::Symbols(file, revision, symbols)) => {
                 fx.answer(asker, ServersAnswer::Symbols(file, revision, symbols));
             }
+            Some(Answer::Places((file, revision), (places, at), answer)) => {
+                let query = PlacesQuery {
+                    file,
+                    revision,
+                    places,
+                    at,
+                };
+                fx.answer(asker, ServersAnswer::Places(query, answer));
+            }
+            Some(Answer::Hierarchy(step, result)) => {
+                fx.answer(asker, ServersAnswer::Hierarchy(step, result));
+            }
             _ => fx.answer(asker, ServersAnswer::Refused(Why::Gone)),
         }
     }
@@ -599,7 +599,6 @@ pub(crate) mod tests {
             ready: true,
             asked: HashMap::new(),
             opened: HashMap::new(),
-            wanted: None,
             indexing: Indexing::default(),
             legend: Vec::new(),
             abilities,
@@ -754,13 +753,30 @@ impl Servers {
             return;
         }
         let entry = registry::entry(module, &cx.settings.servers);
-        self.providing(module);
-        fx.to(BusyMsg::Begin {
-            work: BackgroundWork::Providing,
-            by: fx.by(),
-        });
+        self.provide_command(module, Err(entry), fx);
+    }
+
+    /// Сервер модуля `module` готовится в фоновом потоке "сервер языка": команда известна
+    /// (`Ok` - остановившийся сервер запускается заново) или находится либо ставится по записи
+    /// реестра (`Err`); команда приходит событием `CommandReady`, по нему сервер запускается.
+    pub(super) fn provide_command(
+        &mut self,
+        module: usize,
+        command: Result<lsp::Program, Option<registry::Entry>>,
+        fx: &mut Fx<Self>,
+    ) {
+        if command.is_err() {
+            self.providing(module);
+            fx.to(BusyMsg::Begin {
+                work: BackgroundWork::Providing,
+                by: fx.by(),
+            });
+        }
         fx.spawn("сервер языка", move |proxy| {
-            let command = entry.map(|entry| registry::provide(&entry)).transpose();
+            let command = match command {
+                Ok(command) => Ok(Some(command)),
+                Err(entry) => entry.map(|entry| registry::provide(&entry)).transpose(),
+            };
             // Ошибка отправки означает, что цикл событий уже завершён.
             let _ = proxy.send_event(Event::Lsp(LspEvent::CommandReady(module, command)));
         });
@@ -773,6 +789,7 @@ impl crate::app::Component for Servers {
     type Answer = ServersAnswer;
 
     fn handle(&mut self, msg: ServersMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let was = self.activity();
         match msg {
             ServersMsg::Ask {
                 question,
@@ -785,17 +802,18 @@ impl crate::app::Component for Servers {
             }
         }
         self.settle(fx);
+        self.rest(was, fx);
     }
 
     /// Копии текстов: новый или правленый текст - серверу; закрытый - серверы забывают его и
     /// читают файл с диска, вопрос о нём снят; сменилось, чем заняты серверы, - подпись в
     /// строке статуса; сброшенный `Need` на вопросы о серверах не ответит.
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let was = self.activity();
         if let Fact::Reset(part) = fact {
             self.forget_asks(*part);
         }
         self.settle(fx);
-        let was = self.activity();
         let mut synced = Vec::new();
         match fact {
             Fact::Opened(doc) => {
@@ -847,26 +865,15 @@ impl crate::app::Component for Servers {
                         .filter(|language| settings.languages[language.module()]);
                 }
             }
-            Fact::Reset(part) => return self.needing.forget(*part),
-            _ => return,
+            Fact::Reset(part) => self.needing.forget(*part),
+            _ => return self.rest(was, fx),
         }
         for path in synced {
             if self.sync(&path, Some(cx.now)) {
                 self.release(&path, fx);
             }
         }
-        let now = self.activity();
-        if now == was {
-            return;
-        }
-        for work in [
-            BackgroundWork::Defining,
-            BackgroundWork::Indexing,
-            BackgroundWork::Referencing,
-        ] {
-            fx.to(BusyMsg::Set(work, now == Some(work)));
-        }
-        fx.redraw();
+        self.rest(was, fx);
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -906,7 +913,7 @@ impl crate::app::Component for Servers {
         self.askers.clear();
         self.freshers.clear();
         self.waiting.clear();
-        self.deferred_places = None;
+        (self.deferred, self.wanted) = (None, None);
         self.due.clear();
         self.docs.clear();
         self.needing = Default::default();

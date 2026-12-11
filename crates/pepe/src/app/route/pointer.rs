@@ -147,7 +147,7 @@ impl App {
     /// Нажатие на элемент окна вне зон: ссылка, окошко, сообщение, кодировка, крошка.
     fn target_press(&mut self) -> bool {
         match self.parts.mouse.hovered_target() {
-            paint::Target::Link(index) => self.open_link(index),
+            paint::Target::Link(index) => self.link_press(index),
             paint::Target::Modal(paint::ModalSpot::Head) => {
                 let at = self.parts.mouse.window();
                 self.send(PopupMsg::HeadPress { at: (at.x, at.y) });

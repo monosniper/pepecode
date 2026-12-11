@@ -1,9 +1,11 @@
 //! Сообщения `Popup` (всплывающий список и окошко-вопрос) и ответы окошек и меню спросившему.
 
+use pepe_core::Cursor;
 use pepe_ui::keys::{Act, Context, Stroke};
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::chrome::popup::Popup;
+use crate::lsp::language_servers::Places;
 use crate::paint;
 
 /// Сообщение всплывающему списку.
@@ -89,13 +91,17 @@ pub(crate) struct MenuKey {
 }
 
 /// Где и как встаёт меню.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct MenuView {
     pub(crate) at: Anchor,
     /// `at` - от угла окна, меню - поверх панели и вкладок; иначе - от угла редактора.
     pub(crate) over_window: bool,
     /// Пункты с подписью под текстом.
     pub(crate) tall: bool,
+    /// Список мест: шапка - вид мест и имя, о котором спросили.
+    pub(crate) places: Option<(Places, String)>,
+    /// Скрытые виды мест использования битами (`Some` - в шапке их переключатели).
+    pub(crate) filter: Option<u8>,
 }
 
 impl MenuView {
@@ -105,6 +111,8 @@ impl MenuView {
             at: Anchor::Point(at),
             over_window: true,
             tall: false,
+            places: None,
+            filter: None,
         }
     }
 }
@@ -113,6 +121,8 @@ impl MenuView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Anchor {
     Point((f64, f64)),
+    /// Под местом показанного текста.
+    Text(Cursor),
     /// Над кодировкой в строке статуса.
     Encoding,
 }
@@ -135,6 +145,8 @@ pub(crate) struct Item {
     )>,
     /// Виды места использования битами (`usage_kinds`); у строки без кода - ноль.
     pub(crate) kinds: u8,
+    /// Место в файле: файл и строка (знак файла, цвета строки кода).
+    pub(crate) place: Option<(std::path::PathBuf, usize)>,
     /// Недавний проект: у строки крестик "Убрать из недавних".
     pub(crate) forget: bool,
 }
@@ -190,15 +202,10 @@ pub(crate) enum PopupAnswer {
     /// Нажата кнопка окошка; `checks` - флажки его строк.
     Pressed { button: usize, checks: Vec<bool> },
     /// Выбран пункт меню (номер среди всех строк); `aside` - в соседнюю панель.
-    Chosen {
-        item: usize,
-        #[expect(dead_code, reason = "место в соседней панели - Т8")]
-        aside: bool,
-    },
+    Chosen { item: usize, aside: bool },
     /// Пункт списка убран: меню остаётся, спросивший шлёт `Reload`.
     Forget(usize),
-    /// Фильтр меню сменён.
-    #[expect(dead_code, reason = "фильтр мест - Т8")]
+    /// В списке мест скрыт или возвращён вид мест использования с этим номером.
     Filter(u8),
     /// Окошко или меню снято без ответа.
     Dismissed,

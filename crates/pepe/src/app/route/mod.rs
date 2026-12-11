@@ -1,7 +1,6 @@
 //! Маршрутизация событий фоновых потоков: группа события - её компоненту. Ответ, который
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
-mod code_nav;
 mod disk;
 mod edit;
 mod file_moves;
@@ -11,7 +10,6 @@ mod hints;
 mod keys;
 mod keys_tab;
 mod menu;
-mod menu_places;
 mod pointer;
 mod preview;
 mod problems;
@@ -83,7 +81,7 @@ impl App {
         }
     }
 
-    /// Событие обвязки окна: вставка, настройки, значок, места, ошибки потоков.
+    /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
@@ -101,19 +99,6 @@ impl App {
             ChromeEvent::Fonts(fonts) => {
                 self.painter.system_fonts(fonts);
                 self.redraw();
-            }
-            ChromeEvent::PlaceLines(id, lines) => {
-                let files = (self.parts.popup.menu()).map_or_else(Vec::new, |menu| menu.files(id));
-                self.within(
-                    |parts| &mut parts.popup,
-                    |popup, fx| {
-                        if popup.place_lines(id, lines) {
-                            fx.redraw();
-                        }
-                    },
-                );
-                // Строки мест открытых файлов читаются из текста вкладок.
-                self.color_pieces(files, true);
             }
             ChromeEvent::Failed(message) => self.fail(message),
             ChromeEvent::ThreadPanicked(thread) => {

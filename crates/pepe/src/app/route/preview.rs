@@ -82,6 +82,14 @@ impl App {
         }
     }
 
+    /// Ссылка `url` открывается браузером, редактор её не ждёт.
+    pub(crate) fn open_url(&mut self, url: &str) {
+        match crate::platform::open(std::ffi::OsStr::new(url)) {
+            Ok(()) => self.show_notice(crate::text::Phrase::Opening(&url).to_string()),
+            Err(error) => self.fail(error),
+        }
+    }
+
     /// Нажатие мимо предпросмотра снимает выделение в нём и забирает у него Ctrl+C.
     pub(crate) fn preview_leave(&mut self) {
         if self.parts.viewers.preview_leave() {

@@ -305,6 +305,19 @@ pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
     menu.origin.iter().map(|&row| !on(row)).collect()
 }
 
+/// Точка редактора под местом текста, у которого встаёт открытый список (`Anchor::Text`).
+pub(crate) fn menu_caret(
+    parts: &Parts,
+    screen: Screen,
+    painter: &mut paint::Painter,
+) -> Option<(f64, f64)> {
+    let crate::chrome::popup::msg::Anchor::Text(cursor) = parts.popup.menu()?.at else {
+        return None;
+    };
+
+    spot(parts, Some(screen), painter, cursor)
+}
+
 /// Высота строки кода в пикселях; окна ещё нет - 20.
 /// Точка редактора под местом `cursor` показанного текста (якорь всплывающего у курсора):
 /// левый край ячейки места, низ его строки; `None` - окна или показанного текста нет.

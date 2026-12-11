@@ -23,16 +23,6 @@ use crate::lsp::{
     msg::{Kind, Question, ServersAnswer, Why},
 };
 
-/// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
-pub(crate) fn ask(service: &mut Service) {
-    if service.scanning() {
-        return;
-    }
-    if let Some(question) = service.wanted.take() {
-        send(service, question, |_, _| None);
-    }
-}
-
 /// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
 /// отменяется и у сервера: ответ устарел бы.
 pub(crate) fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
@@ -61,7 +51,8 @@ pub(crate) fn send(
 ) -> u64 {
     let revision = question.revision;
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
-    if known != Some(revision) {
+    // Иерархия - о типах проекта, а не о тексте вопроса: текст уходит серверу своим чередом.
+    if known != Some(revision) && !matches!(question.kind, Kind::Hierarchy(..)) {
         send_text(
             service,
             question.file.clone(),
@@ -103,7 +94,7 @@ pub(crate) fn send(
     // `context` - только у использований (само определение в их список не входит),
     // дополнения (вызвано набором) и параметров вызова.
     let (id, asked) = match question.kind {
-        Kind::Places(method, spot, from) => {
+        Kind::Places(method) => {
             let id = match method {
                 Places::Definition => server.request::<GotoDefinition>(places),
                 Places::Implementation => server.request::<GotoImplementation>(places),
@@ -122,7 +113,7 @@ pub(crate) fn send(
 
             (
                 id,
-                PendingRequest::Places(file, revision, method, spot, from),
+                PendingRequest::Places(file, revision, method, question.at),
             )
         }
         Kind::Target(word) => {
@@ -194,6 +185,11 @@ pub(crate) fn send(
 
             (id, PendingRequest::Symbols(file, revision))
         }
+        // Элемента типа нет - вопроса нет: номер без ожидания, спросившему - отказ `Gone`.
+        Kind::Hierarchy(step, item) => match super::asks::hierarchy(server, &step, item) {
+            Some(id) => (id, PendingRequest::Hierarchy(step)),
+            None => return u64::MAX,
+        },
     };
     service.asked.insert(id, asked);
 

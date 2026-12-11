@@ -540,6 +540,17 @@ pub(crate) mod tests {
         }
     }
 
+    /// Ждёт, пока поток "сервер языка" пришлёт команду сервера, и отдаёт её приложению.
+    pub(crate) fn command_ready(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        let wait = std::time::Duration::from_secs(20);
+        loop {
+            match events.recv_timeout(wait).expect("команда сервера") {
+                Event::Lsp(event @ LspEvent::CommandReady(..)) => return app.on_lsp(event),
+                _ => continue,
+            }
+        }
+    }
+
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));

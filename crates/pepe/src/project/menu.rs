@@ -38,6 +38,8 @@ impl Session {
             at: Anchor::Point((at.0, top)),
             over_window: true,
             tall: true,
+            places: None,
+            filter: None,
         };
         let (ticket, asker) = fx.ask::<Popup>();
         self.asked.wait(ticket, Asked::Projects { roots, open });
