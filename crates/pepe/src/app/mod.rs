@@ -22,8 +22,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
-    ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
-    SearchEvent, VcsEvent,
+    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent, VcsEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -209,7 +208,6 @@ impl App {
             Event::Lang(event) => self.on_lang(event),
             Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::Lsp(event) => self.on_lsp(event),
-            Event::Claude(event) => self.on_claude(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
         }

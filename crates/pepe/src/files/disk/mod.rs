@@ -21,6 +21,7 @@ pub(crate) mod changes;
 pub(crate) mod encodings;
 pub(crate) mod msg;
 pub(crate) mod save;
+pub(crate) mod view;
 
 /// Открытые файлы против диска.
 #[derive(Debug, Default)]
@@ -37,6 +38,8 @@ pub(crate) struct Disk {
     writer: Option<JoinHandle<()>>,
     /// Показанный текст - копия `Shown.path`: вопрос о нём держит клавиши.
     shown: Option<PathBuf>,
+    /// Стенограммы идущих чатов (`DiskMsg::Live` от `Talk`).
+    live: HashSet<PathBuf>,
 }
 
 impl Disk {
@@ -132,9 +135,19 @@ impl crate::app::Component for Disk {
     type Msg = DiskMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         match msg {
             DiskMsg::Stamp { path, stamp } => self.set_stamp(&path, stamp),
+            DiskMsg::Recheck(path) => {
+                // мост: Т5
+                fx.legacy("сверка с диском", move |app| {
+                    if let Some(index) = app.parts.panes.index_of(&path) {
+                        app.recheck(index);
+                    }
+                });
+            }
+            DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
+            DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
         }
     }
 
@@ -152,6 +165,7 @@ impl crate::app::Component for Disk {
                 self.stamps.retain(|path, _| state.has(path));
                 self.asked.retain(|path, _| state.has(path));
             }
+            crate::app::Fact::Reset(crate::app::Part::Talk) => self.live.clear(),
             _ => {}
         }
     }

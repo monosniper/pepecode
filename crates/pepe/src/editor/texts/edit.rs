@@ -145,9 +145,12 @@ impl Texts {
         changed || scrolled || slid
     }
 
-    /// Текст `text` дописывается в конец текста `path`; у показанного (`page` - строк на
-    /// страницу) вид, в котором был виден конец, идёт за текстом.
-    pub(crate) fn append(&mut self, path: &Path, text: String, page: Option<f64>) {
+    /// Текст `text` дописывается в конец текста `path`: у показанного вид, в котором был виден
+    /// конец, идёт за текстом; курсор и выделение - на местах; `Edited`, видимые строки
+    /// сменились - `Caret`.
+    pub(super) fn append(&mut self, path: &Path, text: String, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let shown = self.shown.as_deref() == Some(path);
+        let page = (self.room(cx).filter(|_| shown)).map(|(_, _, page, _)| page as f64);
         let Some(editor) = self.get_mut(path) else {
             return;
         };
@@ -158,6 +161,11 @@ impl Texts {
         {
             let grown = (editor.rows() - 1) as f64;
             editor.apply(Command::Scroll((grown + 1.0 - page - top).max(0.0)));
+        }
+        self.announce(&[path.to_owned()], fx);
+        if shown {
+            self.tell_caret(CaretCause::Scroll, cx, fx);
+            fx.redraw();
         }
     }
 

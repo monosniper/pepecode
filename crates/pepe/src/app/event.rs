@@ -39,8 +39,6 @@ pub enum Event {
     Vcs(VcsEvent),
     /// Языковые серверы.
     Lsp(LspEvent),
-    /// Чаты Claude.
-    Claude(ClaudeEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
@@ -137,16 +135,6 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Чаты Claude.
-pub enum ClaudeEvent {
-    /// Сохранённые чаты Claude для списка в панели файлов.
-    Chats(Vec<Hit>),
-    /// Событие чата Claude со стенограммой по этому пути.
-    Chat(PathBuf, crate::chat::ChatUpdate),
-    /// Запуск чата Claude со стенограммой по этому пути готов либо текст ошибки.
-    Launched(PathBuf, Result<crate::chat::Launch, String>),
-}
-
 /// Обвязка окна: буфер обмена, настройки, окружение, значок, шрифты, места, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
@@ -186,9 +174,7 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
             Some(BackgroundWork::CheckingEnvironment)
         }
         Event::Chrome(ChromeEvent::Installed(..)) => Some(BackgroundWork::Installing),
-        Event::Search(SearchEvent::Files(..)) | Event::Claude(ClaudeEvent::Chats(_)) => {
-            Some(BackgroundWork::Searching)
-        }
+        Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
         Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
             copy: true,

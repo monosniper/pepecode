@@ -23,6 +23,11 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
 pub(crate) enum DiskMsg {
     /// Отметка диска файла `path`, снятая до его чтения; `None` - файла нет.
     Stamp { path: PathBuf, stamp: Option<Stamp> },
+    /// Файл `path` изменил чат: его вкладка сверяется с диском.
+    Recheck(PathBuf),
+    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
+    /// не сверяется - вкладка полнее файла.
+    Live { path: PathBuf, live: bool },
 }
 
 impl Message for DiskMsg {

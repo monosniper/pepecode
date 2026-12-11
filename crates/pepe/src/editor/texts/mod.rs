@@ -359,7 +359,7 @@ impl Texts {
     fn edits(&self, path: &Path) -> bool {
         self.get(path).is_some()
             && !self.held.contains(path)
-            && !crate::chat::chats::is_script(path)
+            && !crate::chat::view::is_script(path)
             && crate::viewers::ViewKind::of(path).edits_text()
     }
 

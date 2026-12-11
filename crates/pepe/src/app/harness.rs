@@ -458,10 +458,7 @@ mod bench {
         }
     }
 
-    /// Компонент `C` в списке `Parts`: чтение для обвязки (`Harness::view`).
-    pub(crate) trait Has<C> {
-        fn part(&self) -> &C;
-    }
+    pub(crate) use crate::app::component::Has;
 
     /// Обстановка сценария: строится до первого события, записей в трассе не даёт.
     pub(crate) struct Scene {
@@ -545,6 +542,8 @@ mod bench {
         pub fn build(self, order: Order) -> Harness {
             // Потоки старого пути (`guard::spawn` мимо `Fx`) в прогоне не идут.
             crate::infra::guard::dry::start();
+            // Стенограммы и номера сессий чатов - свои у каждого прогона.
+            crate::chat::fresh();
             pepe_core::local_revisions(REVISIONS);
             let settings = self
                 .settings
@@ -676,7 +675,6 @@ mod bench {
                 Event::Lang(_) => "Lang",
                 Event::Vcs(_) => "Vcs",
                 Event::Lsp(_) => "Lsp",
-                Event::Claude(_) => "Claude",
                 Event::Chrome(_) => "Chrome",
                 Event::Reply(_) => "Reply",
             };

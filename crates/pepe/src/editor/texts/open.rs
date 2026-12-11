@@ -11,7 +11,6 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use crate::app::ask::Never;
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
-use crate::chat::chats::Claude;
 use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::chrome::status::BackgroundWork;
@@ -94,7 +93,6 @@ impl Texts {
         &mut self,
         path: PathBuf,
         read: Result<(Buffer, Option<Stamp>), String>,
-        cx: &Cx,
         fx: &mut Fx<Self>,
     ) {
         let Some(Opening { at, how }) = self.opening.remove(&path) else {
@@ -151,12 +149,12 @@ impl Texts {
             record: !how.skip_history,
             settled: self.opening.is_empty(),
         });
-        self.opened(path, cx, fx);
+        self.opened(path, fx);
     }
 
     /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
-    /// грамматике и серверу языка, предпросмотру поиска, чату стенограммы.
-    fn opened(&mut self, path: PathBuf, cx: &Cx, fx: &mut Fx<Self>) {
+    /// грамматике и серверу языка, предпросмотру поиска.
+    fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
         let language =
             |app: &crate::app::App, index| crate::frame::derive::language(&app.parts, index);
@@ -184,28 +182,18 @@ impl Texts {
                 app.prepare_server(language);
             }
         });
-        let one = path.clone();
         // мост: Т11в
         fx.legacy("предпросмотр поиска", move |app| {
-            app.parts.search.loaded(&one);
+            app.parts.search.loaded(&path);
             app.place_peek();
-        });
-        let command = cx.settings.claude.clone();
-        // мост: Т12б
-        fx.legacy("чат стенограммы", move |app| {
-            app.claude(Claude::ScriptShown(path, command));
         });
     }
 
     /// Файл `path` не открылся: `OpenFailed`, ошибка - в строку статуса.
     fn not_loaded(&mut self, path: PathBuf, message: String, fx: &mut Fx<Self>) {
         self.rescued.remove(&path);
-        fx.fact(Fact::OpenFailed(path.clone()));
+        fx.fact(Fact::OpenFailed(path));
         fx.to(NoticeMsg::Fail(message));
-        // мост: Т12б
-        fx.legacy("чат стенограммы", move |app| {
-            app.claude(Claude::TabClosed(path));
-        });
     }
 
     /// Восстановленный после сбоя текст `text` файла `path`: открытый - заменяется, иначе ждёт
@@ -427,7 +415,7 @@ impl crate::app::Component for Texts {
         self.languages = cx.settings.languages;
         match msg {
             TextsMsg::Open { path, at, how } => self.open(path, at, how, cx, fx),
-            TextsMsg::Loaded { path, read } => self.loaded(path, read, cx, fx),
+            TextsMsg::Loaded { path, read } => self.loaded(path, read, fx),
             TextsMsg::Place {
                 path,
                 revision,
@@ -446,6 +434,7 @@ impl crate::app::Component for Texts {
                 true => _ = self.held.insert(path),
                 false => _ = self.held.remove(&path),
             },
+            TextsMsg::Append { path, text } => self.append(&path, text, cx, fx),
             select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
             TextsMsg::Drop(paths) => {
