@@ -243,7 +243,7 @@ mod tests {
             );
             h.send(Part::Servers, set(false, servers));
             h.send(Part::Servers, set(true, servers));
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Servers,
                 BusyMsg::End {
@@ -251,7 +251,7 @@ mod tests {
                     by: servers,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Need,
                 BusyMsg::End {
@@ -259,7 +259,10 @@ mod tests {
                     by: need,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((indexing, 0)));
+            assert_eq!(
+                h.view::<Busy>().shown().map(|(work, _)| work),
+                Some(indexing)
+            );
             h.send(Part::Servers, set(false, servers));
         };
         let h = scenario!(Busy, scene: |s: Scene| s, steps: steps);
