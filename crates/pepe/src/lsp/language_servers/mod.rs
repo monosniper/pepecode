@@ -27,7 +27,7 @@ use crate::{
     lang::syntax::Language,
     lsp::{
         self, Server,
-        msg::{Kind, Question, ServersAnswer, Spot, Why, WordSpan},
+        msg::{FixesQuery, Kind, Question, ServersAnswer, Spot, Why, WordSpan},
         registry,
     },
 };
@@ -491,6 +491,7 @@ impl Servers {
         };
         let signs = service.abilities.signature.as_ref();
         let refusal = match &question.kind {
+            Kind::Fixes(_) if !service.abilities.actions => Some(Why::NoFixes),
             Kind::Signature(_) if signs.is_none() => Some(Why::NotReady),
             Kind::Signature(Call::Typed(sign)) if !signs.is_some_and(|it| it.contains(sign)) => {
                 Some(Why::NotTrigger)
@@ -573,6 +574,14 @@ impl Servers {
             }
             Some(Answer::Symbols(file, revision, symbols)) => {
                 fx.answer(asker, ServersAnswer::Symbols(file, revision, symbols));
+            }
+            Some(Answer::Fixes((file, revision, at), actions)) => {
+                let query = FixesQuery { file, revision, at };
+                fx.answer(asker, ServersAnswer::Fixes(query, actions));
+            }
+            Some(Answer::Resolved(file, revision, action)) => {
+                let action = action.map(|action| *action);
+                fx.answer(asker, ServersAnswer::Resolved(file, revision, action));
             }
             _ => fx.answer(asker, ServersAnswer::Refused(Why::Gone)),
         }

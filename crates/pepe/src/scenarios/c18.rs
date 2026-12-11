@@ -22,7 +22,6 @@ mod tests {
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("предпросмотр")
-    /// - legacy("замечания")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
@@ -41,7 +40,6 @@ mod tests {
       - spawn(Vcs, "авторы строк")
     - legacy("указатель")
     - legacy("предпросмотр")
-  - legacy("замечания")
   - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Vcs, "Done")

@@ -5,19 +5,21 @@
 use std::path::{Path, PathBuf};
 
 use lsp_types::{
-    CompletionContext, CompletionParams, CompletionTriggerKind, DocumentSymbolParams,
-    GotoDefinitionParams, HoverParams, InlayHintParams, PartialResultParams, Position,
-    ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
+    CodeActionContext, CodeActionKind, CodeActionParams, CompletionContext, CompletionParams,
+    CompletionTriggerKind, Diagnostic, DiagnosticSeverity, DocumentSymbolParams,
+    GotoDefinitionParams, HoverParams, InlayHintParams, NumberOrString, PartialResultParams,
+    Position, ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
     TextDocumentIdentifier, TextDocumentPositionParams, WorkDoneProgressParams,
     request::{
-        CodeActionRequest, Completion, DocumentSymbolRequest, GotoDefinition, GotoImplementation,
-        HoverRequest, InlayHintRequest, References, SemanticTokensFullRequest,
-        SignatureHelpRequest,
+        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
+        GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, References,
+        SemanticTokensFullRequest, SignatureHelpRequest,
     },
 };
 
 use super::{PendingRequest, Places, Servers, Service, send_text};
 use crate::app::{Fx, ask::Asker};
+use crate::lang::diag::msg::{Code, Problem};
 use crate::lsp::{
     self,
     msg::{Kind, Question, ServersAnswer, Why},
@@ -168,10 +170,14 @@ pub(crate) fn send(
             (id, PendingRequest::Signature(file, revision, question.at))
         }
         Kind::Fixes(problems) => {
-            let params = crate::lang::diag::fixes::params(at, problems);
-            let id = server.request::<CodeActionRequest>(params);
+            let id = server.request::<CodeActionRequest>(fixes(at, &problems));
 
             (id, PendingRequest::Fixes(file, revision, question.at))
+        }
+        Kind::Resolve(action) => {
+            let id = server.request::<CodeActionResolveRequest>(*action);
+
+            (id, PendingRequest::Resolved(file, revision))
         }
         Kind::Inlays(lines) => {
             let edge = |line: usize| Position::new(line as u32, 0);
@@ -220,5 +226,74 @@ impl Servers {
                 fx.answer(asker, ServersAnswer::Refused(why));
             }
         }
+    }
+}
+
+/// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с
+/// замечаниями сервера `problems` у него: исправления сервер привязывает только к замечаниям
+/// из контекста вопроса.
+fn fixes(at: TextDocumentPositionParams, problems: &[Problem]) -> CodeActionParams {
+    let point = lsp_types::Range::new(at.position, at.position);
+    let place = |at: pepe_core::Cursor| Position::new(at.line as u32, at.column as u32);
+    let diagnostic = |problem: &Problem| {
+        let range = lsp_types::Range::new(place(problem.start), place(problem.end));
+        let severity = match problem.error {
+            true => DiagnosticSeverity::ERROR,
+            false => DiagnosticSeverity::WARNING,
+        };
+        let code = (problem.code.clone()).map(|code| match code {
+            Code::Number(number) => NumberOrString::Number(number),
+            Code::Text(text) => NumberOrString::String(text),
+        });
+        let message = problem.message.clone();
+
+        Diagnostic::new(range, Some(severity), code, None, message, None, None)
+    };
+
+    CodeActionParams {
+        text_document: at.text_document,
+        range: point,
+        context: CodeActionContext {
+            diagnostics: problems.iter().map(diagnostic).collect(),
+            only: Some(vec![CodeActionKind::QUICKFIX]),
+            trigger_kind: None,
+        },
+        work_done_progress_params: WorkDoneProgressParams::default(),
+        partial_result_params: PartialResultParams::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    /// Вопрос об исправлениях несёт замечания места с их кодом и просит только `quickfix`.
+    #[test]
+    fn fixes_question_carries_the_problems_and_asks_only_quick_fixes() {
+        let at = |column| pepe_core::Cursor { line: 99, column };
+        let problem = Problem {
+            start: at(62),
+            end: at(87),
+            error: false,
+            message: "m".into(),
+            code: Some(Code::Text("c".into())),
+        };
+        let document = TextDocumentIdentifier::new(lsp::uri(Path::new("/p/a.php")));
+        let place = TextDocumentPositionParams::new(document, Position::new(99, 67));
+        let asked = serde_json::to_value(fixes(place, &[problem])).unwrap();
+        let range = json!({"start": {"line": 99, "character": 62},
+                           "end": {"line": 99, "character": 87}});
+        assert_eq!(
+            asked.pointer("/context/diagnostics/0/code"),
+            Some(&json!("c"))
+        );
+        assert_eq!(asked.pointer("/context/diagnostics/0/range"), Some(&range));
+        assert_eq!(
+            asked.pointer("/context/diagnostics/0/severity"),
+            Some(&json!(2))
+        );
+        assert_eq!(asked.pointer("/context/only"), Some(&json!(["quickfix"])));
     }
 }

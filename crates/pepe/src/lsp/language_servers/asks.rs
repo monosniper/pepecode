@@ -1,16 +1,15 @@
-//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте, достройка
-//! исправления; вопросы о структуре файла и подсказках в коде ждут, пока сервер узнает текст
-//! файла (готовится, запускается, ждёт паузы набора), и уходят ему вслед за текстом. Текст вкладки приносит маршрутизатор аргументом.
+//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте; вопросы о структуре
+//! файла и подсказках в коде ждут, пока сервер узнает текст файла (готовится, запускается, ждёт
+//! паузы набора), и уходят ему вслед за текстом. Текст вкладки приносит маршрутизатор аргументом.
 
 use std::path::{Path, PathBuf};
 
 use lsp_types::{
-    CodeAction, DocumentSymbolParams, PartialResultParams, Position, TextDocumentIdentifier,
+    DocumentSymbolParams, PartialResultParams, Position, TextDocumentIdentifier,
     TextDocumentPositionParams, TypeHierarchyItem, TypeHierarchyPrepareParams,
     TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, WorkDoneProgressParams,
     request::{
-        CodeActionResolveRequest, DocumentSymbolRequest, TypeHierarchyPrepare,
-        TypeHierarchySubtypes, TypeHierarchySupertypes,
+        DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
 use pepe_core::Buffer;
@@ -61,26 +60,6 @@ impl Servers {
         });
 
         true
-    }
-
-    /// Сервер отдаёт действия у места.
-    pub(crate) fn fixes_offered(&mut self, language: Language) -> bool {
-        (self.ready(language, false)).is_some_and(|service| service.abilities.actions)
-    }
-
-    /// Сервер языка `language` достраивает исправление `action` файла `file` с номером
-    /// текста `revision`.
-    pub(crate) fn resolve_fix(
-        &mut self,
-        language: Language,
-        action: CodeAction,
-        (file, revision): (std::path::PathBuf, u64),
-    ) {
-        let Some(service) = self.ready(language, false) else {
-            return;
-        };
-        let id = (service.server).request::<CodeActionResolveRequest>(action);
-        (service.asked).insert(id, PendingRequest::Resolved(file, revision));
     }
 }
 

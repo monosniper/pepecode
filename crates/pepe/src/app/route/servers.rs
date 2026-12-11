@@ -5,7 +5,6 @@ use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     time::Instant,
 };
 
@@ -16,7 +15,7 @@ use crate::{
     app::{App, Event, LspEvent, command},
     chrome::status::BackgroundWork,
     frame::derive,
-    lang::{parse::msg::ParseMsg, syntax::Language},
+    lang::{diag::msg::DiagMsg, parse::msg::ParseMsg, syntax::Language},
     lsp,
     lsp::{
         Server,
@@ -205,16 +204,14 @@ impl App {
     /// их зададут снова.
     pub(crate) fn forget_server_state(&mut self, id: u64) {
         self.parts.nav.forget_server();
-        let files = self.parts.diag.forget_server(id);
-        self.remerge_many(files.keys().map(PathBuf::as_path));
+        self.send(DiagMsg::ServerGone { id });
     }
 
-    /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
+    /// Проект сменился: серверы прежнего проекта останавливаются; их замечания `Diag`
+    /// забывает на `ProjectOpened`.
     pub(crate) fn stop_servers(&mut self) {
         self.parts.lsp.stop_all();
         self.parts.nav.unserve_all();
-        self.parts.diag.unserve_all();
-        self.remerge_all();
         self.rest();
     }
 
@@ -248,7 +245,6 @@ impl App {
             other => other,
         });
         match reply.flatten() {
-            Some(Reply::Diagnostics(params)) => self.diagnosed(id, params),
             Some(Reply::Progress) => self.redraw(),
             Some(Reply::Rested(ready)) => {
                 self.rest();
@@ -284,12 +280,10 @@ impl App {
             | Answer::Info(..)
             | Answer::Signature(..)
             | Answer::Symbols(..)
-            | Answer::Inlays(..) => {}
+            | Answer::Inlays(..)
+            | Answer::Fixes(..)
+            | Answer::Resolved(..) => {}
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
-            Answer::Fixes(asked, actions) => self.answered_fixes(asked, actions),
-            Answer::Resolved(file, revision, action) => {
-                self.resolved(file, revision, action.map(|action| *action));
-            }
             Answer::Hierarchy(step, result) => self.answered_hierarchy(step, result),
             Answer::Places(asked, how, answer) => self.answered_places(asked, how, answer),
         }

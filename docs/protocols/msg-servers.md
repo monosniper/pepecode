@@ -13,7 +13,7 @@
 | `Stopped` | `id: u64` | поток чтения сервера (свой; последний ответ, он же `lost`) | процесс сервера завершился |
 | `Answered` | `Ticket, Answer` (`Present`, `Installed`, `Dropped` - Need) | Need | ответ на `NeedMsg::Server` (генерирует `components!`) |
 
-`Kind` (нынешний `language_servers::Kind`, без `editor`): `Places(Places, Spot, Cursor)`, `Target(WordSpan)`, `Info(WordSpan)`, `Complete`, `Signature(Call)`, `Inlays(Range<usize>)`, `Symbols`, `Fixes(Vec<Problem>)`, `Resolve(CodeAction)`, `Hierarchy(Vec<HierarchyAsk>)`. Флаги: `scan: bool` (только сервер, закончивший первый скан), `defer: bool` (сервер ещё готовится - ждать его, только `Places`), `allow_start: bool` (Ctrl+B запускает отложенный сервер).
+`Kind` (нынешний `language_servers::Kind`, без `editor`): `Places(Places, Spot, Cursor)`, `Target(WordSpan)`, `Info(WordSpan)`, `Complete`, `Signature(Call)`, `Inlays(Range<usize>)`, `Symbols`, `Fixes(Vec<Problem>)`, `Resolve(Box<CodeAction>)`, `Hierarchy(Vec<HierarchyAsk>)`. Флаги: `scan: bool` (только сервер, закончивший первый скан), `defer: bool` (сервер ещё готовится - ждать его, только `Places`), `allow_start: bool` (Ctrl+B запускает отложенный сервер).
 `Cancelled`: `Complete`. Вопросы спрашивающего снимаются и на `Reset(<спрашивающий>)`.
 
 ## Ответы спрашивающим (`fx.answer(&asker, ServersAnswer::..)`)
@@ -27,7 +27,7 @@
 ## Адресные сообщения, которые пишет Servers
 
 - `NeedMsg::Server { language, asker }` (C9 -> C23);
-- `DiagMsg::Diagnosed { server, params }`, `DiagMsg::ServerGone { id }` (C13);
+- `DiagMsg::Diagnosed { server, file, problems }`, `DiagMsg::ServerGone { id }` (C13);
 - `NavMsg::ServersReady` (C14, `Reply::Rested(true)`);
 - `ParseMsg::Tokens(PathBuf, u64, Vec<Token>)` (C8, заявка Г1 в этом виде; вопрос о токенах задаёт сам `Servers` после паузы набора);
 - службы: `BusyMsg::{Begin, End}` (`Providing`), `BusyMsg::Set` (`Defining`, `Indexing`, `Referencing` - подпись по `activity`, только при смене), `NoticeMsg::{Show, Fail}`.

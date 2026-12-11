@@ -40,8 +40,6 @@ impl App {
         log!("проект {}", root.display());
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
-        // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.parts.diag.forget_checks();
         self.stop_servers();
         self.parts.search.forget_project();
         self.parts.prompt.forget_project();
@@ -49,8 +47,6 @@ impl App {
         self.parts.session.set_read(false);
         self.parts.session.forget_places();
         self.recall_session();
-        // Свои проверки проходят по области из настроек.
-        self.check_scope();
         self.send(welcome::Project::Opened(root));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.parts.files.title());

@@ -109,8 +109,6 @@ impl App {
             Some(Act::CodeDefinition) => self.follow_link(),
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
-            // мост: Т10
-            Some(Act::CodeFixes) => self.offer_fixes(),
             // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
             Some(
                 act @ (Act::CaretPageUp

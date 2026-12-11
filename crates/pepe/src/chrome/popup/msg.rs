@@ -118,6 +118,8 @@ impl MenuView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Anchor {
     Point((f64, f64)),
+    /// У места показанного текста: под ним.
+    Text(pepe_core::Cursor),
     /// Над кодировкой в строке статуса.
     Encoding,
 }

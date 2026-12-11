@@ -24,7 +24,6 @@ mod tests {
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("предпросмотр")
-    /// - legacy("замечания")
     /// - legacy("сервер языка")
     ///   - ..
     /// - legacy("предпросмотр поиска")
@@ -47,7 +46,6 @@ mod tests {
       - fact(Texts, "Caret")
     - legacy("указатель")
     - legacy("предпросмотр")
-  - legacy("замечания")
   - legacy("сервер языка")
     - to(Servers, Need, "Server")
       - to(Need, Popup, "Ask")

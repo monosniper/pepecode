@@ -54,8 +54,8 @@ impl App {
         if self.overlay_press() || self.target_press() || self.zone_press(event_loop) {
             return;
         }
-        if self.mark_click() {
-            return;
+        if let paint::Target::Mark(line) = self.parts.mouse.hovered_target() {
+            return self.send(crate::lang::diag::msg::DiagMsg::MarkClick(line));
         }
         if self.parts.mouse.over_bar() {
             self.hover(true);
@@ -371,7 +371,7 @@ impl App {
         } else if !self.parts.mouse.dragging() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
-            self.point_problem();
+            self.tell_problem();
             self.tell_pointer(true);
         }
         self.peek_drag();

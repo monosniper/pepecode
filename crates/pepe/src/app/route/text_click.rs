@@ -18,6 +18,7 @@ use crate::{
         texts::msg::{Aim, How, ScrollAfter, TextsMsg},
     },
     frame::derive,
+    lang::diag::msg::DiagMsg,
     lsp::language_servers::Places,
     paint,
     paint::Zone,
@@ -36,6 +37,25 @@ impl App {
         let at = (self.parts.mouse.at().x, y);
 
         (self.painter).locate(at.0, at.1, area.height, scale, self.parts.texts.shown()?)
+    }
+
+    /// Указатель двинулся: место текста под ним, свободна ли зона текста и подсказка отметки
+    /// строки под ним - замечаниям.
+    pub(crate) fn tell_problem(&mut self) {
+        let mouse = &self.parts.mouse;
+        let over_text = self.pane_free() && mouse.hovered_target() == paint::Target::Text;
+        let marked = match mouse.tip() {
+            Some(paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
+            _ => None,
+        };
+        let at = (mouse.at().x, mouse.at().y);
+        let pointed = self.pointed(at.1);
+        self.send(DiagMsg::Pointer {
+            pointed,
+            over_text,
+            marked,
+            at,
+        });
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие

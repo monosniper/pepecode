@@ -11,7 +11,7 @@ use pepe_core::{Cursor, Snapshot};
 use serde_json::Value;
 
 use crate::app::ask::{Asker, Message, Ticket};
-use crate::lang::{hints::msg::Call, nav::code_nav::Step, syntax::Language};
+use crate::lang::{diag::msg::Problem, hints::msg::Call, nav::code_nav::Step, syntax::Language};
 use crate::lsp::language_servers::{Places, Servers};
 
 /// Сообщение языковым серверам.
@@ -95,7 +95,9 @@ pub(crate) enum Kind {
     /// Параметров вызова у курсора.
     Signature(Call),
     /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
-    Fixes(Vec<lsp_types::Diagnostic>),
+    Fixes(Vec<Problem>),
+    /// Достроить исправление без правки.
+    Resolve(Box<CodeAction>),
     /// Подсказок в коде этих строк.
     Inlays(Range<usize>),
     /// Структуры файла.
@@ -132,9 +134,9 @@ pub(crate) enum ServersAnswer {
     Inlays((PathBuf, u64, Range<usize>), Vec<InlayHint>),
     /// Структура файла.
     Symbols(PathBuf, u64, Option<DocumentSymbolResponse>),
-    #[expect(dead_code, reason = "исправления - Т10")]
+    /// Быстрые исправления у места.
     Fixes(FixesQuery, Vec<CodeActionOrCommand>),
-    #[expect(dead_code, reason = "исправления - Т10")]
+    /// Достроенное исправление.
     Resolved(PathBuf, u64, Option<CodeAction>),
     #[expect(dead_code, reason = "иерархия типов - Т8")]
     Hierarchy(Step, Value),
@@ -149,7 +151,7 @@ pub(crate) enum Why {
     NotReady,
     /// Набранный знак не вызывает подсказку параметров.
     NotTrigger,
-    #[expect(dead_code, reason = "исправления - Т10")]
+    /// Сервер не даёт исправлений.
     NoFixes,
     /// Сервер остановлен или вопрос сменился новым.
     Gone,
@@ -167,7 +169,6 @@ pub(crate) struct PlacesQuery {
 
 /// Вопрос об исправлениях: файл, номер текста и место.
 #[derive(Debug)]
-#[expect(dead_code, reason = "исправления - Т10")]
 pub(crate) struct FixesQuery {
     pub(crate) file: PathBuf,
     pub(crate) revision: u64,
