@@ -288,6 +288,12 @@ impl Buffer {
         }
     }
 
+    /// Новый номер текста при его применении: номер прочитанного в другом потоке мог отстать от
+    /// правок этого текста.
+    pub(crate) fn renumber(&mut self) {
+        self.revision = next_revision();
+    }
+
     /// Заменяет символы `range` на `text`.
     pub(crate) fn replace(&mut self, range: Range<usize>, text: &str) {
         let (start, old_end) = (self.spot(range.start), self.spot(range.end));

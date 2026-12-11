@@ -262,6 +262,7 @@ impl Editor {
 
     fn reload(&mut self, buffer: Buffer) {
         self.buffer = buffer;
+        self.buffer.renumber();
         (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
         (self.written, self.taken) = (Some(self.buffer.text.clone()), None);
         self.written_in = self.buffer.encoding;
@@ -409,8 +410,16 @@ impl Editor {
                 return true;
             }
             Command::Encode(encoding) => {
-                return self.buffer.supported
-                    && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding;
+                if !self.buffer.supported
+                    || std::mem::replace(&mut self.buffer.encoding, encoding) == encoding
+                {
+                    return false;
+                }
+                // Новый номер текста: пустая правка в начале, держатели копий не теряют правок.
+                self.buffer.replace(0..0, "");
+                self.rewrap();
+
+                return true;
             }
             Command::Append(text) => {
                 let changed = self.append(&text);
@@ -678,6 +687,37 @@ mod tests {
         assert!(!editor.is_dirty() && !editor.apply(Command::Undo));
         editor.apply(Command::Retarget("/x/y.rs".into()));
         assert_eq!(editor.buffer().path(), std::path::Path::new("/x/y.rs"));
+    }
+
+    #[test]
+    fn revision_after_reload_is_newer_than_the_edited_text() {
+        let read = buffer("newer-read", "раз");
+        let mut editor = Editor::new(buffer("newer", "два"));
+        editor.apply(Command::Type("!".into()));
+        let edited = editor.buffer().revision();
+        assert!(read.revision() < edited);
+        editor.apply(Command::Reload(read));
+
+        assert!(editor.buffer().revision() > edited);
+        assert!(editor.buffer().changes_since(edited).is_none());
+    }
+
+    #[test]
+    fn new_encoding_is_a_new_revision_with_an_empty_change() {
+        let mut editor = Editor::new(buffer("encode-revision", "раз"));
+        let before = editor.buffer().revision();
+        let cp1251 = crate::encoding::Encoding::named("windows-1251").unwrap();
+        assert!(editor.apply(Command::Encode(cp1251)));
+
+        assert!(editor.buffer().revision() > before);
+        let changes: Vec<_> = editor.buffer().changes_since(before).unwrap().collect();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            (changes[0].start, changes[0].new_end),
+            (changes[0].old_end, changes[0].old_end)
+        );
+        assert!(!editor.apply(Command::Encode(cp1251)));
+        assert_eq!(text(&editor), "раз");
     }
 
     pub(super) fn moved(editor: &mut Editor, motion: Motion) -> (usize, usize) {
