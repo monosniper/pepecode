@@ -9,7 +9,7 @@ mod tests {
     use pepe_ui::keys::{KeyName, Mods, Stroke};
 
     use crate::{
-        app::{App, ViewEvent, tests::deliver},
+        app::{App, tests::deliver},
         chrome::menu::Menu,
         config::settings::Settings,
         editor::texts::msg::ScrollAfter,
@@ -274,10 +274,10 @@ mod tests {
             pixels: vec![0; 16],
             frames: Vec::new(),
         };
-        app.on_view(ViewEvent::PictureDecoded(
-            fixture.path("pic.png"),
-            Ok(picture),
-        ));
+        app.send(ViewersMsg::Decoded {
+            path: fixture.path("pic.png"),
+            picture: Ok(picture),
+        });
 
         app
     }

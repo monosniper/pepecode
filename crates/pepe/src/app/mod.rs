@@ -23,7 +23,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 pub(crate) use event::finished;
 pub use event::{
     ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
-    SearchEvent, VcsEvent, ViewEvent,
+    SearchEvent, VcsEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -208,7 +208,6 @@ impl App {
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
             Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
-            Event::View(event) => self.on_view(event),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Claude(event) => self.on_claude(event),
             Event::Chrome(event) => self.on_chrome(event),
@@ -616,7 +615,9 @@ pub(crate) mod tests {
             let zoom = (
                 self.parts.layout.split().zoom,
                 self.parts.config.settings().code_size(),
-                self.picture_zoom().map(|zoom| zoom.scale),
+                (screen(&self.surface))
+                    .and_then(|window| crate::frame::derive::zoom_spot(&self.parts, window))
+                    .map(|spot| spot.zoom.scale),
             );
             let signature = shown.and_then(|editor| {
                 let tip = self.parts.lang.signature_tip(editor.buffer().path())?;

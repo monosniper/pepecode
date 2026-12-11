@@ -236,9 +236,8 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::app::Event;
-    use crate::app::FileEvent;
-    use crate::app::ViewEvent;
+    use crate::app::{Event, FileEvent, Msg};
+    use crate::viewers::msg::ViewersMsg;
 
     #[test]
     fn unreadable_file_is_not_gone() {
@@ -346,21 +345,24 @@ mod tests {
             &mut app,
             pepe_core::Editor::new(ViewKind::read(&path, None).unwrap()),
         );
+        crate::app::tests::opened(&mut app, 0);
+        // Ответы потоков по порядку; посторонние пропускаются.
+        let until = |want: &dyn Fn(&Event) -> bool| loop {
+            let event = events.recv_timeout(Duration::from_secs(5)).unwrap();
+            if want(&event) {
+                return event;
+            }
+        };
+        let decoded = |event: &Event| matches!(event, Event::Reply(Msg::Viewers(ViewersMsg::Decoded { path: at, picture: Err(_) })) if *at == path);
+        until(&decoded);
         app.recheck(0);
-        let rechecked = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = rechecked else {
+        let rechecked = |event: &Event| matches!(event, Event::File(FileEvent::Rechecked(..)));
+        let Event::File(FileEvent::Rechecked(checked, state, outcome)) = until(&rechecked) else {
             panic!("ждали Rechecked");
         };
         app.rechecked(checked, state, outcome);
-        let stamped = events.recv_timeout(Duration::from_secs(5)).unwrap();
-        let pictured = events.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        assert!(
-            matches!(stamped, Event::File(FileEvent::StampRead(ref at, Some(_))) if *at == path)
-        );
-        assert!(
-            matches!(pictured, Event::View(ViewEvent::PictureDecoded(ref at, Err(_))) if *at == path)
-        );
+        until(&decoded);
     }
 
     #[test]

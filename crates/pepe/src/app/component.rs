@@ -664,7 +664,7 @@ mod tests {
         app.begin(BackgroundWork::Saving);
         fall_in_mouse(&mut app);
         // Запаниковавший компонент сброшен: картинку никто не тянет.
-        assert!(app.parts.mouse.pan().is_none());
+        assert!(!app.parts.mouse.panning());
         // Остальные не тронуты.
         assert!(app.parts.busy.has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
@@ -686,11 +686,11 @@ mod tests {
             assert!(shown == usize::MAX, "сбой в команде");
         });
         assert_eq!(done, None);
-        assert!(app.parts.mouse.pan().is_none());
+        assert!(!app.parts.mouse.panning());
         assert!(app.parts.busy.has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
         // Команда без паники отдаёт свой итог.
-        assert_eq!(command!(app.mouse, |mouse, _| mouse.pan()), Some(None));
+        assert_eq!(command!(app.mouse, |mouse, _| mouse.panning()), Some(false));
     }
 
     #[test]

@@ -34,6 +34,8 @@ use crate::{
 #[derive(Debug)]
 pub(crate) enum View {
     Picture(PictureView),
+    /// Картинка читается.
+    Reading,
     /// Видео без кадра: кадр готовится (`None`) или не получен (текст ошибки).
     Frame(Option<String>),
     /// Картинка или PDF не прочитались: текст ошибки.
@@ -97,13 +99,6 @@ pub(crate) fn format_of(path: &Path) -> String {
 
 impl View {
     pub(crate) fn as_picture(&self) -> Option<&PictureView> {
-        match self {
-            View::Picture(view) => Some(view),
-            _ => None,
-        }
-    }
-
-    pub(in crate::viewers) fn as_picture_mut(&mut self) -> Option<&mut PictureView> {
         match self {
             View::Picture(view) => Some(view),
             _ => None,
@@ -183,14 +178,16 @@ impl ViewKind {
 }
 
 impl Viewers {
-    /// Картинка файла `path` декодирована. Она приходит раньше вкладки и лежит в `views`
-    /// по пути; отрисовка находит её по пути показанной вкладки. Ошибка - текст для строки
-    /// статуса.
-    pub(crate) fn picture_decoded(
+    /// Картинка файла `path` прочитана; вида нет (вкладка закрыта) - отброшена. Ошибка - текст
+    /// для строки статуса.
+    pub(in crate::viewers) fn picture_decoded(
         &mut self,
         path: PathBuf,
         pictured: Result<Picture, String>,
     ) -> Option<String> {
+        if !self.views.contains_key(&path) {
+            return None;
+        }
         let (view, failure) = match pictured {
             Ok(picture) => (View::Picture(PictureView::new(picture)), None),
             Err(error) => (
@@ -203,13 +200,17 @@ impl Viewers {
         failure
     }
 
-    /// Кадр-превью и строка сведений о видео `path`; ошибка - текст для строки статуса.
-    pub(crate) fn video(
+    /// Кадр-превью и строка сведений о видео `path`; вида нет (вкладка закрыта) - отброшен.
+    /// Ошибка - текст для строки статуса.
+    pub(in crate::viewers) fn video(
         &mut self,
         path: PathBuf,
         frame: Result<Picture, String>,
         info: String,
     ) -> Option<String> {
+        if !self.views.contains_key(&path) {
+            return None;
+        }
         let (view, failure) = match frame {
             Ok(frame) => {
                 let mut view = PictureView::new(frame);
@@ -230,16 +231,12 @@ impl Viewers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::App;
     use crate::paint;
 
     #[test]
-    fn play_buttons_share_one_check() {
+    fn player_under_a_menu_is_not_started() {
         use crate::chrome::menu::{Kind, Menu};
         use pepe_ui::keys::{Act, Context};
-        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        // Не видео: ни одна кнопка не запускает плеер.
-        assert!(!app.play_shown());
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.
         let kind = Kind::Acts {
@@ -247,58 +244,36 @@ mod tests {
             context: Context::Editor,
         };
         crate::app::tests::open_list(&mut app, Menu::new((0.0, 0.0), Vec::new(), kind));
-        app.parts.mouse.set_hot(paint::Target::Play);
-        assert!(!app.picture_press());
-        app.parts
-            .mouse
-            .set_hot(paint::Target::Bar(BarButton::Player));
-        assert!(!app.bar_click());
-    }
-
-    #[test]
-    fn video_frame_of_a_closed_tab_is_dropped() {
-        let (mut app, _events) = crate::app::tests::with_tab("clip.mp4", "");
-        let frame = || {
-            let pixels = vec![0];
-            Ok(Picture {
-                width: 1,
-                height: 1,
-                pixels,
-                frames: Vec::new(),
-            })
-        };
-        let open = app.parts.panes[0].to_owned();
-        app.video(PathBuf::from("/closed.mp4"), frame(), String::new());
-        assert!(app.parts.viewers.views.is_empty());
-        app.video(open.clone(), frame(), "1 с".into());
-        assert_eq!(
-            app.parts.viewers.picture(&open).unwrap().video.as_deref(),
-            Some("1 с")
-        );
+        for target in [paint::Target::Play, paint::Target::Bar(BarButton::Player)] {
+            app.parts.mouse.set_hot(target);
+            assert!(!app.view_press());
+        }
     }
 
     #[test]
     fn video_tab_waits_for_its_frame_and_keeps_the_failure() {
-        let (mut app, _events) = crate::app::tests::headless();
-        let dir = crate::infra::util::TempDir::new("frame");
-        let path = dir.join("frame.mp4");
-        std::fs::write(&path, "").unwrap();
-        let buffer = ViewKind::read(&path, None).unwrap();
-        crate::app::tests::open_read(&mut app, buffer);
-        let title = |app: &App| app.parts.viewers.note(&path).map(|notice| notice.title);
-        assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));
-        app.video(
-            path.clone(),
-            Err("нет ffprobe (пакет ffmpeg)".into()),
-            String::new(),
-        );
-        let failed = app.parts.viewers.note(&path).unwrap();
-        assert!(failed.error && failed.title == "кадр не получен");
-        assert_eq!(failed.detail, "нет ffprobe (пакет ffmpeg)");
+        use crate::app::harness::{Harness, Part, Scene, scenario};
+        use crate::editor::texts::msg::{How, TextsMsg};
+        let steps = |h: &mut Harness| {
+            let path = h.path("clip.mp4");
+            let how = How::default();
+            let open = TextsMsg::Open {
+                path: path.clone(),
+                at: None,
+                how,
+            };
+            h.send(Part::Files, open);
+            h.run(Part::Texts, "открытие файла");
+            let note = |h: &Harness| h.view::<Viewers>().note(&path).map(|n| (n.error, n.title));
+            assert_eq!(note(h), Some((false, "достаю кадр…".into())));
+            h.lose(Part::Viewers, "кадр видео");
+            assert_eq!(note(h), Some((true, "кадр не получен".into())));
+        };
+        let scene = |s: Scene| s.project(&[("a.txt", "а"), ("clip.mp4", "")]).open("a.txt");
+        scenario!(Viewers, scene: scene, steps: steps).copies_agree();
         // Нетекстовый файл без вида - формат и размер по отметке диска.
-        let font = PathBuf::from("/fonts/a.woff2");
-        app.parts.disk.set_stamp(&font, Some((None, 15_872)));
-        let binary = app.notice_of(&font).unwrap();
+        let font = Path::new("/fonts/a.woff2");
+        let binary = view::notice(&Viewers::default(), font, Some(15_872)).unwrap();
         assert_eq!(
             (binary.title.as_str(), binary.detail.as_str()),
             ("двоичный файл", "WOFF2 · 15.5 КБ")

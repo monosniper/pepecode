@@ -40,6 +40,10 @@ pub(crate) struct Viewers {
     reads: u64,
     /// Следующий шаг доезда прокрутки PDF и архива.
     glide: Option<Instant>,
+    /// Идущие чтения кадра видео по пути: на каждое начата работа `ReadingVideoFrame`.
+    frames: HashMap<PathBuf, usize>,
+    /// Прошлая точка окна протяжки картинки.
+    pan: Option<(f64, f64)>,
 }
 
 impl Default for Viewers {
@@ -55,6 +59,8 @@ impl Default for Viewers {
             pdfs: HashMap::new(),
             reads: 0,
             glide: None,
+            frames: HashMap::new(),
+            pan: None,
         }
     }
 }
@@ -88,14 +94,15 @@ impl crate::app::Component for Viewers {
                 self.views.retain(|path, _| state.has(path));
                 self.pdfs.retain(|path, _| state.has(path));
                 for doc in state.docs.iter() {
-                    let read =
-                        self.views.contains_key(&doc.path) || self.pdfs.contains_key(&doc.path);
-                    if !read {
+                    if !self.reads(&doc.path) {
                         self.read(doc.path.clone(), fx);
                     }
                 }
             }
-            Fact::Closed { path, .. } => self.forget(path),
+            Fact::Closed { path, .. } => {
+                self.forget(path);
+                self.framed(path, fx);
+            }
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone());
             }
@@ -138,11 +145,14 @@ impl crate::app::Component for Viewers {
         fx.redraw();
     }
 
-    /// Виды, чтения, сроки и выделение в предпросмотре забыты: виды открытых читаются заново
-    /// по повтору `Resynced`, показанное - по повтору `Shown`.
+    /// Виды, чтения, сроки, протяжка и выделение в предпросмотре забыты (работы кадра гаснут у
+    /// `Busy`): виды открытых читаются заново по повтору `Resynced`, показанное - по повтору
+    /// `Shown`.
     fn reset_after_panic(&mut self) {
         self.views.clear();
         self.pdfs.clear();
+        self.frames.clear();
+        self.pan = None;
         self.selection = Default::default();
         (self.shown_frame, self.glide) = (None, None);
         (self.shown, self.other) = (None, None);
@@ -164,6 +174,11 @@ impl Viewers {
 
     pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
         self.views.get(path)?.as_archive()
+    }
+
+    /// Вид файла `path` есть или читается: вкладка открыта.
+    fn reads(&self, path: &Path) -> bool {
+        self.views.contains_key(path) || self.pdfs.contains_key(path)
     }
 
     /// Вкладка файла `path` закрылась: её вид забывается.

@@ -14,7 +14,10 @@ use crate::text::Phrase;
 use crate::{
     infra::proxy::Proxy,
     markdown::{self, Block},
-    viewers::{picture::Picture, preview_images::Images},
+    viewers::{
+        picture::{Picture, is_svg},
+        preview_images::Images,
+    },
 };
 
 /// Готовое для предпросмотра.
@@ -48,11 +51,6 @@ pub fn has(path: &Path) -> bool {
     crate::lang::syntax::Language::of(path) == Some(crate::lang::syntax::Language::Markdown)
         || is_table(path)
         || is_svg(path)
-}
-
-/// SVG ли файл: по расширению.
-pub fn is_svg(path: &Path) -> bool {
-    (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
 }
 
 /// Готовое для предпросмотра текста `text` файла `path`; картинки Markdown берутся из

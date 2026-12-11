@@ -7,7 +7,7 @@ use pepe_ui::keys::{Act, Context};
 use crate::app::{Parts, component::Screen};
 use crate::lang::{git_facts, syntax::Language};
 use crate::paint::{self, Area, Rect};
-use crate::viewers::preview;
+use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
 /// панели, полосы вкладок, предпросмотр, заголовок; рисуется ли курсор текста.
@@ -136,6 +136,38 @@ pub(crate) fn previewed(parts: &Parts) -> bool {
     parts.viewers.preview_shown()
         && shown.is_some_and(|editor| preview::has(editor.buffer().path()))
         && !parts.prompt.grepping()
+}
+
+/// Масштабируемая картинка показанной вкладки: картинка во вкладке на всю область редактора,
+/// SVG - в предпросмотре.
+pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot> {
+    let path = parts.panes.shown()?;
+    let layout = layout(parts, screen);
+    let (pane, area) = (layout.pane, layout.preview);
+    if let Some(view) = parts.viewers.picture(path) {
+        return Some(Spot::new(
+            &view.picture,
+            view.zoom,
+            (pane.width, pane.height),
+            (0.0, 0.0),
+        ));
+    }
+    let known = parts.lang.text_facts(path)?;
+    let Some(preview::Preview::Svg(svg)) = &known.preview else {
+        return None;
+    };
+    let picture = svg.picture.as_ref().filter(|_| area.width > 0)?;
+    let origin = (
+        area.left as f64 - pane.left as f64,
+        area.top as f64 - pane.top as f64,
+    );
+
+    Some(Spot::new(
+        picture,
+        known.zoom,
+        (area.width, area.height),
+        origin,
+    ))
 }
 
 /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
