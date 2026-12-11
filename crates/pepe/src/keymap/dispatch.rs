@@ -4,7 +4,7 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, edit, msg::Press, parent};
+use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -13,6 +13,7 @@ use crate::{
     editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
+    files::msg::FilesMsg,
     guard::msg::GuardMsg,
     lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
@@ -58,17 +59,6 @@ const EDITS: [Act; 6] = [
     Act::EditPaste,
     Act::EditDuplicate,
 ];
-
-/// Действие сочетания `press` в контексте `context` (с предками, если `up`).
-fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
-    let stroke = press.stroke?;
-    let mut chain = vec![context];
-    while let Some(next) = parent(*chain.last()?, stroke).filter(|_| up) {
-        chain.push(next);
-    }
-
-    cx.settings.keymap.find(stroke, &chain)
-}
 
 /// Слои ниже слоя номер `at`.
 fn below(layers: Layers, at: usize) -> Layers {
@@ -116,7 +106,7 @@ impl Dispatch for Keymap {
             act: Some(act),
         };
         match context {
-            Context::Tree => tree(&press, Layers::default(), cx, fx),
+            Context::Tree => tree(&press, Layers::default(), Layers::default(), cx, fx),
             _ => editor(&press, Layers::default(), cx, fx),
         };
     }
@@ -165,7 +155,7 @@ fn take(
         Layer::Setup => setup(press, below, cx, fx),
         Layer::Welcome => welcome(press, below, fx),
         Layer::Opening => opening(press, cx, fx),
-        Layer::Tree => tree(press, below, cx, fx),
+        Layer::Tree => tree(press, below, layers, cx, fx),
         Layer::Viewer => viewer(press, below, fx),
         _ => false,
     }
@@ -351,13 +341,6 @@ fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool
     }
 }
 
-/// У действия есть сочетание с Ctrl.
-fn chord(act: Act, cx: &Cx) -> bool {
-    let strokes = cx.settings.keymap.strokes(act);
-
-    strokes.iter().any(|stroke| stroke.mods.has(Mods::CTRL))
-}
-
 fn welcome(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     if press.act.is_some() {
         old(Some(Layer::Welcome), press, below, fx);
@@ -456,8 +439,19 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-fn tree(press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+/// Дерево: действия с файлами - `Files` (не при списке найденного), остальное - старый путь.
+fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
     match press.act {
+        Some(
+            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo),
+        ) if !layers.has(Layer::PromptList) => {
+            // Удержание Delete не считается вторым нажатием.
+            if !(press.repeat && act == TreeDelete) {
+                fx.to(FilesMsg::Step(act));
+            }
+            true
+        }
         Some(_) => old(Some(Layer::Tree), press, below, fx),
         None => under(press, Text::EditInFiles, &[], cx, fx).unwrap_or(true),
     }

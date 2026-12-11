@@ -1,35 +1,31 @@
 //! Действия с файлами дерева (компонент `FileOps`): создание, переименование, корзина, перенос и
-//! копирование, буфер файлов дерева, отмена; создание и переименование полем имени - `naming`.
+//! копирование, буфер файлов дерева, отмена; поле имени нового и переименования - `naming`,
+//! работа с диском и её итоги - `work`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-use crate::files::{
-    file_moves::Transfer,
-    file_undo::{Step, UndoOutcome},
-};
+use crate::app::ask::{Pending, Ticket};
+use crate::app::{Fact, Part};
+use crate::chrome::status::BackgroundWork;
 
 pub(crate) mod msg;
 pub(crate) mod naming;
+mod work;
 
 pub(crate) use naming::tree_edit;
 
-/// Что сделано с файлом или каталогом на диске.
-pub enum FileOpResult {
-    /// Создан файл или каталог (`true`); шаги отмены.
-    Created(PathBuf, bool, Vec<Step>),
-    /// Места назначения переноса или копирования проверены.
-    DestinationsChecked(Transfer),
-    /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
-    Transferred {
-        copy: bool,
-        pairs: Vec<(PathBuf, PathBuf)>,
-        failed: Vec<String>,
-        undo: Vec<Step>,
-    },
-    /// Убран в корзину; шаги отмены.
-    Trashed(PathBuf, Vec<Step>),
-    /// Отмена или повтор сделаны.
-    Undone(UndoOutcome),
+use msg::Transfer;
+
+/// Что спрошено по билету: строка имени у `Prompt`, окошко у `Popup`.
+#[derive(Debug)]
+enum Asked {
+    /// Имя нового или новое имя.
+    Name,
+    /// Убрать путь в корзину.
+    Trash(PathBuf),
+    /// Занятое место переноса или копирования.
+    Taken(Transfer),
 }
 
 /// Действия с файлами дерева: поле имени нового и переименования, буфер файлов дерева, отмена
@@ -40,8 +36,16 @@ pub(crate) struct FileOps {
     pub(super) target: PathBuf,
     /// Поле имени создаёт папку.
     pub(super) folder: bool,
+    /// Поле имени переименовывает `target`.
+    renaming: bool,
     /// Ошибка под полем имени.
     pub(super) error: Option<String>,
+    /// Строка имени и окошки корзины и занятого места.
+    asked: Pending<Asked>,
+    /// Идущий перенос или копирование: работа у `Busy`.
+    moving: Option<BackgroundWork>,
+    /// Открытые тексты: есть ли в них правки.
+    dirty: HashMap<PathBuf, bool>,
     /// Скопированное или вырезанное (`true`) в дереве до вставки.
     pub(super) clip: Option<(Vec<PathBuf>, bool)>,
     /// Отмена и повтор действий с файлами.
@@ -54,11 +58,6 @@ impl FileOps {
         self.clip.is_some()
     }
 
-    /// Строка ввода сменилась: ошибка под полем имени гаснет.
-    pub(crate) fn clear_error(&mut self) {
-        self.error = None;
-    }
-
     /// Вырезанное до вставки.
     pub(crate) fn cut(&self) -> &[PathBuf] {
         match &self.clip {
@@ -66,89 +65,70 @@ impl FileOps {
             _ => &[],
         }
     }
-}
 
-impl crate::app::Component for FileOps {
-    const PART: crate::app::Part = crate::app::Part::FileOps;
-    type Msg = msg::FileOpsMsg;
-    type Answer = msg::FileOpsAnswer;
+    /// Ctrl+C и Ctrl+X (`cut`) в дереве: пути запомнены до вставки.
+    pub(crate) fn clip(&mut self, paths: Vec<PathBuf>, cut: bool) {
+        self.clip = Some((paths, cut));
+    }
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        match msg {
-            msg::FileOpsMsg::Clipped { asker } => {
-                fx.answer(asker, msg::FileOpsAnswer::Clipped(self.clipped()));
+    /// Ctrl+V: запомненное; вырезанное забывается.
+    pub(crate) fn take_clip(&mut self) -> Option<(Vec<PathBuf>, bool)> {
+        let (paths, cut) = self.clip.clone()?;
+        if cut {
+            self.clip = None;
+        }
+
+        Some((paths, cut))
+    }
+
+    /// Копия открытых текстов и их правок по факту `fact`.
+    fn copy(&mut self, fact: &Fact) {
+        match fact {
+            Fact::Opened(doc) | Fact::Edited { doc, .. } => {
+                self.dirty.insert(doc.path.clone(), doc.dirty);
             }
+            Fact::Saved { path, clean, .. } => {
+                if let Some(dirty) = self.dirty.get_mut(path) {
+                    *dirty = !clean;
+                }
+            }
+            Fact::Closed { path, .. } => _ = self.dirty.remove(path),
+            Fact::Resynced(state) => {
+                self.dirty = (state.docs.iter())
+                    .map(|doc| (doc.path.clone(), doc.dirty))
+                    .collect();
+            }
+            _ => {}
         }
     }
 
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
+    /// Билет открытой строки имени.
+    fn prompt(&self) -> Option<Ticket> {
+        self.asked.find(|asked| matches!(asked, Asked::Name))
     }
 
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(
-        &mut self,
-        _: std::time::Instant,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
-    }
-
-    /// Ошибка поля имени забывается; вырезанное и отмена остаются.
-    fn reset_after_panic(&mut self) {
-        self.error = None;
+    /// Сброшен `part`: вопросы к нему забыты; без строки имени нет и ошибки под ней.
+    fn forget(&mut self, part: Part) {
+        self.asked.forget(part);
+        if self.prompt().is_none() {
+            self.error = None;
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::app::App;
-    use pepe_core::Buffer;
-    use pepe_core::Command;
-    use pepe_core::Editor;
-    use std::fs;
-    use std::path::Path;
+    use std::path::PathBuf;
 
-    /// Окно с проектом `/p`: каталог `src/` и файл `a.rs`.
-    pub(super) fn project() -> App {
-        let (mut app, _events) = crate::app::tests::headless();
-        app.parts.files.open_project(PathBuf::from("/p"));
-        let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
-            name: name.trim_end_matches('/').into(),
-            dir: name.ends_with('/'),
-        });
-        app.parts.files.tree.list(Path::new("/p"), entries.into());
-
-        app
-    }
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
 
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {
-        let mut app = project();
+        let (mut app, _events) = crate::app::tests::headless();
         app.parts.panes.set_browsing(true);
-        app.file_op_done(FileOpResult::Created(
-            PathBuf::from("/p/new.rs"),
-            false,
-            Vec::new(),
-        ));
+        let made = FileOpResult::Created(PathBuf::from("/p/new.rs"), false, Vec::new());
+        app.send(FileOpsMsg::Done(Ok(made)));
         assert!(!app.parts.panes.browsing());
     }
 
@@ -160,12 +140,13 @@ mod tests {
         let new = PathBuf::from("/pepe-renamed");
         app.parts.disk.set_stamp(&path, Some((None, 7)));
         app.parts.parse.know(path.clone());
-        app.file_op_done(FileOpResult::Transferred {
+        let moved = FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],
             failed: Vec::new(),
             undo: Vec::new(),
-        });
+        };
+        app.send(FileOpsMsg::Done(Ok(moved)));
         let moved = new.join(path.file_name().unwrap());
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         assert_eq!(app.parts.disk.stamp(&moved), Some((None, 7)));
@@ -175,18 +156,62 @@ mod tests {
 
     #[test]
     fn gone_directory_closes_only_clean_tabs() {
+        use pepe_core::{Buffer, Command, Editor};
         let (mut app, _events) = crate::app::tests::headless();
         let dir = crate::infra::util::TempDir::new("files");
         let (clean, other) = (dir.join("gone.rs"), dir.join("edited.rs"));
-        fs::write(&clean, "a\n").unwrap();
-        fs::write(&other, "a\n").unwrap();
+        std::fs::write(&clean, "a\n").unwrap();
+        std::fs::write(&other, "a\n").unwrap();
         crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&clean).unwrap()));
         let mut edited = Editor::new(Buffer::open(&other).unwrap());
         edited.apply(Command::Insert("b".into()));
         assert!(edited.is_dirty());
         crate::app::tests::add_tab(&mut app, edited);
-        app.file_op_done(FileOpResult::Trashed(dir.to_path_buf(), Vec::new()));
+        let gone = FileOpResult::Trashed(dir.to_path_buf(), Vec::new());
+        app.send(FileOpsMsg::Done(Ok(gone)));
         assert_eq!(app.parts.panes.len(), 1);
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), other);
+    }
+
+    /// Файл выбран в дереве, клавиши у дерева.
+    fn tree(s: Scene) -> Scene {
+        s.project(&[("a.txt", "а")]).tree("a.txt")
+    }
+
+    /// `FileOps` упал на итоге переименования: на диске сделано, знак переноса погас, строка
+    /// имени закрыта без ответа, копии сошлись.
+    #[test]
+    fn reset_after_panic_on_done_ends_the_move_and_closes_the_name() {
+        let fall = |h: &mut Harness| {
+            h.key("Shift+F6");
+            h.key("B");
+            h.key("Enter");
+            h.run(Part::FileOps, "проверка мест");
+            h.panic_in(Part::FileOps, Step::Msg("Done"));
+            h.run(Part::FileOps, "перенос");
+        };
+        let h = scenario!(FileOps, scene: tree, steps: fall);
+        assert!(h.path("b.txt").exists());
+        let moving = crate::chrome::busy::msg::BackgroundWork::Moving;
+        assert!(!h.view::<crate::chrome::busy::Busy>().has(moving));
+        assert!(h.view::<crate::search::prompt::Prompt>().line().is_none());
+        h.copies_agree();
+    }
+
+    /// Delete на файле с правками: окошка нет, отказ - в строке статуса.
+    #[test]
+    fn trash_over_unsaved_edits_is_refused_without_a_question() {
+        let scene = |s: Scene| {
+            (s.project(&[("a.rs", "a\n")]).open("a.rs"))
+                .edited("a.rs", "b\n")
+                .tree("a.rs")
+        };
+        let h = scenario!(FileOps, scene: scene, steps: |h: &mut Harness| h.key("Delete"));
+        assert!(h.view::<crate::chrome::popup::Popup>().modal().is_none());
+        let refused = "в \"a.rs\" несохранённые правки: сначала сохраните или закройте вкладку";
+        assert_eq!(
+            h.view::<crate::chrome::notice::Notice>().text(),
+            Some(refused)
+        );
     }
 }

@@ -135,7 +135,6 @@ impl App {
             }
             Some(PromptKind::File) => self.filter(),
             Some(PromptKind::Grep) => self.grep(),
-            Some(PromptKind::Create | PromptKind::Rename) => self.parts.file_ops.clear_error(),
             _ => {}
         }
         self.redraw();
@@ -148,16 +147,16 @@ impl App {
             // С Shift файл открывается в соседней панели.
             Some(PromptKind::File) => self.open_hit(self.parts.prompt.hit(), back),
             Some(PromptKind::Gitlab) => self.typed_setting(),
-            Some(PromptKind::Create) => self.create(),
-            Some(PromptKind::Rename) => self.rename(),
-            // Строки git, поиска в файле и сообщения Claude - по вопросу: Enter отвечает
-            // спросившему `Prompt`.
+            // Строки git, поиска в файле, имени в дереве и сообщения Claude - по вопросу: Enter
+            // отвечает спросившему `Prompt`.
             Some(
                 PromptKind::Find
                 | PromptKind::Chat
                 | PromptKind::Branch
                 | PromptKind::Review
-                | PromptKind::Checkout,
+                | PromptKind::Checkout
+                | PromptKind::Create
+                | PromptKind::Rename,
             )
             | None => {}
         }

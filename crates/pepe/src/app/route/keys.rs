@@ -47,7 +47,7 @@ impl App {
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
-            // мост: Т17в, Т6а, Т6б
+            // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
@@ -186,7 +186,8 @@ impl App {
             }
             Act::EditCopy | Act::EditCut => self.clip_files(act == Act::EditCut),
             Act::EditPaste => self.paste_files(),
-            _ => self.undo_files(act == Act::EditUndo),
+            // Отмена и повтор без списка найденного - у `Files` (`FilesMsg::Step`).
+            _ => {}
         }
 
         true
