@@ -331,7 +331,7 @@ impl Search {
         let Answer::Prompt(answer) = answer else {
             return;
         };
-        match answer {
+        match *answer {
             PromptAnswer::Typing { text, with, .. } => {
                 if self.find.asked.get(ticket).is_none() {
                     return;

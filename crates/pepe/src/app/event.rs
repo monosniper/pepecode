@@ -8,7 +8,7 @@ use pepe_ui::git_status::GitStatuses;
 use crate::{
     chrome::{menu, status},
     files::{disk::changes as disk_changes, disk::save::Stamp, file_ops},
-    lang::{diag::checks, hints::hover, syntax},
+    lang::{diag::checks, syntax},
     project::session,
     search::{project_search, prompt},
     vcs::git::Blames,
@@ -83,8 +83,6 @@ pub enum SearchEvent {
 pub enum LangEvent {
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::CheckResults),
-    /// Строки подсказки о слове готовы: номер ожидания и подсказка.
-    HoverReady(u64, hover::Info),
     /// Цвета строк файла без вкладки для кусков его кода.
     FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что

@@ -184,7 +184,10 @@ impl Guard {
         let Some((files, exit)) = self.asked.take(ticket) else {
             return;
         };
-        let Answer::Popup(PopupAnswer::Pressed { button, checks }) = answer else {
+        let Answer::Popup(answer) = answer else {
+            return;
+        };
+        let PopupAnswer::Pressed { button, checks } = *answer else {
             return;
         };
         let marked: Vec<(PathBuf, bool)> = files.into_iter().zip(checks).collect();

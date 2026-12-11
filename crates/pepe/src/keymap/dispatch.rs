@@ -13,6 +13,7 @@ use crate::{
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     guard::msg::GuardMsg,
+    lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::PromptMsg,
@@ -136,15 +137,20 @@ fn take(
         }
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag | Layer::Peek | Layer::PromptList | Layer::Signature if cancel => {
+        Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
             old(Some(layer), press, below, fx)
         }
+        Layer::Signature if cancel => hide_signature(fx),
         Layer::Question if !press.held(Mods::CTRL) => old(Some(layer), press, below, fx),
         Layer::Overloads if press.is(Act::SignaturePrev) || press.is(Act::SignatureNext) => {
             // Ctrl+Alt+стрелка - курсор, а не перегрузка.
             let caret = found(press, Context::Editor, false, cx);
+            let step = match press.is(Act::SignaturePrev) {
+                true => -1,
+                false => 1,
+            };
             !matches!(caret, Some(Act::CaretAddAbove | Act::CaretAddBelow))
-                && old(Some(layer), press, below, fx)
+                && turn_signature(step, fx)
         }
         Layer::Search if cancel => dismiss(fx),
         Layer::Search if press.is(Act::FindNext) => jump(1, fx),
@@ -213,6 +219,24 @@ fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
     fx.legacy("правка предпросмотра", move |app| {
         app.edit_shown(command, scroll)
     });
+
+    true
+}
+
+fn signature(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::Signature(Call::Invoked));
+
+    true
+}
+
+fn hide_signature(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::HideSignature);
+
+    true
+}
+
+fn turn_signature(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HintsMsg::TurnSignature(step));
 
     true
 }
@@ -421,6 +445,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::ViewWrap) if ctrl || shift => return true,
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
+        Some(Act::CodeSignature) => return signature(fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -460,7 +485,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 15] = [
+const EDITOR_OLD: [Act; 14] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -468,7 +493,6 @@ const EDITOR_OLD: [Act; 15] = [
     Act::CodeDefinition,
     Act::CodeImplementation,
     Act::CodeUsages,
-    Act::CodeSignature,
     Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,

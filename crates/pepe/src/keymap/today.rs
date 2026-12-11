@@ -142,8 +142,8 @@ mod tests {
             active_signature: None,
             active_parameter: None,
         };
-        let shown = app.shown_at().unwrap();
-        app.answered_signature(shown, Some(help));
+        let (file, _, at) = app.shown_at().unwrap();
+        app.parts.hints.show_signature(file, at, Some(help));
 
         app
     }

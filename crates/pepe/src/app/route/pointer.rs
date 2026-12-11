@@ -340,7 +340,6 @@ impl App {
             self.redraw();
         }
         self.parts.mouse.moved_to(position);
-        self.hide_nav_hint_if_moved();
         self.point();
         self.pull_tab();
         self.pull_tree();
@@ -349,9 +348,8 @@ impl App {
         } else if !self.parts.mouse.dragging() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
-            self.point_link();
             self.point_problem();
-            self.pointer_moved();
+            self.tell_pointer(true);
         }
         self.peek_drag();
         self.preview_drag();

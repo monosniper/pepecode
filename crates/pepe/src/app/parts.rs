@@ -46,10 +46,11 @@ macro_rules! components {
             $($(#[$on])* $C(<$C as Component>::Msg),)*
         }
 
-        /// Ответ отвечающего спросившему.
+        /// Ответ отвечающего спросившему, в коробке: ответы серверов велики.
         #[derive(Debug)]
+        #[allow(dead_code)]
         pub(crate) enum Answer {
-            $($(#[$on])* $C(<$C as Component>::Answer),)*
+            $($(#[$on])* $C(Box<<$C as Component>::Answer>),)*
         }
 
         $(
@@ -67,7 +68,7 @@ macro_rules! components {
                 }
 
                 fn answer(answer: Self::Answer) -> Answer {
-                    Answer::$C(answer)
+                    Answer::$C(Box::new(answer))
                 }
             }
 

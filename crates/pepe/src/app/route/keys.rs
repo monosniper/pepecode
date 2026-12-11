@@ -53,19 +53,6 @@ impl App {
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
-            // мост: Т9а
-            Some(Layer::Signature) => {
-                self.hide_signature();
-                true
-            }
-            // мост: Т9а
-            Some(Layer::Overloads) => {
-                self.turn_signature(match press.act {
-                    Some(Act::SignaturePrev) => -1,
-                    _ => 1,
-                });
-                true
-            }
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -159,10 +146,6 @@ impl App {
             Some(Act::CodeDefinition) => self.follow_link(),
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
-            // мост: Т9а
-            Some(Act::CodeSignature) => {
-                self.ask_signature(crate::lang::hints::signature::Call::Invoked)
-            }
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
             // мост: Т9в

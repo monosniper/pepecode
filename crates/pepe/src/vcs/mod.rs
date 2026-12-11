@@ -134,7 +134,7 @@ impl Vcs {
         answer: crate::app::Answer,
         fx: &mut Fx<Vcs>,
     ) {
-        let installed = matches!(answer, crate::app::Answer::Need(NeedAnswer::Installed));
+        let installed = matches!(answer, crate::app::Answer::Need(need) if matches!(*need, NeedAnswer::Installed));
         if self.needing.take(ticket).is_some() && installed {
             self.heads(fx);
             fx.push(Effect::Resync);

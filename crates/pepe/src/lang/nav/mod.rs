@@ -1,6 +1,6 @@
 //! Переходы и иерархия: копии открытых текстов, иерархия типов от сервера и знаки у методов
 //! по ней, ссылка под указателем с Ctrl, подсказка о переходе, номер показанного ответа о
-//! местах; вход - факты.
+//! местах; вход - сообщения (указатель, подсказка, ответы серверов) и факты.
 
 use std::{
     collections::HashMap,
@@ -8,18 +8,22 @@ use std::{
     time::Instant,
 };
 
-use crate::app::ask::Never;
-use crate::app::{Cx, Fact, Fx};
+use pepe_core::Cursor;
+
+use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::{Cx, Fact, Fx, Part};
 use crate::editor::texts::msg::{Doc, Held};
 use crate::lang::{
-    hints::hover::WordSpan,
-    nav::code_nav::{Definitions, marks::Marks},
+    nav::code_nav::{Definitions, JITTER, NavHint, TOLD, links::link_at, marks::Marks},
+    nav::msg::NavMsg,
     syntax::{Language, follow},
 };
+use crate::lsp::language_servers::Servers;
+use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg};
 use crate::viewers::ViewKind;
 
 pub(crate) mod code_nav;
-mod msg;
+pub(crate) mod msg;
 
 #[derive(Debug, Default)]
 pub(crate) struct Nav {
@@ -31,6 +35,8 @@ pub(crate) struct Nav {
     defs: Definitions,
     /// Знаки у методов открытых файлов.
     marks: HashMap<PathBuf, Marks>,
+    /// Вопросы серверам о слове под указателем с Ctrl.
+    asked: Pending<()>,
 }
 
 impl Nav {
@@ -39,8 +45,8 @@ impl Nav {
         self.marks.get(path)
     }
 
-    /// Ссылка под указателем с Ctrl: файл и слово.
-    pub(crate) fn link(&self) -> Option<(&PathBuf, WordSpan)> {
+    /// Ссылка под указателем с Ctrl: файл, строка и границы слова.
+    pub(crate) fn link(&self) -> Option<(&PathBuf, (usize, usize, usize))> {
         self.defs.link.as_ref().map(|(file, word)| (file, *word))
     }
 
@@ -105,20 +111,116 @@ impl Nav {
     }
 }
 
+impl Nav {
+    /// Указатель в точке окна `at` над местом `pointed` показанного текста, Ctrl - `held`
+    /// (C11 шаги 6, 10): подсказка о переходе гаснет, если указатель ушёл от первой своей точки
+    /// дальше дрожания; ссылка в тексте под ним подчёркивается, иначе о слове спрашивается
+    /// сервер - есть определение, слово станет ссылкой.
+    fn pointer(&mut self, at: (f64, f64), pointed: Option<Cursor>, held: bool, fx: &mut Fx<Self>) {
+        if let Some(told) = self.defs.nav_hint.as_mut() {
+            let from = *told.from.get_or_insert(at);
+            if (from.0 - at.0).hypot(from.1 - at.1) > JITTER {
+                self.defs.nav_hint = None;
+                fx.redraw();
+            }
+        }
+        let shown = (self.shown.0.as_ref())
+            .and_then(|path| self.docs.get(path))
+            .filter(|_| held)
+            .map(|held| held.doc.clone());
+        let pointed = pointed.zip(shown);
+        let url = (pointed.as_ref()).and_then(|(cursor, doc)| {
+            let ((start, end), address) = link_at(&doc.snapshot, *cursor)?;
+
+            Some(((doc.path.clone(), (cursor.line, start, end)), address))
+        });
+        if let Some((place, address)) = url {
+            if self.point_url(place, address) {
+                fx.redraw();
+            }
+            return;
+        }
+        if self.drop_url() {
+            fx.redraw();
+        }
+        let word = pointed.and_then(|(cursor, doc)| {
+            let (start, end) = doc.snapshot.word_at(cursor.line, cursor.column)?;
+
+            Some(((cursor.line, start, end), doc))
+        });
+        let Some(dropped) =
+            self.point_word(word.as_ref().map(|((line, start, _), _)| (*line, *start)))
+        else {
+            return;
+        };
+        if dropped {
+            fx.redraw();
+        }
+        let Some((word, doc)) = word.filter(|(_, doc)| doc.supported) else {
+            return;
+        };
+        let Some(language) = doc.parsed_as() else {
+            return;
+        };
+        let at = Cursor {
+            line: word.0,
+            column: word.1,
+        };
+        let question = Box::new(Question::of(doc.snapshot, language, Kind::Target(word), at));
+        let (ticket, asker) = fx.ask::<Servers>();
+        fx.to(ServersMsg::Ask {
+            question,
+            scan: true,
+            asker,
+        });
+        self.asked.wait(ticket, ());
+    }
+
+    /// Ответ серверов о слове под указателем с Ctrl (C11 шаг 7): слово - ссылка, если
+    /// определение есть, копия той же ревизии и указатель с него не ушёл.
+    fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, fx: &mut Fx<Self>) {
+        if self.asked.take(ticket).is_none() {
+            return;
+        }
+        let crate::app::Answer::Servers(answer) = answer else {
+            return;
+        };
+        let ServersAnswer::Target(file, revision, word, found) = *answer else {
+            return;
+        };
+        let same = (self.shown.0.as_ref() == Some(&file))
+            && (self.docs.get(&file)).is_some_and(|held| held.doc.revision == revision);
+        self.ctrl_answered((file, word), found && same);
+        fx.redraw();
+    }
+}
+
 /// Имя срока в трассе.
 const NAV_HINT_DEADLINE: &str = "подсказка о переходе";
 
 impl crate::app::Component for Nav {
     const PART: crate::app::Part = crate::app::Part::Nav;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = NavMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, _: &mut Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: NavMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        match msg {
+            NavMsg::Pointer { at, pointed, held } => self.pointer(at, pointed, held, fx),
+            NavMsg::Tip(text) => {
+                let until = cx.now + TOLD;
+                self.defs.nav_hint = Some(NavHint {
+                    text,
+                    until,
+                    from: None,
+                });
+                fx.redraw();
+            }
+            NavMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+        }
     }
 
-    /// Копии текстов и показа; закрытый текст: его типы и знаки забыты; клавиша гасит
-    /// подсказку о переходе.
+    /// Копии текстов и показа; закрытый текст: его типы и знаки забыты; клавиша, кнопка и
+    /// колесо гасят подсказку о переходе; сброшен сервер - его билеты забыты.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Opened(doc) => self.changed(doc, &[], fx),
@@ -140,8 +242,12 @@ impl crate::app::Component for Nav {
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
             Fact::Acted {
-                input: crate::app::InputKind::Key,
+                input:
+                    crate::app::InputKind::Key
+                    | crate::app::InputKind::Button
+                    | crate::app::InputKind::Wheel,
             } if self.hide_nav_hint() => fx.redraw(),
+            Fact::Reset(part) => self.asked.forget(*part),
             Fact::Configured(settings, diff) if diff.languages => {
                 self.relanguage(&settings.languages, fx);
             }
@@ -153,8 +259,8 @@ impl crate::app::Component for Nav {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, _: &mut Fx<Self>) {}
@@ -171,10 +277,12 @@ impl crate::app::Component for Nav {
         }
     }
 
-    /// Подсказка о переходе гаснет, копии текстов забыты (`Resynced` вернёт копии);
-    /// иерархия и знаки остаются.
+    /// Подсказка о переходе гаснет, ссылка под указателем и вопросы о ней забыты, копии
+    /// текстов забыты (`Resynced` вернёт копии); иерархия и знаки остаются.
     fn reset_after_panic(&mut self) {
-        self.defs.nav_hint = None;
+        (self.defs.nav_hint, self.defs.link, self.defs.url) = (None, None, None);
+        self.defs.hovering = None;
+        self.asked = Pending::default();
         self.docs.clear();
     }
 }

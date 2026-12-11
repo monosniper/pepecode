@@ -78,9 +78,10 @@ impl Config {
         if self.writes.take(ticket).is_none() {
             return;
         }
-        let Answer::Disk(DiskAnswer::SettingsWritten(written)) = answer else {
+        let Answer::Disk(answer) = answer else {
             return;
         };
+        let DiskAnswer::SettingsWritten(written) = *answer;
         match written {
             Ok(text) => {
                 self.apply(text, fx);
