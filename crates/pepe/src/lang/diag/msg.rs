@@ -33,7 +33,7 @@ pub(crate) enum DiagMsg {
         marked: Option<(String, bool)>,
         at: (f64, f64),
     },
-    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с пути `from`.
+    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
     Moved(PathBuf),
     /// Старый путь до `Fact::DiskChanged` (Т5): чужие перемены файлов `foreign`; `scope` - могла
     /// смениться область проверок (появился или пропал файл, индекс git, потеря событий).
