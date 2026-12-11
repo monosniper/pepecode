@@ -19,7 +19,7 @@ mod tree;
 
 use super::{App, ChromeEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::project::welcome::Project;
+use crate::project::msg::SessionMsg;
 
 impl App {
     /// Событие проекта: выбор папки.
@@ -27,7 +27,7 @@ impl App {
         match event {
             ProjectEvent::Chosen(chosen) => {
                 let open = self.parts.files.has_project();
-                self.project(Project::Chosen { chosen, open });
+                self.project(SessionMsg::Chosen { chosen, open });
             }
         }
     }

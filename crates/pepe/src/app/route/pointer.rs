@@ -231,7 +231,7 @@ impl App {
         match target {
             _ if self.parts.setup.setup_shown() => self.setup_click(),
             _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
-                self.project(crate::project::welcome::Project::WelcomeClick(target));
+                self.project(crate::project::msg::SessionMsg::WelcomeClick(target));
             }
             paint::Target::Empty(item) => self.empty_click(item),
             _ => {
@@ -301,7 +301,7 @@ impl App {
         match button {
             Some(paint::Button::Project) => {
                 let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
-                return self.send(crate::project::welcome::Project::Menu { at });
+                return self.send(crate::project::msg::SessionMsg::ProjectMenu { at });
             }
             Some(paint::Button::Branch) => {
                 let checkout = crate::search::prompt::msg::PromptKind::Checkout;

@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::app::Fx;
+use crate::app::{Fx, Keep, Reply};
 use crate::chrome::{
     popup::modal::RESTORE,
     popup::{Popup, msg::PopupMsg},
@@ -12,13 +12,15 @@ use crate::editor::texts::msg::{How, TextsMsg};
 use crate::paint::Focus;
 use crate::project::{
     menu::Asked,
-    msg::Project,
-    rescue_files::{self, RescuedFile},
+    msg::{Rescue, RescuedFile, SessionMsg},
+    rescue_files,
     session::Session,
 };
 
 /// Поток поиска сохранённого после сбоя.
 const RESCUE_THREAD: &str = "поиск спасённого";
+/// Поток удаления файлов восстановления.
+const FORGET_THREAD: &str = "восстановление";
 
 impl Session {
     /// Каталог восстановления открытого проекта.
@@ -36,8 +38,8 @@ impl Session {
             return;
         };
         let root = self.root.clone();
-        let lost = Project::Rescue(Rescue::Found(root.clone(), Vec::new()));
-        let job = move || Project::Rescue(Rescue::Found(root, rescue_files::read(&dir)));
+        let lost = SessionMsg::Rescue(Rescue::Found(root.clone(), Vec::new()));
+        let job = move || SessionMsg::Rescue(Rescue::Found(root, rescue_files::read(&dir)));
         fx.background(RESCUE_THREAD, job, lost);
     }
 
@@ -82,33 +84,27 @@ impl Session {
             }
             Rescue::Discard => {
                 if let Some(dir) = self.rescue_dir() {
-                    fx.spawn("восстановление", move |_| {
-                        rescue_files::forget_all(&dir)
-                    });
+                    forget(move || rescue_files::forget_all(&dir), fx);
                 }
             }
             Rescue::Saved(paths) => {
                 if let Some(dir) = self.rescue_dir().filter(|_| !paths.is_empty()) {
-                    fx.spawn("восстановление", move |_| {
-                        rescue_files::forget(&dir, &paths)
-                    });
+                    forget(move || rescue_files::forget(&dir, &paths), fx);
                 }
             }
         }
     }
 }
 
-/// Сообщение о сохранённом после сбоя.
-#[derive(Debug)]
-pub(crate) enum Rescue {
-    /// Найдено сохранённое для проекта с этим корнем.
-    Found(PathBuf, Vec<RescuedFile>),
-    /// Восстановить найденное.
-    Restore(Vec<RescuedFile>),
-    /// Отбросить сохранённое проекта.
-    Discard,
-    /// Файлы записаны: их сохранённое больше не нужно.
-    Saved(Vec<PathBuf>),
+/// Поток удаления файлов восстановления `job`: ответа нет; упал - отказ `Saved` без путей, то
+/// есть ничего.
+fn forget(job: impl FnOnce() + Send + 'static, fx: &mut Fx<Session>) {
+    let job = move |reply: Reply<Session>| {
+        job();
+        reply.end();
+    };
+    let lost = SessionMsg::Rescue(Rescue::Saved(Vec::new()));
+    fx.stream(FORGET_THREAD, job, lost, Keep::Detach);
 }
 
 #[cfg(test)]
@@ -148,7 +144,7 @@ mod tests {
         let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
         let path = app.parts.panes[0].to_owned();
         app.parts.texts.put(&path, fresh);
-        app.project(crate::project::welcome::Project::Rescue(Rescue::Restore(
+        app.project(crate::project::msg::SessionMsg::Rescue(Rescue::Restore(
             found,
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");

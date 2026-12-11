@@ -450,10 +450,11 @@ pub(crate) fn panel_head(parts: &Parts) -> PanelHead {
 
 /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр знака.
 pub(crate) fn job(parts: &Parts) -> Option<(String, Option<u64>, usize)> {
-    let (work, _) = parts.busy.shown()?;
+    let (work, _) = Has::<crate::chrome::busy::Busy>::part(parts).shown()?;
     let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
     let percent = parts.lsp.indexed().filter(|_| indexing);
-    let turn = (parts.busy.spinner_frame()).map_or(0, |(frame, _)| frame);
+    let turn = (Has::<crate::chrome::busy::Busy>::part(parts).spinner_frame())
+        .map_or(0, |(frame, _)| frame);
 
     Some((work.label().to_owned(), percent, turn))
 }

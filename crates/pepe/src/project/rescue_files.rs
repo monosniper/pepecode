@@ -2,19 +2,13 @@
 //! каталоге проекта. Сам файл вкладки не трогается. Файл восстановления: исходный путь, время
 //! сбоя (секунды UTC) и текст, по строке на путь и время.
 
+use crate::project::msg::RescuedFile;
 use crate::text::{Text, t};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-
-/// Несохранённый текст файла, найденный после сбоя.
-#[derive(Debug, PartialEq)]
-pub struct RescuedFile {
-    pub path: PathBuf,
-    pub text: String,
-}
 
 /// Имя файла восстановления для файла `path`.
 fn file_of(dir: &Path, path: &Path) -> PathBuf {

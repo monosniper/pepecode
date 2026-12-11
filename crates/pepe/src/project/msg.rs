@@ -7,9 +7,73 @@ use std::{
 };
 
 use pepe_core::Cursor;
+use pepe_ui::keys::Act;
 
-pub(crate) use super::welcome::Project;
 use crate::editor::texts::msg::Placement;
+
+/// Сообщение компоненту сеанса.
+#[derive(Debug)]
+pub(crate) enum SessionMsg {
+    /// Прочитать список недавних проектов.
+    Recall,
+    /// Список недавних прочитан: каталог и его подпись.
+    Recent(Vec<(PathBuf, String)>),
+    /// Действие клавиши на стартовом экране; `fit` - сколько строк недавних видно, `repeat` -
+    /// удержание.
+    WelcomeKey {
+        act: Option<Act>,
+        repeat: bool,
+        fit: usize,
+    },
+    /// Нажатие на стартовом экране по месту `target`.
+    WelcomeClick(crate::paint::Target),
+    /// Показать системный диалог выбора папки.
+    Choose,
+    /// Ответ диалога выбора папки; `open` - проект в окне уже открыт.
+    Chosen { chosen: Option<PathBuf>, open: bool },
+    /// Выход: окно и сеанс пишутся сразу, окно закрывается.
+    Exit,
+    /// Поток чтения прочитал прошлый сеанс.
+    Read(Box<Resume>),
+    /// Поток записи окна и сеанса кончил.
+    Kept,
+    /// Поток записи недавних кончил.
+    RecentKept,
+    /// Сохранённое после сбоя.
+    Rescue(Rescue),
+    /// Кнопка проекта в заголовке, указатель у точки окна `at`: меню проекта под заголовком.
+    ProjectMenu { at: (f64, f64) },
+    /// Правая кнопка на недавнем проекте `index` стартового экрана у точки окна `at`.
+    RecentMenu { index: usize, at: (f64, f64) },
+    /// Ответ меню проекта или недавнего.
+    Answered(crate::app::ask::Ticket, crate::app::Answer),
+}
+
+impl crate::app::ask::Message for SessionMsg {
+    fn answered(ticket: crate::app::ask::Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(SessionMsg::Answered(ticket, answer))
+    }
+}
+
+/// Сообщение о сохранённом после сбоя.
+#[derive(Debug)]
+pub(crate) enum Rescue {
+    /// Найдено сохранённое для проекта с этим корнем.
+    Found(PathBuf, Vec<RescuedFile>),
+    /// Восстановить найденное.
+    Restore(Vec<RescuedFile>),
+    /// Отбросить сохранённое проекта.
+    Discard,
+    /// Файлы записаны: их сохранённое больше не нужно.
+    Saved(Vec<PathBuf>),
+}
+
+/// Несохранённый текст файла, найденный после сбоя.
+#[derive(Debug, PartialEq)]
+pub(crate) struct RescuedFile {
+    pub(crate) path: PathBuf,
+    pub(crate) text: String,
+}
 
 /// Прочитанный сеанс проекта `root`.
 #[derive(Debug)]

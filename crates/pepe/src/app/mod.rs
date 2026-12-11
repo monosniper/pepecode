@@ -367,7 +367,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.proxy
             .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
-    app.project(crate::project::welcome::Project::Recall);
+    app.project(crate::project::msg::SessionMsg::Recall);
     if let Some(path) = file {
         let how = crate::editor::texts::msg::How::default();
         app.send(crate::editor::texts::msg::TextsMsg::Open {
@@ -716,7 +716,9 @@ pub(crate) mod tests {
                 tree.selected(),
                 tree.marked().len()
             );
-            let busy = self.parts.busy.shown().map(|(work, _)| format!("{work:?}"));
+            let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts)
+                .shown()
+                .map(|(work, _)| format!("{work:?}"));
             let zoom = (
                 self.parts.layout.split().zoom,
                 self.parts.config.settings().code_size(),

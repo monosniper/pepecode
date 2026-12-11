@@ -130,7 +130,7 @@ components!(
     pub(crate) guard: Guard,
     pub(crate) layout: Layout,
     pub(crate) blink: Blink,
-    pub(crate) busy: Busy,
+    busy: Busy,
     notice: Notice,
     parse: Parse,
     diag: Diag,

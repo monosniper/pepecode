@@ -24,7 +24,7 @@ use crate::{
     lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
     paint::SearchToggle,
-    project::welcome::Project,
+    project::msg::SessionMsg,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
@@ -255,7 +255,7 @@ fn save(fx: &mut Fx<Keymap>) -> bool {
 }
 
 fn choose(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(Project::Choose);
+    fx.to(SessionMsg::Choose);
 
     true
 }

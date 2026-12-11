@@ -18,7 +18,7 @@ use std::{
 
 use crate::app::{Event, Fx, Keep, Proxy, Reply};
 use crate::infra::util::{STATE, read_regular};
-use crate::project::msg::Project;
+use crate::project::msg::SessionMsg;
 use crate::text::Phrase;
 
 /// Сколько недавних проектов помнит редактор.
@@ -180,9 +180,9 @@ impl crate::project::session::Session {
                 let apply = |listed: Vec<u8>, change: &Recent| change.apply(&listed);
                 let _ = rewrite(&store, |listed| changes.iter().fold(listed.to_vec(), apply));
             }
-            reply.last(Project::RecentKept);
+            reply.last(SessionMsg::RecentKept);
         };
-        fx.stream(RECENT_THREAD, job, Project::RecentKept, Keep::JoinOnExit);
+        fx.stream(RECENT_THREAD, job, SessionMsg::RecentKept, Keep::JoinOnExit);
     }
 
     /// Поток записи недавних кончил: следующие правки.
@@ -231,7 +231,7 @@ mod tests {
         crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("b".into()));
         crate::app::tests::edited(&mut app, 0);
         let chosen = Some(PathBuf::from("/pepe-chosen"));
-        app.project(welcome::Project::Chosen {
+        app.project(msg::SessionMsg::Chosen {
             chosen,
             open: false,
         });
@@ -253,7 +253,7 @@ mod tests {
 
     /// Delete на выбранной строке стартового экрана.
     fn forget_picked(app: &mut crate::app::App) {
-        app.project(welcome::Project::WelcomeKey {
+        app.project(msg::SessionMsg::WelcomeKey {
             act: Some(pepe_ui::keys::Act::RecentForget),
             repeat: false,
             fit: 10,
@@ -282,7 +282,7 @@ mod tests {
                 app.parts
                     .mouse
                     .set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
-                app.project(welcome::Project::WelcomeClick(
+                app.project(msg::SessionMsg::WelcomeClick(
                     app.parts.mouse.hovered_target(),
                 ));
             },
@@ -303,7 +303,7 @@ mod tests {
         for delete in [true, false] {
             let mut app = welcome();
             app.parts.files.open_project(PathBuf::from("/x"));
-            app.send(welcome::Project::Menu { at: (0.0, 0.0) });
+            app.send(msg::SessionMsg::ProjectMenu { at: (0.0, 0.0) });
             app.parts.popup.pick_menu_row(1);
             match delete {
                 true => key(&mut app, "Delete"),

@@ -16,7 +16,7 @@ use crate::chrome::{
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};
 use crate::paint::Focus;
-use crate::project::msg::Project;
+use crate::project::msg::SessionMsg;
 use crate::text::{Text, t};
 use msg::{GuardMsg, Scope};
 
@@ -244,7 +244,7 @@ impl Guard {
 
 /// Выход: сеанс и окно пишет `Session`, окно закрывается.
 fn leave(fx: &mut Fx<Guard>) {
-    fx.to(Project::Exit);
+    fx.to(SessionMsg::Exit);
 }
 
 impl crate::app::Component for Guard {

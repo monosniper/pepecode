@@ -161,7 +161,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-    use crate::project::msg::{Project, entry};
+    use crate::project::msg::{SessionMsg, entry};
 
     fn at(line: usize, column: usize) -> Cursor {
         Cursor { line, column }
@@ -217,7 +217,7 @@ mod tests {
         session.extend(entry("tab", &path));
         let (mut next, _events) = crate::app::tests::headless();
         let read = crate::project::session::resume(PathBuf::new(), &session);
-        next.send(Project::Read(Box::new(read)));
+        next.send(SessionMsg::Read(Box::new(read)));
         crate::app::tests::loaded(&mut next, Buffer::open(&path).unwrap());
         let editor = &next.parts.texts[&next.parts.panes[0]];
         assert_eq!(Placement::of(editor), Some(kept));

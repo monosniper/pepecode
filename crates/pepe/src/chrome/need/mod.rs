@@ -388,7 +388,10 @@ mod tests {
     fn missing_server_asks_before_installing_and_cancel_leaves_the_language_without_it() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
         app.parts.files.open_project(PathBuf::from("/pepe-absent"));
-        let providing = |app: &App| app.parts.busy.has(BackgroundWork::Providing);
+        let providing = |app: &App| {
+            crate::app::component::Has::<crate::chrome::busy::Busy>::part(&app.parts)
+                .has(BackgroundWork::Providing)
+        };
         // Пока окружение не проверено, вопрос о сервере ждёт.
         app.prepare_server(Language::Php);
         assert!(title(&app).is_none() && !providing(&app));

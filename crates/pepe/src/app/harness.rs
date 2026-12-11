@@ -971,12 +971,12 @@ mod bench {
             }
             self.event(None, |app| {
                 if !recent.is_empty() {
-                    app.send(crate::project::welcome::Project::Recent(recent));
+                    app.send(crate::project::msg::SessionMsg::Recent(recent));
                 }
                 if let Some(root) = opened {
                     app.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
                     // Прошлый сеанс - по обстановке, а не потоком с диска машины.
-                    app.send(crate::project::msg::Project::Read(Box::new(resume)));
+                    app.send(crate::project::msg::SessionMsg::Read(Box::new(resume)));
                 }
                 if scene.tools.is_some() {
                     app.send(NeedMsg::Survey);

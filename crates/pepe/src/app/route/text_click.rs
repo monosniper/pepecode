@@ -112,7 +112,8 @@ impl App {
             _ => self.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
+        let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
+        if self.parts.mouse.modifiers().control_key() && !double && !busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
             if self.parts.prompt.grepping()
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)

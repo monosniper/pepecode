@@ -9,7 +9,7 @@
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
     use crate::files::msg::FilesMsg;
-    use crate::project::msg::Project;
+    use crate::project::msg::SessionMsg;
 
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
@@ -17,7 +17,7 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`.
     /// - legacy("указатель")
     const TRACE: &str = r#"
-- to(Mouse, Session, "Menu")
+- to(Mouse, Session, "ProjectMenu")
   - to(Session, Popup, "Show")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -60,7 +60,7 @@ mod tests {
 
     /// Кнопка проекта в заголовке и Enter на недавнем проекте.
     fn switch(h: &mut Harness) {
-        h.send(Part::Mouse, Project::Menu { at: (10.0, 10.0) });
+        h.send(Part::Mouse, SessionMsg::ProjectMenu { at: (10.0, 10.0) });
         h.key("Enter");
     }
 

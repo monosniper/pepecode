@@ -24,7 +24,7 @@ use crate::editor::{Panes, Texts};
 use crate::files::{Files, msg::FilesMsg};
 use crate::infra::util::{STATE, read_regular};
 use crate::layout::{Layout, msg::LayoutMsg};
-use crate::project::msg::{Project, Resume, place_entry};
+use crate::project::msg::{Resume, SessionMsg, place_entry};
 use crate::text::Phrase;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
@@ -453,9 +453,9 @@ impl Session {
                         })
                     });
             }
-            reply.last(Project::Kept);
+            reply.last(SessionMsg::Kept);
         };
-        fx.stream(KEEP_THREAD, job, Project::Kept, Keep::JoinOnExit);
+        fx.stream(KEEP_THREAD, job, SessionMsg::Kept, Keep::JoinOnExit);
     }
 
     /// Поток записи кончил: следующая запись; окно ждало её, чтобы закрыться, - закрывается.
@@ -475,21 +475,21 @@ const KEEP_DEADLINE: &str = "запись сеанса";
 
 impl crate::app::Component for Session {
     const PART: crate::app::Part = crate::app::Part::Session;
-    type Msg = Project;
+    type Msg = SessionMsg;
     type Answer = Never;
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
-            Project::Menu { at } => self.project_menu(at, cx, fx),
-            Project::RecentMenu { index, at } => self.recent_menu(index, at, cx, fx),
-            Project::Answered(ticket, answer @ Answer::Popup(_)) => {
+            SessionMsg::ProjectMenu { at } => self.project_menu(at, cx, fx),
+            SessionMsg::RecentMenu { index, at } => self.recent_menu(index, at, cx, fx),
+            SessionMsg::Answered(ticket, answer @ Answer::Popup(_)) => {
                 self.answered(ticket, answer, cx, fx)
             }
-            Project::Answered(ticket, answer) => self.part(ticket, answer, cx, fx),
-            Project::Exit => self.keep(After::Exit, cx, fx),
-            Project::Read(resume) => self.read(*resume, fx),
-            Project::Kept => self.kept(fx),
-            Project::RecentKept => self.recent_kept(fx),
+            SessionMsg::Answered(ticket, answer) => self.part(ticket, answer, cx, fx),
+            SessionMsg::Exit => self.keep(After::Exit, cx, fx),
+            SessionMsg::Read(resume) => self.read(*resume, fx),
+            SessionMsg::Kept => self.kept(fx),
+            SessionMsg::RecentKept => self.recent_kept(fx),
             msg => self.receive(msg, cx, fx),
         }
     }
@@ -547,7 +547,7 @@ impl crate::app::Component for Session {
             Fact::Saved {
                 path, clean: true, ..
             } => {
-                let saved = crate::project::rescue::Rescue::Saved(vec![path.clone()]);
+                let saved = crate::project::msg::Rescue::Saved(vec![path.clone()]);
                 self.rescued(saved, fx);
             }
             _ => {}
@@ -584,7 +584,7 @@ impl crate::app::Component for Session {
 mod tests {
     use super::*;
     use crate::app::Component;
-    use crate::app::harness::{Harness, Part, Scene, scenario};
+    use crate::app::harness::{Harness, Part, Scene, Source, Step, scenario};
     use crate::editor::texts::msg::{On, ScrollAfter};
     use crate::layout::{Layout, msg::LayoutMsg};
 
@@ -673,6 +673,35 @@ mod tests {
             };
             scenario!(Session, scene: scene, steps: read);
         }
+    }
+
+    /// `Session` упал на прочитанном сеансе: вкладки прошлого сеанса не открылись, сеанс не
+    /// прочитан - запись по сроку пишет только окно, файл прошлого сеанса цел; повтор
+    /// `ProjectOpened` чтения заново не запускает.
+    #[test]
+    fn reset_after_panic_on_read_keeps_the_previous_session_file() {
+        let scene =
+            |s: Scene| (s.project(&[("a.txt", "а")]).unopened()).session("tab <проект>/a.txt\n");
+        let fall = |h: &mut Harness| {
+            let root = h.path("a.txt").parent().expect("корень").to_owned();
+            h.send(Source::Loop, FilesMsg::OpenProject(root));
+            h.panic_in(Part::Session, Step::Msg("Read"));
+            h.run(Part::Session, "чтение сеанса");
+            assert!(!h.jobs().iter().any(|job| job.name == "чтение сеанса"));
+            h.key("F9");
+            h.advance(KEEP);
+            h.run(Part::Session, "запись сеанса");
+        };
+        let h = scenario!(Session, scene: scene, steps: fall);
+        assert!(h.view::<crate::editor::Panes>().tabs().is_empty());
+        assert!(h.state("window").is_file());
+        let sessions = std::fs::read_dir(h.state("sessions")).expect("сеансы");
+        let kept: Vec<String> = (sessions.flatten())
+            .map(|file| std::fs::read_to_string(file.path()).expect("сеанс"))
+            .collect();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].starts_with("tab ") && kept[0].ends_with("/a.txt\n"));
+        h.copies_agree();
     }
 
     #[test]

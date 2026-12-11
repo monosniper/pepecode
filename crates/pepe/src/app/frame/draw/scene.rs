@@ -56,7 +56,8 @@ impl App {
             .status_prompt(self.parts.setup.setup_shown())
             .is_some();
         let setup = self.setup_scene();
-        let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
+        let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
+        let steps = (self.parts.review.viewing()).map(|step| (step, busy.steps(step)));
         let (head, authors, pdf_frame) = (
             crate::frame::derive::panel_head(&self.parts),
             self.parts.review.authors(self.parts.texts.shown()),

@@ -35,10 +35,6 @@ impl Busy {
         }
     }
 
-    pub(crate) fn spin_drawn(&mut self, frame: Option<usize>) {
-        self.drawn_spinner_frame = frame;
-    }
-
     /// Время, с которого идёт работа.
     pub(crate) fn since(&self) -> Option<Instant> {
         self.since
@@ -144,12 +140,12 @@ impl crate::app::Component for Busy {
         self.receive(msg, fx);
     }
 
-    /// Сброшенный заказчик: его работы гаснут.
+    /// Сброшенный заказчик: его работы гаснут; перед кадром - кадр знака, который нарисуется.
     fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        if let Fact::Reset(part) = fact
-            && self.drop_by(*part)
-        {
-            fx.redraw();
+        match fact {
+            Fact::Reset(part) if self.drop_by(*part) => fx.redraw(),
+            Fact::Frame => self.drawn_spinner_frame = self.spinner_frame().map(|(frame, _)| frame),
+            _ => {}
         }
     }
 
