@@ -7002,17 +7002,17 @@
 настройки | Ctrl+Tab | настройки: None
 настройки | Alt+Tab | настройки: Some((1, 0))
 настройки | Ctrl+Alt+Tab | настройки: None
-настройки | Shift+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: фоновая работа
+настройки | Shift+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: проверка окружения
 настройки | Ctrl+Shift+Tab | настройки: None
-настройки | Alt+Shift+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: фоновая работа
+настройки | Alt+Shift+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: проверка окружения
 настройки | Ctrl+Alt+Shift+Tab | настройки: None
 настройки | Super+Tab | настройки: Some((1, 0))
 настройки | Ctrl+Super+Tab | настройки: None
 настройки | Alt+Super+Tab | настройки: Some((1, 0))
 настройки | Ctrl+Alt+Super+Tab | настройки: None
-настройки | Shift+Super+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: фоновая работа
+настройки | Shift+Super+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: проверка окружения
 настройки | Ctrl+Shift+Super+Tab | настройки: None
-настройки | Alt+Shift+Super+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: фоновая работа
+настройки | Alt+Shift+Super+Tab | настройки: Some((5, 0)); работа: CheckingEnvironment; потоки: проверка окружения
 настройки | Ctrl+Alt+Shift+Super+Tab | настройки: None
 настройки | Esc | настройки: None
 настройки | Ctrl+Esc | настройки: None
