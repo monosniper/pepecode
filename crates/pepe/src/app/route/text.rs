@@ -176,10 +176,15 @@ impl App {
         );
         let items: Vec<Item> = found.into_iter().chain(items).collect();
         let line = cursor.line;
-        let at = self.spot(Cursor {
-            line,
-            column: start,
-        });
+        let at = crate::frame::derive::spot(
+            &self.parts,
+            crate::app::screen(&self.surface),
+            &mut self.painter,
+            Cursor {
+                line,
+                column: start,
+            },
+        );
         let Some(at) = at.filter(|_| !items.is_empty()) else {
             return self.fold_completion();
         };

@@ -158,7 +158,17 @@ impl App {
         let file = self.parts.texts.shown()?.buffer().path();
         let (label, active, hint, at) = self.parts.hints.signature_tip(file)?;
 
-        Some((label, active, hint, self.spot(at)?))
+        Some((
+            label,
+            active,
+            hint,
+            crate::frame::derive::spot(
+                &self.parts,
+                crate::app::screen(&self.surface),
+                &mut self.painter,
+                at,
+            )?,
+        ))
     }
 
     /// Подсказка параметров гаснет.

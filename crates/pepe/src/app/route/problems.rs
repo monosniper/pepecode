@@ -201,7 +201,12 @@ impl App {
             return self.nav_tip(t(Text::NothingToFix));
         }
         // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
-        let Some(spot) = self.spot(at) else {
+        let Some(spot) = crate::frame::derive::spot(
+            &self.parts,
+            crate::app::screen(&self.surface),
+            &mut self.painter,
+            at,
+        ) else {
             return;
         };
         let rows = (list.iter())

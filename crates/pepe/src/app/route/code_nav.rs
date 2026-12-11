@@ -63,7 +63,15 @@ impl App {
         let text = self.parts.nav.nav_hint()?.text.clone();
         let cursor = self.parts.texts.shown()?.cursor();
 
-        Some((text, self.spot(cursor)?))
+        Some((
+            text,
+            crate::frame::derive::spot(
+                &self.parts,
+                crate::app::screen(&self.surface),
+                &mut self.painter,
+                cursor,
+            )?,
+        ))
     }
 
     pub(crate) fn define(&mut self, method: Places, at: Spot) {

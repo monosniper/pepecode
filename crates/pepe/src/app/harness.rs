@@ -295,6 +295,16 @@ mod bench {
         Mark { under, by }
     }
 
+    /// Такт исполнителя вне обработчика (`Fact::Frame`).
+    pub(crate) fn executor() -> Mark {
+        let under = with(|rig| rig.open.last().and_then(|top| top.under)).flatten();
+
+        Mark {
+            under,
+            by: Source::Executor,
+        }
+    }
+
     pub(crate) fn member(mark: Mark, part: Part) -> Mark {
         Mark {
             by: Source::Part(part),
@@ -792,11 +802,10 @@ mod bench {
             });
         }
 
-        /// Кадр в память: раскладка, отрисовка, указатель по новой карте - старый путь.
+        /// Кадр в память: такт `Fact::Frame` и отрисовка, указатель по новой карте - старый путь.
         pub fn frame(&mut self) {
             self.event(Some("legacy(\"кадр\")".into()), |app| {
                 let mut pixels = Vec::new();
-                app.derive();
                 app.draw_to(&mut pixels).expect("кадр");
                 app.point();
                 app.update_cursor_icon();
@@ -2050,7 +2059,8 @@ mod bench {
             h.frame();
             h.key("Ctrl+Shift+F12");
             let trace = h.trace();
-            assert!(trace.starts_with("- legacy(\"кадр\")\n"), "{trace}");
+            let frame = "- legacy(\"кадр\")\n  - fact(Исполнитель, \"Frame\")\n";
+            assert!(trace.starts_with(frame), "{trace}");
             assert!(trace.contains("- legacy(\"клавиша\")\n"), "{trace}");
         }
 
