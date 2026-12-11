@@ -12,15 +12,6 @@ use crate::lang::{
     },
 };
 
-/// Поток цветов файлов без вкладки, отвечающий событием `FileColored`.
-pub(crate) fn piece_colorer(
-    proxy: &crate::app::Proxy,
-) -> std::sync::mpsc::Sender<syntax::pieces::Ask> {
-    syntax::pieces::start(proxy.map(|(path, colors)| {
-        crate::app::Event::Lang(crate::app::LangEvent::FileColored(path, colors))
-    }))
-}
-
 /// Семантические токены сервера и текст, к которому они относятся: его номер и число строк.
 #[derive(Debug)]
 pub(crate) struct Tokens {

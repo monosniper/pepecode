@@ -15,13 +15,14 @@ use crate::{
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
-        texts::msg::{ScrollAfter, TextsMsg},
+        texts::msg::{Aim, How, ScrollAfter, TextsMsg},
     },
     frame::derive,
     lang::diag::msg::DiagMsg,
     lsp::language_servers::Places,
     paint,
     paint::Zone,
+    search::msg::SearchMsg,
     viewers::msg::{Pane, ViewersMsg},
 };
 
@@ -111,7 +112,11 @@ impl App {
             if self.parts.prompt.grepping()
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
-                self.leave_grep(path, cursor, false);
+                self.end_peek(true);
+                self.dismiss();
+                let at = Some(Aim::center(cursor, false));
+                let how = How::jump(true, false);
+                self.send(TextsMsg::Open { path, at, how });
             }
             self.follow_link();
 
@@ -326,10 +331,7 @@ impl App {
         match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
-                let page = self.finder_page();
-                if self.parts.search.wheel_grep(wheel, Instant::now(), page) {
-                    self.redraw();
-                }
+                self.send(SearchMsg::WheelGrep(wheel));
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);

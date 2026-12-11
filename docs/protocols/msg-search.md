@@ -17,7 +17,6 @@
 | `Replaced` | `ReplaceResult` | поток (свой) | C16 |
 | `Line` | `Act` (список окошка) | Keymap (слой `Peek`) | C16 |
 | `LinePress` | `row: usize, shift: bool` | Mouse | C16 |
-| `Guess` | - | Mouse | C16 |
 | `Check` | `usize` | Mouse | C16 |
 | `WheelGrep` | `WheelInput` | Mouse | C16 |
 | `Colored` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16 |

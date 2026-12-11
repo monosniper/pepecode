@@ -1,21 +1,15 @@
 //! Цвета кусков кода вне файла (строки поиска по проекту, списка мест) - из разбора всего
-//! файла: место куска в строке файла и поток, разбирающий файлы без вкладки с диска через
-//! общий кэш долгих ответов.
+//! файла: место куска в строке файла и разбор файлов с диска для потока через общий кэш
+//! долгих ответов.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc::Sender},
+    sync::Arc,
 };
 
 use super::{Colors, Grammars, Language, Span, colors};
-use crate::infra::{
-    answers::{Answers, Key},
-    proxy::Proxy,
-};
-
-/// Сколько разобранных файлов помнит поток.
-const KEPT: usize = 64;
+use crate::infra::answers::{Key, Shared};
 
 /// Где текст куска лежит в строке файла: байты строки `from..to` стоят в тексте куска
 /// с байта `at`.
@@ -42,33 +36,27 @@ impl Spot {
     }
 }
 
-/// Просьба о цветах файла: путь и язык.
-pub(crate) type Ask = (PathBuf, Language);
-
-/// Запускает поток цветов файлов без вкладки: последняя просьба о каждом файле, от свежих;
-/// ответ - путь и цвета строк файла на диске. Файл, который не читается или больше порога
-/// языка, остаётся без ответа.
-pub(crate) fn start(proxy: Proxy<(PathBuf, Arc<Colors>)>) -> Sender<Ask> {
+/// Цвета строк файлов `asks` (путь и язык) на диске - каждому `send`, по порядку; разобранные
+/// для нынешнего размера и времени правки - из `known`. Файл, который не читается или больше
+/// порога языка, остаётся без ответа. Вызывать не из UI-потока.
+pub(crate) fn colors_of(
+    asks: Vec<(PathBuf, Language)>,
+    known: &Shared<Arc<Colors>>,
+    mut send: impl FnMut(PathBuf, Arc<Colors>),
+) {
     let mut grammars = HashMap::new();
-    let mut answers = Answers::new(KEPT);
-    let same = |one: &Ask, other: &Ask| one.0 == other.0;
-
-    crate::infra::work_queue::worker(
-        "цвета кусков",
-        move |all| crate::infra::work_queue::newest_first(all, same),
-        move |(path, language): Ask| match file_colors(&mut grammars, &mut answers, &path, language)
-        {
-            Some(colors) => proxy.send_event((path, colors)),
-            None => Ok(()),
-        },
-    )
+    for (path, language) in asks {
+        if let Some(colors) = file_colors(&mut grammars, known, &path, language) {
+            send(path, colors);
+        }
+    }
 }
 
 /// Цвета строк файла `path` на диске: известные для его нынешнего размера и времени правки -
-/// из кэша, иначе файл разбирается.
+/// из `known`, иначе файл разбирается.
 fn file_colors(
     grammars: &mut Grammars,
-    answers: &mut Answers<Arc<Colors>>,
+    known: &Shared<Arc<Colors>>,
     path: &Path,
     language: Language,
 ) -> Option<Arc<Colors>> {
@@ -78,13 +66,13 @@ fn file_colors(
     }
     let stamp = (disk.modified().ok(), disk.len());
     let key = Key::file(path.to_owned(), format!("colors {language:?} {stamp:?}"));
-    let (known, asking) = answers.ask(key);
-    if known.is_some() {
-        return known;
+    let (cached, asking) = known.lock().ask(key);
+    if cached.is_some() {
+        return cached;
     }
     let text = crate::infra::util::read_text(path).ok()?;
     let fresh = Arc::new(colors(grammars, language, text.as_bytes()).ok()?.colors);
-    answers.answered(asking, Arc::clone(&fresh));
+    known.lock().answered(asking, Arc::clone(&fresh));
 
     Some(fresh)
 }
@@ -102,7 +90,7 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, text).unwrap();
         let language = Language::of(&path).unwrap();
-        let colors = file_colors(&mut HashMap::new(), &mut Answers::new(1), &path, language);
+        let colors = file_colors(&mut HashMap::new(), &Shared::default(), &path, language);
         let source = text.lines().nth(line).unwrap();
         let from = source.len() - source.trim_start().len();
         let shown = source.trim();
@@ -172,12 +160,12 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("pieces");
         let path = dir.join("a.php");
         std::fs::write(&path, "<?php\n$a = 1;\n").unwrap();
-        let (mut grammars, mut answers) = (HashMap::new(), Answers::new(4));
-        let first = file_colors(&mut grammars, &mut answers, &path, Language::Php).unwrap();
-        let again = file_colors(&mut grammars, &mut answers, &path, Language::Php).unwrap();
+        let (mut grammars, known) = (HashMap::new(), Shared::default());
+        let first = file_colors(&mut grammars, &known, &path, Language::Php).unwrap();
+        let again = file_colors(&mut grammars, &known, &path, Language::Php).unwrap();
         assert!(Arc::ptr_eq(&first, &again));
         std::fs::write(&path, "<?php\n$a = 1;\n$b = 2;\n").unwrap();
-        let changed = file_colors(&mut grammars, &mut answers, &path, Language::Php).unwrap();
+        let changed = file_colors(&mut grammars, &known, &path, Language::Php).unwrap();
         assert_eq!(changed.len(), 4);
     }
 }

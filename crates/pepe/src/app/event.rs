@@ -5,9 +5,7 @@ use std::path::PathBuf;
 use crate::{
     chrome::{menu, status},
     files::disk::changes as disk_changes,
-    lang::syntax,
     project::session,
-    search::project_search,
     viewers::picture::Picture,
 };
 use status::BackgroundWork;
@@ -21,7 +19,7 @@ pub enum Event {
     File(FileEvent),
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
-    /// Поиск: в файле, файлы проекта, по проекту.
+    /// Поиск: файлы проекта.
     Search(SearchEvent),
     /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
     Lang(LangEvent),
@@ -57,11 +55,6 @@ pub enum ProjectEvent {
 pub enum SearchEvent {
     /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
     FilesRanked(u64, Vec<String>),
-    /// Найденное поиском по проекту: номер запроса, искомое, строки, есть ли их больше и
-    /// близкое имя из проекта, если не нашлось ничего.
-    ProjectSearchDone(u64, project_search::SearchResults),
-    /// Итог замены по проекту.
-    Replaced(project_search::ReplaceResult),
     /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
     /// обхода без git.
     Files(PathBuf, Vec<String>, bool),
@@ -69,8 +62,6 @@ pub enum SearchEvent {
 
 /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
 pub enum LangEvent {
-    /// Цвета строк файла без вкладки для кусков его кода.
-    FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),
@@ -113,8 +104,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
         // мост: Т12в
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
-        // мост: Т11б
-        Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
         _ => None,
     }
 }

@@ -55,12 +55,10 @@ impl App {
         }
     }
 
-    /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту, итог замены.
+    /// Событие поиска: файлы проекта и их ранжирование.
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
             SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
-            SearchEvent::ProjectSearchDone(id, found) => self.search_done(id, found),
-            SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }
     }
@@ -68,7 +66,6 @@ impl App {
     /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
-            LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }
@@ -112,7 +109,10 @@ impl App {
                     },
                 );
                 // Строки мест открытых файлов читаются из текста вкладок.
-                self.color_pieces(files, true);
+                self.send(crate::lang::parse::msg::ParseMsg::Color {
+                    files,
+                    from_tabs: true,
+                });
             }
             ChromeEvent::Failed(message) => self.send(NoticeMsg::Fail(message)),
             ChromeEvent::ThreadPanicked(thread) => {

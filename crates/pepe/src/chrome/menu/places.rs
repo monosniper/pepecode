@@ -310,7 +310,8 @@ mod tests {
 
     #[test]
     fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
-        use crate::app::{Event, LangEvent};
+        use crate::app::{Event, Msg};
+        use crate::lang::parse::msg::ParseMsg;
         let dir = crate::infra::util::TempDir::new("place-colors");
         let file = dir.join("a.php");
         std::fs::write(&file, "<?php\n/*\n  $a\n */\n").unwrap();
@@ -329,11 +330,14 @@ mod tests {
                 .popup
                 .place_lines(7, vec![place_line(0, "  $a", 2, 2)])
         );
-        app.color_pieces(files, true);
+        app.send(ParseMsg::Color {
+            files,
+            from_tabs: true,
+        });
         let wait = std::time::Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::Lang(event @ LangEvent::FileColored(..)) = event {
-                app.on_lang(event);
+            if let Event::Reply(msg @ Msg::Parse(ParseMsg::FileColored(..))) = event {
+                app.send(msg);
                 break;
             }
         }

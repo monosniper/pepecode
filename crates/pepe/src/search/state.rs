@@ -86,22 +86,9 @@ impl Search {
         self.grep.scroll.wheel(wheel, now, count, page)
     }
 
-    /// Клавиши - у строки ввода, а не у редактора предпросмотра.
-    pub(crate) fn unfocus_peek(&mut self) {
-        if let Some(peek) = &mut self.grep.peek {
-            peek.focused = false;
-        }
-    }
-
     /// Файл `path` прочитан; `true` - его открывал поиск по проекту.
     pub(crate) fn loaded(&mut self, path: &Path) -> bool {
         self.grep.loading.remove(path)
-    }
-
-    /// Набор в окошке поиска по проекту затих: поиск старым путём.
-    pub(super) fn typing_paused(&mut self, fx: &mut crate::app::Fx<Self>) {
-        self.grep.due = None;
-        fx.push(crate::app::Effect::Grep);
     }
 
     /// Файлы проекта изменились: найденное по проекту устарело.

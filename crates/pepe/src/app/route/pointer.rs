@@ -93,12 +93,7 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        if self.input_click()
-            || self.find_press()
-            || (self.parts.prompt.grepping() && self.grep_click())
-            || self.list_click()
-            || self.view_press()
-        {
+        if self.input_click() || self.find_press() || self.list_click() || self.view_press() {
             return true;
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
@@ -122,22 +117,21 @@ impl App {
         false
     }
 
-    /// Нажатие на кнопку окошка поиска в файле или по проекту: шаг по найденному, закрытие,
-    /// поле замены, замена, переключатели, флажки файлов. `true` - нажатие досталось кнопке.
+    /// Нажатие на окошко поиска: кнопки, переключатели, флажки; остальное при окошке поиска по
+    /// проекту - `grep_press`. `true` - нажатие взято.
     fn find_press(&mut self) -> bool {
         use paint::{FindButton, Target};
+        let grepping = self.parts.prompt.grepping();
         match self.parts.mouse.hovered_target() {
             Target::Find(FindButton::Previous) => self.send(SearchMsg::Jump(-1)),
             Target::Find(FindButton::Next) => self.send(SearchMsg::Jump(1)),
             Target::Find(FindButton::Close) => self.dismiss(),
             Target::Find(FindButton::Expand) => self.send(PromptMsg::ToggleReplace),
             Target::Find(FindButton::Replace) => self.send(SearchMsg::ReplaceOne),
-            Target::Find(FindButton::ReplaceAll) if self.parts.prompt.grepping() => {
-                self.replace_project();
-            }
             Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
             Target::Switch(switch) => self.switch_search(switch),
-            Target::Check(row) => self.check_file(row),
+            Target::Check(row) => self.send(SearchMsg::Check(row)),
+            _ if grepping => return self.grep_press(),
             _ => return false,
         }
 
