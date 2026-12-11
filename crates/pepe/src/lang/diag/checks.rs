@@ -19,7 +19,7 @@ use pepe_core::Snapshot;
 
 use crate::{
     app::{Event, Proxy},
-    lang::problems::Problem,
+    lang::diag::problems::Problem,
 };
 use crate::{
     config::settings::Check,
@@ -330,7 +330,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
 
     (ran.output.lines().chain(ran.failed.lines()))
         .filter_map(|line| parse(root, line))
-        .take(crate::lang::problems::PROBLEMS)
+        .take(crate::lang::diag::problems::PROBLEMS)
         .collect()
 }
 
@@ -370,7 +370,7 @@ pub(crate) struct Checks {
     pub(crate) due: HashMap<PathBuf, Instant>,
 }
 
-impl crate::lang::Lang {
+impl crate::lang::diag::Diag {
     /// Текст файла `path` правят: его проверка - после затихшего набора, если её берёт хоть
     /// одна проверка `checks`.
     pub(crate) fn check_soon(&mut self, checks: &[Check], path: &Path, now: Instant) {
@@ -492,7 +492,7 @@ mod tests {
             PathBuf::from("/p/later.php"),
         );
         app.parts
-            .lang
+            .diag
             .checks
             .seen
             .extend([(gone.clone(), 1), (later.clone(), 5)]);
@@ -503,7 +503,7 @@ mod tests {
             generation: 3,
         });
         assert_eq!(
-            app.parts.lang.checks.seen,
+            app.parts.diag.checks.seen,
             HashMap::from([(kept, 3), (later, 5)])
         );
     }

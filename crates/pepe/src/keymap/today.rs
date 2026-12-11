@@ -16,7 +16,7 @@ mod tests {
         files::disk::changes::DiskCheck,
         infra::{guard, util::TempDir},
         keymap::pressed::press::{of, pressed},
-        lang::completion::{Completing, Item},
+        lang::hints::completion::{Completing, Item},
         paint,
         project::welcome::Project,
         search::{msg::SearchMsg, prompt::msg::Hit},

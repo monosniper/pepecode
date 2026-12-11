@@ -25,5 +25,5 @@
 | `Answered` | `Ticket, Answer` | Servers (`Places`, `Target`, `Hierarchy`, `Deferred`, `Refused`), Popup (`Chosen { item, aside }`, `Filter(bit)`, `Dismissed`) | ответы сервера; выбор места |
 
 Срок: подсказка о переходе гаснет сама (`TOLD`).
-Слушает: `Opened`, `Edited`, `Closed`, `Moved`, `Resynced` (копии текстов, 3.10), `Shown`, `Caret`, `DiskChanged` (`forget_hierarchy`), `Acted` (нажатие, кнопка, колесо гасят подсказку), `ProjectOpened`, `Reset`.
+Слушает: `Opened`, `Edited`, `Closed`, `Moved`, `Resynced` (копии текстов, 3.10), `Shown`, `Caret`, `DiskChanged` (`forget_hierarchy`), `Acted` (нажатие, кнопка, колесо гасят подсказку), `Configured` (`languages` - язык копий заново, знаки у методов файла без языка разбора сняты; issues И82), `ProjectOpened`, `Reset`.
 Пишет: `ServersMsg::Ask`, `TextsMsg::Open` (C1), `PopupMsg::{Show, Reload}` (места; служба), `FilesMsg::ShowInTree` (C29); поток "строки мест" отвечает `NavMsg::PlaceLines`, `Nav` шлёт `PopupMsg::Reload` и `ParseMsg::Color { files, from_tabs: true }` (issues И16). Адресаты (К14): Servers, Texts, Files, Parse - 4; службы: Popup, Notice. Фактов не пишет.

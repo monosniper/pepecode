@@ -129,8 +129,8 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let parsed = self.parts.lang.text_facts(editor.buffer().path());
-        let mark = parsed.and_then(|parsed| {
+        let marks = self.parts.nav.marks(editor.buffer().path());
+        let mark = marks.and_then(|parsed| {
             (parsed.method_marks.iter())
                 .find(|mark| mark.line == line)
                 .cloned()

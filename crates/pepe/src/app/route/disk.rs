@@ -63,7 +63,7 @@ impl App {
         let mut sorted = sort_out(changes, |path| writing.contains(path));
         sorted.scope |= lost;
         let declared: Vec<PathBuf> = match lost {
-            true => self.parts.lang.declared_files(),
+            true => self.parts.nav.declared_files(),
             false => sorted.tabs.clone(),
         };
         self.forget_hierarchy(declared.iter().map(PathBuf::as_path));
@@ -106,7 +106,7 @@ impl App {
         // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
         let targets: Vec<_> = (sorted.foreign.iter())
             .filter(|path| self.parts.panes.index_of(path).is_none())
-            .map(|path| crate::lang::checks::Target {
+            .map(|path| crate::lang::diag::checks::Target {
                 path: path.clone(),
                 text: None,
             })

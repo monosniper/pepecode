@@ -5,8 +5,9 @@
 use pepe_ui::keys::{Act, Context};
 
 use crate::app::{Parts, component::Screen};
-use crate::lang::{git_facts, syntax::Language};
+use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
+use crate::vcs::lines as git_facts;
 use crate::viewers::preview;
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -54,7 +55,7 @@ pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout 
     let screen = screen.into();
     let (split, scale) = (parts.layout.split(), scale(parts, screen));
     let shown = parts.texts.shown();
-    let blame = match git_facts::authors(&parts.review, shown, &parts.lang) {
+    let blame = match git_facts::authors(&parts.review, shown) {
         Some(_) => split.blame_width,
         None => 0.0,
     };

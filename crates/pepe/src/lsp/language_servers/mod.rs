@@ -40,14 +40,14 @@ pub(crate) enum PendingRequest {
     /// точка, у которой встанет список мест, и место, о котором спросили.
     Places(PathBuf, u64, Places, Spot, Cursor),
     /// Иерархии типов ради знаков у методов.
-    Hierarchy(crate::lang::code_nav::Step),
+    Hierarchy(crate::lang::nav::code_nav::Step),
     /// Есть ли определение у слова под указателем: файл, номер текста, строка и границы
     /// слова в символах.
     Target(PathBuf, u64, (usize, usize, usize)),
     /// Вариантов дополнения для файла с этим номером текста.
     Complete(PathBuf, u64),
     /// Подсказки о слове под указателем: файл, номер его текста и слово.
-    Info(PathBuf, u64, crate::lang::hover::WordSpan),
+    Info(PathBuf, u64, crate::lang::hints::hover::WordSpan),
     /// Семантических токенов файла с этим номером текста.
     Tokens(PathBuf, u64),
     /// Параметров вызова у места курсора файла с этим номером текста.
@@ -292,9 +292,9 @@ pub(crate) enum Kind {
     /// Вариантов дополнения.
     Complete,
     /// Подсказки о слове под указателем.
-    Info(crate::lang::hover::WordSpan),
+    Info(crate::lang::hints::hover::WordSpan),
     /// Параметров вызова у курсора.
-    Signature(crate::lang::signature::Call),
+    Signature(crate::lang::hints::signature::Call),
     /// Быстрых исправлений у курсора; замечания сервера у курсора - контекст вопроса.
     Fixes(Vec<lsp_types::Diagnostic>),
 }

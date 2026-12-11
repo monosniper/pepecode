@@ -14,7 +14,8 @@ use crate::{
     app::screen,
     frame::derive,
     lang::{
-        code_nav::{
+        nav::code_nav::marks::MethodMark,
+        nav::code_nav::{
             JITTER, LinkTarget, NOTHING, NavHint, TOLD, constructs,
             hierarchy::{Step, Type},
             is_own_definition,
@@ -22,7 +23,6 @@ use crate::{
             namespace_at, namespace_dir, own_places,
         },
         syntax::Language,
-        text_analysis::MethodMark,
     },
     lsp::language_servers::{Kind, PendingRequest, Places, Question, Spot},
     text::{Phrase, Text, t},
@@ -32,7 +32,7 @@ impl App {
     /// Короткая подсказка о переходе у курсора показанной вкладки (у места Ctrl+щелчка курсор
     /// уже там); гаснет сама через `TOLD`, от движения указателя, нажатия или колеса.
     pub(crate) fn nav_tip(&mut self, text: impl Into<Cow<'static, str>>) {
-        self.parts.lang.tell_nav(NavHint {
+        self.parts.nav.tell_nav(NavHint {
             text: text.into(),
             until: std::time::Instant::now() + TOLD,
             from: self.parts.mouse.window(),
@@ -42,7 +42,7 @@ impl App {
 
     /// Подсказка о переходе гаснет.
     pub(crate) fn hide_nav_hint(&mut self) {
-        if self.parts.lang.hide_nav_hint() {
+        if self.parts.nav.hide_nav_hint() {
             self.redraw();
         }
     }
@@ -51,7 +51,7 @@ impl App {
     /// появилась, дальше дрожания руки.
     pub(crate) fn hide_nav_hint_if_moved(&mut self) {
         let at = self.parts.mouse.window();
-        let moved = (self.parts.lang.nav_hint())
+        let moved = (self.parts.nav.nav_hint())
             .is_some_and(|told| (told.from.x - at.x).hypot(told.from.y - at.y) > JITTER);
         if moved {
             self.hide_nav_hint();
@@ -60,7 +60,7 @@ impl App {
 
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
-        let text = self.parts.lang.nav_hint()?.text.clone();
+        let text = self.parts.nav.nav_hint()?.text.clone();
         let cursor = self.parts.texts.shown()?.cursor();
 
         Some((text, self.spot(cursor)?))
@@ -116,7 +116,7 @@ impl App {
     /// Спрашивает у языкового сервера подсказку о месте `cursor` показанного файла
     /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
-    pub(crate) fn ask_info(&mut self, word: crate::lang::hover::WordSpan) {
+    pub(crate) fn ask_info(&mut self, word: crate::lang::hints::hover::WordSpan) {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
@@ -166,7 +166,7 @@ impl App {
         // Ответ о слове, с которого указатель уже ушёл, не нужен.
         let held = self.parts.mouse.modifiers().control_key();
         self.parts
-            .lang
+            .nav
             .ctrl_answered((file, word), found && same, held);
         self.update_cursor_icon();
         self.redraw();
@@ -189,7 +189,7 @@ impl App {
         }) {
             return;
         }
-        let again = self.parts.lang.places_answered(question);
+        let again = self.parts.nav.places_answered(question);
         let mut places = match answer {
             Ok(places) => places,
             Err(failure) => return self.fail(failure),
@@ -350,13 +350,13 @@ impl App {
             self.parts
                 .lsp
                 .cancel(|asked| matches!(asked, PendingRequest::Target(..)));
-            if self.parts.lang.point_url(place, address) {
+            if self.parts.nav.point_url(place, address) {
                 self.update_cursor_icon();
                 self.redraw();
             }
             return true;
         }
-        if self.parts.lang.drop_url() {
+        if self.parts.nav.drop_url() {
             self.update_cursor_icon();
             self.redraw();
         }
@@ -373,11 +373,7 @@ impl App {
 
             Some((cursor.line, start, end))
         });
-        let Some(dropped) = self
-            .parts
-            .lang
-            .point_word(word.map(|word| (word.0, word.1)))
-        else {
+        let Some(dropped) = self.parts.nav.point_word(word.map(|word| (word.0, word.1))) else {
             return;
         };
         if dropped {
@@ -439,10 +435,10 @@ impl App {
         };
         let from = self.parts.texts.shown().and_then(|editor| {
             let buffer = editor.buffer();
-            let docs = &self.parts.lang.text_facts(buffer.path())?.docs;
+            let docs = &self.parts.hints.known(buffer.path())?.docs;
             let block = docs.blocks.iter().find(|block| block.head == head)?;
             let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
-            let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
+            let (line, column) = crate::lang::hints::docblock::reference_at(lines, &link.url)?;
 
             Some(Cursor {
                 line: head + line,
@@ -466,14 +462,14 @@ impl App {
     /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ. Знаки всех
     /// вкладок пересчитываются, недостающее спрашивается.
     pub(crate) fn answered_hierarchy(&mut self, step: Step, result: Value) {
-        self.parts.lang.hierarchy_answered(step, result);
+        self.parts.nav.hierarchy_answered(step, result);
         self.resolve_tabs();
     }
 
     /// Структура текста вкладки `file` от сервера: о родителях и наследниках её классов
     /// спрашивается заново.
     pub(crate) fn tab_outlined(&mut self, file: PathBuf, found: Vec<Type>) {
-        self.parts.lang.outlined(file.clone(), found);
+        self.parts.nav.outlined(file.clone(), found);
         self.resolve(&file);
     }
 
@@ -484,7 +480,7 @@ impl App {
             return;
         };
         let root = self.parts.files.tree().root().to_owned();
-        let steps = self.parts.lang.raise(path, &root);
+        let steps = self.parts.nav.raise(path, &root);
         self.redraw();
         let Some(language) = crate::frame::derive::language(&self.parts, index) else {
             return;
@@ -496,7 +492,7 @@ impl App {
             return;
         }
         if self.parts.lsp.hierarchy_ready(language) {
-            let asks = self.parts.lang.ask_hierarchy(steps);
+            let asks = self.parts.nav.ask_hierarchy(steps);
             self.parts.lsp.ask_hierarchy(language, asks);
         }
     }
@@ -510,7 +506,7 @@ impl App {
     /// Файлы `paths` изменились на диске: их типы и вся иерархия забываются, вкладки
     /// спрашивают заново. Типы вкладок - из их текста, о нём спросят после перечитывания.
     pub(crate) fn forget_hierarchy<'a>(&mut self, paths: impl IntoIterator<Item = &'a Path>) {
-        if self.parts.lang.forget_hierarchy(paths, &self.parts.texts) {
+        if self.parts.nav.forget_hierarchy(paths, &self.parts.texts) {
             self.resolve_tabs();
         }
     }

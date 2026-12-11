@@ -12,10 +12,10 @@ use crate::{
     chat::chats::Claude,
     editor::texts::msg::ScrollAfter,
     frame::derive,
-    lang::git_facts,
     lang::syntax::{Colors, Language},
     search::prompt::msg::PromptKind,
     vcs::Git,
+    vcs::lines as git_facts,
 };
 
 impl App {
@@ -154,7 +154,7 @@ impl App {
 
     /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
     pub(crate) fn blame_shown(&mut self) {
-        if git_facts::blame_missing(self.parts.texts.shown(), &self.parts.lang) {
+        if git_facts::blame_missing(&self.parts.review, self.parts.texts.shown()) {
             self.ask_blame(self.parts.panes.active());
         }
     }
@@ -192,8 +192,8 @@ impl App {
             .is_some_and(|editor| editor.buffer().path() == path && editor.cursor() == start);
         let line = lines.first().copied().filter(|_| fresh && first);
         self.within(
-            |parts| &mut parts.lang,
-            |lang, _| lang.changed_lines(path, lines),
+            |parts| &mut parts.review,
+            |review, _| review.changed_lines(path, lines),
         );
         match line {
             Some(line) => self.edit_shown(
@@ -223,7 +223,7 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let changed = git_facts::changed(self.parts.texts.shown(), &self.parts.lang);
+        let changed = git_facts::changed(&self.parts.review, self.parts.texts.shown());
         match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
             Some(line) => {
                 let at = Cursor { line, column: 0 };
@@ -255,7 +255,7 @@ impl App {
                 .is_some_and(|index| !self.parts.texts[&self.parts.panes[index]].is_dirty());
             if let Some(colors) = self
                 .parts
-                .lang
+                .parse
                 .file_colors(&file, language, from_tabs || clean)
             {
                 self.file_colored(&file, &colors);

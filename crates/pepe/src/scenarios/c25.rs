@@ -64,7 +64,7 @@ mod tests {
     fn colors_of_a_text_dropped_in_the_question_are_dropped() {
         let closed = |h: &mut Harness| {
             h.key("B");
-            let held = h.hold(Part::Lang, HIGHLIGHT);
+            let held = h.hold(Part::Parse, HIGHLIGHT);
             h.key("Ctrl+W");
             h.key("Right");
             h.key("Enter");

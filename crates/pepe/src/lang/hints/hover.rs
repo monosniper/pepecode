@@ -37,7 +37,7 @@ pub struct Info {
     pub(crate) lines: Arc<[InfoLine]>,
 }
 
-impl crate::lang::Lang {
+impl crate::lang::hints::Hints {
     /// Указатель встал на слово `word` (`None` - не на слове) к `now`: прежняя подсказка гаснет,
     /// о новом слове спросят по сроку. `true` - погасла видимая подсказка.
     pub(crate) fn hover_moved(&mut self, word: Option<WordSpan>, now: Instant) -> bool {
@@ -258,7 +258,7 @@ pub(crate) fn paint_info(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
     scale: f32,
-    (info, tip): (Option<&Info>, Option<&crate::lang::problems::Tip>),
+    (info, tip): (Option<&Info>, Option<&crate::lang::diag::problems::Tip>),
     at: Option<(f64, f64)>,
 ) {
     let error = tip.map(|tip| (tip.text.as_str(), tip.error));

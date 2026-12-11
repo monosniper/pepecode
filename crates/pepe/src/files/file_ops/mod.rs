@@ -159,7 +159,7 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.parts.disk.set_stamp(&path, Some((None, 7)));
-        app.parts.lang.know(path.clone());
+        app.parts.parse.know(path.clone());
         app.file_op_done(FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         assert_eq!(app.parts.disk.stamp(&moved), Some((None, 7)));
         assert!(app.parts.disk.stamp(&path).is_none());
-        assert!(app.parts.lang.text_facts(&path).is_none());
+        assert!(app.parts.parse.text_facts(&path).is_none());
     }
 
     #[test]

@@ -1,12 +1,15 @@
-//! Текст вкладки: язык, что о тексте известно (подсветка, токены сервера, свёртки, знаки
-//! интерфейсов, предпросмотр, git), и разбор, сервер и проверка после его изменения.
+//! Что известно о тексте вкладки из разбора: подсветка, токены сервера, свёртки, знаки
+//! интерфейсов, предпросмотр; всё это едет вслед за правками до нового ответа.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use crate::editor::texts::msg::Held;
 use crate::lang::{
-    semantic_tokens::Token,
-    syntax::{self, Colors, Contracts},
+    parse::semantic_tokens::Token,
+    syntax::{
+        self, Colors, Contracts,
+        follow::{moved, moved_line},
+    },
 };
 
 /// Поток цветов файлов без вкладки, отвечающий событием `FileColored`.
@@ -34,17 +37,7 @@ impl Tokens {
     }
 }
 
-/// Знак у метода с родителем или наследниками: строка и имя метода, куда ведёт щелчок -
-/// методы родителей (`up`) или наследников.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct MethodMark {
-    pub(crate) line: usize,
-    pub(crate) name: String,
-    pub(crate) up: bool,
-    pub(crate) targets: Vec<(PathBuf, pepe_core::Cursor)>,
-}
-
-/// Что известно о тексте файла вкладки из подсветки, сервера и git.
+/// Что известно о тексте файла вкладки из подсветки и сервера.
 #[derive(Debug, Default)]
 pub(crate) struct TextFacts {
     /// Подсветка грамматики: токены сервера накладываются на неё при отрисовке строки.
@@ -56,44 +49,25 @@ pub(crate) struct TextFacts {
     pub(crate) foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у них знак реализаций.
     pub(crate) contracts: Arc<Contracts>,
-    /// Знаки у методов с родителем или наследниками, по порядку строк.
-    pub(crate) method_marks: Vec<MethodMark>,
-    /// Вид этих знаков для отрисовки: считается вместе с ними, а не на каждом кадре.
-    pub(crate) method_signs: Arc<Vec<crate::paint::MethodSign>>,
+    // Т16в: предпросмотр справа - у `Viewers` (issues И8).
     /// Готовое для предпросмотра справа (Markdown, таблица, SVG), разобранное в фоне.
     pub(crate) preview: Option<crate::viewers::preview::Preview>,
     /// Номер текста, разбор которого для предпросмотра уже спрошен.
     pub(crate) preview_asked: Option<u64>,
     /// Масштаб картинки SVG в предпросмотре; `None` - вписана целиком.
     pub(crate) zoom: Option<crate::paint::Zoom>,
-    /// Строки, изменённые от ревизии просмотра, по сведениям git.
-    pub(crate) changes: Arc<Vec<usize>>,
-    /// Кто менял каждую строку, по сведениям git; `None` - не спрашивали.
-    pub(crate) blame: Option<Arc<crate::vcs::git::Blames>>,
-    /// Номер последнего вопроса git о строках файла: ответы на прежние отбрасываются.
-    pub(crate) blame_asked: u64,
-    /// Номер текста, о строках которого спрошен git.
-    pub(crate) blame_text: u64,
-    /// Номер текста, к которому относятся строки свёрток, знаков интерфейсов, изменённых строк
-    /// и авторов; `None` - текста ещё не было.
+    /// Номер текста, к которому относятся строки свёрток и знаков интерфейсов; `None` - текста
+    /// ещё не было.
     pub(crate) marks_at: Option<u64>,
-    /// Докблоки файла чужой библиотеки и их вид.
-    pub(crate) docs: crate::lang::docs::Docs,
-    /// Подсказки в коде от сервера.
-    pub(crate) inlays: crate::lang::inlays::Inlays,
 }
 
 impl TextFacts {
     /// Снимает всё, что получено разбором текста и ответами сервера о нём: цвета, токены,
     /// свёртки и знаки интерфейсов. `true` - что-то было.
     pub(crate) fn forget_syntax(&mut self) -> bool {
-        let had = self.plain.is_some()
-            || !self.foldable.is_empty()
-            || !self.contracts.is_empty()
-            || !self.method_signs.is_empty();
+        let had = self.plain.is_some() || !self.foldable.is_empty() || !self.contracts.is_empty();
         (self.plain, self.tokens) = (None, None);
         (self.foldable, self.contracts) = Default::default();
-        (self.method_marks, self.method_signs) = Default::default();
 
         had
     }
@@ -101,8 +75,8 @@ impl TextFacts {
     /// Цвета, токены и отметки строк едут вслед за правками текста копии `held`, сделанными
     /// после их текста, до ответа о нём: строки ниже правки - вместе с ней, текст по краям
     /// правки - с ним, у вставленного цвета и отметок нет. Правки, которых копия не помнит,
-    /// оставляют их как есть. Возвращает правки, по которым сдвинуты отметки строк.
-    pub(crate) fn follow(&mut self, held: &Held) -> Vec<pepe_core::Change> {
+    /// оставляют их как есть.
+    pub(crate) fn follow(&mut self, held: &Held) {
         let (revision, lines) = (held.doc.revision, held.doc.snapshot.line_count());
         if let Some(plain) = self.plain.as_mut().filter(|_| self.plain_at != revision)
             && let Some(changes) = held.since(self.plain_at)
@@ -129,13 +103,8 @@ impl TextFacts {
             (tokens.tokens, tokens.revision) = (shifted.into(), revision);
             tokens.lines = lines;
         }
-        let moves = match self.marks_at.replace(revision) {
-            Some(at) => held.since(at).map(<[_]>::to_vec).unwrap_or_default(),
-            None => Vec::new(),
-        };
-        self.shift_marks(&moves, lines);
-
-        moves
+        let moves = syntax::follow::since(&mut self.marks_at, held);
+        self.shift_marks(&moves);
     }
 
     /// Отметки строк `self`, найденные для текста с номером `revision`, сдвинутые до нынешнего
@@ -147,8 +116,8 @@ impl TextFacts {
         self
     }
 
-    /// Отметки строк после правок `moves`; `lines` - число строк после них.
-    fn shift_marks(&mut self, moves: &[pepe_core::Change], lines: usize) {
+    /// Отметки строк после правок `moves`.
+    fn shift_marks(&mut self, moves: &[pepe_core::Change]) {
         if moves.is_empty() {
             return;
         }
@@ -164,82 +133,7 @@ impl TextFacts {
         });
         self.foldable = Arc::new(folds.collect());
         self.contracts = Arc::new(self.contracts.iter().filter_map(|&at| place(at)).collect());
-        self.method_marks
-            .retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());
-        let signs = self.method_signs.iter().filter_map(|sign| {
-            let line = line(sign.line)?;
-
-            Some(crate::paint::MethodSign {
-                line,
-                ..sign.clone()
-            })
-        });
-        let mut signs: Vec<_> = signs.collect();
-        signs.dedup_by_key(|sign| sign.line);
-        self.method_signs = Arc::new(signs);
-        self.inlays.list.retain_mut(|inlay| {
-            let ((line, column), kept) =
-                moved((inlay.at.line, inlay.at.column), moves, |at| at.chars);
-            inlay.at = pepe_core::Cursor { line, column };
-
-            kept
-        });
-        let mut changes: Vec<usize> = (self.changes.iter()).filter_map(|&at| line(at)).collect();
-        changes.dedup();
-        self.changes = Arc::new(changes);
-        if let Some(blame) = self.blame.as_mut().filter(|blame| !blame.is_empty()) {
-            let mut moved = vec![None; lines];
-            for (at, author) in blame.iter().enumerate() {
-                if let Some(slot) = line(at).and_then(|at| moved.get_mut(at))
-                    && slot.is_none()
-                {
-                    slot.clone_from(author);
-                }
-            }
-            *blame = Arc::new(moved);
-        }
     }
-}
-
-/// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
-/// ним; `None` - начало строки заменено.
-fn moved_line(line: usize, moves: &[pepe_core::Change]) -> Option<usize> {
-    moves.iter().try_fold(line, |line, change| {
-        let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
-        if line < start.line || (line == start.line && start.chars > 0) {
-            Some(line)
-        } else if line > old_end.line {
-            Some(line - old_end.line + new_end.line)
-        } else {
-            (line == old_end.line).then_some(new_end.line)
-        }
-    })
-}
-
-/// Место `at` (строка и столбец в единицах `unit`) после правок `moves`: до начала правки - на
-/// месте, с её конца - вслед за ним, внутри неё - в конце вставленного. `false` - место было
-/// внутри заменённого текста.
-pub(crate) fn moved(
-    at: (usize, usize),
-    moves: &[pepe_core::Change],
-    unit: fn(&pepe_core::Spot) -> usize,
-) -> ((usize, usize), bool) {
-    moves
-        .iter()
-        .fold((at, true), |((line, column), kept), change| {
-            let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
-            if (line, column) < (start.line, unit(&start)) {
-                ((line, column), kept)
-            } else if (line, column) < (old_end.line, unit(&old_end)) {
-                ((new_end.line, unit(&new_end)), false)
-            } else if line == old_end.line {
-                let column = (column - unit(&old_end)).saturating_add(unit(&new_end));
-
-                ((new_end.line, column), kept)
-            } else {
-                ((line - old_end.line + new_end.line, column), kept)
-            }
-        })
 }
 
 /// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
@@ -321,7 +215,7 @@ mod tests {
         app.ask_preview();
         let path = app.parts.texts[&app.parts.panes[0]].buffer().path();
         assert!(
-            app.parts.lang.text_facts[path].preview.is_some()
+            app.parts.parse.text_facts[path].preview.is_some()
                 && !app.parts.viewers.preview_started()
         );
     }
@@ -330,24 +224,13 @@ mod tests {
     fn forgotten_syntax_leaves_no_signs_and_no_colors() {
         let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
         let path = app.parts.panes[0].to_owned();
-        let known = app.parts.lang.text_facts.entry(path.clone()).or_default();
+        let known = app.parts.parse.text_facts.entry(path).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([])]));
         known.foldable = Arc::new(vec![(0, 1)]);
-        known.method_signs = Arc::new(vec![crate::paint::MethodSign {
-            line: 0,
-            up: true,
-            inherited: true,
-            tip: "".into(),
-        }]);
-        known.changes = Arc::new(vec![1]);
         assert!(known.forget_syntax() && !known.forget_syntax());
         let decor = app.decor(crate::app::tests::tab(&app, 0));
-        assert!(
-            decor.foldable.is_empty()
-                && decor.contracts.is_empty()
-                && decor.method_signs.is_empty()
-        );
-        assert!(decor.tints.is_none() && !app.parts.lang.text_facts[&path].changes.is_empty());
+        assert!(decor.foldable.is_empty() && decor.contracts.is_empty());
+        assert!(decor.tints.is_none());
     }
 
     #[test]
@@ -357,7 +240,7 @@ mod tests {
         let path = app.parts.panes[0].to_owned();
         let class = |line: usize| syntax::Class(line as u8);
         let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-        let known = app.parts.lang.text_facts.entry(path).or_default();
+        let known = app.parts.parse.text_facts.entry(path).or_default();
         let spans = (0..4).map(|line| Arc::from([(0, 2, class(line))]));
         (known.plain, known.plain_at) = (Some(Arc::new(spans.collect())), buffer.revision());
         let tokens = (0..4).map(|line| Token {
@@ -404,76 +287,30 @@ mod tests {
         let source = "<?php\ninterface A\n{\n    function a();\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
         crate::app::tests::opened(&mut app, 0);
-        let path = app.parts.panes[0].to_owned();
+        let path = crate::app::tests::tab(&app, 0).buffer().path().to_owned();
         let at = |line, column| syntax::Place { line, column };
-        let blame = Arc::new(crate::vcs::git::Blame {
-            author: "А".into(),
-            time: 0,
-            summary: String::new(),
-            label: "А".into(),
-        });
-        let old = app.parts.texts[&app.parts.panes[0]].buffer().revision();
-        let known = app.parts.lang.text_facts.entry(path.clone()).or_default();
+        let old = crate::app::tests::tab(&app, 0).buffer().revision();
+        let known = app.parts.parse.text_facts.entry(path.clone()).or_default();
         known.marks_at = Some(old);
         known.foldable = Arc::new(vec![(2, 4)]);
         known.contracts = Arc::new(vec![at(1, 10), at(3, 13)]);
-        known.method_marks = vec![MethodMark {
-            line: 3,
-            name: "a".into(),
-            up: true,
-            targets: vec![(path.clone(), pepe_core::Cursor { line: 0, column: 0 })],
-        }];
-        known.method_signs = Arc::new(vec![crate::paint::MethodSign {
-            line: 3,
-            up: true,
-            inherited: false,
-            tip: "".into(),
-        }]);
-        known.changes = Arc::new(vec![3]);
-        known.blame = Some(Arc::new(vec![None, None, None, Some(blame), None]));
-        let noted = || vec![crate::lang::problems::Problem::noted("x", 3, 4, "м")];
-        app.parts.lang.checks.checked.insert(path.clone(), noted());
-        let served = [(path.clone(), noted())].into_iter().collect();
-        app.parts.lang.problems.served.insert(1, served);
-        app.remap_problems(&path);
-        app.parts.review.set_blaming(true);
-        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Place {
-            cursor: pepe_core::Cursor { line: 0, column: 5 },
-            select: false,
-        });
-        app.parts
-            .texts
-            .apply(app.parts.panes.get(0), pepe_core::Command::NewLine);
-        crate::app::tests::edited(&mut app, 0);
+        crate::app::tests::insert_line(&mut app);
 
         let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert_eq!(*decor.foldable, [(3, 5)]);
         assert_eq!(*decor.contracts, [at(2, 10), at(4, 13)]);
-        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
-        assert_eq!((signs, &*decor.changed), (vec![4], &vec![4]));
-        assert_eq!(app.parts.lang.text_facts[&path].method_marks[0].line, 4);
-        let authors = crate::lang::git_facts::authors(
-            &app.parts.review,
-            app.parts.texts.shown(),
-            &app.parts.lang,
-        )
-        .expect("авторы сдвинуты, а не сняты");
-        assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);
-        let (underlines, starts) = &app.parts.lang.problems.underlined[&path];
-        assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);
-        assert!(starts.iter().all(|start| start.line == 4) && !starts.is_empty());
 
         let parsed = syntax::ParseResult {
             colors: Vec::new(),
             folds: vec![(2, 4)],
             contracts: vec![at(1, 10)],
         };
-        app.send(crate::lang::LangMsg::Highlighted(
+        app.send(crate::lang::parse::msg::ParseMsg::Highlighted(
             path.clone(),
             old,
             Ok(parsed),
         ));
-        let known = &app.parts.lang.text_facts[&path];
+        let known = &app.parts.parse.text_facts[&path];
         assert_eq!(
             (&*known.foldable, &*known.contracts),
             (&vec![(3, 5)], &vec![at(2, 10)])
@@ -484,7 +321,7 @@ mod tests {
     fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
         let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
         let path = app.parts.panes[0].to_owned();
-        let known = app.parts.lang.text_facts.entry(path).or_default();
+        let known = app.parts.parse.text_facts.entry(path).or_default();
         known.plain = Some(Arc::new(vec![Arc::from([]); 3]));
         let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
         known.tokens = Some(Tokens {

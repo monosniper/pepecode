@@ -173,7 +173,7 @@ mod tests {
         let file = app.parts.panes[0].to_owned();
         let at = |column| {
             app.parts
-                .lang
+                .diag
                 .problems
                 .served_at(&file, Cursor { line: 99, column })
         };
@@ -262,7 +262,7 @@ mod tests {
         });
         app.offer_fixes();
         assert!(
-            app.parts.lang.defs.nav_hint.is_some(),
+            app.parts.nav.nav_hint().is_some(),
             "без сервера - подсказка"
         );
         let abilities = crate::lsp::language_servers::ServerCapabilities {

@@ -57,7 +57,7 @@ impl std::fmt::Debug for PhraseCache {
 /// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
 /// берутся из `phrasing` и считаются заново, только когда их текст изменился, фразы активной -
 /// когда курсор ушёл на другую строку или число строк изменилось.
-impl crate::lang::Lang {
+impl crate::lang::hints::Hints {
     /// Слова строк вокруг курсора `editor`, продолжающие `prefix`.
     pub(crate) fn near_words(&mut self, editor: &Editor, prefix: &str) -> Vec<Item> {
         words(editor, prefix, &mut self.phrasing.words)

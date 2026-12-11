@@ -410,7 +410,7 @@ impl App {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             _ if self.parts.mouse.panning() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            paint::Target::Text if self.parts.lang.link().is_some() => CursorIcon::Pointer,
+            paint::Target::Text if self.parts.nav.link().is_some() => CursorIcon::Pointer,
             _ => self.parts.mouse.aimed(),
         };
         if self.parts.mouse.set_icon(icon)

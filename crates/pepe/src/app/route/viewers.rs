@@ -165,7 +165,7 @@ impl App {
                 origin: (0.0, 0.0),
             });
         }
-        let known = self.parts.lang.text_facts(path)?;
+        let known = self.parts.parse.text_facts(path)?;
         let Some(Preview::Svg(svg)) = &known.preview else {
             return None;
         };
@@ -191,7 +191,7 @@ impl App {
         let path = self.parts.panes.shown()?;
         match self.parts.viewers.picture(path) {
             Some(view) => view.zoom,
-            None => self.parts.lang.text_facts(path)?.zoom,
+            None => self.parts.parse.text_facts(path)?.zoom,
         }
     }
 
@@ -203,7 +203,7 @@ impl App {
         };
         match self.parts.viewers.picture(&path).is_some() {
             true => self.parts.viewers.set_picture_zoom(&path, zoom),
-            false => self.parts.lang.set_zoom(&path, zoom),
+            false => self.parts.parse.set_zoom(&path, zoom),
         }
     }
 

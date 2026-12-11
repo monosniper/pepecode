@@ -7,7 +7,7 @@ use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     app::frame::paint_views,
     chrome::{menu, popup::Popup},
-    lang::hover,
+    lang::hints::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
     viewers::{self, Viewers, preview::Preview},
@@ -91,9 +91,9 @@ pub(super) fn editor(
         );
     }
     let shown = editor.map(|editor| editor.buffer().path());
-    let info = (parts.lang.hint_info())
+    let info = (parts.hints.hint_info())
         .filter(|info| Some(info.file.as_path()) == shown && popup.menu().is_none());
-    let tip = (parts.lang.problem_tip()).filter(|_| popup.menu().is_none() && editor.is_some());
+    let tip = (parts.diag.problem_tip()).filter(|_| popup.menu().is_none() && editor.is_some());
     hover::paint_info(painter, &mut pane, scale, (info, tip), scene.info_at);
     if let Some((label, active, hint, at)) = &scene.signature {
         painter.signature_tip(&mut pane, scale, *at, (label, active.clone()), hint);
@@ -160,7 +160,7 @@ pub(super) fn preview(
     };
     let scale = sheet.scale;
     let mut aside = sheet.pixels.canvas(area);
-    let ready = parts.lang.text_facts(editor.buffer().path());
+    let ready = parts.parse.text_facts(editor.buffer().path());
     match ready.and_then(|parsed| parsed.preview.clone()) {
         Some(Preview::Table(shape)) => painter.table(&mut aside, scale, editor, &shape),
         Some(Preview::Markdown(blocks)) => {

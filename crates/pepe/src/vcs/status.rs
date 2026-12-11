@@ -133,12 +133,14 @@ impl crate::app::Component for super::Vcs {
         self.receive(msg, fx);
     }
 
+    /// Копии открытых текстов: авторы и изменённые строки едут за правками.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        self.texts_fact(fact, fx);
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -160,9 +162,11 @@ impl crate::app::Component for super::Vcs {
         self.git_status(fx);
     }
 
-    /// Ожидание списка изменённых файлов, отложенный вопрос и чтение веток забываются.
+    /// Ожидание списка изменённых файлов, отложенный вопрос, чтение веток и копии текстов
+    /// забываются (`Resynced` вернёт копии); сведения git о строках остаются.
     fn reset_after_panic(&mut self) {
         (self.listing_review, self.status_due, self.branching) = (false, None, false);
+        self.docs.clear();
     }
 }
 
