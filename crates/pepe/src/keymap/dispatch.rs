@@ -5,8 +5,8 @@ use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
 use super::{
-    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, keys_tab,
-    listed, menu_key, msg::Press, old, peek, prompt_layer, typed,
+    Dispatch, EDITS, Keymap, LAYERS, PEEK, PromptLayer, VIEWER, below, chord, edit, found,
+    keys_tab, listed, menu_key, msg::Press, old, prompt_layer, typed,
 };
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
@@ -91,7 +91,8 @@ fn take(
         Layer::Prompt => prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag | Layer::Peek if cancel => old(Some(layer), press, below, fx),
+        Layer::Drag if cancel => old(Some(layer), press, below, fx),
+        Layer::Peek if cancel => dismiss(fx),
         Layer::PromptList if cancel => hit(Act::CommonCancel, fx),
         // Клавиши у поля окошка поиска по проекту: шаг по строкам - списку.
         Layer::Peek if layers.has(Layer::Prompt) => line(press, fx),
@@ -110,7 +111,7 @@ fn take(
         Layer::Search if cancel => dismiss(fx),
         Layer::Search if press.is(Act::FindNext) => jump(1, fx),
         Layer::Search if press.is(Act::FindPrev) => jump(-1, fx),
-        Layer::Carets if cancel => apply(Command::SingleCaret, ScrollAfter::Reveal, fx),
+        Layer::Carets if cancel => apply(On::Shown, Command::SingleCaret, ScrollAfter::Reveal, fx),
         Layer::Setup | Layer::Welcome | Layer::Opening | Layer::Tree | Layer::Viewer
             if windowed(press, layers, cx, fx) =>
         {
@@ -152,9 +153,9 @@ fn modal(press: &Press, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Правка показанного текста; в предпросмотре поиска по проекту - его область (старый путь).
-fn apply(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
+fn apply(on: On, command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
     fx.to(TextsMsg::Apply {
-        on: On::Shown,
+        on,
         command,
         scroll,
     });
@@ -268,7 +269,7 @@ fn find(kind: SearchKind, replace: bool, fx: &mut Fx<Keymap>) -> bool {
 
 fn line(press: &Press, fx: &mut Fx<Keymap>) -> bool {
     match press.act {
-        Some(act @ (Act::ListUp | Act::ListDown | Act::ListPageUp | Act::ListPageDown)) => {
+        Some(act) if PEEK.contains(&act) => {
             fx.to(SearchMsg::Line(act));
             true
         }
@@ -522,14 +523,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::NavForward) => return walk(false, fx),
         Some(Act::DocsRaw) => return docs(true, fx),
         Some(Act::DocsRendered) => return docs(false, fx),
-        Some(
-            Act::CaretPageUp
-            | Act::CaretPageDown
-            | Act::CaretPageUpSelect
-            | Act::CaretPageDownSelect,
-        ) if layers.has(Layer::Peek) => {
-            return old(Some(Layer::Editor), press, layers, fx);
-        }
+        Some(act) if layers.has(Layer::Peek) && PEEK.contains(&act) => return line(press, fx),
         Some(
             act @ (Act::CaretPageUp
             | Act::CaretPageDown
@@ -551,10 +545,12 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Command::SelectAll => ScrollAfter::Stay,
         _ => ScrollAfter::Reveal,
     };
-    match layers.has(Layer::Peek) {
-        true => peek(command, scroll, fx),
-        false => apply(command, scroll, fx),
-    }
+    let on = match layers.has(Layer::Peek) {
+        true => On::Peek,
+        false => On::Shown,
+    };
+
+    apply(on, command, scroll, fx)
 }
 
 fn exchange(exchange: Exchange, fx: &mut Fx<Keymap>) -> bool {
@@ -593,5 +589,5 @@ fn page(act: Act, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         select,
     };
 
-    apply(command, ScrollAfter::Glide(lines as f64), fx)
+    apply(On::Shown, command, ScrollAfter::Glide(lines as f64), fx)
 }

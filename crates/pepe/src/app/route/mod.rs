@@ -10,7 +10,6 @@ mod keys;
 mod menu;
 mod pointer;
 mod setup;
-mod setup_rows;
 mod status;
 mod tabs;
 mod text;

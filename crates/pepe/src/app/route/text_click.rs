@@ -1,6 +1,6 @@
 //! Маршрутизация мыши в тексте: щелчки, выделение, Ctrl+щелчок.
 
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 
 use pepe_core::{Command, Cursor};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -16,7 +16,7 @@ use crate::{
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
-        texts::msg::{Aim, How, ScrollAfter, TextsMsg},
+        texts::msg::{ScrollAfter, TextsMsg},
     },
     frame::derive,
     lang::diag::msg::DiagMsg,
@@ -115,14 +115,8 @@ impl App {
         let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
         if self.parts.mouse.modifiers().control_key() && !double && !busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
-            if self.parts.prompt.grepping()
-                && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
-            {
-                self.end_peek(true);
-                self.send(crate::search::prompt::msg::PromptMsg::Dismiss);
-                let at = Some(Aim::center(cursor, false));
-                let how = How::jump(true, false);
-                self.send(TextsMsg::Open { path, at, how });
+            if self.parts.prompt.grepping() {
+                self.send(crate::search::msg::SearchMsg::Leave { at: cursor });
             }
             self.send(NavMsg::FollowLink);
 
@@ -299,7 +293,12 @@ impl App {
         match zone {
             // Модалка настроек листается и над затемнением.
             _ if self.parts.setup.setup_shown() => WheelTarget::Setup,
-            _ if self.parts.prompt.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
+            _ if self.parts.prompt.grepping()
+                && pane
+                && self.parts.mouse.hovered_target() != paint::Target::Peek =>
+            {
+                WheelTarget::Grep
+            }
             _ if long_menu
                 && (matches!(self.parts.mouse.hovered_target(), paint::Target::Popup(_))
                     || zone == Zone::Float) =>

@@ -8,8 +8,11 @@ use crate::app::{
     Parts,
     component::{Has, Screen},
 };
+use crate::chrome::need::Need;
+use crate::chrome::setup::settings_dialog::{ENVIRONMENT, RowAction, sections::Around};
 use crate::editor::board::Board;
 use crate::lang::syntax::Language;
+use crate::lsp::language_servers::Servers;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
@@ -208,7 +211,7 @@ pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
     };
 
     editor.buffer().is_supported()
-        && language(parts, index).is_some_and(|language| parts.lsp.provides_symbols(language))
+        && language(parts, index).is_some_and(|language| servers(parts).provides_symbols(language))
 }
 
 /// Крошки вкладки `index`: имена частей структуры у её курсора от внешней; `None` - крошек нет.
@@ -452,9 +455,35 @@ pub(crate) fn panel_head(parts: &Parts) -> PanelHead {
 pub(crate) fn job(parts: &Parts) -> Option<(String, Option<u64>, usize)> {
     let (work, _) = Has::<crate::chrome::busy::Busy>::part(parts).shown()?;
     let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
-    let percent = parts.lsp.indexed().filter(|_| indexing);
+    let percent = servers(parts).indexed().filter(|_| indexing);
     let turn = (Has::<crate::chrome::busy::Busy>::part(parts).spinner_frame())
         .map_or(0, |(frame, _)| frame);
 
     Some((work.label().to_owned(), percent, turn))
+}
+
+/// Языковые серверы - для чтения.
+fn servers(parts: &Parts) -> &Servers {
+    Has::<Servers>::part(parts)
+}
+
+/// Строки раздела `section` экрана настроек для показа (C21 шаг 19): значения из настроек,
+/// подписи клавиш `keys`, состояние серверов, набранное в поле узла GitLab; раздел "Окружение" -
+/// итог проверки у `Need`.
+pub(crate) fn setup_rows(
+    parts: &Parts,
+    keys: &paint::Painter,
+    section: usize,
+) -> Vec<paint::Field<RowAction>> {
+    if section == ENVIRONMENT {
+        return Has::<Need>::part(parts).rows();
+    }
+    let typed = (parts.prompt.line()).filter(|prompt| prompt.ask == PromptKind::Gitlab);
+    let around = Around {
+        keys: &|act| keys.key(act).to_owned(),
+        lsp: Some(servers(parts)),
+        typed_gitlab: typed.map(|prompt| prompt.field.text.as_str()),
+    };
+
+    (parts.setup).setup_rows(section, parts.config.settings(), &around)
 }

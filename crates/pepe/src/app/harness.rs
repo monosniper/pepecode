@@ -357,6 +357,19 @@ mod bench {
         if waits {
             broken(format!("после Reset({fallen:?}) ждут ответа от него"));
         }
+        // Временная вкладка предпросмотра `Search` у `Texts`: метка и открытие с `how.peek`.
+        if fallen != Part::Search {
+            return;
+        }
+        let texts = squeezed(&format!("{:#?}", Has::<Texts>::part(parts)));
+        let how = |how: &str| {
+            how.split('}')
+                .next()
+                .is_some_and(|how| how.contains("peek:true"))
+        };
+        if texts.contains("peek:Some(") || texts.split("How{").skip(1).any(how) {
+            broken("после Reset(Search) у Texts осталась временная вкладка предпросмотра".into());
+        }
     }
 
     /// Получатели факта в порядке прогона.

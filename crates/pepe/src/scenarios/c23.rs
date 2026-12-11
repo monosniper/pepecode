@@ -1,7 +1,7 @@
 //! C23 "Нехватка и окружение": спросивший шлёт `NeedMsg::Lacking`/`Server` со своим `Asker`,
 //! `Need` по итогу проверки окружения отвечает сразу или открывает окошко нехватки
-//! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - `NeedMsg::Survey`, свой
-//! поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
+//! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - строка раздела
+//! "Окружение" `NeedMsg::Row` от `Setup`, свой поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
 //! ответа - свой поток "сервер языка". Экран настроек - старый путь клавиш (Т15в): щелчка мыши в обвязке нет до
 //! Т21а, "Проверить снова" нажимает Enter.
 
@@ -21,7 +21,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -42,7 +41,6 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-  - legacy("предпросмотр поиска")
 - to(Mouse, Popup, "ModalPress")
   - to(Popup, Need, "Answered")
     - to(Need, Servers, "Answered")
@@ -86,9 +84,10 @@ mod tests {
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
-    - to(Цикл, Need, "Survey")
-      - to(Need, Busy, "Begin")
-      - spawn(Need, "проверка окружения")
+    - to(Цикл, Setup, "Key")
+      - to(Setup, Need, "Row")
+        - to(Need, Busy, "Begin")
+        - spawn(Need, "проверка окружения")
 - reply(Need, "Surveyed")
   - to(Need, Busy, "End")
 "#;
@@ -149,7 +148,7 @@ mod tests {
             }
             h.key("Enter");
             let held = h.hold(Part::Need, SURVEY);
-            h.panic_in(Part::Need, Step::Msg("Survey"));
+            h.panic_in(Part::Need, Step::Msg("Row"));
             h.key("Enter");
             h.late_reply(held);
         };

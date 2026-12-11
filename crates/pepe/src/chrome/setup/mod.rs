@@ -6,12 +6,12 @@ mod commands;
 mod connections;
 pub(crate) mod keys_commands;
 pub(crate) mod msg;
-pub(crate) mod setting_change;
+mod setting_change;
 pub(crate) mod settings_dialog;
 mod setup_commands;
 pub(crate) mod toggle_buttons;
 
-use pepe_ui::keys::Mods;
+use pepe_ui::keys::{Act, Mods};
 use winit::dpi::PhysicalPosition;
 
 use crate::app::ask::{Never, Pending, Ticket};
@@ -26,7 +26,8 @@ use crate::chrome::{
 use crate::config::msg::ConfigMsg;
 use crate::editor::board::msg::BoardAnswer;
 use crate::editor::pointer::Clicks;
-use crate::paint::Spot;
+use crate::keymap::msg::Press;
+use crate::paint::{Part, Spot};
 use crate::text::{Text, t};
 
 /// Вопрос вкладки "Клавиши": `Board` о поле поиска или `Popup` о сбросе всех сочетаний.
@@ -169,6 +170,39 @@ impl Setup {
     }
 }
 
+impl Setup {
+    /// Клавиша слоя `Setup` (C21 шаг 9): влево - значение выбранной строки на шаг назад,
+    /// вправо, Enter и пробел - вперёд или её действие (шаг 10); выбор строки, разделы и
+    /// закрытие - старым путём (Т15в).
+    fn setup_key(&mut self, pressed: &Press, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(place) = self.dialog.shown else {
+            return;
+        };
+        let step = match pressed.act {
+            Some(Act::ChoicePrev) => -1,
+            Some(Act::ChoiceNext) => 1,
+            _ => return,
+        };
+        self.change(place, (step, None), cx, fx);
+    }
+
+    /// Щелчок по строке `row` (C21 шаг 13): строка выбрана, "−" - значение на шаг назад, "+"
+    /// и сама строка - вперёд, карточка - её значение (шаг 10).
+    fn row_click(&mut self, row: usize, part: Option<Part>, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some((section, _)) = self.dialog.shown else {
+            return;
+        };
+        self.dialog.shown = Some((section, row));
+        let change = match part {
+            Some(Part::Less) => (-1, None),
+            Some(Part::More) | None => (1, None),
+            Some(Part::Pick(card)) => (1, Some(card)),
+        };
+        self.change((section, row), change, cx, fx);
+        fx.redraw();
+    }
+}
+
 impl crate::app::Component for Setup {
     const PART: crate::app::Part = crate::app::Part::Setup;
     type Msg = SetupMsg;
@@ -176,8 +210,10 @@ impl crate::app::Component for Setup {
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
-            SetupMsg::Key(pressed) => self.keys_key(&pressed, cx, fx),
+            SetupMsg::Key(pressed) if self.keys_shown() => self.keys_key(&pressed, cx, fx),
+            SetupMsg::Key(pressed) => self.setup_key(&pressed, cx, fx),
             SetupMsg::Click(Spot::Keys(spot)) => self.keys_spot(spot, cx, fx),
+            SetupMsg::Click(Spot::Row(row, part)) => self.row_click(row, part, cx, fx),
             SetupMsg::Click(_) => {}
             SetupMsg::Answered(ticket, Answer::Prompt(answer)) => self.typed(ticket, *answer, fx),
             SetupMsg::Answered(ticket, answer) => self.keys_answered(ticket, answer, cx, fx),
@@ -185,12 +221,20 @@ impl crate::app::Component for Setup {
         }
     }
 
-    /// Новые сочетания и зажатые модификаторы - на вкладке "Клавиши"; потеря фокуса прерывает
-    /// запись сочетания; сброшенные `Board`, `Popup` и `Prompt` больше не ответят; проект
-    /// закрывается - экран настроек закрыт, кнопки списка и настроек ничего не открыли.
+    /// Новые настройки - карточки стилей показанного экрана, новые сочетания - на вкладке
+    /// "Клавиши"; зажатые модификаторы - там же; потеря фокуса прерывает запись сочетания;
+    /// сброшенные `Board`, `Popup` и `Prompt` больше не ответят; проект закрывается - экран
+    /// настроек закрыт, кнопки списка и настроек ничего не открыли.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
-            Fact::Configured(_, diff) if diff.keymap && self.keys_shown() => fx.redraw(),
+            Fact::Configured(settings, diff) => {
+                if self.dialog.shown.is_some() {
+                    self.card_styles(settings);
+                }
+                if diff.keymap && self.keys_shown() {
+                    fx.redraw();
+                }
+            }
             Fact::Focused(false) if self.keys_unfocused() => fx.redraw(),
             Fact::Modifiers(mods) => {
                 self.mods = *mods;
@@ -204,7 +248,8 @@ impl crate::app::Component for Setup {
             }
             Fact::ProjectClosing => {
                 use crate::chrome::setup::toggle_buttons::OpenOverlay;
-                self.close_setup();
+                self.dialog.keys.leave();
+                self.dialog.shown = None;
                 self.forget_opener(OpenOverlay::Setup);
                 self.forget_opener(OpenOverlay::Listing);
                 fx.redraw();

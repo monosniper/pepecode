@@ -19,6 +19,7 @@ use crate::search::prompt::msg::{Entered, PromptAnswer, PromptKind, PromptMsg};
 use crate::text::Phrase;
 
 mod input;
+mod peek;
 
 /// Поток поиска в файле в трассе.
 const FIND_THREAD: &str = "поиск в файле";

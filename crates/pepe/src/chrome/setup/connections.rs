@@ -97,6 +97,24 @@ mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
     use crate::chrome::{busy::Busy, setup::Setup};
 
+    /// Поле узла GitLab открыто стрелкой вправо на его строке; закрытие экрана записывает
+    /// набранное и закрывает строку ввода.
+    #[test]
+    fn closing_the_setup_stores_the_typed_gitlab() {
+        let close = |h: &mut Harness| {
+            h.key("Ctrl+Shift+Comma");
+            h.lose(Part::Setup, "подключения");
+            h.key("Right");
+            h.key("Ctrl+Comma");
+        };
+        let scene = |s: Scene| s.settings("gitlab = git.example\n");
+        let h = scenario!(Setup, scene: scene, steps: close);
+        assert!(!h.view::<Setup>().setup_shown());
+        assert!(h.view::<crate::search::prompt::Prompt>().line().is_none());
+        let stored = h.view::<crate::config::Config>().pending().last().cloned();
+        assert_eq!(stored, Some(("gitlab".into(), Some("git.example".into()))));
+    }
+
     /// `Setup` упал на отчёте о подключениях: экран закрыт, знак работы погас.
     #[test]
     fn reset_after_panic_setup_on_connections_closes_the_screen_and_drops_the_work() {

@@ -1,7 +1,8 @@
 //! C16 "Поиск по проекту, предпросмотр, замена": Ctrl+Shift+F -> `SearchMsg::Open { Grep }` ->
 //! строка у `Prompt` по вопросу (`PromptMsg::Ask`) с выделенным словом -> срок набора -> поток
 //! поиска -> `GrepDone` -> цвета кусков `ParseMsg::Color` -> поток цветов -> `FileColored` ->
-//! `SearchMsg::Colored`, `PopupMsg::Recolor`. Предпросмотр найденного - мост старого пути (Т11в).
+//! `SearchMsg::Colored`, `PopupMsg::Recolor`; предпросмотр найденного - `PanesMsg::Put` и
+//! `TextsMsg::Select` открытому файлу, временная вкладка - `TextsMsg::Open { peek }`.
 
 #[cfg(test)]
 mod tests {
@@ -13,14 +14,8 @@ mod tests {
     /// Поток цветов файлов в трассе.
     const COLORS: &str = "цвета файлов";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`; мосты C2 под показом
-    /// предпросмотра - его внутренность, своих записей у них нет.
-    /// - legacy("предпросмотр найденного")
-    ///   - to(Search, Panes, "Put")
-    ///     - fact(Panes, "Shown")
-    ///       - fact(Texts, "Caret")
-    ///   - to(Search, Texts, "Select")
-    ///     - fact(Texts, "Caret")
+    /// Мосты (3.12): мосты C2 под показом предпросмотра - его внутренность, своих записей в
+    /// протоколе у них нет.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     const TRACE: &str = r#"
@@ -31,18 +26,13 @@ mod tests {
 - deadline(Search, "набор")
   - spawn(Search, "поиск по проекту")
 - reply(Search, "GrepDone")
-  - legacy("предпросмотр найденного")
-    - to(Цикл, Panes, "Put")
-      - legacy("экран настроек")
-      - fact(Panes, "Shown")
-        - fact(Texts, "Caret")
-      - legacy("указатель")
-    - to(Цикл, Texts, "Apply")
-      - to(Texts, Notice, "Clear")
+  - to(Search, Panes, "Put")
+    - legacy("экран настроек")
+    - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - to(Цикл, Texts, "Apply")
-      - to(Texts, Notice, "Clear")
-      - fact(Texts, "Caret")
+    - legacy("указатель")
+  - to(Search, Texts, "Select")
+    - fact(Texts, "Caret")
   - to(Search, Parse, "Color")
     - spawn(Parse, "цвета файлов")
 - reply(Parse, "FileColored")
@@ -115,6 +105,68 @@ mod tests {
             h.key("Right");
         };
         scenario!(C16, scene: scene, steps: fall).copies_agree();
+    }
+
+    /// Поток открытия файла в трассе.
+    const OPEN: &str = "открытие файла";
+
+    /// Найдено в двух не открытых файлах (`a.txt`, `b.txt`), показан `.x/c.txt` с выделенным
+    /// словом.
+    fn two(s: Scene) -> Scene {
+        s.project(&[
+            ("a.txt", "foo\n"),
+            ("b.txt", "foo\n"),
+            (".x/c.txt", "foo\n"),
+        ])
+        .placement(".x/c.txt", selected())
+        .open(".x/c.txt")
+    }
+
+    /// Открытых текстов.
+    fn texts(h: &Harness) -> usize {
+        h.view::<crate::editor::Texts>().iter().count()
+    }
+
+    /// Предпросмотр ушёл с файла, пока тот читался: прочитанный позже не встаёт вкладкой;
+    /// временная вкладка без правок закрывается со сменой строки и с окошком.
+    #[test]
+    fn peek_shows_only_the_file_it_still_points_at() {
+        let steps = |h: &mut Harness| {
+            typed(h);
+            h.run(Part::Search, GREP);
+            let first = h.hold(Part::Texts, OPEN);
+            h.key("Down");
+            h.run(Part::Texts, OPEN);
+            h.late_reply(first);
+            assert_eq!(texts(h), 2);
+            h.key("Up");
+            assert_eq!(texts(h), 1);
+            let first = h.hold(Part::Texts, OPEN);
+            h.key("Esc");
+            h.late_reply(first);
+            assert_eq!(texts(h), 1);
+            // Курсор сдвинут: срок мигания - от часов машины, после сдвига он есть в обоих
+            // порядках.
+            h.key("Right");
+        };
+        scenario!(C16, scene: two, steps: steps);
+    }
+
+    /// `Search` упал при открытой временной вкладке: `Texts` закрывает её (без правок),
+    /// показана вкладка, которую выберет `Panes`; копии сошлись.
+    #[test]
+    fn panic_in_search_closes_the_temporary_tab() {
+        let fall = |h: &mut Harness| {
+            typed(h);
+            h.run(Part::Search, GREP);
+            h.run(Part::Texts, OPEN);
+            assert_eq!(texts(h), 2);
+            h.panic_in(Part::Search, Step::Msg("Line"));
+            h.key("Down");
+            assert_eq!(texts(h), 1);
+            h.key("Right");
+        };
+        scenario!(C16, scene: two, steps: fall).copies_agree();
     }
 
     /// Поток поиска упал: найденного нет, цвета не спрошены.

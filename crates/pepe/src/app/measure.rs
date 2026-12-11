@@ -3,10 +3,11 @@
 
 use pepe_ui::{
     keys::Act,
-    paint::{self, Hits, MarkdownSpot, Painter},
+    paint::{self, Area, Hits, MarkdownSpot, Painter, Rect},
 };
 
-pub(crate) struct Measure<'a>(pub(super) &'a mut Painter);
+/// Отрисовщик и область текста панели с клавишами с масштабом из `Cx.geometry`.
+pub(crate) struct Measure<'a>(pub(super) &'a mut Painter, pub(super) (Rect, f32));
 
 #[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
 impl Measure<'_> {
@@ -29,6 +30,23 @@ impl Measure<'_> {
 
     pub(crate) fn hits(&self) -> &Hits {
         self.0.hits()
+    }
+
+    /// Строки и ширина области текста предпросмотра поиска по проекту в окошке над панелью с
+    /// клавишами; места под предпросмотр нет - нули.
+    pub(crate) fn peek_area(&mut self) -> (usize, f32) {
+        let (pane, scale) = self.1;
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: (pane.right() - pane.left) as usize,
+            height: pane.height,
+        };
+        let line = paint::line_height(scale);
+
+        (self.0.peek_area(scale, area)).map_or((0, 0.0), |peek| {
+            ((peek.height / line).max(1), peek.width as f32)
+        })
     }
 
     pub(crate) fn markdown_text(&self, a: MarkdownSpot, b: MarkdownSpot) -> String {

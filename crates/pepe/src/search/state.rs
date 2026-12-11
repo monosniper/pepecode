@@ -1,11 +1,7 @@
 //! Состояние поиска: переключатели поиска на сеанс, найденное в файле и по проекту, файлы
 //! проекта для поиска по имени, предпросмотр найденного.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_core::Cursor;
 
@@ -81,11 +77,6 @@ impl Search {
     pub(crate) fn wheel_grep(&mut self, wheel: WheelInput, now: Instant, page: usize) -> bool {
         let count = self.grep.entries().len();
         self.grep.scroll.wheel(wheel, now, count, page)
-    }
-
-    /// Файл `path` прочитан; `true` - его открывал поиск по проекту.
-    pub(crate) fn loaded(&mut self, path: &Path) -> bool {
-        self.grep.loading.remove(path)
     }
 
     /// Файлы проекта изменились: найденное по проекту устарело.

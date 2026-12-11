@@ -6,23 +6,18 @@ use pepe_ui::keys::Act;
 
 use crate::chrome::need::msg::NeedMsg;
 use crate::editor::panes::msg::PanesMsg;
-use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, Cx, Fx},
     chrome::setup::{
         Setup,
         msg::SetupMsg,
-        setting_change::Change,
-        settings_dialog::{
-            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, form_frame,
-        },
+        settings_dialog::{CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, form_frame},
     },
-    config::{msg::ConfigMsg, settings},
     editor::scroll::WheelInput,
     frame::derive,
     keymap::msg::Press,
     paint,
-    paint::{Part, Spot},
+    paint::Spot,
 };
 
 impl App {
@@ -38,19 +33,12 @@ impl App {
     /// Закрывает настройки любым путём: набранное в поле значения записывается, строка ввода
     /// закрывается вместе с ними.
     pub(crate) fn close_setup(&mut self) {
-        self.setup_do(|setup, _, fx| setup.submit_gitlab(fx));
-        if self.parts.setup.close_setup() {
-            self.parts
-                .setup
-                .forget_opener(crate::chrome::setup::toggle_buttons::OpenOverlay::Setup);
-            self.send(PanesMsg::Cover(false));
-            self.redraw();
-        }
+        self.setup_do(|setup, _, fx| setup.close(fx));
     }
 
     /// Показывает модалку настроек на разделе `section`.
     pub(crate) fn open_setup(&mut self, section: usize) {
-        let acts: Vec<RowAction> = (self.setup_rows(section).iter())
+        let acts: Vec<RowAction> = (derive::setup_rows(&self.parts, &self.painter, section).iter())
             .map(|field| field.act)
             .collect();
         let last = acts.len().saturating_sub(1);
@@ -62,7 +50,7 @@ impl App {
             .open_setup(section, first, self.parts.config.settings());
         self.send(PanesMsg::Cover(true));
         if section == CONNECTIONS && self.parts.setup.dialog().report.is_empty() {
-            self.connectors();
+            self.setup_do(|setup, cx, fx| setup.connect(cx, fx));
         }
         if section == ENVIRONMENT && self.parts.need.surveyed().is_none() {
             self.send(NeedMsg::Survey);
@@ -77,7 +65,7 @@ impl App {
         let Some((section, row)) = self.parts.setup.dialog().shown else {
             return true;
         };
-        let acts: Vec<RowAction> = (self.setup_rows(section).iter())
+        let acts: Vec<RowAction> = (derive::setup_rows(&self.parts, &self.painter, section).iter())
             .map(|field| field.act)
             .collect();
         let shape = (acts.len(), self.setup_page());
@@ -98,8 +86,11 @@ impl App {
                 self.open_setup((section + step) % SECTIONS.len());
                 return true;
             }
-            Some(Act::ChoicePrev) => self.change_setting(section, row, -1, None),
-            Some(Act::ChoiceNext) => self.change_setting(section, row, 1, None),
+            // Строки вкладки "Клавиши" - не значения: стрелки там берёт сама вкладка.
+            Some(Act::ChoicePrev | Act::ChoiceNext) if section != KEYS => {
+                self.send(SetupMsg::Key(press.clone()));
+            }
+            Some(Act::ChoicePrev | Act::ChoiceNext) => {}
             _ => return true,
         }
         self.reveal_setup();
@@ -119,7 +110,7 @@ impl App {
             surface.window(),
             derive::scale(&self.parts, surface.window()),
         );
-        let rows = self.setup_rows(section);
+        let rows = derive::setup_rows(&self.parts, &self.painter, section);
         let (_, view) = self.setup_extent(scale, &rows, area);
         let span = match section {
             KEYS => (self.parts.setup.keys_view(self.parts.config.settings()))
@@ -143,7 +134,7 @@ impl App {
             surface.window(),
             derive::scale(&self.parts, surface.window()),
         );
-        let rows = self.setup_rows(section);
+        let rows = derive::setup_rows(&self.parts, &self.painter, section);
         let (total, view) = self.setup_extent(scale, &rows, area);
 
         Some(f64::from(total - view))
@@ -204,9 +195,9 @@ impl App {
 
     /// Щелчок на экране настроек: раздел открывается, строка под указателем переключается.
     pub(crate) fn setup_click(&mut self) {
-        let Some((section, _)) = self.parts.setup.dialog().shown else {
+        if self.parts.setup.dialog().shown.is_none() {
             return;
-        };
+        }
         // Нажатие мимо правящегося поля значения записывает набранное.
         self.setup_do(|setup, _, fx| setup.submit_gitlab(fx));
         // Щелчок мимо всплывающей поверхности вкладки "Клавиши" закрывает её.
@@ -218,17 +209,10 @@ impl App {
         match spot {
             Some(spot @ Spot::Keys(_)) => self.send(SetupMsg::Click(spot)),
             Some(Spot::Section(section)) => self.open_setup(section),
-            Some(Spot::Row(row, part)) => {
-                self.parts.setup.pick_setup_row(section, row);
-                let (step, card) = match part {
-                    Some(Part::Less) => (-1, None),
-                    Some(Part::More) | None => (1, None),
-                    Some(Part::Pick(card)) => (1, Some(card)),
-                };
-                self.change_setting(section, row, step, card);
+            Some(spot @ Spot::Row(..)) => {
+                self.send(SetupMsg::Click(spot));
                 // Нажатие в поле значения ставит курсор под указатель.
                 self.input_click();
-                self.redraw();
             }
             Some(Spot::Close | Spot::Outside) => self.close_setup(),
             Some(Spot::File) => self.open_settings(),
@@ -241,96 +225,6 @@ impl App {
             }
             None => {}
         }
-    }
-
-    /// Меняет значение строки `row` раздела `section` на шаг `step` (или на карточку `card`)
-    /// либо выполняет её действие.
-    pub(crate) fn change_setting(
-        &mut self,
-        section: usize,
-        row: usize,
-        step: isize,
-        card: Option<usize>,
-    ) {
-        let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
-            return;
-        };
-        let change = self
-            .parts
-            .setup
-            .setting_change(act, step, card, self.parts.config.settings());
-        match change {
-            Change::Store(key, value) => self.send(ConfigMsg::Store(vec![(key, Some(value))])),
-            Change::OpenSettings => self.open_settings(),
-            Change::Edit(text) => self.edit(text),
-            Change::Connectors => self.connectors(),
-            Change::CheckCode(Some(path)) => {
-                // Проверка запускается в каталоге проекта: относительный путь - от него.
-                let home = crate::platform::home().unwrap_or_default();
-                let root = self.parts.files.tree().root();
-                let path = root.join(crate::infra::dirs::expand_home(&path, &home));
-                self.close_setup();
-                let how = How::jump(self.records(), false);
-                self.send(TextsMsg::Open {
-                    path,
-                    at: None,
-                    how,
-                });
-            }
-            Change::CheckCode(None) => self.open_settings(),
-            Change::AddCheck => self.add_check(),
-            Change::Survey => self.send(NeedMsg::Survey),
-            Change::Copy(row) => self.send(NeedMsg::Row { row }),
-            Change::Nothing => {}
-        }
-    }
-
-    /// Новая своя проверка: образец её кода во вкладке и строки в настройках.
-    pub(crate) fn add_check(&mut self) {
-        let taken = |number: usize| {
-            let name = format!("check-{number}");
-            let checks = &self.parts.config.settings().checks;
-
-            checks.iter().any(|check| check.name == name)
-        };
-        let number = (1..).find(|&number| !taken(number)).unwrap_or(1);
-        let name = format!("check-{number}");
-        let Some(folder) = settings::path().and_then(|path| Some(path.parent()?.join("checks")))
-        else {
-            return;
-        };
-        let script = folder.join(format!("{name}.sh"));
-        let home = crate::platform::home().unwrap_or_default();
-        let shown = crate::infra::dirs::shorten_home(&script, &home);
-        self.send(ConfigMsg::Store(vec![
-            (
-                format!("check.{name}"),
-                Some(format!("sh {shown} {{files}}")),
-            ),
-            (format!("check.{name}.files"), Some("php".into())),
-        ]));
-        // Каталог проверок создаёт поток, который пишет образец.
-        self.close_setup();
-        let how = How {
-            template: Some(CHECK_TEMPLATE.into()),
-            ..How::jump(self.records(), false)
-        };
-        self.send(TextsMsg::Open {
-            path: script,
-            at: None,
-            how,
-        });
-    }
-
-    /// Открывает поле узла GitLab с нынешним значением `text`.
-    pub(crate) fn edit(&mut self, text: String) {
-        self.setup_do(|setup, _, fx| setup.edit_gitlab(text, fx));
-        self.redraw();
-    }
-
-    /// Отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для раздела подключений.
-    pub(crate) fn connectors(&mut self) {
-        self.setup_do(|setup, cx, fx| setup.connect(cx, fx));
     }
 
     /// Работа `Setup` старым путём под его границей паник.
