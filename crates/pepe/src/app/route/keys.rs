@@ -86,7 +86,7 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б, Т13
+            // мост: Т12а, Т11б
             Some(Act::FindFile) => self.ask(PromptKind::File),
             Some(Act::FindProject) => self.ask(PromptKind::Grep),
             // Окошко поиска по проекту сразу с полем замены.
@@ -97,13 +97,6 @@ impl App {
                     self.send(PromptMsg::ToggleReplace);
                 }
             }
-            Some(Act::GitBranches) => self.ask(PromptKind::Branch),
-            Some(Act::GitCheckout) => self.ask(PromptKind::Checkout),
-            // В окне просмотра сочетание возвращает список изменённых файлов.
-            Some(Act::GitReview) if self.parts.review.base().is_some() => {
-                self.git(crate::vcs::Git::Review { list: true })
-            }
-            Some(Act::GitReview) => self.ask(PromptKind::Review),
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -168,9 +161,6 @@ impl App {
             // мост: Т9в
             Some(Act::DocsRaw) => self.show_docs_raw(true),
             Some(Act::DocsRendered) => self.show_docs_raw(false),
-            // мост: Т13
-            Some(Act::CodeNextChange) => self.jump_to_change(1),
-            Some(Act::CodePrevChange) => self.jump_to_change(-1),
             // мост: Т18а
             Some(Act::NavBack) => self.go_back_or_forward(true),
             Some(Act::NavForward) => self.go_back_or_forward(false),

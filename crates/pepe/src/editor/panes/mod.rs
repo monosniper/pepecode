@@ -390,8 +390,6 @@ impl Panes {
             app.parts.mouse.hover_bar(over);
             app.update_cursor_icon();
         });
-        // мост: Т13
-        fx.legacy("авторы строк", |app| app.blame_shown());
         // мост: Т16в
         fx.legacy("предпросмотр", |app| app.ask_preview());
         fx.redraw();

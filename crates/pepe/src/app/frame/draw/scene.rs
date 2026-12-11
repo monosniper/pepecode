@@ -41,11 +41,17 @@ impl App {
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
-        let branch_view = self
-            .parts
-            .prompt
-            .branch_popup()
-            .then(|| self.branch_lines());
+        let branch_view = self.parts.prompt.branch_popup().then(|| {
+            let (project, branch) = crate::project::heading(&self.parts.files, &self.parts.review);
+            let heading = paint::Heading {
+                project: &project,
+                branch: &branch,
+                checkout: true,
+            };
+            let left = self.painter.branch_left(scale_now, heading);
+
+            (left, derive::branch_lines(&self.parts))
+        });
         let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
         let len = self.parts.panes.len();
@@ -68,7 +74,7 @@ impl App {
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
             self.head(),
-            crate::vcs::lines::authors(&self.parts.review, self.parts.texts.shown()),
+            self.parts.review.authors(self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;
                 let cell = self.painter.cell_width(scale_now);

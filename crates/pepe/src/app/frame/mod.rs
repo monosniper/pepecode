@@ -83,9 +83,8 @@ impl App {
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.parts.search.found();
-            decor.note = crate::vcs::lines::note(&self.parts.review, self.parts.texts.shown());
-            decor.changed =
-                crate::vcs::lines::changed(&self.parts.review, self.parts.texts.shown());
+            decor.note = self.parts.review.note(self.parts.texts.shown());
+            decor.changed = self.parts.review.changed(self.parts.texts.shown());
         }
 
         decor

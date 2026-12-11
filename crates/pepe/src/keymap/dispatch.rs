@@ -15,9 +15,9 @@ use crate::{
     guard::msg::GuardMsg,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
-    search::prompt::msg::PromptMsg,
+    search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
-    vcs::Git,
+    vcs::msg::VcsMsg,
 };
 
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
@@ -230,7 +230,19 @@ fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {
 }
 
 fn blame(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(Git::ToggleBlame);
+    fx.to(VcsMsg::ToggleBlame);
+
+    true
+}
+
+fn vcs_prompt(kind: PromptKind, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::Prompt(kind));
+
+    true
+}
+
+fn change(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(VcsMsg::JumpToChange(step));
 
     true
 }
@@ -322,6 +334,9 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
         Some(Act::TabsClosePane) if !repeat => close(Closing::Pane, fx),
         Some(Act::GitBlame) => blame(fx),
+        Some(Act::GitBranches) => vcs_prompt(PromptKind::Branch, fx),
+        Some(Act::GitCheckout) => vcs_prompt(PromptKind::Checkout, fx),
+        Some(Act::GitReview) => vcs_prompt(PromptKind::Review, fx),
         Some(Act::CodeSizeReset) if !shift => code_size(fx),
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
@@ -345,10 +360,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::TabsToRightPane
             | Act::PathCopy
             | Act::PathCopyFromRoot
-            | Act::PathCopyName
-            | Act::GitBranches
-            | Act::GitCheckout
-            | Act::GitReview,
+            | Act::PathCopyName,
         ) => old(None, press, layers, fx),
         _ => false,
     }
@@ -421,6 +433,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::ViewWrap) if ctrl || shift => return true,
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
+        Some(Act::CodeNextChange) => return change(1, fx),
+        Some(Act::CodePrevChange) => return change(-1, fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -460,7 +474,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 15] = [
+const EDITOR_OLD: [Act; 13] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -472,8 +486,6 @@ const EDITOR_OLD: [Act; 15] = [
     Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,
-    Act::CodeNextChange,
-    Act::CodePrevChange,
     Act::NavBack,
     Act::NavForward,
 ];

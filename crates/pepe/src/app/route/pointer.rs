@@ -94,7 +94,6 @@ impl App {
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
         if self.input_click()
-            || self.branch_click()
             || self.find_press()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()

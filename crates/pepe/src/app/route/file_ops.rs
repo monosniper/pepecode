@@ -25,7 +25,6 @@ use crate::{
     infra::{util, util::moved},
     search::prompt::{Line, msg::PromptKind},
     text::{Phrase, Text, t},
-    vcs::Git,
 };
 
 impl App {
@@ -50,8 +49,7 @@ impl App {
         }
         let tabs: Vec<usize> = (0..self.parts.panes.len()).collect();
         self.recheck_all(&tabs);
-        self.git(Git::Heads);
-        self.git(Git::StatusSoon);
+        self.send(crate::vcs::msg::VcsMsg::Stale { heads: true });
     }
 
     /// Файл изменился на диске: вкладка получает новый текст, если с момента сверки её текст
@@ -103,7 +101,6 @@ impl App {
             |parts| &mut parts.texts,
             |texts, fx| texts.announce(&path, fx),
         );
-        self.ask_blame(index);
         if settings::path().as_deref()
             == Some(self.parts.texts[&self.parts.panes[index]].buffer().path())
         {
@@ -340,8 +337,6 @@ impl App {
                 |parts| &mut parts.panes,
                 |panes, fx| panes.retarget(index, moved, fx),
             );
-            self.ask_blame(index);
-            self.ask_diff(index);
         }
     }
 }
