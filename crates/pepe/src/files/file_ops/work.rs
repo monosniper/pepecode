@@ -357,10 +357,6 @@ impl FileOps {
                 for (old, new) in &moves {
                     app.follow_move(old, new);
                 }
-                // Открытый поиск файла по имени ищет уже среди новых путей.
-                if app.parts.prompt.asking(&[PromptKind::File]) {
-                    app.index();
-                }
             });
         }
         for (old, new) in &pairs {

@@ -335,10 +335,7 @@ impl App {
             }
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
-                let page = self.hits_page();
-                if self.parts.prompt.wheel_hits(wheel, Instant::now(), page) {
-                    self.redraw();
-                }
+                self.send(crate::search::prompt::msg::PromptMsg::WheelHits(wheel));
             }
             WheelTarget::Panel => self.scroll_tree(delta, phase),
             WheelTarget::Tabs => {

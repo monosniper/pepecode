@@ -54,10 +54,12 @@ impl crate::app::Component for Search {
                 kind: SearchKind::Grep,
                 replace,
             } => self.open_grep(replace, cx, fx),
-            SearchMsg::Open {
+            msg @ (SearchMsg::Open {
                 kind: SearchKind::File,
                 ..
-            } => self.open_file(cx, fx),
+            }
+            | SearchMsg::Files { .. }
+            | SearchMsg::Ranked { .. }) => self.file_msg(msg, cx, fx),
             SearchMsg::Open { kind, replace } => {
                 if kind == SearchKind::Find && self.grep.peek.is_some() {
                     self.dismiss_grep(fx);
@@ -74,7 +76,6 @@ impl crate::app::Component for Search {
             SearchMsg::ReplaceOne => self.replace_one(fx),
             SearchMsg::ReplaceAll if self.grepping() => self.replace_project(cx, fx),
             SearchMsg::ReplaceAll => self.replace_all(fx),
-            SearchMsg::SelectFound => self.select_found(fx),
             SearchMsg::GrepDone { id, found } => self.grep_arrived(id, found, fx),
             SearchMsg::Replaced(replaced) => self.replaced(replaced, cx, fx),
             SearchMsg::Line(act) => self.line_key(act, cx, fx),
@@ -87,10 +88,10 @@ impl crate::app::Component for Search {
             {
                 self.grep_answered(ticket, *answer, cx, fx);
             }
-            SearchMsg::Answered(ticket, Answer::Prompt(answer))
+            msg @ SearchMsg::Answered(ticket, Answer::Prompt(_))
                 if self.find.asked.get(ticket) == Some(&SearchKind::File) =>
             {
-                self.file_answered(ticket, *answer, fx);
+                self.file_msg(msg, cx, fx);
             }
             SearchMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
@@ -150,6 +151,7 @@ impl crate::app::Component for Search {
             Fact::Resync => self.mark_stale(),
             Fact::DiskChanged(batch, lost) if *lost || !batch.foreign.is_empty() => {
                 self.mark_stale();
+                self.files_moved(batch, cx, fx);
             }
             _ => {}
         }
@@ -196,7 +198,7 @@ impl crate::app::Component for Search {
         self.grep.clear();
         (self.peek_at, self.grep.peek, self.grep.glide) = (None, None, None);
         self.find.searched.next();
-        self.ranked += 1;
+        (self.ranked, self.typed_file) = (self.ranked + 1, Default::default());
         self.find.asked = Pending::default();
         self.find.found = Arc::default();
         (self.find.select, self.find.searching) = (None, false);

@@ -114,7 +114,7 @@ impl App {
             }
             OpenOverlay::Prompt(_) => self.send(crate::search::prompt::msg::PromptMsg::Dismiss),
             OpenOverlay::Setup => self.close_setup(),
-            OpenOverlay::Listing => self.close_listing(),
+            OpenOverlay::Listing => self.send(crate::search::prompt::msg::PromptMsg::CloseListing),
         }
         self.redraw();
     }

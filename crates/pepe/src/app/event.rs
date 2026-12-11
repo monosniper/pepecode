@@ -12,8 +12,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 pub enum Event {
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
-    /// Поиск: файлы проекта.
-    Search(SearchEvent),
     /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
     Lang(LangEvent),
     /// Языковые серверы.
@@ -34,15 +32,6 @@ pub enum ProjectEvent {
     SessionRead(session::Resume),
     /// Сохранённое после сбоя для проекта с этим корнем.
     RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
-}
-
-/// Поиск: в файле, файлы проекта, по проекту.
-pub enum SearchEvent {
-    /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
-    FilesRanked(u64, Vec<String>),
-    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
-    /// обхода без git.
-    Files(PathBuf, Vec<String>, bool),
 }
 
 /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
@@ -79,14 +68,11 @@ pub enum ChromeEvent {
 }
 
 /// Работа, которую закрывает событие потока старого пути `event`: снимает её цикл, пока
-/// владелец работы не пишет `BusyMsg::End` сам. У поиска одна подпись на три вида запросов, и
-/// каждый начатый получает ровно один ответ: число идущих поисков сходится.
+/// владелец работы не пишет `BusyMsg::End` сам.
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
         // мост: Т15б
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
-        // мост: Т12в
-        Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         _ => None,
     }
 }

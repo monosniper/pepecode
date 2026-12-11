@@ -24,7 +24,7 @@ pub(crate) fn paint_finders(
         let root_name = (tree.root().file_name())
             .map_or(String::new(), |name| name.to_string_lossy().into_owned());
         let row = |index| prompt.hit_row(index, &root_name);
-        let (empty, total) = prompt.hit_heading(search.file_count());
+        let (empty, total) = prompt.hit_heading(search.files.len());
         let input = prompt.line().map_or(EMPTY, |line| line.field.input());
         let view = paint::FilesView {
             input,

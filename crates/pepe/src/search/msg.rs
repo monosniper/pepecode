@@ -31,8 +31,6 @@ pub(crate) enum SearchMsg {
     ReplaceOne,
     /// Заменить все вхождения в показанном файле одной правкой.
     ReplaceAll,
-    /// Курсоры на все вхождения; строка поиска закрывается.
-    SelectFound,
     /// Поток поиска по проекту ответил на поиск `id`.
     GrepDone { id: u64, found: SearchResults },
     /// Поток замены по проекту ответил.
@@ -47,6 +45,15 @@ pub(crate) enum SearchMsg {
     Colored { path: PathBuf, colors: Arc<Colors> },
     /// Колесо над списком окошка поиска по проекту.
     WheelGrep(WheelInput),
+    /// Поток обхода прочитал файлы проекта `root`, пути от корня; `cut` - обход без git
+    /// обрезан; упавший - пусто.
+    Files {
+        root: PathBuf,
+        files: Vec<String>,
+        cut: bool,
+    },
+    /// Поток ранжирования ответил на ранжирование `id`: пути от корня, лучшие первыми.
+    Ranked { id: u64, files: Vec<String> },
     /// Ответ строки ввода.
     Answered(Ticket, crate::app::Answer),
 }

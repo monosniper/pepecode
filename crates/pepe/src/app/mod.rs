@@ -21,7 +21,7 @@ use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
-pub use event::{ChromeEvent, Event, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent};
+pub use event::{ChromeEvent, Event, LangEvent, LspEvent, ProjectEvent, Proxy};
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -197,7 +197,6 @@ impl App {
         }
         match event {
             Event::Project(event) => self.on_project(event),
-            Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),

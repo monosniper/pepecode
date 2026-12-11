@@ -366,6 +366,21 @@ pub(crate) fn hits_page(
     }
 }
 
+/// Строк списка строки ввода `prompt`: в окошке поиска файла, веток или в панели файлов
+/// (`project` - открыт проект: у панели шапка).
+pub(crate) fn prompt_page(
+    geometry: &Geometry,
+    screen: Screen,
+    prompt: &crate::search::prompt::Prompt,
+    project: bool,
+) -> usize {
+    let branches = prompt.branch_popup();
+    match prompt.listing_modal() || branches {
+        true => hits_page(geometry, screen, branches, prompt.hits().len()),
+        false => tree_page(geometry, project).floor().max(1.0) as usize,
+    }
+}
+
 /// Строк дерева в панели файлов: её высота без шапки (`head` - она есть) и подвала.
 pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let scale = geometry.scale as f32;

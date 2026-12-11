@@ -55,8 +55,7 @@ impl Dispatch for Keymap {
         editor(&press, layers, cx, fx);
     }
 
-    /// Действие, выбранное не клавишей (меню действий): строка таблицы слоя контекста, как у
-    /// нажатия этого действия без модификаторов.
+    /// Действие меню действий: строка таблицы слоя контекста, как у нажатия без модификаторов.
     fn act(&self, act: Act, context: Context, cx: &Cx, fx: &mut Fx<Keymap>) {
         let press = Press {
             stroke: None,
@@ -89,9 +88,8 @@ fn take(
         Layer::Prompt => prompt(press, below, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
-            old(Some(layer), press, below, fx)
-        }
+        Layer::Drag | Layer::Peek if cancel => old(Some(layer), press, below, fx),
+        Layer::PromptList if cancel => close_listing(fx),
         // Клавиши у поля окошка поиска по проекту: шаг по строкам - списку.
         Layer::Peek if layers.has(Layer::Prompt) => line(press, fx),
         Layer::Signature if cancel => hide_signature(fx),
@@ -124,8 +122,7 @@ fn take(
     }
 }
 
-/// Старый путь владельца слоя `layer` (`None` - сочетания окна); он же отдаёт нажатие слоям
-/// `below`, если оно не его.
+/// Старый путь владельца слоя `layer` (`None` - сочетания окна), он же отдаёт не своё `below`.
 fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     let press = press.clone();
     // мост: Т21б
@@ -306,6 +303,21 @@ fn jump(step: isize, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn close_listing(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::CloseListing);
+
+    true
+}
+
+fn hit(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
+    match press.act {
+        Some(act) if !EDITS.contains(&act) && act != Act::EditCopy => fx.to(PromptMsg::Hit(act)),
+        _ => return old(Some(Layer::Tree), press, below, fx),
+    }
+
+    true
+}
+
 fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     fx.to(PromptMsg::Dismiss);
 
@@ -349,8 +361,7 @@ fn code_size(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-/// Сочетание окна над слоем, который держит клавиши: с Ctrl и Alt+1; под экраном
-/// настроек закрытие вкладки и поиск в файле - о тексте под ним, ничего.
+/// Сочетание окна (с Ctrl и Alt+1) над слоем, который держит клавиши; `silent` - ничего.
 fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     let act = found(press, Context::Global, false, cx);
     let silent = layers.has(Layer::Setup)
@@ -427,8 +438,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-/// Действие показанного текста под слоем, который держит клавиши (экран настроек, открытие,
-/// дерево): правка - отказ `refusal`, `silent` - ничего, работающее и под слоем - дальше.
+/// Текст под слоем с клавишами: правка - отказ `refusal`, `silent` - ничего, остальное - дальше.
 /// `Some(true)` - взято, `Some(false)` - дальше, `None` - решает слой.
 fn under(
     press: &Press,
@@ -470,13 +480,14 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-/// Дерево: действия с файлами - `Files` (не при списке найденного), остальное - старый путь.
+/// Дерево: список в панели (не правка) - ему, действия с файлами - `Files`, иное - старый путь.
 fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
     match press.act {
+        Some(_) if layers.has(Layer::PromptList) => hit(press, below, fx),
         Some(
             act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo),
-        ) if !layers.has(Layer::PromptList) => {
+        ) => {
             // Удержание Delete не считается вторым нажатием.
             if !(press.repeat && act == TreeDelete) {
                 fx.to(FilesMsg::Step(act));

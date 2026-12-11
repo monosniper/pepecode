@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use super::{color, frame, hit, project};
-use crate::app::{App, Event, Msg, SearchEvent};
+use crate::app::{App, Event, Msg};
 use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
@@ -122,9 +122,9 @@ fn quick_open_row_shows_the_line_it_will_jump_to_after_the_name() {
     crate::app::tests::retyped(&mut app);
     loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Search(SearchEvent::Files(root, files, cut)) => app.files(&root, files, cut),
-            Event::Search(SearchEvent::FilesRanked(id, found)) if !found.is_empty() => {
-                app.ranked(id, found);
+            Event::Reply(Msg::Search(files @ SearchMsg::Files { .. })) => app.send(files),
+            Event::Reply(Msg::Search(SearchMsg::Ranked { id, files })) if !files.is_empty() => {
+                app.send(SearchMsg::Ranked { id, files });
                 break;
             }
             _ => continue,

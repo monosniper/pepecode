@@ -12,7 +12,6 @@ mod menu;
 mod pointer;
 mod preview;
 mod project;
-mod prompt_lists;
 mod servers;
 mod setup;
 mod setup_rows;
@@ -23,7 +22,7 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
@@ -40,14 +39,6 @@ impl App {
             ProjectEvent::RescueFound(root, found) => {
                 self.project(Project::Rescue(Rescue::Found(root, found)));
             }
-        }
-    }
-
-    /// Событие поиска: файлы проекта и их ранжирование.
-    pub(crate) fn on_search(&mut self, event: SearchEvent) {
-        match event {
-            SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
-            SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }
     }
 

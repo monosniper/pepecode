@@ -43,7 +43,7 @@ pub(crate) fn project_files(root: &Path, stale: &(dyn Fn() -> bool + Sync)) -> V
     let listed = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
     let Ok(listed) = crate::vcs::git::output(root, &listed, LOCAL) else {
         let mut files = Vec::new();
-        crate::search::prompt::walk(root, Path::new(""), &mut files, stale);
+        crate::search::files::walk(root, Path::new(""), &mut files, stale);
         return files;
     };
     let mut files: Vec<PathBuf> = (listed.split(|&byte| byte == 0))
@@ -363,7 +363,7 @@ mod tests {
         fs::write(root.join("target/c.rs"), "needle\n").unwrap();
         fs::write(root.join(".hidden/d.rs"), "needle\n").unwrap();
         let mut listed = Vec::new();
-        crate::search::prompt::walk(&root, Path::new(""), &mut listed, &|| false);
+        crate::search::files::walk(&root, Path::new(""), &mut listed, &|| false);
         listed.sort();
         let query = plain("needle");
         let hits: Vec<_> = listed

@@ -11,6 +11,7 @@ use crate::{
         ask::{Never, Ticket},
     },
     chrome::{busy::msg::BackgroundWork, notice::msg::NoticeMsg},
+    editor::texts::msg::{Aim, How, TextsMsg},
     infra::{answers::Key, process::LOCAL, process::call},
     search::{
         fuzzy,
@@ -193,7 +194,7 @@ impl Vcs {
             return;
         }
         let (ticket, asker) = fx.ask::<Prompt>();
-        self.asking.wait(ticket, kind);
+        self.asking.wait(ticket, Some(kind));
         (self.prompt, self.typed) = (Some((ticket, kind)), Default::default());
         fx.to(PromptMsg::Ask {
             kind,
@@ -234,6 +235,9 @@ impl Vcs {
     /// Ответ строки ввода: набранное - список заново, Enter - просмотр, ссылка или переход,
     /// закрытие - строки нет.
     fn prompt_answered(&mut self, ticket: Ticket, answer: PromptAnswer, fx: &mut Fx<Vcs>) {
+        if self.asking.get(ticket) == Some(&None) {
+            return self.list_answered(ticket, answer, fx);
+        }
         let open = self.prompt.is_some_and(|(open, _)| open == ticket);
         match answer {
             PromptAnswer::Typing { text, seq, .. } => {
@@ -243,7 +247,7 @@ impl Vcs {
                 }
             }
             PromptAnswer::Typed { text, picked, .. } => {
-                let Some(kind) = self.asking.take(ticket) else {
+                let Some(Some(kind)) = self.asking.take(ticket) else {
                     return;
                 };
                 if open {
@@ -257,6 +261,22 @@ impl Vcs {
                     self.prompt = None;
                 }
             }
+        }
+    }
+
+    /// Ответ списка изменённых файлов: выбранный файл открыт (`back` - в соседней панели),
+    /// закрыт - вопроса нет.
+    fn list_answered(&mut self, ticket: Ticket, answer: PromptAnswer, fx: &mut Fx<Vcs>) {
+        match answer {
+            PromptAnswer::Typed { picked, back, .. } => {
+                if let Some(RowTarget::File { path, place }) = picked.map(|hit| hit.aim) {
+                    let at = place.map(|place| Aim::center(place, false));
+                    let how = How::jump(true, back);
+                    fx.to(TextsMsg::Open { path, at, how });
+                }
+            }
+            PromptAnswer::Dismissed => _ = self.asking.take(ticket),
+            PromptAnswer::Typing { .. } => {}
         }
     }
 

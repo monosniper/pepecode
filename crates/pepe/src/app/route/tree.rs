@@ -13,7 +13,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, command, screen},
-    chrome::menu::actions::PathForm,
+    chrome::{menu::actions::PathForm, toggle_buttons::OpenOverlay},
     editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
@@ -21,6 +21,7 @@ use crate::{
     keymap::msg::Press,
     layout::msg::LayoutMsg,
     paint,
+    search::prompt::msg::PromptMsg,
 };
 
 impl App {
@@ -44,12 +45,16 @@ impl App {
                 self.send(FilesMsg::Head { spot, at });
             }
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
-            paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
+            paint::Target::Head(paint::HeadSpot::Segment(0)) => {
+                (self.parts.chrome).forget_opener(OpenOverlay::Listing);
+                self.send(PromptMsg::CloseListing);
+            }
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
                 self.send(crate::vcs::msg::VcsMsg::Review { list: true })
             }
             paint::Target::Row(row) if self.parts.prompt.listing() => {
-                self.open_hit(row, self.parts.mouse.modifiers().shift_key());
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::HitPress { row, shift });
             }
             paint::Target::Row(row) => {
                 self.focus(true);
@@ -129,17 +134,8 @@ impl App {
         let (Some(act), shift) = (press.act, press.held(Mods::SHIFT)) else {
             return true;
         };
+        // Клавиши списка в панели - у `Prompt`.
         if self.parts.prompt.listing() {
-            if self.hit_key(Some(act), true) {
-                return true;
-            }
-            match act {
-                Act::ListAccept | Act::ListOpenAside => {
-                    self.open_hit(self.parts.prompt.hit(), shift)
-                }
-                Act::CommonCancel => self.close_listing(),
-                _ => {}
-            };
             return true;
         }
         match act {
@@ -209,7 +205,8 @@ impl App {
             return;
         }
         if self.parts.prompt.listing() {
-            self.close_listing();
+            (self.parts.chrome).forget_opener(OpenOverlay::Listing);
+            self.send(PromptMsg::CloseListing);
         }
         self.show_panel();
         let opened: HashSet<&Path> = (self.parts.files.tree().nodes().iter())
@@ -270,16 +267,11 @@ impl App {
         let scale = derive::scale(&self.parts, at);
         // Путь пальцев переводится в строки дерева, а не кода.
         let wheel = wheel_of(delta, phase, paint::row_height(scale) as f64);
+        if self.parts.prompt.listing() {
+            return self.send(PromptMsg::WheelHits(wheel));
+        }
         let page = self.tree_page();
-        let moved = match self.parts.prompt.listing() {
-            true => (self.parts.prompt).wheel_hits(
-                wheel,
-                Instant::now(),
-                page.floor().max(1.0) as usize,
-            ),
-            false => self.parts.files.wheel(wheel, Instant::now(), page),
-        };
-        if moved {
+        if self.parts.files.wheel(wheel, Instant::now(), page) {
             self.redraw();
         }
     }

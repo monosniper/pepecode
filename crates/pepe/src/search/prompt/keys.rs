@@ -4,11 +4,10 @@
 use pepe_ui::keys::{Act, Mods};
 
 use super::Prompt;
-use super::msg::{PromptKey, PromptKind, RowTarget};
+use super::msg::{Entered, PromptKey, PromptKind, RowTarget};
 use crate::app::{Cx, Fx};
 use crate::editor::input_field::KeyOutcome;
 use crate::frame::derive::hits_page;
-use crate::search::msg::SearchMsg;
 
 /// Что делать после клавиши в строке ввода.
 #[derive(Debug, PartialEq)]
@@ -18,11 +17,9 @@ enum PromptStep {
     Redraw,
     /// Текст поля изменился: спросившему - набранное.
     Refresh,
-    ReplaceOne,
-    SelectFound,
     Dismiss,
-    /// Enter; `true` - с Shift.
-    Submit(bool),
+    /// Enter (`true` - с Shift) в поле `Entered`.
+    Submit(bool, Entered),
 }
 
 impl Prompt {
@@ -36,10 +33,8 @@ impl Prompt {
             PromptStep::Nothing => return,
             PromptStep::Redraw => {}
             PromptStep::Refresh => self.retyped(fx),
-            PromptStep::ReplaceOne => fx.to(SearchMsg::ReplaceOne),
-            PromptStep::SelectFound => fx.to(SearchMsg::SelectFound),
             PromptStep::Dismiss => self.dismiss(fx),
-            PromptStep::Submit(back) => self.typed(back, fx),
+            PromptStep::Submit(back, entered) => self.typed(back, entered, fx),
         }
         fx.redraw();
     }
@@ -75,6 +70,7 @@ impl Prompt {
             return PromptStep::Nothing;
         };
         let find = prompt.ask == PromptKind::Find;
+        let shift = key.mods.has(Mods::SHIFT);
         let accept = matches!(
             key.act,
             Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
@@ -84,13 +80,15 @@ impl Prompt {
                 prompt.on_replace = !prompt.on_replace;
                 return PromptStep::Redraw;
             }
-            _ if accept && find && prompt.on_replace => return PromptStep::ReplaceOne,
+            _ if accept && find && prompt.on_replace => {
+                return PromptStep::Submit(shift, Entered::Replace);
+            }
             Some(Act::CommonCancel) => return PromptStep::Dismiss,
-            Some(Act::FindSelectFound) if find => return PromptStep::SelectFound,
+            Some(Act::FindSelectFound) if find => return PromptStep::Submit(shift, Entered::All),
             // Удержание Enter не запускает поиск по проекту раз за разом.
             _ if accept && nothing => return PromptStep::Nothing,
             _ if accept && (listed || !key.repeat || find) => {
-                return PromptStep::Submit(key.mods.has(Mods::SHIFT));
+                return PromptStep::Submit(shift, Entered::Field);
             }
             _ if accept => return PromptStep::Nothing,
             _ => {}
@@ -227,11 +225,11 @@ mod tests {
         let shift = Mods::SHIFT;
         assert_eq!(
             press(&mut finder, Act::ListOpenAside, shift),
-            PromptStep::Submit(true)
+            PromptStep::Submit(true, Entered::Field)
         );
         assert_eq!(
             press(&mut finder, Act::FindSelectFound, none),
-            PromptStep::SelectFound
+            PromptStep::Submit(false, Entered::All)
         );
         assert_eq!(
             press(&mut finder, Act::CommonCancel, none),

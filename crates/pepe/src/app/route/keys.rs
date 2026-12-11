@@ -36,11 +36,6 @@ impl App {
                 self.send(PromptMsg::Dismiss);
                 true
             }
-            // мост: Т12в
-            Some(Layer::PromptList) => {
-                self.close_listing();
-                true
-            }
             // мост: Т18б, Т24б
             Some(Layer::Prompt) => self.prompt_old(&press),
             // мост: Т15в
