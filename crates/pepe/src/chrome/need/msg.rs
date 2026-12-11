@@ -62,10 +62,6 @@ pub(crate) enum Purpose {
     /// Языковой сервер языка с этим названием.
     Server(&'static str),
     Highlight(&'static str),
-    #[expect(
-        dead_code,
-        reason = "чаты спрятаны: вопрос Talk о Claude Code придёт с чатами (Т12б)"
-    )]
     Chat,
 }
 

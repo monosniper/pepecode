@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use crate::text::{Phrase, Text, t};
-use crate::{files::disk::save::SaveError, paint::Tone};
+use crate::{files::disk::msg::SaveError, paint::Tone};
 
 pub(crate) use crate::chrome::busy::msg::BackgroundWork;
 

@@ -329,6 +329,13 @@ impl crate::app::Component for Session {
             crate::app::Fact::Closed {
                 path, placement, ..
             } => self.remember(path, placement.clone()),
+            // Записанное без правок после снимка: сохранённое после сбоя больше не нужно.
+            crate::app::Fact::Saved {
+                path, clean: true, ..
+            } => {
+                let saved = crate::project::rescue::Rescue::Saved(vec![path.clone()]);
+                self.rescued(saved, fx);
+            }
             crate::app::Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }

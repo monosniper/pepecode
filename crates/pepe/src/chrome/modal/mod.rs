@@ -25,8 +25,6 @@ pub(crate) enum Ask {
     Taken(Transfer),
     /// Перечитать файл с правками в кодировке.
     Reread(PathBuf, pepe_core::Encoding),
-    /// Знака нет в кодировке файла: сохранить в UTF-8.
-    Unencodable(PathBuf),
     /// Сбросить все сочетания вкладки "Клавиши".
     ResetKeys,
 }

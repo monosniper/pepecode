@@ -48,6 +48,11 @@ pub(crate) trait Component: Debug + Sized + 'static {
     fn replay(&self, fx: &mut Fx<Self>);
 }
 
+/// Компонент `C` в списке `Parts`: только чтение - кадр и обвязка сценариев (методы `view.rs`).
+pub(crate) trait Has<C> {
+    fn part(&self) -> &C;
+}
+
 /// Компонент из списка `components!`: его сообщения и ответы в общих перечислениях.
 pub(crate) trait Listed: Component {
     fn msg(msg: Self::Msg) -> Msg;

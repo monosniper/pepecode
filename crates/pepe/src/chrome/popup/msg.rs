@@ -10,7 +10,7 @@ use crate::paint;
 #[derive(Debug)]
 pub(crate) enum PopupMsg {
     /// Меню с данными вместо открытого (прежнему спросившему - `Dismissed`): строки - у
-    /// спросившего, выбор - ответ `Chosen` ему.
+    /// спросившего, выбор - ответ `Chosen` ему; выбрана строка, отмеченная галочкой.
     Show {
         menu: MenuView,
         items: Vec<Item>,

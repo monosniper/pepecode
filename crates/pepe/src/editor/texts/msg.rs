@@ -4,8 +4,9 @@ use std::{ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Change, Command, Cursor, Editor, Encoding, Snapshot};
 
-use crate::app::ask::{Message, Ticket};
+use crate::app::ask::{By, Message, Ticket};
 use crate::files::disk::msg::Stamp;
+use crate::guard::msg::Scope;
 use crate::lang::syntax::Language;
 
 /// Сообщение открытым текстам.
@@ -55,8 +56,15 @@ pub(crate) enum TextsMsg {
         pointed: Option<Cursor>,
         docs: Option<bool>,
     },
-    /// Путь `path` под вопросом о диске (`hold`) или вопрос снят: правка его текста отклоняется.
-    Hold { path: PathBuf, hold: bool },
+    /// Путь `path` под вопросом о диске (`hold`) или вопрос снят: правка его текста отклоняется;
+    /// обязательство перед `by`, снимается и на его `Reset`.
+    Hold { path: PathBuf, hold: bool, by: By },
+    /// Снимки текстов с правками из списка (`None` - всех) - заданием записи `Disk`.
+    Write(Scope),
+    /// Записаны состояния текстов: отметить записанное, `Fact::Saved`.
+    Saved(Vec<(PathBuf, u64)>),
+    /// Чат дописал `text` в конец стенограммы `path`: текста нет - отброшено.
+    Append { path: PathBuf, text: String },
     /// Курсор показанного текста `path` номера `revision` - на `from`, с `to` - выделение до
     /// него; `center` - строка места встаёт в середину; `record` - уход с прежнего места - в
     /// историю; `row` - строка выделения встаёт на эту строку области, сдвиг влево 0.
@@ -185,7 +193,6 @@ pub(crate) struct Doc {
     pub(crate) language: Option<Language>,
     pub(crate) supported: bool,
     pub(crate) dirty: bool,
-    #[expect(dead_code, reason = "кодировку читает Disk (Т4а)")]
     pub(crate) encoding: Encoding,
 }
 
@@ -227,6 +234,11 @@ impl Held {
             _ => self.changes.clear(),
         }
         self.doc = doc.clone();
+    }
+
+    /// Есть ли правки, без новой ревизии: `Saved` (`!clean`), повтор того же текста.
+    pub(crate) fn mark(&mut self, dirty: bool) {
+        self.doc.dirty = dirty;
     }
 
     /// Правки по порядку от текста с номером `revision` до нынешнего; `None` - копия их не

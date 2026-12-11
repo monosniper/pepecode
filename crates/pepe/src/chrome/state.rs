@@ -60,16 +60,6 @@ impl Chrome {
         self.setup.shift = shift;
     }
 
-    /// Запись вкладок ждёт конца записи настроек: обе пишут файл настроек.
-    pub(crate) fn save_after_settings_write(&mut self, only: crate::guard::Scope) {
-        self.setup.save_after = Some(only);
-    }
-
-    /// Запись вкладок, ждавшая конца записи настроек.
-    pub(crate) fn take_save_after(&mut self) -> Option<crate::guard::Scope> {
-        self.setup.save_after.take()
-    }
-
     /// Пришёл отчёт о подключениях для экрана настроек.
     pub(crate) fn connections_reported(&mut self, report: &str) {
         self.setup.report = report.lines().map(str::to_owned).collect();

@@ -7,11 +7,7 @@ use pepe_ui::git_status::GitStatuses;
 
 use crate::{
     chrome::{menu, status},
-    files::{
-        disk::changes as disk_changes,
-        disk::save::{self, Stamp},
-        file_ops,
-    },
+    files::{disk::changes as disk_changes, disk::save::Stamp, file_ops},
     lang::{diag::checks, hints::hover, syntax},
     project::session,
     search::{project_search, prompt},
@@ -39,8 +35,6 @@ pub enum Event {
     Vcs(VcsEvent),
     /// Языковые серверы.
     Lsp(LspEvent),
-    /// Чаты Claude.
-    Claude(ClaudeEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
@@ -55,12 +49,8 @@ pub enum FileEvent {
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
     /// Текст файла прочитан с диска по выбору стереть правки вкладки.
     Restored(Result<Buffer, String>, u64, Option<Stamp>),
-    /// Отметка диска о файле на момент его чтения или записи; `None` - файла нет.
-    StampRead(PathBuf, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     FileOp(Result<FileOpResult, String>),
-    /// По каждому записанному файлу: состояние редактора, попавшее на диск, либо текст ошибки.
-    Saved(Vec<(PathBuf, Result<u64, save::SaveError>)>),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
@@ -137,16 +127,6 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Чаты Claude.
-pub enum ClaudeEvent {
-    /// Сохранённые чаты Claude для списка в панели файлов.
-    Chats(Vec<Hit>),
-    /// Событие чата Claude со стенограммой по этому пути.
-    Chat(PathBuf, crate::chat::ChatUpdate),
-    /// Запуск чата Claude со стенограммой по этому пути готов либо текст ошибки.
-    Launched(PathBuf, Result<crate::chat::Launch, String>),
-}
-
 /// Обвязка окна: буфер обмена, настройки, значок, шрифты, места, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
@@ -169,14 +149,11 @@ pub enum ChromeEvent {
 /// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
-        Event::File(FileEvent::Saved(_)) => Some(BackgroundWork::Saving),
         Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
         Event::Vcs(VcsEvent::Switched(_)) => Some(BackgroundWork::Switching),
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
-        Event::Search(SearchEvent::Files(..)) | Event::Claude(ClaudeEvent::Chats(_)) => {
-            Some(BackgroundWork::Searching)
-        }
+        Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
         Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
             copy: true,

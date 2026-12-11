@@ -31,7 +31,6 @@ mod tests {
     /// - legacy("сервер языка")
     ///   - ..
     /// - legacy("предпросмотр поиска")
-    /// - legacy("чат стенограммы")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -62,8 +61,6 @@ mod tests {
     - to(Servers, Need, "Server")
       - to(Need, Popup, "Ask")
   - legacy("предпросмотр поиска")
-  - legacy("чат стенограммы")
-    - to(Цикл, Talk, "ScriptShown")
 - to(Mouse, Popup, "ModalPress")
   - to(Popup, Need, "Answered")
     - to(Need, Servers, "Answered")

@@ -1,6 +1,5 @@
-//! Кодировка вкладки: меню у её имени в строке статуса, перечитать файл в другой кодировке
-//! (`reread`, с правками - после вопроса), сохранить в другой (`save_in`: и ответ на вопрос
-//! о знаке, которого нет в кодировке файла).
+//! Проверки кодировки вкладки: сохранить в другой (ответ на вопрос о знаке, которого нет в
+//! кодировке файла), перечитать файл в другой (с правками - после вопроса).
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -39,23 +38,6 @@ pub(crate) mod tests {
         (dir, app, events)
     }
 
-    /// Ждёт события записи и отдаёт итог окну.
-    fn take_saved(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
-        loop {
-            match events.recv_timeout(Duration::from_secs(5)).unwrap() {
-                Event::File(FileEvent::Saved(saved)) => {
-                    let failure = app.saved(saved);
-                    app.parts.guard.saved(failure, app.parts.texts.any_dirty());
-                    return;
-                }
-                Event::File(FileEvent::StampRead(path, stamp)) => {
-                    app.parts.disk.set_stamp(&path, stamp)
-                }
-                _ => {}
-            }
-        }
-    }
-
     /// Байты текста `text` в кодировке `encoding`.
     pub(crate) fn encoded(text: &str, encoding: Encoding) -> Vec<u8> {
         let dir = crate::infra::util::TempDir::new("encoded");
@@ -79,17 +61,19 @@ pub(crate) mod tests {
             app.parts.texts[&app.parts.panes[0]].buffer().encoding(),
             cp1251()
         );
+        crate::app::tests::opened(&mut app, 0);
         app.parts
             .texts
             .apply(app.parts.panes.get(0), Command::Type("✓".into()));
-        app.save_files(vec![path.clone()]);
-        take_saved(&mut app, &events);
+        crate::app::tests::edited(&mut app, 0);
+        crate::app::tests::save(&mut app, &events, vec![path.clone()]);
         assert_eq!(fs::read(&path).unwrap(), bytes, "файл не тронут");
         assert!(app.parts.texts[&app.parts.panes[0]].is_dirty());
         let title = crate::app::tests::modal(&app).map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Знака \"✓\" нет в windows-1251"));
-        app.save_in(path.clone(), Encoding::UTF8);
-        take_saved(&mut app, &events);
+        let go = crate::paint::ModalSpot::Button(crate::chrome::modal::GO);
+        crate::app::tests::modal_press(&mut app, go);
+        crate::app::tests::written(&mut app, &events);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("✓{text}"));
         assert!(!app.parts.texts[&app.parts.panes[0]].is_dirty());
     }

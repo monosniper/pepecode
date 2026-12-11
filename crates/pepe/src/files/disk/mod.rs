@@ -1,26 +1,57 @@
-//! Открытые файлы против диска: отметки диска (какими файлы прочитаны и записаны), поток своей
-//! записи, сверка с диском (`changes`), вопросы о переменах на диске, кодировки чтения
-//! (`encodings`), запись файлов (`save`).
+//! Открытые файлы против диска: отметки диска (какими файлы прочитаны и записаны), сверка с
+//! диском (`changes`), вопросы о переменах на диске, очередь записей, меню кодировки и знак вне
+//! кодировки (`work`), запись файлов (`save`).
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
-    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
+use pepe_core::{Encoding, Snapshot};
+
 use crate::app::Fx;
-use crate::app::ask::Never;
-use crate::editor::texts::msg::TextsMsg;
-use crate::files::disk::{
-    changes::DiskChange,
-    msg::{DiskMsg, Stamp},
-};
+use crate::app::ask::{Asker, Pending};
+use crate::editor::texts::msg::{Doc, TextsMsg};
+use crate::files::disk::{changes::DiskChange, msg::Stamp};
 
 pub(crate) mod changes;
 pub(crate) mod encodings;
 pub(crate) mod msg;
 pub(crate) mod save;
+pub(crate) mod view;
+mod work;
+
+/// Задание очереди записей.
+#[derive(Debug)]
+enum Task {
+    /// Снимки текстов и номера их состояния.
+    Files(Vec<(Snapshot, u64)>),
+    /// Значения в файл настроек; `None` у спрашивающего - он сброшен, ответа нет.
+    Settings(PathBuf, Vec<(String, Option<String>)>, Option<Asker<Disk>>),
+}
+
+/// Идущая запись: её ответ ждётся.
+#[derive(Debug)]
+enum Running {
+    Files,
+    Settings(Option<Asker<Disk>>),
+}
+
+/// Что спрошено у `Popup` по билету.
+#[derive(Debug)]
+enum Popped {
+    /// Меню кодировки текста: перечитать или сохранить.
+    Encoding(PathBuf),
+    /// Кодировки `list` на выбор: текст перечитывается в выбранной (`reread`) или сохраняется.
+    Encodings {
+        path: PathBuf,
+        reread: bool,
+        list: Vec<Encoding>,
+    },
+    /// Знака нет в кодировке текста: сохранить ли в UTF-8.
+    Unencodable(PathBuf),
+}
 
 /// Открытые файлы против диска.
 #[derive(Debug, Default)]
@@ -33,10 +64,19 @@ pub(crate) struct Disk {
     asked: HashMap<PathBuf, DiskChange>,
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     answer_at: Option<usize>,
-    /// Поток, пишущий файлы.
-    writer: Option<JoinHandle<()>>,
-    /// Показанный текст - копия `Shown.path`: вопрос о нём держит клавиши.
+    /// Показанный текст - копия `Shown.path`: вопрос о нём держит клавиши, о нём меню
+    /// кодировки.
     shown: Option<PathBuf>,
+    /// Открытые тексты - копии `Doc`.
+    docs: BTreeMap<PathBuf, Doc>,
+    /// Очередь записей: задания ждут конца идущей.
+    queue: VecDeque<Task>,
+    /// Идущая запись.
+    running: Option<Running>,
+    /// Меню кодировки и окошки о знаке вне кодировки: что спрошено по билету.
+    popped: Pending<Popped>,
+    /// Стенограммы идущих чатов (`DiskMsg::Live` от `Talk`).
+    live: HashSet<PathBuf>,
 }
 
 impl Disk {
@@ -64,15 +104,20 @@ impl Disk {
     /// Вопрос о перемене файла `path` на диске снят: текст правится.
     pub(crate) fn forget_disk(&mut self, path: &Path, fx: &mut Fx<Self>) {
         if self.asked.remove(path).is_some() {
-            let (path, hold) = (path.to_owned(), false);
-            fx.to(TextsMsg::Hold { path, hold });
+            let (path, hold, by) = (path.to_owned(), false, fx.by());
+            fx.to(TextsMsg::Hold { path, hold, by });
         }
     }
 
     /// Файл `path` изменился на диске: `change`; до ответа текст не правится.
     pub(crate) fn disk_changed(&mut self, path: PathBuf, change: DiskChange, fx: &mut Fx<Self>) {
         if self.asked.insert(path.clone(), change).is_none() {
-            fx.to(TextsMsg::Hold { path, hold: true });
+            let by = fx.by();
+            fx.to(TextsMsg::Hold {
+                path,
+                hold: true,
+                by,
+            });
         }
     }
 
@@ -112,74 +157,5 @@ impl Disk {
             .retain(|_, &mut at| now.duration_since(at) < own);
 
         self.writing.keys().cloned().collect()
-    }
-
-    /// Запись файлов идёт в потоке `writer`.
-    pub(crate) fn writer(&mut self, writer: JoinHandle<()>) {
-        self.writer = Some(writer);
-    }
-
-    /// Выход ждёт конца записи.
-    pub(crate) fn join_writer(&mut self) {
-        if let Some(writer) = self.writer.take() {
-            let _ = writer.join();
-        }
-    }
-}
-
-impl crate::app::Component for Disk {
-    const PART: crate::app::Part = crate::app::Part::Disk;
-    type Msg = DiskMsg;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        match msg {
-            DiskMsg::Stamp { path, stamp } => self.set_stamp(&path, stamp),
-        }
-    }
-
-    /// Отметка диска и неспрошенное о закрытом тексте забыты.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _fx: &mut crate::app::Fx<Self>,
-    ) {
-        match fact {
-            crate::app::Fact::Closed { path, .. } => self.forget(path),
-            crate::app::Fact::Shown { path, .. } => self.shown = path.clone(),
-            crate::app::Fact::Resynced(state) => {
-                self.stamps.retain(|path, _| state.has(path));
-                self.asked.retain(|path, _| state.has(path));
-            }
-            _ => {}
-        }
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        let asked = (self.shown.as_ref()).is_some_and(|path| self.asked.contains_key(path));
-        match asked {
-            true => crate::app::Layers::default().with(crate::app::Layer::Question),
-            false => crate::app::Layers::default(),
-        }
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
-
-    /// Вопросы и выбор кнопки забываются (их пути `Texts` снимает на `Reset(Disk)`); отметки и
-    /// поток записи остаются.
-    fn reset_after_panic(&mut self) {
-        self.answer_at = None;
-        self.asked.clear();
     }
 }

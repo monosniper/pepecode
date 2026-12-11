@@ -193,10 +193,9 @@ mod tests {
             .unwrap()
     }
 
-    /// Вкладка "Клавиши" при идущей записи настроек: значения остаются в очереди `Config`.
+    /// Вкладка "Клавиши": значения, отданные в запись файла настроек, - у `Config`.
     fn keys_tab() -> (App, std::sync::mpsc::Receiver<crate::app::Event>) {
         let (mut app, events) = crate::app::tests::with_tab("a.txt", "a");
-        app.parts.config.hold_writes();
         app.open_setup(KEYS);
 
         (app, events)

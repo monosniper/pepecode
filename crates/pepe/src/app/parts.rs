@@ -6,7 +6,7 @@ use super::component::{AnyPart, Component, Cx, Fallen, Listed, Slot, Step};
 #[cfg(test)]
 use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
-    chat::chats::Talk,
+    chat::Talk,
     chrome::{Chrome, busy::Busy, need::Need, notice::Notice, popup::Popup},
     config::Config,
     editor::{Panes, Texts, blink::Blink, board::Board, pointer::Mouse},
@@ -71,10 +71,9 @@ macro_rules! components {
                 }
             }
 
-            /// Компонент для чтения обвязкой сценариев (`Harness::view`).
-            #[cfg(test)]
+            /// Компонент для чтения кадром и обвязкой сценариев (`view.rs`).
             $(#[$on])*
-            impl super::harness::Has<$C> for Parts {
+            impl super::component::Has<$C> for Parts {
                 fn part(&self) -> &$C {
                     &self.$field
                 }
@@ -148,7 +147,7 @@ components!(
     pub(crate) prompt: Prompt,
     pub(crate) search: Search,
     pub(crate) viewers: Viewers,
-    pub(crate) talk: Talk,
+    talk: Talk,
     pub(crate) board: Board,
     pub(crate) mouse: Mouse,
     keymap: Keymap,

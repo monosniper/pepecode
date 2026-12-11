@@ -42,7 +42,6 @@ mod tests {
     /// - legacy("замечания")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
-    /// - legacy("чат стенограммы")
     const TRACE_3: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -68,8 +67,6 @@ mod tests {
   - legacy("замечания")
   - legacy("сервер языка")
   - legacy("предпросмотр поиска")
-  - legacy("чат стенограммы")
-    - to(Цикл, Talk, "ScriptShown")
 - reply(Viewers, "Video")
   - to(Viewers, Busy, "End")
   - to(Viewers, Notice, "Fail")
