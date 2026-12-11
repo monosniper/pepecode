@@ -28,8 +28,9 @@ mod bench {
     use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
-    pub(crate) use crate::paint::ModalSpot;
+    pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot};
     use crate::project::{places::Placement, session};
+    pub(crate) use pepe_ui::keys::Act;
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1042,6 +1043,11 @@ mod bench {
         /// Окно получило фокус: корень `fact(Цикл, "Focused")`.
         pub fn focus(&mut self) {
             self.event(None, |app| app.focused(true));
+        }
+
+        /// Окно потеряло фокус: корень `fact(Цикл, "Focused")`.
+        pub fn blur(&mut self) {
+            self.event(None, |app| app.focused(false));
         }
 
         /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.

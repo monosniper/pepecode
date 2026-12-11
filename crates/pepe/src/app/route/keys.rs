@@ -20,8 +20,6 @@ impl App {
     pub(crate) fn keyed(&mut self, layer: Option<Layer>, press: Press, below: Layers) {
         let taken = match layer {
             None => self.global_key(&press),
-            // мост: Т20б
-            Some(Layer::KeysRecording | Layer::Keys) => self.keys_pressed(&press),
             // мост: Т17в, Т21а
             Some(Layer::Drag) => self.cancel_drag(),
             // мост: Т9б

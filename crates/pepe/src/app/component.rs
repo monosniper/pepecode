@@ -375,6 +375,14 @@ impl App {
         )));
     }
 
+    /// Сменились зажатые модификаторы: факт `Modifiers` и всё, что он вызвал.
+    pub(crate) fn modifiers(&mut self, mods: pepe_ui::keys::Mods) {
+        self.run_looped(Step::Effect(Effect::Fact(
+            Fact::Modifiers(mods),
+            Audience::All,
+        )));
+    }
+
     /// Шаг `step` от цикла событий и всё, что он вызвал.
     fn run_looped(&mut self, step: Step) {
         #[cfg(not(test))]

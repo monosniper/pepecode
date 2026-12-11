@@ -28,6 +28,11 @@ fn shift_of(act: Option<Act>) -> Option<ListStep> {
     }
 }
 
+/// Действие `act` шагает по списку без краёв (строка или страница): `pick` при `edges: false`.
+pub(crate) fn steps(act: Option<Act>) -> bool {
+    matches!(shift_of(act), Some(ListStep::Line(_) | ListStep::Page(_)))
+}
+
 /// Строки прокрутки списка без выбора действием `act`: `step` - на строку, `page` - на
 /// страницу, края - к краям. `None` - действие не листает.
 pub(crate) fn scroll_lines(act: Option<Act>, step: f64, page: f64) -> Option<f64> {
