@@ -15,7 +15,7 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Silent, screen};
+pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
 pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
@@ -561,6 +561,27 @@ pub(crate) mod tests {
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));
+    }
+
+    /// Принимает ответы потоков, пока не придёт итог работы `FileOps` с диском (не проверка
+    /// мест).
+    pub(crate) fn files_done(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+        let wait = std::time::Duration::from_secs(20);
+        while let Ok(event) = events.recv_timeout(wait) {
+            let last = matches!(
+                &event,
+                Event::Reply(Msg::FileOps(FileOpsMsg::Done(done)))
+                    if !matches!(done, Ok(FileOpResult::DestinationsChecked(_)))
+            );
+            if let Event::Reply(msg) = event {
+                app.send(msg);
+            }
+            if last {
+                return;
+            }
+        }
+        panic!("итога нет");
     }
 
     /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.

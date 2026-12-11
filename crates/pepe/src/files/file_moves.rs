@@ -9,7 +9,8 @@ use std::{
     time::Instant,
 };
 
-use crate::files::file_undo::{Step, mark};
+use crate::files::file_ops::msg::{CollisionPolicy, Job, Step, Transfer};
+use crate::files::file_undo::mark;
 use crate::paint::{Target, Zone};
 use crate::text::{Phrase, Text, t};
 
@@ -36,35 +37,6 @@ pub(crate) struct TreeDrag {
     pub(super) over: Option<(PathBuf, Instant)>,
     /// Время прошлого шага прокрутки у края.
     pub(super) scrolled: Option<Instant>,
-}
-
-/// Что делать с занятым или свободным местом назначения.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum CollisionPolicy {
-    /// Место свободно (по проверке).
-    Free,
-    /// Место занято: спросить.
-    Taken,
-    /// Лечь под свободным именем копии ("имя копия.ext").
-    Copy,
-    /// Убрать занявшее в корзину и лечь на его место.
-    Replace,
-    Skip,
-}
-
-/// Один путь: откуда, куда и что делать с местом назначения.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Job {
-    pub(crate) from: PathBuf,
-    pub(crate) to: PathBuf,
-    pub(crate) take: CollisionPolicy,
-}
-
-/// Перенос или копирование путей.
-#[derive(Debug)]
-pub struct Transfer {
-    pub(crate) copy: bool,
-    pub(crate) jobs: Vec<Job>,
 }
 
 impl Transfer {
@@ -294,8 +266,7 @@ impl Files {
 mod tests {
     use super::*;
     use crate::app::App;
-    use crate::app::FileEvent;
-    use crate::files::file_ops::FileOpResult;
+    use crate::app::tests::files_done as settle;
     use crate::infra::util::TempDir;
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -422,21 +393,6 @@ mod tests {
         crate::app::tests::add_tab(&mut app, editor);
 
         (dir, app, events)
-    }
-
-    /// Принимает события работы с диском, пока не придёт итог переноса.
-    fn settle(app: &mut App, events: &std::sync::mpsc::Receiver<crate::app::Event>) {
-        let wait = std::time::Duration::from_secs(5);
-        while let Ok(event) = events.recv_timeout(wait) {
-            if let crate::app::Event::File(FileEvent::FileOp(Ok(result))) = event {
-                let last = matches!(result, FileOpResult::Transferred { .. });
-                app.file_op_done(result);
-                if last {
-                    return;
-                }
-            }
-        }
-        panic!("итога переноса нет");
     }
 
     #[test]

@@ -48,7 +48,7 @@ impl App {
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
-            // мост: Т17в, Т6а, Т6б
+            // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
@@ -120,9 +120,6 @@ impl App {
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
-            // мост: Т9в
-            Some(Act::DocsRaw) => self.show_docs_raw(true),
-            Some(Act::DocsRendered) => self.show_docs_raw(false),
             // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
             Some(
                 act @ (Act::CaretPageUp
@@ -184,7 +181,8 @@ impl App {
             }
             Act::EditCopy | Act::EditCut => self.clip_files(act == Act::EditCut),
             Act::EditPaste => self.paste_files(),
-            _ => self.undo_files(act == Act::EditUndo),
+            // Отмена и повтор без списка найденного - у `Files` (`FilesMsg::Step`).
+            _ => {}
         }
 
         true

@@ -3,7 +3,7 @@
 use crate::app::ask::{By, Never};
 use std::time::{Duration, Instant};
 
-use crate::app::{Fact, Fx};
+use crate::app::{Fact, Fx, clock};
 use crate::chrome::status::BackgroundWork;
 use msg::BusyMsg;
 
@@ -26,11 +26,11 @@ pub(crate) struct Busy {
 impl Busy {
     /// Работа идёт: время, с которого она идёт без перерыва, ставится при её начале; знак
     /// начинает с первого кадра.
-    fn mark_start(&mut self, now: Instant) {
+    fn mark_start(&mut self) {
         if self.is_empty() {
             (self.since, self.drawn_spinner_frame) = (None, None);
         } else if self.since.is_none() {
-            self.since = Some(now);
+            self.since = Some(clock());
         }
     }
 
@@ -43,25 +43,25 @@ impl Busy {
         self.since
     }
 
-    fn begin(&mut self, work: BackgroundWork, by: By, now: Instant) {
-        self.work.push((work, now, by));
-        self.mark_start(now);
+    fn begin(&mut self, work: BackgroundWork, by: By) {
+        self.work.push((work, clock(), by));
+        self.mark_start();
     }
 
     /// Кончилась одна работа `work` заказчика `by`.
-    fn end(&mut self, work: BackgroundWork, by: By, now: Instant) {
+    fn end(&mut self, work: BackgroundWork, by: By) {
         let at = (self.work.iter()).position(|&(known, _, of)| known == work && of == by);
         if let Some(at) = at {
             self.work.remove(at);
         }
-        self.mark_start(now);
+        self.mark_start();
     }
 
     /// Заказчик `part` сброшен: его работы гаснут; `true` - такие шли.
-    fn drop_by(&mut self, part: crate::app::Part, now: Instant) -> bool {
+    fn drop_by(&mut self, part: crate::app::Part) -> bool {
         let before = self.work.len();
         (self.work).retain(|(_, _, by)| !by.is(part));
-        self.mark_start(now);
+        self.mark_start();
 
         self.work.len() != before
     }
@@ -71,20 +71,20 @@ impl Busy {
     pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
         let at = self.work.iter().position(|&(known, ..)| known == work);
         let finished = at.map(|at| self.work.remove(at)).is_some();
-        self.mark_start(Instant::now());
+        self.mark_start();
 
         finished
     }
 
     /// Работа `work` заказчика `by` идёт (`on`) или нет; идущая сохраняет время начала.
-    fn set(&mut self, work: BackgroundWork, on: bool, by: By, now: Instant) {
+    fn set(&mut self, work: BackgroundWork, on: bool, by: By) {
         let known = |&(known, _, of): &(BackgroundWork, Instant, By)| known == work && of == by;
         match on {
-            true if !self.work.iter().any(known) => self.begin(work, by, now),
+            true if !self.work.iter().any(known) => self.begin(work, by),
             true => {}
             false => self.work.retain(|item| !known(item)),
         }
-        self.mark_start(now);
+        self.mark_start();
     }
 
     pub(crate) fn has(&self, work: BackgroundWork) -> bool {
@@ -99,14 +99,16 @@ impl Busy {
     pub(crate) fn shown(&self) -> Option<(BackgroundWork, u64)> {
         let &(work, since, _) = self.work.first()?;
 
-        Some((work, since.elapsed().as_secs()))
+        Some((work, clock().saturating_duration_since(since).as_secs()))
     }
 
     /// Сколько секунд идёт работа `work`.
     pub(crate) fn spent(&self, work: BackgroundWork) -> u64 {
         let since = self.work.iter().find(|&&(known, ..)| known == work);
 
-        since.map_or(0, |(_, since, _)| since.elapsed().as_secs())
+        since.map_or(0, |(_, since, _)| {
+            clock().saturating_duration_since(*since).as_secs()
+        })
     }
 
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
@@ -116,19 +118,24 @@ impl Busy {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     pub(crate) fn spinner_frame(&self) -> Option<(usize, Instant)> {
+        self.spinner_at(clock())
+    }
+
+    /// Кадр знака в момент `now` и время следующего кадра.
+    fn spinner_at(&self, now: Instant) -> Option<(usize, Instant)> {
         let since = self.since().filter(|_| !self.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+        let frame = (now.saturating_duration_since(since).as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
     }
 }
 
 impl Busy {
-    fn receive(&mut self, message: BusyMsg, now: Instant, fx: &mut Fx<Busy>) {
+    fn receive(&mut self, message: BusyMsg, fx: &mut Fx<Busy>) {
         match message {
-            BusyMsg::Begin { work, by } => self.begin(work, by, now),
-            BusyMsg::End { work, by } => self.end(work, by, now),
-            BusyMsg::Set { work, on, by } => self.set(work, on, by, now),
+            BusyMsg::Begin { work, by } => self.begin(work, by),
+            BusyMsg::End { work, by } => self.end(work, by),
+            BusyMsg::Set { work, on, by } => self.set(work, on, by),
         }
         fx.redraw();
     }
@@ -142,14 +149,14 @@ impl crate::app::Component for Busy {
     type Msg = BusyMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.receive(msg, cx.now, fx);
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, fx);
     }
 
     /// Сброшенный заказчик: его работы гаснут.
-    fn on_fact(&mut self, fact: &Fact, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         if let Fact::Reset(part) = fact
-            && self.drop_by(*part, cx.now)
+            && self.drop_by(*part)
         {
             fx.redraw();
         }
@@ -173,12 +180,8 @@ impl crate::app::Component for Busy {
         Some((since + SPIN * drawn as u32, SPIN_DEADLINE))
     }
 
-    /// Кадр знака - по часам доставки, не по настоящим: обвязка сценариев двигает свои.
     fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        let since = self.since.filter(|_| !self.is_empty());
-        self.drawn_spinner_frame = since.map(|since| {
-            (now.saturating_duration_since(since).as_millis() / SPIN.as_millis()) as usize
-        });
+        self.drawn_spinner_frame = self.spinner_at(now).map(|(frame, _)| frame);
         fx.redraw();
     }
 

@@ -4,13 +4,12 @@ use std::path::PathBuf;
 
 use crate::{
     chrome::{menu, status},
-    files::{disk::changes as disk_changes, file_ops},
+    files::disk::changes as disk_changes,
     lang::{diag::checks, syntax},
     project::session,
     search::project_search,
     viewers::picture::Picture,
 };
-use file_ops::FileOpResult;
 use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -40,8 +39,6 @@ pub enum FileEvent {
     Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
-    /// Итог создания, переименования или удаления файла либо текст ошибки.
-    FileOp(Result<FileOpResult, String>),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
@@ -120,15 +117,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         // мост: Т11б
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
-        // мост: Т6б
-        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
-            copy: true,
-            ..
-        }))) => Some(BackgroundWork::Copying),
-        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
-            copy: false,
-            ..
-        }))) => Some(BackgroundWork::Moving),
         _ => None,
     }
 }

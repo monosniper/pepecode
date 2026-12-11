@@ -486,6 +486,7 @@ mod bench {
         changed: Vec<(String, String)>,
         placements: Vec<(String, Placement)>,
         session: String,
+        tree: Option<String>,
     }
 
     impl Scene {
@@ -501,6 +502,7 @@ mod bench {
                 changed: Vec::new(),
                 placements: Vec::new(),
                 session: String::new(),
+                tree: None,
             }
         }
 
@@ -563,7 +565,14 @@ mod bench {
             self
         }
 
+        /// Клавиши у дерева, строка файла проекта `path` выбрана.
+        pub fn tree(mut self, path: &str) -> Self {
+            self.tree = Some(path.to_owned());
+            self
+        }
+
         pub fn build(self, order: Order) -> Harness {
+            let tree = self.tree.clone();
             // Потоки старого пути (`guard::spawn` мимо `Fx`) в прогоне не идут.
             crate::infra::guard::dry::start();
             // Стенограммы и номера сессий чатов - свои у каждого прогона.
@@ -616,6 +625,16 @@ mod bench {
             harness.rig.as_mut().expect("прогон").parts = parts;
             harness.stage(self, &servers, &claude);
             harness.run_all();
+            if let Some(path) = tree {
+                let path = harness.path(&path);
+                harness.event(None, |app| {
+                    let nodes = app.parts.files.tree().nodes();
+                    if let Some(row) = nodes.iter().position(|node| node.path == path) {
+                        app.parts.files.select(row);
+                    }
+                    app.focus(true);
+                });
+            }
             let rig = harness.rig.as_mut().expect("прогон");
             (rig.order, rig.recording) = (order, true);
 
@@ -1199,11 +1218,16 @@ mod bench {
             .collect()
     }
 
-    /// Запись `{:#?}` одного вида при любом порядке словарей и множеств и любых моментах
-    /// времени: записи словаря и множества упорядочены, секунды и наносекунды скрыты.
+    /// Запись `{:#?}` одного вида при любом порядке словарей и множеств, любых моментах
+    /// времени и метках корзины ОС: записи словаря и множества упорядочены, секунды,
+    /// наносекунды и метки в корзине (своя у каждого прогона) скрыты.
     fn canonical(text: &str) -> String {
         let lines: Vec<String> = (text.lines())
             .map(|line| match line.trim_start().split_once(": ") {
+                Some(("id", value)) if value.contains("Trash") => {
+                    let (head, _) = line.split_once(": ").expect("поле");
+                    format!("{head}: _,")
+                }
                 Some(("tv_sec" | "tv_nsec", _)) => {
                     let (head, _) = line.split_once(": ").expect("поле");
                     format!("{head}: _,")

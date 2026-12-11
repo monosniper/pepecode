@@ -1,26 +1,19 @@
-//! Маршрутизация к переносу файлов: протяжка в дереве, вырезание и вставка, отмена действий с файлами.
+//! Маршрутизация к переносу файлов: протяжка в дереве, вырезание и вставка.
 
-use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
 use crate::{
     app::App,
-    chrome::status::BackgroundWork,
     files::{
-        commands::{Dropped, Undo},
-        file_moves::{SCROLL_STEP, Transfer, check, drop_dir, plan, transfer_one},
-        file_ops::FileOpResult,
-        file_undo::{UndoOutcome, run},
+        commands::Dropped,
+        file_moves::{SCROLL_STEP, drop_dir},
+        file_ops::msg::FileOpsMsg,
     },
     frame::derive::{layout, scale},
-    infra::util::name,
     paint,
     paint::Target,
-    text::{Phrase, Text, t},
+    text::Phrase,
 };
 
 impl App {
@@ -166,112 +159,8 @@ impl App {
         self.transfer(paths, dir, !cut);
     }
 
-    /// Переносит или копирует (`copy`) пути `from` в папку `dir`: перетаскивание, вставка и
-    /// пункты меню.
-    pub(crate) fn transfer(&mut self, from: Vec<PathBuf>, dir: PathBuf, copy: bool) {
-        match plan(&from, &dir, copy) {
-            Err(refusal) => self.send(NoticeMsg::Show(refusal.into())),
-            Ok(jobs) if jobs.is_empty() => {}
-            Ok(jobs) => self.relocate(Transfer { copy, jobs }),
-        }
-    }
-
-    /// Проверяет места назначения в фоне; итог приходит событием `FileOpResult::DestinationsChecked`.
-    pub(crate) fn relocate(&mut self, transfer: Transfer) {
-        let Transfer { copy, jobs } = transfer;
-        self.file(move || {
-            Ok(FileOpResult::DestinationsChecked(Transfer {
-                copy,
-                jobs: check(jobs),
-            }))
-        });
-    }
-
-    /// Места проверены или о занятом ответили: следующий вопрос о занятом месте, когда
-    /// вопросов нет - работа в фоне.
-    pub(crate) fn proceed(&mut self, transfer: Transfer) {
-        if transfer.taken().is_some() {
-            let question = crate::chrome::modal::taken(&transfer);
-            let ask = crate::chrome::modal::Ask::Taken(transfer);
-            let focus = crate::paint::Focus::Button(crate::chrome::modal::BOTH);
-            return self.within(
-                |parts| &mut parts.popup,
-                |popup, fx| popup.ask(question, focus, ask, fx),
-            );
-        }
-        let work = match transfer.copy {
-            true => BackgroundWork::Copying,
-            false => BackgroundWork::Moving,
-        };
-        let by = crate::app::ask::by(crate::app::Part::FileOps);
-        self.send(BusyMsg::Begin { work, by });
-        let Transfer { copy, jobs } = transfer;
-        self.file(move || {
-            let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
-            for job in &jobs {
-                match transfer_one(job, copy, &mut undo) {
-                    Ok(Some(to)) => pairs.push((job.from.clone(), to)),
-                    Ok(None) => {}
-                    Err(error) => failed.push(error),
-                }
-            }
-
-            undo.reverse();
-            Ok(FileOpResult::Transferred {
-                copy,
-                pairs,
-                failed,
-                undo,
-            })
-        });
-    }
-}
-
-impl App {
-    /// Ctrl+Z (`back`) и Ctrl+Shift+Z в дереве.
-    pub(crate) fn undo_files(&mut self, back: bool) {
-        let texts = &self.parts.texts;
-        let dirty = |path: &Path| {
-            (texts.iter())
-                .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(path))
-        };
-        let record = match self.parts.file_ops.pick_undo(back, dirty) {
-            Undo::Busy => return self.send(NoticeMsg::Show(t(Text::UndoBusy).into())),
-            Undo::Empty => {
-                return self.send(NoticeMsg::Show(match back {
-                    true => t(Text::NothingToUndo).into(),
-                    false => t(Text::NothingToRedo).into(),
-                }));
-            }
-            Undo::Dirty(path) => {
-                return self.send(NoticeMsg::Show(Phrase::UnsavedIn(&name(&path)).to_string()));
-            }
-            Undo::Run(record) => record,
-        };
-        self.file(move || Ok(FileOpResult::Undone(run(record, back))));
-    }
-
-    /// Отмена или повтор сделаны на диске: дерево и вкладки следуют за каждым шагом, обратные
-    /// шаги ложатся в другую историю, несделанные остаются.
-    pub(crate) fn undone(&mut self, ran: UndoOutcome) {
-        for effect in ran.effects {
-            self.file_op_done(effect);
-        }
-        let what = ran.what;
-        (self.parts.file_ops).undone(&what, ran.back, (ran.left, ran.inverse));
-        let back = ran.back;
-        match ran.failed {
-            Some(reason) => self.send(NoticeMsg::Fail(
-                Phrase::NotDone {
-                    back,
-                    what: &what,
-                    reason: &reason,
-                }
-                .to_string(),
-            )),
-            None => self.send(NoticeMsg::Show(
-                Phrase::Done { back, what: &what }.to_string(),
-            )),
-        }
+    /// Переносит или копирует (`copy`) пути `from` в папку `dir`: перетаскивание и вставка.
+    pub(crate) fn transfer(&mut self, paths: Vec<PathBuf>, dir: PathBuf, copy: bool) {
+        self.send(FileOpsMsg::Transfer { paths, dir, copy });
     }
 }

@@ -47,7 +47,7 @@ pub fn key(method: &str, params: &Value) -> Option<Key> {
 }
 
 /// Файл, о котором вопрос или уведомление с параметрами `params`.
-pub fn document(params: &Value) -> Option<PathBuf> {
+fn document(params: &Value) -> Option<PathBuf> {
     super::path(params.pointer("/textDocument/uri")?.as_str()?)
 }
 
@@ -69,6 +69,11 @@ impl Server {
             Some(result) => self.answers.answered(asking, result.clone()),
             None => !asking.shown(),
         }
+    }
+
+    /// На запрос `id` уже ответил кэш: свежий ответ сервера придёт следом.
+    pub fn cached(&self, id: u64) -> bool {
+        self.asking.get(&id).is_some_and(|asking| asking.shown())
     }
 
     /// Вопрос `id` отменён: его свежий ответ не нужен.

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use pepe_core::Entry;
+use pepe_ui::keys::Act;
 
 use crate::app::ask::{Message, Ticket};
 use crate::paint::HeadSpot;
@@ -26,6 +27,13 @@ pub(crate) enum FilesMsg {
     Menu { row: usize, at: (f64, f64) },
     /// Нажата кнопка шапки `spot`, `at` - середина её низа в точках окна.
     Head { spot: HeadSpot, at: (f64, f64) },
+    /// Действие дерева над выбранным (клавиша слоя `Tree`, пункт меню дерева): создать,
+    /// переименовать, убрать в корзину, отменить и повторить действие с файлами.
+    Step(Act),
+    /// Перечитать ближайший показанный каталог над путём.
+    Reread(PathBuf),
+    /// Выбрать пути в дереве, когда они появятся.
+    Choose(Vec<PathBuf>),
     /// Ответ `FileOps`, есть ли что вставить.
     Answered(Ticket, crate::app::Answer),
 }

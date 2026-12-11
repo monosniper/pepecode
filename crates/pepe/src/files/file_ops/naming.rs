@@ -1,10 +1,6 @@
 //! Создание и переименование полем имени в строке дерева: проверка имени, ошибка под полем.
 
-use crate::files::Files;
-use std::{
-    io,
-    path::{Path, PathBuf},
-};
+use std::{io, path::Path};
 
 use crate::files::file_ops::FileOps;
 use crate::search::prompt::{Line, msg::PromptKind};
@@ -67,30 +63,18 @@ pub(crate) fn refusal(path: &Path, error: &io::Error) -> String {
     }
 }
 
-impl Files {
-    /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
-    /// либо корень проекта.
-    pub(crate) fn base(&self) -> PathBuf {
-        let node = self
-            .tree
-            .selected()
-            .and_then(|row| self.tree.nodes().get(row));
-        match node {
-            Some(node) if node.dir => node.path.clone(),
-            Some(node) => node.path.parent().unwrap_or(self.tree.root()).to_owned(),
-            None => self.tree.root().to_owned(),
-        }
-    }
-    /// Путь уже есть в дереве.
-    pub(crate) fn in_tree(&self, path: &Path) -> bool {
-        self.tree.nodes().iter().any(|node| node.path == path)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::tests::project;
     use super::*;
+    use crate::app::tests::files_done as settle;
+    use crate::app::tests::press;
+    use crate::app::{App, Event};
+    use crate::files::file_ops::msg::FileOpsMsg;
+    use crate::files::msg::FilesMsg;
+    use crate::infra::util::TempDir;
+    use pepe_ui::keys::Act;
+    use std::fs;
+    use std::sync::mpsc::Receiver;
 
     #[test]
     fn typed_name_stays_inside_its_directory() {
@@ -107,82 +91,87 @@ mod tests {
         assert_eq!(name(".", false), None);
     }
 
-    #[test]
-    fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
-        let mut app = project();
-        app.parts.files.tree.select(1);
-        app.ask_create(true);
-        let edit = tree_edit(
+    /// Проект во временной папке: каталог `src/` и файл `a.rs`, корень прочитан в дерево.
+    fn project() -> (TempDir, App, Receiver<Event>) {
+        let dir = TempDir::new("naming");
+        fs::create_dir(dir.join("src")).unwrap();
+        fs::write(dir.join("a.rs"), "a").unwrap();
+        let (mut app, events) = crate::app::tests::headless();
+        app.parts.files.open_project(dir.to_path_buf());
+        let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
+            name: name.trim_end_matches('/').into(),
+            dir: name.ends_with('/'),
+        });
+        app.parts.files.tree.list(&dir, entries.into());
+
+        (dir, app, events)
+    }
+
+    fn edit(app: &App) -> Option<crate::paint::TreeEdit<'_>> {
+        tree_edit(
             app.parts.prompt.line(),
             &app.parts.file_ops,
             &app.parts.files.tree,
         )
-        .unwrap();
+    }
+
+    #[test]
+    fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
+        let (_dir, mut app, events) = project();
+        app.parts.files.tree.select(1);
+        app.send(FilesMsg::Step(Act::TreeNewFolder));
         // Каталог выбранного файла - корень: поле в первой строке, папка.
-        assert_eq!((edit.at, edit.new, edit.depth), (0, Some(true), 0));
+        let at = edit(&app).map(|edit| (edit.at, edit.new, edit.depth));
+        assert_eq!(at, Some((0, Some(true), 0)));
         assert!(
             app.parts
                 .prompt
                 .status_prompt(app.parts.chrome.setup_shown())
                 .is_none()
         );
+        // Занятое имя - отказ потока под полем, поле остаётся.
         app.parts.prompt.type_in("a.rs");
-        app.create();
-        assert_eq!(
-            app.parts.file_ops.error.as_deref(),
-            Some("a.rs уже есть в этой папке")
-        );
+        press(&mut app, "Enter");
+        settle(&mut app, &events);
+        let taken = Some("a.rs уже есть в этой папке");
+        assert_eq!(edit(&app).and_then(|edit| edit.error), taken);
         assert!(app.parts.prompt.asking(&[PromptKind::Create]));
-        let edit = tree_edit(
-            app.parts.prompt.line(),
-            &app.parts.file_ops,
-            &app.parts.files.tree,
-        )
-        .unwrap();
-        assert_eq!(edit.error, Some("a.rs уже есть в этой папке"));
-        // Правка имени снимает ошибку.
-        app.refresh();
-        assert!(app.parts.file_ops.error.is_none());
+        // Набор снимает ошибку; негодное имя - сразу под полем.
+        press(&mut app, "B");
+        assert_eq!(edit(&app).and_then(|edit| edit.error), None);
         app.parts.prompt.type_in("../x");
-        app.create();
-        assert_eq!(
-            app.parts.file_ops.error.as_deref(),
-            Some("имя \"../x\" не годится")
-        );
+        press(&mut app, "Enter");
+        let bad = Some("имя \"../x\" не годится");
+        assert_eq!(edit(&app).and_then(|edit| edit.error), bad);
         // Отказ диска приходит под открытое поле, без него - в строку статуса.
-        app.refused("нет прав на запись в эту папку".into());
-        assert_eq!(
-            app.parts.file_ops.error.as_deref(),
-            Some("нет прав на запись в эту папку")
-        );
-        app.dismiss();
-        app.refused("корзина: отказ".into());
-        assert!(app.parts.file_ops.error.as_deref() != Some("корзина: отказ"));
+        app.send(FileOpsMsg::Done(Err(
+            "нет прав на запись в эту папку".into()
+        )));
+        let denied = Some("нет прав на запись в эту папку");
+        assert_eq!(edit(&app).and_then(|edit| edit.error), denied);
+        press(&mut app, "Esc");
+        assert!(app.parts.prompt.line().is_none());
+        app.send(FileOpsMsg::Done(Err("корзина: отказ".into())));
+        assert!(edit(&app).is_none() && app.parts.file_ops.error.is_none());
     }
 
     #[test]
     fn rename_field_takes_the_row_with_the_name_stem_selected() {
-        let mut app = project();
+        let (dir, mut app, events) = project();
         app.parts.files.tree.select(1);
-        app.ask_rename();
-        let edit = tree_edit(
-            app.parts.prompt.line(),
-            &app.parts.file_ops,
-            &app.parts.files.tree,
-        )
-        .unwrap();
-        assert_eq!((edit.at, edit.new), (1, None));
-        assert_eq!(edit.input.selection, Some((0, 1)));
+        app.send(FilesMsg::Step(Act::TreeRename));
+        let at = edit(&app).map(|edit| (edit.at, edit.new, edit.input.selection));
+        assert_eq!(at, Some((1, None, Some((0, 1)))));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.
-        app.rename();
+        press(&mut app, "Enter");
         assert!(app.parts.prompt.line().is_none());
-        app.ask_rename();
+        app.send(FilesMsg::Step(Act::TreeRename));
         app.parts.prompt.type_in("src");
-        app.rename();
-        assert_eq!(
-            app.parts.file_ops.error.as_deref(),
-            Some("src уже есть в этой папке")
-        );
+        press(&mut app, "Enter");
+        settle(&mut app, &events);
+        let taken = Some("src уже есть в этой папке");
+        assert_eq!(edit(&app).and_then(|edit| edit.error), taken);
+        assert!(dir.join("a.rs").exists());
         assert_eq!(stem("archive.tar.gz", false), 11);
         assert_eq!((stem(".env", false), stem("a.b", true)), (4, 3));
     }
