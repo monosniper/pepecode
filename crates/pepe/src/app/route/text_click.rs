@@ -93,7 +93,7 @@ impl App {
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
                 self.end_peek(true);
-                self.dismiss();
+                self.send(crate::search::prompt::msg::PromptMsg::Dismiss);
                 let at = Some(Aim::center(cursor, false));
                 let how = How::jump(true, false);
                 self.send(TextsMsg::Open { path, at, how });

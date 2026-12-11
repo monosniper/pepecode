@@ -178,6 +178,14 @@ impl Vcs {
     /// ветки и перечитывает их, переход на ветку - ещё и текущую ветку. В окне просмотра
     /// ссылка на изменения - список изменённых файлов.
     fn ask(&mut self, kind: PromptKind, fx: &mut Fx<Vcs>) {
+        // Открытую свою строку того же вида её сочетание закрывает.
+        if let Some((ticket, open)) = self.prompt
+            && open == kind
+        {
+            self.asking.take(ticket);
+            self.prompt = None;
+            return fx.to(PromptMsg::Close(ticket));
+        }
         if kind == PromptKind::Review && self.base.is_some() {
             return self.review(true, fx);
         }

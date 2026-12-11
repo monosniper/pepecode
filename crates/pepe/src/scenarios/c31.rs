@@ -15,9 +15,6 @@ mod tests {
     const CHAT: &str = "чат";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Prompt, "Key")
-    ///     - ..
     /// - legacy("предпросмотр")
     /// - legacy("экран настроек")
     /// - legacy("указатель")
@@ -31,11 +28,11 @@ mod tests {
       - to(Talk, Prompt, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, Talk, "Answered")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, Talk, "Answered")
       - to(Talk, Texts, "Open")
         - to(Texts, History, "Left")

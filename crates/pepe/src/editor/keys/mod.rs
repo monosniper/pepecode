@@ -5,7 +5,7 @@ use pepe_ui::keys::Act;
 pub(crate) mod carets;
 pub(crate) mod clipboard;
 
-pub(crate) use clipboard::{CLIPBOARD_BUSY, Exchange, exchange};
+pub(crate) use clipboard::CLIPBOARD_BUSY;
 
 /// Сдвиг в строках, который заведомо доводит список до края.
 const TO_EDGE: f64 = 1e9;
@@ -105,7 +105,7 @@ mod tests {
         app.parts.board.attach(clipboard);
         press(&mut app, "Ctrl+F");
         app.parts.prompt.type_in("foo");
-        app.refresh();
+        crate::app::tests::retyped(&mut app);
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
         let place = |app: &mut App, cursor| {

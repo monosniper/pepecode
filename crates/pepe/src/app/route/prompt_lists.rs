@@ -62,7 +62,7 @@ impl App {
             paint::Target::Line(row) => self.open_hit(row, shift),
             _ if self.parts.mouse.zone() == paint::Zone::Float => {}
             _ => {
-                self.dismiss();
+                self.send(PromptMsg::Dismiss);
 
                 return false;
             }
@@ -185,34 +185,18 @@ impl App {
 
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
-        if self.parts.prompt.listing_modal() {
-            let Some((area, scale)) = derive::sheet(
-                &self.parts,
-                screen(&self.surface),
-                self.parts.panes.active(),
-            ) else {
+        let modal = self.parts.prompt.listing_modal();
+        let branches = self.parts.prompt.branch_popup();
+        if modal || branches {
+            let Some(screen) = screen(&self.surface) else {
                 return 1;
             };
-            let count = self.parts.prompt.hits().len();
-
-            return self.painter.finder_page(scale, area, (true, count));
-        }
-        if self.parts.prompt.branch_popup() {
-            let Some(surface) = &self.surface else {
-                return 1;
-            };
-            let window = surface.window();
-            let (title, scale) = (
-                derive::layout(&self.parts, window).title,
-                derive::scale(&self.parts, window),
-            );
-            let size = window.inner_size();
-            let area = (
-                size.width as usize,
-                (size.height as usize).saturating_sub(title.height),
+            let (geometry, count) = (
+                derive::geometry(&self.parts, screen),
+                self.parts.prompt.hits().len(),
             );
 
-            return (self.painter).branches_page(scale, area, self.parts.prompt.hits().len());
+            return derive::hits_page(&geometry, screen, branches, count);
         }
 
         self.tree_page().floor().max(1.0) as usize
@@ -252,7 +236,7 @@ impl App {
         };
         self.parts.prompt.pick_hit(row);
         if self.parts.prompt.asking(&[PromptKind::File]) {
-            self.dismiss();
+            self.send(PromptMsg::Dismiss);
         }
         if let Some((path, place)) = file {
             self.acted();

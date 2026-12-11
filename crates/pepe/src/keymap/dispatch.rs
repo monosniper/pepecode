@@ -4,7 +4,7 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
+use super::{Dispatch, EDITS, Keymap, LAYERS, below, chord, edit, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -17,57 +17,13 @@ use crate::{
     guard::msg::GuardMsg,
     history::msg::HistoryMsg,
     lang::hints::msg::{Call, HintsMsg},
+    paint::SearchToggle,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
-    search::prompt::msg::{PromptKind, PromptMsg},
+    search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
 };
-
-/// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
-/// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
-/// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
-const LAYERS: [(Layer, Context, bool); 21] = [
-    (Layer::KeysRecording, Context::Settings, false),
-    (Layer::Drag, Context::Drag, false),
-    (Layer::Completion, Context::Completion, false),
-    (Layer::Modal, Context::Modal, false),
-    (Layer::Menu, Context::Menu, false),
-    (Layer::Question, Context::Question, false),
-    (Layer::Permit, Context::Global, false),
-    (Layer::Peek, Context::Peek, true),
-    (Layer::PromptList, Context::PromptList, false),
-    (Layer::Prompt, Context::Prompt, false),
-    (Layer::Keys, Context::Prompt, false),
-    (Layer::Setup, Context::Settings, false),
-    (Layer::Welcome, Context::Welcome, false),
-    (Layer::Opening, Context::Opening, false),
-    (Layer::Tree, Context::Tree, false),
-    (Layer::Viewer, Context::Viewer, false),
-    (Layer::Signature, Context::Signature, true),
-    (Layer::Overloads, Context::Signature, false),
-    (Layer::Carets, Context::Editor, true),
-    (Layer::Search, Context::Editor, true),
-    (Layer::Editor, Context::Editor, true),
-];
-
-/// Правка текста: её не делают поверх экрана настроек, дерева и открытия.
-const EDITS: [Act; 6] = [
-    Act::EditUndo,
-    Act::EditRedo,
-    Act::EditSelectAll,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::EditDuplicate,
-];
-
-/// Слои ниже слоя номер `at`.
-fn below(layers: Layers, at: usize) -> Layers {
-    LAYERS[at + 1..]
-        .iter()
-        .filter(|(layer, ..)| layers.has(*layer))
-        .fold(Layers::default(), |below, (layer, ..)| below.with(*layer))
-}
 
 impl Dispatch for Keymap {
     fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) {
@@ -121,9 +77,10 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Prompt => {
+        Layer::KeysRecording | Layer::Keys | Layer::Completion => {
             old(Some(layer), press, below, fx)
         }
+        Layer::Prompt => prompt(press, below, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
@@ -325,6 +282,69 @@ fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Клавиша строки ввода (C17). Строка поиска в файле (слой `Search`) и по проекту (`Peek`):
+/// открывшее её сочетание закрывает её, сочетание замены - поле замены, Alt с буквой -
+/// переключатели поиска, стрелки и F3 в поле поиска в файле - ход по найденному. Копия и вставка
+/// в поле, Enter и Esc над экраном настроек (поле значения настройки) - старым путём; сочетание
+/// окна с Ctrl и Alt+1, которых нет у поля, - слоям ниже; остальное - строке.
+fn prompt(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    let global = found(press, Context::Global, false, cx);
+    let (find, grep) = (layers.has(Layer::Search), layers.has(Layer::Peek));
+    let ctrl = press.held(Mods::CTRL);
+    let window = global.is_some_and(|act| ctrl || act == Act::PanelFiles);
+    match (press.act, global) {
+        (_, Some(Act::FindInFile)) if find => dismiss(fx),
+        (_, Some(Act::FindProject)) if grep => dismiss(fx),
+        (_, Some(Act::ReplaceInFile)) if find => toggle_replace(fx),
+        (_, Some(Act::ReplaceProject)) if grep => toggle_replace(fx),
+        (Some(act @ (Act::FindCase | Act::FindWord | Act::FindRegex)), _)
+            if (find || grep) && !ctrl =>
+        {
+            search_switch(act, fx)
+        }
+        (Some(Act::ListDown | Act::FindNext), _) if find => jump(1, fx),
+        (Some(Act::ListUp | Act::FindPrev), _) if find => jump(-1, fx),
+        (Some(Act::EditCopy | Act::EditCut | Act::EditPaste), _) => {
+            old(Some(Layer::Prompt), press, below, fx)
+        }
+        (Some(Act::CommonCancel | Act::ListAccept | Act::ListOpenAside), _)
+            if layers.has(Layer::Setup) =>
+        {
+            old(Some(Layer::Prompt), press, below, fx)
+        }
+        (None | Some(Act::FindCase | Act::FindWord | Act::FindRegex), _) if window => false,
+        _ => prompt_key(press, fx),
+    }
+}
+
+fn prompt_key(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Key(PromptKey {
+        act: press.act,
+        text: press.text.clone(),
+        repeat: press.repeat,
+        mods: press.mods(),
+    }));
+
+    true
+}
+
+fn toggle_replace(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::ToggleReplace);
+
+    true
+}
+
+fn search_switch(act: Act, fx: &mut Fx<Keymap>) -> bool {
+    let switch = match act {
+        Act::FindCase => SearchToggle::Case,
+        Act::FindWord => SearchToggle::Word,
+        _ => SearchToggle::Regex,
+    };
+    fx.to(SearchMsg::Switch(switch));
+
+    true
+}
+
 fn code_size(fx: &mut Fx<Keymap>) -> bool {
     fx.to(ConfigMsg::CodeSize { step: None });
 
@@ -379,6 +399,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(SearchKind::Find, false, fx),
         Some(Act::ReplaceInFile) => find(SearchKind::Find, true, fx),
         Some(Act::FindProject) => find(SearchKind::Grep, false, fx),
+        Some(Act::FindFile) => find(SearchKind::File, false, fx),
         Some(Act::ReplaceProject) => find(SearchKind::Grep, true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
         Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
@@ -398,7 +419,6 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
-            | Act::FindFile
             | Act::ViewPreview
             | Act::PanelFiles
             | Act::PathCopy

@@ -15,7 +15,7 @@ use crate::{
     },
     keymap::msg::{KeymapMsg, Press},
     lsp::language_servers::Places,
-    search::prompt::msg::PromptKind,
+    search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -34,7 +34,7 @@ impl App {
             Some(Layer::Completion) => self.completion_key(&press),
             // мост: Т11в
             Some(Layer::Peek) => {
-                self.dismiss();
+                self.send(PromptMsg::Dismiss);
                 true
             }
             // мост: Т12в
@@ -42,8 +42,8 @@ impl App {
                 self.close_listing();
                 true
             }
-            // мост: Т12а
-            Some(Layer::Prompt) => self.prompt_key(&press),
+            // мост: Т18б, Т24б
+            Some(Layer::Prompt) => self.prompt_old(&press),
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
@@ -72,8 +72,6 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а
-            Some(Act::FindFile) => self.ask(PromptKind::File),
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -93,6 +91,61 @@ impl App {
             }
             _ => {}
         }
+
+        true
+    }
+
+    /// Копия и вставка в поле строки ввода; Enter и Esc в поле значения настройки записывают
+    /// набранное (удержание Enter - не снова), в другой строке - её клавиши.
+    fn prompt_old(&mut self, press: &Press) -> bool {
+        match press.act {
+            Some(Act::EditCopy | Act::EditCut | Act::EditPaste) => self.prompt_exchange(press),
+            _ if self.parts.prompt.asking(&[PromptKind::Gitlab]) => {
+                if (!press.repeat || press.act == Some(Act::CommonCancel))
+                    && let Some(text) = self.parts.prompt.take_setting()
+                {
+                    self.typed_setting(text);
+                }
+                true
+            }
+            _ => {
+                self.send(PromptMsg::Key(PromptKey {
+                    act: press.act,
+                    text: press.text.clone(),
+                    repeat: press.repeat,
+                    mods: press.mods(),
+                }));
+                true
+            }
+        }
+    }
+
+    /// Ctrl+C, Ctrl+X, Ctrl+V в поле строки ввода: выделенное поля - в буфер обмена, вырезанное
+    /// стирается; вставка - первой строкой текста из буфера.
+    fn prompt_exchange(&mut self, press: &Press) -> bool {
+        let Some((id, text)) = self.parts.prompt.selection() else {
+            return true;
+        };
+        let letter = match press.act {
+            Some(Act::EditCut) => 'x',
+            Some(Act::EditPaste) => 'v',
+            _ => 'c',
+        };
+        match exchange(letter, self.parts.board.busy(), text.is_some()) {
+            Exchange::Busy => self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
+            Exchange::Paste => {
+                self.parts.board.ask_paste(PasteTarget::Prompt(id));
+            }
+            Exchange::Copy { cut } if let (Some(text), true) = (text, self.parts.board.ready()) => {
+                self.parts.board.copy_selected(text);
+                if cut {
+                    self.parts.prompt.cut_typed();
+                    self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
+                }
+            }
+            _ => {}
+        }
+        self.redraw();
 
         true
     }
@@ -259,7 +312,7 @@ impl App {
                 if let Ok(Some(text)) = &pasted
                     && self.parts.prompt.paste_typed(id, text)
                 {
-                    self.refresh();
+                    self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
                 }
                 return;
             }

@@ -17,7 +17,7 @@ pub(crate) use defaults::{
     Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
 };
 
-use crate::app::{Component, Cx, Fact, Fx, Layers, Part, ask::Never};
+use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part, ask::Never};
 use msg::{KeymapMsg, Press};
 use pepe_ui::keys::{Act, Context, Mods};
 
@@ -135,6 +135,51 @@ fn edit(act: pepe_ui::keys::Act, ctrl: bool) -> Option<pepe_core::Command> {
         Act::CaretSingle => Some(Command::SingleCaret),
         _ => None,
     }
+}
+
+/// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
+/// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
+/// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
+const LAYERS: [(Layer, Context, bool); 21] = [
+    (Layer::KeysRecording, Context::Settings, false),
+    (Layer::Drag, Context::Drag, false),
+    (Layer::Completion, Context::Completion, false),
+    (Layer::Modal, Context::Modal, false),
+    (Layer::Menu, Context::Menu, false),
+    (Layer::Question, Context::Question, false),
+    (Layer::Permit, Context::Global, false),
+    (Layer::Peek, Context::Peek, true),
+    (Layer::PromptList, Context::PromptList, false),
+    (Layer::Prompt, Context::Prompt, false),
+    (Layer::Keys, Context::Prompt, false),
+    (Layer::Setup, Context::Settings, false),
+    (Layer::Welcome, Context::Welcome, false),
+    (Layer::Opening, Context::Opening, false),
+    (Layer::Tree, Context::Tree, false),
+    (Layer::Viewer, Context::Viewer, false),
+    (Layer::Signature, Context::Signature, true),
+    (Layer::Overloads, Context::Signature, false),
+    (Layer::Carets, Context::Editor, true),
+    (Layer::Search, Context::Editor, true),
+    (Layer::Editor, Context::Editor, true),
+];
+
+/// Правка текста: её не делают поверх экрана настроек, дерева и открытия.
+const EDITS: [Act; 6] = [
+    Act::EditUndo,
+    Act::EditRedo,
+    Act::EditSelectAll,
+    Act::EditCut,
+    Act::EditPaste,
+    Act::EditDuplicate,
+];
+
+/// Слои ниже слоя номер `at`.
+fn below(layers: Layers, at: usize) -> Layers {
+    LAYERS[at + 1..]
+        .iter()
+        .filter(|(layer, ..)| layers.has(*layer))
+        .fold(Layers::default(), |below, (layer, ..)| below.with(*layer))
 }
 
 #[cfg(test)]

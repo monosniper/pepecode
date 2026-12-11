@@ -16,7 +16,6 @@ mod pointer;
 mod preview;
 mod problems;
 mod project;
-mod prompt;
 mod prompt_lists;
 mod servers;
 mod setup;

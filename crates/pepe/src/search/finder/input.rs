@@ -54,6 +54,10 @@ impl crate::app::Component for Search {
                 kind: SearchKind::Grep,
                 replace,
             } => self.open_grep(replace, cx, fx),
+            SearchMsg::Open {
+                kind: SearchKind::File,
+                ..
+            } => self.open_file(cx, fx),
             SearchMsg::Open { kind, replace } => {
                 if kind == SearchKind::Find && self.grep.peek.is_some() {
                     self.dismiss_grep(fx);
@@ -82,6 +86,11 @@ impl crate::app::Component for Search {
                 if self.find.asked.get(ticket) == Some(&SearchKind::Grep) =>
             {
                 self.grep_answered(ticket, *answer, cx, fx);
+            }
+            SearchMsg::Answered(ticket, Answer::Prompt(answer))
+                if self.find.asked.get(ticket) == Some(&SearchKind::File) =>
+            {
+                self.file_answered(ticket, *answer, fx);
             }
             SearchMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }

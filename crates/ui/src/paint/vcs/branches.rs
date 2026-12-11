@@ -18,6 +18,14 @@ const ROW: f32 = 24.0;
 const ROWS: usize = 16;
 const INSET: f32 = 4.0;
 
+/// Сколько строк из `count` видно в окошке веток на холсте высотой `height`.
+pub fn branches_rows(scale: f32, height: usize, count: usize) -> usize {
+    let (row, query, foot) = (size(ROW, scale), size(QUERY, scale), size(FOOT, scale));
+    let room = height.saturating_sub(query + foot + 2 * size(INSET, scale) + 8);
+
+    count.clamp(1, (room / row).clamp(1, ROWS))
+}
+
 /// Строка окошка веток.
 pub enum BranchLine<'a> {
     /// Шапка группы.
@@ -55,8 +63,7 @@ impl Painter {
     ) -> Frame {
         let (row, query, foot) = (size(ROW, scale), size(QUERY, scale), size(FOOT, scale));
         let inset = size(INSET, scale);
-        let room = area.1.saturating_sub(query + foot + 2 * inset + 8);
-        let shown = count.clamp(1, (room / row).clamp(1, ROWS));
+        let shown = branches_rows(scale, area.1, count);
         let width = (WIDTH * scale).min(area.0 as f32);
         let left = left.min(area.0 as f32 - width).max(0.0);
         let rect = Rect {
@@ -71,11 +78,6 @@ impl Painter {
             list: (query + inset) as i32,
             shown,
         }
-    }
-
-    /// Сколько строк из `count` видно в окошке веток на холсте размером `area`.
-    pub fn branches_page(&self, scale: f32, area: (usize, usize), count: usize) -> usize {
-        self.branches_frame(scale, area, (0.0, count)).shown
     }
 
     /// Строка набора окошка веток на холсте размером `area`: без своей рамки.

@@ -1,8 +1,7 @@
 //! C7 "Действия с файлами": клавиша дерева -> `FilesMsg::Step` -> `FileOpsMsg::AskRename` ->
 //! строка имени у `Prompt` по вопросу; Enter - ответ `Typed` -> поток проверки места -> поток
-//! переноса -> дерево перечитывает каталоги и выбирает новый путь, строка закрыта. Клавиши
-//! строки - старый путь `Prompt` (`legacy("клавиша")`, Т12а); открытое за путём - мост
-//! `legacy("перенос")` к `follow_move` (Т6б, `Fact::Moved`).
+//! переноса -> дерево перечитывает каталоги и выбирает новый путь, строка закрыта. Открытое за
+//! путём - мост `legacy("перенос")` к `follow_move` (Т6б, `Fact::Moved`).
 
 #[cfg(test)]
 mod tests {
@@ -14,9 +13,6 @@ mod tests {
     const LIST: &str = "чтение каталогов";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Prompt, "Key")
-    ///     - ..
     /// - legacy("перенос")
     ///   - fact(FileOps, "Moved")
     const TRACE: &str = r#"
@@ -27,11 +23,11 @@ mod tests {
       - to(FileOps, Prompt, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, FileOps, "Answered")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, FileOps, "Answered")
       - spawn(FileOps, "проверка мест")
 - reply(FileOps, "Done")
