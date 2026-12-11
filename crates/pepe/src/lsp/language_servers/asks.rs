@@ -18,10 +18,13 @@ use lsp_types::{
 };
 use pepe_core::Buffer;
 
-use super::{Kind, PendingRequest, Question, Servers, questions::send};
+use super::{PendingRequest, Servers, asked_kind, questions::send};
 use crate::{
     lang::{nav::code_nav::Step, syntax::Language},
-    lsp,
+    lsp::{
+        self,
+        msg::{Kind, Question},
+    },
 };
 
 impl Servers {
@@ -53,16 +56,13 @@ impl Servers {
         }
         let kind = std::mem::discriminant(&question.kind);
         service.cancel(|asked| asked_kind(asked).is_some_and(|asked| asked == kind));
-        send(service, question, Some(buffer));
+        let revision = question.revision;
+        let buffer = Some(buffer).filter(|buffer| buffer.revision() == revision);
+        send(service, question, |known, most| {
+            buffer?.joined_since(known, most)
+        });
 
         true
-    }
-
-    /// Набор знака `last` в файле языка `language` спрашивает параметры вызова.
-    pub(crate) fn triggers_signature(&mut self, language: Language, last: char) -> bool {
-        (self.ready(language, false))
-            .and_then(|service| service.abilities.signature.as_ref())
-            .is_some_and(|triggers| triggers.contains(&last))
     }
 
     /// Сервер отдаёт действия у места.
@@ -179,20 +179,4 @@ impl Servers {
 
         true
     }
-}
-
-/// Вид вопроса, ответа на который ждут.
-fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
-    let kind = match asked {
-        PendingRequest::Signature(..) => {
-            Kind::Signature(crate::lang::hints::signature::Call::Moved)
-        }
-        PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
-        PendingRequest::Info(_, _, word) => Kind::Info(*word),
-        PendingRequest::Complete(..) => Kind::Complete,
-        PendingRequest::Target(_, _, word) => Kind::Target(*word),
-        _ => return None,
-    };
-
-    Some(std::mem::discriminant(&kind))
 }

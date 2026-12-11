@@ -22,8 +22,9 @@ use super::{
     ask,
 };
 use crate::{
-    lang::{hints::hover::WordSpan, nav::code_nav::Step, parse::semantic_tokens::Token},
-    lsp,
+    app::Fx,
+    lang::{nav::code_nav::Step, parse::semantic_tokens::Token},
+    lsp::{self, msg::WordSpan},
     text::{Phrase, Text, t},
 };
 
@@ -65,8 +66,15 @@ pub(crate) enum Answer {
 }
 
 impl Servers {
-    /// Сообщение `message` сервера с номером запуска `id`; `None` - показывать нечего.
-    pub(crate) fn reply(&mut self, id: u64, mut message: Value) -> Option<Reply> {
+    /// Сообщение `message` сервера с номером запуска `id`; `None` - показывать нечего. Ответ на
+    /// вопрос по билету уходит спросившему сразу.
+    pub(crate) fn reply(
+        &mut self,
+        id: u64,
+        mut message: Value,
+        fx: &mut Fx<Servers>,
+    ) -> Option<Reply> {
+        self.settle(fx);
         self.by_id(id)?;
         let method = message.get("method").and_then(Value::as_str);
         if method == Some(PublishDiagnostics::METHOD) {
@@ -107,8 +115,13 @@ impl Servers {
         }
         let (_, service) = self.by_id(id)?;
         let question = number.unwrap_or_default();
+        let answer = answer(service, asked, failure, result, question);
+        if !self.askers.contains_key(&(id, question)) {
+            return answer.map(Reply::Answer);
+        }
+        self.tell((id, question), answer, fx);
 
-        answer(service, asked, failure, result, question).map(Reply::Answer)
+        None
     }
 
     /// Уведомление сервера `id` о ходе работы.
@@ -167,9 +180,11 @@ fn answer(
         PendingRequest::Complete(file, revision) => {
             Answer::Completed(file, revision, lsp::parse::<Completion>(result).flatten())
         }
-        PendingRequest::Info(..) if !ok => return None,
         PendingRequest::Info(file, revision, word) => {
-            let hover = lsp::parse::<HoverRequest>(result).flatten();
+            let hover = ok
+                .then(|| lsp::parse::<HoverRequest>(result))
+                .flatten()
+                .flatten();
             Answer::Info((file, revision, word), hover)
         }
         PendingRequest::Tokens(..) if !ok => {

@@ -4,6 +4,7 @@
 pub mod cached;
 pub mod initialize;
 pub(crate) mod language_servers;
+pub(crate) mod msg;
 pub mod registry;
 
 use std::{

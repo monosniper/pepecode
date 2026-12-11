@@ -242,14 +242,16 @@ impl App {
         if event != WindowEvent::RedrawRequested {
             self.parts.session.touch();
         }
-        // Нажатие кнопки и колесо гасят подсказку о переходе; клавишу - `Nav` на `Acted`.
-        let pressed = match &event {
-            WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
-            WindowEvent::MouseWheel { .. } => true,
-            _ => false,
+        // Нажатие кнопки и колесо - факт `Acted`, как клавиша.
+        let input = match &event {
+            WindowEvent::MouseInput { state, .. } if *state == ElementState::Pressed => {
+                Some(InputKind::Button)
+            }
+            WindowEvent::MouseWheel { .. } => Some(InputKind::Wheel),
+            _ => None,
         };
-        if pressed {
-            self.hide_nav_hint();
+        if let Some(input) = input {
+            self.acted_by(input);
         }
         match event {
             WindowEvent::CloseRequested => {
@@ -283,7 +285,7 @@ impl App {
             }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.parts.mouse.modifiers_changed(modifiers.state());
-                self.point_link();
+                self.tell_pointer(false);
                 self.keys_held();
             }
             WindowEvent::Focused(focused) => {

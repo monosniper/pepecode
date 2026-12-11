@@ -85,9 +85,15 @@ impl App {
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.parts.hints.hint_word();
-        let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
-        let told = self.told_at();
-        let signature = self.signature_at();
+        let info_at = word.and_then(|word| {
+            self.spot(Cursor {
+                line: word.line,
+                column: word.start,
+            })
+        });
+        let told = derive::told(&self.parts).and_then(|(text, at)| Some((text, self.spot(at)?)));
+        let signature = derive::signature(&self.parts)
+            .and_then(|(label, active, hint, at)| Some((label, active, hint, self.spot(at)?)));
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (
             self.parts.prompt.grepping(),

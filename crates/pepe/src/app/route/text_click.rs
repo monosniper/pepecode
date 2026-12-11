@@ -365,8 +365,6 @@ impl App {
 
     /// Колесо над текстом панели под указателем: прокрутка по вертикали и по горизонтали.
     pub(crate) fn wheel_text(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        // Текст сдвинется под указателем: подсказка о слове уже не о том.
-        self.hide_info();
         let (tab, active) = (self.pane_under(), self.parts.panes.active());
         if tab >= self.parts.panes.len() {
             return;

@@ -339,6 +339,19 @@ impl App {
         ]);
     }
 
+    /// Нажатие кнопки мыши или колесо: факт `Acted` и всё, что он вызвал.
+    pub(crate) fn acted_by(&mut self, input: super::InputKind) {
+        #[cfg(not(test))]
+        let mark = Mark;
+        #[cfg(test)]
+        let mark = super::harness::opened(None);
+        let acted = Fact::Acted { input };
+        self.run(vec![(
+            Step::Effect(Effect::Fact(acted, Audience::All)),
+            mark,
+        )]);
+    }
+
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.
     pub(crate) fn send(&mut self, msg: impl Into<Msg>) {
         #[cfg(not(test))]

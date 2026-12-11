@@ -72,7 +72,7 @@ impl Session {
             return;
         };
         let current = self.root.clone();
-        match answer {
+        match *answer {
             PopupAnswer::Chosen { item, .. } => match self.asked.take(ticket) {
                 Some(Asked::Projects { roots, .. }) => match roots.get(item) {
                     Some(root) => self.switch(root.clone(), fx),

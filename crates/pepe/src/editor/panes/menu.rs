@@ -41,7 +41,7 @@ impl Panes {
         let Answer::Popup(answer) = answer else {
             return;
         };
-        let item = match answer {
+        let item = match *answer {
             PopupAnswer::Chosen { item, .. } => item,
             PopupAnswer::Forget(_) | PopupAnswer::Filter(_) => {
                 self.asked.get(ticket);

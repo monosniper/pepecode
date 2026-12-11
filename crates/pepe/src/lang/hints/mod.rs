@@ -1,26 +1,33 @@
 //! Подсказки: копии открытых текстов, подсказка у слова под указателем, подсказка
 //! параметров, докблоки и подсказки в коде, фразы дополнения, структура файлов для крошек;
-//! вход - факты.
+//! вход - сообщения (указатель, клавиши, ответы серверов) и факты.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
-use crate::app::ask::Never;
-use crate::app::{Cx, Fact, Fx};
+use lsp_types::{Hover, SignatureHelp};
+use pepe_core::Cursor;
+
+use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::{Cx, Fact, Fx, Part};
 use crate::editor::texts::msg::{Caret, CaretCause, Doc, Held};
 use crate::lang::{
     hints::{
         completion::PhraseCache,
         crumbs::FileSymbols,
-        hover::{HoverState, Info, WordSpan},
+        hover::{HoverState, lines, markdown},
         known::Known,
-        signature::{Call, SignatureAnchor},
+        msg::{Call, HintsMsg, Info},
+        signature::SignatureAnchor,
     },
-    syntax::follow,
+    syntax::{Language, follow},
 };
+use crate::lsp::language_servers::Servers;
+use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg, Why, WordSpan};
 use crate::viewers::ViewKind;
 
 pub(crate) mod completion;
@@ -30,13 +37,23 @@ pub(crate) mod docs;
 pub(crate) mod hover;
 pub(crate) mod inlays;
 pub(crate) mod known;
-mod msg;
+pub(crate) mod msg;
 pub(crate) mod signature;
+
+/// О чём вопрос серверам.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Asked {
+    Info,
+    Signature,
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct Hints {
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`).
     docs: HashMap<PathBuf, Held>,
+    /// Показанный текст с клавишами (копия `Shown`) и его курсор (копия `Caret`).
+    shown: Option<PathBuf>,
+    caret: Option<Caret>,
     /// Докблоки и подсказки в коде открытых файлов.
     known: HashMap<PathBuf, Known>,
     /// Подсказка у слова под указателем: когда показать и что показано.
@@ -47,6 +64,9 @@ pub(crate) struct Hints {
     signature: Option<SignatureAnchor>,
     /// Структура открытых файлов от серверов: хлебные крошки.
     symbols: HashMap<PathBuf, FileSymbols>,
+    /// Вопросы серверам и последний вопрос каждого вида: ответ на прежний отброшен.
+    asked: Pending<Asked>,
+    latest: (Option<Ticket>, Option<Ticket>),
 }
 
 impl Hints {
@@ -92,10 +112,19 @@ impl Hints {
         }
     }
 
-    /// Курсор показанного текста сменился: видна подсказка параметров его файла - вопрос
-    /// серверу заново (не при прокрутке: курсор на месте); набор - дополнение и знак вызова
-    /// языка текста, стирание - открытое дополнение сужается.
-    fn caret_moved(&self, caret: &Caret, fx: &mut Fx<Self>) {
+    /// Копия показанного текста.
+    fn shown_doc(&self) -> Option<&Held> {
+        self.docs.get(self.shown.as_ref()?)
+    }
+
+    /// Курсор показанного текста сменился: набор - дополнение, затем подсказка параметров:
+    /// видимая подсказка его файла спрашивается заново (не при прокрутке: курсор на месте),
+    /// иначе знак набора в тексте языка спрашивает её; прокрутка гасит подсказку у слова.
+    fn caret_moved(&mut self, caret: &Caret, fx: &mut Fx<Self>) {
+        self.caret = Some(caret.clone());
+        if matches!(caret.cause, CaretCause::Scroll) && self.hide_hover() {
+            fx.redraw();
+        }
         let signed = (self.signature.as_ref()).is_some_and(|shown| shown.file == caret.path);
         let moved = signed && !matches!(caret.cause, CaretCause::Scroll);
         let typed = match &caret.cause {
@@ -103,23 +132,168 @@ impl Hints {
             _ => None,
         };
         let language = (self.docs.get(&caret.path)).and_then(|held| held.doc.language);
-        let call = typed.clone().flatten().filter(|_| language.is_some());
-        if moved || call.is_some() {
-            // мост: Т9а
-            fx.legacy("подсказка параметров", move |app| {
-                if moved {
-                    app.ask_signature(Call::Moved);
-                }
-                if let Some(call) = call {
-                    app.signature_typed(&call);
-                }
-            });
-        }
+        let last = (typed.clone().flatten())
+            .and_then(|typed| typed.chars().last())
+            .filter(|_| language.is_some());
         if let Some(typed) = typed {
             // мост: Т9б
             fx.legacy("дополнение", move |app| {
                 app.complete(typed.as_deref())
             });
+        }
+        match (moved, last) {
+            (true, _) => self.ask_signature(Call::Moved, fx),
+            (false, Some(last)) => self.ask_signature(Call::Typed(last), fx),
+            (false, None) => {}
+        }
+    }
+
+    /// Указатель двинулся (C11 шаг 1): над карточкой видимой подсказки - ничего; иначе слово
+    /// под ним в поддержанном показанном тексте при `calm` - о нём спросят по сроку.
+    /// `true` - видимая подсказка погасла.
+    fn pointer(
+        &mut self,
+        pointed: Option<Cursor>,
+        (calm, over_card): (bool, bool),
+        now: Instant,
+    ) -> bool {
+        if self.hint.info.is_some() && over_card {
+            return false;
+        }
+        let text = self.shown_doc().filter(|held| held.doc.supported && calm);
+        let word = pointed.zip(text).and_then(|(at, held)| {
+            let (start, end) = held.doc.snapshot.word_at(at.line, at.column)?;
+
+            Some(WordSpan {
+                line: at.line,
+                start,
+                end,
+            })
+        });
+
+        self.hover_moved(word, now)
+    }
+
+    /// Вопрос серверам о показанном тексте: место `at`, вид `kind`; `scan` - только серверу,
+    /// закончившему скан. Текста нет, он не поддержан или без языка - `false`.
+    fn ask(
+        &mut self,
+        at: Cursor,
+        (kind, asked): (Kind, Asked),
+        scan: bool,
+        fx: &mut Fx<Self>,
+    ) -> bool {
+        let found = (self.shown_doc())
+            .filter(|held| held.doc.supported)
+            .and_then(|held| Some((held.doc.parsed_as()?, held.doc.snapshot.clone())));
+        let Some((language, text)) = found else {
+            return false;
+        };
+        let question = Box::new(Question::of(text, language, kind, at));
+        let (ticket, asker) = fx.ask::<Servers>();
+        fx.to(ServersMsg::Ask {
+            question,
+            scan,
+            asker,
+        });
+        self.asked.wait(ticket, asked);
+        match asked {
+            Asked::Info => self.latest.0 = Some(ticket),
+            Asked::Signature => self.latest.1 = Some(ticket),
+        }
+
+        true
+    }
+
+    /// Подсказка параметров у курсора показанного текста (C11 шаги 12, 13): выделения нет,
+    /// текст поддержан и с языком - вопрос серверам, иначе подсказка гаснет.
+    fn ask_signature(&mut self, call: Call, fx: &mut Fx<Self>) {
+        let caret = (self.caret.as_ref())
+            .filter(|caret| self.shown.as_ref() == Some(&caret.path) && caret.selection.is_none())
+            .map(|caret| caret.caret);
+        let asked = caret
+            .is_some_and(|at| self.ask(at, (Kind::Signature(call), Asked::Signature), false, fx));
+        if !asked && self.hide_signature() {
+            fx.redraw();
+        }
+    }
+
+    /// Ответ серверов по билету `ticket`: ответ не на последний вопрос своего вида отброшен.
+    fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, fx: &mut Fx<Self>) {
+        let Some(asked) = self.asked.take(ticket) else {
+            return;
+        };
+        let latest = match asked {
+            Asked::Info => self.latest.0,
+            Asked::Signature => self.latest.1,
+        };
+        let crate::app::Answer::Servers(answer) = answer else {
+            return;
+        };
+        if latest != Some(ticket) {
+            return;
+        }
+        match *answer {
+            ServersAnswer::Info(word, hover) => self.answered_info(word, hover, fx),
+            ServersAnswer::Signature(at, help) => self.answered_signature(at, help, fx),
+            ServersAnswer::Refused(why)
+                if asked == Asked::Signature && why != Why::NotTrigger && self.hide_signature() =>
+            {
+                fx.redraw();
+            }
+            _ => {}
+        }
+    }
+
+    /// Ответ о слове `word` файла `file` в тексте `revision` (C11 шаг 3): о показанной копии и
+    /// не пустой - строки подсказки раскладывает поток "подсказка".
+    fn answered_info(
+        &mut self,
+        (file, revision, word): (PathBuf, u64, WordSpan),
+        hover: Option<Hover>,
+        fx: &mut Fx<Self>,
+    ) {
+        let fresh = (self.shown_doc())
+            .is_some_and(|held| held.doc.path == file && held.doc.revision == revision);
+        let text = hover.map(|hover| markdown(hover.contents));
+        let Some(text) = text.filter(|text| fresh && !text.trim().is_empty()) else {
+            return;
+        };
+        let (id, language) = (self.hint.hover_request, Language::of(&file));
+        let lost = HintsMsg::HoverReady {
+            id,
+            info: Info {
+                file: file.clone(),
+                word,
+                lines: Arc::from([]),
+            },
+        };
+        let job = move || {
+            let lines = lines(&text, language).into();
+
+            HintsMsg::HoverReady {
+                id,
+                info: Info { file, word, lines },
+            }
+        };
+        fx.background("подсказка", job, lost);
+    }
+
+    /// Ответ о параметрах у места `at` файла `file` в тексте `revision` (C11 шаг 14): о нынешнем
+    /// курсоре показанной копии - подсказка (без вызова - гаснет).
+    fn answered_signature(
+        &mut self,
+        (file, revision, at): (PathBuf, u64, Cursor),
+        help: Option<SignatureHelp>,
+        fx: &mut Fx<Self>,
+    ) {
+        let here = (self.caret.as_ref()).is_some_and(|caret| {
+            (&caret.path, caret.revision, caret.caret) == (&file, revision, at)
+                && self.shown.as_ref() == Some(&file)
+        });
+        if here {
+            self.show_signature(file, at, help);
+            fx.redraw();
         }
     }
 }
@@ -128,16 +302,37 @@ impl Hints {
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
 impl crate::app::Component for Hints {
-    const PART: crate::app::Part = crate::app::Part::Hints;
-    type Msg = crate::app::Silent<Self>;
+    const PART: Part = Part::Hints;
+    type Msg = HintsMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, _: &mut Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: HintsMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let shown = match msg {
+            HintsMsg::Pointer {
+                pointed,
+                calm,
+                over_card,
+            } => self.pointer(pointed, (calm, over_card), cx.now),
+            HintsMsg::HoverReady { id, info } => self.hover_ready(id, info),
+            HintsMsg::Signature(call) => {
+                self.ask_signature(call, fx);
+                false
+            }
+            HintsMsg::HideSignature => self.hide_signature(),
+            HintsMsg::TurnSignature(step) => self.turn_signature(step),
+            HintsMsg::Answered(ticket, answer) => {
+                self.answered(ticket, answer, fx);
+                false
+            }
+        };
+        if shown {
+            fx.redraw();
+        }
     }
 
-    /// Копии текстов; закрытый текст: известное о нём забыто; курсор - подсказка параметров
-    /// и дополнение; клавиша гасит подсказку у слова.
+    /// Копии текстов, показа и курсора; закрытый текст: известное о нём забыто; курсор -
+    /// дополнение и подсказка параметров; клавиша гасит подсказку у слова; сброшен сервер -
+    /// его билеты забыты.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Opened(doc) => self.changed(doc, &[], fx),
@@ -151,15 +346,18 @@ impl crate::app::Component for Hints {
                 for (doc, _) in fresh {
                     self.changed(doc, &[], fx);
                 }
+                self.caret = state.caret.clone();
             }
             Fact::Closed { path, .. } => {
                 self.forget_file(path);
                 fx.redraw();
             }
+            Fact::Shown { path, .. } => self.shown = path.clone(),
             Fact::Caret(caret) => self.caret_moved(caret, fx),
             Fact::Acted {
                 input: crate::app::InputKind::Key,
             } if self.hide_hover() => fx.redraw(),
+            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
@@ -176,8 +374,8 @@ impl crate::app::Component for Hints {
         }
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, _: &mut Fx<Self>) {}
@@ -187,18 +385,25 @@ impl crate::app::Component for Hints {
         self.hint.hover_deadline.map(|at| (at, HOVER_DEADLINE))
     }
 
+    /// Указатель постоял на слове: вопрос о нём серверу, закончившему скан (C11 шаг 2).
     fn on_deadline(&mut self, now: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
         if self.hint.hover_deadline.take_if(|at| *at <= now).is_some()
             && let Some(word) = self.hint.hovered_word
         {
-            fx.push(crate::app::Effect::AskHover(word));
+            let at = Cursor {
+                line: word.line,
+                column: word.start,
+            };
+            self.ask(at, (Kind::Info(word), Asked::Info), true, fx);
         }
     }
 
-    /// Подсказки у слова и параметров гаснут, копии текстов забыты (`Resynced` вернёт копии);
-    /// известное о тексте остаётся.
+    /// Подсказки у слова и параметров гаснут, вопросы серверам забыты, копии текстов, показа и
+    /// курсора забыты (повтор вернёт их); известное о тексте остаётся.
     fn reset_after_panic(&mut self) {
         (self.hint, self.signature) = (Default::default(), None);
+        (self.asked, self.latest) = Default::default();
+        (self.shown, self.caret) = (None, None);
         self.docs.clear();
     }
 }

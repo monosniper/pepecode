@@ -3,7 +3,7 @@
 //! (`Parse`: цвета, токены, свёртки; разбор - своим потоком подсветки, ответ
 //! `ParseMsg::Highlighted`; `Nav`, `Hints`, `Diag`, `Vcs`: знаки, подсказки в коде, замечания,
 //! авторы строк; `Servers`: текст серверу), `Fact::Caret` -> `Hints`: дополнение (мост Т9б),
-//! знак вызова (мост Т9а).
+//! знак вызова - вопрос `Servers` о параметрах (без сервера - отказ сразу).
 
 #[cfg(test)]
 mod tests {
@@ -26,7 +26,6 @@ mod tests {
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("подсказка параметров")
     /// - legacy("дополнение")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
@@ -36,8 +35,9 @@ mod tests {
     - fact(Texts, "Edited")
       - spawn(Parse, "подсветка")
     - fact(Texts, "Caret")
-      - legacy("подсказка параметров")
       - legacy("дополнение")
+      - to(Hints, Servers, "Ask")
+        - to(Servers, Hints, "Answered")
 - reply(Parse, "Highlighted")
 "#;
 
