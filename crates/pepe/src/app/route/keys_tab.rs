@@ -1,6 +1,7 @@
 //! Маршрутизация к вкладке "Клавиши" экрана настроек: нажатие и щелчок - команде `Chrome`,
 //! её шаг - записи файла настроек, окошку, буферу обмена, прокрутке.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use crate::{
     app::{App, PasteTarget, command},
     chrome::{
@@ -59,7 +60,9 @@ impl App {
             }
             KeysStep::Store(values, notice) => {
                 self.send(ConfigMsg::Store(values));
-                notice.into_iter().for_each(|notice| self.done(notice));
+                notice
+                    .into_iter()
+                    .for_each(|notice| self.send(NoticeMsg::Done(notice)));
                 self.redraw();
             }
             KeysStep::AskResetAll(count) => {
@@ -73,7 +76,9 @@ impl App {
             KeysStep::Section(section) => self.open_setup(section),
             KeysStep::Close => self.close_setup(),
             KeysStep::Copy(cut, text) => self.keys_copy(cut, text),
-            KeysStep::Paste if self.parts.board.busy() => self.show_notice(CLIPBOARD_BUSY.into()),
+            KeysStep::Paste if self.parts.board.busy() => {
+                self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into()))
+            }
             KeysStep::Paste => drop(self.parts.board.ask_paste(PasteTarget::Keys)),
         }
     }
@@ -300,7 +305,7 @@ mod tests {
             Some("Ctrl+P, Ctrl+B".to_owned())
         )));
         assert_eq!(
-            app.parts.notice.text(),
+            crate::app::tests::notice(&app),
             Some("Ctrl+B снято с \"Перейти к определению\"")
         );
     }

@@ -80,7 +80,7 @@ mod tests {
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
     - to(Цикл, Panes, "Cover")
-    - to(Цикл, Busy, "Start")
+    - to(Цикл, Busy, "Begin")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")

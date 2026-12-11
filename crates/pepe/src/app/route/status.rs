@@ -1,100 +1,14 @@
-//! Маршрутизация к строке статуса и кнопкам-переключателям.
+//! Маршрутизация к кнопкам-переключателям и меню правой кнопки.
 
 use crate::{
     app::App,
-    chrome::{
-        status::{BackgroundWork, PanelHead},
-        toggle_buttons::{OpenOverlay, Source, closes, source_under},
-    },
+    chrome::toggle_buttons::{OpenOverlay, Source, closes, source_under},
     editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
     files::msg::FilesMsg,
     paint::WelcomeSpot,
-    paint::{Target, Tone, Zone},
+    paint::{Target, Zone},
     project::welcome::Project,
-    text::{Text, t},
 };
-
-impl App {
-    /// Высота шапки панели файлов: без проекта шапки нет.
-    pub(crate) fn head_height(&self, scale: f32) -> usize {
-        match self.parts.files.has_project() {
-            true => crate::paint::footer_height(scale),
-            false => 0,
-        }
-    }
-
-    /// Шапка панели файлов: дерево проекта и, в окне просмотра, изменённые файлы; над списком
-    /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта
-    /// шапки нет.
-    pub(crate) fn head(&self) -> PanelHead {
-        if !self.parts.files.has_project() {
-            return PanelHead::default();
-        }
-        let files = (t(Text::Files).to_owned(), None);
-        let reviewed = self.parts.review.label().is_some() && self.parts.review.base().is_some();
-        let second = match reviewed {
-            true => (
-                t(Text::Changes).to_owned(),
-                Some(self.parts.review.reviewed_files()),
-            ),
-            false => (
-                t(Text::List).to_owned(),
-                Some(self.parts.prompt.hits().len()),
-            ),
-        };
-        let segments = match reviewed || self.parts.prompt.listing() {
-            true => vec![files, second],
-            false => vec![files],
-        };
-
-        PanelHead {
-            segments,
-            on: usize::from(self.parts.prompt.listing()),
-            add: !reviewed && !self.parts.prompt.listing(),
-        }
-    }
-
-    /// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр кольца.
-    pub(crate) fn job(&self) -> Option<(String, Option<u64>, usize)> {
-        let (work, _) = self.parts.busy.shown()?;
-        let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
-        let percent = self.parts.lsp.indexed().filter(|_| indexing);
-        let turn = self
-            .parts
-            .busy
-            .spinner_frame()
-            .map_or(0, |(frame, _)| frame);
-
-        Some((work.label().to_owned(), percent, turn))
-    }
-}
-
-impl App {
-    /// Началась фоновая работа: её подпись стоит в строке статуса, пока не придёт её событие.
-    pub(crate) fn begin(&mut self, work: BackgroundWork) {
-        self.send(crate::chrome::busy::msg::BusyMsg::Start(work));
-    }
-
-    /// Показывает сообщение в строке статуса до следующего действия и пишет его в лог.
-    pub(crate) fn show_notice(&mut self, notice: String) {
-        self.notify(notice, Tone::Plain);
-    }
-
-    /// Сообщает об отказе или ошибке: красным со значком.
-    pub(crate) fn fail(&mut self, notice: String) {
-        self.notify(notice, Tone::Error);
-    }
-
-    /// Сообщает о сделанном: с галочкой.
-    pub(crate) fn done(&mut self, notice: String) {
-        self.notify(notice, Tone::Done);
-    }
-
-    pub(crate) fn notify(&mut self, notice: String, tone: Tone) {
-        self.parts.notice.show(notice, tone);
-        self.redraw();
-    }
-}
 
 impl App {
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.

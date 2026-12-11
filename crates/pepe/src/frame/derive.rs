@@ -5,9 +5,11 @@
 use pepe_ui::keys::{Act, Context};
 
 use crate::app::{Parts, component::Screen};
+use crate::chrome::status::{BackgroundWork, PanelHead};
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
+use crate::text::{Text, t};
 use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -347,4 +349,43 @@ pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
             _ => (hit.label.clone(), None),
         })
         .collect()
+}
+
+/// Шапка панели файлов: дерево проекта и, в окне просмотра, изменённые файлы; над списком
+/// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта шапки
+/// нет.
+pub(crate) fn panel_head(parts: &Parts) -> PanelHead {
+    if !parts.files.has_project() {
+        return PanelHead::default();
+    }
+    let files = (t(Text::Files).to_owned(), None);
+    let reviewed = parts.review.label().is_some() && parts.review.base().is_some();
+    let second = match reviewed {
+        true => (
+            t(Text::Changes).to_owned(),
+            Some(parts.review.reviewed_files()),
+        ),
+        false => (t(Text::List).to_owned(), Some(parts.prompt.hits().len())),
+    };
+    let listing = parts.prompt.listing();
+    let segments = match reviewed || listing {
+        true => vec![files, second],
+        false => vec![files],
+    };
+
+    PanelHead {
+        segments,
+        on: usize::from(listing),
+        add: !reviewed && !listing,
+    }
+}
+
+/// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр знака.
+pub(crate) fn job(parts: &Parts) -> Option<(String, Option<u64>, usize)> {
+    let (work, _) = parts.busy.shown()?;
+    let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
+    let percent = parts.lsp.indexed().filter(|_| indexing);
+    let turn = (parts.busy.spinner_frame()).map_or(0, |(frame, _)| frame);
+
+    Some((work.label().to_owned(), percent, turn))
 }

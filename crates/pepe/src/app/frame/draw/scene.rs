@@ -73,7 +73,7 @@ impl App {
         let setup = self.setup_scene();
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
-            self.head(),
+            crate::frame::derive::panel_head(&self.parts),
             self.parts.review.authors(self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;

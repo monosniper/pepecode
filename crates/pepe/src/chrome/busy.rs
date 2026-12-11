@@ -14,9 +14,9 @@ const SPIN: Duration = Duration::from_millis(120);
 
 #[derive(Debug, Default)]
 pub(crate) struct Busy {
-    /// Работа, которая идёт сейчас, время её начала и заказчик (у старого пути его нет):
-    /// первая показана в строке статуса.
-    work: Vec<(BackgroundWork, Instant, Option<By>)>,
+    /// Работа, которая идёт сейчас, время её начала и заказчик: первая показана в строке
+    /// статуса.
+    work: Vec<(BackgroundWork, Instant, By)>,
     /// С какого времени идёт хоть какая-то работа: по нему вращается знак.
     pub(super) since: Option<Instant>,
     /// Нарисованный кадр знака работы.
@@ -26,11 +26,11 @@ pub(crate) struct Busy {
 impl Busy {
     /// Работа идёт: время, с которого она идёт без перерыва, ставится при её начале; знак
     /// начинает с первого кадра.
-    fn mark_start(&mut self) {
+    fn mark_start(&mut self, now: Instant) {
         if self.is_empty() {
             (self.since, self.drawn_spinner_frame) = (None, None);
         } else if self.since.is_none() {
-            self.since = Some(Instant::now());
+            self.since = Some(now);
         }
     }
 
@@ -43,51 +43,48 @@ impl Busy {
         self.since
     }
 
-    pub(crate) fn start(&mut self, work: BackgroundWork) {
-        self.work.push((work, Instant::now(), None));
-        self.mark_start();
-    }
-
-    fn begin(&mut self, work: BackgroundWork, by: By) {
-        self.work.push((work, Instant::now(), Some(by)));
-        self.mark_start();
+    fn begin(&mut self, work: BackgroundWork, by: By, now: Instant) {
+        self.work.push((work, now, by));
+        self.mark_start(now);
     }
 
     /// Кончилась одна работа `work` заказчика `by`.
-    fn end(&mut self, work: BackgroundWork, by: By) {
-        let at = (self.work.iter()).position(|&(known, _, of)| known == work && of == Some(by));
+    fn end(&mut self, work: BackgroundWork, by: By, now: Instant) {
+        let at = (self.work.iter()).position(|&(known, _, of)| known == work && of == by);
         if let Some(at) = at {
             self.work.remove(at);
         }
-        self.mark_start();
+        self.mark_start(now);
     }
 
     /// Заказчик `part` сброшен: его работы гаснут; `true` - такие шли.
-    fn drop_by(&mut self, part: crate::app::Part) -> bool {
+    fn drop_by(&mut self, part: crate::app::Part, now: Instant) -> bool {
         let before = self.work.len();
-        (self.work).retain(|(_, _, by)| !by.is_some_and(|by| by.is(part)));
-        self.mark_start();
+        (self.work).retain(|(_, _, by)| !by.is(part));
+        self.mark_start(now);
 
         self.work.len() != before
     }
 
-    /// Закончилась одна работа `work`; `false` - такой не шло.
+    /// Закончилась одна работа `work` любого заказчика (событие потока старого пути); `false` -
+    /// такой не шло.
     pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
         let at = self.work.iter().position(|&(known, ..)| known == work);
         let finished = at.map(|at| self.work.remove(at)).is_some();
-        self.mark_start();
+        self.mark_start(Instant::now());
 
         finished
     }
 
-    /// Работа `work` идёт (`on`) или нет; идущая сохраняет время начала.
-    pub(crate) fn set(&mut self, work: BackgroundWork, on: bool) {
+    /// Работа `work` заказчика `by` идёт (`on`) или нет; идущая сохраняет время начала.
+    fn set(&mut self, work: BackgroundWork, on: bool, by: By, now: Instant) {
+        let known = |&(known, _, of): &(BackgroundWork, Instant, By)| known == work && of == by;
         match on {
-            true if !self.has(work) => self.start(work),
+            true if !self.work.iter().any(known) => self.begin(work, by, now),
             true => {}
-            false => self.work.retain(|&(known, ..)| known != work),
+            false => self.work.retain(|item| !known(item)),
         }
-        self.mark_start();
+        self.mark_start(now);
     }
 
     pub(crate) fn has(&self, work: BackgroundWork) -> bool {
@@ -127,12 +124,11 @@ impl Busy {
 }
 
 impl Busy {
-    fn receive(&mut self, message: BusyMsg, fx: &mut Fx<Busy>) {
+    fn receive(&mut self, message: BusyMsg, now: Instant, fx: &mut Fx<Busy>) {
         match message {
-            BusyMsg::Begin { work, by } => self.begin(work, by),
-            BusyMsg::End { work, by } => self.end(work, by),
-            BusyMsg::Start(work) => self.start(work),
-            BusyMsg::Set(work, on) => self.set(work, on),
+            BusyMsg::Begin { work, by } => self.begin(work, by, now),
+            BusyMsg::End { work, by } => self.end(work, by, now),
+            BusyMsg::Set { work, on, by } => self.set(work, on, by, now),
         }
         fx.redraw();
     }
@@ -146,14 +142,14 @@ impl crate::app::Component for Busy {
     type Msg = BusyMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.receive(msg, fx);
+    fn handle(&mut self, msg: Self::Msg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.receive(msg, cx.now, fx);
     }
 
     /// Сброшенный заказчик: его работы гаснут.
-    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         if let Fact::Reset(part) = fact
-            && self.drop_by(*part)
+            && self.drop_by(*part, cx.now)
         {
             fx.redraw();
         }
@@ -177,8 +173,12 @@ impl crate::app::Component for Busy {
         Some((since + SPIN * drawn as u32, SPIN_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.drawn_spinner_frame = self.spinner_frame().map(|(frame, _)| frame);
+    /// Кадр знака - по часам доставки, не по настоящим: обвязка сценариев двигает свои.
+    fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        let since = self.since.filter(|_| !self.is_empty());
+        self.drawn_spinner_frame = since.map(|since| {
+            (now.saturating_duration_since(since).as_millis() / SPIN.as_millis()) as usize
+        });
         fx.redraw();
     }
 
@@ -191,21 +191,77 @@ impl crate::app::Component for Busy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
 
+    /// Работу снимает только её заказчик; снятая и начатая заново встаёт в конец.
     #[test]
-    fn shown_work_keeps_its_own_start() {
-        let mut busy = Busy::default();
-        busy.start(BackgroundWork::Indexing);
-        busy.work[0].1 -= std::time::Duration::from_secs(300);
-        busy.set(BackgroundWork::Indexing, true);
-        busy.start(BackgroundWork::Saving);
-        assert_eq!(busy.spent(BackgroundWork::Indexing), 300);
-        // Снятая и начатая заново индексация встаёт в конец с новым временем начала.
-        busy.set(BackgroundWork::Indexing, false);
-        busy.start(BackgroundWork::Indexing);
-        assert_eq!(busy.shown(), Some((BackgroundWork::Saving, 0)));
-        assert!(busy.finish(BackgroundWork::Saving));
-        assert!(!busy.finish(BackgroundWork::Saving));
-        assert_eq!(busy.shown(), Some((BackgroundWork::Indexing, 0)));
+    fn works_end_only_by_their_own_customer() {
+        let steps = |h: &mut Harness| {
+            let (servers, need) = (h.by(Part::Servers), h.by(Part::Need));
+            let (indexing, saving) = (BackgroundWork::Indexing, BackgroundWork::Saving);
+            let set = |on, by| BusyMsg::Set {
+                work: indexing,
+                on,
+                by,
+            };
+            h.send(Part::Servers, set(true, servers));
+            h.send(Part::Servers, set(true, servers));
+            h.send(
+                Part::Need,
+                BusyMsg::Begin {
+                    work: saving,
+                    by: need,
+                },
+            );
+            h.send(Part::Servers, set(false, servers));
+            h.send(Part::Servers, set(true, servers));
+            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            h.send(
+                Part::Servers,
+                BusyMsg::End {
+                    work: saving,
+                    by: servers,
+                },
+            );
+            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            h.send(
+                Part::Need,
+                BusyMsg::End {
+                    work: saving,
+                    by: need,
+                },
+            );
+            assert_eq!(h.view::<Busy>().shown(), Some((indexing, 0)));
+            h.send(Part::Servers, set(false, servers));
+        };
+        let h = scenario!(Busy, scene: |s: Scene| s, steps: steps);
+        assert!(h.view::<Busy>().is_empty());
+    }
+
+    /// `Busy` упал на начале работы: знаков нет, работы идут, их `End` игнорируется.
+    #[test]
+    fn reset_after_panic_on_begin_keeps_the_works() {
+        let fall = |h: &mut Harness| {
+            let by = h.by(Part::Texts);
+            h.panic_in(Part::Busy, Step::Msg("Begin"));
+            h.send(
+                Part::Texts,
+                BusyMsg::Begin {
+                    work: BackgroundWork::Opening,
+                    by,
+                },
+            );
+            let by = h.by(Part::Texts);
+            h.send(
+                Part::Texts,
+                BusyMsg::End {
+                    work: BackgroundWork::Opening,
+                    by,
+                },
+            );
+        };
+        let h = scenario!(Busy, scene: |s: Scene| s, steps: fall);
+        assert_eq!(h.view::<Busy>().shown(), None);
+        h.copies_agree();
     }
 }

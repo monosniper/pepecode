@@ -161,7 +161,18 @@ impl App {
                 self.send(crate::files::disk::msg::DiskMsg::Answer(button));
             }
             paint::Target::Modal(_) => {}
-            paint::Target::Notice => self.open_log(),
+            // Сообщение о внутренней ошибке: журнал открывается вкладкой.
+            paint::Target::Notice => {
+                if let Some(state) = crate::platform::state() {
+                    let path = state.join("pepe.log");
+                    let how = crate::editor::texts::msg::How::default();
+                    self.send(TextsMsg::Open {
+                        path,
+                        at: None,
+                        how,
+                    });
+                }
+            }
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
             paint::Target::Crumb(part) => self.crumb_clicked(part),
             _ => return false,

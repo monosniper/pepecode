@@ -819,7 +819,8 @@ impl crate::app::Component for Servers {
             BackgroundWork::Indexing,
             BackgroundWork::Referencing,
         ] {
-            fx.to(BusyMsg::Set(work, now == Some(work)));
+            let (on, by) = (now == Some(work), fx.by());
+            fx.to(BusyMsg::Set { work, on, by });
         }
         fx.redraw();
     }

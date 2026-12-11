@@ -251,7 +251,10 @@ mod tests {
         settle(&mut app, &events);
         assert!(home.exists() && !moved.exists());
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), home);
-        assert_eq!(app.parts.notice.text(), Some("отменено: перенос a.rs"));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some("отменено: перенос a.rs")
+        );
         app.undo_files(false);
         settle(&mut app, &events);
         assert!(moved.exists());
@@ -264,7 +267,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&home).unwrap(), "new");
         assert_eq!(app.parts.file_ops.history.undo.len(), 1);
         app.undo_files(false);
-        assert_eq!(app.parts.notice.text(), Some("в дереве повторять нечего"));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some("в дереве повторять нечего")
+        );
     }
 
     #[test]
@@ -298,7 +304,7 @@ mod tests {
         settle(&mut app, &events);
         assert!(copy.exists());
         assert_eq!(
-            app.parts.notice.text(),
+            crate::app::tests::notice(&app),
             Some("не отменено: копирование a.rs: a.rs изменён с тех пор")
         );
     }

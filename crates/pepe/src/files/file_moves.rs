@@ -501,7 +501,7 @@ mod tests {
         assert!(app.parts.file_ops.cut().is_empty());
         app.paste_files();
         assert_eq!(
-            app.parts.notice.text(),
+            crate::app::tests::notice(&app),
             Some("папку нельзя скопировать в неё саму")
         );
         // Без выбранной строки - в корень, где папка уже лежит: под именем копии.

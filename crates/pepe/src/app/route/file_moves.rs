@@ -1,5 +1,7 @@
 //! Маршрутизация к переносу файлов: протяжка в дереве, вырезание и вставка, отмена действий с файлами.
 
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -112,7 +114,11 @@ impl App {
         let panel = layout(&self.parts, window).panel;
         let row = f64::from(paint::row_height(scale) as u32);
         let page = self.tree_page();
-        let top = (panel.top + self.head_height(scale)) as f64;
+        let head = match self.parts.files.has_project() {
+            true => paint::footer_height(scale),
+            false => 0,
+        };
+        let top = (panel.top + head) as f64;
         let (x, y) = (
             self.parts.mouse.window().x,
             self.parts.mouse.window().y - top,
@@ -143,7 +149,7 @@ impl App {
             count,
             paste: &paste,
         };
-        self.show_notice(clipped.to_string());
+        self.send(NoticeMsg::Show(clipped.to_string()));
     }
 
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
@@ -154,7 +160,7 @@ impl App {
                 copy: &self.painter.key(pepe_ui::keys::Act::EditCopy),
                 cut: &self.painter.key(pepe_ui::keys::Act::EditCut),
             };
-            return self.show_notice(nothing.to_string());
+            return self.send(NoticeMsg::Show(nothing.to_string()));
         };
         let dir = self.parts.files.base();
         self.transfer(paths, dir, !cut);
@@ -164,7 +170,7 @@ impl App {
     /// пункты меню.
     pub(crate) fn transfer(&mut self, from: Vec<PathBuf>, dir: PathBuf, copy: bool) {
         match plan(&from, &dir, copy) {
-            Err(refusal) => self.show_notice(refusal.into()),
+            Err(refusal) => self.send(NoticeMsg::Show(refusal.into())),
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => self.relocate(Transfer { copy, jobs }),
         }
@@ -193,10 +199,12 @@ impl App {
                 |popup, fx| popup.ask(question, focus, ask, fx),
             );
         }
-        self.begin(match transfer.copy {
+        let work = match transfer.copy {
             true => BackgroundWork::Copying,
             false => BackgroundWork::Moving,
-        });
+        };
+        let by = crate::app::ask::by(crate::app::Part::FileOps);
+        self.send(BusyMsg::Begin { work, by });
         let Transfer { copy, jobs } = transfer;
         self.file(move || {
             let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
@@ -228,15 +236,15 @@ impl App {
                 .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(path))
         };
         let record = match self.parts.file_ops.pick_undo(back, dirty) {
-            Undo::Busy => return self.show_notice(t(Text::UndoBusy).into()),
+            Undo::Busy => return self.send(NoticeMsg::Show(t(Text::UndoBusy).into())),
             Undo::Empty => {
-                return self.show_notice(match back {
+                return self.send(NoticeMsg::Show(match back {
                     true => t(Text::NothingToUndo).into(),
                     false => t(Text::NothingToRedo).into(),
-                });
+                }));
             }
             Undo::Dirty(path) => {
-                return self.show_notice(Phrase::UnsavedIn(&name(&path)).to_string());
+                return self.send(NoticeMsg::Show(Phrase::UnsavedIn(&name(&path)).to_string()));
             }
             Undo::Run(record) => record,
         };
@@ -253,15 +261,17 @@ impl App {
         (self.parts.file_ops).undone(&what, ran.back, (ran.left, ran.inverse));
         let back = ran.back;
         match ran.failed {
-            Some(reason) => self.fail(
+            Some(reason) => self.send(NoticeMsg::Fail(
                 Phrase::NotDone {
                     back,
                     what: &what,
                     reason: &reason,
                 }
                 .to_string(),
-            ),
-            None => self.show_notice(Phrase::Done { back, what: &what }.to_string()),
+            )),
+            None => self.send(NoticeMsg::Show(
+                Phrase::Done { back, what: &what }.to_string(),
+            )),
         }
     }
 }

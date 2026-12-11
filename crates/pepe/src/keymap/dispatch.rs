@@ -14,6 +14,7 @@ use crate::{
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     guard::msg::GuardMsg,
+    history::msg::HistoryMsg,
     lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
@@ -483,6 +484,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::CodeNextChange) => return change(1, fx),
         Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
+        Some(Act::NavBack) => return walk(true, fx),
+        Some(Act::NavForward) => return walk(false, fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -522,7 +525,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 12] = [
+const EDITOR_OLD: [Act; 10] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -533,8 +536,6 @@ const EDITOR_OLD: [Act; 12] = [
     Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,
-    Act::NavBack,
-    Act::NavForward,
 ];
 
 /// Удержание клавиши их не повторяет.
@@ -543,6 +544,13 @@ const REPEATLESS: [Act; 3] = [
     Act::CodeImplementation,
     Act::CodeUsages,
 ];
+
+/// Шаг по истории переходов назад (`backward`) или вперёд.
+fn walk(backward: bool, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(HistoryMsg::Step { backward });
+
+    true
+}
 
 /// Страница вверх или вниз: курсор и область просмотра вместе; без окна - ничего.
 fn page(act: Act, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {

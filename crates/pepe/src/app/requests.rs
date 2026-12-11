@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use super::App;
-use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
     frame::derive,
@@ -40,20 +39,6 @@ impl App {
         match item {
             crate::paint::EmptyItem::File => self.ask(PromptKind::File),
             crate::paint::EmptyItem::Grep => self.ask(PromptKind::Grep),
-        }
-    }
-
-    /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
-    pub(crate) fn open_log(&mut self) {
-        if let Some(state) = crate::platform::state() {
-            self.acted();
-            let how = crate::editor::texts::msg::How::jump(self.records(), false);
-            let path = state.join("pepe.log");
-            self.send(TextsMsg::Open {
-                path,
-                at: None,
-                how,
-            });
         }
     }
 

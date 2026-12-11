@@ -1,5 +1,6 @@
 //! Маршрутизация к действиям с файлами: создание, переименование, корзина, итоги.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     fs,
     fs::OpenOptions,
@@ -70,7 +71,7 @@ impl App {
             .iter()
             .any(|editor| editor.is_dirty() && editor.buffer().path().starts_with(&path));
         if dirty {
-            return self.show_notice(Phrase::UnsavedIn(&name).to_string());
+            return self.send(NoticeMsg::Show(Phrase::UnsavedIn(&name).to_string()));
         }
         let question = crate::chrome::modal::trash(&path, dir);
         let ask = crate::chrome::modal::Ask::Trash(path);
@@ -437,7 +438,7 @@ impl App {
             .prompt
             .asking(&[PromptKind::Create, PromptKind::Rename])
         {
-            return self.fail(error);
+            return self.send(NoticeMsg::Fail(error));
         }
         self.parts.file_ops.name_error(Some(error));
         self.redraw();

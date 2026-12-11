@@ -463,10 +463,10 @@ impl App {
                     self.broadcast(Fact::Reset(part), Audience::All, Some(replay), mark)
                 }
                 Step::Effect(Effect::Redraw) if frame => Vec::new(),
-                Step::Effect(effect) => {
-                    let done = crate::infra::guard::catch(|| self.execute(effect, mark));
-                    done.unwrap_or_else(|| self.fell(vec![Fallen::OUTSIDE], mark))
-                }
+                Step::Effect(effect) => match crate::infra::guard::catch(|| self.execute(effect)) {
+                    Some(()) => Vec::new(),
+                    None => self.fell(vec![Fallen::OUTSIDE], mark),
+                },
                 Step::Legacy(_name, bridge) => {
                     #[cfg(test)]
                     let _open = super::harness::enter(mark, _name);
@@ -573,11 +573,23 @@ impl App {
             if self.fuse.panicked(Instant::now()) {
                 return Vec::new();
             }
-            self.fail(crate::infra::guard::NOTICE.into());
+            self.failed();
             steps.push((down.part.map_or(Step::Replay(None), Step::Reset), mark));
         }
 
         steps
+    }
+
+    /// Сообщение о сбое в строке статуса (3.10, п. 5): исполнитель отдаёт его `Notice` сам,
+    /// записи в трассе нет.
+    fn failed(&mut self) {
+        let failure =
+            crate::chrome::notice::msg::NoticeMsg::Fail(crate::infra::guard::NOTICE.into());
+        let mut cx = cx(self.around(), &mut self.painter);
+        if self.parts.deliver(failure.into(), &mut cx).is_err() {
+            log!("строка статуса упала на сообщении о сбое");
+        }
+        self.redraw();
     }
 
     /// Повтор после сброса `fallen`: упал владелец - его повтор всем (и работа - `Config`), упал
@@ -690,6 +702,19 @@ mod tests {
     use crate::chrome::{busy::Busy, busy::msg::BusyMsg, status::BackgroundWork};
     use crate::editor::pointer::Mouse;
 
+    /// Начало записи от имени `Disk`.
+    fn saving() -> BusyMsg {
+        BusyMsg::Begin {
+            work: BackgroundWork::Saving,
+            by: ask::by(Part::Disk),
+        }
+    }
+
+    fn begin(app: &mut App, work: BackgroundWork) {
+        let by = ask::by(Part::Disk);
+        app.send(BusyMsg::Begin { work, by });
+    }
+
     fn fall_in_mouse(app: &mut App) {
         app.within(
             |parts| &mut parts.mouse,
@@ -704,24 +729,27 @@ mod tests {
     #[test]
     fn panic_in_one_component_resets_it_and_leaves_the_others() {
         let (mut app, _events) = with_tab("a.rs", "fn main() {}");
-        app.begin(BackgroundWork::Saving);
+        begin(&mut app, BackgroundWork::Saving);
         fall_in_mouse(&mut app);
         // Запаниковавший компонент сброшен: картинку никто не тянет.
         assert!(!app.parts.mouse.panning());
         // Остальные не тронуты.
         assert!(app.parts.busy.has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
-        assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some(crate::infra::guard::NOTICE)
+        );
         assert!(!app.fuse.tripped());
         // Работа идёт дальше: следующее сообщение обрабатывается.
-        app.begin(BackgroundWork::Opening);
+        begin(&mut app, BackgroundWork::Opening);
         assert!(app.parts.busy.has(BackgroundWork::Opening));
     }
 
     #[test]
     fn panicking_router_command_resets_only_its_component() {
         let (mut app, _events) = with_tab("a.rs", "fn main() {}");
-        app.begin(BackgroundWork::Saving);
+        begin(&mut app, BackgroundWork::Saving);
         let shown = app.parts.panes.len();
         let done: Option<()> = command!(app.mouse, |mouse, fx| {
             mouse.start_panning();
@@ -778,7 +806,7 @@ mod tests {
         let (mut app, _events) = with_tab("a.rs", "");
         let now = Instant::now();
         app.parts.mouse.tip_due_by(Some(now));
-        app.begin(BackgroundWork::Saving);
+        begin(&mut app, BackgroundWork::Saving);
         let next = app.deadlines(now);
         assert!(next.is_some_and(|at| at > now));
         assert_eq!(app.deadlines(now), next);
@@ -788,7 +816,10 @@ mod tests {
     fn effects_keep_their_order_and_tickets_are_new() {
         let (mut app, _events) = with_tab("a.rs", "");
         let mut fx = Fx::<Busy>::new(0);
-        fx.to(BusyMsg::Start(BackgroundWork::Saving));
+        fx.to(BusyMsg::Begin {
+            work: BackgroundWork::Saving,
+            by: fx.by(),
+        });
         fx.redraw();
         fx.fact(Fact::Reset(Part::Mouse));
         let (first, _) = fx.ask::<Mouse>();
@@ -798,7 +829,7 @@ mod tests {
         assert_eq!(fx.by(), ask::by(Part::Busy));
         let kinds: Vec<&str> = (fx.steps.iter())
             .map(|step| match step {
-                Step::Effect(Effect::To(Msg::Busy(BusyMsg::Start(_)))) => "to",
+                Step::Effect(Effect::To(Msg::Busy(BusyMsg::Begin { .. }))) => "to",
                 Step::Effect(Effect::Redraw) => "redraw",
                 Step::Effect(Effect::Fact(Fact::Reset(Part::Mouse), Audience::All)) => "reset",
                 Step::Legacy(..) => "legacy",
@@ -816,12 +847,12 @@ mod tests {
         app.within(
             |parts| &mut parts.busy,
             |_, fx| {
-                let lost = BusyMsg::Start(BackgroundWork::Saving);
+                let lost = saving();
                 fx.background("проба отказа", || panic!("поток упал"), lost);
             },
         );
         let reply = events.recv_timeout(Duration::from_secs(10));
-        let lost = BusyMsg::Start(BackgroundWork::Saving);
+        let lost = saving();
         assert!(matches!(reply, Ok(Event::Reply(Msg::Busy(work))) if work == lost));
         assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     }
@@ -832,15 +863,17 @@ mod tests {
         app.within(
             |parts| &mut parts.busy,
             |_, fx| {
-                let job =
-                    |reply: Reply<Busy>| reply.last(BusyMsg::Set(BackgroundWork::Saving, true));
-                let lost = BusyMsg::Start(BackgroundWork::Opening);
+                let job = |reply: Reply<Busy>| reply.last(saving());
+                let lost = BusyMsg::End {
+                    work: BackgroundWork::Opening,
+                    by: ask::by(Part::Busy),
+                };
                 fx.stream("проба ответа", job, lost, Keep::JoinOnExit);
             },
         );
         app.fuse.join_threads();
         let replies: Vec<Event> = events.try_iter().collect();
-        let answer = BusyMsg::Set(BackgroundWork::Saving, true);
+        let answer = saving();
         assert!(matches!(&replies[..], [Event::Reply(Msg::Busy(work))] if *work == answer));
     }
 

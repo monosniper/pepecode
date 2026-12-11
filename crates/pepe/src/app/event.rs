@@ -109,14 +109,18 @@ pub enum ChromeEvent {
     ThreadPanicked(String),
 }
 
-/// Работа, которую закрывает событие `event`. У поиска одна подпись на три вида запросов,
-/// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
+/// Работа, которую закрывает событие потока старого пути `event`: снимает её цикл, пока
+/// владелец работы не пишет `BusyMsg::End` сам. У поиска одна подпись на три вида запросов, и
+/// каждый начатый получает ровно один ответ: число идущих поисков сходится.
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
-        Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
+        // мост: Т15б
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
+        // мост: Т12в
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
+        // мост: Т11б
         Event::Search(SearchEvent::Replaced(_)) => Some(BackgroundWork::Replacing),
+        // мост: Т6б
         Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
             copy: true,
             ..

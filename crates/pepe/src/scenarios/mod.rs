@@ -16,6 +16,8 @@ mod c29;
 mod c3;
 mod c30;
 mod c31;
+mod c32;
+mod c34;
 mod c4;
 mod c5;
 mod c8;
