@@ -76,10 +76,6 @@ impl Vcs {
         self.stale(None);
         self.status_soon();
         fx.fact(Fact::Resync);
-        // мост: Т7а
-        fx.legacy("ответы серверов устарели", |app| {
-            app.parts.lsp.stale(None)
-        });
     }
 
     /// Перемены на диске `batch`; `lost` - события потеряны: ответы git о изменённых файлах

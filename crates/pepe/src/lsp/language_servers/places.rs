@@ -9,9 +9,7 @@ use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
     notice::msg::NoticeMsg,
 };
-use crate::lang::syntax::Language;
 use crate::lsp::msg::{Question, ServersAnswer, Why};
-use crate::lsp::registry;
 use crate::text::Phrase;
 
 impl Servers {
@@ -82,20 +80,6 @@ impl Servers {
             (Some(fresh), true) => _ = self.freshers.insert(key, fresh),
             (Some(fresh), false) => gone(fresh, fx),
             (None, _) => {}
-        }
-    }
-
-    /// Сервер языка `language` готовится, если его некому готовить: без проекта, у выключенного
-    /// языка и уже готовящегося - ничего; сервер, который ставит редактор, - по ответу `Need`.
-    fn prepare(&mut self, language: Language, cx: &Cx, fx: &mut Fx<Servers>) {
-        let module = language.module();
-        if cx.root.is_none() || !cx.settings.languages[module] || self.waits(module) {
-            return;
-        }
-        let entry = registry::entry(module, &cx.settings.servers);
-        match &entry {
-            Some(entry) if entry.install != registry::Install::Nothing => self.need(language, fx),
-            _ => self.provide_command(module, Err(entry), fx),
         }
     }
 

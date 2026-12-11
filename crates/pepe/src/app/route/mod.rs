@@ -11,7 +11,6 @@ mod keys_tab;
 mod menu;
 mod pointer;
 mod project;
-mod servers;
 mod setup;
 mod setup_rows;
 mod status;
@@ -20,7 +19,7 @@ mod text;
 mod text_click;
 mod tree;
 
-use super::{App, ChromeEvent, LspEvent, ProjectEvent};
+use super::{App, ChromeEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
@@ -37,15 +36,6 @@ impl App {
             ProjectEvent::RescueFound(root, found) => {
                 self.project(Project::Rescue(Rescue::Found(root, found)));
             }
-        }
-    }
-
-    /// Событие языковых серверов: команда готова, ответ, сервер завершился.
-    pub(crate) fn on_lsp(&mut self, event: LspEvent) {
-        match event {
-            LspEvent::CommandReady(module, command) => self.provided(module, command),
-            LspEvent::Reply(id, message) => self.server_replied(id, message),
-            LspEvent::Stopped(id) => self.stopped(id),
         }
     }
 

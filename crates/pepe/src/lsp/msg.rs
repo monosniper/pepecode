@@ -28,6 +28,16 @@ pub(crate) enum ServersMsg {
     },
     /// Ответ `Need` о сервере языка.
     Answered(Ticket, crate::app::Answer),
+    /// Поток "сервер языка": команда сервера модуля `module` готова (`None` - сервера нет) или
+    /// не поставилась.
+    Provided {
+        module: usize,
+        command: Result<Option<Vec<std::ffi::OsString>>, String>,
+    },
+    /// Поток сервера с номером запуска `id`: его сообщение.
+    Reply { id: u64, message: Value },
+    /// Поток сервера с номером запуска `id`: сервер завершился.
+    Stopped { id: u64 },
 }
 
 impl Message for ServersMsg {

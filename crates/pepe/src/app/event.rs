@@ -11,8 +11,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 pub enum Event {
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
-    /// Языковые серверы.
-    Lsp(LspEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
@@ -29,16 +27,6 @@ pub enum ProjectEvent {
     SessionRead(session::Resume),
     /// Сохранённое после сбоя для проекта с этим корнем.
     RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
-}
-
-/// Языковые серверы.
-pub enum LspEvent {
-    /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
-    CommandReady(usize, Result<Option<crate::lsp::Program>, String>),
-    /// Ответ языкового сервера с этим номером запуска.
-    Reply(u64, serde_json::Value),
-    /// Языковой сервер с этим номером запуска завершился.
-    Stopped(u64),
 }
 
 /// Обвязка окна: значок, шрифты, ошибки потоков.

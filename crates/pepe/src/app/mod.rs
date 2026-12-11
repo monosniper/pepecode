@@ -20,7 +20,7 @@ pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, R
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
-pub use event::{ChromeEvent, Event, LspEvent, ProjectEvent, Proxy};
+pub use event::{ChromeEvent, Event, ProjectEvent, Proxy};
 pub(crate) use state::{App, EMPTY, Outcome};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -187,7 +187,6 @@ impl App {
         self.parts.session.touch();
         match event {
             Event::Project(event) => self.on_project(event),
-            Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
         }
@@ -361,6 +360,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         settings,
         settings::path(),
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
+        base.is_some(),
     );
     app.parts.review.start(base, label);
     if let Some(problem) = problems.into_iter().next() {
@@ -391,6 +391,21 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    impl App {
+        /// Сообщение `message` сервера с номером запуска `id` - `Servers`, как из его потока.
+        pub(crate) fn server_replied(&mut self, id: u64, message: serde_json::Value) {
+            self.send(crate::lsp::msg::ServersMsg::Reply { id, message });
+        }
+
+        /// Сервер языка `language` готовится, как при открытии его текста.
+        pub(crate) fn prepare_server(&mut self, language: crate::lang::syntax::Language) {
+            self.command_cx(
+                |parts| &mut parts.lsp,
+                |lsp, cx, fx| lsp.prepare_now(language, cx, fx),
+            );
+        }
+    }
 
     use crate::chrome::notice::msg::NoticeMsg;
     use pepe_core::Buffer;
@@ -438,7 +453,10 @@ pub(crate) mod tests {
         let file = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
         let file = Some(file.join("settings.conf"));
 
-        (App::new(settings::Settings::default(), file, proxy), events)
+        (
+            App::new(settings::Settings::default(), file, proxy, false),
+            events,
+        )
     }
 
     /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
@@ -574,7 +592,11 @@ pub(crate) mod tests {
         let wait = std::time::Duration::from_secs(20);
         loop {
             match events.recv_timeout(wait).expect("команда сервера") {
-                Event::Lsp(event @ LspEvent::CommandReady(..)) => return app.on_lsp(event),
+                Event::Reply(
+                    msg @ crate::app::Msg::Servers(crate::lsp::msg::ServersMsg::Provided { .. }),
+                ) => {
+                    return app.send(msg);
+                }
                 _ => continue,
             }
         }
