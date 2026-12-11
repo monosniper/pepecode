@@ -12,7 +12,7 @@ use crate::lang::hints::completion::{
     words::{phrases, words},
 };
 use crate::lang::syntax::{Language, snippet_colors};
-use crate::search::prompt::files::{FILES, rank};
+use crate::search::{fuzzy::rank, prompt::files::FILES};
 
 /// Включение переноса и смена ширины на 300 тыс. строк, мс: одиночное действие.
 const WRAP: f64 = 150.0;

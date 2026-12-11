@@ -22,7 +22,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
-    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent, VcsEvent,
+    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -201,7 +201,6 @@ impl App {
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
-            Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
@@ -374,7 +373,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     if let Some(root) = root {
         app.switch_project(root);
-        app.git(crate::vcs::Git::Review { list: false });
+        app.send(crate::vcs::msg::VcsMsg::Review { list: false });
     }
     crate::infra::guard::report_to(
         app.proxy

@@ -23,7 +23,6 @@ use crate::{
     infra::{util, util::moved},
     search::prompt::{Line, msg::PromptKind},
     text::{Phrase, Text, t},
-    vcs::Git,
 };
 
 impl App {
@@ -48,8 +47,7 @@ impl App {
         }
         let tabs: Vec<usize> = (0..self.parts.panes.len()).collect();
         self.recheck_all(&tabs);
-        self.git(Git::Heads);
-        self.git(Git::StatusSoon);
+        self.send(crate::vcs::msg::VcsMsg::Stale { heads: true });
     }
 
     /// Delete в панели файлов: окошко спрашивает, убрать ли выбранное в корзину. Файл с
@@ -269,8 +267,6 @@ impl App {
                 |parts| &mut parts.panes,
                 |panes, fx| panes.retarget(index, moved, fx),
             );
-            self.ask_blame(index);
-            self.ask_diff(index);
         }
     }
 }
