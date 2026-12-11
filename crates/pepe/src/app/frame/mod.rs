@@ -250,9 +250,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(derive::caret_drawn(&app.parts));
-        app.parts.chrome.set_setup(Some((0, 0)));
+        app.parts.setup.set_setup(Some((0, 0)));
         assert!(!derive::caret_drawn(&app.parts));
-        app.parts.chrome.set_setup(None);
+        app.parts.setup.set_setup(None);
         app.within(
             |parts| &mut parts.prompt,
             |prompt, _| _ = prompt.replace_line(Line::new(PromptKind::Grep, String::new())),

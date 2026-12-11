@@ -147,7 +147,7 @@ mod tests {
             h.advance(std::time::Duration::from_secs(1));
             let held = h.hold(Part::Diag, CHECKS);
             let scope = ("checks.scope".to_owned(), Some("project".to_owned()));
-            h.send(Part::Chrome, ConfigMsg::Store(vec![scope]));
+            h.send(Part::Setup, ConfigMsg::Store(vec![scope]));
             h.run(Part::Disk, WRITE);
             h.late_reply(held);
         };

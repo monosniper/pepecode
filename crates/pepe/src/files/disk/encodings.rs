@@ -74,7 +74,7 @@ pub(crate) mod tests {
         assert!(app.parts.texts[&app.parts.panes[0]].is_dirty());
         let title = crate::app::tests::modal(&app).map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Знака \"✓\" нет в windows-1251"));
-        let go = crate::paint::ModalSpot::Button(crate::chrome::modal::GO);
+        let go = crate::paint::ModalSpot::Button(crate::chrome::popup::modal::GO);
         crate::app::tests::modal_press(&mut app, go);
         crate::app::tests::written(&mut app, &events);
         assert_eq!(fs::read_to_string(&path).unwrap(), format!("✓{text}"));

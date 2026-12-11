@@ -236,7 +236,7 @@ mod tests {
 
     #[test]
     fn player_under_a_menu_is_not_started() {
-        use crate::chrome::menu::{Kind, Menu};
+        use crate::chrome::popup::menu::{Kind, Menu};
         use pepe_ui::keys::{Act, Context};
         let (mut app, _events) = crate::app::tests::with_tab("a.mp4", "a");
         // Нажатие на кнопку под открытым меню достаётся меню: оно закрывается.

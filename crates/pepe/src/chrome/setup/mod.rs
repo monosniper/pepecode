@@ -1,23 +1,34 @@
-//! Состояние обвязки окна: экран настроек и его протяжка, место, открывшее открытое.
+//! Экран настроек и вкладка "Клавиши" (`Setup`): разделы и строки, протяжка шапки, поле узла
+//! GitLab по вопросу `Prompt`, отчёт о подключениях своим потоком, поле поиска вкладки "Клавиши"
+//! и буфер обмена; место, открывшее открытое (до Т21г).
+
+mod commands;
+mod connections;
+pub(crate) mod keys_commands;
+pub(crate) mod msg;
+pub(crate) mod setting_change;
+pub(crate) mod settings_dialog;
+mod setup_commands;
+pub(crate) mod toggle_buttons;
 
 use winit::dpi::PhysicalPosition;
 
-use crate::app::ask::{Pending, Ticket};
+use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Answer, Fx};
 use crate::chrome::{
-    msg::ChromeMsg,
     notice::msg::NoticeMsg,
-    settings_dialog::Setup,
-    toggle_buttons::{OpenOverlay, Source},
+    setup::msg::SetupMsg,
+    setup::settings_dialog::Dialog,
+    setup::toggle_buttons::{OpenOverlay, Source},
 };
 use crate::editor::board::msg::BoardAnswer;
 use crate::editor::pointer::Clicks;
 use crate::text::{Text, t};
 
 #[derive(Debug)]
-pub(crate) struct Chrome {
+pub(crate) struct Setup {
     /// Экран настроек.
-    pub(super) setup: Setup,
+    pub(super) dialog: Dialog,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(super) opener: Option<(Source, OpenOverlay)>,
     /// Прошлая точка указателя, пока экран настроек тянут за шапку.
@@ -27,52 +38,53 @@ pub(crate) struct Chrome {
     /// Вопросы `Board` о поле поиска вкладки "Клавиши": копия (`Some(cut)`, `cut` -
     /// вырезание) или вставка (`None`).
     pub(super) clips: Pending<Option<bool>>,
+    /// Вопрос `Prompt` о поле узла GitLab и набранное в нём по последнему `Typing`.
+    pub(super) editing: Pending<String>,
+    /// Идёт поток отчёта о подключениях.
+    pub(super) connecting: bool,
 }
 
-impl Chrome {
+impl Setup {
     pub(crate) fn new() -> Self {
         Self {
-            setup: Setup::default(),
+            dialog: Dialog::default(),
             opener: None,
             moving: None,
             head_clicks: Clicks::default(),
             clips: Pending::default(),
+            editing: Pending::default(),
+            connecting: false,
         }
     }
 
     /// Открыт экран настроек.
     pub(crate) fn setup_shown(&self) -> bool {
-        self.setup.shown.is_some()
+        self.dialog.shown.is_some()
     }
 
     /// Раздел и строка открытого экрана настроек.
     pub(crate) fn setup_place(&self) -> Option<(usize, usize)> {
-        self.setup.shown
+        self.dialog.shown
     }
 
     #[cfg(test)]
     pub(crate) fn set_setup(&mut self, shown: Option<(usize, usize)>) {
-        self.setup.shown = shown;
+        self.dialog.shown = shown;
     }
 
     /// Верхняя строка прокрутки экрана настроек.
     pub(crate) fn setup_top(&self) -> f64 {
-        self.setup.scroll.top()
+        self.dialog.scroll.top()
     }
 
     /// Сдвиг окна настроек от места посреди.
     pub(crate) fn setup_shift(&self) -> (f32, f32) {
-        self.setup.shift
+        self.dialog.shift
     }
 
     /// Окно настроек нарисовано со сдвигом `shift`, подправленным под окно.
     pub(crate) fn setup_drawn(&mut self, shift: (f32, f32)) {
-        self.setup.shift = shift;
-    }
-
-    /// Пришёл отчёт о подключениях для экрана настроек.
-    pub(crate) fn connections_reported(&mut self, report: &str) {
-        self.setup.report = report.lines().map(str::to_owned).collect();
+        self.dialog.shift = shift;
     }
 
     /// Закрылось открытое `closed`: открывшее его место забывается.
@@ -100,7 +112,7 @@ impl Chrome {
     }
 }
 
-impl Chrome {
+impl Setup {
     /// Ответ `Board` о поле поиска: отказ вставке - "буфер занят" (копии - молча); вырезанное
     /// стирается после записи; прочитанное встаёт в поле, если вкладка показана.
     fn clipped(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
@@ -128,32 +140,38 @@ impl Chrome {
     }
 }
 
-impl crate::app::Component for Chrome {
-    const PART: crate::app::Part = crate::app::Part::Chrome;
-    type Msg = ChromeMsg;
-    type Answer = crate::app::ask::Never;
+impl crate::app::Component for Setup {
+    const PART: crate::app::Part = crate::app::Part::Setup;
+    type Msg = SetupMsg;
+    type Answer = Never;
 
     fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
         match msg {
-            ChromeMsg::Answered(ticket, answer) => self.clipped(ticket, answer, fx),
+            SetupMsg::Answered(ticket, answer @ Answer::Board(_)) => {
+                self.clipped(ticket, answer, fx);
+            }
+            SetupMsg::Answered(ticket, Answer::Prompt(answer)) => self.typed(ticket, *answer, fx),
+            SetupMsg::Answered(..) => {}
+            SetupMsg::Connections(report) => self.reported(report, fx),
         }
     }
 
-    /// Сброшенный `Board` больше не ответит: его билеты забыты.
+    /// Сброшенные `Board` и `Prompt` больше не ответят: их билеты забыты.
     fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
         if let crate::app::Fact::Reset(part) = fact {
             self.clips.forget(*part);
+            self.editing.forget(*part);
         }
     }
 
     fn layers(&self) -> crate::app::Layers {
         use crate::app::{Layer, Layers};
         let mut layers = Layers::default();
-        if self.setup.shown.is_some() {
+        if self.dialog.shown.is_some() {
             layers = layers.with(Layer::Setup);
         }
         if self.keys_shown() {
-            let keys = &self.setup.keys;
+            let keys = &self.dialog.keys;
             let taking = keys.recording() || keys.by_press().is_some() || keys.popup().is_some();
             layers = layers.with(if taking {
                 Layer::KeysRecording
@@ -166,7 +184,7 @@ impl crate::app::Component for Chrome {
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.clips.waits_on(part)
+        self.clips.waits_on(part) || self.editing.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -183,11 +201,13 @@ impl crate::app::Component for Chrome {
     ) {
     }
 
-    /// Экран настроек закрывается, вопросы `Board` забываются.
+    /// Экран настроек закрывается, вопросы `Board` и `Prompt` забываются, ответ идущего потока
+    /// отчёта о подключениях отбрасывается.
     fn reset_after_panic(&mut self) {
         (self.opener, self.moving) = (None, None);
-        self.clips = Pending::default();
-        self.setup.shown = None;
-        self.setup.keys.leave();
+        (self.clips, self.editing) = (Pending::default(), Pending::default());
+        self.connecting = false;
+        self.dialog.shown = None;
+        self.dialog.keys.leave();
     }
 }

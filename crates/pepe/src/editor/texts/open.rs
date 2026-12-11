@@ -11,9 +11,9 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use crate::app::ask::Never;
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::chrome::busy::msg::BackgroundWork;
 use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::chrome::status::BackgroundWork;
 use crate::editor::commands::{follow_cursor, reveal};
 use crate::editor::jump::landing_top;
 use crate::editor::panes::msg::{Keys, PanesMsg};

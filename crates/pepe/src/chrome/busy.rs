@@ -4,7 +4,8 @@ use crate::app::ask::{By, Never};
 use std::time::{Duration, Instant};
 
 use crate::app::{Fact, Fx, clock};
-use crate::chrome::status::BackgroundWork;
+use crate::text::Phrase;
+use msg::BackgroundWork;
 use msg::BusyMsg;
 
 pub(crate) mod msg;
@@ -188,6 +189,30 @@ impl crate::app::Component for Busy {
     /// Идущая работа - чужая: её подписи снимают заказчики и события фоновых потоков.
     fn reset_after_panic(&mut self) {
         self.drawn_spinner_frame = None;
+    }
+}
+
+/// Кадры знака фоновой работы и время одного кадра.
+const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+
+impl Busy {
+    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
+    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
+        let spent = self.spent(BackgroundWork::Viewing);
+        let sign = SPINNER[self.spinner_frame().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let rows = crate::vcs::branch_review::STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match index.cmp(&step) {
+                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+                std::cmp::Ordering::Equal => (
+                    format!("{sign} {text}…"),
+                    Phrase::Seconds(&spent).to_string(),
+                ),
+                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+            });
+
+        rows.collect()
     }
 }
 

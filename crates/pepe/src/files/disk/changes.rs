@@ -98,10 +98,10 @@ impl Question {
     }
 
     /// Окошко для отрисовки с выбранной кнопкой `chosen`.
-    pub(crate) fn view(self, chosen: Option<usize>) -> crate::chrome::modal::View {
+    pub(crate) fn view(self, chosen: Option<usize>) -> crate::chrome::popup::modal::View {
         let focus = Focus::Button(self.focus(chosen));
 
-        crate::chrome::modal::View {
+        crate::chrome::popup::modal::View {
             width: 540.0,
             warning: true,
             title: self.title.into(),

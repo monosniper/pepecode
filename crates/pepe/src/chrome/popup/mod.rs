@@ -1,8 +1,10 @@
 //! Всплывающее поверх окна (служба `Popup`): список - меню действий и меню с данными, места,
 //! дополнение, кодировки, исправления - и окошко-вопрос; открыт один список и одно окошко. Новый
 //! список снимает прежний, окошко снимает список; окошко другого спрашивающего ждёт ответа на
-//! открытое, того же - заменяет его.
+//! открытое, того же - заменяет его. Код списка - `menu`, виды окошек - `modal`.
 
+pub(crate) mod menu;
+pub(crate) mod modal;
 pub(crate) mod msg;
 mod view;
 
@@ -13,8 +15,8 @@ use winit::dpi::PhysicalPosition;
 
 use crate::app::ask::Ticket;
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part};
-use crate::chrome::menu::{Kind, Menu, keys::MenuStep};
-use crate::chrome::modal::{Ask, ModalAction, drag::pulled, key};
+use crate::chrome::popup::menu::{Kind, Menu, keys::MenuStep};
+use crate::chrome::popup::modal::{Ask, ModalAction, drag::pulled, key};
 use crate::editor::pointer::Clicks;
 use crate::keymap::msg::KeymapMsg;
 use crate::paint::{self, Focus, ModalSpot};
@@ -70,7 +72,8 @@ impl Component for Popup {
                     .position(|item| item.sign == Some(RowSign::Check));
                 let mut menu = Menu::shown(menu, items, Kind::Asked(asker));
                 menu.picked = checked.unwrap_or(0);
-                menu.scroll.show(menu.picked, crate::chrome::menu::FEW);
+                menu.scroll
+                    .show(menu.picked, crate::chrome::popup::menu::FEW);
                 self.open(menu, fx);
             }
             PopupMsg::Offer {
