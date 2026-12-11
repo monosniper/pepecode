@@ -13,57 +13,18 @@ use winit::{
 };
 
 use crate::{
-    app::{App, Event, FileEvent, command},
-    chrome::status::BackgroundWork,
+    app::{App, command},
     editor::{
         layout::{layout, scale},
         scroll::wheel_of,
     },
-    files::files_panel::{SEEK_LEAD, read},
-    files::tree_keys::TreeStep,
+    files::files_panel::SEEK_LEAD,
+    files::{msg::FilesMsg, tree_keys::TreeStep},
     keymap::pressed::Pressed,
     paint,
 };
 
 impl App {
-    /// Читает каталог в фоновом потоке; содержимое приходит событием `Listed`.
-    /// `quiet` - сверка с диском, о которой пользователь не просил: без подписи в строке
-    /// статуса; каталог, который не читается, считается пустым.
-    pub(crate) fn list(&mut self, dir: PathBuf, quiet: bool) {
-        if !quiet {
-            self.begin(BackgroundWork::Listing);
-        }
-        let proxy = self.proxy.clone();
-        proxy.spawn(move || {
-            let listed = match read(&dir) {
-                Err(_) if quiet => Ok(Vec::new()),
-                listed => listed.map_err(|error| format!("{}: {error}", dir.display())),
-            };
-            Event::File(FileEvent::Listed(dir, listed, !quiet))
-        });
-    }
-
-    /// Перечитывает каталоги `dirs` одним фоновым потоком, молча: каждый приходит событием
-    /// `Listed`.
-    pub(crate) fn list_all(&mut self, dirs: Vec<PathBuf>) {
-        if dirs.is_empty() {
-            return;
-        }
-        let proxy = self.proxy.clone();
-        crate::infra::guard::spawn("чтение каталогов", move || {
-            for dir in dirs {
-                let listed = read(&dir).unwrap_or_default();
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                if proxy
-                    .send_event(Event::File(FileEvent::Listed(dir, Ok(listed), false)))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        });
-    }
-
     /// Нажатие в панели файлов: панель принимает клавиши, строка под указателем выбирается;
     /// каталог раскрывается или сворачивается, файл открывается. Шапка переключает дерево
     /// и список, кнопки в ней открывают меню нового и прячут панель; кнопка подвала открывает
@@ -110,7 +71,7 @@ impl App {
                     false => Vec::new(),
                 };
                 if let Some(dir) = self.parts.files.fold(row) {
-                    self.list(dir, false);
+                    self.send(FilesMsg::List { dir, quiet: false });
                 }
                 self.unwatch(&folded);
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
@@ -223,38 +184,9 @@ impl App {
             .map(Path::to_owned)
             .collect::<Vec<_>>();
         self.parts.files.seek(path, dirs);
-        self.unfold();
+        self.within(|parts| &mut parts.files, |files, fx| files.unfold(fx));
         self.seek_in_tree();
         self.redraw();
-    }
-
-    /// Раскрывает каталоги прошлого сеанса, которые уже есть в дереве.
-    pub(crate) fn unfold(&mut self) {
-        let rows = self.parts.files.take_unfolded();
-        for row in rows {
-            if let Some(dir) = self.parts.files.fold(row) {
-                self.list(dir, true);
-            }
-        }
-    }
-
-    /// Каталог `dir` прочитан: его строки встают в дерево.
-    pub(crate) fn dir_listed(&mut self, dir: PathBuf, entries: Vec<pepe_core::Entry>) {
-        // Каталог свернули, пока он читался: дерево не изменилось.
-        let Some(unread) = self.parts.files.listed(&dir, entries) else {
-            return;
-        };
-        for dir in unread {
-            self.list(dir, true);
-        }
-        // Показанный каталог отслеживается: его изменения сразу попадают в дерево.
-        self.parts.files.watch(&dir);
-        self.unfold();
-        // Строк могло стать меньше, чем над областью просмотра дерева.
-        self.parts.files.stop_scroll();
-        let page = self.tree_page();
-        self.parts.files.scroll_rows(0.0, page);
-        self.seek_in_tree();
     }
 
     /// Спрятанная панель файлов показывается прежней ширины.

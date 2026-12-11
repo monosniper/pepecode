@@ -130,7 +130,6 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Сообщение адресату.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первое сообщение - Т1б"))]
     pub(crate) fn to(&mut self, msg: impl Into<Msg>) {
         self.effect(Effect::To(msg.into()));
     }
@@ -142,7 +141,7 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Вопрос компоненту `A`: билет хранит спрашивающий, `Asker` уходит в сообщение `A`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первый вопрос - Т1б"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "первый вопрос - Т1в"))]
     pub(crate) fn ask<A: Component>(&mut self) -> (Ticket, Asker<A>) {
         self.tickets += 1;
 
@@ -150,13 +149,13 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Промежуточный ответ: вопрос остаётся открытым.
-    #[expect(dead_code, reason = "первый ответ - Т1б")]
+    #[expect(dead_code, reason = "первый ответ - Т1в")]
     pub(crate) fn update(&mut self, asker: &Asker<C>, answer: C::Answer) {
         self.reply(asker, answer);
     }
 
     /// Последний ответ: `Asker` поглощается.
-    #[expect(dead_code, reason = "первый ответ - Т1б")]
+    #[expect(dead_code, reason = "первый ответ - Т1в")]
     pub(crate) fn answer(&mut self, asker: Asker<C>, answer: C::Answer) {
         self.reply(&asker, answer);
     }
@@ -164,7 +163,7 @@ impl<C: Listed> Fx<C> {
     #[expect(
         dead_code,
         unreachable_code,
-        reason = "отвечающих ещё нет: `Answer` пуст до первого (Т1б)"
+        reason = "отвечающих ещё нет: `Answer` пуст до первого (Т1в)"
     )]
     fn reply(&mut self, asker: &Asker<C>, answer: C::Answer) {
         let (part, ticket) = ask::address(asker);
@@ -178,13 +177,11 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Отметка отправителя для обязательства у службы.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первое обязательство - Т18а"))]
     pub(crate) fn by(&self) -> By {
         ask::by(C::PART)
     }
 
     /// Фоновый поток с одним ответом: итог `job` либо, если поток упал, `lost`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первый поток - Т1б"))]
     pub(crate) fn background(
         &mut self,
         name: &'static str,
@@ -228,7 +225,6 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Мост к участнику, чья задача позже: строкой выше - метка `// мост: Т<N>`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первый мост - Т1в"))]
     pub(crate) fn legacy(&mut self, name: &'static str, bridge: impl FnOnce(&mut App) + 'static) {
         self.steps.push(Step::Legacy(name, Box::new(bridge)));
     }
@@ -297,7 +293,7 @@ pub(crate) enum Effect {
     Fail(String),
     Done(String),
     /// Фоновой работе в строке статуса.
-    Busy(crate::chrome::busy::Work),
+    Busy(crate::chrome::busy::msg::BusyMsg),
     /// Спросить языковой сервер о слове под указателем.
     AskHover(crate::lang::hover::WordSpan),
     /// Проверить файлы после затихшего набора.
@@ -308,8 +304,6 @@ pub(crate) enum Effect {
     Retext(Vec<PathBuf>),
     /// Пауза набора кончилась: текст файла - языковому серверу.
     SendText(PathBuf),
-    /// Прочитать каталог дерева.
-    ListDir(PathBuf),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// У проекта есть git: нет программы - окошко нехватки.
@@ -391,7 +385,6 @@ impl App {
                 }
             }
             Effect::SendText(path) => self.send_after_pause(&path),
-            Effect::ListDir(dir) => self.list(dir, false),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {

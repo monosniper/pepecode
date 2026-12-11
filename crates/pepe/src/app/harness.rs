@@ -17,9 +17,10 @@ mod bench {
         time::{Duration, Instant},
     };
 
+    pub(crate) use crate::app::Part;
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
-    use crate::app::{App, Event, Fact, FileEvent, Msg, Part, Parts, ProjectEvent, Proxy};
+    use crate::app::{App, Event, Fact, FileEvent, Msg, Parts, ProjectEvent, Proxy};
     use crate::chrome::settings::{self, Settings};
     use crate::editor::layout;
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
@@ -644,10 +645,8 @@ mod bench {
             }
             self.event(None, |app| {
                 if let Some(root) = &root {
-                    // Поток чтения корня и поток прошлого сеанса старого пути - их ответы.
+                    // Поток прошлого сеанса старого пути - его ответ; корень читает `Files`.
                     app.switch_project(root.clone());
-                    let entries = crate::files::files_panel::read(root).expect("корень");
-                    app.dir_listed(root.clone(), entries);
                     let read = Event::Project(ProjectEvent::SessionRead(resume));
                     app.on_user_event(read);
                 }

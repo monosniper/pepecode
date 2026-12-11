@@ -45,7 +45,10 @@ impl App {
         self.parts.files.open_project(root.clone());
         self.show_panel();
         self.split.project = true;
-        self.list(root.clone(), false);
+        self.send(crate::files::msg::FilesMsg::List {
+            dir: root.clone(),
+            quiet: false,
+        });
         self.parts.session.set_read(false);
         self.parts.session.forget_places();
         self.recall_session();
@@ -162,7 +165,7 @@ impl App {
             self.flip_panel();
         }
         self.parts.files.unfold_later(dirs);
-        self.unfold();
+        self.within(|parts| &mut parts.files, |files, fx| files.unfold(fx));
         let fresh = self.parts.tabs.is_empty() && !self.parts.busy.opening();
         // Раскладка панелей прошлого сеанса - только если окно ещё пустое.
         let cut = (fresh && !sides.is_empty() && !tabs.is_empty()).then_some(tabs.len());

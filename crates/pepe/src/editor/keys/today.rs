@@ -111,7 +111,7 @@ mod tests {
             entry("a.txt", false),
             entry("b.txt", false),
         ];
-        app.dir_listed(fixture.root().to_owned(), entries);
+        crate::app::tests::listed(&mut app, fixture.root(), entries);
 
         place(opened(app, fixture, "a.txt"), 1, 4)
     }

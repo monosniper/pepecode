@@ -270,10 +270,8 @@ mod tests {
             name: name.into(),
             dir,
         };
-        app.dir_listed(
-            dir.to_path_buf(),
-            vec![entry("src", true), entry("b.rs", false)],
-        );
+        let entries = vec![entry("src", true), entry("b.rs", false)];
+        crate::app::tests::listed(&mut app, &dir, entries);
         for path in [dir.join("src/a.rs"), outside.join("c.rs")] {
             app.parts
                 .tabs

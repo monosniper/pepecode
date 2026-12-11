@@ -101,28 +101,6 @@ impl Files {
         self.seek = Some(path);
     }
 
-    /// Строки свёрнутых каталогов, ждущих раскрытия; они больше не ждут.
-    pub(crate) fn take_unfolded(&mut self) -> Vec<usize> {
-        let nodes = self.tree.nodes();
-        let unfold = &mut self.unfold;
-        (0..nodes.len())
-            .filter(|&row| {
-                let node = &nodes[row];
-                node.dir && !node.open && unfold.remove(&node.path)
-            })
-            .collect()
-    }
-
-    /// Каталог `dir` прочитан: его строки встают в дерево; `None` - его свернули, иначе
-    /// каталоги, которые надо прочитать.
-    pub(crate) fn listed(
-        &mut self,
-        dir: &Path,
-        entries: Vec<pepe_core::Entry>,
-    ) -> Option<Vec<PathBuf>> {
-        self.tree.list(dir, entries)
-    }
-
     /// Строка, которую показывают в дереве, выбрана: её больше не ждут; `true` - пора
     /// прокрутить к ней.
     pub(crate) fn seek_reached(&mut self) -> bool {

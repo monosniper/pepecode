@@ -107,7 +107,10 @@ impl App {
         }
         // Перечитывается показанный каталог, в котором путь появился или пропал.
         let dirs = self.parts.files.shown_parents(&sorted.moved);
-        self.list_all(dirs);
+        self.within(
+            |parts| &mut parts.files,
+            |files, fx| files.list_all(dirs, fx),
+        );
     }
 
     /// Свои проверки после перемен на диске `sorted`: изменившиеся файлы, а при появлении,

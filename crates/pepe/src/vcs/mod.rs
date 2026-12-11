@@ -14,7 +14,7 @@ use pepe_ui::git_status::GitStatuses;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{Effect, Event, Fx, VcsEvent, WindowOp},
-    chrome::{busy::Work, status::BackgroundWork},
+    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
     search::prompt::{Hit, PromptKind},
 };
 use crate::{
@@ -277,7 +277,7 @@ impl Vcs {
             return fx.push(Effect::Notice(t(Text::SaveBeforeBranch).into()));
         }
         let root = self.root.clone();
-        fx.push(Effect::Busy(Work::Start(BackgroundWork::Switching)));
+        fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Switching)));
         fx.legacy_background(move || {
             // Хуки проекта при переключении работают как в терминале: это свой репозиторий.
             let run = |arguments: &[&str], limit| call("git", arguments, Some(&root), None, limit);
@@ -311,7 +311,7 @@ impl Vcs {
         // Ветки сервера - о каталоге проекта: правки файлов их не трогают.
         let key = Key::file(root.clone(), "ls-remote".into());
         let answers = self.answers.clone();
-        fx.push(Effect::Busy(Work::Start(BackgroundWork::Branching)));
+        fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Branching)));
         fx.spawn("ветки", move |proxy| {
             let known = [
                 "for-each-ref",
@@ -346,7 +346,7 @@ impl Vcs {
     fn branched(&mut self, names: Option<Vec<String>>, fx: &mut Fx<Vcs>) {
         let Some(names) = names else {
             self.branching = false;
-            fx.push(Effect::Busy(Work::Set(BackgroundWork::Branching, false)));
+            fx.push(Effect::Busy(BusyMsg::Set(BackgroundWork::Branching, false)));
             return;
         };
         if std::mem::replace(&mut self.branch_names, names.clone()) != names {
@@ -364,7 +364,7 @@ impl Vcs {
             return fx.push(Effect::Notice(Phrase::BadBranchName(&name).to_string()));
         }
         let root = self.has_project().then(|| self.root.clone());
-        fx.push(Effect::Busy(Work::Start(BackgroundWork::Viewing)));
+        fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Viewing)));
         self.viewing = Some(0);
         fx.spawn("просмотр ветки", move |proxy| {
             // Ошибка отправки означает, что цикл событий уже завершён.

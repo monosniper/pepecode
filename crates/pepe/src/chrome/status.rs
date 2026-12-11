@@ -6,31 +6,7 @@ use std::path::PathBuf;
 use crate::text::{Phrase, Text, t};
 use crate::{files::save::SaveError, paint::Tone};
 
-/// Фоновая работа: пока она идёт, её подпись - в строке статуса.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum BackgroundWork {
-    Opening,
-    Listing,
-    Saving,
-    Choosing,
-    Searching,
-    Replacing,
-    SavingSettings,
-    Chatting,
-    Branching,
-    Viewing,
-    Switching,
-    Connecting,
-    Defining,
-    Providing,
-    Indexing,
-    Referencing,
-    ReadingVideoFrame,
-    Moving,
-    Copying,
-    CheckingEnvironment,
-    Installing,
-}
+pub(crate) use crate::chrome::busy::msg::BackgroundWork;
 
 impl BackgroundWork {
     /// Короткая подпись работы в строке статуса.

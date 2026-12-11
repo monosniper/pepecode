@@ -16,7 +16,7 @@ mod state;
 
 use component::command;
 pub(crate) use component::{Component, Cx, Fx, Layers, Silent};
-pub(crate) use effect::{Effect, Fact, WindowOp};
+pub(crate) use effect::{Effect, Fact, Keep, Reply, WindowOp};
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
@@ -417,6 +417,14 @@ pub(crate) mod tests {
         app.parts.tabs.push(Editor::new(buffer));
 
         (app, events)
+    }
+
+    /// Каталог `dir` дерева прочитан со строками `entries`, как ответ потока чтения.
+    pub(crate) fn listed(app: &mut App, dir: &std::path::Path, entries: Vec<pepe_core::Entry>) {
+        app.within(
+            |parts| &mut parts.files,
+            |files, fx| files.listed_now(dir, entries, fx),
+        );
     }
 
     /// Нажатие `pressed` тем же путём, что событие окна `KeyboardInput`.

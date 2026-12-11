@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Entry};
+use pepe_core::Buffer;
 use pepe_ui::git_status::GitStatuses;
 
 use crate::{
@@ -52,9 +52,6 @@ pub enum Event {
 pub enum FileEvent {
     /// Файл прочитан для вкладки, либо путь и текст ошибки.
     Loaded(Result<Buffer, (PathBuf, String)>),
-    /// Содержимое каталога для дерева файлов либо текст ошибки; `true` - чтение начинало
-    /// работу `Listing` (не молчаливое).
-    Listed(PathBuf, Result<Vec<Entry>, String>, bool),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
@@ -215,7 +212,6 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
         Event::File(FileEvent::Loaded(_)) => Some(BackgroundWork::Opening),
         Event::Chrome(ChromeEvent::SettingsWritten(_)) => Some(BackgroundWork::SavingSettings),
-        Event::File(FileEvent::Listed(.., true)) => Some(BackgroundWork::Listing),
         Event::File(FileEvent::Saved(_)) => Some(BackgroundWork::Saving),
         Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
@@ -239,27 +235,5 @@ pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
             ..
         }))) => Some(BackgroundWork::Moving),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::chrome::busy;
-
-    #[test]
-    fn quiet_listing_leaves_started_listing_alone() {
-        let mut busy = busy::Busy::default();
-        busy.start(BackgroundWork::Listing);
-        let quiet = Event::File(FileEvent::Listed(
-            PathBuf::from("/a"),
-            Ok(Vec::new()),
-            false,
-        ));
-        assert!(finished(&quiet).is_none_or(|work| !busy.finish(work)));
-        assert!(busy.has(BackgroundWork::Listing));
-        let loud = Event::File(FileEvent::Listed(PathBuf::from("/a"), Ok(Vec::new()), true));
-        assert!(finished(&loud).is_some_and(|work| busy.finish(work)));
-        assert!(busy.is_empty());
     }
 }
