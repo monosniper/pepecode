@@ -172,9 +172,7 @@ impl Layers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
     Key,
-    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Button,
-    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Wheel,
     #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Move,
@@ -400,8 +398,6 @@ pub(crate) enum Effect {
     Done(String),
     /// Фоновой работе в строке статуса.
     Busy(crate::chrome::busy::msg::BusyMsg),
-    /// Спросить языковой сервер о слове под указателем.
-    AskHover(crate::lang::hints::hover::WordSpan),
     /// Искать по проекту набранное в окошке.
     Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
@@ -458,7 +454,6 @@ impl App {
             Effect::Fail(notice) => self.fail(notice),
             Effect::Done(notice) => self.done(notice),
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
-            Effect::AskHover(word) => self.ask_info(word),
             Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::RefreshPrompt(asks) => {

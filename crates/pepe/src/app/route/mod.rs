@@ -68,18 +68,10 @@ impl App {
         }
     }
 
-    /// Событие языка текста: проверки, подсказка, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::HoverReady(id, info) => self.within(
-                |parts| &mut parts.hints,
-                |hints, fx| {
-                    if hints.hover_ready(id, info) {
-                        fx.redraw();
-                    }
-                },
-            ),
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }

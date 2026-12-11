@@ -264,7 +264,7 @@ impl Disk {
         let Answer::Popup(answer) = answer else {
             return;
         };
-        match (popped, answer) {
+        match (popped, *answer) {
             (Popped::Encoding(path), PopupAnswer::Chosen { item, .. }) => {
                 self.encodings(path, item == 0, fx);
             }

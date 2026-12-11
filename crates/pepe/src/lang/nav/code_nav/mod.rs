@@ -164,25 +164,19 @@ pub(crate) fn namespace_dir(root: &Path, file: &Path, namespace: &str) -> Option
     best.map(|(_, dir)| dir).or_else(by_path)
 }
 
-/// Подсказка о переходе у курсора: текст, до каких пор она держится, и место указателя в окне,
-/// когда она появилась.
+/// Подсказка о переходе у курсора: текст, до каких пор она держится, и первое место указателя
+/// в окне после её появления.
 #[derive(Debug)]
 pub(crate) struct NavHint {
     pub(crate) text: Cow<'static, str>,
     pub(crate) until: std::time::Instant,
-    pub(crate) from: winit::dpi::PhysicalPosition<f64>,
+    pub(crate) from: Option<(f64, f64)>,
 }
 
 /// Место ссылки: файл, строка и границы слова.
 pub(crate) type LinkPlace = (PathBuf, (usize, usize, usize));
 
 impl crate::lang::nav::Nav {
-    /// Короткая подсказка о переходе до `until`; гаснет и от движения указателя дальше от
-    /// `from`.
-    pub(crate) fn tell_nav(&mut self, hint: NavHint) {
-        self.defs.nav_hint = Some(hint);
-    }
-
     /// Подсказка о переходе гаснет; `true` - была видна.
     pub(crate) fn hide_nav_hint(&mut self) -> bool {
         self.defs.nav_hint.take().is_some()
@@ -194,10 +188,11 @@ impl crate::lang::nav::Nav {
     }
 
     /// Ответ о слове `word` файла `file` под указателем с Ctrl: оно становится ссылкой, если
-    /// `found` (определение есть, текст тот же), указатель с него не ушёл и Ctrl зажат (`held`).
-    pub(crate) fn ctrl_answered(&mut self, place: LinkPlace, found: bool, held: bool) {
+    /// `found` (определение есть, текст тот же), а указатель с него не ушёл и Ctrl не отпущен
+    /// (слово под Ctrl то же).
+    pub(crate) fn ctrl_answered(&mut self, place: LinkPlace, found: bool) {
         let word = place.1;
-        let pointed = self.defs.hovering == Some((word.0, word.1)) && held;
+        let pointed = self.defs.hovering == Some((word.0, word.1));
         self.defs.link = (found && pointed).then_some(place);
     }
 
@@ -383,17 +378,16 @@ mod tests {
     fn tip_goes_out_on_pointer_move_beyond_jitter() {
         let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
         app.follow_link();
-        let at = app.parts.mouse.window();
-        app.parts
-            .mouse
-            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
-        app.hide_nav_hint_if_moved();
+        let pointer = |x: f64| {
+            let (at, pointed, held) = ((x, 10.0), None, false);
+
+            crate::lang::nav::msg::NavMsg::Pointer { at, pointed, held }
+        };
+        // Отсчёт - от первой точки указателя после появления подсказки.
+        app.send(pointer(100.0));
+        app.send(pointer(100.0 + JITTER / 2.0));
         assert!(app.parts.nav.defs.nav_hint.is_some());
-        let at = app.parts.mouse.window();
-        app.parts
-            .mouse
-            .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
-        app.hide_nav_hint_if_moved();
+        app.send(pointer(100.0 + JITTER * 2.0));
         assert!(app.parts.nav.defs.nav_hint.is_none());
     }
 

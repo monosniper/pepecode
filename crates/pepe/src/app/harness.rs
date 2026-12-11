@@ -1452,7 +1452,9 @@ mod bench {
                         fx.to(TallyMsg::Ask(asker));
                     }
                     ProbeMsg::Answered(ticket, answer) => {
-                        assert!(matches!(answer, Answer::Tally(Counted)), "{answer:?}");
+                        let counted =
+                            matches!(&answer, Answer::Tally(it) if matches!(**it, Counted));
+                        assert!(counted, "{answer:?}");
                         self.asked.take(ticket);
                     }
                     ProbeMsg::Crash => {

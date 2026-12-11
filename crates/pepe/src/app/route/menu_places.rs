@@ -12,7 +12,8 @@ use crate::{
     },
     editor::texts::msg::{Aim, How, TextsMsg},
     frame::derive::scale,
-    lsp::language_servers::{Places, Spot},
+    lsp::language_servers::Places,
+    lsp::msg::Spot,
     paint,
 };
 

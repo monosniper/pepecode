@@ -1,41 +1,20 @@
 //! Подсказка о том, что под указателем: докблок, сигнатура и выведенный тип от языкового
 //! сервера (`textDocument/hover`). Всплывает, когда указатель полсекунды стоит на имени.
 
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use lsp_types::{HoverContents, MarkedString};
 
 use crate::text::Phrase;
 use crate::{
-    lang::syntax::{Language, Span, snippet_colors},
+    lang::hints::msg::{Info, InfoLine},
+    lang::syntax::{Language, snippet_colors},
+    lsp::msg::WordSpan,
     paint,
 };
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
 pub(crate) const REST: Duration = Duration::from_millis(500);
-
-/// Слово показанного файла: строка, начало и конец в символах.
-pub(crate) type WordSpan = (usize, usize, usize);
-
-/// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
-#[derive(Debug, Clone)]
-pub struct InfoLine {
-    pub(crate) text: String,
-    pub(crate) colors: Vec<Span>,
-    pub(crate) code: bool,
-}
-
-/// Показанная подсказка: о каком слове какого файла и её строки.
-#[derive(Debug)]
-pub struct Info {
-    pub(crate) file: PathBuf,
-    pub(crate) word: WordSpan,
-    pub(crate) lines: Arc<[InfoLine]>,
-}
 
 impl crate::lang::hints::Hints {
     /// Указатель встал на слово `word` (`None` - не на слове) к `now`: прежняя подсказка гаснет,
@@ -51,11 +30,6 @@ impl crate::lang::hints::Hints {
         hint.info.take().is_some()
     }
 
-    /// Номер нынешнего ожидания подсказки: ответ о прежнем отбрасывается.
-    pub(crate) fn hover_request(&self) -> u64 {
-        self.hint.hover_request
-    }
-
     /// Гасит подсказку и забывает слово; `true` - она была видна.
     pub(crate) fn hide_hover(&mut self) -> bool {
         let hint = &mut self.hint;
@@ -65,10 +39,12 @@ impl crate::lang::hints::Hints {
         hint.info.take().is_some()
     }
 
-    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове.
-    /// `true` - показывается.
+    /// Строки подсказки готовы: она показывается, если указатель всё ещё на том слове и строки
+    /// есть. `true` - показывается.
     pub(crate) fn hover_ready(&mut self, id: u64, info: Info) -> bool {
-        let shown = id == self.hint.hover_request && self.hint.hovered_word == Some(info.word);
+        let shown = id == self.hint.hover_request
+            && self.hint.hovered_word == Some(info.word)
+            && !info.lines.is_empty();
         if shown {
             self.hint.info = Some(info);
         }
