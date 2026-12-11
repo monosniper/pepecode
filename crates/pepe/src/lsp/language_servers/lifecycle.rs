@@ -51,12 +51,6 @@ impl Servers {
             Some(Reply::Answer(Answer::Refused(failure))) => {
                 fx.to(NoticeMsg::Fail(restarts_by(&failure, cx)));
             }
-            Some(Reply::Answer(Answer::Completed(file, revision, items))) => {
-                // мост: Т9б
-                fx.legacy("дополнение", move |app| {
-                    app.completed(file, revision, items)
-                });
-            }
             // Свежий ответ после ответа из кэша, о котором спросивший не просил второго ответа.
             Some(Reply::Answer(_) | Reply::Rested(_)) | None => {}
         }

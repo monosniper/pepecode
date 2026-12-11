@@ -15,10 +15,16 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         select: false,
     };
     app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
-    let file = app.parts.texts[&app.parts.panes[0]]
-        .buffer()
-        .path()
-        .to_owned();
+    let abilities = crate::lsp::language_servers::ServerCapabilities {
+        signature: Some(vec!['(']),
+        ..Default::default()
+    };
+    let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+    crate::app::tests::opened(&mut app, 0);
+    app.send(HintsMsg::Signature(crate::lang::hints::msg::Call::Invoked));
+    let (server, ids) = crate::lsp::language_servers::tests::asked(&app, &command, |asked| {
+        matches!(asked, PendingRequest::Signature(..))
+    });
     let answer = serde_json::json!({
         "signatures": [
             {"label": "f(int $a, int $b)", "parameters": [{"label": "int $a"}, {"label": "int $b"}]},
@@ -26,8 +32,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         ],
         "activeParameter": 1,
     });
-    let answer = serde_json::from_value(answer).unwrap();
-    app.parts.hints.show_signature(file, at, Some(answer));
+    app.server_replied(server, serde_json::json!({"id": ids[0], "result": answer}));
     let (_, list) = frame(&mut app);
     let theme = app.parts.config.settings().theme;
     assert_eq!(drawn::text_color(&list, "int $b"), Some(theme.text));

@@ -7,12 +7,10 @@ mod file_ops;
 mod grep;
 mod hints;
 mod keys;
-mod menu;
 mod pointer;
 mod setup;
 mod status;
 mod tabs;
-mod text;
 mod text_click;
 mod tree;
 

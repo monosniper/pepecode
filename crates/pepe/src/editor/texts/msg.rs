@@ -323,6 +323,19 @@ impl Message for TextsMsg {
     }
 }
 
+impl TextsMsg {
+    /// Команда `command` тексту `path` номера `revision` (`Apply` с `On::At`).
+    pub(crate) fn at(path: PathBuf, revision: u64, command: Command, scroll: ScrollAfter) -> Self {
+        let on = On::At { path, revision };
+
+        TextsMsg::Apply {
+            on,
+            command,
+            scroll,
+        }
+    }
+}
+
 /// Место в файле: курсоры (второй край выделения и курсор, главный - последним), верх области
 /// местом текста и долей ряда, сдвиг вправо в ширинах символа, свёрнутые строки (первая и
 /// последняя скрытая).

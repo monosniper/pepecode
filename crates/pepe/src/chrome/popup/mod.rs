@@ -66,6 +66,11 @@ impl Component for Popup {
     fn handle(&mut self, msg: PopupMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             PopupMsg::Show { menu, items, asker } => {
+                // Дополнение не затирает открытое меню другого вида и окошко (C12 шаг 4).
+                let other = self.menu.as_ref().is_some_and(|open| !open.completing());
+                if menu.completing.is_some() && (other || self.modal.is_some()) {
+                    return fx.answer(asker, PopupAnswer::Dismissed);
+                }
                 // Выбрана отмеченная строка - нынешнее значение - и видна.
                 let checked = items
                     .iter()
@@ -101,7 +106,7 @@ impl Component for Popup {
                 paint::PopupSpot::Row(row) => self.choose(Some(row), aside, fx),
                 paint::PopupSpot::Name => {}
             },
-            PopupMsg::Close => self.close(true, fx),
+            PopupMsg::Close => self.close(fx),
             PopupMsg::Ask {
                 question,
                 focus,
@@ -173,25 +178,21 @@ impl Component for Popup {
 }
 
 impl Popup {
-    /// Список `menu` вместо открытого: прежнему спросившему - `Dismissed`; вопрос серверу о
-    /// дополнении снимается, если новый список - не дополнение.
+    /// Список `menu` вместо открытого: прежнему спросившему - `Dismissed`.
     pub(crate) fn open(&mut self, menu: Menu, fx: &mut Fx<Self>) {
-        self.close(!menu.completing(), fx);
+        self.close(fx);
         self.opened += 1;
         self.menu = Some(menu);
         fx.redraw();
     }
 
-    /// Открытый список снят без выбора: спросившему - `Dismissed`; `cancel` - вопрос серверу о
-    /// дополнении больше не нужен.
-    pub(crate) fn close(&mut self, cancel: bool, fx: &mut Fx<Self>) {
+    /// Открытый список снят без выбора: спросившему - `Dismissed`.
+    pub(crate) fn close(&mut self, fx: &mut Fx<Self>) {
         let Some(menu) = self.menu.take() else {
             return;
         };
-        match menu.kind {
-            Kind::Asked(asker) => fx.answer(asker, PopupAnswer::Dismissed),
-            Kind::Completion(_) if cancel => cancel_completion(fx),
-            _ => {}
+        if let Kind::Asked(asker) = menu.kind {
+            fx.answer(asker, PopupAnswer::Dismissed);
         }
         fx.redraw();
     }
@@ -215,19 +216,6 @@ impl Popup {
                 fx.answer(asker, PopupAnswer::Chosen { item, aside });
             }
             (Kind::Asked(asker), None) => fx.answer(asker, PopupAnswer::Dismissed),
-            (Kind::Completion(completing), item) => {
-                cancel_completion(fx);
-                if item.is_some() {
-                    let menu = Menu {
-                        kind: Kind::Completion(completing),
-                        ..menu
-                    };
-                    // мост: Т9б
-                    fx.legacy("вариант дополнения", move |app| {
-                        app.insert_completion(menu, row)
-                    });
-                }
-            }
             (Kind::Acts { .. }, None) => {}
         }
     }
@@ -251,7 +239,7 @@ impl Popup {
             MenuStep::ToggleUsage(bit) => self.filter(bit, fx),
             MenuStep::Forget(row) => self.forget(row, fx),
             MenuStep::Choose(aside) => self.choose(None, aside, fx),
-            MenuStep::Close => self.close(true, fx),
+            MenuStep::Close => self.close(fx),
             MenuStep::Nothing => {}
         }
     }
@@ -300,7 +288,7 @@ impl Popup {
 
     /// Окошко `modal` открыто, открытое меню снято.
     fn show(&mut self, modal: Modal, fx: &mut Fx<Self>) {
-        self.close(true, fx);
+        self.close(fx);
         self.modal = Some(modal);
         fx.redraw();
     }
@@ -421,20 +409,6 @@ impl Popup {
 /// Окошко `modal` снято без нажатия: спросившему - `Dismissed`.
 fn answer_dismissed(modal: Modal, fx: &mut Fx<Popup>) {
     fx.answer(modal.asker, PopupAnswer::Dismissed);
-}
-
-/// Вопрос серверу о дополнении снят.
-fn cancel_completion(fx: &mut Fx<Popup>) {
-    // мост: Т9б
-    fx.legacy("отмена дополнения", |app| {
-        let complete = |asked: &_| {
-            matches!(
-                asked,
-                crate::lsp::language_servers::PendingRequest::Complete(..)
-            )
-        };
-        app.parts.lsp.cancel(complete);
-    });
 }
 
 /// Строка меню действия `act`: подпись и клавиша действия раскладки, которое оно повторяет;

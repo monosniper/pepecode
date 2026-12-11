@@ -134,7 +134,7 @@ components!(
     notice: Notice,
     parse: Parse,
     diag: Diag,
-    pub(crate) hints: Hints,
+    hints: Hints,
     nav: Nav,
     pub(crate) lsp: Servers,
     pub(crate) review: Vcs,

@@ -1090,6 +1090,16 @@ mod bench {
             self.event(None, |app| app.key(&pressed));
         }
 
+        /// Нажатие `pressed`, как `key`: характеристика клавиш (`keymap/today.rs`).
+        pub fn stroke(&mut self, pressed: &crate::keymap::pressed::Pressed) {
+            self.event(None, |app| app.key(pressed));
+        }
+
+        /// Что видно в окне - как у окна старого пути (`keymap/today.rs`).
+        pub fn observed(&mut self) -> Vec<(&'static str, String)> {
+            self.active(|app| app.observed())
+        }
+
         /// Слежка за диском сообщила о переменах файлов проекта `changed` (путь и появился ли он
         /// или пропал; `lost` - часть событий потеряна): корень `reply(Disk, "Changes")`, как
         /// ответ потока.

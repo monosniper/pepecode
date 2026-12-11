@@ -22,8 +22,6 @@ impl App {
             None => self.global_key(&press),
             // мост: Т17в, Т21а
             Some(Layer::Drag) => self.cancel_drag(),
-            // мост: Т9б
-            Some(Layer::Completion) => self.completion_key(&press),
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в

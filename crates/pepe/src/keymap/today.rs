@@ -4,19 +4,23 @@
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use lsp_types::{SignatureHelp, SignatureInformation};
     use pepe_core::{Command, Cursor, Entry};
     use pepe_ui::keys::{KeyName, Mods, Stroke};
+    use serde_json::json;
 
     use crate::{
-        app::{App, tests::deliver},
-        chrome::popup::menu::Menu,
-        config::settings::Settings,
+        app::{
+            App,
+            harness::{Harness, Order, Scene, fake::Replies},
+            tests::deliver,
+        },
         editor::texts::msg::ScrollAfter,
         files::disk::msg::{DiskCheck, DiskMsg},
         infra::{guard, util::TempDir},
-        keymap::pressed::press::{of, pressed},
-        lang::hints::completion::{Completing, Item},
+        keymap::pressed::{
+            Pressed,
+            press::{of, pressed},
+        },
         paint,
         search::{msg::SearchMsg, prompt::msg::Hit},
         session::msg::SessionMsg,
@@ -131,51 +135,47 @@ mod tests {
         app
     }
 
-    fn overloads(fixture: &Fixture) -> App {
-        let mut app = editor(fixture);
-        let signature = |label: &str| SignatureInformation {
-            label: label.into(),
-            documentation: None,
-            parameters: None,
-            active_parameter: None,
-        };
-        let help = SignatureHelp {
-            signatures: vec![signature("baz(a)"), signature("baz(a, b)")],
-            active_signature: None,
-            active_parameter: None,
-        };
-        let (file, _, at) = app.shown_at().unwrap();
-        app.parts.hints.show_signature(file, at, Some(help));
+    /// Вкладка `a.php` с текстом `TEXT` в проекте, подложной сервер PHP с ответами `replies`;
+    /// курсор - на `column` во второй строке.
+    fn php(replies: Replies, column: usize) -> Harness {
+        let capabilities = json!({"capabilities": {
+            "signatureHelpProvider": {"triggerCharacters": ["("]},
+            "completionProvider": {},
+        }});
+        let mut scene = (Scene::new().project(&[("a.php", TEXT)]))
+            .settings("server.php = intelephense --stdio\ninlay_hints = off\n")
+            .server("php", replies.on("initialize", capabilities))
+            .open("a.php")
+            .pressed("Down");
+        for _ in 0..column {
+            scene = scene.pressed("Right");
+        }
 
-        app
+        scene.build(Order::Forward)
     }
 
-    fn completion(fixture: &Fixture) -> App {
-        let mut app = place(editor(fixture), 1, 2);
-        let item = |label: &str| Item {
-            label: label.into(),
-            hint: String::new(),
-            filter: label.into(),
-            text: label.into(),
-            caret: None,
-            from: None,
-            keyword: false,
-            phrase: false,
-            kind: None,
-            edits: Vec::new(),
-        };
-        let completing = Completing {
-            file: fixture.path("a.txt"),
-            line: 1,
-            start: 0,
-            items: vec![item("foo"), item("format")],
-            typed: "fo".into(),
-        };
-        let theme = Settings::default().theme;
-        let menu = Menu::completion((0.0, 0.0), completing, &theme);
-        crate::app::tests::open_list(&mut app, menu);
+    /// Подсказка параметров с двумя перегрузками у курсора: ответ сервера на Ctrl+P.
+    fn overloads(_: &Fixture) -> Built {
+        let signature = |label: &str| json!({"label": label});
+        let help = json!({"signatures": [signature("baz(a)"), signature("baz(a, b)")]});
+        let mut h = php(Replies::new().on("textDocument/signatureHelp", help), 4);
+        h.key("Ctrl+P");
+        h.replies();
 
-        app
+        Built::Scene(Box::new(h))
+    }
+
+    /// Список дополнения "foo", "format" у набранного "fo": набор "r" и ответ сервера, затем
+    /// Backspace и ответ на него - текст снова как в файле.
+    fn completion(_: &Fixture) -> Built {
+        let items = json!([{"label": "foo"}, {"label": "format"}]);
+        let mut h = php(Replies::new().on("textDocument/completion", items), 2);
+        h.key("R");
+        h.replies();
+        h.key("Backspace");
+        h.replies();
+
+        Built::Scene(Box::new(h))
     }
 
     fn find(fixture: &Fixture) -> App {
@@ -308,49 +308,105 @@ mod tests {
         app
     }
 
+    /// Окно состояния: старого пути или прогона обвязки с подложным сервером.
+    enum Built {
+        App(Box<App>),
+        Scene(Box<Harness>),
+    }
+
+    impl Built {
+        fn observed(&mut self) -> Vec<(&'static str, String)> {
+            match self {
+                Built::App(app) => app.observed(),
+                Built::Scene(h) => h.observed(),
+            }
+        }
+
+        fn press(&mut self, pressed: &Pressed) {
+            match self {
+                Built::App(app) => deliver(app, pressed),
+                Built::Scene(h) => h.stroke(pressed),
+            }
+        }
+
+        /// Потоки, запущенные с начала прогона обвязки (у старого пути их считает `guard::dry`).
+        fn jobs(&self) -> Vec<String> {
+            match self {
+                Built::App(_) => Vec::new(),
+                Built::Scene(h) => (h.jobs().into_iter())
+                    .map(|job| job.name.to_owned())
+                    .collect(),
+            }
+        }
+
+        /// Каталог проекта в итогах - `<dir>`.
+        fn root(&self, fixture: &Fixture) -> String {
+            let root = match self {
+                Built::App(_) => fixture.root().to_owned(),
+                Built::Scene(h) => h.path("a.php").parent().expect("корень").to_owned(),
+            };
+
+            root.display().to_string()
+        }
+    }
+
     /// Строит окно в состоянии.
-    type State = fn(&Fixture) -> App;
+    type State = fn(&Fixture) -> Built;
 
     /// Состояния окна по порядку файла итогов.
     const STATES: [(&str, State); 17] = [
-        ("редактор", editor),
-        ("курсоры", carets),
+        ("редактор", |f| Built::App(Box::new(editor(f)))),
+        ("курсоры", |f| Built::App(Box::new(carets(f)))),
         ("перегрузки", overloads),
         ("дополнение", completion),
-        ("поиск в файле", find),
-        ("поиск по проекту", grep),
-        ("выбор файла", file),
-        ("меню текста", text_menu),
-        ("меню проектов", projects_menu),
-        ("окошко", modal),
-        ("вопрос о файле", question),
-        ("настройки", settings),
-        ("старт", welcome),
-        ("дерево", tree),
-        ("список найденного", listing),
-        ("картинка", picture),
-        ("архив", archive),
+        ("поиск в файле", |f| {
+            Built::App(Box::new(find(f)))
+        }),
+        ("поиск по проекту", |f| {
+            Built::App(Box::new(grep(f)))
+        }),
+        ("выбор файла", |f| Built::App(Box::new(file(f)))),
+        ("меню текста", |f| {
+            Built::App(Box::new(text_menu(f)))
+        }),
+        ("меню проектов", |f| {
+            Built::App(Box::new(projects_menu(f)))
+        }),
+        ("окошко", |f| Built::App(Box::new(modal(f)))),
+        ("вопрос о файле", |f| {
+            Built::App(Box::new(question(f)))
+        }),
+        ("настройки", |f| Built::App(Box::new(settings(f)))),
+        ("старт", |f| Built::App(Box::new(welcome(f)))),
+        ("дерево", |f| Built::App(Box::new(tree(f)))),
+        ("список найденного", |f| {
+            Built::App(Box::new(listing(f)))
+        }),
+        ("картинка", |f| Built::App(Box::new(picture(f)))),
+        ("архив", |f| Built::App(Box::new(archive(f)))),
     ];
 
     /// Что изменило нажатие `stroke` в состоянии `state`; пусто - ничего.
     fn outcome(fixture: &Fixture, state: State, stroke: Stroke) -> String {
-        let mut app = state(fixture);
+        let mut built = state(fixture);
         guard::dry::taken();
-        let before = app.observed();
+        let before = built.observed();
+        let started = built.jobs().len();
         let pressed = of(stroke);
-        if guard::catch(|| deliver(&mut app, &pressed)).is_none() {
+        if guard::catch(|| built.press(&pressed)).is_none() {
             return "паника".into();
         }
-        let after = app.observed();
+        let after = built.observed();
         let mut changed: Vec<String> = (before.iter().zip(&after))
             .filter(|(was, now)| was != now)
             .map(|(_, (name, now))| format!("{name}: {now}"))
             .collect();
-        let threads = guard::dry::taken();
+        let mut threads = guard::dry::taken();
+        threads.extend(built.jobs().into_iter().skip(started));
         if !threads.is_empty() {
             changed.push(format!("потоки: {}", threads.join(", ")));
         }
-        let dir = fixture.root().display().to_string();
+        let dir = built.root(fixture);
 
         changed.join("; ").replace(&dir, "<dir>")
     }

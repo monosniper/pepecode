@@ -212,6 +212,32 @@ fn keys_tab(layer: Layer, press: &Press) -> bool {
     layer == Layer::KeysRecording || press.stroke.is_some_and(tab) || list || field()
 }
 
+/// Клавиша открытого списка: что уходит ему и взята ли она (дальше не идёт). Список дополнения
+/// (`completion`, C12 шаг 7) берёт шаг по строкам, Tab и Esc; набор слова и Backspace идут в
+/// текст (список сужается за набором), один модификатор - никуда; прочие снимают список и идут
+/// дальше.
+fn listed_key(
+    press: &Press,
+    completion: bool,
+) -> (Option<crate::chrome::popup::msg::MenuKey>, bool) {
+    use Act::{
+        CommonCancel, CompletionInsert, EditBackspace, ListDown, ListPageDown, ListPageUp, ListUp,
+    };
+    let word = |text: &str| {
+        !text.is_empty() && (text.chars()).all(|sign| pepe_core::is_word(sign) || sign == '$')
+    };
+    match press.act {
+        _ if !completion => (Some(menu_key(press)), true),
+        Some(ListUp | ListDown | ListPageUp | ListPageDown | CompletionInsert | CommonCancel) => {
+            (Some(menu_key(press)), true)
+        }
+        _ if press.modifier => (None, true),
+        Some(EditBackspace) => (None, false),
+        _ if press.typed().is_some_and(word) => (None, false),
+        _ => (Some(menu_key(press)), false),
+    }
+}
+
 /// Нажатие для открытого списка.
 fn menu_key(press: &Press) -> crate::chrome::popup::msg::MenuKey {
     crate::chrome::popup::msg::MenuKey {
