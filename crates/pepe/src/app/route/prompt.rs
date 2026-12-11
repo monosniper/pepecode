@@ -143,7 +143,6 @@ impl App {
             }
             Some(PromptKind::File | PromptKind::Branch | PromptKind::Checkout) => self.filter(),
             Some(PromptKind::Grep) => self.grep(),
-            Some(PromptKind::Create | PromptKind::Rename) => self.parts.file_ops.clear_error(),
             _ => {}
         }
         self.redraw();
@@ -159,9 +158,8 @@ impl App {
             Some(PromptKind::Review) => self.submit_review(),
             Some(PromptKind::Checkout) => self.submit_checkout(),
             Some(PromptKind::Gitlab) => self.typed_setting(),
-            Some(PromptKind::Create) => self.create(),
-            Some(PromptKind::Rename) => self.rename(),
-            Some(PromptKind::Find | PromptKind::Chat) | None => {}
+            Some(PromptKind::Find | PromptKind::Chat | PromptKind::Create | PromptKind::Rename)
+            | None => {}
         }
     }
 

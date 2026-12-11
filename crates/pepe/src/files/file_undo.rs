@@ -1,38 +1,15 @@
 //! Отмена и повтор действий с файлами в дереве: перенос, копирование, переименование, создание,
 //! удаление в корзину. История - на сеанс; шаги идут на диске в фоне, вкладки и дерево следуют
-//! за ними тем же путём, что и за самим действием (`App::file_op_done`).
+//! за ними тем же путём, что и за самим действием (`FileOpsMsg::Done`).
 
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
-use crate::files::file_ops::FileOpResult;
+use crate::files::file_ops::msg::{FileOpResult, Mark, Step, UndoOutcome};
 use crate::infra::util::name;
 use crate::text::{Phrase, Text};
-
-/// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
-pub type Mark = (SystemTime, u64, u64);
-
-/// Шаг на диске; сделанный, он даёт обратный себе шаг.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Step {
-    Move {
-        from: PathBuf,
-        to: PathBuf,
-    },
-    /// Убрать в корзину, если отпечаток пути всё ещё `mark`.
-    Trash {
-        path: PathBuf,
-        mark: Option<Mark>,
-    },
-    /// Вернуть из корзины (`id` - метка в ней) на место `path`.
-    Restore {
-        path: PathBuf,
-        id: std::ffi::OsString,
-    },
-}
 
 /// Одно действие: как оно называется и шаги его отмены по порядку.
 #[derive(Debug)]
@@ -59,17 +36,6 @@ impl History {
         self.undo.push(Record { what, steps });
         self.redo.clear();
     }
-}
-
-/// Итог отмены (`back`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
-/// шаги и отказ.
-pub struct UndoOutcome {
-    pub(crate) what: String,
-    pub(crate) back: bool,
-    pub(crate) effects: Vec<FileOpResult>,
-    pub(crate) inverse: Vec<Step>,
-    pub(crate) left: Vec<Step>,
-    pub(crate) failed: Option<String>,
 }
 
 /// Делает шаги записи по порядку до первого отказа.
@@ -197,9 +163,13 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::Event;
-    use crate::app::FileEvent;
+    use crate::app::tests::files_done as settle;
+    use crate::chrome::popup::msg::PopupMsg;
+    use crate::editor::texts::msg::TextsMsg;
+    use crate::files::file_ops::msg::FileOpsMsg;
     use crate::infra::util::{TempDir, machine_trash};
     use pepe_core::{Buffer, Command, Editor, Entry};
+    use pepe_ui::keys::Act;
     use std::sync::mpsc::Receiver;
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке.
@@ -225,19 +195,9 @@ mod tests {
         (dir, app, events)
     }
 
-    /// Принимает события работы с диском до итога действия, отмены или повтора.
-    fn settle(app: &mut App, events: &Receiver<Event>) {
-        let wait = std::time::Duration::from_secs(20);
-        while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::File(FileEvent::FileOp(Ok(result))) = event {
-                let last = !matches!(result, FileOpResult::DestinationsChecked(_));
-                app.file_op_done(result);
-                if last {
-                    return;
-                }
-            }
-        }
-        panic!("итога нет");
+    /// Ctrl+Z (`back`) или Ctrl+Shift+Z в дереве.
+    fn undo(app: &mut App, back: bool) {
+        app.send(FileOpsMsg::Undo { back });
     }
 
     #[test]
@@ -247,23 +207,23 @@ mod tests {
         app.transfer(vec![home.clone()], dir.join("box"), false);
         settle(&mut app, &events);
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(home.exists() && !moved.exists());
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), home);
         assert_eq!(app.parts.notice.text(), Some("отменено: перенос a.rs"));
-        app.undo_files(false);
+        undo(&mut app, false);
         settle(&mut app, &events);
         assert!(moved.exists());
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         // Место занято с тех пор: отмена не делается, запись остаётся.
         fs::write(&home, "new").unwrap();
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(moved.exists());
         assert_eq!(fs::read_to_string(&home).unwrap(), "new");
         assert_eq!(app.parts.file_ops.history.undo.len(), 1);
-        app.undo_files(false);
+        undo(&mut app, false);
         assert_eq!(app.parts.notice.text(), Some("в дереве повторять нечего"));
     }
 
@@ -283,18 +243,19 @@ mod tests {
         let mut edited = Editor::new(Buffer::open(&copy).unwrap());
         edited.apply(Command::Insert("b".into()));
         crate::app::tests::add_tab(&mut app, edited);
-        app.undo_files(true);
+        crate::app::tests::opened(&mut app, 1);
+        undo(&mut app, true);
         assert!(copy.exists());
-        app.parts.texts.remove(&app.parts.panes.pop());
-        app.undo_files(true);
+        app.send(TextsMsg::Drop(vec![copy.clone()]));
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(!copy.exists());
-        app.undo_files(false);
+        undo(&mut app, false);
         settle(&mut app, &events);
         assert_eq!(fs::read_to_string(&copy).unwrap(), "a");
         // Изменённая с тех пор копия остаётся.
         fs::write(&copy, "changed").unwrap();
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(copy.exists());
         assert_eq!(
@@ -310,16 +271,21 @@ mod tests {
         }
         let (dir, mut app, events) = project();
         let file = dir.join("a.rs");
-        app.trash_now(file.clone());
+        app.send(FileOpsMsg::AskTrash {
+            path: file.clone(),
+            name: "a.rs".into(),
+            dir: false,
+        });
+        app.send(PopupMsg::ModalKey(Act::ListAccept));
         settle(&mut app, &events);
         assert!(!file.exists() && app.parts.panes.is_empty());
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert_eq!(fs::read_to_string(&file).unwrap(), "a");
-        app.undo_files(false);
+        undo(&mut app, false);
         settle(&mut app, &events);
         assert!(!file.exists());
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(file.exists());
     }
@@ -330,15 +296,18 @@ mod tests {
             return;
         }
         let (dir, mut app, events) = project();
-        app.ask_create(false);
+        app.send(FileOpsMsg::AskCreate {
+            base: dir.to_path_buf(),
+            folder: false,
+        });
         app.parts.prompt.type_in("new/b.rs");
-        app.create();
+        crate::app::tests::press(&mut app, "Enter");
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());
-        app.undo_files(true);
+        undo(&mut app, true);
         settle(&mut app, &events);
         assert!(!dir.join("new").exists());
-        app.undo_files(false);
+        undo(&mut app, false);
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());
     }

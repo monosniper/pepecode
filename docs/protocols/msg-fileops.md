@@ -11,8 +11,8 @@
 | `AskTrash` | `path: PathBuf, name: String, dir: bool` | Files | C7 |
 | `Clip` | `paths: Vec<PathBuf>, cut: bool` | Files | C7 |
 | `Paste` | `dir: PathBuf` | Files | C7 |
-| `Undo` | `back: bool` | Files | C7 |
-| `Transfer` | `paths: Vec<PathBuf>, dir: PathBuf, copy: bool` | Files (бросок, вставка) | C7, C29 |
+| `Undo` | `back: bool` | Files (`Step(EditUndo/EditRedo)`) | C7 |
+| `Transfer` | `paths: Vec<PathBuf>, dir: PathBuf, copy: bool` | Files (бросок, вставка; до Т6б - старый путь `App::transfer`, И89) | C7, C29 |
 | `Done` | `Result<FileOpResult, String>` (`lost` упавшего потока - `Err`) | поток (свой) | C7 |
 | `Clipped` | `asker: Asker<FileOps>` (ответ `FileOpsAnswer::Clipped(bool)` - есть ли что вставить) | Files (меню дерева) | C24 |
 | `Answered` | `Ticket, Answer` (`Typed`, `Typing`, `Dismissed` - Prompt; `Pressed` - Popup) | генерирует `components!` | C7 |

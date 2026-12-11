@@ -391,6 +391,10 @@ impl Prompt {
                 close_on_submit,
                 asker,
             } => {
+                // Поле имени встаёт в строку дерева: список найденного уступает дереву.
+                if matches!(kind, PromptKind::Create | PromptKind::Rename) {
+                    self.listing = false;
+                }
                 let mut line = Line::new(kind, text);
                 if let Some((from, to)) = select {
                     line.field.place(from, false);

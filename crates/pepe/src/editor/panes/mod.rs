@@ -248,11 +248,6 @@ impl Panes {
         self.publish(fx);
     }
 
-    #[cfg(test)]
-    pub(crate) fn pop(&mut self) -> PathBuf {
-        self.tabs.pop().expect("вкладка есть")
-    }
-
     /// Вкладок нет: панель одна, показанная - первая.
     pub(crate) fn reset_panes(&mut self) {
         (self.active, self.sides.cut) = (0, None);

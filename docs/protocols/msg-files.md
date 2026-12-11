@@ -12,7 +12,7 @@
 | `CancelDrag` | - | Mouse (Esc слоя `Drag` - `MouseMsg::CancelDrag`; `Fact::PointerLeft`) | C29, C37 |
 | `Head` | `spot: HeadSpot, at: (f64, f64)` (кнопка "+": `at` - низ кнопки по карте попаданий) | Mouse | C29, C24 |
 | `Menu` | `row: usize, at: (f64, f64)` | Mouse (правая кнопка) | C24 |
-| `Step` | `TreeAct` (подмножество `Act`) | Keymap (слой `Tree`; пункт меню дерева - `KeymapMsg::Act` от `Popup` и та же таблица) | C29, C7, C33 |
+| `Step` | `TreeAct` (подмножество `Act`; в коде `Act`, до Т17в - только действия с файлами `TreeNewFile/NewFolder/Rename/Delete`, `EditUndo/Redo`, И89) | Keymap (слой `Tree`; пункт меню дерева - `KeymapMsg::Act` от `Popup` и та же таблица) | C29, C7, C33 |
 | `Wheel` | `WheelInput` | Mouse | C29 |
 | `ShowInTree` | `PathBuf` | Panes (меню вкладки), Keymap, Nav | C29 |
 | `Choose` | `Vec<PathBuf>` | FileOps | C7 |

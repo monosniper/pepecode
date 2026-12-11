@@ -543,6 +543,27 @@ pub(crate) mod tests {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));
     }
 
+    /// Принимает ответы потоков, пока не придёт итог работы `FileOps` с диском (не проверка
+    /// мест).
+    pub(crate) fn files_done(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+        let wait = std::time::Duration::from_secs(20);
+        while let Ok(event) = events.recv_timeout(wait) {
+            let last = matches!(
+                &event,
+                Event::Reply(Msg::FileOps(FileOpsMsg::Done(done)))
+                    if !matches!(done, Ok(FileOpResult::DestinationsChecked(_)))
+            );
+            if let Event::Reply(msg) = event {
+                app.send(msg);
+            }
+            if last {
+                return;
+            }
+        }
+        panic!("итога нет");
+    }
+
     /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.
     pub(crate) fn press_ru(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed_ru(stroke));
