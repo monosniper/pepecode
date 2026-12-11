@@ -41,6 +41,8 @@ pub(crate) enum HintsMsg {
         link: crate::paint::Link,
         at: (f64, f64),
     },
+    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
+    Moved(PathBuf),
     /// Ответ серверов.
     Answered(Ticket, crate::app::Answer),
 }
@@ -71,7 +73,7 @@ pub struct InfoLine {
 }
 
 /// Подсказка о слове `word` файла `file`: её строки.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Info {
     pub(crate) file: PathBuf,
     pub(crate) word: WordSpan,

@@ -221,6 +221,27 @@ impl Texts {
         self.tell_caret(CaretCause::Command, cx, fx);
     }
 
+    /// Проект закрывается: открытия отменены, все тексты закрыты, показанные - последними.
+    fn close_all(&mut self, fx: &mut Fx<Self>) {
+        for _ in self.opening.drain() {
+            fx.to(BusyMsg::End {
+                work: BackgroundWork::Opening,
+                by: fx.by(),
+            });
+        }
+        self.rescued.clear();
+        (self.fresh, self.reveal) = (None, None);
+        let shown = [self.shown.clone(), self.other.clone()];
+        let mut paths: Vec<PathBuf> = (self.iter())
+            .map(|editor| editor.buffer().path().to_owned())
+            .filter(|path| !shown.contains(&Some(path.clone())))
+            .collect();
+        paths.extend(shown.into_iter().flatten());
+        for path in &paths {
+            self.close(path, fx);
+        }
+    }
+
     /// Открытие предпросмотра поиска с путём `under` или под ним отменено.
     fn drop_peek(&mut self, under: &Path, fx: &mut Fx<Self>) {
         let before = self.opening.len();
@@ -473,6 +494,7 @@ impl crate::app::Component for Texts {
                 self.shown_changed(path, other, cx, fx);
             }
             Fact::Frame => self.lay(cx, fx),
+            Fact::ProjectClosing => self.close_all(fx),
             Fact::Reset(part) => {
                 self.held.retain(|_, by| !by.is(*part));
                 self.asked.forget(*part);

@@ -69,7 +69,7 @@ impl Session {
     }
 
     /// Ответ меню сеанса: проект открывается, выбор папки, проект убирается из недавних.
-    pub(super) fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+    pub(super) fn answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
         let Answer::Popup(answer) = answer else {
             return;
         };
@@ -77,8 +77,8 @@ impl Session {
         match *answer {
             PopupAnswer::Chosen { item, .. } => match self.asked.take(ticket) {
                 Some(Asked::Projects { roots, .. }) => match roots.get(item) {
-                    Some(root) => self.switch(root.clone(), fx),
-                    None => self.receive(Project::Choose, fx),
+                    Some(root) => self.switch(root.clone(), cx, fx),
+                    None => self.receive(Project::Choose, cx, fx),
                 },
                 Some(Asked::Recent(root)) => self.forget(&root, &current, fx),
                 Some(Asked::Rescued(_)) | None => {}

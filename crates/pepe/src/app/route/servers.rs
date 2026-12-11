@@ -193,13 +193,6 @@ impl App {
         self.send(DiagMsg::ServerGone { id });
     }
 
-    /// Проект сменился: серверы прежнего проекта останавливаются; их замечания `Diag`
-    /// забывает на `ProjectOpened`.
-    pub(crate) fn stop_servers(&mut self) {
-        self.parts.lsp.stop_all();
-        self.rest();
-    }
-
     /// Подпись в строке статуса о серверах: идёт индексация проекта либо вопрос ждёт ответа.
     pub(crate) fn rest(&mut self) {
         let now = self.parts.lsp.activity();

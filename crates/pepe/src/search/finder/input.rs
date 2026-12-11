@@ -151,6 +151,7 @@ impl crate::app::Component for Search {
             Fact::DiskChanged(batch, lost) if *lost || !batch.foreign.is_empty() => {
                 self.mark_stale();
             }
+            Fact::ProjectClosing => self.forget_project(),
             _ => {}
         }
     }

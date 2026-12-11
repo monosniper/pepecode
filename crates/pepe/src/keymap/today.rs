@@ -100,7 +100,9 @@ mod tests {
     /// Окно с открытым проектом: дерево из каталога и двух файлов, вкладка `a.txt`.
     fn project(fixture: &Fixture) -> App {
         let (mut app, _events) = crate::app::tests::headless();
-        app.open_project(fixture.root().to_owned());
+        app.send(crate::files::msg::FilesMsg::OpenProject(
+            fixture.root().to_owned(),
+        ));
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,

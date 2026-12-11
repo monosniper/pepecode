@@ -2,13 +2,18 @@
 
 use std::path::Path;
 
-use crate::{app::App, infra::util::moved, lang::diag::msg::DiagMsg};
+use crate::{
+    app::App,
+    history::msg::HistoryMsg,
+    infra::util::moved,
+    lang::{diag::msg::DiagMsg, hints::msg::HintsMsg, nav::msg::NavMsg, parse::msg::ParseMsg},
+};
 
 impl App {
     /// Путь `old` переехал в `new` (перенос, переименование): вкладки файлов под ним едут за
     /// путём с правками, история переходов, слежка и раскрытые папки - тоже.
     pub(crate) fn follow_move(&mut self, old: &Path, new: &Path) {
-        self.parts.history.moved(old, new);
+        self.send(HistoryMsg::Moved(old.to_owned(), new.to_owned()));
         self.parts.session.places_moved(old, new);
         (self.parts.files).moved(old, new, |path| moved(path, old, new));
         // Найденное в панели ведёт к новому пути.
@@ -24,10 +29,10 @@ impl App {
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
             self.rest();
-            self.parts.parse.forget_file(&path);
+            self.send(ParseMsg::Moved(path.clone()));
             self.send(DiagMsg::Moved(path.clone()));
-            self.parts.hints.forget_file(&path);
-            self.parts.nav.forget_file(&path);
+            self.send(HintsMsg::Moved(path.clone()));
+            self.send(NavMsg::Moved(path.clone()));
             self.parts.review.forget_lines(&path);
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);

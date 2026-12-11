@@ -135,7 +135,7 @@ impl Nav {
     }
 
     /// Вкладки файла `path` больше нет: копия, его типы и знаки забываются.
-    pub(crate) fn forget_file(&mut self, path: &Path) {
+    fn forget_file(&mut self, path: &Path) {
         self.docs.remove(path);
         self.defs.hierarchy.forget_file(path);
         self.marks.remove(path);
@@ -286,6 +286,7 @@ impl crate::app::Component for Nav {
                 types,
             } => self.outlined(file, revision, types, fx),
             NavMsg::ServersReady => self.resolve_all(fx),
+            NavMsg::Moved(path) => self.forget_file(&path),
             NavMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
         }
     }

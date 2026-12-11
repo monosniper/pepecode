@@ -2,6 +2,7 @@
 //! второго окна.
 
 mod menu;
+pub(crate) mod msg;
 pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
@@ -171,7 +172,8 @@ mod tests {
             maximized: false,
         });
         let dir = std::env::temp_dir();
-        app.switch_project(dir.clone());
+        let switch = |dir: &Path| crate::files::msg::FilesMsg::OpenProject(dir.to_owned());
+        app.send(switch(&dir));
         // Граница у точки 409 окна: панель шириной 400 (зазор у границы - 9).
         let at = 409.0;
         app.send(LayoutMsg::Pull {
@@ -180,10 +182,10 @@ mod tests {
         });
         let panel = |app: &crate::app::App| app.parts.layout.split().panel;
         assert_eq!(panel(&app), 400.0);
-        app.switch_project(dir.clone());
+        app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
         app.flip_panel();
-        app.switch_project(dir);
+        app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
     }
 

@@ -875,6 +875,9 @@ impl crate::app::Component for Servers {
                 }
             }
             Fact::Reset(part) => self.needing.forget(*part),
+            // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
+            // останавливает, иначе следующий файл ждал бы полной индексации заново.
+            Fact::ProjectClosing => self.stop_all(),
             _ => return self.rest(was, fx),
         }
         for path in synced {

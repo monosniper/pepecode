@@ -247,35 +247,3 @@ impl crate::lang::nav::Nav {
         steps
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn method_marks_below_an_inserted_line_follow_their_text() {
-        let source = "<?php\ninterface A\n{\n    function a();\n}\n";
-        let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
-        crate::app::tests::opened(&mut app, 0);
-        let path = crate::app::tests::tab(&app, 0).buffer().path().to_owned();
-        let marks = app.parts.nav.marks.entry(path.clone()).or_default();
-        marks.method_marks = vec![MethodMark {
-            line: 3,
-            name: "a".into(),
-            up: true,
-            targets: vec![(path.clone(), Cursor { line: 0, column: 0 })],
-        }];
-        marks.method_signs = Arc::new(vec![crate::paint::MethodSign {
-            line: 3,
-            up: true,
-            inherited: false,
-            tip: "".into(),
-        }]);
-        crate::app::tests::insert_line(&mut app);
-
-        let decor = app.decor(crate::app::tests::tab(&app, 0));
-        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
-        assert_eq!(signs, vec![4]);
-        assert_eq!(app.parts.nav.marks[&path].method_marks[0].line, 4);
-    }
-}

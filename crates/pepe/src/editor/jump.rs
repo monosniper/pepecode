@@ -81,12 +81,26 @@ mod tests {
         app.send(HistoryMsg::Left(there.0.clone(), there.1));
         crate::app::tests::press(&mut app, "Alt+Left");
         crate::app::tests::loaded(&mut app, far);
-        assert_eq!(app.parts.history.forward(), std::slice::from_ref(&here));
-        assert!(app.parts.history.back().is_empty());
+        assert_eq!(
+            crate::app::component::Has::<crate::history::History>::part(&app.parts).forward(),
+            std::slice::from_ref(&here)
+        );
+        assert!(
+            crate::app::component::Has::<crate::history::History>::part(&app.parts)
+                .back()
+                .is_empty()
+        );
         crate::app::tests::press(&mut app, "Alt+Right");
         assert_eq!(app.parts.panes.active, 0);
-        assert_eq!(app.parts.history.back(), [there]);
-        assert!(app.parts.history.forward().is_empty());
+        assert_eq!(
+            crate::app::component::Has::<crate::history::History>::part(&app.parts).back(),
+            [there]
+        );
+        assert!(
+            crate::app::component::Has::<crate::history::History>::part(&app.parts)
+                .forward()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -155,7 +169,11 @@ mod tests {
         crate::app::tests::loaded(&mut app, a);
         crate::app::tests::loaded(&mut app, b);
         assert_eq!(app.parts.panes.active, 0);
-        assert!(app.parts.history.back().is_empty());
+        assert!(
+            crate::app::component::Has::<crate::history::History>::part(&app.parts)
+                .back()
+                .is_empty()
+        );
     }
 
     #[test]

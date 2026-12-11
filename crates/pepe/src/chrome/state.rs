@@ -140,9 +140,18 @@ impl crate::app::Component for Chrome {
     }
 
     /// Сброшенный `Board` больше не ответит: его билеты забыты.
-    fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
-        if let crate::app::Fact::Reset(part) = fact {
-            self.clips.forget(*part);
+    /// Проект закрывается: экран настроек закрыт, кнопки списка и настроек ничего не открыли.
+    fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        use crate::chrome::toggle_buttons::OpenOverlay;
+        match fact {
+            crate::app::Fact::Reset(part) => self.clips.forget(*part),
+            crate::app::Fact::ProjectClosing => {
+                self.close_setup();
+                self.forget_opener(OpenOverlay::Setup);
+                self.forget_opener(OpenOverlay::Listing);
+                fx.redraw();
+            }
+            _ => {}
         }
     }
 

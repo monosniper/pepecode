@@ -26,15 +26,18 @@ use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
-    /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
+    /// Событие проекта: выбор папки, прошлый сеанс, сохранённое после сбоя.
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {
-            ProjectEvent::Recent(recent) => self.project(Project::Recent(recent)),
             ProjectEvent::Chosen(chosen) => {
                 let open = self.parts.files.has_project();
                 self.project(Project::Chosen { chosen, open });
             }
-            ProjectEvent::SessionRead(resume) => self.resume(resume),
+            // Окно просмотра ветки сеанса не читает и не пишет.
+            ProjectEvent::SessionRead(resume) if self.parts.review.base().is_none() => {
+                self.resume(resume);
+            }
+            ProjectEvent::SessionRead(_) => {}
             ProjectEvent::RescueFound(root, found) => {
                 self.project(Project::Rescue(Rescue::Found(root, found)));
             }

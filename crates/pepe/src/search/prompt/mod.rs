@@ -328,9 +328,17 @@ impl crate::app::Component for Prompt {
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Reset(part) = fact {
-            self.clips.forget(*part);
-            self.forget_asker(*part, fx);
+        match fact {
+            crate::app::Fact::Reset(part) => {
+                self.clips.forget(*part);
+                self.forget_asker(*part, fx);
+            }
+            // Проект закрывается: строка и список закрыты.
+            crate::app::Fact::ProjectClosing => {
+                self.dismiss(fx);
+                self.forget_project();
+            }
+            _ => {}
         }
     }
 

@@ -139,7 +139,25 @@ mod tests {
         let old = path.parent().unwrap().to_owned();
         let new = PathBuf::from("/pepe-renamed");
         app.parts.disk.set_stamp(&path, Some((None, 7)));
-        app.parts.parse.know(path.clone());
+        crate::app::tests::opened(&mut app, 0);
+        let revision = crate::app::tests::tab(&app, 0).buffer().revision();
+        let parsed = crate::lang::syntax::ParseResult {
+            colors: vec![std::sync::Arc::from([]); 2],
+            folds: Vec::new(),
+            contracts: Vec::new(),
+        };
+        let highlighted = Ok(parsed);
+        app.send(crate::lang::parse::msg::ParseMsg::Highlighted(
+            path.clone(),
+            revision,
+            highlighted,
+        ));
+        let parse = |app: &crate::app::App| {
+            crate::app::component::Has::<crate::lang::parse::Parse>::part(&app.parts)
+                .text_facts(&path)
+                .is_some()
+        };
+        assert!(parse(&app));
         let moved = FileOpResult::Transferred {
             copy: false,
             pairs: vec![(old, new.clone())],
@@ -151,7 +169,7 @@ mod tests {
         assert_eq!(crate::app::tests::tab(&app, 0).buffer().path(), moved);
         assert_eq!(app.parts.disk.stamp(&moved), Some((None, 7)));
         assert!(app.parts.disk.stamp(&path).is_none());
-        assert!(app.parts.parse.text_facts(&path).is_none());
+        assert!(!parse(&app));
     }
 
     #[test]

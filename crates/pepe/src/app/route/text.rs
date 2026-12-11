@@ -140,7 +140,7 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = self.parts.hints.phrases(
+        let found = (self.parts.hints).phrases(
             (
                 &self.parts.texts.ordered(self.parts.panes.tabs()),
                 self.parts.panes.active(),

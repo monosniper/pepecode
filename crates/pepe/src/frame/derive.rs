@@ -178,7 +178,10 @@ pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot
 
 /// Подсказка о переходе для кадра: текст и курсор показанной вкладки, у которого она встаёт.
 pub(crate) fn told(parts: &Parts) -> Option<(std::borrow::Cow<'static, str>, pepe_core::Cursor)> {
-    let text = parts.nav.nav_hint()?.text.clone();
+    let text = crate::app::component::Has::<crate::lang::nav::Nav>::part(parts)
+        .nav_hint()?
+        .text
+        .clone();
 
     Some((text, parts.texts.shown()?.cursor()))
 }
@@ -195,7 +198,7 @@ pub(crate) fn signature(
 )> {
     let file = parts.texts.shown()?.buffer().path();
 
-    parts.hints.signature_tip(file)
+    crate::app::component::Has::<crate::lang::hints::Hints>::part(parts).signature_tip(file)
 }
 
 /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
@@ -214,7 +217,8 @@ pub(crate) fn crumbs(parts: &Parts, index: usize) -> Option<Vec<String>> {
         return None;
     }
     let editor = &parts.texts[&parts.panes[index]];
-    let known = parts.hints.symbols(editor.buffer().path());
+    let known = crate::app::component::Has::<crate::lang::hints::Hints>::part(parts)
+        .symbols(editor.buffer().path());
     let names = known.map_or_else(Vec::new, |(_, symbols)| {
         (crate::lang::hints::crumbs::path(symbols, editor.cursor()).into_iter())
             .map(|symbol| symbol.name.clone())

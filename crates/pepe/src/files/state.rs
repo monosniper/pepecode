@@ -10,7 +10,7 @@ use std::{
 
 use pepe_core::{Entry, Tree};
 
-use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply};
+use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply, WindowOp};
 use crate::chrome::popup::msg::{MenuView, PopupMsg};
 use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
 use crate::editor::board::{
@@ -263,14 +263,19 @@ impl Files {
         }
     }
 
-    /// Открыт проект `root`: панель файлов показана, корень читается.
+    /// Открыт проект `root`: прежний закрывается, панель файлов показана, корень читается,
+    /// заголовок окна - имя проекта.
     fn open(&mut self, root: PathBuf, fx: &mut Fx<Files>) {
+        if self.has_project() {
+            fx.fact(Fact::ProjectClosing);
+        }
         self.open_project(root.clone());
         fx.to(LayoutMsg::ShowPanel);
         fx.to(FilesMsg::List {
             dir: root.clone(),
             quiet: false,
         });
+        fx.window(WindowOp::Title(self.title()));
         fx.fact(Fact::ProjectOpened(root));
     }
 

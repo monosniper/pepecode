@@ -94,9 +94,10 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(raw(&app), Some(false));
         assert!(
-            app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
-                .docs
-                .blocks[0]
+            crate::app::component::Has::<crate::lang::hints::Hints>::part(&app.parts).known
+                [crate::app::tests::tab(&app, 0).buffer().path()]
+            .docs
+            .blocks[0]
                 .text
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
@@ -187,9 +188,10 @@ mod tests {
         crate::app::tests::opened(&mut app, 0);
         window(1000);
         app.frame_fact();
-        let block = app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
-            .docs
-            .blocks[0]
+        let block = crate::app::component::Has::<crate::lang::hints::Hints>::part(&app.parts).known
+            [crate::app::tests::tab(&app, 0).buffer().path()]
+        .docs
+        .blocks[0]
             .clone();
         let editor = &app.parts.texts[&app.parts.panes[0]];
         let decor = paint::TextDecorations {

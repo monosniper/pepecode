@@ -23,6 +23,7 @@
 | `Docs` | `raw: bool` | Keymap (клавиша; пункт меню текста - `KeymapMsg::Act` от `Popup`, C24) | все докблоки показанной вкладки текстом или оформленными |
 | `Crumb` | `part: usize` | Mouse | курсор в начало части крошек |
 | `OpenLink` | `link: Link { url: String, doc: Option<usize> }, at: (f64, f64)` | Mouse (`Target::Link(index)`; ссылка - из карты попаданий прошлого кадра, `Cx.measure`) | ссылка карточки подсказки или оформленного докблока |
+| `Moved` | `PathBuf` | старый путь до `Fact::Moved` (Т6б) | файл ушёл с пути: копия и известное о нём забыты (issues И103) |
 | `Answered` | `Ticket, Answer` | Servers (`Info`, `Signature`, `Completed`, `Inlays`, `Symbols`, `Refused`), Popup (`Chosen`, `Dismissed` списка дополнения) | ответы сервера и выбор варианта |
 
 Слушает: `Caret` (дополнение, параметры, подсказки в коде по видимым строкам - единственное место вопроса о них, крошки), `Opened`/`Edited` (вопрос о структуре, сдвиг своего), `Closed`/`Moved`, `Resynced` (копии текстов, 3.10), `Shown`, `Acted` (клавиша гасит подсказку у слова), `Configured` (`inlays`), `Frame` (раскладка докблоков), `Reset`.

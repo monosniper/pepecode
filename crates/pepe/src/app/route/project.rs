@@ -1,61 +1,11 @@
-//! Маршрутизация к проекту и сеансу: смена проекта, запись и чтение сеанса.
+//! Маршрутизация к сеансу: запись сеанса и прошлый сеанс прочитан.
 
-use crate::chrome::notice::msg::NoticeMsg;
 use std::path::PathBuf;
 
 use crate::{
-    app::{App, Event, ProjectEvent},
-    editor::texts::msg::TextsMsg,
-    project::{
-        session::{Resume, SaveTiming, resume, session_name},
-        welcome,
-    },
-    text::Phrase,
+    app::App,
+    project::session::{Resume, SaveTiming, session_name},
 };
-
-impl App {
-    /// Открыть проект в этом окне (меню проекта, стартовый экран, диалог выбора папки) -
-    /// единственная точка. Несохранённые правки сначала сохраняют: вкладки прежнего проекта
-    /// закрываются.
-    pub(crate) fn switch_project(&mut self, root: PathBuf) {
-        if self.parts.texts.any_dirty() {
-            let save = self.painter.key(pepe_ui::keys::Act::FileSave);
-            return self.send(NoticeMsg::Show(
-                Phrase::SaveBeforeProject(&save).to_string(),
-            ));
-        }
-        self.keep(crate::project::session::SaveTiming::Now);
-        let all = self.parts.panes.tabs().to_vec();
-        self.send(TextsMsg::Drop(all));
-        self.parts.panes.reset_panes();
-        self.hide_listing();
-        self.close_setup();
-        self.parts.history.clear();
-        self.painter.forget_rows();
-        self.open_project(root);
-    }
-
-    /// Открывает проект в этом окне и запоминает его среди недавних.
-    pub(crate) fn open_project(&mut self, root: PathBuf) {
-        log!("проект {}", root.display());
-        // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
-        // останавливает, иначе следующий файл ждал бы полной индексации заново.
-        self.stop_servers();
-        self.parts.search.forget_project();
-        self.parts.prompt.forget_project();
-        self.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
-        self.parts.session.set_read(false);
-        self.parts.session.forget_places();
-        self.recall_session();
-        self.send(welcome::Project::Opened(root));
-        if let Some(surface) = &self.surface {
-            surface.window().set_title(&self.parts.files.title());
-        }
-        self.point();
-        self.update_cursor_icon();
-        self.redraw();
-    }
-}
 
 impl App {
     /// Файл прошлого сеанса проекта в каталоге состояния: по файлу на корень проекта.
@@ -121,22 +71,6 @@ impl App {
         if when == SaveTiming::Exit {
             self.fuse.leave();
         }
-    }
-
-    /// Читает прошлый сеанс проекта в фоновом потоке; он приходит событием `SessionRead`.
-    pub(crate) fn recall_session(&self) {
-        let Some(session) = self
-            .session()
-            .filter(|_| self.parts.review.base().is_none())
-        else {
-            return;
-        };
-        let proxy = self.proxy.clone();
-        proxy.spawn(move || {
-            let text = crate::infra::util::read_regular(&session, crate::infra::util::STATE);
-            let text = text.unwrap_or_default();
-            Event::Project(ProjectEvent::SessionRead(resume(&text)))
-        });
     }
 
     /// Прошлый сеанс проекта прочитан: каталоги раскрываются по мере появления в дереве,

@@ -195,9 +195,4 @@ impl Parse {
     fn forget_syntax(&mut self, path: &Path) -> bool {
         (self.text_facts.get_mut(path)).is_some_and(TextFacts::forget_syntax)
     }
-
-    #[cfg(test)]
-    pub(crate) fn know(&mut self, path: PathBuf) {
-        self.text_facts.entry(path).or_default();
-    }
 }

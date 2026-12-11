@@ -99,17 +99,21 @@ impl Diag {
         fx.redraw();
     }
 
-    /// Открыт проект `root` (шаги 5, 17): другой - замечания прежнего (своих проверок и
-    /// серверов) забыты и проверяется вся область; тот же - ничего.
+    /// Проект закрывается (шаг 17): замечания его проверок и серверов забыты.
+    fn closing(&mut self, fx: &mut Fx<Self>) {
+        self.root = None;
+        self.forget_checks();
+        self.problems.served.clear();
+        self.remerge_all();
+        fx.redraw();
+    }
+
+    /// Открыт проект `root` (шаг 5): проверяется вся область; тот же (повтор) - ничего.
     fn project(&mut self, root: &Path, cx: &Cx, fx: &mut Fx<Self>) {
         if self.root.as_deref() == Some(root) {
             return;
         }
         self.root = Some(root.to_owned());
-        self.forget_checks();
-        self.problems.served.clear();
-        self.remerge_all();
-        fx.redraw();
         self.check_scope(cx, fx);
     }
 
@@ -286,6 +290,7 @@ impl crate::app::Component for Diag {
                     self.reconfigured(cx, fx);
                 }
             }
+            Fact::ProjectClosing => self.closing(fx),
             Fact::ProjectOpened(root) => self.project(root, cx, fx),
             Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
