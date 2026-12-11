@@ -28,7 +28,6 @@ impl App {
         let all = self.parts.panes.tabs().to_vec();
         self.send(TextsMsg::Drop(all));
         self.parts.panes.reset_panes();
-        self.hide_listing();
         self.close_setup();
         self.parts.history.clear();
         self.painter.forget_rows();
@@ -39,7 +38,6 @@ impl App {
     pub(crate) fn open_project(&mut self, root: PathBuf) {
         log!("проект {}", root.display());
         self.parts.search.forget_project();
-        self.parts.prompt.forget_project();
         self.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
         self.parts.session.set_read(false);
         self.parts.session.forget_places();

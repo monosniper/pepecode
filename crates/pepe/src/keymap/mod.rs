@@ -198,6 +198,23 @@ fn prompt_layer(press: &Press, layers: Layers, cx: &Cx) -> PromptLayer {
     }
 }
 
+/// Нажатие для открытого списка.
+fn menu_key(press: &Press) -> crate::chrome::popup::msg::MenuKey {
+    crate::chrome::popup::msg::MenuKey {
+        act: press.act,
+        stroke: press.stroke,
+        text: press.text.clone(),
+        repeat: press.repeat,
+        held: press.held(Mods::CTRL) || press.held(Mods::ALT),
+        shift: press.held(Mods::SHIFT),
+    }
+}
+
+/// Действие дерева - списку в панели: правка и копия - старым путём (отказ, копия текста).
+fn listed(act: Act) -> bool {
+    !EDITS.contains(&act) && act != Act::EditCopy
+}
+
 /// Нажатие для поля строки ввода.
 fn typed(press: &Press) -> PromptKey {
     PromptKey {

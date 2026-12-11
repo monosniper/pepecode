@@ -20,8 +20,7 @@ pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, R
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
-pub(crate) use event::finished;
-pub use event::{ChromeEvent, Event, ProjectEvent, Proxy, SearchEvent};
+pub use event::{ChromeEvent, Event, ProjectEvent, Proxy};
 pub(crate) use state::{App, EMPTY, Outcome};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -186,13 +185,8 @@ impl App {
 
     fn on_user_event(&mut self, event: Event) {
         self.parts.session.touch();
-        let done = finished(&event);
-        if done.is_some_and(|done| self.parts.busy.finish(done)) {
-            self.redraw();
-        }
         match event {
             Event::Project(event) => self.on_project(event),
-            Event::Search(event) => self.on_search(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
         }

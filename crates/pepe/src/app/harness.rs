@@ -847,7 +847,6 @@ mod bench {
         fn legacy_event(&mut self, event: Event) {
             let kind = match &event {
                 Event::Project(_) => "Project",
-                Event::Search(_) => "Search",
                 Event::Chrome(_) => "Chrome",
                 Event::Reply(_) => "Reply",
             };

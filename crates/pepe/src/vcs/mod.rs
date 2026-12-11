@@ -18,7 +18,7 @@ use pepe_ui::git_status::GitStatuses;
 use crate::text::{Text, t};
 use crate::{
     app::{
-        Effect, Fact, Fx,
+        Fact, Fx,
         ask::{Pending, Ticket},
     },
     chrome::{
@@ -36,7 +36,10 @@ use crate::{
         guard::NOTICE,
         process::LOCAL,
     },
-    search::prompt::msg::{Hit, PromptKind},
+    search::prompt::{
+        Prompt,
+        msg::{Hit, PromptKind, PromptMsg},
+    },
 };
 use branch_review::NETWORK;
 use msg::{VcsEvent, VcsMsg};
@@ -191,7 +194,11 @@ impl Vcs {
         self.reviewed_files = hits.len();
         match (std::mem::take(&mut self.listing_review), hits.is_empty()) {
             (true, true) => fx.to(NoticeMsg::Show(t(Text::NoChangesFromBase).into())),
-            (true, false) => fx.push(Effect::Listed(hits)),
+            (true, false) => {
+                let (ticket, asker) = fx.ask::<Prompt>();
+                self.asking.wait(ticket, None);
+                fx.to(PromptMsg::List { hits, asker });
+            }
             (false, _) => fx.redraw(),
         }
     }
@@ -288,7 +295,8 @@ pub(crate) struct Vcs {
     needing: Pending<()>,
     need_asked: bool,
     /// Строки ввода по своим вопросам; открытая - билет, вид, набранное и номер набора.
-    asking: Pending<PromptKind>,
+    /// `None` - список изменённых файлов в панели.
+    asking: Pending<Option<PromptKind>>,
     prompt: Option<(Ticket, PromptKind)>,
     typed: (String, u64),
 }

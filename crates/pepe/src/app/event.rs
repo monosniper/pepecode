@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::chrome::busy::msg::BackgroundWork;
 use crate::{project::session, viewers::picture::Picture};
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -12,8 +11,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 pub enum Event {
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
-    /// Поиск: файлы проекта.
-    Search(SearchEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
@@ -32,15 +29,6 @@ pub enum ProjectEvent {
     RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
 }
 
-/// Поиск: в файле, файлы проекта, по проекту.
-pub enum SearchEvent {
-    /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
-    FilesRanked(u64, Vec<String>),
-    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
-    /// обхода без git.
-    Files(PathBuf, Vec<String>, bool),
-}
-
 /// Обвязка окна: значок, шрифты, ошибки потоков.
 pub enum ChromeEvent {
     /// Значок приложения для заголовка окна прочитан.
@@ -51,15 +39,4 @@ pub enum ChromeEvent {
     Failed(String),
     /// Фоновый поток с этим именем запаниковал.
     ThreadPanicked(String),
-}
-
-/// Работа, которую закрывает событие потока старого пути `event`: снимает её цикл, пока
-/// владелец работы не пишет `BusyMsg::End` сам. У поиска одна подпись на три вида запросов, и
-/// каждый начатый получает ровно один ответ: число идущих поисков сходится.
-pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
-    match event {
-        // мост: Т12в
-        Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
-        _ => None,
-    }
 }

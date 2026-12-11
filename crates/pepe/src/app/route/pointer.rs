@@ -93,7 +93,7 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        if self.input_click() || self.find_press() || self.list_click() || self.view_press() {
+        if self.input_click() || self.find_press() || self.line_press() || self.view_press() {
             return true;
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и

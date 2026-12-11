@@ -61,7 +61,7 @@ Ticket = { id: u64, from: Part, to: Part }
 Asker = { part: Part, ticket: Ticket }
 By = { part: Part }
 PopupAnswer = Pressed { button: usize, checks: Vec<bool> } | Chosen { item: usize, aside: bool } | Forget(usize) | Filter(u8) | Dismissed
-PromptAnswer = Typed { text: String, picked: Option<Hit>, back: bool } | Typing { text: String, with: Option<String>, seq: u64 } | Dismissed
+PromptAnswer = Typed { text: String, picked: Option<Hit>, back: bool, entered: Entered } | Typing { text: String, with: Option<String>, seq: u64 } | Dismissed
 BoardAnswer = Copied | Pasted { text: Option<String>, line: bool } | Refused
 PartAnswer = Part(Vec<u8>)
 FileOpsAnswer = Clipped(bool)
@@ -76,6 +76,7 @@ Places = код bebc3d6 lsp/language_servers/mod.rs
 Step = код bebc3d6 lang/code_nav/hierarchy.rs
 Hit = { label: String, aim: RowTarget, letters: Vec<usize> }
 RowTarget = File { path: PathBuf, place: Option<Cursor> } | Branch { name: String, remote: bool } | Title
+Entered = Field | All | Replace
 Непрозрачные = Snapshot (pepe_core), Buffer (pepe_core), Change (pepe_core), Cursor (pepe_core), Encoding (pepe_core), Settings (config/settings.rs), Language (lang/language.rs), Mods (pepe_ui::keys), Act (pepe_ui::keys), Target (pepe_ui::paint), Zone (pepe_ui::paint), Hits (pepe_ui::paint), Rect (pepe_ui::paint), Picture (pepe_ui), MarkdownSpot (pepe_ui::paint), FontBase (fontdb::Database), Hover (lsp_types), CompletionResponse (lsp_types), SignatureHelp (lsp_types), InlayHint (lsp_types), DocumentSymbolResponse (lsp_types), CodeActionOrCommand (lsp_types), CodeAction (lsp_types), Value (serde_json), ResizeDirection (winit), Msg (components!), Job (app/effect.rs), Instant (std), Measure (app/measure.rs)
 "#;
 
@@ -130,7 +131,7 @@ const MODULES: &[(&str, &str)] = &[
 const TRANSLATED: &[&str] = &[
     "Texts", "Panes", "History", "Guard", "Layout", "Config", "Files", "Keymap", "Popup", "Search",
     "Disk", "Talk", "Need", "Hints", "Vcs", "FileOps", "Notice", "Busy", "Diag", "Nav", "Board",
-    "Viewers", "Servers",
+    "Viewers", "Servers", "Prompt",
 ];
 
 /// Тип заморозки -> файл его объявления (от `crates/pepe/src`). `Part` и `Answer` генерирует
@@ -168,6 +169,7 @@ const PLACES: &[(&str, &str)] = &[
     ("PromptAnswer", "search/prompt/msg.rs"),
     ("Hit", "search/prompt/msg.rs"),
     ("RowTarget", "search/prompt/msg.rs"),
+    ("Entered", "search/prompt/msg.rs"),
     ("BoardAnswer", "editor/board/msg.rs"),
     ("FileOpsAnswer", "files/file_ops/msg.rs"),
     ("NeedAnswer", "chrome/need/msg.rs"),
@@ -236,6 +238,7 @@ const DONE: &[&str] = &[
     "Т0", "Р1", "Т1а", "Т1д", "Т1е", "Т1б", "Т1г", "Т1ж", "Т1в", "Т15а", "Т17а", "Т2а", "Т2б", "Т3а",
     "Т3б", "Т20а", "Т19а", "Т19в", "Т16а", "Т11а", "Т19б", "Т16б", "Т24а", "Т4а", "Т12б", "Т7б", "Т9а", "Т4б", "Т17б",
     "Т13", "Т6а", "Т9в", "Т18а", "Т11б", "Т10", "Т8", "Т5", "Т12а", "Т18б", "Т16в", "Т24б", "Т7а",
+    "Т12в",
 ];
 
 /// Компоненты с приватным полем в `Parts` (К15), растёт по задачам.
@@ -312,20 +315,20 @@ const LONG: &[&str] = &[
 /// Храповики-числа (К18): равенство; К1, К2, К5, К6, К16 - только вниз, К7, К10, К11, К12,
 /// К15, К17 - только вверх.
 const COUNTS: &[(&str, usize)] = &[
-    ("К1", 7152),
-    ("К2", 210),
-    ("К5", 3),
-    ("К18 route", 3658),
+    ("К1", 6865),
+    ("К2", 197),
+    ("К5", 2),
+    ("К18 route", 3381),
     ("К17", 0),
     ("К4 pub", 25),
-    ("К6", 1436),
+    ("К6", 1424),
     ("К7", 29),
     ("К15", 4),
-    ("К12", 39),
-    ("К16", 21),
-    ("К16 keyed", 12),
+    ("К12", 40),
+    ("К16", 19),
+    ("К16 keyed", 11),
     ("К10", 27),
-    ("К11", 29),
+    ("К11", 30),
 ];
 
 /// Храповики нарушений (К18): критерий, ключ (файл, модуль, поле), число - только вниз.
@@ -367,7 +370,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К14", "App::command_cx crates/pepe/src/app/route/setup.rs", 1),
     ("К14", "App::send crates/pepe/src/app/mod.rs", 7),
     ("К14", "App::send crates/pepe/src/app/requests.rs", 3),
-    ("К14", "App::send crates/pepe/src/app/route/edit.rs", 4),
+    ("К14", "App::send crates/pepe/src/app/route/edit.rs", 6),
     ("К14", "App::send crates/pepe/src/app/route/file_moves.rs", 3),
     ("К14", "App::send crates/pepe/src/app/route/file_ops.rs", 1),
     ("К14", "App::send crates/pepe/src/app/route/grep.rs", 10),
@@ -377,13 +380,12 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К14", "App::send crates/pepe/src/app/route/mod.rs", 2),
     ("К14", "App::send crates/pepe/src/app/route/pointer.rs", 34),
     ("К14", "App::send crates/pepe/src/app/route/project.rs", 5),
-    ("К14", "App::send crates/pepe/src/app/route/prompt_lists.rs", 6),
     ("К14", "App::send crates/pepe/src/app/route/setup.rs", 9),
-    ("К14", "App::send crates/pepe/src/app/route/status.rs", 6),
+    ("К14", "App::send crates/pepe/src/app/route/status.rs", 7),
     ("К14", "App::send crates/pepe/src/app/route/tabs.rs", 3),
     ("К14", "App::send crates/pepe/src/app/route/text.rs", 2),
-    ("К14", "App::send crates/pepe/src/app/route/text_click.rs", 16),
-    ("К14", "App::send crates/pepe/src/app/route/tree.rs", 7),
+    ("К14", "App::send crates/pepe/src/app/route/text_click.rs", 17),
+    ("К14", "App::send crates/pepe/src/app/route/tree.rs", 11),
     ("К14", "App::within crates/pepe/src/app/route/file_ops.rs", 2),
     ("К14", "App::within crates/pepe/src/app/route/grep.rs", 1),
     ("К14", "App::within crates/pepe/src/app/route/keys_tab.rs", 1),
@@ -404,24 +406,24 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К15", "app.config", 22),
     ("К15", "app.disk", 3),
     ("К15", "app.file_ops", 7),
-    ("К15", "app.files", 71),
+    ("К15", "app.files", 69),
     ("К15", "app.guard", 1),
     ("К15", "app.hints", 4),
     ("К15", "app.history", 5),
     ("К15", "app.layout", 5),
     ("К15", "app.lsp", 33),
-    ("К15", "app.mouse", 36),
+    ("К15", "app.mouse", 33),
     ("К15", "app.nav", 21),
     ("К15", "app.need", 2),
-    ("К15", "app.panes", 129),
+    ("К15", "app.panes", 121),
     ("К15", "app.parse", 8),
     ("К15", "app.popup", 28),
-    ("К15", "app.prompt", 45),
+    ("К15", "app.prompt", 34),
     ("К15", "app.review", 5),
-    ("К15", "app.search", 39),
+    ("К15", "app.search", 33),
     ("К15", "app.session", 22),
     ("К15", "app.setup", 55),
-    ("К15", "app.texts", 40),
+    ("К15", "app.texts", 38),
     ("К15", "app.viewers", 7),
     ("К16", "crates/pepe/src/scenarios/c1.rs", 3),
     ("К16", "crates/pepe/src/scenarios/c16.rs", 3),
@@ -459,10 +461,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К4", "crates/pepe/src/project/session.rs", 1),
     ("К4", "crates/pepe/src/project/welcome.rs", 1),
     ("К4", "crates/pepe/src/search/project_search/mod.rs", 2),
-    ("К4", "crates/pepe/src/search/prompt/files.rs", 1),
-    ("К4", "crates/pepe/src/vcs/mod.rs", 1),
     ("К4", "crates/pepe/src/viewers/preview_selection.rs", 3),
-    ("К6", "Busy::finish crates/pepe/src/app/mod.rs", 1),
     ("К6", "Busy::spin_drawn crates/pepe/src/app/frame/mod.rs", 1),
     ("К6", "Disk::forget crates/pepe/src/app/route/file_ops.rs", 1),
     ("К6", "Disk::move_stamp crates/pepe/src/app/route/file_ops.rs", 1),
@@ -515,16 +514,18 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "Popup::step_menu crates/pepe/src/app/frame/mod.rs", 1),
     ("К6", "Popup::take_completion_items crates/pepe/src/app/route/text.rs", 1),
     ("К6", "Popup::wheel_menu crates/pepe/src/app/route/text_click.rs", 1),
+    ("К6", "Prompt::animate_hits crates/pepe/src/app/frame/mod.rs", 1),
+    ("К6", "Prompt::hits_moved crates/pepe/src/app/route/file_ops.rs", 1),
+    ("К6", "Prompt::press_field crates/pepe/src/app/route/edit.rs", 1),
+    ("К6", "Prompt::pull_field crates/pepe/src/app/route/edit.rs", 1),
     ("К6", "Search::end_peek crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::forget_project crates/pepe/src/app/route/project.rs", 1),
     ("К6", "Search::loaded crates/pepe/src/editor/texts/open.rs", 1),
-    ("К6", "Search::next_rank crates/pepe/src/app/route/prompt_lists.rs", 1),
     ("К6", "Search::peek_at crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::peek_dragging crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::peek_load crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::peek_press crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::peek_release crates/pepe/src/app/route/pointer.rs", 1),
-    ("К6", "Search::set_files crates/pepe/src/app/route/prompt_lists.rs", 1),
     ("К6", "Search::take_peek_at crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Servers::cancel crates/pepe/src/chrome/popup/mod.rs", 1),
     ("К6", "Servers::close_file crates/pepe/src/app/route/file_ops.rs", 1),
@@ -551,7 +552,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "Viewers::moved crates/pepe/src/app/route/file_ops.rs", 1),
     ("К6", "Viewers::step crates/pepe/src/app/frame/mod.rs", 1),
     ("К6", "crates/pepe/src/chat/mod.rs", 11),
-    ("К6", "crates/pepe/src/chrome/busy.rs", 12),
+    ("К6", "crates/pepe/src/chrome/busy.rs", 11),
     ("К6", "crates/pepe/src/chrome/popup/menu/actions.rs", 3),
     ("К6", "crates/pepe/src/chrome/popup/menu/keys.rs", 6),
     ("К6", "crates/pepe/src/chrome/popup/menu/mod.rs", 29),
@@ -652,17 +653,17 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/project/session.rs", 39),
     ("К6", "crates/pepe/src/project/session_text.rs", 3),
     ("К6", "crates/pepe/src/project/welcome.rs", 5),
-    ("К6", "crates/pepe/src/search/finder.rs", 6),
+    ("К6", "crates/pepe/src/search/files.rs", 5),
+    ("К6", "crates/pepe/src/search/finder.rs", 4),
     ("К6", "crates/pepe/src/search/finders.rs", 2),
-    ("К6", "crates/pepe/src/search/mod.rs", 4),
+    ("К6", "crates/pepe/src/search/mod.rs", 5),
     ("К6", "crates/pepe/src/search/project_search/flow.rs", 19),
     ("К6", "crates/pepe/src/search/project_search/mod.rs", 31),
     ("К6", "crates/pepe/src/search/project_search/peek.rs", 6),
     ("К6", "crates/pepe/src/search/project_search/replace.rs", 3),
     ("К6", "crates/pepe/src/search/project_search/scan.rs", 8),
-    ("К6", "crates/pepe/src/search/prompt/files.rs", 6),
     ("К6", "crates/pepe/src/search/prompt/keys.rs", 7),
-    ("К6", "crates/pepe/src/search/prompt/mod.rs", 47),
+    ("К6", "crates/pepe/src/search/prompt/mod.rs", 38),
     ("К6", "crates/pepe/src/search/state.rs", 17),
     ("К6", "crates/pepe/src/vcs/branch_review.rs", 4),
     ("К6", "crates/pepe/src/vcs/connections.rs", 1),

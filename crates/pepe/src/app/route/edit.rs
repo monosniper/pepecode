@@ -125,6 +125,28 @@ impl App {
         true
     }
 
+    /// Нажатие при окошке поиска файла или веток: строка - ему (выбор и Enter), нажатие мимо
+    /// закрывает строку и достаётся тому, что под указателем. `true` - нажатие взято.
+    pub(crate) fn line_press(&mut self) -> bool {
+        use crate::search::prompt::msg::PromptMsg;
+        if !self.parts.prompt.listing_modal() && !self.parts.prompt.branch_popup() {
+            return false;
+        }
+        match self.parts.mouse.hovered_target() {
+            Target::Line(row) => {
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::HitPress { row, shift });
+            }
+            _ if self.parts.mouse.zone() == crate::paint::Zone::Float => {}
+            _ => {
+                self.send(PromptMsg::Dismiss);
+                return false;
+            }
+        }
+
+        true
+    }
+
     /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
     pub(crate) fn input_pull(&mut self) {
         let Some(id) = self.parts.mouse.input_drag() else {

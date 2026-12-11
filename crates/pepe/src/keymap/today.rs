@@ -201,7 +201,8 @@ mod tests {
         let files = ["a.txt", "b.txt"].map(|name| fixture.path(name).display().to_string());
         // Номер ответа - как у поиска в файле.
         for id in 0..8 {
-            app.ranked(id, files.to_vec());
+            let files = files.to_vec();
+            app.send(SearchMsg::Ranked { id, files });
         }
 
         app
@@ -263,8 +264,8 @@ mod tests {
     fn listing(fixture: &Fixture) -> App {
         let mut app = project(fixture);
         let hit = |name: &str| Hit::file(name.into(), fixture.path(name), None);
-        app.offer(vec![hit("a.txt"), hit("b.txt")]);
-        app.focus(true);
+        let hits = vec![hit("a.txt"), hit("b.txt")];
+        app.send(crate::chat::msg::TalkMsg::Chats(hits));
 
         app
     }
