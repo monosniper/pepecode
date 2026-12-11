@@ -8,7 +8,8 @@ use pepe_ui::keys::{Act, KeyName, Mods, Stroke};
 
 /// Строка действия `act` в списке показанной вкладки.
 fn line(app: &App, act: Act) -> usize {
-    let view = app.keys_view().unwrap();
+    let view = (app.parts.setup).keys_view(app.parts.config.settings());
+    let view = view.unwrap();
     let found = (view.lines.iter()).position(|line| match line {
         KeyLine::Act(row) => row.name == act.name(),
         KeyLine::Group { .. } => false,
@@ -73,7 +74,9 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let duplicate = Act::EditDuplicate.name();
     app.parts.setup.keys_search(duplicate.into());
     let at = line(&app, Act::EditDuplicate);
-    app.keys_click(KeySpot::Chip(at, 0));
+    app.send(crate::chrome::setup::msg::SetupMsg::Click(Spot::Keys(
+        KeySpot::Chip(at, 0),
+    )));
     let ctrl_w = Stroke::new(Mods::CTRL, KeyName::Letter(b'W'));
     app.parts
         .setup

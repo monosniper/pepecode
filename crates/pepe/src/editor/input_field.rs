@@ -224,10 +224,51 @@ impl Field {
         }
     }
 
+    /// Берёт ли поле действие `act` с набранным `text` при зажатых `mods`: курсор, стирание,
+    /// выделить всё, отмена и возврат, буфер обмена, ввод текста без Ctrl, Alt и Super.
+    pub(crate) fn takes(act: Option<Act>, text: Option<&str>, mods: Mods) -> bool {
+        let typed = || {
+            let plain = !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
+            plain && text.is_some_and(|text| !text.chars().any(char::is_control))
+        };
+        let acts = matches!(
+            act,
+            Some(
+                Act::CaretLeft
+                    | Act::CaretLeftSelect
+                    | Act::CaretRight
+                    | Act::CaretRightSelect
+                    | Act::CaretWordLeft
+                    | Act::CaretWordLeftSelect
+                    | Act::CaretWordRight
+                    | Act::CaretWordRightSelect
+                    | Act::CaretLineStart
+                    | Act::CaretLineStartSelect
+                    | Act::CaretLineEnd
+                    | Act::CaretLineEndSelect
+                    | Act::EditBackspace
+                    | Act::EditDeleteWordLeft
+                    | Act::EditDelete
+                    | Act::EditDeleteWordRight
+                    | Act::EditSelectAll
+                    | Act::EditUndo
+                    | Act::EditRedo
+                    | Act::EditCopy
+                    | Act::EditCut
+                    | Act::EditPaste
+            )
+        );
+
+        acts || typed()
+    }
+
     /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
     /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
-    /// вырезание и вставку решает владелец буфера обмена.
+    /// вырезание и вставку решает владелец буфера обмена. Что не берёт `takes` - `Passed`.
     pub(crate) fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> KeyOutcome {
+        if !Self::takes(act, text, mods) {
+            return KeyOutcome::Passed;
+        }
         let step = match act {
             Some(Act::CaretLeft | Act::CaretLeftSelect) => Some(CursorMove::Left),
             Some(Act::CaretRight | Act::CaretRightSelect) => Some(CursorMove::Right),
@@ -268,17 +309,10 @@ impl Field {
                 return KeyOutcome::Copy(act == Act::EditCut);
             }
             Some(Act::EditPaste) => return KeyOutcome::Paste,
-            _ if mods.has(Mods::CTRL) => return KeyOutcome::Passed,
-            _ => match text {
-                Some(text)
-                    if !mods.has(Mods::ALT)
-                        && !mods.has(Mods::SUPER)
-                        && !text.chars().any(char::is_control) =>
-                {
-                    self.edit(Some(Run::Type), |field| field.put(text))
-                }
-                _ => return KeyOutcome::Passed,
-            },
+            _ => {
+                let text = text.unwrap_or_default();
+                self.edit(Some(Run::Type), |field| field.put(text))
+            }
         }
 
         KeyOutcome::Edited

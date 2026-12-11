@@ -7,7 +7,6 @@ mod file_ops;
 mod grep;
 mod hints;
 mod keys;
-mod keys_tab;
 mod menu;
 mod pointer;
 mod project;

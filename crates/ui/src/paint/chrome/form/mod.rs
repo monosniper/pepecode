@@ -11,7 +11,9 @@ use crate::paint::{
 };
 use crate::text::{Text, t};
 
-pub use keys::{KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView};
+pub use keys::{
+    KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
+};
 pub use keys_popup::{KeyPopup, Verdict, VerdictTone};
 pub use layout::form_area;
 use layout::{frame, plan};

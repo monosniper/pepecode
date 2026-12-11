@@ -268,14 +268,11 @@ impl App {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.parts.mouse.modifiers_changed(modifiers.state());
                 self.tell_pointer(false);
-                self.keys_held();
+                self.modifiers(crate::keymap::pressed::mods(modifiers.state()));
             }
             WindowEvent::Focused(focused) => {
                 self.parts.blink.focus(focused);
                 self.focused(focused);
-                if !focused {
-                    self.keys_unfocused();
-                }
             }
             WindowEvent::CursorMoved { position, .. } => self.cursor_moved(position),
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
