@@ -1,26 +1,28 @@
-//! Вопросы языковому серверу: о месте в тексте (`send`), семантические токены и структура
-//! файла; вопрос, заданный до конца первого скана, ждёт его.
+//! Вопросы языковому серверу: о месте в тексте и о файле (`send`), семантические токены; вопрос,
+//! заданный до конца первого скана, ждёт его; ждущие текста вопросы о закрытом файле или языке без
+//! сервера - отказ.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lsp_types::{
     CodeActionContext, CodeActionKind, CodeActionParams, CompletionContext, CompletionParams,
     CompletionTriggerKind, Diagnostic, DiagnosticSeverity, DocumentSymbolParams,
-    GotoDefinitionParams, HoverParams, NumberOrString, PartialResultParams, Position,
-    ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
+    GotoDefinitionParams, HoverParams, InlayHintParams, NumberOrString, PartialResultParams,
+    Position, ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
     TextDocumentIdentifier, TextDocumentPositionParams, WorkDoneProgressParams,
     request::{
         CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
-        GotoDefinition, GotoImplementation, HoverRequest, References, SemanticTokensFullRequest,
-        SignatureHelpRequest,
+        GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, References,
+        SemanticTokensFullRequest, SignatureHelpRequest,
     },
 };
 
-use super::{PendingRequest, Places, Service, send_text};
+use super::{PendingRequest, Places, Servers, Service, send_text};
+use crate::app::{Fx, ask::Asker};
 use crate::lang::diag::msg::{Code, Problem};
 use crate::lsp::{
     self,
-    msg::{Kind, Question},
+    msg::{Kind, Question, ServersAnswer, Why},
 };
 
 /// Отправляет готовому серверу отложенный вопрос, когда он закончил первый скан проекта.
@@ -49,24 +51,6 @@ pub(crate) fn ask_tokens(service: &mut Service, file: &Path, revision: u64) {
     service
         .asked
         .insert(id, PendingRequest::Tokens(file.to_owned(), revision));
-}
-
-/// Спрашивает структуру текста `revision` файла `file` (хлебные крошки); прежний вопрос о ней
-/// отменяется и у сервера.
-pub(crate) fn ask_symbols(service: &mut Service, file: &Path, revision: u64) {
-    if !service.abilities.symbols {
-        return;
-    }
-    service.cancel(|asked| matches!(asked, PendingRequest::Symbols(known, _) if known == file));
-    let params = DocumentSymbolParams {
-        text_document: TextDocumentIdentifier::new(lsp::uri(file)),
-        work_done_progress_params: WorkDoneProgressParams::default(),
-        partial_result_params: PartialResultParams::default(),
-    };
-    let id = (service.server).request::<DocumentSymbolRequest>(params);
-    service
-        .asked
-        .insert(id, PendingRequest::Symbols(file.to_owned(), revision));
 }
 
 /// Отправляет серверу вопрос: сначала текст файла, если сервер его не знает или знает другой;
@@ -102,7 +86,22 @@ pub(crate) fn send(
         work_done_progress_params: work.clone(),
         partial_result_params: partial.clone(),
     };
-    let (server, file) = (&mut service.server, question.file);
+    let file = question.file;
+    // Подсказки в коде и структура: прежний вопрос о файле отменяется, ответ устарел бы.
+    match &question.kind {
+        Kind::Inlays(_) => {
+            service.cancel(
+                |asked| matches!(asked, PendingRequest::Inlays(known, ..) if *known == file),
+            );
+        }
+        Kind::Symbols => {
+            service.cancel(
+                |asked| matches!(asked, PendingRequest::Symbols(known, _) if *known == file),
+            );
+        }
+        _ => {}
+    }
+    let server = &mut service.server;
     // `context` - только у использований (само определение в их список не входит),
     // дополнения (вызвано набором) и параметров вызова.
     let (id, asked) = match question.kind {
@@ -180,10 +179,54 @@ pub(crate) fn send(
 
             (id, PendingRequest::Resolved(file, revision))
         }
+        Kind::Inlays(lines) => {
+            let edge = |line: usize| Position::new(line as u32, 0);
+            let params = InlayHintParams {
+                work_done_progress_params: work,
+                text_document: TextDocumentIdentifier::new(lsp::uri(&file)),
+                range: lsp_types::Range::new(edge(lines.start), edge(lines.end)),
+            };
+            let id = server.request::<InlayHintRequest>(params);
+
+            (id, PendingRequest::Inlays(file, revision, lines))
+        }
+        Kind::Symbols => {
+            let params = DocumentSymbolParams {
+                text_document: TextDocumentIdentifier::new(lsp::uri(&file)),
+                work_done_progress_params: work,
+                partial_result_params: partial,
+            };
+            let id = server.request::<DocumentSymbolRequest>(params);
+
+            (id, PendingRequest::Symbols(file, revision))
+        }
     };
     service.asked.insert(id, asked);
 
     id
+}
+
+impl Servers {
+    /// Ждущие вопросы о закрытых файлах - отказ `Gone`, о языке без сервера - `NoServer`.
+    pub(super) fn unserved(&mut self, fx: &mut Fx<Servers>) {
+        let (docs, provided) = (&self.docs, &self.provided);
+        let refused = |(path, _): &(PathBuf, bool), (question, _): &(Question, Asker<Servers>)| {
+            let command = provided.get(&question.language.module());
+            match (docs.contains_key(path), command.is_some_and(Vec::is_empty)) {
+                (false, _) => Some(Why::Gone),
+                (true, true) => Some(Why::NoServer),
+                (true, false) => None,
+            }
+        };
+        let gone: Vec<((PathBuf, bool), Why)> = (self.waiting.iter())
+            .filter_map(|(key, asked)| Some((key.clone(), refused(key, asked)?)))
+            .collect();
+        for (key, why) in gone {
+            if let Some((_, asker)) = self.waiting.remove(&key) {
+                fx.answer(asker, ServersAnswer::Refused(why));
+            }
+        }
+    }
 }
 
 /// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с

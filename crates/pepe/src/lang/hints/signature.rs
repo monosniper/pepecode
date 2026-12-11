@@ -245,13 +245,9 @@ mod tests {
         };
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         let asked = |app: &App| {
-            let service = app.parts.lsp.service(&command).unwrap();
-            let ids: Vec<u64> = (service.asked.iter())
-                .filter(|(_, asked)| matches!(asked, PendingRequest::Signature(..)))
-                .map(|(id, _)| *id)
-                .collect();
-
-            (service.server.id, ids)
+            crate::lsp::language_servers::tests::asked(app, &command, |asked| {
+                matches!(asked, PendingRequest::Signature(..))
+            })
         };
         let typed = |text: &str| pepe_core::Command::Type(text.into());
         let reply = |(server, ids): (u64, Vec<u64>), result: Value| {

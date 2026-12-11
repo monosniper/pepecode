@@ -279,8 +279,13 @@ pub(crate) struct Servers {
     due: HashMap<PathBuf, Instant>,
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`): из них текст - серверам.
     docs: HashMap<PathBuf, Held>,
-    /// Право ответа спросившим по номеру запуска сервера и номеру запроса к нему.
+    /// Право ответа спросившим по номеру запуска сервера и номеру запроса к нему; право
+    /// второго ответа - свежим после ответа из кэша.
     askers: HashMap<(u64, u64), Asker<Servers>>,
+    freshers: HashMap<(u64, u64), Asker<Servers>>,
+    /// Вопросы о структуре и подсказках в коде файла, ждущие отправки его текста серверу:
+    /// последний о файле каждого вида (`true` - о структуре).
+    waiting: HashMap<(PathBuf, bool), (Question, Asker<Servers>)>,
     /// Вопросы `Need`, можно ли готовить сервер модуля.
     needing: crate::app::ask::Pending<usize>,
 }
@@ -310,7 +315,7 @@ impl Servers {
     }
 
     /// Копия `path` - готовому серверу её языка, если он её не знает: новый для него файл -
-    /// сразу, с вопросами о семантических токенах и структуре; правка открытого (`now` - момент
+    /// сразу, с вопросом о семантических токенах; правка открытого (`now` - момент
     /// правки) - после паузы набора, по её концу (`now` - `None`) - сразу. `true` - сервер знает
     /// нынешний текст.
     fn sync(&mut self, path: &Path, now: Option<Instant>) -> bool {
@@ -340,7 +345,6 @@ impl Servers {
             send_text(service, path.to_owned(), language, text, joined);
         }
         questions::ask_tokens(service, path, revision);
-        questions::ask_symbols(service, path, revision);
 
         true
     }
@@ -456,26 +460,37 @@ impl crate::lsp::language_servers::Servers {
 
 impl Servers {
     /// Вопрос `question` по билету `asker` (C9 шаг 16): у языка нет сервера, сервер не готов
-    /// (`scan` - или сканирует проект) или на такой вопрос не отвечает - отказ сразу; иначе
-    /// прежний вопрос того же вида отменён, вопрос - серверу, ответ придёт по `asker`.
+    /// (`scan` - или сканирует проект) или на такой вопрос не отвечает - отказ сразу; о структуре
+    /// и подсказках в коде - ждёт, пока сервер узнает текст; иначе прежний вопрос того же вида
+    /// отменён, вопрос - серверу, ответ придёт по `asker`. `fresh` - право второго ответа:
+    /// ответил кэш - свежий ответ, если он другой, иначе отказ `Gone` сразу.
     fn asked(
         &mut self,
         question: Question,
         scan: bool,
-        asker: Asker<Servers>,
+        (asker, fresh): (Asker<Servers>, Option<Asker<Servers>>),
+        cx: &Cx,
         fx: &mut Fx<Servers>,
     ) {
         let command = self.provided.get(&question.language.module());
         if command.is_some_and(|command| command.is_empty()) {
-            return fx.answer(asker, ServersAnswer::Refused(Why::NoServer));
+            return refuse((asker, fresh), Why::NoServer, fx);
+        }
+        if matches!(question.kind, Kind::Inlays(_) | Kind::Symbols) {
+            if registry::entry(question.language.module(), &cx.settings.servers).is_none() {
+                return refuse((asker, fresh), Why::NoServer, fx);
+            }
+            // Права второго ответа у вопроса о файле нет: брошено.
+            let _abandoned = fresh;
+            return self.wait_text(question, asker, fx);
         }
         let service = (command.and_then(|command| self.services.get_mut(command)))
             .filter(|service| service.ready && !(scan && service.scanning()));
         let Some(service) = service else {
-            return fx.answer(asker, ServersAnswer::Refused(Why::NotReady));
+            return refuse((asker, fresh), Why::NotReady, fx);
         };
         let signs = service.abilities.signature.as_ref();
-        let refused = match &question.kind {
+        let refusal = match &question.kind {
             Kind::Fixes(_) if !service.abilities.actions => Some(Why::NoFixes),
             Kind::Signature(_) if signs.is_none() => Some(Why::NotReady),
             Kind::Signature(Call::Typed(sign)) if !signs.is_some_and(|it| it.contains(sign)) => {
@@ -483,8 +498,8 @@ impl Servers {
             }
             _ => None,
         };
-        if let Some(why) = refused {
-            return fx.answer(asker, ServersAnswer::Refused(why));
+        if let Some(why) = refusal {
+            return refuse((asker, fresh), why, fx);
         }
         let kind = std::mem::discriminant(&question.kind);
         service.cancel(|asked| asked_kind(asked).is_some_and(|asked| asked == kind));
@@ -493,7 +508,13 @@ impl Servers {
         let id = questions::send(service, question, |known, most| {
             pepe_core::joined(held?.since(known)?, most)
         });
-        self.askers.insert((service.server.id, id), asker);
+        let key = (service.server.id, id);
+        self.askers.insert(key, asker);
+        match (fresh, service.server.cached(id)) {
+            (Some(fresh), true) => _ = self.freshers.insert(key, fresh),
+            (Some(fresh), false) => fx.answer(fresh, ServersAnswer::Refused(Why::Gone)),
+            (None, _) => {}
+        }
     }
 
     /// Вопросы, которых серверы больше не ждут (отменены новым того же вида, сервер
@@ -504,24 +525,31 @@ impl Servers {
             (services.values())
                 .any(|service| service.server.id == server && service.asked.contains_key(&id))
         };
-        let gone: Vec<(u64, u64)> = (self.askers.keys())
+        let gone: Vec<(u64, u64)> = (self.askers.keys().chain(self.freshers.keys()))
             .filter(|key| !waits(key))
             .copied()
             .collect();
         for key in gone {
-            if let Some(asker) = self.askers.remove(&key) {
-                fx.answer(asker, ServersAnswer::Refused(Why::Gone));
+            let fresh = self.freshers.remove(&key);
+            match self.askers.remove(&key) {
+                Some(asker) => refuse((asker, fresh), Why::Gone, fx),
+                None => fresh
+                    .into_iter()
+                    .for_each(|it| fx.answer(it, ServersAnswer::Refused(Why::Gone))),
             }
         }
+        self.unserved(fx);
     }
 
     /// `Reset(part)`: вопросы `part` забыты без ответа и отменены у серверов.
     fn forget_asks(&mut self, part: Part) {
-        let theirs: Vec<(u64, u64)> = (self.askers.iter())
+        let theirs: Vec<(u64, u64)> = (self.askers.iter().chain(self.freshers.iter()))
             .filter(|(_, asker)| asker.is_from(part))
             .map(|(key, _)| *key)
             .collect();
+        self.waiting.retain(|_, (_, asker)| !asker.is_from(part));
         for (server, id) in theirs {
+            self.freshers.remove(&(server, id));
             self.askers.remove(&(server, id));
             let service = (self.services.values_mut()).find(|service| service.server.id == server);
             if let Some(service) = service {
@@ -530,17 +558,9 @@ impl Servers {
         }
     }
 
-    /// Ответ сервера `server` на запрос `id`, заданный по билету, - спросившему.
-    fn tell(
-        &mut self,
-        (server, id): (u64, u64),
-        answer: Option<replies::Answer>,
-        fx: &mut Fx<Servers>,
-    ) {
+    /// Ответ сервера на вопрос по билету - спросившему по праву `asker`.
+    fn tell(asker: Asker<Servers>, answer: Option<replies::Answer>, fx: &mut Fx<Servers>) {
         use replies::Answer;
-        let Some(asker) = self.askers.remove(&(server, id)) else {
-            return;
-        };
         match answer {
             Some(Answer::Target(file, revision, word, found)) => {
                 fx.answer(asker, ServersAnswer::Target(file, revision, word, found));
@@ -548,6 +568,12 @@ impl Servers {
             Some(Answer::Info(asked, hover)) => fx.answer(asker, ServersAnswer::Info(asked, hover)),
             Some(Answer::Signature(asked, help)) => {
                 fx.answer(asker, ServersAnswer::Signature(asked, help));
+            }
+            Some(Answer::Inlays(asked, hints)) => {
+                fx.answer(asker, ServersAnswer::Inlays(asked, hints))
+            }
+            Some(Answer::Symbols(file, revision, symbols)) => {
+                fx.answer(asker, ServersAnswer::Symbols(file, revision, symbols));
             }
             Some(Answer::Fixes((file, revision, at), actions)) => {
                 let query = FixesQuery { file, revision, at };
@@ -594,6 +620,21 @@ pub(crate) mod tests {
         app.parts.lsp.add_service(command.clone(), service);
 
         command
+    }
+
+    /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
+    pub(crate) fn asked(
+        app: &App,
+        command: &lsp::Program,
+        which: impl Fn(&PendingRequest) -> bool,
+    ) -> (u64, Vec<u64>) {
+        let service = app.parts.lsp.service(command).unwrap();
+        let ids = (service.asked.iter())
+            .filter(|(_, asked)| which(asked))
+            .map(|(id, _)| *id)
+            .collect();
+
+        (service.server.id, ids)
     }
 
     #[test]
@@ -746,7 +787,8 @@ impl crate::app::Component for Servers {
                 question,
                 scan,
                 asker,
-            } => self.asked(*question, scan, asker, fx),
+                fresh,
+            } => self.asked(*question, scan, (asker, fresh), cx, fx),
             ServersMsg::Answered(ticket, answer) => {
                 self.need_answered(ticket, answer, cx, fx);
             }
@@ -773,7 +815,10 @@ impl crate::app::Component for Servers {
                 self.held(doc, Some(changes));
                 synced.push(doc.path.clone());
             }
-            Fact::Closed { path, .. } => self.close_file(path),
+            Fact::Closed { path, .. } => {
+                self.close_file(path);
+                self.unserved(fx);
+            }
             Fact::Saved { path, clean, .. } => {
                 if let Some(held) = self.docs.get_mut(path) {
                     held.mark(!clean);
@@ -816,7 +861,7 @@ impl crate::app::Component for Servers {
         }
         for path in synced {
             if self.sync(&path, Some(cx.now)) {
-                inlays(path, fx);
+                self.release(&path, fx);
             }
         }
         let now = self.activity();
@@ -858,7 +903,7 @@ impl crate::app::Component for Servers {
         for path in ripe {
             self.due.remove(&path);
             if self.sync(&path, None) {
-                inlays(path, fx);
+                self.release(&path, fx);
             }
         }
         self.settle(fx);
@@ -868,11 +913,23 @@ impl crate::app::Component for Servers {
     /// тоже (`Resynced` вернёт их); серверы работают дальше.
     fn reset_after_panic(&mut self) {
         self.askers.clear();
+        self.freshers.clear();
+        self.waiting.clear();
         self.deferred_places = None;
         self.due.clear();
         self.docs.clear();
         self.needing = Default::default();
     }
+}
+
+/// Отказ `why` спросившему; право второго ответа брошено: спросивший снимает его билет по
+/// отказу (два ответа одного обработчика упавший на первом не примет).
+fn refuse(
+    (asker, _abandoned): (Asker<Servers>, Option<Asker<Servers>>),
+    why: Why,
+    fx: &mut Fx<Servers>,
+) {
+    fx.answer(asker, ServersAnswer::Refused(why));
 }
 
 /// Вид вопроса, ответа на который ждут.
@@ -887,14 +944,4 @@ fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
     };
 
     Some(std::mem::discriminant(&kind))
-}
-
-/// Сервер знает нынешний текст `path`: подсказки в коде его видимых строк.
-fn inlays(path: PathBuf, fx: &mut Fx<Servers>) {
-    // мост: Т9в
-    fx.legacy("подсказки в коде", move |app| {
-        if let Some(index) = app.parts.panes.index_of(&path) {
-            app.ask_inlays(index);
-        }
-    });
 }

@@ -26,7 +26,10 @@ use crate::{
     app::Fx,
     lang::diag::msg::{Code, DiagMsg, PROBLEMS, Problem},
     lang::{nav::code_nav::Step, parse::semantic_tokens::Token},
-    lsp::{self, msg::WordSpan},
+    lsp::{
+        self,
+        msg::{ServersAnswer, Why, WordSpan},
+    },
     text::{Phrase, Text, t},
 };
 
@@ -91,13 +94,17 @@ impl Servers {
         let (command, service) = self.by_id(id)?;
         let number = message.get("id").and_then(Value::as_u64);
         // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
-        // с показанным из кэша, не показывается снова.
+        // с показанным из кэша, не показывается снова: право второго ответа - отказ.
         let show = service.server.should_show(&message);
         let asked = match message.get(lsp::cached::MARK).is_some() {
             true => number.and_then(|number| service.asked.get(&number).cloned()),
             false => number.and_then(|number| service.asked.remove(&number)),
         }?;
+        let key = (id, number.unwrap_or_default());
         if !show {
+            if let Some(fresh) = self.freshers.remove(&key) {
+                fx.answer(fresh, ServersAnswer::Refused(Why::Gone));
+            }
             return Some(Reply::Rested(false));
         }
         let failure = message.get("error").map(|error| {
@@ -112,12 +119,12 @@ impl Servers {
             return Some(Reply::Answer(Answer::Refused(failure.clone())));
         }
         let (_, service) = self.by_id(id)?;
-        let question = number.unwrap_or_default();
-        let answer = answer(service, asked, failure, result, question);
-        if !self.askers.contains_key(&(id, question)) {
+        let answer = answer(service, asked, failure, result, key.1);
+        let asker = (self.askers.remove(&key)).or_else(|| self.freshers.remove(&key));
+        let Some(asker) = asker else {
             return answer.map(Reply::Answer);
-        }
-        self.tell((id, question), answer, fx);
+        };
+        Self::tell(asker, answer, fx);
 
         None
     }

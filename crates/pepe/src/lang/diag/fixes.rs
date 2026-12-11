@@ -64,6 +64,7 @@ impl Diag {
             question: Box::new(question),
             scan: false,
             asker,
+            fresh: None,
         });
         self.asked.wait(ticket, Wait::Fixes);
         self.fixes_ticket = Some(ticket);
@@ -153,6 +154,7 @@ impl Diag {
             question: Box::new(question),
             scan: false,
             asker,
+            fresh: None,
         });
         self.asked.wait(ticket, Wait::Resolve);
     }

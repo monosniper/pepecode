@@ -243,11 +243,7 @@ impl App {
         match answer {
             // Открытые файлы уходят серверу сразу: он присылает их ошибки.
             Answer::Started => {
-                let served = command!(self.lsp, |lsp, _| lsp.serve_open()).unwrap_or_default();
-                let served: Vec<usize> = (served.iter())
-                    .filter_map(|path| self.parts.panes.index_of(path))
-                    .collect();
-                served.into_iter().for_each(|index| self.ask_inlays(index));
+                command!(self.lsp, |lsp, fx| lsp.serve_open(fx));
             }
             Answer::Tokens(..) => {}
             Answer::Refused(failure) => {
@@ -260,17 +256,15 @@ impl App {
                 self.fail(failure.to_string());
             }
             // Ответ на вопрос по билету ушёл спросившему; здесь - лишь свежий после ответа из
-            // кэша, на который уже ответили.
+            // кэша, о котором спросивший не просил второго ответа.
             Answer::Target(..)
             | Answer::Info(..)
             | Answer::Signature(..)
+            | Answer::Symbols(..)
+            | Answer::Inlays(..)
             | Answer::Fixes(..)
             | Answer::Resolved(..) => {}
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
-            Answer::Symbols(file, revision, symbols) => {
-                self.answered_symbols(file, revision, symbols);
-            }
-            Answer::Inlays(asked, hints) => self.inlays_arrived(asked, hints),
             Answer::Hierarchy(step, result) => self.answered_hierarchy(step, result),
             Answer::Places(asked, how, answer) => self.answered_places(asked, how, answer),
         }

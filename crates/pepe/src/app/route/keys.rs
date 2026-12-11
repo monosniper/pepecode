@@ -117,9 +117,6 @@ impl App {
             Some(Act::CodeDefinition) => self.follow_link(),
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
-            // мост: Т9в
-            Some(Act::DocsRaw) => self.show_docs_raw(true),
-            Some(Act::DocsRendered) => self.show_docs_raw(false),
             // мост: Т18а
             Some(Act::NavBack) => self.go_back_or_forward(true),
             Some(Act::NavForward) => self.go_back_or_forward(false),

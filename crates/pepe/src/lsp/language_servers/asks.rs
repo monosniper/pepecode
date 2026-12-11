@@ -1,41 +1,39 @@
-//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте, подсказки в коде.
-//! Текст вкладки приносит маршрутизатор аргументом.
+//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте; вопросы о структуре
+//! файла и подсказках в коде ждут, пока сервер узнает текст файла (готовится, запускается, ждёт
+//! паузы набора), и уходят ему вслед за текстом. Текст вкладки приносит маршрутизатор аргументом.
 
-use std::{
-    ops::Range,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use lsp_types::{
-    DocumentSymbolParams, InlayHintParams, PartialResultParams, Position, TextDocumentIdentifier,
+    DocumentSymbolParams, PartialResultParams, Position, TextDocumentIdentifier,
     TextDocumentPositionParams, TypeHierarchyItem, TypeHierarchyPrepareParams,
     TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, WorkDoneProgressParams,
     request::{
-        DocumentSymbolRequest, InlayHintRequest, TypeHierarchyPrepare, TypeHierarchySubtypes,
-        TypeHierarchySupertypes,
+        DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
 use pepe_core::Buffer;
 
-use super::{PendingRequest, Servers, asked_kind, questions::send};
+use super::{PendingRequest, Servers, asked_kind, questions, questions::send};
 use crate::{
+    app::{Fx, ask::Asker},
     lang::{nav::code_nav::Step, syntax::Language},
     lsp::{
         self,
-        msg::{Kind, Question},
+        msg::{Kind, Question, ServersAnswer, Why},
     },
 };
 
 impl Servers {
     /// Сервер запущен: копии открытых текстов уходят готовым серверам сразу - в ответ они
-    /// присылают ошибки файлов. Возвращает файлы, чей нынешний текст сервер знает.
-    pub(crate) fn serve_open(&mut self) -> Vec<PathBuf> {
+    /// присылают ошибки файлов; вопросы, ждавшие их текста, - следом.
+    pub(crate) fn serve_open(&mut self, fx: &mut crate::app::Fx<Servers>) {
         let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
-
-        paths
-            .into_iter()
-            .filter(|path| self.sync(path, None))
-            .collect()
+        for path in paths {
+            if self.sync(&path, None) {
+                self.release(&path, fx);
+            }
+        }
     }
 
     /// Вопрос `question` о тексте `buffer` готовому серверу его языка (`scan` - и закончившему
@@ -63,35 +61,62 @@ impl Servers {
 
         true
     }
+}
 
-    /// Сервер языка `language` отдаёт подсказки в коде и знает текст `revision` файла `file`.
-    pub(crate) fn inlays_ready(&mut self, language: Language, file: &Path, revision: u64) -> bool {
-        (self.ready(language, false)).is_some_and(|service| {
-            service.abilities.inlays
-                && service.opened.get(file).map(|&(known, _)| known) == Some(revision)
-        })
+impl Servers {
+    /// Вопрос `question` о структуре или подсказках в коде по билету `asker`: прежний такой же
+    /// о файле - отказ `Gone`; сервер знает текст вопроса - уходит сразу, иначе ждёт его.
+    pub(super) fn wait_text(
+        &mut self,
+        question: Question,
+        asker: Asker<Servers>,
+        fx: &mut Fx<Servers>,
+    ) {
+        let file = question.file.clone();
+        let key = (file.clone(), matches!(question.kind, Kind::Symbols));
+        if let Some((_, before)) = self.waiting.insert(key, (question, asker)) {
+            fx.answer(before, ServersAnswer::Refused(Why::Gone));
+        }
+        self.release(&file, fx);
     }
 
-    /// Вопрос о подсказках строк `lines` текста `revision` файла `file`; прежний о нём
-    /// отменяется.
-    pub(crate) fn ask_inlays(
-        &mut self,
-        language: Language,
-        (file, revision): (&Path, u64),
-        lines: Range<usize>,
-    ) {
-        let Some(service) = self.ready(language, false) else {
+    /// Сервер знает нынешний текст `path`: ждущие его вопросы - серверу о нём (вопрос о прежнем
+    /// тексте - о нынешнем по своей копии); сервер без такой возможности - отказ `NotReady`.
+    pub(super) fn release(&mut self, path: &Path, fx: &mut Fx<Servers>) {
+        let Some(held) = self.docs.get(path) else {
             return;
         };
-        service.cancel(|asked| matches!(asked, PendingRequest::Inlays(known, ..) if known == file));
-        let edge = |line: usize| Position::new(line as u32, 0);
-        let params = InlayHintParams {
-            work_done_progress_params: WorkDoneProgressParams::default(),
-            text_document: TextDocumentIdentifier::new(lsp::uri(file)),
-            range: lsp_types::Range::new(edge(lines.start), edge(lines.end)),
-        };
-        let id = service.server.request::<InlayHintRequest>(params);
-        (service.asked).insert(id, PendingRequest::Inlays(file.to_owned(), revision, lines));
+        let (revision, text) = (held.doc.revision, held.doc.snapshot.clone());
+        for symbols in [true, false] {
+            let key = (path.to_owned(), symbols);
+            let Some((question, _)) = self.waiting.get_mut(&key) else {
+                continue;
+            };
+            if question.revision != revision {
+                let kind = std::mem::replace(&mut question.kind, Kind::Symbols);
+                *question = Question::of(text.clone(), question.language, kind, question.at);
+            }
+            let command = self.provided.get(&question.language.module());
+            let service = command.and_then(|command| self.services.get_mut(command));
+            let Some(service) = service.filter(|service| {
+                service.ready && service.opened.get(path).map(|at| at.0) == Some(revision)
+            }) else {
+                continue;
+            };
+            let Some((question, asker)) = self.waiting.remove(&key) else {
+                continue;
+            };
+            let able = match symbols {
+                true => service.abilities.symbols,
+                false => service.abilities.inlays,
+            };
+            if !able {
+                fx.answer(asker, ServersAnswer::Refused(Why::NotReady));
+                continue;
+            }
+            let id = questions::send(service, question, |_, _| None);
+            self.askers.insert((service.server.id, id), asker);
+        }
     }
 }
 

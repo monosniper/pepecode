@@ -2,7 +2,8 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Change, Command, Cursor, Editor, Encoding, Snapshot};
+use pepe_core::{Buffer, Change, Command, Cursor, Encoding, Inlay, Snapshot};
+use pepe_ui::paint::DocBlock;
 
 use crate::app::ask::{By, Message, Ticket};
 use crate::files::disk::msg::Stamp;
@@ -49,12 +50,24 @@ pub(crate) enum TextsMsg {
         scroll: ScrollAfter,
     },
     /// Правая кнопка в показанном тексте у точки области `at`: одинокий курсор без выделения
-    /// встаёт на `pointed` (место текста под указателем), меню действий текста у `at`. `docs` -
-    /// есть ли докблоки и показаны ли они исходным текстом (до Т9в - от старого пути мыши).
+    /// встаёт на `pointed` (место текста под указателем), меню действий текста у `at`.
     ContextMenu {
         at: (f64, f64),
         pointed: Option<Cursor>,
-        docs: Option<bool>,
+    },
+    /// Подсказки в коде текста `path` номера `revision`. Отказ: текста нет или номер другой.
+    Inlays {
+        path: PathBuf,
+        revision: u64,
+        list: Vec<Inlay>,
+    },
+    /// Докблоки `blocks` текста `path` номера `revision` и что с ними сделать. Отказ: текста
+    /// нет или номер другой.
+    Blocks {
+        path: PathBuf,
+        revision: u64,
+        blocks: Arc<Vec<DocBlock>>,
+        shape: Shape,
     },
     /// Прочитанный с диска `buffer` вместо текста `path`: без `force` - только если номер текста
     /// всё ещё `revision` (правка не обогнала чтение); `Edited` с разрывом.
@@ -90,20 +103,14 @@ pub(crate) enum TextsMsg {
     },
 }
 
-impl TextsMsg {
-    /// `Select` показанного текста `editor`: строка места - в середину.
-    pub(crate) fn select(editor: &Editor, from: Cursor, to: Option<Cursor>, record: bool) -> Self {
-        let buffer = editor.buffer();
-        TextsMsg::Select {
-            path: buffer.path().to_owned(),
-            revision: buffer.revision(),
-            from,
-            to,
-            center: to.is_none(),
-            record,
-            row: None,
-        }
-    }
+/// Что сделать с докблоками текста: разложить оформленные по ширине его области (`start` - первая
+/// раскладка после открытия: оформляются все, кроме блока под курсором), переключить вид блока с
+/// первой строкой, показать все исходным текстом или оформленными.
+#[derive(Debug)]
+pub(crate) enum Shape {
+    Lay { start: bool },
+    Toggle(usize),
+    Raw(bool),
 }
 
 /// Кому команда `Apply`: показанному тексту (ввод), показанному в области предпросмотра поиска

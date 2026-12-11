@@ -46,6 +46,8 @@ mod tests {
   - to(Texts, Disk, "Stamp")
   - fact(Texts, "Opened")
     - spawn(Parse, "подсветка")
+    - to(Hints, Servers, "Ask")
+      - to(Servers, Hints, "Answered")
     - legacy("предпросмотр")
     - to(Talk, Busy, "Begin")
     - to(Talk, Disk, "Live")

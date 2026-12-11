@@ -6,7 +6,7 @@
 
 | Вариант | Поля | Кто шлёт | Зачем |
 |---|---|---|---|
-| `Ask` | `question: Question, scan: bool, asker: Asker<Servers>` | Nav, Hints, Diag | вопрос серверу о тексте `(question.file, question.revision)`; `Question { language, file, revision, text, position, at, kind: Kind }` строится спрашивающим по своей копии снимка (`Question::of(snapshot, ..)` вместо `Question::at(editor, ..)`); `scan` - только серверу, закончившему первый скан |
+| `Ask` | `question: Question, scan: bool, asker: Asker<Servers>, fresh: Option<Asker<Servers>>` | Nav, Hints, Diag | вопрос серверу о тексте `(question.file, question.revision)`; `Question { language, file, revision, text, position, at, kind: Kind }` строится спрашивающим по своей копии снимка (`Question::of(snapshot, ..)` вместо `Question::at(editor, ..)`); `scan` - только серверу, закончившему первый скан; `fresh` - право второго ответа (подсказка у слова, ссылка под Ctrl): ответил кэш - свежий ответ сервера, если он другой, иначе `Refused(Gone)`; ответа в кэше нет - `Refused(Gone)` сразу; отказ по `asker` - право брошено, спросивший снимает его билет сам |
 | `Cancel` | `kind: Cancelled, ticket: Ticket` | Hints (дополнение снято без выбора) | отменить ждущий вопрос вида `kind` с билетом `ticket` (`lsp.cancel(..)`); вопрос того же вида от того же спрашивающего `Servers` отменяет сам (Р2) |
 | `Provided` | `module: usize, command: Result<Option<Program>, String>` | поток "сервер языка" (свой; `lost` - `Err`) | команда готова или не поставилась |
 | `Reply` | `id: u64, message: serde_json::Value` | поток чтения сервера (свой, `fx.stream`) | сообщение сервера |

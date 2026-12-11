@@ -410,9 +410,18 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
-            TextsMsg::ContextMenu { at, pointed, docs } => {
-                self.context_menu(at, (pointed, docs), cx, fx)
-            }
+            TextsMsg::ContextMenu { at, pointed } => self.context_menu(at, pointed, cx, fx),
+            TextsMsg::Inlays {
+                path,
+                revision,
+                list,
+            } => self.inlays(path, revision, list, fx),
+            TextsMsg::Blocks {
+                path,
+                revision,
+                blocks,
+                shape,
+            } => self.blocks((path, revision), blocks, shape, cx, fx),
             TextsMsg::Reload {
                 path,
                 revision,
