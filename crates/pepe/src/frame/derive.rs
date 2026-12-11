@@ -203,6 +203,22 @@ pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
         && language(parts, index).is_some_and(|language| parts.lsp.provides_symbols(language))
 }
 
+/// Крошки вкладки `index`: имена частей структуры у её курсора от внешней; `None` - крошек нет.
+pub(crate) fn crumbs(parts: &Parts, index: usize) -> Option<Vec<String>> {
+    if !has_crumbs(parts, index) {
+        return None;
+    }
+    let editor = &parts.texts[&parts.panes[index]];
+    let known = parts.hints.symbols(editor.buffer().path());
+    let names = known.map_or_else(Vec::new, |(_, symbols)| {
+        (crate::lang::hints::crumbs::path(symbols, editor.cursor()).into_iter())
+            .map(|symbol| symbol.name.clone())
+            .collect()
+    });
+
+    Some(names)
+}
+
 /// Язык вкладки `index`: включённый в настройках и с текстом не больше его предела.
 pub(crate) fn language(parts: &Parts, index: usize) -> Option<Language> {
     let buffer = parts.texts[&parts.panes[index]].buffer();

@@ -158,9 +158,9 @@ impl App {
                 self.toggling_from(source, |app| {
                     app.focus(false);
                     let point = app.parts.mouse.at();
-                    let (pointed, docs) = (app.pointed(point.y), app.docs_shown_raw());
+                    let pointed = app.pointed(point.y);
                     let at = (point.x, point.y);
-                    app.send(TextsMsg::ContextMenu { at, pointed, docs });
+                    app.send(TextsMsg::ContextMenu { at, pointed });
                 });
             }
             _ => {}

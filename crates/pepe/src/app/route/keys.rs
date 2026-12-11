@@ -148,9 +148,6 @@ impl App {
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
-            // мост: Т9в
-            Some(Act::DocsRaw) => self.show_docs_raw(true),
-            Some(Act::DocsRendered) => self.show_docs_raw(false),
             // мост: Т13
             Some(Act::CodeNextChange) => self.jump_to_change(1),
             Some(Act::CodePrevChange) => self.jump_to_change(-1),

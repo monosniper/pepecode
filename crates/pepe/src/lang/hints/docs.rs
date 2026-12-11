@@ -1,12 +1,12 @@
 //! Докблоки в файлах чужих библиотек (`pepe_core::is_outside_project`) PHP, JavaScript и TypeScript
 //! показываются оформленными: блок - высокая строка свёртки (`Command::Tall`) в столько рядов,
-//! сколько занимает его отрисовка при ширине области. Щелчок по блоку или его знаку
-//! переключает вид блока, пункт меню - всего файла; правка и курсор внутри блока
-//! разворачивают его свёрткой ядра. Вид помнится до конца сеанса.
+//! сколько занимает его отрисовка при ширине области (раскладывает `Texts` по `Blocks`). Щелчок
+//! по блоку или его знаку переключает вид блока, пункт меню - всего файла; правка и курсор
+//! внутри блока разворачивают его свёрткой ядра. Вид помнится до конца сеанса.
 
 use std::sync::Arc;
 
-use pepe_core::{Buffer, Editor};
+use pepe_core::Snapshot;
 
 use crate::{lang::hints::docblock, paint};
 
@@ -23,44 +23,34 @@ pub(crate) struct Docs {
     /// Ширина области, масштаб, размер кода (по нему кегль блока) и номер текста, при которых
     /// посчитаны высоты блоков.
     pub(crate) laid: Option<(usize, u32, u32, u64)>,
-    /// Ширина области и масштаб прошлого кадра: по ним считается высота блока при щелчке.
-    pub(crate) room: Option<(usize, f32)>,
 }
 
-/// Докблоки текста `buffer` с их разметкой.
-pub(crate) fn blocks(buffer: &Buffer) -> Vec<paint::DocBlock> {
-    let line = |index| buffer.line(index, 0..buffer.line_len(index));
-    let found = docblock::find((0..buffer.line_count()).map(line));
+/// Докблоки текста `text` с их разметкой.
+pub(crate) fn blocks(text: &Snapshot) -> Vec<paint::DocBlock> {
+    let lines: Vec<String> = (0..text.line_count())
+        .map(|index| text.line(index))
+        .collect();
+    let found = docblock::find(lines.iter());
 
     (found.into_iter())
-        .map(|(head, last)| {
-            let lines: Vec<_> = (head..=last).map(line).collect();
-
-            paint::DocBlock {
-                head,
-                last,
-                text: docblock::markdown(lines.iter().map(|text| text.as_ref())),
-            }
+        .map(|(head, last)| paint::DocBlock {
+            head,
+            last,
+            text: docblock::markdown(lines[head..=last].iter().map(String::as_str)),
         })
         .collect()
-}
-
-/// Показан ли блок `block` оформленным в редакторе `editor`.
-pub(crate) fn rendered(editor: &Editor, block: &paint::DocBlock) -> bool {
-    (editor.folds())
-        .iter()
-        .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use pepe_core::{Cursor, Motion};
+    use pepe_core::{Buffer, Cursor, Editor, Motion};
 
     use super::*;
     use crate::app::App;
     use crate::editor::texts::msg::ScrollAfter;
+    use crate::lang::hints::msg::HintsMsg;
     use crate::lang::syntax::Language;
     use crate::{
         app::tests::{text, with_tab},
@@ -70,13 +60,29 @@ mod tests {
 
     const SOURCE: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
+    /// Окно шириной `width`: по нему кадр раскладывает докблоки.
+    fn window(width: u32) {
+        crate::app::harness::window(crate::app::component::Screen {
+            width,
+            height: 800,
+            factor: 1.0,
+            maximized: false,
+        });
+    }
+
     /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
     fn library() -> App {
         let (mut app, _events) = with_tab("lib.php", SOURCE);
         app.parts.files.open_project(PathBuf::from("/project"));
-        app.lay_docs(0, 600, 1.0);
+        crate::app::tests::opened(&mut app, 0);
+        window(1000);
+        app.framed();
 
         app
+    }
+
+    fn raw(app: &App) -> Option<bool> {
+        app.parts.texts.docs_raw()
     }
 
     fn rendered(app: &App) -> bool {
@@ -89,7 +95,7 @@ mod tests {
     fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
         let mut app = library();
         assert!(rendered(&app));
-        assert_eq!(app.docs_shown_raw(), Some(false));
+        assert_eq!(raw(&app), Some(false));
         assert!(
             app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
                 .docs
@@ -98,23 +104,27 @@ mod tests {
                 .contains("| Параметры: | `int $a` \u{2013} первый |")
         );
         // Щелчок по блоку - текстом, по знаку - снова оформленным.
-        app.toggle_doc(3);
+        app.send(HintsMsg::ToggleDoc(3));
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
-        app.lay_docs(0, 600, 1.0);
+        window(1000);
+        app.framed();
         assert!(!rendered(&app));
-        app.toggle_doc(3);
+        app.send(HintsMsg::ToggleDoc(3));
         assert!(rendered(&app));
         // Весь файл текстом и обратно.
-        app.show_docs_raw(true);
+        app.send(HintsMsg::Docs { raw: true });
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
-        app.lay_docs(0, 600, 1.0);
-        assert_eq!((rendered(&app), app.docs_shown_raw()), (false, Some(true)));
-        app.show_docs_raw(false);
-        app.lay_docs(0, 600, 1.0);
+        window(1000);
+        app.framed();
+        assert_eq!((rendered(&app), raw(&app)), (false, Some(true)));
+        app.send(HintsMsg::Docs { raw: false });
+        window(1000);
+        app.framed();
         assert!(rendered(&app));
         // Ширина меняет высоту блока.
         let rows = app.parts.texts[&app.parts.panes[0]].rows_of(3);
-        app.lay_docs(0, 200, 1.0);
+        window(500);
+        app.framed();
         assert!(crate::app::tests::tab(&app, 0).rows_of(3) >= rows);
     }
 
@@ -131,10 +141,11 @@ mod tests {
             ScrollAfter::Reveal,
         );
         assert!(!rendered(&app));
-        app.lay_docs(0, 600, 1.0);
+        window(1000);
+        app.framed();
         assert!(!rendered(&app));
         // Правка в первой строке оформленного блока раскрывает его, текст правится.
-        app.toggle_doc(3);
+        app.send(HintsMsg::ToggleDoc(3));
         let head = Cursor { line: 3, column: 0 };
         app.edit_shown(
             Command::Place {
@@ -149,7 +160,7 @@ mod tests {
         assert!(text(&app).contains("x    /**"));
         // Курсор проходит оформленный блок одним шагом.
         app.edit_shown(Command::Undo, ScrollAfter::Reveal);
-        app.toggle_doc(3);
+        app.send(HintsMsg::ToggleDoc(3));
         let above = Cursor { line: 2, column: 0 };
         app.edit_shown(
             Command::Place {
@@ -176,7 +187,9 @@ mod tests {
         app.parts
             .files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-        app.lay_docs(0, 600, 1.0);
+        crate::app::tests::opened(&mut app, 0);
+        window(1000);
+        app.framed();
         let block = app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
             .docs
             .blocks[0]
@@ -234,9 +247,10 @@ mod tests {
         app.parts
             .files
             .open_project(path.parent().unwrap().to_owned());
-        app.lay_docs(0, 600, 1.0);
+        window(1000);
+        app.framed();
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());
-        assert_eq!(app.docs_shown_raw(), None);
+        assert_eq!(raw(&app), None);
     }
 
     /// Снимок оформленных докблоков PHP-файла `PEPE_DOC_SHOT` темами Графит и светлой рядом в
@@ -258,7 +272,7 @@ mod tests {
             let mut painter = paint::Painter::new();
             painter.set_theme(pepe_ui::theme::Theme::named(name).unwrap());
             let mut editor = Editor::new(Buffer::open(std::path::Path::new(&file)).unwrap());
-            let found = blocks(editor.buffer());
+            let found = blocks(&editor.buffer().snapshot());
             for block in &found {
                 let rows = painter.doc_rows(&editor, block, width, scale);
                 let (head, last) = (block.head, block.last);

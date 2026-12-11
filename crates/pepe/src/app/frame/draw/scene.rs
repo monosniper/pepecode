@@ -23,21 +23,18 @@ impl App {
     pub(super) fn scene(&mut self, screen: Screen) -> Scene {
         let now = Instant::now();
         // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
+        self.framed();
         let scale_now = scale(&self.parts, screen);
         let width = layout(&self.parts, screen).pane.width;
         let other = (other_layout(&self.parts, screen).map(|parts| parts.pane.width))
             .zip(self.parts.panes.sides().shown_other());
-        self.lay_docs(self.parts.panes.active(), width, scale_now);
         if let Some((width, index)) = other {
-            self.lay_docs(index, width, scale_now);
             self.lay_wrap(index, width, scale_now);
-            self.ask_inlays(index);
         }
         // Строки переносятся по ширине области, в которой вкладка показана: под окошком поиска
         // по проекту показанная вкладка - в его предпросмотре.
         let peek = self.peek_view().map(|view| view.1);
         self.lay_wrap(self.parts.panes.active(), peek.unwrap_or(width), scale_now);
-        self.ask_inlays(self.parts.panes.active());
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
@@ -127,7 +124,7 @@ impl App {
         let bar_texts = behind.map(|path| view::bar_texts(viewers, path, root, disk.bytes(path)));
         let chosen = self.preview_chosen();
         let crumbs = (!self.parts.prompt.grepping())
-            .then(|| self.crumbs(self.parts.panes.active()))
+            .then(|| derive::crumbs(&self.parts, self.parts.panes.active()))
             .flatten();
         Scene {
             animating: gliding,
@@ -213,7 +210,7 @@ impl App {
                 notice: view::notice(viewers, &path, bytes),
                 pill: view::info_pill(viewers, &path, bytes),
                 bar: view::bar_texts(viewers, &path, self.parts.files.tree().root(), bytes),
-                crumbs: self.crumbs(*index),
+                crumbs: derive::crumbs(&self.parts, *index),
                 bytes,
                 frame,
             }

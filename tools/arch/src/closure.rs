@@ -108,11 +108,13 @@ impl Walker<'_> {
             }
             return;
         }
+        // `Option<Asker<A>>` в поле варианта `<A>Msg` - то же поле права ответа.
+        let asker = (name == "Option").then(|| site.asker.clone()).flatten();
         for arg in &args {
             self.ty(
                 arg,
                 &Site {
-                    asker: None,
+                    asker: asker.clone(),
                     ..site.clone()
                 },
                 found,

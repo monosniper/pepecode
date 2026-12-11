@@ -80,6 +80,17 @@ impl From<&Window> for Screen {
     }
 }
 
+/// Часы исполнителя (`Cx.now`): в прогоне обвязки - её часы, иначе настоящие. Старый путь,
+/// который ставит время мимо доставки, берёт его отсюда же.
+pub(crate) fn clock() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = super::harness::now() {
+        return now;
+    }
+
+    Instant::now()
+}
+
 /// Окно кадра; `None` - окна ещё нет (в тестах - окно обвязки или теста).
 pub(crate) fn screen(surface: &Option<Surface<OwnedDisplayHandle, Window>>) -> Option<Screen> {
     let screen = surface.as_ref().map(|surface| surface.window().into());
@@ -357,6 +368,17 @@ impl App {
         )]);
     }
 
+    /// Перед кадром: факт `Frame` и всё, что он вызвал; до Т22а его получает только `Hints`
+    /// (раскладка докблоков).
+    pub(crate) fn framed(&mut self) {
+        #[cfg(not(test))]
+        let mark = Mark;
+        #[cfg(test)]
+        let mark = super::harness::opened(None);
+        let only = Audience::Only(Part::Hints);
+        self.run(vec![(Step::Effect(Effect::Fact(Fact::Frame, only)), mark)]);
+    }
+
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.
     pub(crate) fn send(&mut self, msg: impl Into<Msg>) {
         #[cfg(not(test))]
@@ -463,10 +485,7 @@ impl App {
     /// Снимок окружения доставки: время, окно, настройки, раскладка, производное до доставки.
     fn around(&self) -> Around {
         let screen = screen(&self.surface).unwrap_or_default();
-        #[cfg(not(test))]
-        let now = Instant::now();
-        #[cfg(test)]
-        let now = super::harness::now().unwrap_or_else(Instant::now);
+        let now = clock();
         let settings = Arc::clone(self.parts.config.settings());
         let geometry = derive::geometry(&self.parts, screen);
         let files = &self.parts.files;

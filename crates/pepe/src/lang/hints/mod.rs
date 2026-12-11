@@ -3,7 +3,7 @@
 //! вход - сообщения (указатель, клавиши, ответы серверов) и факты.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -14,7 +14,7 @@ use pepe_core::Cursor;
 
 use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Cx, Fact, Fx, Part};
-use crate::editor::texts::msg::{Caret, CaretCause, Doc, Held};
+use crate::editor::texts::msg::{Caret, CaretCause, Doc, Held, TextsMsg};
 use crate::lang::{
     hints::{
         completion::PhraseCache,
@@ -40,19 +40,27 @@ pub(crate) mod known;
 pub(crate) mod msg;
 pub(crate) mod signature;
 
-/// О чём вопрос серверам.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// О чём вопрос серверам: подсказка у слова и параметры - с номером вопроса (ответ не на
+/// последний отброшен), подсказки в коде и структура - о файле: пока ответа нет, новый о нём
+/// не задаётся (`Servers` спросит о тексте, который знает к отправке).
+#[derive(Clone, Debug, PartialEq)]
 enum Asked {
-    Info,
-    Signature,
+    Info(u64),
+    /// Право второго ответа о слове: свежий после ответа из кэша.
+    Fresh(u64),
+    Signature(u64),
+    Inlays(PathBuf),
+    Symbols(PathBuf),
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct Hints {
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`).
     docs: HashMap<PathBuf, Held>,
-    /// Показанный текст с клавишами (копия `Shown`) и его курсор (копия `Caret`).
+    /// Показанный текст с клавишами и текст другой панели (копия `Shown`), курсор показанного
+    /// (копия `Caret`).
     shown: Option<PathBuf>,
+    other: Option<PathBuf>,
     caret: Option<Caret>,
     /// Докблоки и подсказки в коде открытых файлов.
     known: HashMap<PathBuf, Known>,
@@ -64,9 +72,14 @@ pub(crate) struct Hints {
     signature: Option<SignatureAnchor>,
     /// Структура открытых файлов от серверов: хлебные крошки.
     symbols: HashMap<PathBuf, FileSymbols>,
-    /// Вопросы серверам и последний вопрос каждого вида: ответ на прежний отброшен.
+    /// Вопросы серверам, номер последнего вопроса и последние номера подсказки у слова и
+    /// параметров: ответ на прежний отброшен.
     asked: Pending<Asked>,
-    latest: (Option<Ticket>, Option<Ticket>),
+    serial: u64,
+    latest: (u64, u64),
+    /// Языки, у которых нет сервера (`Refused(NoServer)`): о структуре и подсказках в коде их
+    /// текстов не спрашивается до смены серверов или языков в настройках.
+    unserved: HashSet<Language>,
 }
 
 impl Hints {
@@ -91,23 +104,19 @@ impl Hints {
         self.symbols.remove(path);
     }
 
-    /// Текст `doc` открыт или сменился правками `changes`: подсказки в коде едут за правками и
-    /// спрашиваются заново.
+    /// Текст `doc` открыт или сменился правками `changes`: подсказки в коде едут за правками -
+    /// сдвинутые уходят его редактору.
     fn changed(&mut self, doc: &Doc, changes: &[pepe_core::Change], fx: &mut Fx<Self>) {
         let held = follow::keep(&mut self.docs, doc, changes);
         if !ViewKind::of(&doc.path).edits_text() {
             return;
         }
         let known = self.known.entry(doc.path.clone()).or_default();
-        let inlays = !known.inlays.list.is_empty();
-        known.follow(held);
-        if inlays {
-            let path = doc.path.clone();
-            // мост: Т9в
-            fx.legacy("подсказки в коде едут", move |app| {
-                if let Some(index) = app.parts.panes.index_of(&path) {
-                    app.show_inlays(index);
-                }
+        if known.follow(held) {
+            fx.to(TextsMsg::Inlays {
+                path: doc.path.clone(),
+                revision: doc.revision,
+                list: known.inlays.list.clone(),
             });
         }
     }
@@ -176,31 +185,59 @@ impl Hints {
 
     /// Вопрос серверам о показанном тексте: место `at`, вид `kind`; `scan` - только серверу,
     /// закончившему скан. Текста нет, он не поддержан или без языка - `false`.
-    fn ask(
+    fn ask(&mut self, at: Cursor, kind: Kind, scan: bool, fx: &mut Fx<Self>) -> bool {
+        match self.shown.clone() {
+            Some(path) => self.ask_about(&path, (kind, at), scan, fx),
+            None => false,
+        }
+    }
+
+    /// Вопрос серверам о тексте `path` по своей копии: вид `kind` у места `at`; `scan` -
+    /// только серверу, закончившему скан. О слове - с правом второго ответа (свежий после
+    /// известного из кэша). Текста нет, он не поддержан или без языка - `false`.
+    fn ask_about(
         &mut self,
-        at: Cursor,
-        (kind, asked): (Kind, Asked),
+        path: &Path,
+        (kind, at): (Kind, Cursor),
         scan: bool,
         fx: &mut Fx<Self>,
     ) -> bool {
-        let found = (self.shown_doc())
+        let found = (self.docs.get(path))
             .filter(|held| held.doc.supported)
             .and_then(|held| Some((held.doc.parsed_as()?, held.doc.snapshot.clone())));
         let Some((language, text)) = found else {
             return false;
         };
+        let of_file = matches!(kind, Kind::Inlays(_) | Kind::Symbols);
+        if of_file && self.unserved.contains(&language) {
+            return false;
+        }
+        self.serial += 1;
+        let asked = match &kind {
+            Kind::Info(_) => Asked::Info(self.serial),
+            Kind::Inlays(_) => Asked::Inlays(path.to_owned()),
+            Kind::Symbols => Asked::Symbols(path.to_owned()),
+            _ => Asked::Signature(self.serial),
+        };
+        match asked {
+            Asked::Info(serial) => self.latest.0 = serial,
+            Asked::Signature(serial) => self.latest.1 = serial,
+            Asked::Fresh(_) | Asked::Inlays(_) | Asked::Symbols(_) => {}
+        }
         let question = Box::new(Question::of(text, language, kind, at));
         let (ticket, asker) = fx.ask::<Servers>();
+        let fresh = matches!(asked, Asked::Info(_)).then(|| {
+            let (ticket, fresh) = fx.ask::<Servers>();
+            self.asked.wait(ticket, Asked::Fresh(self.serial));
+            fresh
+        });
+        self.asked.wait(ticket, asked);
         fx.to(ServersMsg::Ask {
             question,
             scan,
             asker,
+            fresh,
         });
-        self.asked.wait(ticket, asked);
-        match asked {
-            Asked::Info => self.latest.0 = Some(ticket),
-            Asked::Signature => self.latest.1 = Some(ticket),
-        }
 
         true
     }
@@ -211,33 +248,53 @@ impl Hints {
         let caret = (self.caret.as_ref())
             .filter(|caret| self.shown.as_ref() == Some(&caret.path) && caret.selection.is_none())
             .map(|caret| caret.caret);
-        let asked = caret
-            .is_some_and(|at| self.ask(at, (Kind::Signature(call), Asked::Signature), false, fx));
+        let asked = caret.is_some_and(|at| self.ask(at, Kind::Signature(call), false, fx));
         if !asked && self.hide_signature() {
             fx.redraw();
         }
     }
 
     /// Ответ серверов по билету `ticket`: ответ не на последний вопрос своего вида отброшен.
-    fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, fx: &mut Fx<Self>) {
+    fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, cx: &Cx, fx: &mut Fx<Self>) {
         let Some(asked) = self.asked.take(ticket) else {
             return;
-        };
-        let latest = match asked {
-            Asked::Info => self.latest.0,
-            Asked::Signature => self.latest.1,
         };
         let crate::app::Answer::Servers(answer) = answer else {
             return;
         };
-        if latest != Some(ticket) {
+        match (&asked, &*answer) {
+            // Отказ о слове: второго ответа не будет, его билет снят.
+            (Asked::Info(serial), ServersAnswer::Refused(_)) => {
+                let fresh = Asked::Fresh(*serial);
+                while let Some(ticket) = self.asked.find(|asked| *asked == fresh) {
+                    self.asked.take(ticket);
+                }
+            }
+            (Asked::Inlays(path) | Asked::Symbols(path), ServersAnswer::Refused(Why::NoServer)) => {
+                let language = (self.docs.get(path)).and_then(|held| held.doc.parsed_as());
+                self.unserved.extend(language);
+            }
+            _ => {}
+        }
+        let latest = match asked {
+            Asked::Info(serial) | Asked::Fresh(serial) => serial == self.latest.0,
+            Asked::Signature(serial) => serial == self.latest.1,
+            Asked::Inlays(_) | Asked::Symbols(_) => true,
+        };
+        if !latest {
             return;
         }
         match *answer {
             ServersAnswer::Info(word, hover) => self.answered_info(word, hover, fx),
             ServersAnswer::Signature(at, help) => self.answered_signature(at, help, fx),
+            ServersAnswer::Inlays(asked, hints) => self.inlays_answered(asked, hints, cx, fx),
+            ServersAnswer::Symbols(file, revision, result) => {
+                self.symbols_answered((file, revision), result, fx);
+            }
             ServersAnswer::Refused(why)
-                if asked == Asked::Signature && why != Why::NotTrigger && self.hide_signature() =>
+                if matches!(asked, Asked::Signature(_))
+                    && why != Why::NotTrigger
+                    && self.hide_signature() =>
             {
                 fx.redraw();
             }
@@ -321,7 +378,16 @@ impl crate::app::Component for Hints {
             HintsMsg::HideSignature => self.hide_signature(),
             HintsMsg::TurnSignature(step) => self.turn_signature(step),
             HintsMsg::Answered(ticket, answer) => {
-                self.answered(ticket, answer, fx);
+                self.answered(ticket, answer, cx, fx);
+                false
+            }
+            HintsMsg::ToggleDoc(line) => {
+                self.toggle_doc(line, fx);
+                false
+            }
+            HintsMsg::Docs { raw } => self.docs_raw(raw, fx),
+            HintsMsg::Crumb(part) => {
+                self.crumb(part, fx);
                 false
             }
         };
@@ -331,12 +397,19 @@ impl crate::app::Component for Hints {
     }
 
     /// Копии текстов, показа и курсора; закрытый текст: известное о нём забыто; курсор -
-    /// дополнение и подсказка параметров; клавиша гасит подсказку у слова; сброшен сервер -
-    /// его билеты забыты.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+    /// дополнение, подсказка параметров и подсказки в коде видимых строк; клавиша гасит
+    /// подсказку у слова; подсказки в коде выключены или включены - известные забыты; кадр -
+    /// раскладка докблоков; сброшен сервер - его билеты забыты.
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
-            Fact::Opened(doc) => self.changed(doc, &[], fx),
-            Fact::Edited { doc, changes } => self.changed(doc, changes, fx),
+            Fact::Opened(doc) => {
+                self.changed(doc, &[], fx);
+                self.ask_symbols(&doc.path, fx);
+            }
+            Fact::Edited { doc, changes } => {
+                self.changed(doc, changes, fx);
+                self.ask_symbols(&doc.path, fx);
+            }
             Fact::Resynced(state) => {
                 let (gone, fresh) = follow::resync(&mut self.docs, state);
                 for path in gone {
@@ -352,9 +425,23 @@ impl crate::app::Component for Hints {
                 self.forget_file(path);
                 fx.redraw();
             }
-            Fact::Shown { path, .. } => self.shown = path.clone(),
+            Fact::Shown { path, other, .. } => {
+                (self.shown, self.other) = (path.clone(), other.clone())
+            }
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
-            Fact::Caret(caret) => self.caret_moved(caret, fx),
+            Fact::Caret(caret) => {
+                self.caret_moved(caret, fx);
+                self.ask_inlays(cx, fx);
+            }
+            Fact::Configured(_, diff) => {
+                if diff.servers || diff.languages {
+                    self.unserved.clear();
+                }
+                if diff.inlays {
+                    self.inlays_switched(fx);
+                }
+            }
+            Fact::Frame => self.lay_docs(cx, fx),
             Fact::Acted {
                 input: crate::app::InputKind::Key,
             } if self.hide_hover() => fx.redraw(),
@@ -395,7 +482,7 @@ impl crate::app::Component for Hints {
                 line: word.line,
                 column: word.start,
             };
-            self.ask(at, (Kind::Info(word), Asked::Info), true, fx);
+            self.ask(at, Kind::Info(word), true, fx);
         }
     }
 
@@ -404,7 +491,7 @@ impl crate::app::Component for Hints {
     fn reset_after_panic(&mut self) {
         (self.hint, self.signature) = (Default::default(), None);
         (self.asked, self.latest) = Default::default();
-        (self.shown, self.caret) = (None, None);
+        (self.shown, self.other, self.caret) = (None, None, None);
         self.docs.clear();
     }
 }

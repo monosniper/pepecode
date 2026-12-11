@@ -1,6 +1,6 @@
 //! Открытые тексты: редакторы файлов вкладок, прокрутка текста и её доезды, угасание полосы
-//! прокрутки, перенос строк. Какая вкладка где стоит и какая показана - `Panes`: показанные
-//! тексты - копия его факта `Shown`.
+//! прокрутки, перенос строк, подсказки в коде и вид докблоков. Какая вкладка где стоит и какая
+//! показана - `Panes`: показанные тексты - копия его факта `Shown`.
 
 use std::{
     collections::HashMap,
@@ -10,8 +10,9 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Change, Command, Cursor, Editor, Encoding};
+use pepe_core::{Change, Command, Cursor, Editor, Encoding, Inlay};
 use pepe_ui::keys::{Act, Context};
+use pepe_ui::paint::DocBlock;
 
 use crate::app::ask::By;
 use crate::app::{Cx, Fact, Fx};
@@ -20,7 +21,7 @@ use crate::editor::scroll::Scroller;
 use crate::files::disk::msg::DiskMsg;
 use crate::guard::msg::{GuardMsg, Scope};
 use crate::lang::syntax::Language;
-use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter};
+use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter, Shape};
 
 mod edit;
 pub(crate) mod msg;
@@ -73,6 +74,8 @@ pub(crate) struct Texts {
     covered: bool,
     /// Пути под вопросом `Disk` о диске (`Hold`).
     held: HashMap<PathBuf, By>,
+    /// Тексты с докблоками (`Blocks`): показаны ли они исходным текстом - для меню текста.
+    docs: HashMap<PathBuf, bool>,
 }
 
 /// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
@@ -105,6 +108,7 @@ impl Default for Texts {
             told: HashMap::new(),
             covered: false,
             held: HashMap::new(),
+            docs: HashMap::new(),
         }
     }
 }
@@ -208,6 +212,9 @@ impl Texts {
         }
         self.told.remove(from);
         self.held.remove(from);
+        if let Some(raw) = self.docs.remove(from) {
+            self.docs.insert(to.clone(), raw);
+        }
         if let Some(editor) = self.at_mut(Some(from)) {
             editor.apply(Command::Retarget(to.clone()));
         }
@@ -320,6 +327,7 @@ impl Texts {
         };
         self.told.remove(path);
         self.held.remove(path);
+        self.docs.remove(path);
         let dir = path.parent();
         let dir_still_open = self
             .iter()
@@ -399,11 +407,11 @@ impl Texts {
 
     /// Правая кнопка в показанном тексте у точки области `at`: под вопросом о файле и не у
     /// текста - ничего; одинокий курсор без выделения встаёт на `pointed`; меню действий у
-    /// `at`. `docs` - есть ли у текста докблоки и показаны ли они исходным текстом.
+    /// `at`, пункт вида докблоков - по тому, как они показаны.
     fn context_menu(
         &mut self,
         at: (f64, f64),
-        (pointed, docs): (Option<Cursor>, Option<bool>),
+        pointed: Option<Cursor>,
         cx: &mut Cx,
         fx: &mut Fx<Self>,
     ) {
@@ -428,7 +436,7 @@ impl Texts {
             return;
         };
         let (selected, many) = (editor.has_selection(), editor.caret_count() > 1);
-        let editable = self.editable();
+        let (editable, docs) = (self.editable(), self.docs_raw());
         let acts = [
             (Act::GitBlame, true),
             (Act::EditCut, selected && editable),
@@ -456,6 +464,119 @@ impl Texts {
             acts: acts.collect(),
             on,
             context: Context::Editor,
+        });
+    }
+}
+
+/// Показан ли блок `block` оформленным в редакторе `editor`.
+fn rendered(editor: &Editor, block: &DocBlock) -> bool {
+    (editor.folds())
+        .iter()
+        .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
+}
+
+impl Texts {
+    /// Подсказки в коде `list` текста `path` номера `revision` (C11 шаг 20); сменились - кадр.
+    fn inlays(&mut self, path: PathBuf, revision: u64, list: Vec<Inlay>, fx: &mut Fx<Self>) {
+        let editor = (self.get_mut(&path)).filter(|editor| editor.buffer().revision() == revision);
+        if editor.is_some_and(|editor| editor.apply(Command::Inlays(list))) {
+            fx.redraw();
+        }
+    }
+
+    /// Докблоки `blocks` текста `path` номера `revision` (C11 шаг 22): разложить оформленные
+    /// (после открытия - все, кроме блока под курсором), переключить блок, все - исходным
+    /// текстом или оформленными.
+    fn blocks(
+        &mut self,
+        (path, revision): (PathBuf, u64),
+        blocks: Arc<Vec<DocBlock>>,
+        shape: Shape,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(editor) =
+            (self.get(&path)).filter(|editor| editor.buffer().revision() == revision)
+        else {
+            return;
+        };
+        match shape {
+            Shape::Lay { start } => {
+                let cursor = editor.cursor().line;
+                let tall: Vec<DocBlock> = (blocks.iter())
+                    .filter(|block| {
+                        let open = (block.head + 1..=block.last).contains(&cursor);
+                        (start && !open) || rendered(editor, block)
+                    })
+                    .cloned()
+                    .collect();
+                match blocks.is_empty() {
+                    true => _ = self.docs.remove(&path),
+                    false => _ = self.docs.entry(path.clone()).or_insert(false),
+                }
+                self.tall(path, tall, cx, fx);
+            }
+            Shape::Toggle(head) => {
+                let Some(block) = blocks.iter().find(|block| block.head == head) else {
+                    return;
+                };
+                let (shown, block) = (rendered(editor, block), block.clone());
+                self.docs.insert(path.clone(), false);
+                match shown {
+                    true => {
+                        let fold = Command::Fold(block.head, block.last);
+                        let on = On::At { path, revision };
+                        self.edit(on, fold, ScrollAfter::Stay, cx, fx);
+                    }
+                    false => {
+                        self.tall(path, vec![block], cx, fx);
+                        fx.redraw();
+                    }
+                }
+            }
+            Shape::Raw(raw) => {
+                let folds: Vec<Command> = (blocks.iter())
+                    .filter(|block| raw && rendered(editor, block))
+                    .map(|block| Command::Fold(block.head, block.last))
+                    .collect();
+                self.docs.insert(path.clone(), raw);
+                for fold in folds {
+                    self.run(Some(&path), fold, ScrollAfter::Stay, None, fx);
+                }
+                fx.redraw();
+            }
+        }
+    }
+
+    /// Блоки `tall` текста `path` - оформленными: высота каждого - ряды его отрисовки по ширине
+    /// области текста и масштабу.
+    fn tall(&mut self, path: PathBuf, tall: Vec<DocBlock>, cx: &Cx, fx: &mut Fx<Self>) {
+        let pane = match self.other.as_ref() == Some(&path) {
+            true => cx.geometry.pane.1,
+            false => Some(cx.geometry.pane.0),
+        };
+        let (Some(pane), false) = (pane, tall.is_empty()) else {
+            return;
+        };
+        let (width, scale) = (
+            (pane.right() - pane.left) as usize,
+            cx.geometry.scale as f32,
+        );
+        // мост: Т22а
+        fx.legacy("высоты докблоков", move |app| {
+            let Some(editor) = app.parts.texts.get(&path) else {
+                return;
+            };
+            let talls: Vec<Command> = (tall.iter())
+                .map(|block| Command::Tall {
+                    head: block.head,
+                    last: block.last,
+                    rows: app.painter.doc_rows(editor, block, width, scale),
+                })
+                .collect();
+            for tall in talls {
+                app.parts.texts.apply(Some(&path), tall);
+            }
         });
     }
 }

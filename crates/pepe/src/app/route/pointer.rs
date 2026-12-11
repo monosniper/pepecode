@@ -162,7 +162,7 @@ impl App {
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
-            paint::Target::Crumb(part) => self.crumb_clicked(part),
+            paint::Target::Crumb(part) => self.send(crate::lang::hints::msg::HintsMsg::Crumb(part)),
             _ => return false,
         }
 

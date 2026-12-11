@@ -90,12 +90,11 @@ fn project(
         })
         .collect();
     crate::app::tests::listed(&mut app, &dir, entries);
-    for name in tabs {
-        let path = match name.starts_with('/') {
-            true => name.into(),
-            false => dir.join(name),
-        };
+    // Вкладки открыты, как после чтения: держатели копий получают `Opened`; путь от `/` - как есть.
+    for (index, name) in tabs.iter().enumerate() {
+        let path = dir.join(name);
         crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
+        crate::app::tests::opened(&mut app, index);
     }
 
     (dir, app, events)
