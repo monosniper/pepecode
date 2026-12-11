@@ -10,10 +10,10 @@ use std::{
 use lsp_types::{Diagnostic, DiagnosticSeverity, NumberOrString, Position};
 use pepe_core::{Cursor, Editor};
 
-use crate::{editor::Texts, lang::text_analysis::moved};
+use crate::{editor::Texts, lang::syntax::follow::moved};
 use crate::{lsp, paint::Start};
 
-impl crate::lang::Lang {
+impl crate::lang::diag::Diag {
     /// Сводит ошибки файлов `files` по тексту вкладок `tabs`; список файлов с замечаниями
     /// пересобирается один раз, если хоть один файл в него вошёл, вышел или сменил худший
     /// уровень.
@@ -417,6 +417,24 @@ mod tests {
     use lsp_types::PublishDiagnosticsParams;
 
     #[test]
+    fn underlines_below_an_inserted_line_follow_their_text() {
+        let source = "<?php\ninterface A\n{\n    function a();\n}\n";
+        let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
+        crate::app::tests::opened(&mut app, 0);
+        let path = crate::app::tests::tab(&app, 0).buffer().path().to_owned();
+        let noted = || vec![Problem::noted("x", 3, 4, "м")];
+        app.parts.diag.checks.checked.insert(path.clone(), noted());
+        let served = [(path.clone(), noted())].into_iter().collect();
+        app.parts.diag.problems.served.insert(1, served);
+        app.remap_problems(&path);
+        crate::app::tests::insert_line(&mut app);
+
+        let (underlines, starts) = &app.parts.diag.problems.underlined[&path];
+        assert!(underlines.iter().all(|line| line.0 == 4) && underlines.len() == 2);
+        assert!(starts.iter().all(|start| start.line == 4) && !starts.is_empty());
+    }
+
+    #[test]
     fn flagged_files_follow_merged_problems_by_the_worst_level() {
         let (mut app, _events) = crate::app::tests::headless();
         let error = Problem {
@@ -428,44 +446,44 @@ mod tests {
         };
         let (a, b) = (PathBuf::from("/p/a.php"), PathBuf::from("/p/b.php"));
         app.parts
-            .lang
+            .diag
             .checks
             .checked
             .insert(b.clone(), vec![error.clone()]);
         app.parts
-            .lang
+            .diag
             .checks
             .checked
             .insert(a.clone(), vec![error.clone()]);
         app.remerge_many([b.as_path(), a.as_path()]);
         assert_eq!(
-            *app.parts.lang.problems.flagged,
+            *app.parts.diag.problems.flagged,
             vec![(a.clone(), true), (b.clone(), true)]
         );
-        app.parts.lang.checks.checked.remove(&a);
+        app.parts.diag.checks.checked.remove(&a);
         app.remap_problems(&a);
-        assert_eq!(*app.parts.lang.problems.flagged, vec![(b.clone(), true)]);
+        assert_eq!(*app.parts.diag.problems.flagged, vec![(b.clone(), true)]);
         // Замечание своей проверки - предупреждение: файл с одним им отмечен жёлтым.
         let warning = Problem::noted("phpcs", 0, 0, "длинная строка");
         app.parts
-            .lang
+            .diag
             .checks
             .checked
             .insert(a.clone(), vec![warning.clone()]);
         app.remap_problems(&a);
         assert_eq!(
-            *app.parts.lang.problems.flagged,
+            *app.parts.diag.problems.flagged,
             vec![(a.clone(), false), (b.clone(), true)]
         );
         // Ошибка уходит, предупреждение остаётся: уровень файла падает.
         app.parts
-            .lang
+            .diag
             .checks
             .checked
             .insert(b.clone(), vec![warning]);
         app.remap_problems(&b);
         assert_eq!(
-            *app.parts.lang.problems.flagged,
+            *app.parts.diag.problems.flagged,
             vec![(a, false), (b, false)]
         );
     }

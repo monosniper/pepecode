@@ -160,9 +160,95 @@ fn separator(line: &str) -> char {
         .unwrap_or(',')
 }
 
+/// Предпросмотр текста файла: готовое, номер текста, разбор которого уже спрошен, масштаб
+/// картинки SVG (`None` - вписана целиком).
+#[derive(Debug, Default)]
+pub(crate) struct Previewed {
+    pub(crate) preview: Option<Preview>,
+    asked: Option<u64>,
+    pub(crate) zoom: Option<crate::paint::Zoom>,
+}
+
+/// Что делать с предпросмотром нового текста.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PreviewAsk {
+    /// О нём уже спросили.
+    Asked,
+    /// Файл крупнее порога: вместо предпросмотра - надпись.
+    TooLarge,
+    /// Текст уходит на разбор.
+    Parse,
+}
+
+impl super::Viewers {
+    /// Предпросмотр файла `path`.
+    pub(crate) fn previewed_of(&self, path: &Path) -> Option<&Previewed> {
+        self.previews.get(path)
+    }
+
+    /// Предпросмотр текста `buffer` спрошен.
+    pub(crate) fn ask_preview(&mut self, buffer: &pepe_core::Buffer) -> PreviewAsk {
+        let known = self.previews.entry(buffer.path().to_owned()).or_default();
+        if known.asked == Some(buffer.revision()) {
+            return PreviewAsk::Asked;
+        }
+        known.asked = Some(buffer.revision());
+        if buffer.len_bytes() > LIMIT {
+            known.preview = Some(too_large());
+            return PreviewAsk::TooLarge;
+        }
+
+        PreviewAsk::Parse
+    }
+
+    /// Предпросмотр файла `path` разобран.
+    pub(crate) fn previewed(&mut self, path: PathBuf, ready: Preview) {
+        let known = self.previews.entry(path).or_default();
+        known.preview = Some(keep_last(known.preview.as_ref(), ready));
+    }
+
+    /// Масштаб картинки предпросмотра файла `path`.
+    pub(crate) fn set_zoom(&mut self, path: &Path, zoom: Option<crate::paint::Zoom>) {
+        if let Some(known) = self.previews.get_mut(path) {
+            known.zoom = zoom;
+        }
+    }
+
+    /// Номер текста файла `path`, разбор которого для предпросмотра спрошен.
+    #[cfg(test)]
+    pub(crate) fn preview_asked(&self, path: &Path) -> Option<u64> {
+        self.previews.get(path)?.asked
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_is_asked_once_per_text() {
+        let (mut app, _events) = crate::app::tests::with_tab("a.md", "# a");
+        let parts = &mut app.parts;
+        let buffer = parts.texts[&parts.panes[0]].buffer();
+        assert_eq!(parts.viewers.ask_preview(buffer), PreviewAsk::Parse);
+        assert_eq!(parts.viewers.ask_preview(buffer), PreviewAsk::Asked);
+    }
+
+    #[test]
+    fn large_file_gets_a_note_instead_of_a_preview() {
+        let text = "слово ".repeat(LIMIT / 10);
+        let (mut app, _events) = crate::app::tests::with_tab("large.md", &text);
+        app.parts.viewers.set_preview(true);
+        app.ask_preview();
+        let path = app.parts.texts[&app.parts.panes[0]].buffer().path();
+        assert!(
+            app.parts
+                .viewers
+                .previewed_of(path)
+                .is_some_and(|known| known.preview.is_some())
+                && !app.parts.viewers.preview_started()
+        );
+    }
 
     #[test]
     fn cells_respect_quotes_and_separator_is_guessed() {

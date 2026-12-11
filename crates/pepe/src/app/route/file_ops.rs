@@ -318,14 +318,18 @@ impl App {
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
-            self.parts.lang.problems_closed(&path);
+            self.parts.diag.problems_closed(&path);
             self.rest();
-            self.parts.lang.forget_file(&path);
+            self.parts.parse.forget_file(&path);
+            self.parts.diag.forget_file(&path);
+            self.parts.hints.forget_file(&path);
+            self.parts.nav.forget_file(&path);
+            self.parts.review.forget_lines(&path);
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново по `Edited` нового пути.
-            self.parts.lang.forget_checked_file(&path);
+            self.parts.diag.forget_checked_file(&path);
             self.remap_problems(&path);
             let to = moved.clone();
             let retarget = |texts: &mut crate::editor::Texts, fx: &mut _| {
@@ -379,7 +383,7 @@ impl App {
                 |disk, fx| disk.forget_disk(&path, fx),
             );
             let checks = &self.parts.config.settings().checks;
-            (self.parts.lang).check_soon(checks, &path, std::time::Instant::now());
+            (self.parts.diag).check_soon(checks, &path, std::time::Instant::now());
             // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
             self.parts.review.stale(Some(std::slice::from_ref(&path)));
             self.git(Git::StatusSoon);

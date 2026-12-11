@@ -456,7 +456,7 @@ mod tests {
             let command = pepe_core::Command::Type("x".into());
             let scroll = ScrollAfter::Stay;
             h.send(
-                Part::Lang,
+                Part::Hints,
                 TextsMsg::Apply {
                     on,
                     command,

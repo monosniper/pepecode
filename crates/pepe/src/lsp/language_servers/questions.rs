@@ -162,7 +162,7 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
             (id, PendingRequest::Signature(file, revision, question.at))
         }
         Kind::Fixes(problems) => {
-            let params = crate::lang::fixes::params(at, problems);
+            let params = crate::lang::diag::fixes::params(at, problems);
             let id = server.request::<CodeActionRequest>(params);
 
             (id, PendingRequest::Fixes(file, revision, question.at))

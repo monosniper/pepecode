@@ -5,9 +5,10 @@
 pub(crate) mod branch_review;
 pub(crate) mod connections;
 pub(crate) mod git;
+pub(crate) mod lines;
 mod status;
 
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_ui::git_status::GitStatuses;
 
@@ -15,6 +16,7 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{Effect, Event, Fx, VcsEvent, WindowOp},
     chrome::{busy::msg::BusyMsg, status::BackgroundWork},
+    editor::texts::msg::Held,
     search::prompt::msg::{Hit, PromptKind},
 };
 use crate::{
@@ -477,6 +479,10 @@ pub(crate) struct Vcs {
     root: PathBuf,
     /// Идёт чтение веток origin.
     branching: bool,
+    /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`).
+    docs: HashMap<PathBuf, Held>,
+    /// Авторы строк и изменённые строки открытых текстов.
+    lines: HashMap<PathBuf, lines::Lines>,
 }
 
 impl Vcs {

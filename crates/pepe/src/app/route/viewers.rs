@@ -1,4 +1,4 @@
-//! Маршрутизация к просмотрщикам: масштаб SVG в предпросмотре (предпросмотр у `Lang` до Т16в).
+//! Маршрутизация к просмотрщикам: масштаб SVG в предпросмотре (предпросмотр - `Viewers`).
 
 use std::path::Path;
 
@@ -20,7 +20,7 @@ impl App {
         ) else {
             return;
         };
-        self.parts.lang.set_zoom(&path, spot.apply(op));
+        self.parts.viewers.set_zoom(&path, spot.apply(op));
         self.redraw();
     }
 }

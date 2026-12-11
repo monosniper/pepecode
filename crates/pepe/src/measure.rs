@@ -7,7 +7,7 @@ use std::{cell::RefCell, process::ExitCode};
 use pepe_core::{Command, Cursor};
 use pepe_ui::paint::measure::{BUDGET, By, Measure, editor, floats, frames, time};
 
-use crate::lang::completion::{
+use crate::lang::hints::completion::{
     PhraseCache,
     words::{phrases, words},
 };

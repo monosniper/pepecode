@@ -46,6 +46,8 @@ pub(crate) struct Viewers {
     frames: HashMap<PathBuf, usize>,
     /// Прошлая точка окна протяжки картинки.
     pan: Option<(f64, f64)>,
+    /// Предпросмотр справа открытых текстов.
+    pub(super) previews: HashMap<PathBuf, super::preview::Previewed>,
 }
 
 impl Default for Viewers {
@@ -63,6 +65,7 @@ impl Default for Viewers {
             glide: None,
             frames: HashMap::new(),
             pan: None,
+            previews: HashMap::new(),
         }
     }
 }
@@ -187,6 +190,7 @@ impl Viewers {
     pub(crate) fn forget(&mut self, path: &Path) {
         self.views.remove(path);
         self.pdfs.remove(path);
+        self.previews.remove(path);
     }
 
     /// Файл переехал с `from` на `to`: вид переезжает с ним, страницы PDF просятся заново.

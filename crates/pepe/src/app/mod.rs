@@ -242,7 +242,7 @@ impl App {
         if event != WindowEvent::RedrawRequested {
             self.parts.session.touch();
         }
-        // Нажатие кнопки и колесо гасят подсказку о переходе; клавишу - `Lang` на `Acted`.
+        // Нажатие кнопки и колесо гасят подсказку о переходе; клавишу - `Nav` на `Acted`.
         let pressed = match &event {
             WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
             WindowEvent::MouseWheel { .. } => true,
@@ -631,7 +631,7 @@ pub(crate) mod tests {
                     .map(|spot| spot.zoom.scale),
             );
             let signature = shown.and_then(|editor| {
-                let tip = self.parts.lang.signature_tip(editor.buffer().path())?;
+                let tip = self.parts.hints.signature_tip(editor.buffer().path())?;
                 Some(format!("{} {}", tip.0, tip.2))
             });
             let archive = (self.parts.panes.shown())
@@ -734,11 +734,26 @@ pub(crate) mod tests {
         );
     }
 
-    /// Ждёт цвета своего потока подсветки и отдаёт их `Lang`.
+    /// В конце первой строки вкладки 0 вставлена строка: держателям копий - `Edited`.
+    pub(crate) fn insert_line(app: &mut App) {
+        tab_mut(app, 0).apply(pepe_core::Command::Place {
+            cursor: pepe_core::Cursor { line: 0, column: 5 },
+            select: false,
+        });
+        app.parts
+            .texts
+            .apply(app.parts.panes.get(0), pepe_core::Command::NewLine);
+        edited(app, 0);
+    }
+
+    /// Ждёт цвета своего потока подсветки и отдаёт их `Parse`.
     pub(crate) fn highlighted(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
         let wait = std::time::Duration::from_secs(10);
         while let Ok(event) = events.recv_timeout(wait) {
-            if let Event::Reply(msg @ Msg::Lang(crate::lang::LangMsg::Highlighted(..))) = event {
+            if let Event::Reply(
+                msg @ Msg::Parse(crate::lang::parse::msg::ParseMsg::Highlighted(..)),
+            ) = event
+            {
                 return app.send(msg);
             }
         }
@@ -782,18 +797,10 @@ pub(crate) mod tests {
         let path = app.parts.panes[0].to_owned();
         app.parts.viewers.set_preview(false);
         opened(&mut app, 0);
-        assert!(
-            app.parts
-                .lang
-                .text_facts(&path)
-                .is_none_or(|parsed| parsed.preview_asked.is_none())
-        );
+        assert!(app.parts.viewers.preview_asked(&path).is_none());
         app.parts.viewers.set_preview(true);
         app.ask_preview();
         let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
-        assert_eq!(
-            app.parts.lang.text_facts(&path).unwrap().preview_asked,
-            Some(revision)
-        );
+        assert_eq!(app.parts.viewers.preview_asked(&path), Some(revision));
     }
 }

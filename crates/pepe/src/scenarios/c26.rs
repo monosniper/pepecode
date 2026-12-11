@@ -57,7 +57,7 @@ mod tests {
     fn colors_of_a_text_closed_after_a_key_are_dropped() {
         let closed = |h: &mut Harness| {
             h.key("B");
-            let held = h.hold(Part::Lang, HIGHLIGHT);
+            let held = h.hold(Part::Parse, HIGHLIGHT);
             let path = h.path("a.rs");
             h.send(Part::Guard, TextsMsg::Drop(vec![path]));
             h.late_reply(held);
