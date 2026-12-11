@@ -54,7 +54,7 @@ pub(crate) fn legend(
     }
 
     (options.legend.token_types.iter())
-        .map(|kind| crate::lang::semantic_tokens::class(kind.as_str()))
+        .map(|kind| crate::lang::parse::semantic_tokens::class(kind.as_str()))
         .collect()
 }
 
@@ -110,7 +110,7 @@ mod tests {
         let types = json!({"tokenTypes": ["class", "nothing-known"], "tokenModifiers": []});
         let full = legend(json!({"full": true, "legend": types}));
         assert_eq!(full.len(), 2);
-        assert_eq!(full[0], crate::lang::semantic_tokens::class("class"));
+        assert_eq!(full[0], crate::lang::parse::semantic_tokens::class("class"));
         assert_eq!(full[1], None);
         let delta = legend(json!({"full": {"delta": true}, "legend": types}));
         assert_eq!(delta.len(), 2);

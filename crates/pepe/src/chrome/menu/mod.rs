@@ -12,7 +12,7 @@ use crate::chrome::popup::{
     msg::{Anchor, Item, MenuView, RowSign},
 };
 use crate::text::{Phrase, Text, t};
-use crate::{lang::completion::Completing, lsp::language_servers::Places, paint};
+use crate::{lang::hints::completion::Completing, lsp::language_servers::Places, paint};
 
 pub(crate) mod actions;
 pub(crate) mod keys;
@@ -41,7 +41,10 @@ pub(crate) enum Kind {
     /// Варианты дополнения.
     Completion(Completing),
     /// Быстрые исправления на выбор и место, о котором их спросили.
-    Fixes(crate::lang::fixes::FixesQuery, Vec<crate::lang::fixes::Fix>),
+    Fixes(
+        crate::lang::diag::fixes::FixesQuery,
+        Vec<crate::lang::diag::fixes::Fix>,
+    ),
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.

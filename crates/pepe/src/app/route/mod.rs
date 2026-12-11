@@ -83,9 +83,9 @@ impl App {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
             LangEvent::HoverReady(id, info) => self.within(
-                |parts| &mut parts.lang,
-                |lang, fx| {
-                    if lang.hover_ready(id, info) {
+                |parts| &mut parts.hints,
+                |hints, fx| {
+                    if hints.hover_ready(id, info) {
                         fx.redraw();
                     }
                 },

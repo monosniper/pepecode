@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use pepe_core::{Buffer, Editor};
 
-use crate::{lang::docblock, paint};
+use crate::{lang::hints::docblock, paint};
 
 /// Докблоки файла и их вид.
 #[derive(Debug, Default)]
@@ -64,7 +64,7 @@ mod tests {
     use crate::lang::syntax::Language;
     use crate::{
         app::tests::{text, with_tab},
-        lang::code_nav::LinkTarget,
+        lang::nav::code_nav::LinkTarget,
     };
     use pepe_core::Command;
 
@@ -91,7 +91,7 @@ mod tests {
         assert!(rendered(&app));
         assert_eq!(app.docs_shown_raw(), Some(false));
         assert!(
-            app.parts.lang.text_facts[crate::app::tests::tab(&app, 0).buffer().path()]
+            app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
                 .docs
                 .blocks[0]
                 .text
@@ -177,7 +177,7 @@ mod tests {
             .files
             .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
         app.lay_docs(0, 600, 1.0);
-        let block = app.parts.lang.text_facts[crate::app::tests::tab(&app, 0).buffer().path()]
+        let block = app.parts.hints.known[crate::app::tests::tab(&app, 0).buffer().path()]
             .docs
             .blocks[0]
             .clone();

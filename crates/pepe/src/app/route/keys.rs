@@ -160,7 +160,9 @@ impl App {
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т9а
-            Some(Act::CodeSignature) => self.ask_signature(crate::lang::signature::Call::Invoked),
+            Some(Act::CodeSignature) => {
+                self.ask_signature(crate::lang::hints::signature::Call::Invoked)
+            }
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
             // мост: Т9в

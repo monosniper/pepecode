@@ -133,14 +133,16 @@ impl crate::app::Component for super::Vcs {
         self.receive(msg, fx);
     }
 
-    /// Записанный файл: ответы git о нём устарели, состояния файлов - спросить скоро; авторы
-    /// строк записанного без правок - заново.
+    /// Копии открытых текстов: авторы и изменённые строки едут за правками. Записанный файл:
+    /// ответы git о нём устарели, состояния файлов - спросить скоро; авторы строк записанного
+    /// без правок - заново.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
+        self.texts_fact(fact, fx);
         let crate::app::Fact::Saved { path, clean, .. } = fact else {
             return;
         };
@@ -176,9 +178,11 @@ impl crate::app::Component for super::Vcs {
         self.git_status(fx);
     }
 
-    /// Ожидание списка изменённых файлов, отложенный вопрос и чтение веток забываются.
+    /// Ожидание списка изменённых файлов, отложенный вопрос, чтение веток и копии текстов
+    /// забываются (`Resynced` вернёт копии); сведения git о строках остаются.
     fn reset_after_panic(&mut self) {
         (self.listing_review, self.status_due, self.branching) = (false, None, false);
+        self.docs.clear();
     }
 }
 

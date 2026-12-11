@@ -123,7 +123,7 @@ mod tests {
     fn changed_line_hop_is_a_jump_back_and_forth() {
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
         let path = app.parts.panes[0].to_owned();
-        app.parts.lang.changed_lines(path, vec![2]);
+        app.parts.review.changed_lines(path, vec![2]);
         app.jump_to_change(1);
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
         app.go_back_or_forward(true);

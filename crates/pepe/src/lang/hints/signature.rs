@@ -73,7 +73,7 @@ pub(crate) struct SignatureAnchor {
     help: Help,
 }
 
-impl crate::lang::Lang {
+impl crate::lang::hints::Hints {
     /// Ответ о параметрах у места `at` файла `file`: подсказка, без вызова - никакой.
     pub(crate) fn show_signature(
         &mut self,
@@ -270,11 +270,11 @@ mod tests {
         let cursor = app.parts.texts[&app.parts.panes[0]].cursor();
         let answer = || help(json!({"signatures": [{"label": "f($a)"}]}));
         app.answered_signature((file.clone(), revision + 1, cursor), answer());
-        assert!(app.parts.lang.signature.is_none(), "ответ о другом тексте");
+        assert!(app.parts.hints.signature.is_none(), "ответ о другом тексте");
         app.answered_signature((file.clone(), revision, cursor), answer());
-        assert!(app.parts.lang.signature.is_some());
+        assert!(app.parts.hints.signature.is_some());
         // Вызова у курсора больше нет - подсказка гаснет.
         app.answered_signature((file, revision, cursor), None);
-        assert!(app.parts.lang.signature.is_none());
+        assert!(app.parts.hints.signature.is_none());
     }
 }

@@ -68,11 +68,7 @@ impl App {
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
             self.head(),
-            crate::lang::git_facts::authors(
-                &self.parts.review,
-                self.parts.texts.shown(),
-                &self.parts.lang,
-            ),
+            crate::vcs::lines::authors(&self.parts.review, self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;
                 let cell = self.painter.cell_width(scale_now);
@@ -88,7 +84,7 @@ impl App {
         });
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
-        let word = self.parts.lang.hint_word();
+        let word = self.parts.hints.hint_word();
         let info_at = word.and_then(|(line, column, _)| self.spot(Cursor { line, column }));
         let told = self.told_at();
         let signature = self.signature_at();

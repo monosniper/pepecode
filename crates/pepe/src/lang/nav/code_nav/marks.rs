@@ -12,8 +12,63 @@ use lsp_types::SymbolKind;
 use pepe_core::Cursor;
 
 use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
-use crate::lang::text_analysis::MethodMark;
+use crate::editor::texts::msg::Held;
+use crate::lang::syntax::follow::{self, moved_line};
 use crate::text::Phrase;
+
+/// Знак у метода с родителем или наследниками: строка и имя метода, куда ведёт щелчок -
+/// методы родителей (`up`) или наследников.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct MethodMark {
+    pub(crate) line: usize,
+    pub(crate) name: String,
+    pub(crate) up: bool,
+    pub(crate) targets: Vec<(PathBuf, Cursor)>,
+}
+
+/// Знаки у методов текста файла вкладки.
+#[derive(Debug, Default)]
+pub(crate) struct Marks {
+    /// Знаки у методов с родителем или наследниками, по порядку строк.
+    pub(crate) method_marks: Vec<MethodMark>,
+    /// Вид этих знаков для отрисовки: считается вместе с ними, а не на каждом кадре.
+    pub(crate) method_signs: Arc<Vec<crate::paint::MethodSign>>,
+    /// Номер текста, к которому относятся строки знаков; `None` - текста ещё не было.
+    at: Option<u64>,
+}
+
+impl Marks {
+    /// Знаки едут вслед за правками копии `held`: знак, начало строки которого заменено,
+    /// снимается.
+    pub(crate) fn follow(&mut self, held: &Held) {
+        let moves = follow::since(&mut self.at, held);
+        if moves.is_empty() {
+            return;
+        }
+        let line = |line| moved_line(line, &moves);
+        self.method_marks
+            .retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());
+        let signs = self.method_signs.iter().filter_map(|sign| {
+            let line = line(sign.line)?;
+
+            Some(crate::paint::MethodSign {
+                line,
+                ..sign.clone()
+            })
+        });
+        let mut signs: Vec<_> = signs.collect();
+        signs.dedup_by_key(|sign| sign.line);
+        self.method_signs = Arc::new(signs);
+    }
+
+    /// Знаки сняты; `true` - были.
+    pub(crate) fn forget(&mut self) -> bool {
+        let had = !self.method_signs.is_empty();
+        (self.method_marks, self.method_signs) = Default::default();
+
+        had
+    }
+}
 
 /// Смысл знака у метода: куда ведёт и что о нём сказать.
 struct Meaning {
@@ -140,7 +195,7 @@ impl Hierarchy {
     }
 }
 
-impl crate::lang::Lang {
+impl crate::lang::nav::Nav {
     /// Пересчитывает знаки у методов классов файла вкладки `path` (проект - `root`) по тому,
     /// что известно об иерархии; возвращает вопросы о недостающем.
     pub(crate) fn raise(&mut self, path: &Path, root: &Path) -> Vec<Step> {
@@ -185,10 +240,42 @@ impl crate::lang::Lang {
                 targets,
             });
         }
-        let parsed = self.text_facts.entry(path.to_owned()).or_default();
+        let parsed = self.marks.entry(path.to_owned()).or_default();
         parsed.method_marks = marks;
         parsed.method_signs = Arc::new(signs);
 
         steps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn method_marks_below_an_inserted_line_follow_their_text() {
+        let source = "<?php\ninterface A\n{\n    function a();\n}\n";
+        let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
+        crate::app::tests::opened(&mut app, 0);
+        let path = crate::app::tests::tab(&app, 0).buffer().path().to_owned();
+        let marks = app.parts.nav.marks.entry(path.clone()).or_default();
+        marks.method_marks = vec![MethodMark {
+            line: 3,
+            name: "a".into(),
+            up: true,
+            targets: vec![(path.clone(), Cursor { line: 0, column: 0 })],
+        }];
+        marks.method_signs = Arc::new(vec![crate::paint::MethodSign {
+            line: 3,
+            up: true,
+            inherited: false,
+            tip: "".into(),
+        }]);
+        crate::app::tests::insert_line(&mut app);
+
+        let decor = app.decor(crate::app::tests::tab(&app, 0));
+        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
+        assert_eq!(signs, vec![4]);
+        assert_eq!(app.parts.nav.marks[&path].method_marks[0].line, 4);
     }
 }

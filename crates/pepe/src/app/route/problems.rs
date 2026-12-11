@@ -12,7 +12,7 @@ use crate::{
     chrome::popup::msg::Item,
     editor::texts::msg::ScrollAfter,
     frame::derive,
-    lang::{
+    lang::diag::{
         checks,
         checks::CheckResults,
         fixes::{Fix, FixesQuery, fixes, text_edits},
@@ -32,7 +32,7 @@ impl App {
 
     /// Сводит ошибки файлов `files`.
     pub(crate) fn remerge_many<'a>(&mut self, files: impl IntoIterator<Item = &'a Path>) {
-        self.parts.lang.remerge_many(files, &self.parts.texts);
+        self.parts.diag.remerge_many(files, &self.parts.texts);
         self.redraw();
     }
 
@@ -40,7 +40,7 @@ impl App {
     pub(crate) fn follow_problems(&mut self, file: &Path, moves: &[pepe_core::Change]) {
         if self
             .parts
-            .lang
+            .diag
             .follow_problems(file, moves, &self.parts.texts)
         {
             self.redraw();
@@ -49,7 +49,7 @@ impl App {
 
     /// Пересобирает ошибки всех файлов: сервер остановился или сменился проект.
     pub(crate) fn remerge_all(&mut self) {
-        self.parts.lang.remerge_all(&self.parts.texts);
+        self.parts.diag.remerge_all(&self.parts.texts);
         self.redraw();
     }
 
@@ -61,7 +61,7 @@ impl App {
         };
         let problems = problems(params.diagnostics);
         self.parts
-            .lang
+            .diag
             .diagnosed(server, &file, problems, &self.parts.texts);
         self.redraw();
     }
@@ -76,7 +76,7 @@ impl App {
         let last = editor.buffer().line_count().saturating_sub(1);
         let Some(start) = self
             .parts
-            .lang
+            .diag
             .first_problem(editor.buffer().path(), line, last)
         else {
             return false;
@@ -105,11 +105,11 @@ impl App {
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
                     return None;
                 }
-                self.parts.lang.problems_at(editor.buffer().path(), cursor)
+                self.parts.diag.problems_at(editor.buffer().path(), cursor)
             })
             .or(marked);
         let at = (self.parts.mouse.at().x, self.parts.mouse.at().y + 4.0);
-        if self.parts.lang.point_problem(tip, at) {
+        if self.parts.diag.point_problem(tip, at) {
             self.redraw();
         }
     }
@@ -147,13 +147,13 @@ impl App {
             !settings.whole_project,
         );
         self.parts
-            .lang
+            .diag
             .run_checks(scope, (targets, whole), &self.proxy);
     }
 
     /// Замечания проверок пришли: файлы, чьи замечания сменились, сводятся заново.
     pub(crate) fn checked(&mut self, checked: CheckResults) {
-        let touched = self.parts.lang.checked(checked, &self.parts.texts);
+        let touched = self.parts.diag.checked(checked, &self.parts.texts);
         self.remerge_many(touched.iter().map(PathBuf::as_path));
     }
 }
@@ -180,7 +180,7 @@ impl App {
         let (line, column) = question.position;
         let problems = self
             .parts
-            .lang
+            .diag
             .served_at(&question.file, Cursor { line, column });
         question.kind = Kind::Fixes(problems);
         self.parts.lsp.put(question, editor.buffer(), false);

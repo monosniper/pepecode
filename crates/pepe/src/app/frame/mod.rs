@@ -37,15 +37,20 @@ impl App {
     /// Знаки колонки номеров строк редактора `editor`: свёртки, реализации, переходы к
     /// родителям и наследникам. Их хватает проверке попадания указателя.
     pub(crate) fn signs(&self, editor: &Editor) -> paint::TextDecorations {
-        let parsed = self.parts.lang.text_facts(editor.buffer().path());
+        let path = editor.buffer().path();
+        let mut decor = paint::TextDecorations::default();
+        if let Some(parsed) = self.parts.parse.text_facts(path) {
+            decor.foldable = Arc::clone(&parsed.foldable);
+            decor.contracts = Arc::clone(&parsed.contracts);
+        }
+        if let Some(marks) = self.parts.nav.marks(path) {
+            decor.method_signs = Arc::clone(&marks.method_signs);
+        }
+        if let Some(known) = self.parts.hints.known(path) {
+            decor.docs = Arc::clone(&known.docs.blocks);
+        }
 
-        parsed.map_or_else(Default::default, |parsed| paint::TextDecorations {
-            foldable: Arc::clone(&parsed.foldable),
-            contracts: Arc::clone(&parsed.contracts),
-            method_signs: Arc::clone(&parsed.method_signs),
-            docs: Arc::clone(&parsed.docs.blocks),
-            ..paint::TextDecorations::default()
-        })
+        decor
     }
 
     /// Оформление текста редактора `editor` по состоянию его файла. Вхождения поиска, подпись
@@ -53,7 +58,7 @@ impl App {
     pub(crate) fn decor(&self, editor: &Editor) -> paint::TextDecorations {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.parts.lang.text_facts(path) {
+        if let Some(parsed) = self.parts.parse.text_facts(path) {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
@@ -61,13 +66,13 @@ impl App {
         }
         (decor.problems, decor.starts) = self
             .parts
-            .lang
+            .diag
             .underlined(path)
             .cloned()
             .unwrap_or_default();
         decor.link = self
             .parts
-            .lang
+            .nav
             .link()
             .filter(|(file, _)| *file == path)
             .map(|(_, word)| word);
@@ -78,9 +83,9 @@ impl App {
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.parts.search.found();
-            decor.note = crate::lang::git_facts::note(self.parts.texts.shown(), &self.parts.lang);
+            decor.note = crate::vcs::lines::note(&self.parts.review, self.parts.texts.shown());
             decor.changed =
-                crate::lang::git_facts::changed(self.parts.texts.shown(), &self.parts.lang);
+                crate::vcs::lines::changed(&self.parts.review, self.parts.texts.shown());
         }
 
         decor

@@ -6,7 +6,7 @@ use pepe_ui::keys::{Act, KeyName};
 use super::{FEW, Kind, Menu};
 use crate::{
     chrome::popup::{Popup, msg::MenuKey},
-    lang::completion::{Pick, pick},
+    lang::hints::completion::{Pick, pick},
 };
 
 /// Что делать после клавиши в открытом списке.
@@ -108,7 +108,7 @@ impl Popup {
         &mut self,
         file: &std::path::Path,
         line: usize,
-    ) -> Vec<crate::lang::completion::Item> {
+    ) -> Vec<crate::lang::hints::completion::Item> {
         match self.menu.as_mut().map(|menu| &mut menu.kind) {
             Some(Kind::Completion(completing))
                 if completing.file == file && completing.line == line =>
