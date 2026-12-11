@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use pepe_core::Entry;
 
 use crate::app::ask::{Message, Ticket};
+use crate::paint::HeadSpot;
 
 /// Сообщение дереву файлов.
 #[derive(Debug)]
@@ -21,10 +22,16 @@ pub(crate) enum FilesMsg {
     },
     /// Открыть проект с этим корнем.
     OpenProject(PathBuf),
+    /// Правая кнопка на строке дерева `row` у точки окна `at`: меню строки.
+    Menu { row: usize, at: (f64, f64) },
+    /// Нажата кнопка шапки `spot`, `at` - середина её низа в точках окна.
+    Head { spot: HeadSpot, at: (f64, f64) },
+    /// Ответ `FileOps`, есть ли что вставить.
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for FilesMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(FilesMsg::Answered(ticket, answer))
     }
 }

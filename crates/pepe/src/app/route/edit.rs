@@ -158,12 +158,6 @@ impl App {
         self.parts.session.touch();
         self.redraw();
     }
-
-    /// Переносятся ли строки показанной вкладки.
-    pub(crate) fn shown_wraps(&self) -> bool {
-        (self.parts.panes.shown())
-            .is_some_and(|path| (self.parts.texts).wraps(path, self.parts.config.settings().wrap))
-    }
 }
 
 impl App {

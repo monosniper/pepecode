@@ -123,7 +123,7 @@ impl Menu {
     }
 }
 
-impl crate::chrome::Chrome {
+impl crate::chrome::popup::Popup {
     /// Цвета строк файла `path` готовы: строки кода его мест в открытом списке
     /// перекрашиваются. `true` - такие строки есть.
     pub(crate) fn recolor(&mut self, path: &Path, colors: &Colors) -> bool {
@@ -191,7 +191,10 @@ pub(crate) fn place_line(row: usize, line: &str, units: usize, name: usize) -> P
 }
 
 /// Строки списка мест: имя файла и путь файла от корня `root` с номером строки.
-pub(crate) fn place_rows(places: &[(PathBuf, Cursor)], root: &Path) -> Vec<super::Item> {
+pub(crate) fn place_rows(
+    places: &[(PathBuf, Cursor)],
+    root: &Path,
+) -> Vec<crate::chrome::popup::msg::Item> {
     (places.iter())
         .map(|(file, place)| {
             let name = crate::infra::util::name(file);
@@ -199,10 +202,10 @@ pub(crate) fn place_rows(places: &[(PathBuf, Cursor)], root: &Path) -> Vec<super
                 .display()
                 .to_string();
             let sub = format!("{path}:{}", place.line + 1);
-            super::Item {
+            crate::chrome::popup::msg::Item {
                 text: name,
                 sub,
-                ..super::Item::default()
+                ..crate::chrome::popup::msg::Item::default()
             }
         })
         .collect()
@@ -239,10 +242,10 @@ const MAX_CODE: usize = 300;
 
 #[cfg(test)]
 mod tests {
-    use super::super::Item;
     use super::super::Kind;
     use super::super::Menu;
     use super::*;
+    use crate::chrome::popup::msg::Item;
     use crate::lsp::language_servers::Places;
     use pepe_core::Cursor;
 
@@ -286,7 +289,7 @@ mod tests {
             row("b/Two.php:2", write),
             row("c/Two.php:3", read),
         ];
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Projects(Vec::new()));
+        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Encoding(PathBuf::new()));
         menu.hidden = this;
         menu.refilter();
         assert_eq!(menu.origin, [1, 2]);
@@ -312,11 +315,11 @@ mod tests {
             id: 7,
             question: 0,
         };
-        app.parts.chrome.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
-        let files = app.parts.chrome.menu().unwrap().files(7);
+        app.parts.popup.menu = Some(Menu::new((0.0, 0.0), vec![Item::default()], kind));
+        let files = app.parts.popup.menu().unwrap().files(7);
         assert!(
             app.parts
-                .chrome
+                .popup
                 .place_lines(7, vec![place_line(0, "  $a", 2, 2)])
         );
         app.color_pieces(files, true);
@@ -328,7 +331,7 @@ mod tests {
             }
         }
         let comment = crate::lang::syntax::Class::of("comment").unwrap();
-        let code = app.parts.chrome.menu().unwrap().all[0]
+        let code = app.parts.popup.menu().unwrap().all[0]
             .code
             .as_ref()
             .unwrap();

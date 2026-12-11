@@ -201,11 +201,11 @@ impl App {
                 self.redraw();
             }
             ChromeEvent::PlaceLines(id, lines) => {
-                let files = (self.parts.chrome.menu()).map_or_else(Vec::new, |menu| menu.files(id));
+                let files = (self.parts.popup.menu()).map_or_else(Vec::new, |menu| menu.files(id));
                 self.within(
-                    |parts| &mut parts.chrome,
-                    |chrome, fx| {
-                        if chrome.place_lines(id, lines) {
+                    |parts| &mut parts.popup,
+                    |popup, fx| {
+                        if popup.place_lines(id, lines) {
                             fx.redraw();
                         }
                     },

@@ -28,6 +28,10 @@ pub(crate) enum PanesMsg {
     Cover(bool),
     /// Закрыть вкладки: какие - решает `Panes`, тексты закрывает `Texts`.
     Close(Closing),
+    /// Правая кнопка на вкладке `index` у точки окна `at`: меню вкладки.
+    TabMenu { index: usize, at: (f64, f64) },
+    /// Ответ меню вкладки.
+    Answered(Ticket, crate::app::Answer),
 }
 
 /// Какую вкладку показать.
@@ -83,7 +87,7 @@ impl CloseAction {
 }
 
 impl Message for PanesMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(PanesMsg::Answered(ticket, answer))
     }
 }

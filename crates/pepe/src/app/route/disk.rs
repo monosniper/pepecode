@@ -5,12 +5,12 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::{Buffer, Command, Editor, Encoding};
 
 use crate::{
-    app::screen,
     app::{App, Event, FileEvent},
     chrome::{
-        menu::{Item, Kind, Menu},
+        menu::{Kind, Menu},
         modal,
         modal::ModalAction,
+        popup::msg::{Anchor, Item, MenuView, RowSign},
         status::BackgroundWork,
     },
     editor::texts::msg::TextsMsg,
@@ -22,10 +22,8 @@ use crate::{
         disk::save,
         disk::save::stamp,
     },
-    frame::derive,
     guard::{AfterSave, Scope},
     keymap::msg::Press,
-    paint,
     paint::Focus,
     platform::Change,
     project::session,
@@ -347,6 +345,13 @@ impl App {
     }
 }
 
+/// Меню кодировки - над ней в строке статуса, поверх всего окна.
+const ENCODING: MenuView = MenuView {
+    at: Anchor::Encoding,
+    over_window: true,
+    tall: false,
+};
+
 impl App {
     /// Щелчок по кодировке в строке статуса: меню "перечитать" и "сохранить" над ней.
     pub(crate) fn encoding_menu(&mut self) {
@@ -356,7 +361,8 @@ impl App {
         let rows = [Text::RereadInEncoding, Text::SaveInEncoding]
             .map(|text| Item::plain(t(text), ""))
             .into();
-        self.status_menu(Menu::new((0.0, 0.0), rows, Kind::Encoding(path)));
+        let menu = Menu::shown(ENCODING, rows, Kind::Encoding(path));
+        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
     /// Строка меню кодировки: список кодировок, в которые файл `path` перечитывается
@@ -377,31 +383,15 @@ impl App {
         };
         let rows = (list.iter())
             .map(|&encoding| Item {
-                sign: (encoding == now).then_some(paint::Sign::Icon(paint::Icon::Check)),
+                sign: (encoding == now).then_some(RowSign::Check),
                 ..Item::plain(encoding.name(), "")
             })
             .collect();
         let picked = list.iter().position(|&encoding| encoding == now);
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Encodings { path, reread, list });
+        let mut menu = Menu::shown(ENCODING, rows, Kind::Encodings { path, reread, list });
         menu.picked = picked.unwrap_or(0);
         menu.scroll.show(menu.picked, crate::chrome::menu::FEW);
-        self.status_menu(menu);
-    }
-
-    /// Открывает меню `menu` над кодировкой в строке статуса.
-    pub(crate) fn status_menu(&mut self, menu: Menu) {
-        let Some(item) = self.painter.hits().find(paint::Target::Encoding) else {
-            return;
-        };
-        let at = (
-            f64::from(item.rect.left),
-            f64::from(item.rect.top) + derive::line_px(&self.parts, screen(&self.surface)),
-        );
-        self.show_menu(Menu {
-            at,
-            window: true,
-            ..menu
-        });
+        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
     /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.

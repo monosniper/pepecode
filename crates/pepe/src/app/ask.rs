@@ -27,6 +27,11 @@ impl<C> Asker<C> {
     pub(crate) fn is_from(&self, part: Part) -> bool {
         self.part == part
     }
+
+    /// Право ответа на вопрос с билетом `ticket`.
+    pub(crate) fn of(&self, ticket: Ticket) -> bool {
+        self.ticket == ticket
+    }
 }
 
 /// Право ответа брошено без последнего ответа: ждущий его спрашивающий - ошибка сценария.
@@ -80,8 +85,12 @@ impl<T> Pending<T> {
         self.0.values()
     }
 
+    /// Ждущие билеты и что помнится о каждом.
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&Ticket, &mut T)> {
+        self.0.iter_mut()
+    }
+
     /// Что помнится о билете ответа; `None` - билет неизвестен, ответ отбрасывается.
-    #[cfg_attr(not(test), expect(dead_code, reason = "промежуточный ответ - Т12а"))]
     pub(crate) fn get(&self, ticket: Ticket) -> Option<&T> {
         let known = self.0.get(&ticket);
         if known.is_none() {

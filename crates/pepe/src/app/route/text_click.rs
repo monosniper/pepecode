@@ -236,7 +236,7 @@ impl App {
         // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
         let pane = matches!(self.parts.mouse.zone(), Zone::Pane | Zone::Float);
         let long_menu =
-            (self.parts.chrome.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+            (self.parts.popup.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
         let zone = self.parts.mouse.zone();
         let view = (self.parts.texts.at(self.parts.panes.get(self.pane_under())))
             .and_then(|editor| self.parts.viewers.view(editor.buffer().path()));
@@ -249,7 +249,12 @@ impl App {
             // Модалка настроек листается и над затемнением.
             _ if self.parts.chrome.setup_shown() => WheelTarget::Setup,
             _ if self.parts.prompt.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
-            _ if long_menu && self.over_menu() => WheelTarget::Menu,
+            _ if long_menu
+                && (matches!(self.parts.mouse.hovered_target(), paint::Target::Popup(_))
+                    || zone == Zone::Float) =>
+            {
+                WheelTarget::Menu
+            }
             _ if self.parts.prompt.listing_modal() && pane => WheelTarget::Hits,
             Zone::Panel => WheelTarget::Panel,
             Zone::Tabs => WheelTarget::Tabs,
@@ -301,7 +306,7 @@ impl App {
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);
-                if self.parts.chrome.wheel_menu(wheel) {
+                if self.parts.popup.wheel_menu(wheel) {
                     self.redraw();
                 }
             }

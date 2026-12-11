@@ -64,6 +64,8 @@ pub struct PopRow<'a> {
     /// Недавний проект: у выбранной и под указателем строки меню крестик "Убрать из
     /// недавних" (`PopupSpot::Forget`).
     pub forget: bool,
+    /// Пункт меню сейчас не сработает: подпись и клавиша серые, выбрать его можно.
+    pub off: bool,
 }
 
 /// Вид всплывающего списка.
@@ -402,6 +404,10 @@ impl Painter {
         match view.look {
             PopupKind::Menu { tall } => {
                 let key = (Face::Small, row.key);
+                let (ink, faint) = match row.off {
+                    true => (theme.disabled, theme.disabled),
+                    false => (theme.text, faint),
+                };
                 let key_at = self.row_aside(canvas, scale, key, (right - pad, y, height), faint);
                 let room = key_at - x - if row.key.is_empty() { 0.0 } else { pad };
                 let (text_top, sub_top) = match tall && !row.sub.is_empty() {
@@ -413,7 +419,7 @@ impl Painter {
                     false => (Face::Body.centered(y, height, scale), None),
                 };
                 let text = self.fit(Face::Body, row.text, room, scale);
-                self.write(canvas, scale, Face::Body, &*text, (x, text_top), theme.text);
+                self.write(canvas, scale, Face::Body, &*text, (x, text_top), ink);
                 self.underline(
                     canvas,
                     scale,
@@ -531,6 +537,7 @@ mod tests {
                 sign: Sign::None,
                 code: None,
                 forget: false,
+                off: false,
             })
             .collect();
         let at = (100.0, 50.0);
@@ -579,6 +586,7 @@ mod tests {
             sign: Sign::None,
             code: None,
             forget: false,
+            off: false,
         }];
         let view = PopupView {
             at: (100.0, 50.0),
@@ -709,6 +717,7 @@ mod tests {
                 sign: Sign::None,
                 code: Some((&[], (0, 1))),
                 forget: false,
+                off: false,
             })
             .collect();
         let mut painter = Painter::new();

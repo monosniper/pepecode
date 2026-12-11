@@ -156,7 +156,7 @@ impl App {
         let hits_page = self.hits_page();
         let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
         gliding |= self.parts.search.animate_grep(now, page);
-        gliding |= self.parts.chrome.step_menu(now);
+        gliding |= self.parts.popup.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
         gliding | self.parts.files.animate_scroll(now, tree_page)
     }

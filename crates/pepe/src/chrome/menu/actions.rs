@@ -1,71 +1,12 @@
-//! Меню по правой кнопке: пункты текста, вкладки, дерева и проектов, открытие меню и выбор
-//! пункта.
+//! Пункты меню вкладки и виды копируемого пути.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pepe_ui::keys::Act;
 
-use super::{FEW, Item};
 use crate::editor::panes::msg::CloseAction;
 use crate::infra::util;
-use crate::paint;
 use crate::text::{Text, t};
-
-/// Действие меню по правой кнопке.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Action {
-    Blame,
-    Cut,
-    Copy,
-    Paste,
-    /// Докблоки файла исходным текстом.
-    DocsRaw,
-    /// Докблоки файла оформленными.
-    DocsRendered,
-    /// Слово под курсором или курсор на следующее вхождение выделенного.
-    SelectNext,
-    /// Курсоры на все вхождения выделенного.
-    SelectEvery,
-    /// Оставить один курсор.
-    SingleCaret,
-    /// Переносить строки вкладки.
-    Wrap,
-    /// Не переносить строки вкладки.
-    NoWrap,
-}
-
-impl Action {
-    pub(crate) const ALL: [Action; 11] = [
-        Action::Blame,
-        Action::Cut,
-        Action::Copy,
-        Action::Paste,
-        Action::SelectNext,
-        Action::SelectEvery,
-        Action::SingleCaret,
-        Action::DocsRaw,
-        Action::DocsRendered,
-        Action::Wrap,
-        Action::NoWrap,
-    ];
-
-    /// Подпись строки и действие раскладки, сочетание которого подписано справа.
-    pub(crate) fn label(self) -> (&'static str, Act) {
-        match self {
-            Action::Blame => ("Git Blame", Act::GitBlame),
-            Action::Cut => (t(Text::Cut), Act::EditCut),
-            Action::Copy => (t(Text::Copy), Act::EditCopy),
-            Action::Paste => (t(Text::Paste), Act::EditPaste),
-            Action::DocsRaw => (t(Text::DocsAsText), Act::DocsRaw),
-            Action::DocsRendered => (t(Text::DocsRendered), Act::DocsRendered),
-            Action::SelectNext => (t(Text::SelectNextOccurrence), Act::CaretSelectNext),
-            Action::SelectEvery => (t(Text::SelectEveryOccurrence), Act::CaretSelectEvery),
-            Action::SingleCaret => (t(Text::SingleCaret), Act::CommonCancel),
-            Action::Wrap => (t(Text::WrapLines), Act::ViewWrap),
-            Action::NoWrap => (t(Text::NoWrapLines), Act::ViewWrap),
-        }
-    }
-}
 
 /// Строка меню вкладки.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,26 +58,6 @@ impl TabAction {
     }
 }
 
-/// Строка меню дерева файлов.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum TreeAction {
-    /// Открыть файл в соседней панели редактора.
-    Aside,
-    Create,
-    /// Новая папка.
-    Folder,
-    Rename,
-    Cut,
-    Copy,
-    Paste,
-    Delete,
-    /// Копировать пути выделенных строк.
-    Path(PathForm),
-}
-
-/// Пункты копирования пути, в порядке меню.
-pub(crate) const PATH_FORMS: [PathForm; 3] = [PathForm::Full, PathForm::FromRoot, PathForm::Name];
-
 /// Вид копируемого пути.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PathForm {
@@ -166,58 +87,6 @@ impl PathForm {
     }
 }
 
-impl TreeAction {
-    pub(crate) fn label(self) -> (&'static str, Act) {
-        match self {
-            Self::Aside => (t(Text::OpenInOtherPane), Act::ListOpenAside),
-            Self::Create => (t(Text::NewFile), Act::TreeNewFile),
-            Self::Folder => (t(Text::NewFolder), Act::TreeNewFolder),
-            Self::Rename => (t(Text::Rename), Act::TreeRename),
-            Self::Cut => (t(Text::Cut), Act::EditCut),
-            Self::Copy => (t(Text::Copy), Act::EditCopy),
-            Self::Paste => (t(Text::Paste), Act::EditPaste),
-            Self::Delete => (t(Text::Delete), Act::TreeDelete),
-            Self::Path(form) => form.label(),
-        }
-    }
-}
-
-/// Строки меню проекта: недавние проекты `recent`, кроме открытого `root`, и выбор папки
-/// с клавишей `open`; пути недавних по порядку строк.
-pub(crate) fn project_rows(
-    recent: &[(PathBuf, String)],
-    root: &Path,
-    open: &str,
-) -> (Vec<Item>, Vec<PathBuf>) {
-    let recent = (recent.iter()).filter(|(path, _)| path != root).take(FEW);
-    let (mut rows, projects): (Vec<_>, Vec<_>) = recent
-        .map(|(path, label)| {
-            let name = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned());
-            let item = Item {
-                text: name.unwrap_or_else(|| label.clone()),
-                sub: label.clone(),
-                sign: Some(paint::Sign::Icon(paint::Icon::Folder)),
-                forget: true,
-                ..Item::default()
-            };
-
-            (item, path.clone())
-        })
-        .unzip();
-    rows.push(Item {
-        sub: t(Text::InNewWindow).into(),
-        sign: Some(paint::Sign::Icon(paint::Icon::FolderOpen)),
-        ..Item::plain(t(Text::OpenFolderDots), open)
-    });
-
-    (rows, projects)
-}
-
-/// Пункт меню и подсказка: убрать проект из недавних.
-pub(crate) const FORGET: &str = t(Text::ForgetRecent);
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,19 +109,17 @@ mod tests {
         assert!(closed(TabAction::Carry).is_empty());
     }
 
-    /// Строка буфера обмена после пункта `action` меню, открытого `open`.
-    fn copied<A: PartialEq>(
+    /// Строка буфера обмена после строки `row` меню, открытого правой кнопкой по `target`.
+    fn copied(
         app: &mut App,
-        open: fn(&mut App),
-        action: A,
-        of: fn(&Kind) -> Vec<A>,
+        (zone, target): (paint::Zone, paint::Target),
+        row: impl Fn(&Kind) -> Option<usize>,
     ) -> String {
         let (clipboard, queue) = crate::infra::clipboard::Clipboard::headless();
         app.parts.board.attach(clipboard);
-        open(app);
-        let kind = &app.parts.chrome.menu().unwrap().kind;
-        let row = of(kind).iter().position(|offered| *offered == action);
-        app.choose_menu(row, false);
+        crate::app::tests::right_click(app, zone, target);
+        let row = row(&app.parts.popup.menu().unwrap().kind);
+        crate::app::tests::choose_row(app, row);
         app.parts.board.stop();
         match queue.try_recv() {
             Ok(crate::infra::clipboard::Request::Copy(text)) => text,
@@ -280,13 +147,12 @@ mod tests {
         for path in [dir.join("src/a.rs"), outside.join("c.rs")] {
             crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
         }
-        let tabs = |kind: &Kind| match kind {
-            Kind::Tab(_) => TabAction::ALL.to_vec(),
-            _ => Vec::new(),
-        };
         let tab = |app: &mut App, index, form| {
-            app.parts.mouse.set_hot(paint::Target::Tab(index, false));
-            copied(app, App::tab_menu, TabAction::Path(form), tabs)
+            let at = (paint::Zone::Tabs, paint::Target::Tab(index, false));
+            let row = TabAction::ALL
+                .iter()
+                .position(|row| *row == TabAction::Path(form));
+            copied(app, at, |_| row)
         };
         let shown = |path: std::path::PathBuf| path.display().to_string();
         assert_eq!(
@@ -301,13 +167,13 @@ mod tests {
             shown(outside.join("c.rs"))
         );
         assert_eq!(tab(&mut app, 1, PathForm::Name), "c.rs");
-        let rows = |kind: &Kind| match kind {
-            Kind::Tree(actions) => actions.clone(),
-            _ => Vec::new(),
-        };
-        let tree = |app: &mut App, row, form| {
-            app.parts.mouse.set_hot(paint::Target::Row(row));
-            copied(app, App::tree_menu, TreeAction::Path(form), rows)
+        let tree = |app: &mut App, row, form: PathForm| {
+            let at = (paint::Zone::Panel, paint::Target::Row(row));
+            let act = form.label().1;
+            copied(app, at, |kind| match kind {
+                Kind::Acts { acts, .. } => acts.iter().position(|offered| *offered == act),
+                _ => None,
+            })
         };
         assert_eq!(tree(&mut app, 0, PathForm::Full), shown(dir.join("src")));
         assert_eq!(tree(&mut app, 0, PathForm::FromRoot), "src");

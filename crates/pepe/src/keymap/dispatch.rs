@@ -96,6 +96,15 @@ impl Dispatch for Keymap {
         };
         editor(&press, layers, cx, fx);
     }
+
+    /// Действие, выбранное в меню действий: пункты меню текста и дерева - старым путём.
+    fn act(&self, act: Act, context: Context, fx: &mut Fx<Keymap>) {
+        // мост: Т19в
+        fx.legacy("пункт меню", move |app| match context {
+            Context::Tree => app.tree_action(act),
+            _ => app.text_action(act),
+        });
+    }
 }
 
 /// Слой `layer` берёт нажатие `press` (`below` - слои под ним); `false` - не его, дальше.

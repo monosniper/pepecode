@@ -1,5 +1,5 @@
-//! Команды обвязки окна: всплывающий список и модальное окошко, их протяжка, место, открывшее
-//! открытое, скрытые виды мест, ответы окошек нехватки.
+//! Команды обвязки окна: модальное окошко, его протяжка, место, открывшее открытое, ответы
+//! окошек нехватки.
 
 use std::time::Instant;
 
@@ -7,30 +7,12 @@ use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
     Chrome,
-    menu::Menu,
     modal::{Kind, Modal, ModalDrag, drag::pulled},
     need::{Installed, Lack, Missing},
     toggle_buttons::{OpenOverlay, Source},
 };
 
 impl Chrome {
-    /// Открывает всплывающий список `menu` вместо открытого.
-    pub(crate) fn show_menu(&mut self, menu: Menu) {
-        self.menu = Some(menu);
-    }
-
-    /// Убирает открытый список и отдаёт его; место, открывшее его, забывается.
-    pub(crate) fn drop_menu(&mut self) -> Option<Menu> {
-        let menu = self.menu.take()?;
-        let opened = match menu.completing() {
-            true => OpenOverlay::Completion,
-            false => OpenOverlay::Menu,
-        };
-        self.forget_opener(opened);
-
-        Some(menu)
-    }
-
     /// Открытое модальное окошко.
     pub(crate) fn modal(&self) -> Option<&Modal> {
         self.modal.as_ref()
@@ -75,11 +57,6 @@ impl Chrome {
     /// Экран настроек.
     pub(crate) fn setup(&self) -> &crate::chrome::settings_dialog::Setup {
         &self.setup
-    }
-
-    /// Скрытые виды мест в списке мест.
-    pub(crate) fn usages_hidden(&self) -> u8 {
-        self.usages_hidden
     }
 
     /// Место, открывшее открытое; `None` - забыть.

@@ -12,7 +12,7 @@
 | `Reload` | `ticket: Ticket, items: Vec<Item>` (открыто меню этого билета - строки заменены; иначе ничего; `filter` нет: отметки вида в шапке `Popup` переключает сам, отвечая `Filter`) | Session, Nav | C24, C10 |
 | `Key` | `MenuKey { act: Option<Act>, text: Option<String>, repeat: bool, held: bool, shift: bool }` | Keymap (слой `Menu`/`Completion`) | C24 |
 | `Press` | `PopupSpot` | Mouse | C24 |
-| `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints | C24 |
+| `Close` | - (меню снято без выбора; спрашивающему - `Dismissed`) | Keymap, Mouse, Hints; Session (меню недавнего после `Forget`, И76); Chrome (окошко до Т19б, И76) | C24 |
 | `Wheel` | `WheelInput` | Mouse | C24 |
 | `Recolor` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16, C24 |
 | `Ask` | `question: Question { title: String, text: String, rows: Vec<(String, bool)>, buttons: Vec<String>, cancel: Option<usize>, paths_under: Option<PathBuf> }, focus: Focus, asker: Asker<Popup>` | Guard, Disk, FileOps, Session, Need, Setup | C25 (и C3, C4, C5, C7, C20, C22, C23) |

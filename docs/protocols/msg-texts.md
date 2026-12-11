@@ -34,7 +34,7 @@
 | `DragTo` | `place: Place, at, edge: Option<f64>` (шаг протяжки выделения; `edge` - у края: сначала прокрутка с этой скоростью) | Mouse | C27, C16 |
 | `Thumb` | `pane, y, grab` | Mouse | C27 |
 | `Wheel` | `pane, wheel: WheelInput, ctrl: bool` | Mouse | C27 |
-| `ContextMenu` | `at, pointed: Option<Cursor>` (`pointed` - место текста под указателем по `Cx.measure.locate`, только у `Mouse`; одинокий курсор без выделения встаёт туда) -> `PopupMsg::Offer { acts, context: Editor }` (меню действий, без вопроса) | Mouse | C24 |
+| `ContextMenu` | `at, pointed: Option<Cursor>` (`pointed` - место текста под указателем по `Cx.measure.locate`, только у `Mouse`; одинокий курсор без выделения встаёт туда; до Т9в ещё `docs: Option<bool>` - показаны ли докблоки исходным текстом, от старого пути мыши, issues И76) -> `PopupMsg::Offer { acts, context: Editor }` (меню действий, без вопроса) | Mouse | C24 |
 | `Inlays` | `path, revision: u64, list: Vec<Inlay>` | Hints | C11 |
 | `Blocks` | `path, revision: u64, blocks: Vec<(usize, usize)>, how: Lay { start: bool, cursor_line: usize } \| Toggle(usize) \| Raw(bool)` (три команды: разложить, переключить блок, все сырые/оформленные - вид блока это свёртка редактора, `Fold`/`Tall`, состояние `Texts`; имя `Docs` занято типом `Doc`) | Hints | C11 |
 | `Answered` | `Ticket, Answer` (`Copied`, `Pasted`, `Refused` - Board, C33; генерирует `components!`) | Board | C33 |

@@ -193,17 +193,20 @@ pub(crate) fn place(cursor: Cursor, select: bool) -> Command {
 }
 
 /// Строки меню: буква вида, подпись и пояснение варианта.
-fn rows(completing: &Completing, theme: &crate::theme::Theme) -> Vec<crate::chrome::menu::Item> {
+fn rows(
+    completing: &Completing,
+    theme: &crate::theme::Theme,
+) -> Vec<crate::chrome::popup::msg::Item> {
     (completing.items.iter())
         .map(|item| {
             let hint = if item.phrase { PHRASE } else { &item.hint };
             let (letter, class, _) = kind_of(item);
             let color = class.map_or(theme.dim, |class| theme.syntax[class.index()]);
 
-            crate::chrome::menu::Item {
+            crate::chrome::popup::msg::Item {
                 text: item.label.clone(),
                 sub: hint.to_owned(),
-                sign: Some(crate::paint::Sign::Kind(letter, color)),
+                sign: Some(crate::chrome::popup::msg::RowSign::Kind(letter, color)),
                 ..Default::default()
             }
         })
@@ -306,7 +309,7 @@ mod tests {
         };
         app.parts.lsp.add_service(command, service);
         let menu = Menu::completion((0.0, 0.0), every(), &app.parts.config.settings().theme);
-        app.show_menu(menu);
+        crate::app::tests::open_list(&mut app, menu);
 
         app
     }
@@ -328,36 +331,36 @@ mod tests {
 
     #[test]
     fn every_way_of_closing_completion_cancels_the_question() {
+        use crate::chrome::toggle_buttons::{OpenOverlay, Source};
         let mut app = completing();
-        app.close_menu();
-        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
+        crate::app::tests::close_list(&mut app);
+        assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Повторное нажатие на место, открывшее список.
         let mut app = completing();
         app.parts.mouse.set_hot(crate::paint::Target::Footer);
-        app.parts.chrome.set_opener(
-            crate::chrome::toggle_buttons::Source::Footer,
-            crate::chrome::toggle_buttons::OpenOverlay::Completion,
-        );
+        let opened = OpenOverlay::Completion(app.parts.popup.opened().unwrap());
+        app.parts.chrome.set_opener(Source::Footer, opened);
         app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
+        assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Окошко поверх списка.
         let mut app = completing();
         app.ask_trash(PathBuf::from("/x"), false);
-        assert!(app.parts.chrome.menu().is_none() && !asking(&app));
+        assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Другое меню вместо списка.
         let mut app = completing();
-        app.open_menu();
+        let (pane, text) = (crate::paint::Zone::Pane, crate::paint::Target::Text);
+        crate::app::tests::right_click(&mut app, pane, text);
         assert!(!asking(&app));
     }
 
     #[test]
-    fn closed_completion_leaves_no_opener_and_buttons_still_toggle() {
+    fn closed_completion_leaves_buttons_toggling() {
         use crate::chrome::toggle_buttons::{OpenOverlay, Source};
         use crate::paint::{Target, Zone};
         let ways: [fn(&mut App); 5] = [
-            App::close_menu,
+            crate::app::tests::close_list,
             App::fold_completion,
-            |app| app.choose_menu(None, false),
+            |app| crate::app::tests::choose_row(app, None),
             |app| {
                 crate::app::tests::press(app, "Esc");
             },
@@ -365,31 +368,35 @@ mod tests {
         ];
         for close in ways {
             let mut app = completing();
-            app.parts
-                .chrome
-                .set_opener(Source::Footer, OpenOverlay::Completion);
+            let opened = OpenOverlay::Completion(app.parts.popup.opened().unwrap());
+            app.parts.chrome.set_opener(Source::Footer, opened);
             close(&mut app);
-            assert!(app.parts.chrome.menu().is_none() && app.parts.chrome.opener().is_none());
+            assert!(app.parts.popup.menu().is_none());
+            // Кнопка, открывшая закрытый список, снова срабатывает.
+            app.parts.mouse.set_hot(Target::Footer);
+            let mut acted = false;
+            app.toggling(|_| acted = true);
+            assert!(acted);
         }
         // Дополнение встаёт вместо меню, открытого вкладкой: вкладка снова открывает своё меню,
         // и повторное нажатие его закрывает.
         let mut app = completing();
-        app.parts.mouse.set_zone(Zone::Tabs);
-        app.parts.mouse.set_hot(Target::Tab(0, false));
-        app.right_press();
-        assert!(app.parts.chrome.opener() == Some((Source::Tab(0), OpenOverlay::Menu)));
+        crate::app::tests::right_click(&mut app, Zone::Tabs, Target::Tab(0, false));
+        let opened = app.parts.popup.opened();
+        assert!(
+            app.parts.chrome.opener() == opened.map(|at| (Source::Tab(0), OpenOverlay::Menu(at)))
+        );
         let menu = Menu::completion((0.0, 0.0), every(), &app.parts.config.settings().theme);
-        app.show_menu(menu);
-        assert!(app.parts.chrome.opener().is_none());
+        crate::app::tests::open_list(&mut app, menu);
         app.right_press();
         assert!(
             app.parts
-                .chrome
+                .popup
                 .menu()
                 .is_some_and(|menu| !menu.completing())
         );
         app.right_press();
-        assert!(app.parts.chrome.menu().is_none() && app.parts.chrome.opener().is_none());
+        assert!(app.parts.popup.menu().is_none() && app.parts.chrome.opener().is_none());
     }
 
     #[test]

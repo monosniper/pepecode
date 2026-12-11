@@ -7,7 +7,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 use syn::{Expr, FnArg, ImplItem, Item, Pat, Signature, Type};
 
-use crate::leaves::{architecture, bridges_check, leaves, matrix, msg_enums};
+use crate::leaves::{architecture, bridges_check, keyed_rows, leaves, matrix, msg_enums};
 use crate::model::{File, last_ident, line, segs, walk};
 use crate::{Ctx, Finding, Found};
 
@@ -483,6 +483,7 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     found.matrix = matrix(&to, &asks, &listens, &leaves, &services);
     architecture(ctx, found);
     bridges_check(ctx, &bridges, found);
+    keyed_rows(ctx, found);
     fx_fields(ctx, found);
 }
 

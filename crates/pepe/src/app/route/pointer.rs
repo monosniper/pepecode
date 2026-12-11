@@ -76,7 +76,7 @@ impl App {
             || self.archive_click()
             || self.thumb_click()
             || self.picture_press()
-            || (self.parts.chrome.menu().is_some() && self.menu_click())
+            || (self.parts.popup.menu().is_some() && self.menu_click())
         {
             return true;
         }
@@ -216,7 +216,10 @@ impl App {
         let now = Instant::now();
         let double = self.parts.mouse.title_press(now);
         match button {
-            Some(paint::Button::Project) => return self.project_menu(),
+            Some(paint::Button::Project) => {
+                let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+                return self.send(crate::project::welcome::Project::Menu { at });
+            }
             Some(paint::Button::Branch) => {
                 return self.ask(crate::search::prompt::PromptKind::Checkout);
             }

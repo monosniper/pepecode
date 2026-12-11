@@ -45,6 +45,7 @@ mod tests {
     - to(Panes, Texts, "Close")
       - to(Texts, Guard, "Unsaved")
         - to(Guard, Chrome, "Ask")
+          - to(Chrome, Popup, "Close")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")

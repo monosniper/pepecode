@@ -291,11 +291,11 @@ mod tests {
         app.answered_fixes((file, revision, at), answer.flatten().unwrap());
         let listed = app
             .parts
-            .chrome
+            .popup
             .menu()
             .is_some_and(|menu| matches!(menu.kind, MenuKind::Fixes(..)));
         assert!(listed, "несколько вариантов - список");
-        app.choose_menu(Some(1), false);
+        crate::app::tests::choose_row(&mut app, Some(1));
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse Y\\B;\nnew B;\n");
     }
 
@@ -333,15 +333,15 @@ mod tests {
         );
         let menu = app
             .parts
-            .chrome
+            .popup
             .menu()
             .expect("одно исправление - тоже список");
         assert_eq!(menu.picked, 0);
         assert!(matches!(
             menu.all[0].sign,
-            Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb))
+            Some(crate::chrome::popup::msg::RowSign::Fix)
         ));
-        app.choose_menu(None, false);
+        crate::app::tests::choose_row(&mut app, None);
         assert_eq!(crate::app::tests::text(&app), "<?php\nuse X\\B;\nnew B;\n");
         assert_eq!(
             crate::app::tests::tab(&app, 0).cursor(),

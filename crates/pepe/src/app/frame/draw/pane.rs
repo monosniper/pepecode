@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     app::frame::paint_views,
-    chrome::{Chrome, menu},
+    chrome::{menu, popup::Popup},
     lang::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
@@ -18,7 +18,7 @@ pub(super) fn editor(
     painter: &mut Painter,
     sheet: &mut Sheet,
     (scene, parts): (&Scene, &ReadOnlyOwners),
-    (viewers, chrome): (&mut Viewers, &Chrome),
+    (viewers, popup): (&mut Viewers, &Popup),
 ) {
     let (scale, area) = (sheet.scale, sheet.layout.pane);
     let (tabs, panes) = (&parts.tabs, parts.panes);
@@ -82,13 +82,18 @@ pub(super) fn editor(
     if let Some(view) = (parts.prompt).findbar_view(scene.counter, bad.as_deref(), switches) {
         painter.findbar(&mut pane, scale, view);
     }
-    if let Some(menu) = chrome.menu().filter(|menu| !menu.window) {
-        menu::paint_menu(painter, &mut pane, scale, menu);
+    if let Some(menu) = popup.menu().filter(|menu| !menu.window) {
+        menu::paint_menu(
+            painter,
+            &mut pane,
+            (scale, sheet.line),
+            (menu, &scene.menu_off),
+        );
     }
     let shown = editor.map(|editor| editor.buffer().path());
     let info = (parts.lang.hint_info())
-        .filter(|info| Some(info.file.as_path()) == shown && chrome.menu().is_none());
-    let tip = (parts.lang.problem_tip()).filter(|_| chrome.menu().is_none() && editor.is_some());
+        .filter(|info| Some(info.file.as_path()) == shown && popup.menu().is_none());
+    let tip = (parts.lang.problem_tip()).filter(|_| popup.menu().is_none() && editor.is_some());
     hover::paint_info(painter, &mut pane, scale, (info, tip), scene.info_at);
     if let Some((label, active, hint, at)) = &scene.signature {
         painter.signature_tip(&mut pane, scale, *at, (label, active.clone()), hint);
@@ -126,6 +131,7 @@ fn steps(
             sign: paint::Sign::None,
             code: None,
             forget: false,
+            off: false,
         })
         .collect();
     let at = (area.width as f64 * 0.25, area.height as f64 * 0.3);

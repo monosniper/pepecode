@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 
-use crate::app::ask::Never;
 use crate::files::{
     file_moves::Transfer,
     file_undo::{Step, UndoOutcome},
 };
 
+pub(crate) mod msg;
 pub(crate) mod naming;
 
 pub(crate) use naming::tree_edit;
@@ -70,11 +70,15 @@ impl FileOps {
 
 impl crate::app::Component for FileOps {
     const PART: crate::app::Part = crate::app::Part::FileOps;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
+    type Msg = msg::FileOpsMsg;
+    type Answer = msg::FileOpsAnswer;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        match msg {
+            msg::FileOpsMsg::Clipped { asker } => {
+                fx.answer(asker, msg::FileOpsAnswer::Clipped(self.clipped()));
+            }
+        }
     }
 
     fn on_fact(

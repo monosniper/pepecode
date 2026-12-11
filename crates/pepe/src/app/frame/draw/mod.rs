@@ -22,6 +22,8 @@ mod scene;
 struct Sheet<'f> {
     pixels: Pixels<'f>,
     scale: f32,
+    /// Высота строки кода: меню над кодировкой встаёт на неё выше строки статуса.
+    line: f64,
     layout: paint::Layout,
     window: paint::Area,
     maximized: bool,
@@ -98,6 +100,8 @@ struct Scene {
     chosen: Option<(paint::MarkdownSpot, paint::MarkdownSpot)>,
     /// Хлебные крошки показанной вкладки.
     crumbs: Option<Vec<String>>,
+    /// Серые строки открытого меню действий.
+    menu_off: Vec<bool>,
 }
 
 /// Окошко веток: левый край кнопки ветки и строки списка.
@@ -121,6 +125,7 @@ impl App {
             return Ok(());
         };
         let scene = self.scene(screen);
+        let line = crate::frame::derive::line_px(&self.parts, Some(screen));
         let (maximized, scale, layout) = (
             screen.maximized,
             scale(&self.parts, screen),
@@ -146,6 +151,7 @@ impl App {
                     disk,
                     session,
                     chrome,
+                    popup,
                     config,
                     prompt,
                     search,
@@ -182,6 +188,7 @@ impl App {
         let mut sheet = Sheet {
             pixels: Pixels { frame, stride },
             scale,
+            line,
             layout,
             window,
             maximized,
@@ -203,14 +210,19 @@ impl App {
         backdrop(painter, &mut sheet, &parts);
         let folders = config.settings().changed_folders;
         painter.names(files.tree().root(), review.statuses(), folders);
-        pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, chrome));
+        pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, popup));
         pane::preview(painter, &mut sheet, &scene, &parts);
         bars::tabs(painter, &mut sheet, (&scene, &parts), (viewers, mouse));
         bars::panel(painter, &mut sheet, &scene, &parts);
         bars::edges(painter, &mut sheet, &scene);
         let due = over::hints(painter, &mut sheet, &scene);
         mouse.tip_due_by(due);
-        over::modals(painter, &mut sheet, (&scene, &parts), (chrome, mouse));
+        over::modals(
+            painter,
+            &mut sheet,
+            (&scene, &parts),
+            (chrome, popup, mouse),
+        );
         if let Some(buffer) = buffer {
             buffer.present()?;
         }

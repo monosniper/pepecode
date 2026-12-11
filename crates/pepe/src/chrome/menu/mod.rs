@@ -4,7 +4,13 @@
 use std::{ffi::OsStr, path::PathBuf};
 
 use pepe_core::Cursor;
+use pepe_ui::keys::{Act, Context};
 
+use crate::app::ask::Asker;
+use crate::chrome::popup::{
+    Popup,
+    msg::{Anchor, Item, MenuView, RowSign},
+};
 use crate::text::{Phrase, Text, t};
 use crate::{lang::completion::Completing, lsp::language_servers::Places, paint};
 
@@ -12,15 +18,16 @@ pub(crate) mod actions;
 pub(crate) mod keys;
 pub(crate) mod places;
 
-pub(crate) use actions::{Action, TreeAction};
 pub(crate) use places::PlaceLine;
 use places::USAGES;
 
 /// Что за список и к чему ведут его строки (по номеру среди всех строк).
 #[derive(Debug)]
 pub(crate) enum Kind {
-    /// Меню по правой кнопке.
-    Actions(Vec<Action>),
+    /// Меню действий: выбор - действие раскладки в контексте `context`.
+    Acts { acts: Vec<Act>, context: Context },
+    /// Меню с данными: строки у спросившего, выбор - ответ ему.
+    Asked(Asker<Popup>),
     /// Места в файлах: ответ сервера на вопрос `method` об имени `name`; `id` - номер списка,
     /// по нему находят его строки кода, прочитанные в фоне.
     Places {
@@ -31,14 +38,6 @@ pub(crate) enum Kind {
         /// Номер вопроса серверу, на который это ответ: свежий ответ на него обновляет список.
         question: u64,
     },
-    /// Недавние проекты; строка за ними - выбор папки.
-    Projects(Vec<PathBuf>),
-    /// Меню недавнего проекта стартового экрана по правой кнопке.
-    Recent(PathBuf),
-    /// Меню вкладки с этим номером по правой кнопке.
-    Tab(usize),
-    /// Меню строки дерева файлов по правой кнопке.
-    Tree(Vec<TreeAction>),
     /// Варианты дополнения.
     Completion(Completing),
     /// Меню кодировки файла: перечитать в другой или сохранить в другой.
@@ -63,43 +62,10 @@ pub(crate) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
     crate::search::fuzzy::find(filter, text).map(|found| found.letters())
 }
 
-/// Строка всплывающего списка.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct Item {
-    pub(crate) text: String,
-    /// Путь места, пояснение варианта, подпись под пунктом.
-    pub(crate) sub: String,
-    /// Клавиша пункта меню.
-    pub(crate) key: String,
-    pub(crate) sign: Option<paint::Sign<'static>>,
-    /// `text` - строка кода места: участки подсветки, найденное имя (символы) и место текста
-    /// в строке файла.
-    pub(crate) code: Option<(
-        Vec<crate::lang::syntax::Span>,
-        (usize, usize),
-        crate::lang::syntax::pieces::Spot,
-    )>,
-    /// Виды места использования битами (`usage_kinds`); у строки без кода - ноль.
-    pub(crate) kinds: u8,
-    /// Недавний проект: у строки крестик "Убрать из недавних".
-    pub(crate) forget: bool,
-}
-
-impl Item {
-    /// Пункт меню с клавишей `key`.
-    pub(crate) fn plain(text: impl Into<String>, key: impl Into<String>) -> Self {
-        Self {
-            text: text.into(),
-            key: key.into(),
-            ..Self::default()
-        }
-    }
-}
-
 /// Всплывающий список у точки редактора.
 #[derive(Debug)]
 pub(crate) struct Menu {
-    pub(crate) at: (f64, f64),
+    pub(crate) at: Anchor,
     pub(crate) picked: usize,
     /// Что за список.
     pub(crate) kind: Kind,
@@ -124,7 +90,7 @@ impl Menu {
     /// Список вида `kind` со строками `rows` у точки `at`.
     pub(crate) fn new(at: (f64, f64), rows: Vec<Item>, kind: Kind) -> Self {
         Self {
-            at,
+            at: Anchor::Point(at),
             picked: 0,
             origin: (0..rows.len()).collect(),
             marks: vec![(Vec::new(), Vec::new()); rows.len()],
@@ -138,11 +104,13 @@ impl Menu {
         }
     }
 
-    /// Тот же список, но у точки `at` от угла окна, поверх панели и вкладок.
-    pub(crate) fn over_window(self) -> Self {
+    /// Список вида `kind` со строками `rows` там и так, как просит `view`.
+    pub(crate) fn shown(view: MenuView, rows: Vec<Item>, kind: Kind) -> Self {
         Self {
-            window: true,
-            ..self
+            at: view.at,
+            window: view.over_window,
+            tall: view.tall,
+            ..Self::new((0.0, 0.0), rows, kind)
         }
     }
 
@@ -195,20 +163,26 @@ impl Menu {
         self.origin.get(row).copied()
     }
 
-    /// Строки `rows` вида `kind` вместо прежних: набранное остаётся, выбор - на том же
-    /// месте или на последней строке.
-    pub(crate) fn reload(&mut self, rows: Vec<Item>, kind: Kind) {
+    /// Строки `rows` вместо прежних: набранное остаётся, выбор - на том же месте или на
+    /// последней строке.
+    pub(crate) fn reload(&mut self, rows: Vec<Item>) {
         let picked = self.picked;
-        (self.all, self.kind) = (rows, kind);
+        self.all = rows;
         self.refilter();
         self.picked = picked.min(self.count().saturating_sub(1));
         self.scroll.show(self.picked, FEW);
     }
 
-    /// Вид списка для отрисовки и попадания указателя: отдаётся в `use`.
-    pub(crate) fn view<R>(&self, using: impl FnOnce(&paint::PopupView) -> R) -> R {
-        let rows: Vec<paint::PopRow> = (self.origin.iter().zip(&self.marks))
-            .map(|(&index, marks)| {
+    /// Вид списка у точки `at` для отрисовки и попадания указателя, `off` - серые видимые
+    /// строки: отдаётся в `use`.
+    pub(crate) fn view<R>(
+        &self,
+        at: (f64, f64),
+        off: &[bool],
+        using: impl FnOnce(&paint::PopupView) -> R,
+    ) -> R {
+        let rows: Vec<paint::PopRow> = (self.origin.iter().zip(&self.marks).enumerate())
+            .map(|(row, (&index, marks))| {
                 let item = &self.all[index];
                 paint::PopRow {
                     text: &item.text,
@@ -220,11 +194,12 @@ impl Menu {
                             let file = places.get(index).and_then(|(file, _)| file.file_name());
                             paint::Sign::File(file.and_then(OsStr::to_str).unwrap_or_default())
                         }
-                        _ => item.sign.unwrap_or(paint::Sign::None),
+                        _ => item.sign.map_or(paint::Sign::None, RowSign::sign),
                     },
                     code: (item.code.as_ref())
                         .map(|(colors, found, _)| (colors.as_slice(), *found)),
                     forget: item.forget,
+                    off: off.get(row).copied().unwrap_or(false),
                 }
             })
             .collect();
@@ -279,7 +254,7 @@ impl Menu {
             _ => paint::PopupKind::Menu { tall: self.tall },
         };
         let view = paint::PopupView {
-            at: self.at,
+            at,
             scrolled: self.scroll.top(),
             rows: &rows,
             picked: self.picked,
@@ -290,14 +265,22 @@ impl Menu {
     }
 }
 
-/// Слой всплывающего списка `menu` над редактором.
+/// Слой всплывающего списка `menu` с серыми видимыми строками `off`; `line` - высота строки
+/// кода: меню кодировки встаёт на неё ниже верха кодировки.
 pub(crate) fn paint_menu(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
-    scale: f32,
-    menu: &Menu,
+    (scale, line): (f32, f64),
+    (menu, off): (&Menu, &[bool]),
 ) {
-    menu.view(|view| painter.popup(pane, scale, *view));
+    let at = match menu.at {
+        Anchor::Point(at) => at,
+        Anchor::Encoding => match painter.hits().find(paint::Target::Encoding) {
+            Some(hit) => (f64::from(hit.rect.left), f64::from(hit.rect.top) + line),
+            None => return,
+        },
+    };
+    menu.view(at, off, |view| painter.popup(pane, scale, *view));
 }
 
 #[cfg(test)]
@@ -312,7 +295,7 @@ mod tests {
             ..Item::default()
         };
         let rows = vec![row("Foo.php", "a:1"), row("Bar.php", "b:2")];
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Projects(Vec::new()));
+        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Encoding(PathBuf::new()));
         menu.filter = "bar".into();
         menu.refilter();
         assert_eq!(menu.origin, [1]);

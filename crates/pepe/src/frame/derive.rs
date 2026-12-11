@@ -2,6 +2,8 @@
 //! курсор - чистые функции над `&Parts` (plan.md 3.9). Хранить и рассылать производное нельзя;
 //! перед каждой доставкой исполнитель кладёт `geometry` в `Cx`.
 
+use pepe_ui::keys::{Act, Context};
+
 use crate::app::{Parts, component::Screen};
 use crate::lang::{git_facts, syntax::Language};
 use crate::paint::{self, Area, Rect};
@@ -17,7 +19,6 @@ pub(crate) struct Geometry {
     #[expect(dead_code, reason = "полосы вкладок читает Panes (Т17б)")]
     pub(crate) strips: (Rect, Option<Rect>),
     pub(crate) preview: Option<Rect>,
-    #[expect(dead_code, reason = "заголовок читает Mouse (Т21г)")]
     pub(crate) title: Rect,
     #[expect(dead_code, reason = "курсор читает срок Blink (Т22а)")]
     pub(crate) caret_drawn: bool,
@@ -197,6 +198,35 @@ pub(crate) fn rows(parts: &Parts, screen: impl Into<Screen>) -> usize {
 /// автопрокрутка с неё не начинается.
 pub(crate) fn text_height(parts: &Parts, screen: impl Into<Screen>) -> f64 {
     layout(parts, screen).pane.height as f64
+}
+
+/// Сработает ли действие `act` в контексте `context` сейчас - только для вида (серый пункт
+/// меню); выбор уходит всегда, отказывает владелец. Буфер обмена не готов или занят - копия,
+/// вырезание и вставка текста и копия путей не сработают.
+pub(crate) fn available(parts: &Parts, act: Act, context: Context) -> bool {
+    let board = parts.board.ready() && !parts.board.busy();
+    match act {
+        Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName => parts.board.ready(),
+        Act::EditCut | Act::EditCopy | Act::EditPaste => context != Context::Editor || board,
+        _ => true,
+    }
+}
+
+/// Пункты открытого меню действий, которые сейчас не сработают (`available`), по видимым
+/// строкам.
+pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
+    let Some(menu) = parts.popup.menu() else {
+        return Vec::new();
+    };
+    let crate::chrome::menu::Kind::Acts { acts, context } = &menu.kind else {
+        return Vec::new();
+    };
+    let on = |row: usize| {
+        acts.get(row)
+            .is_some_and(|&act| available(parts, act, *context))
+    };
+
+    menu.origin.iter().map(|&row| !on(row)).collect()
 }
 
 /// Высота строки кода в пикселях; окна ещё нет - 20.

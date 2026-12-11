@@ -1,6 +1,7 @@
 //! Проект: открытие и смена, недавние проекты, заголовок окна, диалог выбора папки, запуск
 //! второго окна.
 
+mod menu;
 pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
@@ -232,10 +233,8 @@ mod tests {
         let key = |app: &mut crate::app::App, named| crate::app::tests::press(app, named);
         // Пункт меню по правой кнопке: Enter или Delete.
         fn menu(app: &mut crate::app::App, named: &str) {
-            app.parts
-                .mouse
-                .set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
-            app.recent_menu();
+            let recent = Target::Welcome(WelcomeSpot::Recent(1));
+            crate::app::tests::right_click(app, crate::paint::Zone::Pane, recent);
             crate::app::tests::press(app, named);
         }
         let welcome_paths: [fn(&mut crate::app::App); 4] = [
@@ -259,29 +258,23 @@ mod tests {
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
             // Выбор - на соседней строке.
             assert_eq!(app.parts.session.picked, 2);
-            assert!(app.parts.chrome.menu().is_none());
+            assert!(app.parts.popup.menu().is_none());
         }
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
             let mut app = welcome();
             app.parts.files.open_project(PathBuf::from("/x"));
-            let (rows, projects) = app.project_rows();
-            let mut menu = crate::chrome::menu::Menu::new(
-                (0.0, 0.0),
-                rows,
-                crate::chrome::menu::Kind::Projects(projects),
-            );
-            menu.picked = 1;
-            app.show_menu(menu);
+            app.send(welcome::Project::Menu { at: (0.0, 0.0) });
+            app.parts.popup.pick_menu_row(1);
             match delete {
                 true => key(&mut app, "Delete"),
-                false => app.forget_menu_row(1),
+                false => app.within(|parts| &mut parts.popup, |popup, fx| popup.forget(1, fx)),
             }
             assert_eq!(listed(&app), [Path::new("/a"), Path::new("/c")]);
-            let menu = app.parts.chrome.menu().unwrap();
+            let menu = app.parts.popup.menu().unwrap();
             assert_eq!((menu.count(), menu.picked), (3, 1));
             // Delete на строке "Открыть папку…" ничего не убирает.
-            app.parts.chrome.pick_menu_row(2);
+            app.parts.popup.pick_menu_row(2);
             key(&mut app, "Delete");
             assert_eq!(listed(&app).len(), 2);
         }
@@ -291,11 +284,15 @@ mod tests {
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
         app.parts.files.open_project(PathBuf::from("/b"));
-        app.forget_recent(PathBuf::from("/b"));
+        let (root, current) = (Path::new(("/b", "/b").0), Path::new(("/b", "/b").1));
+        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        app.within(|parts| &mut parts.session, forget);
         assert_eq!(listed(&app).len(), 3);
         app.parts.files.open_project(PathBuf::new());
         app.parts.session.picked = 3;
-        app.forget_recent(PathBuf::from("/c"));
+        let (root, current) = (Path::new(("/c", "").0), Path::new(("/c", "").1));
+        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        app.within(|parts| &mut parts.session, forget);
         assert_eq!(app.parts.session.picked, 2);
         forget_picked(&mut app);
         forget_picked(&mut app);

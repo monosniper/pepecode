@@ -1,12 +1,12 @@
-//! Состояние обвязки окна: экран настроек, всплывающий список, модальное
-//! окошко и его сдвиг, место, открывшее открытое, скрытые виды мест.
+//! Состояние обвязки окна: экран настроек, модальное окошко и его сдвиг, место, открывшее
+//! открытое.
 
 use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
-    menu::Menu,
     modal::{Kind, Modal, ModalDrag},
-    popup::msg::{ChromeMsg, PopupAnswer, Question},
+    msg::{ChromeMsg, Question},
+    popup::msg::{PopupAnswer, PopupMsg},
     settings_dialog::Setup,
     toggle_buttons::{OpenOverlay, Source},
 };
@@ -18,16 +18,12 @@ pub(crate) struct Chrome {
     pub(super) setup: Setup,
     /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
     pub(super) need: super::need::Needs,
-    /// Всплывающий список в редакторе: меню по правой кнопке или выбор из нескольких мест.
-    pub(super) menu: Option<Menu>,
     /// Модальное окошко окна: несохранённые правки, удаление в корзину.
     pub(super) modal: Option<Modal>,
     /// Сдвиг окошка (модального или вопроса о файле) от места посреди, пока оно открыто.
     pub(super) dialog_shift: (f32, f32),
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(super) opener: Option<(Source, OpenOverlay)>,
-    /// Скрытые виды мест списка использований: помнятся до закрытия редактора.
-    pub(super) usages_hidden: u8,
     /// Окошко, которое тянут за шапку, и прошлая точка указателя.
     pub(super) moving: Option<(ModalDrag, PhysicalPosition<f64>)>,
     /// Нажатия по шапке окошка: двойное возвращает его на место.
@@ -39,11 +35,9 @@ impl Chrome {
         Self {
             setup: Setup::default(),
             need: Default::default(),
-            menu: None,
             modal: None,
             dialog_shift: (0.0, 0.0),
             opener: None,
-            usages_hidden: 0,
             moving: None,
             head_clicks: Clicks::default(),
         }
@@ -108,10 +102,6 @@ impl Chrome {
         self.opener = Some((source, opened));
     }
 
-    pub(crate) fn menu(&self) -> Option<&Menu> {
-        self.menu.as_ref()
-    }
-
     pub(crate) fn modal_shown(&self) -> bool {
         self.modal.is_some()
     }
@@ -149,10 +139,8 @@ impl crate::app::Component for Chrome {
                 focus,
                 asker,
             } => {
-                if self.menu.is_some() {
-                    // мост: Т19а
-                    fx.legacy("меню", |app| app.close_menu());
-                }
+                // Окошко снимает открытое меню: до Т19б окошко - у `Chrome`, меню - у `Popup`.
+                fx.to(PopupMsg::Close);
                 if let Some(Modal {
                     kind:
                         Kind::Unsaved {
@@ -203,10 +191,6 @@ impl crate::app::Component for Chrome {
         use crate::app::{Layer, Layers};
         let mut layers = Layers::default();
         let on = |layers: Layers, on: bool, layer| if on { layers.with(layer) } else { layers };
-        if let Some(menu) = &self.menu {
-            layers = on(layers, menu.completing(), Layer::Completion);
-            layers = on(layers, !menu.completing(), Layer::Menu);
-        }
         layers = on(layers, self.modal.is_some(), Layer::Modal);
         layers = on(layers, self.setup.shown.is_some(), Layer::Setup);
         if self.keys_shown() && self.modal.is_none() {
@@ -240,9 +224,9 @@ impl crate::app::Component for Chrome {
     ) {
     }
 
-    /// Окошки, меню и экран настроек закрываются.
+    /// Окошки и экран настроек закрываются.
     fn reset_after_panic(&mut self) {
-        (self.menu, self.modal, self.opener, self.moving) = (None, None, None, None);
+        (self.modal, self.opener, self.moving) = (None, None, None);
         self.dialog_shift = (0.0, 0.0);
         self.setup.shown = None;
         self.setup.keys.leave();

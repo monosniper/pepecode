@@ -6,7 +6,11 @@ use crate::{
         status::{BackgroundWork, PanelHead},
         toggle_buttons::{OpenOverlay, Source, closes, source_under},
     },
+    editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
+    files::msg::FilesMsg,
+    paint::WelcomeSpot,
     paint::{Target, Tone, Zone},
+    project::welcome::Project,
     text::{Text, t},
 };
 
@@ -104,10 +108,14 @@ impl App {
     /// Что открыто сейчас: меню, строка ввода или окошко, экран настроек, список в панели.
     pub(crate) fn opened_now(&self) -> Option<OpenOverlay> {
         match () {
-            _ if let Some(menu) = self.parts.chrome.menu() => match menu.completing() {
-                true => Some(OpenOverlay::Completion),
-                false => Some(OpenOverlay::Menu),
-            },
+            _ if let (Some(menu), Some(opened)) =
+                (self.parts.popup.menu(), self.parts.popup.opened()) =>
+            {
+                match menu.completing() {
+                    true => Some(OpenOverlay::Completion(opened)),
+                    false => Some(OpenOverlay::Menu(opened)),
+                }
+            }
             _ if let Some(prompt) = self.parts.prompt.line() => {
                 Some(OpenOverlay::Prompt(prompt.ask))
             }
@@ -126,19 +134,42 @@ impl App {
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
     /// закрывает открытое им меню.
     pub(crate) fn right_press(&mut self) {
+        let window = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+        let hovered = self.parts.mouse.hovered_target();
         match self.parts.mouse.zone() {
-            Zone::Tabs => self.toggling(Self::tab_menu),
-            Zone::Panel => self.toggling(Self::tree_menu),
+            Zone::Tabs => self.toggling(|app| {
+                if let Some(index) = app.parts.mouse.tab_under() {
+                    app.focus(false);
+                    app.send(PanesMsg::TabMenu { index, at: window });
+                }
+            }),
+            Zone::Panel => self.toggling(|app| {
+                if let Target::Row(row) = hovered
+                    && !app.parts.prompt.listing()
+                {
+                    app.focus(true);
+                    app.send(FilesMsg::Menu { row, at: window });
+                }
+            }),
             Zone::Pane
                 if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
             {
-                self.recent_menu()
+                if let Target::Welcome(WelcomeSpot::Recent(index) | WelcomeSpot::Forget(index)) =
+                    hovered
+                {
+                    self.send(Project::RecentMenu { index, at: window });
+                }
             }
             Zone::Pane if !self.parts.chrome.setup_shown() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
-                let source =
-                    (self.parts.mouse.hovered_target() == Target::Text).then_some(Source::Text);
-                self.toggling_from(source, Self::open_menu);
+                let source = (hovered == Target::Text).then_some(Source::Text);
+                self.toggling_from(source, |app| {
+                    app.focus(false);
+                    let point = app.parts.mouse.at();
+                    let (pointed, docs) = (app.pointed(point.y), app.docs_shown_raw());
+                    let at = (point.x, point.y);
+                    app.send(TextsMsg::ContextMenu { at, pointed, docs });
+                });
             }
             _ => {}
         }
@@ -172,7 +203,9 @@ impl App {
     /// Закрывает открытое `opened`.
     pub(crate) fn close_opened(&mut self, opened: OpenOverlay) {
         match opened {
-            OpenOverlay::Menu | OpenOverlay::Completion => self.close_menu(),
+            OpenOverlay::Menu(_) | OpenOverlay::Completion(_) => {
+                self.send(crate::chrome::popup::msg::PopupMsg::Close)
+            }
             OpenOverlay::Prompt(_) => self.dismiss(),
             OpenOverlay::Setup => self.close_setup(),
             OpenOverlay::Listing => self.close_listing(),

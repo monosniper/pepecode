@@ -161,7 +161,7 @@ mod tests {
             let place = json!({"line": line, "character": 0});
             json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
         };
-        let lines = |app: &crate::app::App| match &app.parts.chrome.menu().unwrap().kind {
+        let lines = |app: &crate::app::App| match &app.parts.popup.menu().unwrap().kind {
             crate::chrome::menu::Kind::Places { places, .. } => places
                 .iter()
                 .map(|(_, place)| place.line)
@@ -172,25 +172,25 @@ mod tests {
         assert!(cached(&events).is_none(), "первый вопрос ждёт сервер");
         app.server_replied(server, json!({"id": id, "result": [at(2), at(3)]}));
         assert_eq!(lines(&app), [2, 3]);
-        app.close_menu();
+        crate::app::tests::close_list(&mut app);
         // Тот же вопрос: список из кэша сразу, без ответа сервера.
         let (id, _) = ask_usages(&mut app, &command);
         let (server, message) = cached(&events).expect("ответ из кэша сразу");
         app.server_replied(server, message);
         assert_eq!(lines(&app), [2, 3]);
-        app.parts.chrome.pick_menu_row(1);
+        app.parts.popup.pick_menu_row(1);
         // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert_eq!(lines(&app), [4, 2, 3]);
-        assert_eq!(app.parts.chrome.menu().unwrap().picked, 2);
+        assert_eq!(app.parts.popup.menu().unwrap().picked, 2);
         // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
-        app.close_menu();
+        crate::app::tests::close_list(&mut app);
         let (id, _) = ask_usages(&mut app, &command);
         let (server, message) = cached(&events).unwrap();
         app.server_replied(server, message);
-        app.close_menu();
+        crate::app::tests::close_list(&mut app);
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
-        assert!(app.parts.chrome.menu().is_none());
+        assert!(app.parts.popup.menu().is_none());
         // Правка файла: ответы о проекте устарели.
         app.parts
             .texts

@@ -8,7 +8,8 @@ use pepe_core::{Command, Cursor};
 use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::App,
-    chrome::menu::{Item, Kind as MenuKind, Menu},
+    chrome::menu::{Kind as MenuKind, Menu},
+    chrome::popup::msg::Item,
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
@@ -205,12 +206,13 @@ impl App {
         };
         let rows = (list.iter())
             .map(|fix| Item {
-                sign: Some(crate::paint::Sign::Warm(crate::paint::Icon::Bulb)),
+                sign: Some(crate::chrome::popup::msg::RowSign::Fix),
                 ..Item::plain(fix.title.clone(), "")
             })
             .collect();
         let kind = MenuKind::Fixes((file, revision, at), list);
-        self.show_menu(Menu::new(spot, rows, kind));
+        let menu = Menu::new(spot, rows, kind);
+        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
     /// Применяет исправление `fix`, спрошенное о месте `asking`; действие без правки сервер

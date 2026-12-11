@@ -250,7 +250,6 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Промежуточный ответ: вопрос остаётся открытым.
-    #[expect(dead_code, reason = "промежуточный ответ - Т12а")]
     pub(crate) fn update(&mut self, asker: &Asker<C>, answer: C::Answer) {
         self.reply(asker, answer);
     }
@@ -414,8 +413,6 @@ pub(crate) enum Effect {
     Recheck(PathBuf),
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
-    /// Открытое меню проекта - вслед за списком недавних.
-    ReloadProjectMenu,
     /// Найдено сохранённое после сбоя: вопрос, восстановить ли.
     AskRescued(Vec<crate::project::rescue_files::RescuedFile>),
     /// Список в панель файлов с фокусом клавиш.
@@ -483,7 +480,6 @@ impl App {
             }
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::AskRescued(found) => self.ask_rescued(found),
-            Effect::ReloadProjectMenu => self.reload_project_menu(),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {
                 if let Some(index) = self.parts.panes.index_of(&path) {

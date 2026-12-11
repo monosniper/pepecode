@@ -10,13 +10,15 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Change, Command, Editor, Encoding};
+use pepe_core::{Change, Command, Cursor, Editor, Encoding};
+use pepe_ui::keys::{Act, Context};
 
 use crate::app::{Cx, Fact, Fx};
+use crate::chrome::popup::msg::{Anchor, MenuView, PopupMsg};
 use crate::editor::scroll::Scroller;
 use crate::guard::msg::GuardMsg;
 use crate::lang::syntax::Language;
-use msg::{Aim, Caret, CaretCause, Doc, How, Placement};
+use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter};
 
 mod edit;
 pub(crate) mod msg;
@@ -381,6 +383,63 @@ impl Texts {
         self.scroller.stop();
         self.horizontal_scroller.stop();
         self.scroll_target = None;
+    }
+
+    /// Правая кнопка в показанном тексте у точки области `at`: под вопросом о файле и не у
+    /// текста - ничего; одинокий курсор без выделения встаёт на `pointed`; меню действий у
+    /// `at`. `docs` - есть ли у текста докблоки и показаны ли они исходным текстом.
+    fn context_menu(
+        &mut self,
+        at: (f64, f64),
+        (pointed, docs): (Option<Cursor>, Option<bool>),
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(path) = self.shown.clone() else {
+            return;
+        };
+        let text = self
+            .get(&path)
+            .is_some_and(|editor| editor.buffer().is_supported());
+        if !text || self.held.contains(&path) {
+            return;
+        }
+        let lone = (self.get(&path)).is_some_and(|e| !e.has_selection() && e.caret_count() == 1);
+        if let (true, Some(cursor)) = (lone, pointed) {
+            let place = Command::Place {
+                cursor,
+                select: false,
+            };
+            self.edit(On::Shown, place, ScrollAfter::Stay, cx, fx);
+        }
+        let Some(editor) = self.get(&path) else {
+            return;
+        };
+        let (selected, many) = (editor.has_selection(), editor.caret_count() > 1);
+        let editable = self.editable();
+        let acts = [
+            (Act::GitBlame, true),
+            (Act::EditCut, selected && editable),
+            (Act::EditCopy, selected),
+            (Act::EditPaste, editable),
+            (Act::CaretSelectNext, true),
+            (Act::CaretSelectEvery, true),
+            (Act::CaretSingle, many),
+            (Act::DocsRaw, docs == Some(false)),
+            (Act::DocsRendered, docs == Some(true)),
+            (Act::ViewWrap, true),
+        ];
+        let acts = acts.into_iter().filter(|(_, on)| *on).map(|(act, _)| act);
+        let menu = MenuView {
+            at: Anchor::Point(at),
+            over_window: false,
+            tall: false,
+        };
+        fx.to(PopupMsg::Offer {
+            menu,
+            acts: acts.collect(),
+            context: Context::Editor,
+        });
     }
 }
 
