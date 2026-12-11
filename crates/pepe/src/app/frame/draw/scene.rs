@@ -68,7 +68,7 @@ impl App {
         let setup = self.setup_scene();
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
         let (head, authors, pdf_frame) = (
-            self.head(),
+            crate::frame::derive::panel_head(&self.parts),
             self.parts.review.authors(self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;
@@ -98,6 +98,10 @@ impl App {
         let told = derive::told(parts).and_then(|(text, at)| Some((text, spot(at)?)));
         let signature = derive::signature(parts)
             .and_then(|(label, active, hint, at)| Some((label, active, hint, spot(at)?)));
+        let menu_at = match parts.popup.menu().map(|menu| menu.at) {
+            Some(crate::chrome::popup::msg::Anchor::Text(at)) => spot(at),
+            _ => None,
+        };
         let (question, window_modal) = self.dialogs();
         let (grepping, modal) = (
             self.parts.prompt.grepping(),
@@ -173,7 +177,7 @@ impl App {
             chosen,
             crumbs,
             menu_off: derive::menu_off(&self.parts),
-            menu_caret: derive::menu_caret(&self.parts, screen, &mut self.painter),
+            menu_at,
         }
     }
 

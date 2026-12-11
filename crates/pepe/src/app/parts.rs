@@ -131,7 +131,7 @@ components!(
     pub(crate) layout: Layout,
     pub(crate) blink: Blink,
     pub(crate) busy: Busy,
-    pub(crate) notice: Notice,
+    notice: Notice,
     pub(crate) parse: Parse,
     pub(crate) diag: Diag,
     pub(crate) hints: Hints,

@@ -86,8 +86,8 @@ pub(super) fn editor(
         menu::paint_menu(
             painter,
             &mut pane,
-            (scale, sheet.line, scene.menu_caret),
-            (menu, &scene.menu_off),
+            (scale, sheet.line),
+            (menu, &scene.menu_off, scene.menu_at),
         );
     }
     let shown = editor.map(|editor| editor.buffer().path());

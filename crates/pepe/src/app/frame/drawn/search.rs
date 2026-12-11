@@ -1,15 +1,14 @@
 //! Проверки вида поиска и замены: переключатели, строка замены, замена по проекту.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{color, frame, hit, project};
-use crate::app::{App, Event, SearchEvent};
+use crate::app::{App, Event, Msg, SearchEvent};
 use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
 };
 use crate::search::msg::{SearchKind, SearchMsg};
-use crate::search::prompt::msg::PromptMsg;
 use crate::text::{Text, t};
 
 /// Значки, нарисованные внутри места `place`.
@@ -56,26 +55,28 @@ fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_butt
 #[test]
 fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     let (_dir, mut app, events) = project(1400, &["a.rs"], &[], "let x = run(1);\n");
-    app.ask(crate::search::prompt::msg::PromptKind::Grep);
-    app.send(PromptMsg::ToggleReplace);
+    app.send(SearchMsg::Open {
+        kind: SearchKind::Grep,
+        replace: true,
+    });
     app.parts.prompt.type_in("run");
     app.parts.prompt.type_replacement("go");
-    app.grep();
-    app.grep_due();
-    let (id, found) = loop {
-        match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Search(SearchEvent::ProjectSearchDone(id, found)) => break (id, found),
-            _ => continue,
+    app.refresh();
+    app.deadlines(Instant::now() + Duration::from_secs(1));
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        if let Event::Reply(msg @ Msg::Search(SearchMsg::GrepDone { .. })) = event {
+            app.send(msg);
+            break;
         }
-    };
-    app.search_done(id, found);
+    }
     let (_, list) = frame(&mut app);
     let check = hit(&app, Target::Check(0));
     assert_eq!(icons_in(&list, &check), [Icon::Check]);
     assert!(drawn::text(&list, "let x = go(1);").is_some());
     assert!(drawn::text(&list, t(Text::ProjectReplace)).is_some());
     // Снятый флажок - пустая рамка без галочки.
-    app.check_file(0);
+    app.send(SearchMsg::Check(0));
     let (_, list) = frame(&mut app);
     assert!(icons_in(&list, &hit(&app, Target::Check(0))).is_empty());
 }

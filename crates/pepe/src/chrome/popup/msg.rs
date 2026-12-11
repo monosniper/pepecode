@@ -53,6 +53,11 @@ pub(crate) enum PopupMsg {
     HeadPull { at: (f64, f64) },
     /// Кнопка мыши отпущена: окошко больше не тянут.
     Release,
+    /// Цвета строк файла `path` готовы: строки кода его мест в открытом списке перекрашиваются.
+    Recolor {
+        path: std::path::PathBuf,
+        colors: std::sync::Arc<crate::lang::syntax::Colors>,
+    },
 }
 
 /// Вид окошка-вопроса без данных спросившего: они - у него, ответ - номер кнопки и флажки.
@@ -121,7 +126,7 @@ impl MenuView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Anchor {
     Point((f64, f64)),
-    /// Под местом показанного текста.
+    /// У места показанного текста: под ним.
     Text(Cursor),
     /// Над кодировкой в строке статуса.
     Encoding,

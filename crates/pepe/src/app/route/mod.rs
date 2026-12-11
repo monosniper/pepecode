@@ -12,7 +12,6 @@ mod keys_tab;
 mod menu;
 mod pointer;
 mod preview;
-mod problems;
 mod project;
 mod prompt;
 mod prompt_lists;
@@ -27,6 +26,7 @@ mod tree;
 mod viewers;
 
 use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
@@ -53,21 +53,17 @@ impl App {
         }
     }
 
-    /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту, итог замены.
+    /// Событие поиска: файлы проекта и их ранжирование.
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
             SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
-            SearchEvent::ProjectSearchDone(id, found) => self.search_done(id, found),
-            SearchEvent::Replaced(replaced) => self.replaced(replaced),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
         }
     }
 
-    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
-            LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }
@@ -100,10 +96,10 @@ impl App {
                 self.painter.system_fonts(fonts);
                 self.redraw();
             }
-            ChromeEvent::Failed(message) => self.fail(message),
+            ChromeEvent::Failed(message) => self.send(NoticeMsg::Fail(message)),
             ChromeEvent::ThreadPanicked(thread) => {
                 log!("паника фонового потока {thread}");
-                self.fail(crate::infra::guard::NOTICE.into());
+                self.send(NoticeMsg::Fail(crate::infra::guard::NOTICE.into()));
             }
         }
     }

@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use pepe_ui::keys::Act;
 
+use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::need::msg::NeedMsg;
 use crate::editor::panes::msg::PanesMsg;
 use crate::editor::texts::msg::{How, TextsMsg};
@@ -359,7 +360,11 @@ impl App {
             self.parts.config.settings().gitlab.clone(),
             self.proxy.clone(),
         );
-        self.begin(BackgroundWork::Connecting);
+        let by = crate::app::ask::by(crate::app::Part::Chrome);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Connecting,
+            by,
+        });
         proxy.spawn(move || {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
             Event::Chrome(ChromeEvent::ConnectionsReport(report))

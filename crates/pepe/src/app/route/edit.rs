@@ -11,7 +11,7 @@ use crate::{
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
         texts::msg::ScrollAfter,
-        texts::msg::{Aim, How, On, TextsMsg},
+        texts::msg::{On, TextsMsg},
     },
     frame::derive::{self, scale},
     paint::Target,
@@ -78,26 +78,6 @@ impl App {
         self.acted();
         let record = self.records();
         self.send(PanesMsg::Switch { pick, record });
-    }
-
-    /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
-    /// (`backward`) или к тому, с которого вернулись.
-    pub(crate) fn go_back_or_forward(&mut self, backward: bool) {
-        let here = self
-            .parts
-            .texts
-            .shown()
-            .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
-        let Some((path, cursor)) = self.parts.history.step(backward, here) else {
-            return;
-        };
-        self.acted();
-        let at = Some(Aim::center(cursor, false));
-        self.send(TextsMsg::Open {
-            path,
-            at,
-            how: How::quiet(),
-        });
     }
 }
 
@@ -177,7 +157,6 @@ impl App {
             self.parts.prompt.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.parts.search.unfocus_peek();
         self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: true });
         self.redraw();
 

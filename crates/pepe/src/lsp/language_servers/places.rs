@@ -151,7 +151,8 @@ impl Servers {
             BackgroundWork::Referencing,
         ] {
             if (now == Some(work)) != (was == Some(work)) {
-                fx.to(BusyMsg::Set(work, now == Some(work)));
+                let (on, by) = (now == Some(work), fx.by());
+                fx.to(BusyMsg::Set { work, on, by });
             }
         }
         fx.redraw();

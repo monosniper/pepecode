@@ -117,7 +117,10 @@ mod tests {
             .texts
             .apply(app.parts.panes.get(0), Command::Insert("правка ".into()));
         assert!(app.boundary(|_| panic!("обработчик упал")));
-        assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some(crate::infra::guard::NOTICE)
+        );
         let dir = app.parts.session.rescue_dir().unwrap();
         let found = rescue_files::read(&dir);
         assert_eq!(found.len(), 1);

@@ -7,7 +7,7 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Show` | `menu: MenuView { at: Anchor, over_window: bool, tall: bool, completing: bool, places: Option<(Places, String)>, filter: Option<u8> }, items: Vec<Item>, asker: Asker<Popup>` (меню с данными: строки - у спрашивающего; `places` - шапка списка мест: вид мест и имя; `filter` - скрытые виды мест использования, в шапке их переключатели; `Item.place: Option<(PathBuf, usize)>` - файл и строка места: знак файла, цвета строки кода, выбор той же строки после `Reload`; И92) | Panes (вкладка), Session (проекты, недавние), Disk (кодировки), Nav (места), Diag (исправления), Hints (дополнение) | C24, C4, C10, C12, C13 |
+| `Show` | `menu: MenuView { at: Anchor, over_window: bool, tall: bool, completing: bool, places: Option<(Places, String)>, filter: Option<u8> }, items: Vec<Item>, asker: Asker<Popup>` (меню с данными: строки - у спрашивающего; `places` - шапка списка мест: вид мест и имя; `filter` - скрытые виды мест использования, в шапке их переключатели; `Item.place: Option<(PathBuf, usize)>` - файл и строка места: знак файла, цвета строки кода, выбор той же строки после `Reload`; И95) | Panes (вкладка), Session (проекты, недавние), Disk (кодировки), Nav (места), Diag (исправления), Hints (дополнение) | C24, C4, C10, C12, C13 |
 | `Offer` | `menu: MenuView, acts: Vec<Act>, on: Vec<Act>, context: Context` (меню действий: вопроса нет, выбор - `KeymapMsg::Act`; `on` - включённые переключатели, подпись - выключить) | Texts (меню текста), Files (меню дерева, "+") | C24 |
 | `Reload` | `ticket: Ticket, items: Vec<Item>` (открыто меню этого билета - строки заменены; иначе ничего; `filter` нет: отметки вида в шапке `Popup` переключает сам, отвечая `Filter`) | Session, Nav | C24, C10 |
 | `Key` | `MenuKey { act: Option<Act>, stroke: Option<Stroke>, text: Option<String>, repeat: bool, held: bool, shift: bool }` (`stroke` - цифра вида мест, И77) | Keymap (слой `Menu`/`Completion`) | C24 |
@@ -25,7 +25,7 @@
 
 ## Ответы `PopupAnswer` (по `Asker<Popup>`)
 
-`Pressed { button: usize, checks: Vec<bool> }` - последний; `Chosen { item: usize, aside: bool }` - последний; `Forget(usize)` - промежуточный (крестик строки: меню остаётся, спрашивающий шлёт `Reload`); `Filter(u8)` - промежуточный (отметка вида в шапке: `Popup` сам скрывает строки этого вида, спрашивающий помнит выбор для следующих списков, И92); `Dismissed` - последний. После последнего `Popup` забывает `Asker`, меню или окошко снято (plan.md 3.4).
+`Pressed { button: usize, checks: Vec<bool> }` - последний; `Chosen { item: usize, aside: bool }` - последний; `Forget(usize)` - промежуточный (крестик строки: меню остаётся, спрашивающий шлёт `Reload`); `Filter(u8)` - промежуточный (отметка вида в шапке: `Popup` сам скрывает строки этого вида, спрашивающий помнит выбор для следующих списков, И95); `Dismissed` - последний. После последнего `Popup` забывает `Asker`, меню или окошко снято (plan.md 3.4).
 Замена дополнения дополнением: прежнему билету - `Dismissed`; спрашивающий (`Hints`) видит, что у него есть новый билет дополнения, и вопрос серверу не отменяет (поля `replaced` нет, решение - у спрашивающего).
 
 ## Исходящие

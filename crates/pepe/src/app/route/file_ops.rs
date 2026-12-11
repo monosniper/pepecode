@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use crate::{app::App, infra::util::moved};
+use crate::{app::App, infra::util::moved, lang::diag::msg::DiagMsg};
 
 impl App {
     /// Окно получило фокус: каталоги дерева и открытые файлы сверяются с диском. Так в редактор
@@ -47,19 +47,14 @@ impl App {
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
-            self.parts.diag.problems_closed(&path);
             self.rest();
             self.parts.parse.forget_file(&path);
-            self.parts.diag.forget_file(&path);
+            self.send(DiagMsg::Moved(path.clone()));
             self.parts.hints.forget_file(&path);
             self.parts.nav.forget_file(&path);
             self.parts.review.forget_lines(&path);
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);
-            // Замечания проверок прежнего пути снимаются: новый путь проверяется
-            // заново по `Edited` нового пути.
-            self.parts.diag.forget_checked_file(&path);
-            self.remap_problems(&path);
             let to = moved.clone();
             let retarget = |texts: &mut crate::editor::Texts, fx: &mut _| {
                 texts.retarget(&path, to, fx);

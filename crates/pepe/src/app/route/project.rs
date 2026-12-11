@@ -1,5 +1,6 @@
 //! Маршрутизация к проекту и сеансу: смена проекта, запись и чтение сеанса.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::PathBuf;
 
 use crate::{
@@ -19,7 +20,9 @@ impl App {
     pub(crate) fn switch_project(&mut self, root: PathBuf) {
         if self.parts.texts.any_dirty() {
             let save = self.painter.key(pepe_ui::keys::Act::FileSave);
-            return self.show_notice(Phrase::SaveBeforeProject(&save).to_string());
+            return self.send(NoticeMsg::Show(
+                Phrase::SaveBeforeProject(&save).to_string(),
+            ));
         }
         self.keep(crate::project::session::SaveTiming::Now);
         let all = self.parts.panes.tabs().to_vec();
@@ -37,8 +40,6 @@ impl App {
         log!("проект {}", root.display());
         // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
         // останавливает, иначе следующий файл ждал бы полной индексации заново.
-        // Итоги своих проверок снимаются до остановки серверов: она сводит замечания заново.
-        self.parts.diag.forget_checks();
         self.stop_servers();
         self.parts.search.forget_project();
         self.parts.prompt.forget_project();
@@ -46,8 +47,6 @@ impl App {
         self.parts.session.set_read(false);
         self.parts.session.forget_places();
         self.recall_session();
-        // Свои проверки проходят по области из настроек.
-        self.check_scope();
         self.send(welcome::Project::Opened(root));
         if let Some(surface) = &self.surface {
             surface.window().set_title(&self.parts.files.title());

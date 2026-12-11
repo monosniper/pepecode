@@ -1,251 +1,45 @@
-//! Маршрутизация к поиску по проекту: поиск, предпросмотр, замена.
+//! Маршрутизация к предпросмотру поиска по проекту.
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::Path, time::Instant};
 
-use pepe_core::{Command, Cursor, Snapshot};
-use pepe_ui::keys::Act;
+use pepe_core::{Command, Cursor};
 
 use crate::{
+    app::App,
     app::screen,
-    app::{App, Event, SearchEvent},
-    chrome::status::BackgroundWork,
     editor::{
         panes::msg::PanesMsg,
         texts::msg::ScrollAfter,
-        texts::msg::{Aim, How, TextsMsg},
+        texts::msg::{How, TextsMsg},
     },
     frame::derive,
-    infra::answers,
     paint::{Target, Zone},
-    search::{
-        project_search::{
-            Entry, ReplaceResult, SearchResults,
-            flow::Typed,
-            replace::replace_files,
-            scan,
-            scan::{guess, search},
-        },
-        prompt::msg::PromptKind,
-    },
-    text::{Phrase, Text, t},
-    viewers::ViewKind,
+    search::msg::SearchMsg,
+    search::prompt::msg::PromptMsg,
 };
 
 impl App {
-    /// Нажатие мыши при открытом окошке: строка списка выбирается (второе подряд открывает
-    /// её), в предпросмотре ставится курсор, нажатие мимо окошка закрывает его. `true` - нажатие
-    /// досталось окошку.
-    pub(crate) fn grep_click(&mut self) -> bool {
-        let entries = self.parts.search.grep().entries();
-        let at = match self.parts.mouse.hovered_target() {
-            Target::Line(row) => Some(Some(row)),
-            _ if self.parts.mouse.zone() == Zone::Float => Some(None),
-            _ => None,
-        };
-        // Строка файла выбирает его первую найденную строку.
-        let at = at.map(|row| {
-            row.map(|row| match entries.get(row) {
-                Some(Entry::File(first, _) | Entry::Hit(first)) => *first,
-                None => usize::MAX,
-            })
-        });
-        match at {
-            _ if self.parts.mouse.hovered_target() == Target::Peek => return self.peek_click(),
-            // В пустом списке стоит подсказка о близком имени: нажатие ищет его.
-            Some(Some(_))
-                if self.parts.search.grep().lines.is_empty()
-                    && self.parts.search.grep().guess.is_some() =>
-            {
-                self.take_guess();
+    /// Нажатие при открытом окошке поиска по проекту мимо его кнопок: строка списка,
+    /// предпросмотр, поле (клавиши - ему); мимо окошка - оно закрыто, нажатие идёт дальше.
+    /// `true` - нажатие взято.
+    pub(crate) fn grep_press(&mut self) -> bool {
+        match self.parts.mouse.hovered_target() {
+            Target::Peek => return self.peek_click(),
+            Target::Line(row) => {
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::KeysTo { field: true });
+                self.send(SearchMsg::LinePress { row, shift });
             }
-            // Щелчок под коротким списком строку не выбирает.
-            Some(Some(index)) if index >= self.parts.search.grep().lines.len() => {}
-            Some(Some(index)) => {
-                if self.parts.search.grep_press(index, Instant::now()) {
-                    self.open_line(index, self.parts.mouse.modifiers().shift_key());
-                } else {
-                    let page = self.finder_page();
-                    self.pick_line(index, page);
-                }
+            _ if self.parts.mouse.zone() == Zone::Float => {
+                self.send(PromptMsg::KeysTo { field: true });
             }
-            // Нажатие в строку ввода возвращает ей клавиши.
-            Some(None) => {
-                self.parts.search.unfocus_peek();
-                self.redraw();
-            }
-            None => {
+            _ => {
                 self.dismiss();
-
                 return false;
             }
         }
 
         true
-    }
-
-    /// Текст окошка или переключатели изменились: после паузы набора ищется заново.
-    pub(crate) fn grep(&mut self) {
-        let Some(text) = self
-            .parts
-            .prompt
-            .line()
-            .filter(|prompt| prompt.ask == PromptKind::Grep)
-            .map(|prompt| prompt.field.text.clone())
-        else {
-            return;
-        };
-        self.start_peek();
-        match self.parts.search.grep_typed(text, Instant::now()) {
-            Typed::Same => {
-                self.peek_line();
-                self.redraw();
-            }
-            Typed::Nothing | Typed::Soon => self.redraw(),
-        }
-    }
-
-    /// Набор затих: поиск искомого `pending` уходит в фоновый поток.
-    pub(crate) fn grep_due(&mut self) {
-        let grepping = self.parts.prompt.grepping();
-        let Some((query, (text, flags), id, searches, latest)) =
-            self.parts.search.grep_job(grepping)
-        else {
-            return;
-        };
-        let (root, proxy) = (
-            self.parts.files.tree().root().to_owned(),
-            self.proxy.clone(),
-        );
-        let encodings: scan::Encodings = (self.parts.texts.iter())
-            .map(|editor| (editor.buffer().path(), editor.buffer().encoding()))
-            .filter(|(_, encoding)| *encoding != pepe_core::Encoding::UTF8)
-            .map(|(path, encoding)| (path.to_owned(), encoding))
-            .collect();
-        let key = answers::Key::project(format!("grep {} {flags:?} {text}", root.display()));
-        crate::infra::guard::spawn("поиск по проекту", move || {
-            // Набрано новое искомое: этот поиск бросает работу на любом шаге.
-            let stale = || !latest.is_current(id);
-            let fetch = || {
-                let (lines, more) = search(&root, &query, &encodings, &stale);
-                // Не нашлось ничего - возможно, в искомом опечатка: ближайшее имя из проекта.
-                let guess = (lines.is_empty() && !stale() && !query.flags().regex)
-                    .then(|| guess(&root, &text, &stale))
-                    .flatten();
-                if stale() {
-                    return None;
-                }
-
-                Some(SearchResults {
-                    query: text.clone(),
-                    flags,
-                    lines: lines.into(),
-                    more,
-                    guess,
-                })
-            };
-            searches.answer(key, fetch, |found| {
-                // Ошибка отправки означает, что цикл событий уже завершён.
-                let _ = proxy.send_event(Event::Search(SearchEvent::ProjectSearchDone(id, found)));
-            });
-        });
-    }
-
-    /// Ответ поиска номер `id`; устаревший отбрасывается. Обновлённый ответ на то же
-    /// искомое оставляет выбранную строку на месте.
-    pub(crate) fn search_done(&mut self, id: u64, found: SearchResults) {
-        let Some(files) = self.parts.search.grep_done(id, found) else {
-            return;
-        };
-        self.peek_line();
-        self.redraw();
-        // Поиск читает файлы с диска.
-        self.color_pieces(files, false);
-    }
-
-    /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
-    /// `false` - клавиша не для списка, она правит текст поиска.
-    pub(crate) fn grep_key(&mut self, act: Option<Act>, shift: bool, page: usize) -> bool {
-        let (count, picked) = (
-            self.parts.search.grep().lines.len(),
-            self.parts.search.grep().picked,
-        );
-        if let Some(index) = crate::editor::keys::pick(act, picked, (count, page), false, |_| false)
-        {
-            self.pick_line(index, page);
-
-            return true;
-        }
-        match act {
-            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
-                if self.parts.search.grep().lines.is_empty()
-                    && self.parts.search.grep().guess.is_some() =>
-            {
-                self.take_guess();
-
-                true
-            }
-            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound) => {
-                self.open_line(self.parts.search.grep().picked, shift);
-
-                true
-            }
-            _ => false,
-        }
-    }
-
-    /// Выбирает строку `index` списка; список прокручивается, чтобы она была видна среди
-    /// `page` видимых.
-    pub(crate) fn pick_line(&mut self, index: usize, page: usize) {
-        self.parts.search.pick_line(index, page);
-        self.peek_line();
-        self.redraw();
-    }
-
-    /// Ищет подсказанное близкое имя вместо набранного.
-    pub(crate) fn take_guess(&mut self) {
-        if let Some(guess) = self.parts.search.take_guess() {
-            self.parts.prompt.set_text(guess);
-            self.grep();
-        }
-    }
-
-    /// Открывает найденную строку `index` и закрывает окошко; файл остаётся открытым, с `aside` -
-    /// в соседней панели.
-    pub(crate) fn open_line(&mut self, index: usize, aside: bool) {
-        let Some(line) = self.parts.search.grep().lines.get(index) else {
-            return;
-        };
-        let (path, place) = (
-            line.path.clone(),
-            Cursor {
-                line: line.line,
-                column: line.column,
-            },
-        );
-        self.leave_grep(path, place, aside);
-    }
-
-    /// Окошко поиска закрывается, файл `path` открывается насовсем с курсором на `place`;
-    /// `aside` - в соседней панели.
-    pub(crate) fn leave_grep(&mut self, path: PathBuf, place: Cursor, aside: bool) {
-        self.end_peek(true);
-        self.dismiss();
-        self.acted();
-        let how = How::jump(self.records(), aside);
-        let at = Some(Aim::center(place, false));
-        self.send(TextsMsg::Open { path, at, how });
-    }
-}
-
-impl App {
-    /// Окошко открылось: запоминается показанная вкладка.
-    pub(crate) fn start_peek(&mut self) {
-        let from = self.parts.panes.shown().map(Path::to_owned);
-        self.parts.search.start_peek(from);
     }
 
     /// Окошко закрывается, показывается вкладка, бывшая до него: переход к выбранному месту,
@@ -382,22 +176,6 @@ impl App {
         (self.painter.peek_area(scale, area)).map_or(1, |peek| (peek.height / line).max(1))
     }
 
-    /// Сколько строк списка видно в окошке.
-    pub(crate) fn finder_page(&mut self) -> usize {
-        let Some((area, scale)) = derive::sheet(
-            &self.parts,
-            screen(&self.surface),
-            self.parts.panes.active(),
-        ) else {
-            return 1;
-        };
-
-        let modal = self.parts.prompt.listing_modal();
-        let count = self.parts.prompt.hits().len();
-
-        self.painter.finder_page(scale, area, (modal, count))
-    }
-
     /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
     pub(crate) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
         let mut found = || {
@@ -431,6 +209,7 @@ impl App {
         let Some(clicks) = self.parts.search.peek_press(cursor, now) else {
             return true;
         };
+        self.send(PromptMsg::KeysTo { field: false });
         let dragging = self.click_text(cursor, letter, clicks);
         self.parts.search.peek_dragging(dragging);
         self.redraw();
@@ -452,90 +231,5 @@ impl App {
                 ScrollAfter::Stay,
             );
         }
-    }
-}
-
-impl App {
-    /// Флажок замены у строки списка `row`: файл этой строки отмечается или снимается.
-    pub(crate) fn check_file(&mut self, row: usize) {
-        if !self.parts.search.check_file(row) {
-            return;
-        }
-        self.redraw();
-    }
-
-    /// Заменяет искомое шаблоном замены во всех файлах проекта, кроме снятых флажком: в фоне,
-    /// итог приходит событием `Replaced`.
-    pub(crate) fn replace_project(&mut self) {
-        let with = self.parts.prompt.line().and_then(|prompt| prompt.with());
-        let (Some((query, skipped)), Some(with)) = (self.parts.search.replace_job(), with) else {
-            return;
-        };
-        let with = with.to_owned();
-        let root = self.parts.files.tree().root().to_owned();
-        let open: HashMap<PathBuf, Snapshot> = (self.parts.texts.iter())
-            .map(|editor| editor.buffer())
-            .filter(|buffer| buffer.is_supported() && ViewKind::of(buffer.path()).edits_text())
-            .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
-            .collect();
-        let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Replacing);
-        crate::infra::guard::spawn("замена по проекту", move || {
-            let files = scan::project_files(&root, &|| false);
-            let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Search(SearchEvent::Replaced(replaced)));
-        });
-    }
-
-    /// Итог замены по проекту: правки открытых вкладок применяются, если их текст с тех пор
-    /// не менялся; список поиска ищется заново, итог - в строке статуса.
-    pub(crate) fn replaced(&mut self, replaced: ReplaceResult) {
-        let ReplaceResult {
-            tabs,
-            written,
-            mut failed,
-        } = replaced;
-        let (mut count, mut files) = (written.iter().sum::<usize>(), written.len());
-        for (path, revision, swaps) in tabs {
-            let index = (self.parts.panes.index_of(&path)).filter(|&index| {
-                self.parts.texts[&self.parts.panes[index]]
-                    .buffer()
-                    .revision()
-                    == revision
-            });
-            let Some(index) = index else {
-                let name = crate::infra::util::relative(&path, self.parts.files.tree().root());
-                failed.push(format!("{}: {}", name.display(), t(Text::ChangedMeanwhile)));
-                continue;
-            };
-            let swapped = swaps.len();
-            if self
-                .parts
-                .texts
-                .apply(self.parts.panes.get(index), Command::Replace(swaps))
-            {
-                let path = [path];
-                self.within(
-                    |parts| &mut parts.texts,
-                    |texts, fx| texts.announce(&path, fx),
-                );
-                (count, files) = (count + swapped, files + 1);
-            }
-        }
-        self.parts.search.mark_stale();
-        self.grep();
-        let done = Phrase::Replaced { count, files }.to_string();
-        if failed.is_empty() {
-            return self.done(done);
-        }
-        let failed = failed.join(", ");
-        self.fail(
-            Phrase::NotReplaced {
-                done: &done,
-                failed: &failed,
-            }
-            .to_string(),
-        );
     }
 }

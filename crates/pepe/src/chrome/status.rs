@@ -155,34 +155,46 @@ impl crate::chrome::busy::Busy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chrome::busy::msg::BusyMsg;
+    use crate::chrome::notice::msg::NoticeMsg;
 
     #[test]
     fn status_tells_messages_by_their_tone_and_work_by_a_short_label() {
         let (mut app, _events) = crate::app::tests::with_tab("tone.php", "<?php\n");
-        app.fail("не распаковано: нет места".into());
+        app.send(NoticeMsg::Fail("не распаковано: нет места".into()));
         let line = app.status_line();
         assert_eq!(
             line.notice,
             Some(("не распаковано: нет места".into(), Tone::Error))
         );
         assert_eq!(line.job, None);
-        app.done("распаковано: a/".into());
+        app.send(NoticeMsg::Done("распаковано: a/".into()));
         assert_eq!(
             app.status_line().notice.map(|(_, tone)| tone),
             Some(Tone::Done)
         );
-        app.parts.notice.clear();
+        app.send(NoticeMsg::Clear);
         app.parts.guard.failed("нет прав".into());
         assert_eq!(
             app.status_line().notice,
             Some(("нет прав".into(), Tone::Error))
         );
-        app.parts.busy.start(BackgroundWork::Indexing);
+        let by = crate::app::tests::by(crate::app::Part::Servers);
+        let indexing = |on| BusyMsg::Set {
+            work: BackgroundWork::Indexing,
+            on,
+            by,
+        };
+        app.send(indexing(true));
         app.parts.lsp.set_indexed(Some(72));
         let (label, percent, _) = app.status_line().job.unwrap();
         assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
-        app.parts.busy.start(BackgroundWork::Saving);
-        assert!(app.parts.busy.finish(BackgroundWork::Indexing));
+        let by = crate::app::tests::by(crate::app::Part::Disk);
+        app.send(BusyMsg::Begin {
+            work: BackgroundWork::Saving,
+            by,
+        });
+        app.send(indexing(false));
         assert_eq!(
             app.status_line().job.map(|job| (job.0, job.1)),
             Some(("Запись".into(), None))

@@ -80,8 +80,8 @@ pub(super) fn modals(
         menu::paint_menu(
             painter,
             &mut whole,
-            (scale, sheet.line, scene.menu_caret),
-            (menu, &scene.menu_off),
+            (scale, sheet.line),
+            (menu, &scene.menu_off, scene.menu_at),
         );
     }
     if let Some((index, at)) = parts.panes.tab_animation().ghost

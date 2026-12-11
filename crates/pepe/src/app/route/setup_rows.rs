@@ -24,15 +24,9 @@ impl App {
 }
 
 impl App {
-    /// Настройки сменились с `before` на `after`: проверки, экран настроек, масштаб, языки и
-    /// серверы следуют за ними.
+    /// Настройки сменились с `before` на `after`: экран настроек, масштаб, языки и серверы
+    /// следуют за ними.
     pub(crate) fn apply_settings(&mut self, before: &Settings, after: &Settings) {
-        // Проверки или их область сменились: замечания собираются заново.
-        if (&before.checks, before.whole_project) != (&after.checks, after.whole_project) {
-            self.parts.diag.forget_checked();
-            self.remerge_all();
-            self.check_scope();
-        }
         if self.parts.chrome.setup().shown.is_some() {
             self.parts.chrome.card_styles(after);
         }

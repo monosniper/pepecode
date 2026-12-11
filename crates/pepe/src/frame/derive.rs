@@ -5,9 +5,11 @@
 use pepe_ui::keys::{Act, Context};
 
 use crate::app::{Parts, component::Screen};
+use crate::chrome::status::{BackgroundWork, PanelHead};
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
+use crate::text::{Text, t};
 use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -234,7 +236,7 @@ pub(crate) fn caret_drawn(parts: &Parts) -> bool {
 
     text && !parts.panes.browsing()
         && !parts.chrome.setup_shown()
-        && (!parts.prompt.grepping() || parts.search.peeking(true))
+        && (!parts.prompt.grepping() || !parts.prompt.typing())
 }
 
 /// Счётчик окошка поиска в файле: номер выделенного вхождения (от нуля) и число вхождений.
@@ -305,19 +307,6 @@ pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
     menu.origin.iter().map(|&row| !on(row)).collect()
 }
 
-/// Точка редактора под местом текста, у которого встаёт открытый список (`Anchor::Text`).
-pub(crate) fn menu_caret(
-    parts: &Parts,
-    screen: Screen,
-    painter: &mut paint::Painter,
-) -> Option<(f64, f64)> {
-    let crate::chrome::popup::msg::Anchor::Text(cursor) = parts.popup.menu()?.at else {
-        return None;
-    };
-
-    spot(parts, Some(screen), painter, cursor)
-}
-
 /// Высота строки кода в пикселях; окна ещё нет - 20.
 /// Точка редактора под местом `cursor` показанного текста (якорь всплывающего у курсора):
 /// левый край ячейки места, низ его строки; `None` - окна или показанного текста нет.
@@ -354,6 +343,11 @@ pub(crate) fn left_pane_width(parts: &Parts, screen: Screen) -> Option<usize> {
     Some((left.width as f32 / scale(parts, screen)).round() as usize)
 }
 
+/// Строк списка окошка поиска по проекту: оно посреди области текста панели с клавишами.
+pub(crate) fn finder_page(geometry: &Geometry) -> usize {
+    paint::grep_rows(geometry.scale as f32, geometry.pane.0.height)
+}
+
 /// Строк дерева в панели файлов: её высота без шапки (`head` - она есть) и подвала.
 pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let scale = geometry.scale as f32;
@@ -376,4 +370,43 @@ pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
             _ => (hit.label.clone(), None),
         })
         .collect()
+}
+
+/// Шапка панели файлов: дерево проекта и, в окне просмотра, изменённые файлы; над списком
+/// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта шапки
+/// нет.
+pub(crate) fn panel_head(parts: &Parts) -> PanelHead {
+    if !parts.files.has_project() {
+        return PanelHead::default();
+    }
+    let files = (t(Text::Files).to_owned(), None);
+    let reviewed = parts.review.label().is_some() && parts.review.base().is_some();
+    let second = match reviewed {
+        true => (
+            t(Text::Changes).to_owned(),
+            Some(parts.review.reviewed_files()),
+        ),
+        false => (t(Text::List).to_owned(), Some(parts.prompt.hits().len())),
+    };
+    let listing = parts.prompt.listing();
+    let segments = match reviewed || listing {
+        true => vec![files, second],
+        false => vec![files],
+    };
+
+    PanelHead {
+        segments,
+        on: usize::from(listing),
+        add: !reviewed && !listing,
+    }
+}
+
+/// Идущая фоновая работа для строки статуса: подпись, проценты индексации и кадр знака.
+pub(crate) fn job(parts: &Parts) -> Option<(String, Option<u64>, usize)> {
+    let (work, _) = parts.busy.shown()?;
+    let indexing = matches!(work, BackgroundWork::Indexing | BackgroundWork::Referencing);
+    let percent = parts.lsp.indexed().filter(|_| indexing);
+    let turn = (parts.busy.spinner_frame()).map_or(0, |(frame, _)| frame);
+
+    Some((work.label().to_owned(), percent, turn))
 }

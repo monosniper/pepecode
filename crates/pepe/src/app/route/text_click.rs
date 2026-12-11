@@ -15,13 +15,15 @@ use crate::{
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
-        texts::msg::{ScrollAfter, TextsMsg},
+        texts::msg::{Aim, How, ScrollAfter, TextsMsg},
     },
     frame::derive,
+    lang::diag::msg::DiagMsg,
     lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
     paint,
     paint::Zone,
+    search::msg::SearchMsg,
     viewers::msg::{Pane, ViewersMsg},
 };
 
@@ -36,6 +38,25 @@ impl App {
         let at = (self.parts.mouse.at().x, y);
 
         (self.painter).locate(at.0, at.1, area.height, scale, self.parts.texts.shown()?)
+    }
+
+    /// Указатель двинулся: место текста под ним, свободна ли зона текста и подсказка отметки
+    /// строки под ним - замечаниям.
+    pub(crate) fn tell_problem(&mut self) {
+        let mouse = &self.parts.mouse;
+        let over_text = self.pane_free() && mouse.hovered_target() == paint::Target::Text;
+        let marked = match mouse.tip() {
+            Some(paint::Tip::Problem { text, error }) => Some((text.to_string(), *error)),
+            _ => None,
+        };
+        let at = (mouse.at().x, mouse.at().y);
+        let pointed = self.pointed(at.1);
+        self.send(DiagMsg::Pointer {
+            pointed,
+            over_text,
+            marked,
+            at,
+        });
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
@@ -92,7 +113,11 @@ impl App {
             if self.parts.prompt.grepping()
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
-                self.leave_grep(path, cursor, false);
+                self.end_peek(true);
+                self.dismiss();
+                let at = Some(Aim::center(cursor, false));
+                let how = How::jump(true, false);
+                self.send(TextsMsg::Open { path, at, how });
             }
             self.send(NavMsg::FollowLink);
 
@@ -300,10 +325,7 @@ impl App {
         match target {
             WheelTarget::Grep => {
                 let wheel = self.wheel(delta, phase);
-                let page = self.finder_page();
-                if self.parts.search.wheel_grep(wheel, Instant::now(), page) {
-                    self.redraw();
-                }
+                self.send(SearchMsg::WheelGrep(wheel));
             }
             WheelTarget::Menu => {
                 let wheel = self.wheel(delta, phase);

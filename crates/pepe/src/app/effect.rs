@@ -16,7 +16,7 @@ use winit::{
 };
 
 use super::ask::{self, Asker, By, Ticket};
-use super::component::{Component, Listed, Mark, Step};
+use super::component::{Component, Listed, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     config::{msg::SettingsDiff, settings::Settings},
@@ -397,10 +397,6 @@ pub(crate) enum Effect {
     Spawn(&'static str, Job, Keep),
     Window(WindowOp),
     Paint(PaintOp),
-    /// Фоновой работе в строке статуса.
-    Busy(crate::chrome::busy::msg::BusyMsg),
-    /// Искать по проекту набранное в окошке.
-    Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// Открыть проект в этом окне.
@@ -410,9 +406,8 @@ pub(crate) enum Effect {
 }
 
 impl App {
-    /// Исполняет один эффект, кроме сообщений и фактов (их доставляет исполнитель); возвращает
-    /// шаги, которые вызвал он сам.
-    pub(super) fn execute(&mut self, effect: Effect, mark: Mark) -> Vec<(Step, Mark)> {
+    /// Исполняет один эффект, кроме сообщений и фактов (их доставляет исполнитель).
+    pub(super) fn execute(&mut self, effect: Effect) {
         match effect {
             Effect::To(_) | Effect::Fact(..) => unreachable!("доставляет исполнитель"),
             Effect::Redraw => self.redraw(),
@@ -435,8 +430,6 @@ impl App {
                 paint(&mut self.painter, op);
                 self.redraw();
             }
-            Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
-            Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::Listed(hits) => {
@@ -445,8 +438,6 @@ impl App {
                 self.redraw();
             }
         }
-
-        Vec::new()
     }
 }
 

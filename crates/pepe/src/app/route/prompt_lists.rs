@@ -1,10 +1,12 @@
 //! Маршрутизация к спискам строки ввода: файлы проекта, ветки.
 
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::Path;
 
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
-    app::{App, Event, SearchEvent},
+    app::{App, Event, SearchEvent, screen},
     chrome::status::BackgroundWork,
     frame::derive,
     paint,
@@ -75,7 +77,11 @@ impl App {
             self.parts.files.tree().root().to_owned(),
             self.proxy.clone(),
         );
-        self.begin(BackgroundWork::Searching);
+        let by = crate::app::ask::by(crate::app::Part::Search);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Searching,
+            by,
+        });
         proxy.spawn(move || {
             let (files, cut) = files(&root);
             let files = (files.into_iter())
@@ -92,7 +98,7 @@ impl App {
             return;
         }
         if cut {
-            self.show_notice(Phrase::WalkLimit(WALKED).to_string());
+            self.send(NoticeMsg::Show(Phrase::WalkLimit(WALKED).to_string()));
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         if self.parts.search.set_files(files) && self.parts.prompt.asking(&[PromptKind::File]) {
@@ -180,7 +186,16 @@ impl App {
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
         if self.parts.prompt.listing_modal() {
-            return self.finder_page();
+            let Some((area, scale)) = derive::sheet(
+                &self.parts,
+                screen(&self.surface),
+                self.parts.panes.active(),
+            ) else {
+                return 1;
+            };
+            let count = self.parts.prompt.hits().len();
+
+            return self.painter.finder_page(scale, area, (true, count));
         }
         if self.parts.prompt.branch_popup() {
             let Some(surface) = &self.surface else {

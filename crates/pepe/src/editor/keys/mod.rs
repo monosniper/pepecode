@@ -248,7 +248,7 @@ mod tests {
         app.focus(true);
         press(&mut app, "Ctrl+D");
         assert_eq!(text(&app), "<?php\n");
-        assert_eq!(app.parts.notice.text(), Some(t(Text::EditInFiles)));
+        assert_eq!(crate::app::tests::notice(&app), Some(t(Text::EditInFiles)));
         app.focus(false);
         press(&mut app, "Ctrl+D");
         assert_eq!(text(&app), "<?php\n<?php\n");
@@ -262,7 +262,10 @@ mod tests {
         };
         app.send(open);
         press(&mut app, "Ctrl+Shift+D");
-        assert_eq!(app.parts.notice.text(), Some(t(Text::EditWhileOpening)));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some(t(Text::EditWhileOpening))
+        );
         assert_eq!(text(&app), "<?php\n<?php\n");
     }
 }

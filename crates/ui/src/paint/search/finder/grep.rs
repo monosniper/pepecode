@@ -78,6 +78,22 @@ pub struct GrepView<'a, 'r> {
     pub place: Option<(&'a str, &'a str, usize)>,
 }
 
+/// Строк списка окошка поиска по проекту в области текста высотой `height`.
+pub fn grep_rows(scale: f32, height: usize) -> usize {
+    let pad = size(LIST_PAD, scale);
+
+    (grep_body(scale, height).saturating_sub(2 * pad) / size(ROW, scale)).max(1)
+}
+
+/// Высота тела окошка поиска по проекту (список и предпросмотр) в области высотой `height`.
+fn grep_body(scale: f32, height: usize) -> usize {
+    let margin = size(GREP_MARGIN, scale);
+    let height = size(GREP_HEIGHT, scale).min(height.saturating_sub(2 * margin));
+    let taken = size(HEAD, scale) + size(FIELD_BAND, scale) + size(FOOT, scale);
+
+    height.saturating_sub(taken)
+}
+
 /// Место окна поиска по проекту.
 pub(super) struct GrepFrame {
     pub(super) rect: Rect,
@@ -132,7 +148,7 @@ impl Painter {
         let body = field_top + size(FIELD_BAND, scale) as i32;
         let foot = size(FOOT, scale);
         let bottom = top + (height - foot) as i32;
-        let body_height = (bottom - body).max(0) as usize;
+        let body_height = grep_body(scale, area.height);
         // На узком окне список - две пятых ширины.
         let list_width = (LIST_WIDTH * scale).min(width * 0.4).max(0.0);
         let list = Rect {
@@ -141,8 +157,7 @@ impl Painter {
             width: list_width,
             height: body_height,
         };
-        let pad = size(LIST_PAD, scale);
-        let rows = (body_height.saturating_sub(2 * pad) / size(ROW, scale)).max(1);
+        let rows = grep_rows(scale, area.height);
         let peek_left = left + list_width;
         let head = size(PEEK_HEAD, scale).min(body_height);
         let peek_head = Rect {

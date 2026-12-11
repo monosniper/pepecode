@@ -1,6 +1,7 @@
 //! Старый путь строк таблицы клавиш (`keymap/dispatch.rs`): слои, чьи владельцы ещё без
 //! сообщений; буфер обмена.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
 
@@ -13,7 +14,7 @@ use crate::{
         texts::msg::ScrollAfter,
     },
     keymap::msg::{KeymapMsg, Press},
-    search::prompt::msg::{PromptKind, PromptMsg},
+    search::prompt::msg::PromptKind,
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -70,17 +71,8 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т12а, Т11б
+            // мост: Т12а
             Some(Act::FindFile) => self.ask(PromptKind::File),
-            Some(Act::FindProject) => self.ask(PromptKind::Grep),
-            // Окошко поиска по проекту сразу с полем замены.
-            Some(Act::ReplaceProject) => {
-                self.ask(PromptKind::Grep);
-                let bare = (self.parts.prompt.line()).is_some_and(|line| line.replace.is_none());
-                if self.parts.prompt.grepping() && bare {
-                    self.send(PromptMsg::ToggleReplace);
-                }
-            }
             // Предпросмотр Markdown справа от текста. мост: Т16в
             Some(Act::ViewPreview) => {
                 self.parts.viewers.toggle_preview();
@@ -112,11 +104,6 @@ impl App {
             Some(Act::EditCut) => self.exchange('x'),
             Some(Act::EditPaste) => self.exchange('v'),
             Some(Act::ViewWrap) if self.parts.texts.shown().is_some() => self.toggle_wrap(),
-            // мост: Т10
-            Some(Act::CodeFixes) => self.offer_fixes(),
-            // мост: Т18а
-            Some(Act::NavBack) => self.go_back_or_forward(true),
-            Some(Act::NavForward) => self.go_back_or_forward(false),
             // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
             Some(
                 act @ (Act::CaretPageUp
@@ -170,7 +157,7 @@ impl App {
             // Копия с Shift и при списке найденного - о тексте вкладки, как без панели.
             Act::EditCopy if shift || listing => self.exchange('c'),
             _ if listing || shift && act == Act::EditCut => {
-                self.show_notice(t(Text::EditInFiles).into());
+                self.send(NoticeMsg::Show(t(Text::EditInFiles).into()));
             }
             Act::EditSelectAll => {
                 self.parts.files.mark_all();
@@ -212,7 +199,7 @@ impl App {
         };
         match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
             Exchange::Paste if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::PasteNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::PasteNotEditable).into()));
             }
             Exchange::Paste => {
                 self.parts
@@ -220,7 +207,7 @@ impl App {
                     .ask_paste(PasteTarget::Editor(place(editor)));
             }
             Exchange::Copy { cut: true } if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
@@ -232,12 +219,12 @@ impl App {
                 }
             }
             Exchange::Line { cut: true } if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
             }
             Exchange::Line { cut } => {
                 self.copy_line(editor.line_text(), cut);
             }
-            Exchange::Busy => self.show_notice(CLIPBOARD_BUSY.into()),
+            Exchange::Busy => self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
         }
     }
 
@@ -281,8 +268,7 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.parts.panes.browsing()
-                    && !(self.parts.prompt.typing()
-                        && !(self.parts.search).peeking(self.parts.prompt.grepping())) =>
+                    && !self.parts.prompt.typing() =>
             {
                 let command = match asked.3 {
                     None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
@@ -290,9 +276,9 @@ impl App {
                 };
                 self.edit_shown(command, ScrollAfter::Reveal);
             }
-            Ok(Some(_)) => self.show_notice(PASTE_DROPPED.into()),
+            Ok(Some(_)) => self.send(NoticeMsg::Show(PASTE_DROPPED.into())),
             Ok(None) => {}
-            Err(error) => self.fail(Phrase::Clipboard(&error).to_string()),
+            Err(error) => self.send(NoticeMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }

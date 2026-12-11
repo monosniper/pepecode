@@ -58,7 +58,7 @@ pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;
 pub use lang::info::{InfoRow, Link};
 pub use search::findbar::FindView;
-pub use search::finder::{FileRow, FilesView, GrepRow, GrepView};
+pub use search::finder::{FileRow, FilesView, GrepRow, GrepView, grep_rows};
 pub use vcs::branches::{BranchLine, BranchesView};
 pub use viewers::archive::{ArchiveSheet, archive_rows};
 pub use viewers::image::{ImageView, Zoom, fit_zoom};

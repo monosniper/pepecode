@@ -21,6 +21,7 @@ use crate::chrome::popup::{
 };
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::lang::nav::msg::{NavMsg, PlaceLine};
+use crate::lang::parse::msg::ParseMsg;
 use crate::lsp::language_servers::{Places, Servers};
 use crate::lsp::msg::ServersAnswer;
 use crate::lsp::msg::{Kind, PlacesQuery, Question, ServersMsg, Spot};
@@ -418,9 +419,9 @@ impl Nav {
         let mut files: Vec<PathBuf> = places.into_iter().map(|(file, _)| file).collect();
         files.dedup();
         // Строки мест открытых файлов читаются из своих копий текста.
-        // мост: Т11б
-        fx.legacy("цвета мест", move |app| {
-            app.color_pieces(files, true)
+        fx.to(ParseMsg::Color {
+            files,
+            from_tabs: true,
         });
     }
 

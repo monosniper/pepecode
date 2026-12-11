@@ -2,26 +2,32 @@
 //! разбор у потоков подсветки, цвета кусков кода файлов без вкладки; вход - сообщения и факты.
 
 use crate::app::ask::Never;
-use crate::app::{Cx, Fact, Fx};
+use crate::app::{Cx, Fact, Fx, Keep, Reply};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, mpsc::Sender},
+    sync::Arc,
     time::Instant,
 };
 
+use crate::chrome::popup::msg::PopupMsg;
 use crate::editor::texts::msg::Held;
+use crate::infra::answers::Shared;
 use crate::lang::{
     parse::{msg::ParseMsg, text_analysis::TextFacts},
     syntax::{Colors, Language, pieces},
 };
+use crate::search::msg::SearchMsg;
+
+/// Поток цветов файлов для кусков их кода в трассе.
+const PIECES_THREAD: &str = "цвета файлов";
 
 pub(crate) mod facts;
 pub(crate) mod msg;
 pub(crate) mod semantic_tokens;
 pub(crate) mod text_analysis;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct Parse {
     /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`).
     docs: HashMap<PathBuf, Held>,
@@ -31,63 +37,26 @@ pub(crate) struct Parse {
     asked: HashMap<PathBuf, u64>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     text_facts: HashMap<PathBuf, TextFacts>,
-    /// Очередь потока цветов файлов без вкладки для кусков их кода.
-    pieces: Sender<pieces::Ask>,
+    /// Цвета файлов на диске для кусков их кода, известные своим потокам цветов.
+    pieces: Shared<Arc<Colors>>,
 }
 
 impl Parse {
-    pub(crate) fn new(pieces: Sender<pieces::Ask>) -> Self {
-        Self {
-            docs: HashMap::new(),
-            shown: (None, None),
-            asked: HashMap::new(),
-            text_facts: HashMap::new(),
-            pieces,
-        }
-    }
-
     /// Что известно о тексте файла `path`.
     pub(crate) fn text_facts(&self, path: &Path) -> Option<&TextFacts> {
         self.text_facts.get(path)
     }
 
-    /// Цвета файла `path` на языке `language` для кусков его кода вне файла: из подсветки
-    /// вкладки, если куски из её текста (`tab`), иначе файл с диска уходит на разбор в фон и
-    /// цвета приходят событием `FileColored`.
-    pub(crate) fn file_colors(
-        &self,
-        path: &Path,
-        language: Language,
-        tab: bool,
-    ) -> Option<Arc<Colors>> {
-        let known = (self.text_facts(path).filter(|_| tab)).and_then(|facts| facts.plain.clone());
-        if known.is_none() {
-            // Поток закрыт - редактор закрывается: цвета никому не нужны.
-            let _ = self.pieces.send((path.to_owned(), language));
-        }
-
-        known
-    }
-
     /// Поставлены грамматики: подсветка готовит грамматики заново, тексты подсвечиваются
-    /// снова; поток цветов кусков - новый (прежний помнит грамматики, которых не было).
+    /// снова; известные цвета кусков забыты (их файлы разбирались без новых грамматик).
     fn restart(&mut self, fx: &mut Fx<Self>) {
-        // мост: Т11б
-        fx.legacy("цвета кусков", |app| {
-            let pieces = text_analysis::piece_colorer(&app.proxy);
-            app.parts.parse.repiece(pieces);
-        });
+        self.pieces.lock().clear();
         crate::lang::syntax::forget_grammars();
         self.asked.clear();
         let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
         for path in paths {
             self.highlight(&path, fx);
         }
-    }
-
-    /// Поток цветов кусков - новый `pieces`.
-    pub(crate) fn repiece(&mut self, pieces: Sender<pieces::Ask>) {
-        self.pieces = pieces;
     }
 
     /// Вкладки файла `path` больше нет: копия и всё известное о его тексте забываются.
@@ -98,18 +67,68 @@ impl Parse {
     }
 }
 
+impl Parse {
+    /// Цвета кускам кода файлов `files`: файла без включённого языка - нет; из подсветки
+    /// открытого текста - сразу, если куски из открытых текстов (`from_tabs`) или в тексте нет
+    /// правок; остальные - своим потоком с диска, по ответу на каждый файл.
+    fn color(&mut self, files: Vec<PathBuf>, from_tabs: bool, cx: &Cx, fx: &mut Fx<Self>) {
+        let mut seen = HashSet::new();
+        let mut asks = Vec::new();
+        for file in files.into_iter().filter(|file| seen.insert(file.clone())) {
+            let enabled = |language: &Language| cx.settings.languages[language.module()];
+            let Some(language) = Language::of(&file).filter(enabled) else {
+                continue;
+            };
+            let clean = (self.docs.get(&file)).is_some_and(|held| !held.doc.dirty);
+            let known = (self.text_facts(&file).filter(|_| from_tabs || clean))
+                .and_then(|facts| facts.plain.clone());
+            match known {
+                Some(colors) => colored(file, colors, fx),
+                None => asks.push((file, language)),
+            }
+        }
+        if asks.is_empty() {
+            return;
+        }
+        let known = self.pieces.clone();
+        let job = move |reply: Reply<Parse>| {
+            pieces::colors_of(asks, &known, |path, colors| {
+                reply.send(ParseMsg::FileColored(path, colors));
+            });
+            reply.end();
+        };
+        let lost = ParseMsg::Color {
+            files: Vec::new(),
+            from_tabs,
+        };
+        fx.stream(PIECES_THREAD, job, lost, Keep::Detach);
+    }
+}
+
+/// Цвета строк файла `path` готовы: куски его кода в списке поиска по проекту и в списке мест
+/// перекрашиваются.
+fn colored(path: PathBuf, colors: Arc<Colors>, fx: &mut Fx<Parse>) {
+    fx.to(SearchMsg::Colored {
+        path: path.clone(),
+        colors: Arc::clone(&colors),
+    });
+    fx.to(PopupMsg::Recolor { path, colors });
+}
+
 impl crate::app::Component for Parse {
     const PART: crate::app::Part = crate::app::Part::Parse;
     type Msg = ParseMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             ParseMsg::Highlighted(path, revision, colored) => {
                 self.colored(path, revision, colored, fx);
             }
             ParseMsg::Tokens(path, revision, tokens) => self.tokens(path, revision, tokens, fx),
             ParseMsg::Restart => self.restart(fx),
+            ParseMsg::Color { files, from_tabs } => self.color(files, from_tabs, cx, fx),
+            ParseMsg::FileColored(path, colors) => colored(path, colors, fx),
         }
     }
 

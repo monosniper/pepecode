@@ -110,6 +110,11 @@ impl Component for Popup {
             PopupMsg::HeadPress { at } => self.head_press(at, cx, fx),
             PopupMsg::HeadPull { at } => self.head_pull(at, fx),
             PopupMsg::Release => self.moving = None,
+            PopupMsg::Recolor { path, colors } => {
+                if self.recolor(&path, &colors) {
+                    fx.redraw();
+                }
+            }
         }
     }
 
@@ -220,8 +225,7 @@ impl Popup {
                     });
                 }
             }
-            (kind, Some(item)) => old_list(kind, item, fx),
-            (_, None) => {}
+            (Kind::Acts { .. }, None) => {}
         }
     }
 
@@ -440,18 +444,6 @@ fn pressed_old(ask: Ask, button: usize, fx: &mut Fx<Popup>) {
             });
         }
         Ask::Asker(_) => {}
-    }
-}
-
-/// Выбрана строка `item` списка старого пути: исправление.
-fn old_list(kind: Kind, item: usize, fx: &mut Fx<Popup>) {
-    match kind {
-        Kind::Fixes(asking, mut list) if item < list.len() => {
-            let fix = list.swap_remove(item);
-            // мост: Т10
-            fx.legacy("исправление", move |app| app.fix(asking, fix));
-        }
-        Kind::Fixes(..) | Kind::Acts { .. } | Kind::Asked(_) | Kind::Completion(_) => {}
     }
 }
 

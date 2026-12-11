@@ -2,7 +2,7 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Change, Command, Cursor, Editor, Encoding, Inlay, Snapshot};
+use pepe_core::{Buffer, Change, Command, Cursor, Encoding, Inlay, Snapshot};
 use pepe_ui::paint::DocBlock;
 
 use crate::app::ask::{By, Message, Ticket};
@@ -101,22 +101,6 @@ pub(crate) enum TextsMsg {
         record: bool,
         row: Option<usize>,
     },
-}
-
-impl TextsMsg {
-    /// `Select` показанного текста `editor`: строка места - в середину.
-    pub(crate) fn select(editor: &Editor, from: Cursor, to: Option<Cursor>, record: bool) -> Self {
-        let buffer = editor.buffer();
-        TextsMsg::Select {
-            path: buffer.path().to_owned(),
-            revision: buffer.revision(),
-            from,
-            to,
-            center: to.is_none(),
-            record,
-            row: None,
-        }
-    }
 }
 
 /// Что сделать с докблоками текста: разложить оформленные по ширине его области (`start` - первая

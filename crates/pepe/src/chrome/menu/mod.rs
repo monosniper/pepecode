@@ -28,11 +28,6 @@ pub(crate) enum Kind {
     Asked(Asker<Popup>),
     /// Варианты дополнения.
     Completion(Completing),
-    /// Быстрые исправления на выбор и место, о котором их спросили.
-    Fixes(
-        crate::lang::diag::fixes::FixesQuery,
-        Vec<crate::lang::diag::fixes::Fix>,
-    ),
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
@@ -261,18 +256,18 @@ impl Menu {
 }
 
 /// Слой всплывающего списка `menu` с серыми видимыми строками `off`; `line` - высота строки
-/// кода: меню кодировки встаёт на неё ниже верха кодировки; `caret` - точка под местом
-/// показанного текста, у которого встаёт список (`Anchor::Text`).
+/// кода: меню кодировки встаёт на неё ниже верха кодировки; `text` - точка места текста, у
+/// которого встаёт меню (кадр считает её по `Anchor::Text`).
 pub(crate) fn paint_menu(
     painter: &mut paint::Painter,
     pane: &mut paint::Canvas,
-    (scale, line, caret): (f32, f64, Option<(f64, f64)>),
-    (menu, off): (&Menu, &[bool]),
+    (scale, line): (f32, f64),
+    (menu, off, text): (&Menu, &[bool], Option<(f64, f64)>),
 ) {
     let at = match menu.at {
         Anchor::Point(at) => at,
-        Anchor::Text(_) => match caret {
-            Some((x, y)) => (x.max(0.0), y.max(0.0)),
+        Anchor::Text(_) => match text {
+            Some(at) => at,
             None => return,
         },
         Anchor::Encoding => match painter.hits().find(paint::Target::Encoding) {

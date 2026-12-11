@@ -1,8 +1,10 @@
 //! Маршрутизация к языковым серверам: текст вкладок, запуск и остановка, ответы.
 
+use crate::app::Part;
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     time::Instant,
 };
 
@@ -13,7 +15,7 @@ use crate::{
     app::{App, Event, LspEvent, command},
     chrome::status::BackgroundWork,
     frame::derive,
-    lang::{parse::msg::ParseMsg, syntax::Language},
+    lang::{diag::msg::DiagMsg, parse::msg::ParseMsg, syntax::Language},
     lsp,
     lsp::{
         Server,
@@ -47,7 +49,11 @@ impl App {
         }
         self.parts.lsp.providing(module);
         let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Providing);
+        let by = crate::app::ask::by(Part::Servers);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Providing,
+            by,
+        });
         proxy.spawn(move || {
             let command = entry
                 .map(|entry| lsp::registry::provide(&entry))
@@ -69,7 +75,15 @@ impl App {
             .lsp
             .provided(module, command.as_ref().map_err(|_| ()))
         {
-            self.parts.busy.set(BackgroundWork::Providing, false);
+            let (work, by) = (
+                BackgroundWork::Providing,
+                crate::app::ask::by(Part::Servers),
+            );
+            self.send(BusyMsg::Set {
+                work,
+                on: false,
+                by,
+            });
         }
         let ready = command.is_ok();
         match command {
@@ -78,7 +92,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
-                self.fail(error);
+                self.send(NoticeMsg::Fail(error));
             }
         }
         // Вопрос о местах, ждавший команды, - спросившему: задать заново или отказ.
@@ -122,7 +136,7 @@ impl App {
                 };
                 self.parts.lsp.started(command.to_vec(), service);
             }
-            Err(error) => self.fail(error),
+            Err(error) => self.send(NoticeMsg::Fail(error)),
         }
     }
 
@@ -138,7 +152,7 @@ impl App {
         match lived {
             true => {
                 self.start_servers_for_open_tabs();
-                self.show_notice(t(Text::ServerRestarted).into());
+                self.send(NoticeMsg::Show(t(Text::ServerRestarted).into()));
             }
             false => {
                 self.parts.lsp.defer_start(&command);
@@ -147,7 +161,7 @@ impl App {
                     failure: &t(Text::ServerStopped),
                     key: &key,
                 };
-                self.fail(failure.to_string());
+                self.send(NoticeMsg::Fail(failure.to_string()));
             }
         }
     }
@@ -176,15 +190,13 @@ impl App {
 
     /// Забывает ошибки сервера с номером запуска `id`.
     pub(crate) fn forget_server_state(&mut self, id: u64) {
-        let files = self.parts.diag.forget_server(id);
-        self.remerge_many(files.keys().map(PathBuf::as_path));
+        self.send(DiagMsg::ServerGone { id });
     }
 
-    /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
+    /// Проект сменился: серверы прежнего проекта останавливаются; их замечания `Diag`
+    /// забывает на `ProjectOpened`.
     pub(crate) fn stop_servers(&mut self) {
         self.parts.lsp.stop_all();
-        self.parts.diag.unserve_all();
-        self.remerge_all();
         self.rest();
     }
 
@@ -196,7 +208,11 @@ impl App {
             BackgroundWork::Indexing,
             BackgroundWork::Referencing,
         ] {
-            self.parts.busy.set(work, now == Some(work));
+            let on = now == Some(work);
+            if self.parts.busy.has(work) != on {
+                let by = crate::app::ask::by(Part::Servers);
+                self.send(BusyMsg::Set { work, on, by });
+            }
         }
         self.redraw();
     }
@@ -214,7 +230,6 @@ impl App {
             other => other,
         });
         match reply.flatten() {
-            Some(Reply::Diagnostics(params)) => self.diagnosed(id, params),
             Some(Reply::Progress) => self.redraw(),
             Some(Reply::Rested(_)) => self.rest(),
             Some(Reply::Answer(answer)) => self.answered(answer),
@@ -237,7 +252,7 @@ impl App {
                     failure: &failure,
                     key: &key,
                 };
-                self.fail(failure.to_string());
+                self.send(NoticeMsg::Fail(failure.to_string()));
             }
             // Ответ на вопрос по билету ушёл спросившему; здесь - лишь свежий после ответа из
             // кэша, о котором спросивший не просил второго ответа.
@@ -247,12 +262,10 @@ impl App {
             | Answer::Symbols(..)
             | Answer::Inlays(..)
             | Answer::Hierarchy(..)
-            | Answer::Places(..) => {}
+            | Answer::Places(..)
+            | Answer::Fixes(..)
+            | Answer::Resolved(..) => {}
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
-            Answer::Fixes(asked, actions) => self.answered_fixes(asked, actions),
-            Answer::Resolved(file, revision, action) => {
-                self.resolved(file, revision, action.map(|action| *action));
-            }
         }
     }
 }

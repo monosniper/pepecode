@@ -78,13 +78,16 @@ impl Session {
                 if std::mem::replace(&mut self.choosing, true) {
                     return;
                 }
-                fx.push(Effect::Busy(BusyMsg::Start(BackgroundWork::Choosing)));
+                let (work, by) = (BackgroundWork::Choosing, fx.by());
+                fx.to(BusyMsg::Begin { work, by });
                 fx.legacy_background(|| {
                     Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder()))
                 });
             }
             Project::Chosen { chosen, open } => {
                 self.choosing = false;
+                let (work, by) = (BackgroundWork::Choosing, fx.by());
+                fx.to(BusyMsg::End { work, by });
                 match chosen {
                     Some(root) if !open => self.switch(root, fx),
                     Some(root) => fx.window(WindowOp::Launch {

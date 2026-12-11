@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use crate::{app::App, paint::MarkdownSpot, viewers::preview::Preview};
+use crate::{
+    app::App, chrome::notice::msg::NoticeMsg, paint::MarkdownSpot, text::Phrase,
+    viewers::preview::Preview,
+};
 
 impl App {
     /// Выделение в предпросмотре показанной вкладки.
@@ -85,8 +88,8 @@ impl App {
     /// Ссылка `url` открывается браузером, редактор её не ждёт.
     pub(crate) fn open_url(&mut self, url: &str) {
         match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.show_notice(crate::text::Phrase::Opening(&url).to_string()),
-            Err(error) => self.fail(error),
+            Ok(()) => self.send(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
+            Err(error) => self.send(NoticeMsg::Fail(error)),
         }
     }
 

@@ -4,17 +4,19 @@
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::{Cursor, Query, Snapshot};
+use pepe_core::{Command, Cursor, Query, Snapshot};
 
 use crate::app::ask::{Pending, Ticket};
 use crate::app::{Answer, Fx};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
-use crate::editor::texts::msg::{Caret, Doc, TextsMsg};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::editor::texts::msg::{Caret, Doc, On, ScrollAfter, TextsMsg};
 use crate::infra::work_queue::Latest;
 use crate::search::Search;
 use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
+use crate::text::Phrase;
 
 mod input;
 
@@ -52,12 +54,13 @@ pub(super) struct Find {
     path: Option<PathBuf>,
 }
 
-/// Копия открытого текста: номер, снимок, текст ли.
+/// Копия открытого текста: номер, снимок, текст ли, кодировка.
 #[derive(Debug)]
 struct Held {
     revision: u64,
     snapshot: Snapshot,
     supported: bool,
+    encoding: pepe_core::Encoding,
 }
 
 /// Показанный текст по копии.
@@ -111,6 +114,7 @@ impl Search {
             revision: doc.revision,
             snapshot: doc.snapshot.clone(),
             supported: doc.supported,
+            encoding: doc.encoding,
         };
 
         (self.find.docs.insert(doc.path.clone(), held)).map(|held| held.revision)
@@ -139,21 +143,14 @@ impl Search {
             return;
         }
         let path = match &self.grep.peek {
-            Some(peek) => {
-                // мост: Т11б
-                fx.legacy("окошко поиска по проекту", |app| {
-                    app.dismiss();
-                    app.end_peek(false);
-                });
-                peek.from.clone().or_else(|| self.find.shown.clone())
-            }
+            Some(peek) => peek.from.clone().or_else(|| self.find.shown.clone()),
             None => self.find.shown.clone(),
         };
         let Some(shown) = self.text(path.as_ref()).filter(|shown| shown.supported) else {
             return;
         };
         self.find.path = path;
-        let selected = self.selected_line(&shown.snapshot);
+        let selected = selected_line(self.shown_caret(), &shown.snapshot);
         let open = self.finding();
         let text =
             (selected.or_else(|| open.then(|| self.find.typed.0.clone()))).unwrap_or_default();
@@ -181,20 +178,6 @@ impl Search {
         self.find.asked.wait(ticket, SearchKind::Find);
         self.find.typed = (text, with);
         self.seek(true, fx);
-    }
-
-    /// Выделенный в показанном тексте `snapshot` текст, если он в одну строку.
-    fn selected_line(&self, snapshot: &Snapshot) -> Option<String> {
-        let (start, end) = self.shown_caret()?.selection?;
-        let line = snapshot.line(start.line);
-
-        (start.line == end.line)
-            .then(|| {
-                line.chars()
-                    .skip(start.column)
-                    .take(end.column - start.column)
-            })
-            .map(Iterator::collect)
     }
 
     /// Билет открытой строки поиска в файле.
@@ -394,6 +377,20 @@ impl Search {
     }
 }
 
+/// Выделенный курсором `caret` текст `snapshot`, если он в одну строку.
+fn selected_line(caret: Option<&Caret>, snapshot: &Snapshot) -> Option<String> {
+    let (start, end) = caret?.selection?;
+    let line = snapshot.line(start.line);
+
+    (start.line == end.line)
+        .then(|| {
+            line.chars()
+                .skip(start.column)
+                .take(end.column - start.column)
+        })
+        .map(Iterator::collect)
+}
+
 /// Номер вхождения для курсора в месте `at` (строка, столбец): ближайшее не раньше него
 /// (`step` 0), следующее за ним (1) или предыдущее (-1), по кругу. `found` не пуст.
 fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usize {
@@ -407,6 +404,139 @@ fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usi
         -1 => (ahead + count - 1) % count,
         _ => ahead % count,
     }
+}
+
+/// Замена найденного в показанном тексте и курсоры на всё найденное.
+impl Search {
+    /// Номер вхождения, которое выделено в показанном тексте.
+    fn selected_found(&self) -> Option<usize> {
+        let (start, _) = self.shown_caret()?.selection?;
+
+        (self.find.found)
+            .binary_search_by_key(&(start.line, start.column), |&(line, column, _)| {
+                (line, column)
+            })
+            .ok()
+    }
+
+    /// Найденное можно заменять: строка замены открыта, вхождения найдены в нынешнем тексте
+    /// показанного. Искомое, замена и показанный.
+    fn swap_with(&mut self) -> Option<(Query, String, Shown)> {
+        let shown = self
+            .shown_text()
+            .filter(|shown| shown.revision == self.find.found_in)?;
+        let (typed, with) = self.find.typed.clone();
+
+        Some((self.query(Some(&typed))?, with?, shown))
+    }
+
+    /// Заменяет выделенное вхождение; после правки поиск заново выделит следующее. Без
+    /// выделенного вхождения выделяет ближайшее.
+    fn replace_one(&mut self, fx: &mut Fx<Self>) {
+        let Some(at) = self.selected_found() else {
+            return self.jump(0, fx);
+        };
+        let Some((query, with, shown)) = self.swap_with() else {
+            return;
+        };
+        let (line, start, end) = self.find.found[at];
+        let mut swaps = swaps_in_line(&shown.snapshot, (&query, &with), line);
+        swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
+        self.replace(shown, swaps, None, fx);
+    }
+
+    /// Заменяет все вхождения в показанном файле одной правкой: одна запись отмены; итог - в
+    /// строке статуса после правки.
+    fn replace_all(&mut self, fx: &mut Fx<Self>) {
+        let Some((query, with, shown)) = self.swap_with() else {
+            return;
+        };
+        let mut lines: Vec<usize> = self.find.found.iter().map(|&(line, ..)| line).collect();
+        lines.dedup();
+        let mut swaps: Vec<_> = (lines.into_iter())
+            .flat_map(|line| swaps_in_line(&shown.snapshot, (&query, &with), line))
+            .collect();
+        swaps.reverse();
+        let count = swaps.len();
+        self.replace(shown, swaps, Some(count), fx);
+    }
+
+    /// Замена `swaps` в показанном `shown`; ждёт своего `Edited` (`all` - сколько замен всех).
+    fn replace(
+        &mut self,
+        shown: Shown,
+        swaps: Vec<(Cursor, Cursor, String)>,
+        all: Option<usize>,
+        fx: &mut Fx<Self>,
+    ) {
+        self.find.replacing = Some((shown.revision, all));
+        fx.to(TextsMsg::Apply {
+            on: On::At {
+                path: shown.path,
+                revision: shown.revision,
+            },
+            command: Command::Replace(swaps),
+            scroll: ScrollAfter::Reveal,
+        });
+    }
+
+    /// Показанный текст `path` правлен, прежний номер - `before`: своя замена прошла - поиск
+    /// заново выделит следующее (у замены всех - итог в строке статуса), чужая правка - поиск
+    /// заново без выбора.
+    fn find_edited(&mut self, before: u64, changed: bool, fx: &mut Fx<Self>) {
+        let ours =
+            (self.find.replacing.take()).filter(|&(revision, _)| revision == before && changed);
+        if !self.finding() {
+            return;
+        }
+        if let Some((_, Some(count))) = ours {
+            fx.to(NoticeMsg::Done(
+                Phrase::Replaced { count, files: 1 }.to_string(),
+            ));
+        }
+        self.seek(ours.is_some(), fx);
+    }
+
+    /// Alt+Enter: курсоры с выделением на все найденные, главный - на ближайшем от курсора;
+    /// строка поиска закрывается.
+    fn select_found(&mut self, fx: &mut Fx<Self>) {
+        let Some(shown) = self.shown_text().filter(|_| !self.find.found.is_empty()) else {
+            return;
+        };
+        let found = Arc::clone(&self.find.found);
+        let main = next(&found, self.at(), 0);
+        let spot = |&(line, start, end): &(usize, usize, usize)| {
+            let at = |column| Cursor { line, column };
+            (at(start), at(end))
+        };
+        let mut spots: Vec<_> = (found.iter().enumerate())
+            .filter(|&(index, _)| index != main)
+            .map(|(_, place)| spot(place))
+            .collect();
+        spots.push(spot(&found[main]));
+        self.close_find(fx);
+        fx.to(TextsMsg::Apply {
+            on: On::At {
+                path: shown.path,
+                revision: shown.revision,
+            },
+            command: Command::Carets(spots),
+            scroll: ScrollAfter::Reveal,
+        });
+    }
+}
+
+/// Замены вхождений строки `line` текста `snapshot`: места и тексты.
+fn swaps_in_line(
+    snapshot: &Snapshot,
+    (query, with): (&Query, &str),
+    line: usize,
+) -> Vec<(Cursor, Cursor, String)> {
+    let at = |column| Cursor { line, column };
+
+    (query.swaps(&snapshot.line(line), with).into_iter())
+        .map(|(start, end, swap)| (at(start), at(end), swap))
+        .collect()
 }
 
 #[cfg(test)]
@@ -452,7 +582,7 @@ mod tests {
         press(&mut app, "Esc");
         assert!(app.parts.search.found().is_empty());
         assert_eq!(cursor(&app).line, 3);
-        app.go_back_or_forward(true);
+        crate::app::tests::press(&mut app, "Alt+Left");
         assert_eq!(cursor(&app).line, 0);
     }
 
