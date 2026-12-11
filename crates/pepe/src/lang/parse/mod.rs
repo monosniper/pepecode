@@ -114,6 +114,9 @@ impl crate::app::Component for Parse {
                 self.forget_file(path);
                 fx.redraw();
             }
+            Fact::Saved { path, clean, .. } => {
+                crate::lang::syntax::follow::saved(&mut self.docs, path, *clean);
+            }
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
             Fact::Configured(settings, diff) if diff.languages => {
                 self.relanguage(&settings.languages, fx);

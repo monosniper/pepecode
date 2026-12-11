@@ -42,7 +42,7 @@ impl Parse {
     /// Повтор после сброса: копии сверяются с открытыми текстами - закрытые забыты, новые
     /// взяты, другой номер - разрыв.
     pub(super) fn resynced(&mut self, state: &TextsState, fx: &mut Fx<Self>) {
-        let (gone, fresh) = follow::resync(&self.docs, state);
+        let (gone, fresh) = follow::resync(&mut self.docs, state);
         for path in gone {
             self.forget_file(&path);
             fx.redraw();

@@ -133,7 +133,9 @@ impl crate::app::Component for super::Vcs {
         self.receive(msg, fx);
     }
 
-    /// Копии открытых текстов: авторы и изменённые строки едут за правками.
+    /// Копии открытых текстов: авторы и изменённые строки едут за правками. Записанный файл:
+    /// ответы git о нём устарели, состояния файлов - спросить скоро; авторы строк записанного
+    /// без правок - заново.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
@@ -141,6 +143,20 @@ impl crate::app::Component for super::Vcs {
         fx: &mut crate::app::Fx<Self>,
     ) {
         self.texts_fact(fact, fx);
+        let crate::app::Fact::Saved { path, clean, .. } = fact else {
+            return;
+        };
+        self.stale(Some(std::slice::from_ref(path)));
+        self.status_soon();
+        if *clean && self.repo {
+            let path = path.clone();
+            // мост: Т13
+            fx.legacy("авторы записанного", move |app| {
+                if let Some(index) = app.parts.panes.index_of(&path) {
+                    app.ask_blame(index);
+                }
+            });
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

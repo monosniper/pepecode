@@ -643,6 +643,12 @@ impl crate::app::Component for Servers {
                 synced.push(doc.path.clone());
             }
             Fact::Closed { path, .. } => self.close_file(path),
+            Fact::Saved { path, clean, .. } => {
+                if let Some(held) = self.docs.get_mut(path) {
+                    held.mark(!clean);
+                }
+                return;
+            }
             Fact::Resynced(state) => {
                 let gone: Vec<PathBuf> = (self.services.values())
                     .flat_map(|service| service.opened.keys())
@@ -658,7 +664,12 @@ impl crate::app::Component for Servers {
                     match known {
                         None => self.held(doc, None),
                         Some(known) if known != doc.revision => self.held(doc, Some(&[])),
-                        Some(_) => continue,
+                        Some(_) => {
+                            self.docs
+                                .entry(doc.path.clone())
+                                .and_modify(|held| held.mark(doc.dirty));
+                            continue;
+                        }
                     }
                     synced.push(doc.path.clone());
                 }

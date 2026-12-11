@@ -72,11 +72,21 @@ pub(crate) fn keep<'a>(
 }
 
 /// Повтор `state` после сброса у держателя копий `docs`: пути пропавших текстов (забыть) и
-/// тексты, которые взять заново (`true` - новый, `false` - другой номер, разрыв).
+/// тексты, которые взять заново (`true` - новый, `false` - другой номер, разрыв); у текстов с тем
+/// же номером - отметка правок из повтора.
 pub(crate) fn resync<'a>(
-    docs: &HashMap<PathBuf, Held>,
+    docs: &mut HashMap<PathBuf, Held>,
     state: &'a TextsState,
 ) -> (Vec<PathBuf>, Vec<(&'a Doc, bool)>) {
+    // Тот же номер: правки могли отметиться записью (`Saved`), факт о ней не дошёл.
+    for doc in state.docs.iter() {
+        if let Some(held) = docs
+            .get_mut(&doc.path)
+            .filter(|held| held.doc.revision == doc.revision)
+        {
+            held.mark(doc.dirty);
+        }
+    }
     let gone = (docs.keys())
         .filter(|path| !state.has(path))
         .cloned()
@@ -89,4 +99,12 @@ pub(crate) fn resync<'a>(
         .collect();
 
     (gone, fresh)
+}
+
+/// `Saved` у держателя копий `docs`: записанный текст `path` - без правок (`clean`) или с ними;
+/// номер текста тот же.
+pub(crate) fn saved(docs: &mut HashMap<PathBuf, Held>, path: &std::path::Path, clean: bool) {
+    if let Some(held) = docs.get_mut(path) {
+        held.mark(!clean);
+    }
 }

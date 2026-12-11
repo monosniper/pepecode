@@ -13,12 +13,13 @@
 | `Live` | `path: PathBuf, live: bool` (файл пишет чат: сверка его не трогает, issues И24) | Talk | C6, C31 |
 | `Write` | `jobs: Vec<(Snapshot, u64)>` (снимки и номера состояния - `Texts`: `Editor::snapshot` закрывает склейку набора) | Texts | C4 |
 | `Written` | `Vec<(PathBuf, Result<u64, SaveError>)>` (`lost` - отказ всех) | поток записи (свой) | C4 |
-| `WriteSettings` | `values, asker: Asker<Disk>` (ответ `DiskAnswer::SettingsWritten(Result<String, String>)`) | Config | C21 |
+| `WriteSettings` | `file: PathBuf, values, asker: Asker<Disk>` (`file` - файл настроек `Config`; ответ `DiskAnswer::SettingsWritten(Result<String, String>)`) | Config | C21 |
 | `SettingsDone` | `Result<String, String>` (`lost` - `Err`) | поток записи настроек (свой) | C21, C22 |
 | `Checked` | `path, revision: u64, outcome: DiskCheck` (`lost` - не приходит, сверка ничего не ждёт) | поток сверки (свой) | C6 |
 | `Read` | `path, revision: u64, read: Result<(Buffer, Option<Stamp>), String>, force: bool` (`lost` - `Err(ReadFailed)`) | поток перечитывания (свой) | C5, C6 |
 | `QuestionKey` | `Act` | Keymap (слой `Question`) | C5 |
 | `Answer` | `usize` (кнопка вопроса о файле) | Mouse (`Target::Modal` без слоя `Modal`) | C5 |
+| `Flush` | - (окно закрывается, потоки `JoinOnExit` дождались: задания очереди, которые не начались, пишутся сразу, без ответов) | цикл | C4, C5 |
 | `EncodingMenu` | - (меню "перечитать в / сохранить в" над кодировкой строки статуса) | Mouse | C4 |
 | `Answered` | `Ticket, Answer` (`Chosen`, `Pressed`, `Dismissed` - Popup: меню кодировок, знак вне кодировки, перечитать с потерей правок) | генерирует `components!` | C4, C5 |
 

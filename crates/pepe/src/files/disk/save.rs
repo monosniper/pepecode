@@ -1,69 +1,82 @@
-//! Запись файлов на диск: фоновый поток, временный файл рядом с исходным, отметка файла на
-//! диске, отказ затереть чужую правку и записать знак, которого нет в кодировке файла.
+//! Запись файлов на диск: фоновый поток очереди записей, временный файл рядом с исходным,
+//! отметка файла на диске, отказ затереть чужую правку и записать знак, которого нет в кодировке
+//! файла; запись значений в файл настроек.
 
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File},
     io::{self, BufWriter, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::atomic::{AtomicU64, Ordering},
-    thread::JoinHandle,
 };
 
 use pepe_core::Snapshot;
 
-use crate::infra::proxy::Proxy;
+use crate::app::Reply;
+use crate::config::settings;
+use crate::files::disk::{
+    Disk,
+    msg::{DiskMsg, SaveError},
+};
 use crate::text::Phrase;
 
 pub(crate) use crate::files::disk::msg::{Stamp, stamp};
 
 /// Файл к записи: текст, состояние текста в редакторе и отметка, с которой редактор знает файл.
-pub struct Job {
-    pub snapshot: Snapshot,
-    pub state: u64,
-    pub known: Option<Stamp>,
+pub(crate) struct Job {
+    pub(crate) snapshot: Snapshot,
+    pub(crate) state: u64,
+    pub(crate) known: Option<Stamp>,
 }
 
-/// Что присылает поток записи.
-pub enum SaveEvent {
-    /// Отметка записанного или отвергнутого файла.
-    Stamped(PathBuf, Option<Stamp>),
-    /// По каждому файлу: состояние редактора, попавшее на диск, либо отказ.
-    Saved(Vec<(PathBuf, Result<u64, SaveError>)>),
+/// Пишет файлы `jobs` в потоке очереди: отметку каждого записанного или отвергнутого файла
+/// присылает `Stamp`, итог всех - `Written`.
+pub(crate) fn write_files(jobs: Vec<Job>, reply: Reply<Disk>) {
+    let written = (jobs.into_iter())
+        .map(|job| {
+            let path = job.snapshot.path().to_owned();
+            let saved = save(&job);
+            let stamp = stamp(&path);
+            reply.send(DiskMsg::Stamp {
+                path: path.clone(),
+                stamp,
+            });
+
+            (path, saved)
+        })
+        .collect();
+    reply.last(DiskMsg::Written(written));
 }
 
-/// Почему файл не записан.
-#[derive(Debug, PartialEq)]
-pub enum SaveError {
-    /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
-    Changed,
-    /// Знака нет в кодировке файла: запись потеряла бы его.
-    Unencodable(char),
-    Failed(String),
-}
+/// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
+/// новый текст файла.
+pub(crate) fn write_settings(
+    path: &Path,
+    values: &[(String, Option<String>)],
+) -> Result<String, String> {
+    let read = crate::infra::util::read_regular(path, crate::infra::util::STATE);
+    let text = match read.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
+        read => read,
+    };
+    let written = text.and_then(|text| {
+        let text = values.iter().fold(text, |text, (key, value)| match value {
+            Some(value) => settings::set(&text, key, value),
+            None => settings::unset(&text, key),
+        });
+        path.parent().map_or(Ok(()), fs::create_dir_all)?;
+        replace(path, |writer| writer.write_all(text.as_bytes()))?;
 
-/// Пишет файлы `jobs` в фоновом потоке: отметку каждого записанного или отвергнутого файла
-/// присылает `StampRead`, итог всех - `Saved`.
-pub fn spawn(jobs: Vec<Job>, proxy: Proxy<SaveEvent>) -> JoinHandle<()> {
-    crate::infra::guard::spawn("запись файлов", move || {
-        let saved = (jobs.into_iter())
-            .map(|job| {
-                let path = job.snapshot.path().to_owned();
-                let saved = save(&job);
-                let _ = proxy.send_event(SaveEvent::Stamped(path.clone(), stamp(&path)));
+        Ok(text)
+    });
 
-                (path, saved)
-            })
-            .collect();
-        // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = proxy.send_event(SaveEvent::Saved(saved));
-    })
+    written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
 }
 
 /// Пишет файл задания и возвращает записанное состояние текста. Файл на диске не тот, что
 /// редактор читал или писал, или в кодировке файла нет знака текста - отказ: запись затёрла
 /// бы чужие изменения или потеряла бы знак; что делать, спрашивает вызывающий.
-fn save(job: &Job) -> Result<u64, SaveError> {
+pub(crate) fn save(job: &Job) -> Result<u64, SaveError> {
     let path = job.snapshot.path();
     let now = stamp(path);
     if now.is_some() && job.known.is_some() && now != job.known {
@@ -173,6 +186,25 @@ mod tests {
         names.sort();
 
         names
+    }
+
+    #[test]
+    fn settings_are_written_over_the_template() {
+        let dir = crate::infra::util::TempDir::new("tune");
+        let path = dir.join("settings.conf");
+        let values = [
+            ("theme".to_owned(), Some("forest".to_owned())),
+            ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
+        ];
+        let written = write_settings(&path, &values).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), written);
+        let (read, problems) = settings::parse(&written);
+        assert_eq!((read.theme_name.as_str(), problems), ("forest", Vec::new()));
+        assert!(read.keymap.changed(pepe_ui::keys::Act::EditDuplicate));
+        let reset = [("key.edit.duplicate".to_owned(), None)];
+        let written = write_settings(&path, &reset).unwrap();
+        assert!(!written.contains("key.edit.duplicate ="));
+        assert_eq!(settings::parse(&written).0.theme_name, "forest");
     }
 
     #[test]

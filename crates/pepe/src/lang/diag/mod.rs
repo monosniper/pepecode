@@ -136,7 +136,7 @@ impl crate::app::Component for Diag {
             Fact::Opened(doc) => self.changed(doc, &[], cx, fx),
             Fact::Edited { doc, changes } => self.changed(doc, changes, cx, fx),
             Fact::Resynced(state) => {
-                let (gone, fresh) = follow::resync(&self.docs, state);
+                let (gone, fresh) = follow::resync(&mut self.docs, state);
                 for path in gone {
                     self.closed(&path, fx);
                 }
@@ -145,6 +145,11 @@ impl crate::app::Component for Diag {
                 }
             }
             Fact::Closed { path, .. } => self.closed(path, fx),
+            // Записанный файл проверяется, когда набор затихнет.
+            Fact::Saved { path, clean, .. } => {
+                follow::saved(&mut self.docs, path, *clean);
+                self.check_soon(&cx.settings.checks, path, cx.now);
+            }
             Fact::Acted {
                 input: crate::app::InputKind::Key,
             } => self.problems.tip = None,

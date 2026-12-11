@@ -10,24 +10,19 @@ pub(crate) enum ConfigMsg {
     /// Размер кода на `step` пунктов крупнее или мельче (`None` - как у интерфейса): сразу в
     /// настройках, затем в файле.
     CodeSize { step: Option<i32> },
-    /// Текст файла настроек на диске: его записала или перечитала вкладка (до `Fact::Saved` и
-    /// `Fact::Edited` - Т4а, Т4б).
+    /// Текст файла настроек на диске: его перечитала вкладка (до `Fact::Edited` с разрывом -
+    /// Т4б).
     OnDisk(String),
-    /// Запись вкладок не идёт: отложенные значения пишутся (до очереди записей `Disk` - Т4а).
-    Write,
-    /// Ответ своего потока записи с этим номером: новый текст файла или ошибка (до очереди
-    /// `Disk` - Т4а).
-    Written(u64, Result<String, String>),
     /// Ответ потока чтения после сброса: число применений на его запуске и текст; `None` - не
     /// прочитан.
     Reread(u64, Option<String>),
-    /// Окно закрывается: отложенные значения пишутся сразу.
-    Flush,
+    /// Ответ очереди записей `Disk`: файл настроек записан.
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for ConfigMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(ConfigMsg::Answered(ticket, answer))
     }
 }
 

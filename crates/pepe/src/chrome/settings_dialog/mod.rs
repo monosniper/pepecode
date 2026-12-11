@@ -79,8 +79,6 @@ pub(crate) struct Setup {
     pub(crate) scroll: crate::editor::scroll::List,
     /// Карточки стилей подсветки и тема, для которой они собраны.
     pub(crate) style_cards: Option<(String, Vec<paint::Card>)>,
-    /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
-    pub(crate) save_after: Option<crate::guard::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
     pub(crate) needs: Option<Vec<crate::platform::environment::Requirement>>,
     /// Строки последнего отчёта о подключениях.
@@ -157,8 +155,6 @@ mod tests {
     fn closing_settings_keeps_the_typed_value_and_closes_the_field() {
         use crate::paint::Target;
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        // Запись в файл настроек ждёт идущей: значения остаются в очереди `Config`.
-        app.parts.config.hold_writes();
         let closes: [fn(&mut App); 4] = [
             |app| crate::app::tests::switch(app, 0),
             |app| app.setup_shortcut(false),

@@ -85,6 +85,16 @@ pub(crate) enum Fact {
     },
     /// Файл `path` не открылся.
     OpenFailed(#[expect(dead_code, reason = "путь читают Talk (Т12б), Search (Т11в)")] PathBuf),
+    /// Текст `path` записан в состоянии `state`; `clean` - правок после снимка нет.
+    Saved {
+        path: PathBuf,
+        #[expect(
+            dead_code,
+            reason = "номер состояния записанного держателям не нужен до Т4б"
+        )]
+        state: u64,
+        clean: bool,
+    },
     /// Повтор после сброса: все открытые тексты и курсор показанного.
     Resynced(TextsState),
     /// Показан текст `path` с клавишами, `other` - в другой панели; `covered` - основная

@@ -289,7 +289,14 @@ mod tests {
             row("b/Two.php:2", write),
             row("c/Two.php:3", read),
         ];
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Encoding(PathBuf::new()));
+        let mut menu = Menu::new(
+            (0.0, 0.0),
+            rows,
+            Kind::Acts {
+                acts: Vec::new(),
+                context: pepe_ui::keys::Context::Editor,
+            },
+        );
         menu.hidden = this;
         menu.refilter();
         assert_eq!(menu.origin, [1, 2]);
