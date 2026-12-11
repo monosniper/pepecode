@@ -31,7 +31,7 @@ impl App {
             job: self.job(),
             ..StatusLine::default()
         };
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return line;
         };
         let path = editor.buffer().path();

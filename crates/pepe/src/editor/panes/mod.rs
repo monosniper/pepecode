@@ -1,7 +1,8 @@
 //! Раскладка основной области: вкладки в общем ряду (вкладки левой панели - первыми), какая
 //! показана и принимает клавиши, панели и их доля, ряды полос вкладок и их прокрутка, протяжка
 //! вкладки, раскладка вкладок прошлого сеанса, куда идут клавиши - редактору или дереву.
-//! Тексты вкладок - у `Texts`: раскладке полос они приходят аргументом.
+//! Смена показанного - факт `Shown`. Тексты вкладок - у `Texts`: раскладке полос они приходят
+//! аргументом.
 
 use crate::app::ask::Never;
 use std::{
@@ -19,10 +20,12 @@ mod view;
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-use crate::app::{Fact, Fx};
+use crate::app::{Cx, Fact, Fx};
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
-use msg::{Closing, PanesMsg};
+use crate::history::msg::HistoryMsg;
+use crate::search::prompt::PromptKind;
+use msg::{Closing, Keys, PanesMsg, Pick};
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
 #[derive(Debug)]
@@ -53,6 +56,10 @@ pub(crate) struct Panes {
     pub(super) order_other: Option<PathBuf>,
     /// Клавиши у панели файлов, а не у редактора.
     pub(super) browsing: bool,
+    /// Показ из последнего факта `Shown`: показанная с клавишами и в другой панели.
+    announced: (Option<PathBuf>, Option<PathBuf>),
+    /// Показ сменился: ряды полосы на ближайшем кадре прокручиваются к показанной вкладке.
+    reveal: bool,
 }
 
 impl Default for Panes {
@@ -71,6 +78,8 @@ impl Default for Panes {
             order_cut: None,
             order_other: None,
             browsing: false,
+            announced: (None, None),
+            reveal: false,
         }
     }
 }
@@ -178,11 +187,6 @@ impl Panes {
         self.sides.aside.take_if(|aside| aside == path);
     }
 
-    /// Файл `path` просили в соседнюю панель; просьба снята.
-    pub(crate) fn take_aside(&mut self, path: &Path) -> bool {
-        self.sides.aside.take_if(|aside| aside == path).is_some()
-    }
-
     /// Новая вкладка файла `path`: в соседней панели, если её туда просили, иначе в своей, на
     /// месте из порядка прошлого сеанса. Номер вкладки.
     pub(crate) fn open_tab(&mut self, path: PathBuf) -> usize {
@@ -212,8 +216,9 @@ impl Panes {
     }
 
     /// Файл вкладки `index` переехал в `to`.
-    pub(crate) fn retarget(&mut self, index: usize, to: PathBuf) {
+    pub(crate) fn retarget(&mut self, index: usize, to: PathBuf, fx: &mut Fx<Self>) {
         self.tabs[index] = to;
+        self.announce(fx);
     }
 
     /// Вкладки прошлого сеанса открыты: его порядок больше не нужен.
@@ -255,9 +260,11 @@ impl Panes {
         closed
     }
 
+    /// Новая вкладка в конце ряда; показ - фактом `Shown` без мостов его получателей.
     #[cfg(test)]
-    pub(crate) fn push(&mut self, path: PathBuf) {
+    pub(crate) fn push(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         self.tabs.push(path);
+        self.publish(fx);
     }
 
     #[cfg(test)]
@@ -303,7 +310,7 @@ impl Panes {
 
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
     /// свою панель, показанные остаются показанными.
-    pub(crate) fn regroup(&mut self) {
+    pub(crate) fn regroup(&mut self, fx: &mut Fx<Self>) {
         let Some(cut) = self.order_cut else {
             return;
         };
@@ -325,6 +332,12 @@ impl Panes {
         self.sides.other = (other.and_then(|path| self.index_of(&path)))
             .filter(|index| span.contains(index))
             .unwrap_or(span.start);
+        self.announce(fx);
+    }
+
+    /// Ряды полосы прокрутить к показанной вкладке: показ сменился с прошлого кадра.
+    pub(crate) fn take_reveal(&mut self) -> bool {
+        std::mem::take(&mut self.reveal)
     }
 }
 
@@ -360,17 +373,124 @@ impl Panes {
         let Some(index) = self.index_of(path) else {
             return;
         };
-        let shown = |panes: &Panes| {
-            let path = |path: Option<&Path>| path.map(Path::to_owned);
-            (path(panes.shown()), path(panes.shown_other()))
-        };
-        let before = shown(self);
         self.remove_tab(index);
-        if shown(self) != before {
-            // мост: Т2а
-            fx.legacy("показ", |app| app.reset_for_shown_file());
-        }
+        self.announce(fx);
         fx.redraw();
+    }
+
+    /// Показанная с клавишами и в другой панели.
+    fn showing(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let path = |path: Option<&Path>| path.map(Path::to_owned);
+
+        (path(self.shown()), path(self.shown_other()))
+    }
+
+    /// Показ сменился с прошлого факта: `Shown`, ряды - к показанной вкладке на ближайшем кадре.
+    fn announce(&mut self, fx: &mut Fx<Self>) {
+        if !self.publish(fx) {
+            return;
+        }
+        // мост: Т11а
+        fx.legacy("поиск в файле", |app| {
+            if app.parts.prompt.asking(&[PromptKind::Find]) {
+                app.dismiss();
+            }
+        });
+        // мост: Т21в
+        fx.legacy("указатель", |app| {
+            app.parts.mouse.reset_for_shown_file();
+            let over = app.parts.mouse.over_bar();
+            app.parts.mouse.hover_bar(over);
+            app.update_cursor_icon();
+        });
+        // мост: Т13
+        fx.legacy("авторы строк", |app| app.blame_shown());
+        // мост: Т16в
+        fx.legacy("предпросмотр", |app| app.ask_preview());
+        fx.redraw();
+    }
+
+    /// Показ сменился с прошлого факта: `Shown`; `false` - не сменился.
+    fn publish(&mut self, fx: &mut Fx<Self>) -> bool {
+        let showing = self.showing();
+        if showing == self.announced {
+            return false;
+        }
+        let (path, other) = showing.clone();
+        self.announced = showing;
+        self.reveal = true;
+        // Экран настроек закрывает область сообщением `Cover` (C21).
+        fx.fact(Fact::Shown {
+            path,
+            other,
+            covered: false,
+        });
+
+        true
+    }
+
+    /// Клавиши уходят редактору (`Editor`) или дереву.
+    fn focus(&mut self, keys: Keys, fx: &mut Fx<Self>) {
+        if self.set_browsing(keys == Keys::Tree) {
+            // мост: Т25а
+            fx.legacy("мигание", |app| app.parts.blink.restart());
+            fx.redraw();
+        }
+    }
+
+    /// Вкладка по выбору `pick`; нет такой - `None`.
+    fn picked(&self, pick: Pick) -> Option<usize> {
+        match pick {
+            Pick::Path(path) => self.index_of(&path),
+            Pick::Cycle(step) => self.cycled(step),
+            Pick::Pane(right) => {
+                let other = self.sides.shown_other()?;
+                let here = self.sides.right(self.active);
+
+                (right != Some(here)).then_some(other)
+            }
+        }
+    }
+
+    /// Показывает вкладку `index`; `record` - уход с прежней пишется в историю. Клавиши уходят в
+    /// другую панель вместе с её рядами вкладок; показанный файл закрывает экран настроек.
+    fn show(&mut self, index: usize, record: bool, fx: &mut Fx<Self>) {
+        if record
+            && index != self.active
+            && let Some(from) = self.shown().map(Path::to_owned)
+        {
+            // мост: Т3б
+            fx.legacy("место ухода", move |app| {
+                if let Some(cursor) = app.parts.texts.get(&from).map(pepe_core::Editor::cursor) {
+                    app.send(HistoryMsg::Left(from, cursor));
+                }
+            });
+        }
+        self.focus_tab(index);
+        // мост: Т15в
+        fx.legacy("экран настроек", |app| app.close_setup());
+        self.reveal = true;
+        self.announce(fx);
+        fx.redraw();
+    }
+
+    /// Вкладка открытого текста `path`: просили в соседнюю панель, а она в панели клавиш -
+    /// переезжает; `show` - показывается.
+    fn put(&mut self, path: &Path, (aside, show, record): (bool, bool, bool), fx: &mut Fx<Self>) {
+        let Some(index) = self.index_of(path) else {
+            return;
+        };
+        if aside && self.sides.right(index) == self.sides.right(self.active) {
+            let carried = |sides: &mut Sides, tabs: &mut Vec<PathBuf>, active: &mut usize| {
+                sides.move_to_other_pane(tabs, active, index, None)
+            };
+            if self.rearrange(carried, fx) {
+                self.focus(Keys::Editor, fx);
+            }
+        }
+        if show && let Some(index) = self.index_of(path) {
+            self.show(index, record, fx);
+        }
     }
 }
 
@@ -379,8 +499,22 @@ impl crate::app::Component for Panes {
     type Msg = PanesMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
+            PanesMsg::Switch { pick, record } => {
+                if let Some(index) = self.picked(pick) {
+                    self.focus(Keys::Editor, fx);
+                    self.show(index, record, fx);
+                }
+            }
+            PanesMsg::Put {
+                path,
+                aside,
+                show,
+                record,
+                ..
+            } => self.put(&path, (aside, show, record), fx),
+            PanesMsg::Focus(keys) => self.focus(keys, fx),
             PanesMsg::Close(closing) => {
                 let paths = self.closing(closing);
                 if !paths.is_empty() {
@@ -390,7 +524,7 @@ impl crate::app::Component for Panes {
         }
     }
 
-    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         if let Fact::Closed { path, .. } = fact {
             self.closed(path, fx);
         }
@@ -404,18 +538,26 @@ impl crate::app::Component for Panes {
         false
     }
 
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
+    fn replay(&self, fx: &mut Fx<Self>) {
+        let (path, other) = self.showing();
+        fx.fact(Fact::Shown {
+            path,
+            other,
+            covered: false,
+        });
+    }
 
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         None
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
+    fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
 
-    /// Протяжка вкладки снята; вкладки и панели остаются.
+    /// Протяжка вкладки снята; вкладки и панели остаются, показ - тот, что повторит `replay`.
     fn reset_after_panic(&mut self) {
         self.drag = None;
         self.tab_animation = TabDragAnimation::default();
+        self.announced = self.showing();
     }
 }
 
@@ -470,7 +612,7 @@ mod tests {
         // Слева были a и b, справа c; показана a, в правой - c.
         (app.parts.panes.order_cut, app.parts.panes.order_other) = (Some(2), Some(path(&app, 0)));
         app.parts.panes.active = 1;
-        app.parts.panes.regroup();
+        app.within(|parts| &mut parts.panes, |panes, fx| panes.regroup(fx));
         assert_eq!(names(&app), ["a", "b", "c"]);
         assert_eq!(
             (
@@ -492,7 +634,7 @@ mod tests {
             (Some(1), 2, 0)
         );
         // Ctrl+Tab листает только свою панель.
-        app.cycle(1);
+        app.pick_tab(msg::Pick::Cycle(1));
         assert_eq!(app.parts.panes.active, 1);
         // Закрыта последняя вкладка левой панели: панель одна.
         app.send(TextsMsg::Drop(vec![path(&app, 0)]));
@@ -526,7 +668,7 @@ mod tests {
         };
         // Бросок b на правую половину редактора и перенос b клавишами - одно состояние.
         let mut dropped = with_tabs(&["a", "b", "c"]);
-        dropped.activate(1);
+        crate::app::tests::switch(&mut dropped, 1);
         dropped.parts.panes.drag = Some(TabDrag {
             index: 1,
             from: (0.0, 0.0),
@@ -537,7 +679,7 @@ mod tests {
         dropped.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
         dropped.drop_dragged_tab();
         let mut carried = with_tabs(&["a", "b", "c"]);
-        carried.activate(1);
+        crate::app::tests::switch(&mut carried, 1);
         carried.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
         carried.move_tab_to_other_pane(1, Some(true));
         assert_eq!(state(&dropped), state(&carried));
@@ -586,7 +728,7 @@ mod tests {
         };
         let before = (names(&app), sides(&app));
         for right in [true, false, false, true, true] {
-            app.focus_pane(Some(right));
+            app.pick_tab(msg::Pick::Pane(Some(right)));
             assert_eq!(app.parts.panes.sides.right(app.parts.panes.active), right);
             let halves = crate::frame::derive::halves(&app.parts);
             assert_eq!(halves.map(|halves| halves.right), Some(right));
@@ -610,7 +752,7 @@ mod tests {
     fn any_tab_switch_gives_the_keys_to_the_editor() {
         let mut app = with_tabs(&["a", "b"]);
         app.focus(true);
-        app.cycle(1);
+        app.pick_tab(msg::Pick::Cycle(1));
         assert_eq!(
             (app.parts.panes.active, app.parts.panes.browsing()),
             (1, false)

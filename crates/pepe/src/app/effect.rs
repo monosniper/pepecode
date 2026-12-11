@@ -18,7 +18,7 @@ use super::component::{Component, Listed, Mark, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     config::{msg::SettingsDiff, settings::Settings},
-    editor::texts::msg::Placement,
+    editor::texts::msg::{Caret, Placement},
     layout::msg::Split,
     search::prompt::Hit,
     search::prompt::PromptKind,
@@ -67,12 +67,29 @@ impl Drop for Outlet {
 /// Факт: отправитель сообщает о своём состоянии всем (plan.md 3.2, 3.11).
 #[derive(Debug)]
 pub(crate) enum Fact {
+    /// Курсор, выделение и видимые строки показанного текста.
+    #[expect(
+        dead_code,
+        reason = "курсор читают History, Hints, Search, Nav, Diag, Vcs (Т3б)"
+    )]
+    Caret(Caret),
     /// Текст `path` закрыт; `dir_still_open` - в его каталоге есть другой открытый текст,
     /// `placement` - место в нём для следующего открытия.
     Closed {
         path: PathBuf,
         dir_still_open: bool,
         placement: Option<Placement>,
+    },
+    /// Показан текст `path` с клавишами, `other` - в другой панели; `covered` - основная
+    /// область закрыта экраном настроек.
+    Shown {
+        path: Option<PathBuf>,
+        other: Option<PathBuf>,
+        #[expect(
+            dead_code,
+            reason = "правку под экраном настроек отклоняет Texts (Т3б)"
+        )]
+        covered: bool,
     },
     /// Открыт проект с этим корнем.
     #[expect(dead_code, reason = "корень читают получатели ProjectOpened (Т14а)")]

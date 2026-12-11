@@ -209,7 +209,7 @@ impl App {
 
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
-        let editor = self.parts.texts.at(self.parts.panes.shown())?;
+        let editor = self.parts.texts.shown()?;
         let disk = self.parts.disk.disk(editor.buffer().path())?;
 
         let name = editor
@@ -239,7 +239,7 @@ impl App {
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.
     pub(crate) fn answer(&mut self, button: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let path = editor.buffer().path().to_owned();

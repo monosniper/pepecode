@@ -9,7 +9,7 @@ use super::{
     Panes, SHARE_MIN, Sides,
     tab_drag::{GLIDE_STEP, Strip, TabDrop, ease},
 };
-use crate::paint;
+use crate::{app::Fx, paint};
 
 /// Указатель в окне.
 type Point = (f64, f64);
@@ -22,6 +22,7 @@ impl Panes {
     pub(crate) fn rearrange(
         &mut self,
         step: impl FnOnce(&mut Sides, &mut Vec<PathBuf>, &mut usize) -> bool,
+        fx: &mut Fx<Self>,
     ) -> bool {
         let ghost = (self.tab_animation.ghost)
             .and_then(|(index, at)| Some((self.tabs.get(index)?.clone(), at)));
@@ -31,6 +32,8 @@ impl Panes {
         let ghost = ghost.and_then(|(path, at)| Some((self.index_of(&path)?, at)));
         self.tab_animation.shifts.fill((0.0, 0.0));
         self.tab_animation.ghost = ghost;
+        self.reveal = true;
+        self.announce(fx);
 
         true
     }
@@ -252,13 +255,15 @@ mod tests {
 
     #[test]
     fn ghost_follows_its_tab_through_a_rearrangement() {
-        let mut tabs = tabs(&["a.rs", "b.rs", "c.rs"]);
+        let mut tabs = crate::app::component::Slot::new(tabs(&["a.rs", "b.rs", "c.rs"]));
         tabs.tab_animation.ghost = Some((0, (1.0, 2.0)));
         tabs.tab_animation.shifts = vec![(3.0, 0.0); 3];
-        assert!(tabs.rearrange(|_, list, _| {
+        let rotate = |_: &mut Sides, list: &mut Vec<PathBuf>, _: &mut usize| {
             list.rotate_left(1);
             true
-        }));
+        };
+        let moved = tabs.attempt(|tabs, fx| tabs.rearrange(rotate, fx));
+        assert!(moved.is_ok_and(|(moved, _)| moved));
         assert_eq!(tabs.tab_animation.ghost, Some((2, (1.0, 2.0))));
         assert!(
             tabs.tab_animation
@@ -266,7 +271,8 @@ mod tests {
                 .iter()
                 .all(|&shift| shift == (0.0, 0.0))
         );
-        assert!(!tabs.rearrange(|_, _, _| false));
+        let kept = tabs.attempt(|tabs, fx| tabs.rearrange(|_, _, _| false, fx));
+        assert!(kept.is_ok_and(|(moved, _)| !moved));
     }
 
     #[test]

@@ -14,7 +14,9 @@ use crate::{
     app::screen,
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::{commands::ScrollAfter, texts::msg::TextsMsg},
+    editor::{
+        commands::ScrollAfter, jump::JumpOptions, panes::msg::PanesMsg, texts::msg::TextsMsg,
+    },
     frame::derive,
     infra::answers,
     keymap::pressed::Pressed,
@@ -237,7 +239,7 @@ impl App {
         self.end_peek(true);
         self.dismiss();
         match aside {
-            true => self.go_aside(path, Some(place), false),
+            true => self.go_to(path, Some(place), JumpOptions::aside(false)),
             false => self.go(path, Some(place)),
         }
     }
@@ -261,13 +263,14 @@ impl App {
         if let Some(under) = peek.temporary.filter(|_| !keep) {
             self.send(TextsMsg::DropClean { under });
         }
-        match peek
-            .from
-            .as_ref()
-            .and_then(|path| self.parts.panes.index_of(path))
-        {
-            Some(index) => self.show_tab(index),
-            None => self.reset_for_shown_file(),
+        if let Some(path) = peek.from {
+            self.send(PanesMsg::Put {
+                path,
+                aside: false,
+                peek: false,
+                show: true,
+                record: false,
+            });
         }
     }
 
@@ -284,8 +287,14 @@ impl App {
             self.send(TextsMsg::DropClean { under });
         }
         match self.parts.panes.index_of(&path) {
-            Some(index) => {
-                self.show_tab(index);
+            Some(_) => {
+                self.send(PanesMsg::Put {
+                    path,
+                    aside: false,
+                    peek: true,
+                    show: true,
+                    record: false,
+                });
                 self.place_peek();
             }
             None => {
@@ -319,16 +328,13 @@ impl App {
             ScrollAfter::Stay,
         );
         let rows = self.peek_rows() as f64;
-        if let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) {
+        if let Some(editor) = self.parts.texts.shown() {
             let row = editor.row_at(start) as f64;
             let (top, left) = (editor.top(), editor.left());
-            self.parts.texts.apply(
-                self.parts.panes.shown(),
-                Command::Scroll(row - (rows / 3.0).floor() - top),
-            );
-            self.parts
-                .texts
-                .apply(self.parts.panes.shown(), Command::Shift(-left));
+            let scroll = Command::Scroll(row - (rows / 3.0).floor() - top);
+            for command in [scroll, Command::Shift(-left)] {
+                let _ = (self.parts.texts).run(command, ScrollAfter::Stay, None, &mut self.painter);
+            }
         }
         self.redraw();
     }
@@ -394,7 +400,7 @@ impl App {
             )?
             .1;
             let peek = self.painter.hits().find(Target::Peek)?.rect;
-            let editor = self.parts.texts.at(self.parts.panes.shown())?;
+            let editor = self.parts.texts.shown()?;
             let (x, y) = (
                 self.parts.mouse.window().x - f64::from(peek.left),
                 self.parts.mouse.window().y - f64::from(peek.top),

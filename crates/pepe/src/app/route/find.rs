@@ -40,15 +40,11 @@ impl App {
     }
 
     pub(crate) fn search_file(&mut self) {
-        if self.parts.prompt.line().is_none()
-            || self.parts.texts.at(self.parts.panes.shown()).is_none()
-        {
+        if self.parts.prompt.line().is_none() || self.parts.texts.shown().is_none() {
             return;
         }
         let (id, searched) = self.parts.search.next_search();
-        let (Some(query), Some(editor)) =
-            (self.query(), self.parts.texts.at(self.parts.panes.shown()))
-        else {
+        let (Some(query), Some(editor)) = (self.query(), self.parts.texts.shown()) else {
             self.parts.search.clear_found();
             return;
         };
@@ -109,7 +105,7 @@ impl App {
     /// по кругу.
     pub(crate) fn jump(&mut self, step: isize) {
         let (Some(editor), false) = (
-            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.texts.shown(),
             self.parts.search.found().is_empty(),
         ) else {
             return;
@@ -126,7 +122,7 @@ impl App {
     /// ближайшем от курсора; строка поиска закрывается.
     pub(crate) fn select_found(&mut self) {
         let (Some(editor), false) = (
-            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.texts.shown(),
             self.parts.search.found().is_empty(),
         ) else {
             return;
@@ -177,7 +173,7 @@ impl App {
         let start = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .and_then(|editor| editor.selection());
         let at = start.and_then(|(start, _)| {
             let at = (start.line, start.column);
@@ -235,12 +231,7 @@ impl App {
     /// а вхождения найдены в нынешнем тексте показанной вкладки.
     pub(crate) fn swap_query(&mut self) -> Option<(pepe_core::Query, String)> {
         let with = self.parts.prompt.line()?.with()?.to_owned();
-        let revision = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())?
-            .buffer()
-            .revision();
+        let revision = self.parts.texts.shown()?.buffer().revision();
         if revision != self.parts.search.found_in() || !self.editable() {
             return None;
         }
@@ -258,10 +249,7 @@ impl App {
             return;
         };
         let (line, start, end) = self.parts.search.found()[at];
-        let mut swaps =
-            self.parts
-                .texts
-                .swaps_in_line(self.parts.panes.shown(), (&query, &with), line);
+        let mut swaps = self.parts.texts.swaps_in_line((&query, &with), line);
         swaps.retain(|(from, to, _)| (from.column, to.column) == (start, end));
         if self.apply(Command::Replace(swaps), ScrollAfter::Reveal) {
             self.seek();
@@ -282,11 +270,7 @@ impl App {
             .collect();
         lines.dedup();
         let mut swaps: Vec<_> = (lines.into_iter())
-            .flat_map(|line| {
-                self.parts
-                    .texts
-                    .swaps_in_line(self.parts.panes.shown(), (&query, &with), line)
-            })
+            .flat_map(|line| self.parts.texts.swaps_in_line((&query, &with), line))
             .collect();
         swaps.reverse();
         let count = swaps.len();

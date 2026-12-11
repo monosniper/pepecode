@@ -13,7 +13,7 @@ use crate::{
             clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
             route, shortcut,
         },
-        panes::msg::{Closing, PanesMsg},
+        panes::msg::{Closing, PanesMsg, Pick},
     },
     frame::derive,
     keymap::pressed::Pressed,
@@ -126,11 +126,11 @@ impl App {
                 _ => None,
             };
             if let Some(right) = right {
-                return self.focus_pane(Some(right));
+                return self.pick_tab(Pick::Pane(Some(right)));
             }
         }
         if ctrl && *key == Key::Named(NamedKey::Tab) {
-            return self.cycle(if shift { -1 } else { 1 });
+            return self.pick_tab(Pick::Cycle(if shift { -1 } else { 1 }));
         }
         if self.parts.chrome.setup_shown() {
             return self.setup_key(pressed);
@@ -340,10 +340,7 @@ impl App {
 impl App {
     /// Ctrl+C, Ctrl+X и Ctrl+V.
     pub(crate) fn exchange(&mut self, letter: char) {
-        let (true, Some(editor)) = (
-            self.parts.board.ready(),
-            self.parts.texts.at(self.parts.panes.shown()),
-        ) else {
+        let (true, Some(editor)) = (self.parts.board.ready(), self.parts.texts.shown()) else {
             return;
         };
         match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
@@ -381,7 +378,7 @@ impl App {
     /// строка единственного курсора выделяется.
     pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
         self.parts.board.copy_lines(text);
-        match (cut, self.parts.texts.at(self.parts.panes.shown())) {
+        match (cut, self.parts.texts.shown()) {
             (true, _) => self.apply_silently(Command::CutLine, ScrollAfter::Reveal),
             (false, Some(editor)) if editor.caret_count() == 1 => {
                 self.select_line(editor.cursor().line)
@@ -410,7 +407,7 @@ impl App {
             // Ответ, которого никто не ждёт.
             None => return,
         };
-        let now = self.parts.texts.at(self.parts.panes.shown()).map(place);
+        let now = self.parts.texts.shown().map(place);
         match pasted {
             // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
             // вслепую, а найденные вхождения устарели бы.
@@ -442,12 +439,7 @@ impl App {
             || self.parts.busy.opening()
             || self.parts.panes.browsing()
             || self.parts.prompt.listing();
-        let Some(editor) = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .filter(|_| !busy)
-        else {
+        let Some(editor) = self.parts.texts.shown().filter(|_| !busy) else {
             return false;
         };
         let (ctrl, alt, shift) = (

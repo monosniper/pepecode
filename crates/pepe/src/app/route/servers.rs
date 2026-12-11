@@ -107,7 +107,7 @@ impl App {
                 self.serve(&command, module);
                 // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
                 // после правки - о месте курсора.
-                let shown = (self.parts.texts.at(self.parts.panes.shown()))
+                let shown = (self.parts.texts.shown())
                     .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
                 let wish = self
                     .parts

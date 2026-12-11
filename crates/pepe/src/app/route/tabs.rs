@@ -11,15 +11,13 @@ use crate::{
     chrome::status::BackgroundWork,
     config::settings,
     editor::{
-        panes::msg::{Closing, PanesMsg},
+        panes::msg::{Closing, PanesMsg, Pick},
         tabs::{Answer, create, read_frame, read_view, tab_row, tab_top},
         texts::msg::TextsMsg,
     },
     files::disk::save::stamp,
-    frame::derive,
     frame::derive::{layout, other_layout, scale},
     paint,
-    search::prompt::PromptKind,
     text::{Text, t},
     viewers::ViewKind,
 };
@@ -43,8 +41,15 @@ impl App {
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
         self.parts.search.loaded(&path);
-        if let Some(index) = self.parts.panes.index_of(&path) {
-            return self.activate(index);
+        if self.parts.panes.index_of(&path).is_some() {
+            let record = self.records();
+            return self.send(PanesMsg::Put {
+                path,
+                aside: false,
+                peek: false,
+                show: true,
+                record,
+            });
         }
         self.begin(BackgroundWork::Opening);
         let video = ViewKind::of(&path) == ViewKind::Video;
@@ -178,10 +183,14 @@ impl App {
         }
         // Переход по истории и вкладки сеанса в историю не пишутся.
         let path = self.parts.panes[index].to_owned();
-        match self.parts.history.unskip(&path) {
-            true => self.show_tab(index),
-            false => self.activate(index),
-        }
+        let record = !self.parts.history.unskip(&path) && self.records();
+        self.send(PanesMsg::Put {
+            path,
+            aside: false,
+            peek: false,
+            show: true,
+            record,
+        });
         self.place_caret_at_target();
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
@@ -191,47 +200,17 @@ impl App {
         // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
         // была показана.
         if let Some(shown) = self.parts.panes.resumed_index() {
-            self.show_tab(shown);
+            self.send(PanesMsg::Put {
+                path: self.parts.panes[shown].to_owned(),
+                aside: false,
+                peek: false,
+                show: true,
+                record: false,
+            });
         }
-        self.parts.panes.regroup();
+        self.within(|parts| &mut parts.panes, |panes, fx| panes.regroup(fx));
         if !self.parts.busy.opening() {
             self.parts.panes.forget_resume();
-        }
-    }
-
-    pub(crate) fn activate(&mut self, index: usize) {
-        if index != self.parts.panes.active() {
-            self.trace();
-        }
-        self.show_tab(index);
-    }
-
-    /// Пользователь выбрал вкладку `index` (Ctrl+Tab, щелчок, Ctrl+1/2, переход): она
-    /// показывается, клавиши уходят редактору, раскладка следует за панелью.
-    pub(crate) fn switch_tab(&mut self, index: usize) {
-        self.focus(false);
-        self.activate(index);
-        self.arrange();
-    }
-
-    /// Показывает вкладку `index`, не записывая уход с прежней в историю переходов. Клавиши
-    /// уходят в другую панель вместе с её рядами вкладок: прокрутка и число рядов каждой панели
-    /// остаются при ней, раскладка - сразу по новой панели.
-    pub(crate) fn show_tab(&mut self, index: usize) {
-        if self.parts.panes.focus_tab(index)
-            && let Some(halves) = derive::halves(&self.parts)
-        {
-            self.painter.side(halves.right);
-        }
-        // Показанный файл закрывает настройки.
-        self.close_setup();
-        self.reset_for_shown_file();
-    }
-
-    /// Следующая (`step` 1) или предыдущая (-1) вкладка своей панели по кругу.
-    pub(crate) fn cycle(&mut self, step: isize) {
-        if let Some(index) = self.parts.panes.cycled(step) {
-            self.switch_tab(index);
         }
     }
 
@@ -252,28 +231,6 @@ impl App {
         if !clean.is_empty() {
             self.send(TextsMsg::Drop(clean));
         }
-    }
-
-    /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
-    pub(crate) fn reset_for_shown_file(&mut self) {
-        self.parts.texts.stop_scrolling();
-        self.parts.mouse.reset_for_shown_file();
-        // Поиск в прежнем файле закрывается вместе с его подсветкой.
-        if self.parts.prompt.asking(&[PromptKind::Find]) {
-            self.dismiss();
-        }
-        self.parts.guard.acted();
-        self.parts.texts.shown_changed(self.parts.panes.shown());
-        let over = self.parts.mouse.over_bar();
-        self.parts.mouse.hover_bar(over);
-        self.update_cursor_icon();
-        self.painter.forget_rows();
-        self.blame_shown();
-        self.ask_preview();
-
-        self.slide_tabs(0, true);
-        self.parts.blink.restart();
-        self.redraw();
     }
 
     /// Раскладывает вкладки по рядам под ширину окна и прокручивает ряды своей панели на `shift`;
@@ -335,7 +292,9 @@ impl App {
                     .map_or((at.0 as f32, at.1 as f32), |hit| {
                         (hit.rect.left, hit.rect.top as f32)
                     });
-                self.switch_tab(index);
+                if let Some(path) = self.parts.panes.get(index).map(Path::to_owned) {
+                    self.pick_tab(Pick::Path(path));
+                }
                 let index = self.parts.panes.active();
                 self.parts
                     .panes

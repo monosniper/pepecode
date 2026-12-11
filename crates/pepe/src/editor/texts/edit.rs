@@ -27,17 +27,17 @@ pub(crate) struct Applied {
 pub(crate) type Room = (f32, usize, usize);
 
 impl Texts {
-    /// Команда `command` показанному тексту `shown`; область просмотра ведётся за курсором по
-    /// `follow` в области `room` (`None` - окна нет, вид не следует).
+    /// Команда `command` показанному тексту; область просмотра ведётся за курсором по `follow`
+    /// в области `room` (`None` - окна нет, вид не следует).
     pub(crate) fn run(
         &mut self,
-        shown: Option<&Path>,
         command: Command,
         follow: ScrollAfter,
         room: Option<Room>,
         painter: &mut paint::Painter,
     ) -> Applied {
-        let Some(editor) = self.at_mut(shown) else {
+        let shown = self.shown.clone();
+        let Some(editor) = self.at_mut(shown.as_deref()) else {
             return Applied::default();
         };
         let (before, caret) = (editor.state(), editor.cursor());

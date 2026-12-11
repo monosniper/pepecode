@@ -1,4 +1,4 @@
-//! Сообщения `Panes`: закрытие вкладок.
+//! Сообщения `Panes`: показ, клавиши, закрытие вкладок.
 
 use std::path::PathBuf;
 
@@ -7,8 +7,41 @@ use crate::app::ask::{Message, Ticket};
 /// Сообщение раскладке вкладок и панелей.
 #[derive(Debug)]
 pub(crate) enum PanesMsg {
+    /// Пользователь выбрал вкладку: она показывается, клавиши уходят редактору; `record` -
+    /// уход с прежней пишется в историю.
+    Switch { pick: Pick, record: bool },
+    /// Вкладка открытого текста `path`: `aside`, а она в панели клавиш - переезжает в соседнюю;
+    /// `show` - показать; `record` - уход с прежней пишется в историю.
+    Put {
+        path: PathBuf,
+        aside: bool,
+        #[expect(dead_code, reason = "вкладка предпросмотра поиска - Т11в")]
+        peek: bool,
+        show: bool,
+        record: bool,
+    },
+    /// Куда идут клавиши.
+    Focus(Keys),
     /// Закрыть вкладки: какие - решает `Panes`, тексты закрывает `Texts`.
     Close(Closing),
+}
+
+/// Какую вкладку показать.
+#[derive(Debug)]
+pub(crate) enum Pick {
+    /// Вкладку файла.
+    Path(PathBuf),
+    /// Следующую своей панели по кругу (`-1` - предыдущую).
+    Cycle(isize),
+    /// Показанную другой панели; `Some(right)` - только если она справа (слева).
+    Pane(Option<bool>),
+}
+
+/// Кому клавиши.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Keys {
+    Editor,
+    Tree,
 }
 
 /// Какие вкладки закрыть.

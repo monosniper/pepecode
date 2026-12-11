@@ -13,6 +13,7 @@ use crate::{
         keys::{MenuKey, MenuStep},
     },
     editor::commands::ScrollAfter,
+    editor::jump::JumpOptions,
     editor::panes::msg::{Closing, PanesMsg},
     frame::derive::layout,
     keymap::pressed::Pressed,
@@ -154,7 +155,7 @@ impl App {
             return;
         }
         let text = |editor: &&pepe_core::Editor| editor.buffer().is_supported();
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()).filter(text) else {
+        let Some(editor) = self.parts.texts.shown().filter(text) else {
             return;
         };
         let lone = !editor.has_selection() && editor.caret_count() == 1;
@@ -170,7 +171,7 @@ impl App {
         self.focus(false);
         // Без выделения вырезать и копировать нечего, в неправимой вкладке нечего вырезать
         // и некуда вставить: этих строк в меню нет.
-        let shown = self.parts.texts.at(self.parts.panes.shown());
+        let shown = self.parts.texts.shown();
         let selected = shown.is_some_and(|editor| editor.has_selection());
         let many = shown.is_some_and(|editor| editor.caret_count() > 1);
         let editable = self.editable();
@@ -377,7 +378,7 @@ impl App {
             Kind::Places { mut places, .. } if item < places.len() => {
                 let (file, place) = places.swap_remove(item);
                 match aside {
-                    true => self.go_aside(file, Some(place), true),
+                    true => self.go_to(file, Some(place), JumpOptions::aside(true)),
                     false => self.go_served(file, place),
                 }
             }

@@ -32,13 +32,7 @@ impl App {
         )?;
         let at = (self.parts.mouse.at().x, y);
 
-        (self.painter).locate(
-            at.0,
-            at.1,
-            area.height,
-            scale,
-            self.parts.texts.at(self.parts.panes.shown())?,
-        )
+        (self.painter).locate(at.0, at.1, area.height, scale, self.parts.texts.shown()?)
     }
 
     /// Нажатие кнопки мыши: курсор под указатель, с Shift - с выделением; второе нажатие
@@ -109,7 +103,7 @@ impl App {
     /// наследниками ведёт к их методам; знак у интерфейса или его метода показывает
     /// реализации; знак свёртки и плашка сворачивают и разворачивают код. `true` - нажатие им.
     pub(crate) fn sign_click(&mut self) -> bool {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return false;
         };
         let decor = self.signs(editor);
@@ -131,7 +125,7 @@ impl App {
 
     /// Знак у метода строки `line`: список методов родителя или наследников.
     fn method_sign_click(&mut self, line: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let parsed = self.parts.lang.text_facts(editor.buffer().path());
@@ -196,7 +190,7 @@ impl App {
 
     /// Выделяет строку `line` целиком; курсор встаёт в её конец.
     pub(crate) fn select_line(&mut self, line: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let end = Cursor {
@@ -231,13 +225,7 @@ impl App {
             self.parts.mouse.at(),
         );
 
-        (self.painter).cell(
-            at.x,
-            at.y,
-            area.height,
-            scale,
-            self.parts.texts.at(self.parts.panes.shown())?,
-        )
+        (self.painter).cell(at.x, at.y, area.height, scale, self.parts.texts.shown()?)
     }
 }
 

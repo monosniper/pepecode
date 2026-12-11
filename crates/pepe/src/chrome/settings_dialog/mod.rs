@@ -161,7 +161,7 @@ mod tests {
         // Запись в файл настроек ждёт идущей: значения остаются в очереди `Config`.
         app.parts.config.hold_writes();
         let closes: [fn(&mut App); 4] = [
-            |app| app.show_tab(0),
+            |app| crate::app::tests::switch(app, 0),
             |app| app.setup_shortcut(false),
             |app| app.setup_key(&pressed("Esc")),
             |app| {

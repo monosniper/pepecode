@@ -309,7 +309,10 @@ impl App {
             self.parts.lang.forget_checked_file(&path);
             self.remap_problems(&path);
             self.parts.texts.retarget(&path, moved.clone());
-            self.parts.panes.retarget(index, moved);
+            self.within(
+                |parts| &mut parts.panes,
+                |panes, fx| panes.retarget(index, moved, fx),
+            );
             self.text_changed(index);
             self.ask_blame(index);
             self.ask_diff(index);

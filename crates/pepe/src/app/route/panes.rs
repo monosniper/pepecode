@@ -2,8 +2,6 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::Cursor;
-
 use crate::{
     app::{App, screen},
     editor::panes::{
@@ -15,19 +13,6 @@ use crate::{
 };
 
 impl App {
-    /// Клавиши переходят к другой панели редактора; `right` - только к правой или левой.
-    pub(crate) fn focus_pane(&mut self, right: Option<bool>) {
-        let Some(other) = self.parts.panes.sides().shown_other() else {
-            return;
-        };
-        if right
-            .is_some_and(|right| right == self.parts.panes.sides().right(self.parts.panes.active()))
-        {
-            return;
-        }
-        self.switch_tab(other);
-    }
-
     /// Переносит вкладку `index` в другую панель (`to` - в правую или левую, `None` - в
     /// соседнюю); клавиши переходят к ней.
     pub(crate) fn move_tab_to_other_pane(&mut self, index: usize, to: Option<bool>) {
@@ -42,49 +27,16 @@ impl App {
         &mut self,
         step: impl FnOnce(&mut Sides, &mut Vec<PathBuf>, &mut usize) -> bool,
     ) -> bool {
-        if !self.parts.panes.rearrange(step) {
+        let moved = self.command(
+            |parts| &mut parts.panes,
+            |panes, fx| panes.rearrange(step, fx),
+        );
+        if moved != Some(true) {
             return false;
         }
         self.focus(false);
-        self.reset_for_shown_file();
-        self.arrange();
 
         true
-    }
-
-    /// Показывает файл `path` в соседней панели с курсором на месте `place` (`utf16` - место из
-    /// ответа языкового сервера): открытый в той же панели переезжает, ещё не открытый встанет
-    /// в соседнюю, когда прочитается.
-    pub(crate) fn go_aside(&mut self, path: PathBuf, place: Option<Cursor>, utf16: bool) {
-        let how = crate::editor::jump::JumpOptions {
-            utf16,
-            aside: true,
-            skip_history: false,
-        };
-        self.go_to(path, place, how);
-    }
-
-    /// Файл `path` уже открыт во вкладке `index`: если его просили в соседнюю панель, а он в той
-    /// же, где клавиши, - вкладка переезжает. Номер вкладки после этого.
-    pub(crate) fn aside_open(&mut self, index: usize) -> usize {
-        let path = self.parts.panes[index].to_owned();
-        let asked = self.parts.panes.take_aside(&path);
-        if asked
-            && self.parts.panes.sides().right(index)
-                == self.parts.panes.sides().right(self.parts.panes.active())
-        {
-            self.move_tab_to_other_pane(index, None);
-        }
-
-        self.parts.panes.index_of(&path).unwrap_or(index)
-    }
-
-    /// Раскладка вслед за сменой показанной вкладки или панели: колонки, предпросмотр, ряды
-    /// вкладок и место под указателем.
-    pub(crate) fn arrange(&mut self) {
-        self.derive();
-        self.point();
-        self.update_cursor_icon();
     }
 
     /// Граница между панелями ведёт к точке `x` окна.
@@ -173,11 +125,8 @@ impl App {
         let Some((index, right, slot, targeted)) = self.parts.panes.dropped() else {
             return;
         };
-        let moved = targeted
-            && self
-                .move_tab(|panes, tabs, active| panes.drop_tab(tabs, active, index, right, slot));
-        if !moved {
-            self.arrange();
+        if targeted {
+            self.move_tab(|panes, tabs, active| panes.drop_tab(tabs, active, index, right, slot));
         }
         self.redraw();
     }
@@ -190,7 +139,6 @@ impl App {
             .take_tab_drag()
             .is_some_and(|drag| drag.moving)
         {
-            self.arrange();
             self.redraw();
         }
     }

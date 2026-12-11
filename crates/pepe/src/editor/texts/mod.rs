@@ -1,6 +1,6 @@
 //! Открытые тексты: редакторы файлов вкладок, прокрутка текста и её доезды, угасание полосы
-//! прокрутки, перенос строк. Какая вкладка где стоит и какая показана - `Panes`: команды о
-//! показанном тексте получают его путь аргументом.
+//! прокрутки, перенос строк. Какая вкладка где стоит и какая показана - `Panes`: показанные
+//! тексты - копия его факта `Shown`.
 
 use crate::app::ask::Never;
 use std::{
@@ -12,10 +12,12 @@ use std::{
 
 use pepe_core::{Command, Editor};
 
-use crate::app::{Fact, Fx};
+use crate::app::{Cx, Fact, Fx};
+use crate::editor::panes::msg::{Keys, PanesMsg};
 use crate::editor::scroll::Scroller;
 use crate::guard::msg::GuardMsg;
-use msg::{Placement, TextsMsg};
+use crate::history::msg::HistoryMsg;
+use msg::{Aim, Caret, CaretCause, How, Placement, TextsMsg};
 
 mod edit;
 pub(crate) mod msg;
@@ -43,6 +45,9 @@ pub(crate) struct Texts {
     pub(super) fade_due: Option<Instant>,
     /// Переносятся ли строки текстов, у которых перенос переключали.
     pub(super) wrapped: HashMap<PathBuf, bool>,
+    /// Показанный текст с клавишами и в другой панели - копия `Shown`.
+    shown: Option<PathBuf>,
+    other: Option<PathBuf>,
 }
 
 impl Default for Texts {
@@ -56,6 +61,8 @@ impl Default for Texts {
             scrolled: None,
             fade_due: None,
             wrapped: HashMap::new(),
+            shown: None,
+            other: None,
         }
     }
 }
@@ -89,6 +96,11 @@ impl Texts {
     /// Текст файла `path`, если путь есть и текст открыт.
     pub(crate) fn at(&self, path: Option<&Path>) -> Option<&Editor> {
         self.get(path?)
+    }
+
+    /// Показанный текст с клавишами.
+    pub(crate) fn shown(&self) -> Option<&Editor> {
+        self.get(self.shown.as_deref()?)
     }
 
     pub(crate) fn at_mut(&mut self, path: Option<&Path>) -> Option<&mut Editor> {
@@ -136,10 +148,13 @@ impl Texts {
             .is_some_and(|editor| editor.apply(command))
     }
 
-    /// Файл текста `from` переехал в `to`: текст и прокрутка, которая его листала, идут за ним.
+    /// Файл текста `from` переехал в `to`: текст, прокрутка, которая его листала, и показ идут
+    /// за ним.
     pub(crate) fn retarget(&mut self, from: &Path, to: PathBuf) {
-        if self.scroll_target.as_deref() == Some(from) {
-            self.scroll_target = Some(to.clone());
+        for path in [&mut self.scroll_target, &mut self.shown, &mut self.other] {
+            if path.as_deref() == Some(from) {
+                *path = Some(to.clone());
+            }
         }
         self.apply(Some(from), Command::Retarget(to));
     }
@@ -148,14 +163,13 @@ impl Texts {
         self.iter().any(Editor::is_dirty)
     }
 
-    /// Замены вхождений строки `line` текста `shown`: места и тексты.
+    /// Замены вхождений строки `line` показанного текста: места и тексты.
     pub(crate) fn swaps_in_line(
         &self,
-        shown: Option<&Path>,
         (query, with): (&pepe_core::Query, &str),
         line: usize,
     ) -> Vec<(pepe_core::Cursor, pepe_core::Cursor, String)> {
-        let Some(editor) = self.at(shown) else {
+        let Some(editor) = self.shown() else {
             return Vec::new();
         };
         let buffer = editor.buffer();
@@ -216,6 +230,92 @@ impl Texts {
     }
 }
 
+impl Texts {
+    /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору;
+    /// открытый показывается вкладкой, курсор встаёт на `at`.
+    fn open(&mut self, path: PathBuf, at: Option<Aim>, how: How, fx: &mut Fx<Self>) {
+        if how.record
+            && let Some(editor) = self.shown()
+        {
+            let from = editor.buffer().path().to_owned();
+            fx.to(HistoryMsg::Left(from, editor.cursor()));
+        }
+        fx.to(PanesMsg::Focus(Keys::Editor));
+        if self.get(&path).is_none() {
+            // мост: Т2б
+            fx.legacy("открытие", move |app| app.load_aimed(path, at, how));
+            return;
+        }
+        fx.to(PanesMsg::Put {
+            path: path.clone(),
+            aside: how.aside,
+            peek: how.peek,
+            show: true,
+            record: false,
+        });
+        if let Some(aim) = at {
+            // мост: Т2б
+            fx.legacy("курсор на цель", move |app| {
+                app.put_aimed(&path, aim)
+            });
+        }
+    }
+
+    /// Показ сменился (`Shown`): копия; другой показанный текст - доезды стоят, прокрутка полосы
+    /// считается от него, его курсор - факт `Caret`.
+    fn shown_changed(
+        &mut self,
+        shown: &Option<PathBuf>,
+        other: &Option<PathBuf>,
+        cx: &Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        if (&self.shown, &self.other) == (shown, other) {
+            return;
+        }
+        let moved = self.shown != *shown;
+        (self.shown, self.other) = (shown.clone(), other.clone());
+        self.stop_scrolling();
+        if !moved {
+            return;
+        }
+        self.seen_top = self.shown().map_or(0.0, Editor::top);
+        self.scrolled = None;
+        if let Some(caret) = self.caret(cx, CaretCause::Command) {
+            fx.fact(Fact::Caret(caret));
+        }
+    }
+
+    /// Курсор показанного текста и видимые строки обеих панелей.
+    fn caret(&self, cx: &Cx, cause: CaretCause) -> Option<Caret> {
+        let editor = self.shown()?;
+        let scale = cx.geometry.scale as f32;
+        let line = cx.measure.line_height(scale).max(1);
+        let visible = |editor: &Editor, height: usize| {
+            let end = editor.rows().saturating_sub(1);
+            let first = (editor.top().max(0.0) as usize).min(end);
+            let last = (first + (height / line).max(1) - 1).min(end);
+
+            editor.line_at(first)..editor.line_at(last) + 1
+        };
+        let other = (self.other.as_deref())
+            .and_then(|path| self.get(path))
+            .zip(cx.geometry.pane.1)
+            .map(|(editor, pane)| visible(editor, pane.height));
+
+        Some(Caret {
+            path: editor.buffer().path().to_owned(),
+            revision: editor.buffer().revision(),
+            caret: editor.cursor(),
+            selection: editor.selection(),
+            visible: visible(editor, cx.geometry.pane.0.height),
+            other_visible: other,
+            cause,
+            peek: false,
+        })
+    }
+}
+
 /// Имя срока в трассе.
 const FADE_DEADLINE: &str = "угасание полосы прокрутки";
 
@@ -224,8 +324,9 @@ impl crate::app::Component for Texts {
     type Msg = TextsMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
+            TextsMsg::Open { path, at, how } => self.open(path, at, how, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
             TextsMsg::Drop(paths) => {
                 for path in &paths {
@@ -245,12 +346,10 @@ impl crate::app::Component for Texts {
         }
     }
 
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if let Fact::Shown { path, other, .. } = fact {
+            self.shown_changed(path, other, cx, fx);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

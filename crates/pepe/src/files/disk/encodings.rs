@@ -33,11 +33,8 @@ pub(crate) mod tests {
         let path = dir.join(name);
         fs::write(&path, bytes).unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.parts.panes.push(
-            app.parts
-                .texts
-                .push(pepe_core::Editor::new(Buffer::open(&path).unwrap())),
-        );
+        let editor = pepe_core::Editor::new(Buffer::open(&path).unwrap());
+        crate::app::tests::add_tab(&mut app, editor);
 
         (dir, app, events)
     }

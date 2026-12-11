@@ -36,7 +36,7 @@ const HEIGHT: u32 = 900;
 fn frame(app: &mut App) -> (Vec<u32>, Vec<Drawn>) {
     let mut pixels = Vec::new();
     for _ in 0..2 {
-        app.arrange();
+        app.derive();
         app.draw_to(&mut pixels).unwrap();
         app.point();
         app.update_cursor_icon();
@@ -176,7 +176,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
     let mut tabs = names.to_vec();
     tabs.push(far.to_str().unwrap());
     let (_dir, mut app, _events) = project(1600, &names, &tabs, "x\n");
-    app.switch_tab(0);
+    crate::app::tests::switch(&mut app, 0);
     let (_, list) = frame(&mut app);
     let list = in_tabs(&app, &list);
     let plain = drawn::text_color(&list, "own.rs").unwrap();
@@ -196,7 +196,7 @@ fn three_tab_rows_fill_in_order_and_the_shown_tab_has_its_sheet_in_any_row() {
     let background = color(&app, "background");
     let mut rows_seen = Vec::new();
     for shown in [0, 5, 10] {
-        app.switch_tab(shown);
+        crate::app::tests::switch(&mut app, shown);
         let (_, list) = frame(&mut app);
         let places: Vec<Place> = (0..names.len())
             .map(|at| hit(&app, Target::Tab(at, false)))

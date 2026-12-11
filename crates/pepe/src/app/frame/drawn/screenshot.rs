@@ -102,7 +102,7 @@ fn screenshot() {
     }
     app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
     let shown = app.parts.panes.index_of(&root.join(TABS[0])).unwrap();
-    app.switch_tab(shown);
+    crate::app::tests::switch(&mut app, shown);
     let buffer = app.parts.texts[&app.parts.panes[shown]].buffer();
     let load = (0..buffer.line_count())
         .find(|&line| {

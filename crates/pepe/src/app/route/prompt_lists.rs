@@ -7,6 +7,7 @@ use winit::keyboard::Key;
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
+    editor::jump::JumpOptions,
     frame::derive,
     paint,
     search::{
@@ -267,7 +268,7 @@ impl App {
             self.dismiss();
         }
         match file {
-            Some((path, place)) if aside => self.go_aside(path, place, false),
+            Some((path, place)) if aside => self.go_to(path, place, JumpOptions::aside(false)),
             Some((path, place)) => self.go(path, place),
             None => {}
         }

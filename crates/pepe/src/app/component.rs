@@ -137,7 +137,6 @@ pub(crate) struct Cx<'a> {
     )]
     pub(crate) split: Split,
     pub(crate) geometry: Geometry,
-    #[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
     pub(crate) measure: Measure<'a>,
 }
 

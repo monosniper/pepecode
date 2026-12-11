@@ -60,18 +60,13 @@ impl App {
     /// Подсказка о переходе для кадра: текст и место у курсора показанной вкладки.
     pub(crate) fn told_at(&mut self) -> Option<(Cow<'static, str>, (f64, f64))> {
         let text = self.parts.lang.nav_hint()?.text.clone();
-        let cursor = self.parts.texts.at(self.parts.panes.shown())?.cursor();
+        let cursor = self.parts.texts.shown()?.cursor();
 
         Some((text, self.spot(cursor)?))
     }
 
     pub(crate) fn define(&mut self, method: Places, at: Spot) {
-        if let Some(cursor) = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .map(pepe_core::Editor::cursor)
-        {
+        if let Some(cursor) = self.parts.texts.shown().map(pepe_core::Editor::cursor) {
             self.define_at(method, at, cursor);
         }
     }
@@ -79,7 +74,7 @@ impl App {
     /// Спрашивает у языкового сервера места определения, реализации или использования того,
     /// что стоит в месте `from` показанного файла; курсор остаётся на своём месте.
     pub(crate) fn define_at(&mut self, method: Places, at: Spot, from: Cursor) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let language = self
@@ -122,7 +117,7 @@ impl App {
     /// (`textDocument/hover`); ответ приходит событием `Reply`. Сервер, который не готов или
     /// ещё сканирует проект, не спрашивается.
     pub(crate) fn ask_info(&mut self, word: crate::lang::hover::WordSpan) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let Some(language) = self
@@ -144,7 +139,7 @@ impl App {
     /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
     /// отвечает и во время полной индексации проекта, а она идёт минутами.
     pub(crate) fn ask_completion(&mut self) -> bool {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return false;
         };
         let Some(language) = self.language(self.parts.panes.active()) else {
@@ -164,7 +159,7 @@ impl App {
         word: (usize, usize, usize),
         found: bool,
     ) {
-        let editor = self.parts.texts.at(self.parts.panes.shown());
+        let editor = self.parts.texts.shown();
         let same = editor.is_some_and(|editor| {
             editor.buffer().path() == file && editor.buffer().revision() == revision
         });
@@ -188,7 +183,7 @@ impl App {
         answer: Result<Vec<(PathBuf, usize, usize)>, String>,
     ) {
         self.rest();
-        let editor = self.parts.texts.at(self.parts.panes.shown());
+        let editor = self.parts.texts.shown();
         if editor.is_none_or(|editor| {
             editor.buffer().path() != file || editor.buffer().revision() != revision
         }) {
@@ -204,7 +199,7 @@ impl App {
         if self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .is_some_and(|editor| constructs(editor, from))
         {
             places.truncate(1);
@@ -257,7 +252,7 @@ impl App {
 impl App {
     /// Слово в месте `cursor` показанной вкладки: имя, о местах которого спрашивали.
     pub(crate) fn word_at(&self, cursor: Cursor) -> String {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return String::new();
         };
         let buffer = editor.buffer();
@@ -297,7 +292,7 @@ impl App {
     /// к определению.
     /// Часть пространства имён PHP под курсором открывает в дереве свой каталог.
     pub(crate) fn follow_link(&mut self) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let cursor = editor.cursor();
@@ -333,11 +328,7 @@ impl App {
 
     /// Ссылка под указателем с Ctrl (`held`) подчёркивается; `true` - ссылка есть.
     fn point_url(&mut self, held: bool) -> bool {
-        let editor = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .filter(|_| held);
+        let editor = self.parts.texts.shown().filter(|_| held);
         let url = editor.and_then(|editor| {
             let cursor = self.pointed(self.parts.mouse.at().y)?;
             let ((start, end), address) = link_at(editor, cursor)?;
@@ -367,11 +358,7 @@ impl App {
 
     /// Слово под указателем с Ctrl (`held`) проверяется у сервера: есть определение - ссылка.
     fn point_word(&mut self, held: bool) {
-        let editor = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .filter(|_| held);
+        let editor = self.parts.texts.shown().filter(|_| held);
         let word = editor.and_then(|editor| {
             let cursor = self.pointed(self.parts.mouse.at().y)?;
             let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
@@ -389,8 +376,7 @@ impl App {
             self.update_cursor_icon();
             self.redraw();
         }
-        let (Some(word), Some(editor)) = (word, self.parts.texts.at(self.parts.panes.shown()))
-        else {
+        let (Some(word), Some(editor)) = (word, self.parts.texts.shown()) else {
             return;
         };
         let Some(language) = self
@@ -444,23 +430,18 @@ impl App {
         else {
             return Some(LinkTarget::Page(link.url.clone()));
         };
-        let from = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .and_then(|editor| {
-                let buffer = editor.buffer();
-                let docs = &self.parts.lang.text_facts(buffer.path())?.docs;
-                let block = docs.blocks.iter().find(|block| block.head == head)?;
-                let lines =
-                    (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
-                let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
+        let from = self.parts.texts.shown().and_then(|editor| {
+            let buffer = editor.buffer();
+            let docs = &self.parts.lang.text_facts(buffer.path())?.docs;
+            let block = docs.blocks.iter().find(|block| block.head == head)?;
+            let lines = (head..=block.last).map(|line| buffer.line(line, 0..buffer.line_len(line)));
+            let (line, column) = crate::lang::docblock::reference_at(lines, &link.url)?;
 
-                Some(Cursor {
-                    line: head + line,
-                    column,
-                })
-            });
+            Some(Cursor {
+                line: head + line,
+                column,
+            })
+        });
 
         Some(from.map_or(LinkTarget::Lost, LinkTarget::Code))
     }

@@ -119,7 +119,7 @@ pub(super) fn panel(
     parts: &ReadOnlyOwners,
 ) {
     let (scale, files) = (sheet.scale, parts.files);
-    let editor = parts.texts.at(parts.panes.shown());
+    let editor = parts.texts.shown();
     paint_panel(
         painter,
         (&mut *sheet.pixels.frame, sheet.pixels.stride, &sheet.layout),

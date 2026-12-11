@@ -73,12 +73,7 @@ impl App {
     /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
     /// Скрытые вкладки ждут показа.
     pub(crate) fn ask_preview(&mut self) {
-        let Some(buffer) = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .map(pepe_core::Editor::buffer)
-        else {
+        let Some(buffer) = self.parts.texts.shown().map(pepe_core::Editor::buffer) else {
             return;
         };
         let path = buffer.path();
@@ -201,7 +196,7 @@ impl App {
         let Some(editor) = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .filter(|editor| editor.selection().is_none() && editor.buffer().is_supported())
         else {
             return self.close_completion();
@@ -237,7 +232,7 @@ impl App {
         revision: u64,
         result: Option<CompletionResponse>,
     ) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         // Ответ о тексте, который с тех пор правили, устарел: на новый текст уже спросили.
@@ -339,7 +334,7 @@ impl App {
         let Some(item) = completing.items.get(row.unwrap_or(menu.picked)) else {
             return;
         };
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let Some(insertion) = insertion(editor, &completing, item) else {

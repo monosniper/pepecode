@@ -22,7 +22,7 @@ impl App {
         let text = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         if (ask == PromptKind::Find && !text)
             || (ask != PromptKind::Find && !self.parts.files.has_project())
@@ -30,7 +30,7 @@ impl App {
             return;
         }
         // Поиск начинается с выделенного текста, если он в одну строку.
-        let selected = (self.parts.texts.at(self.parts.panes.shown()))
+        let selected = (self.parts.texts.shown())
             .filter(|_| matches!(ask, PromptKind::Find | PromptKind::Grep))
             .and_then(one_line_selection);
         // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное

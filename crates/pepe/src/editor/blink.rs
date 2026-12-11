@@ -82,12 +82,16 @@ impl crate::app::Component for Blink {
         msg.never()
     }
 
+    /// Показан другой текст: курсор мигает заново.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         _: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Shown { .. } = fact {
+            self.restart();
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -118,6 +122,22 @@ impl crate::app::Component for Blink {
 mod tests {
     use super::*;
     use crate::app::Component;
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+
+    #[test]
+    fn reset_after_panic_on_shown_keeps_the_focus() {
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Blink, Step::Fact("Shown"));
+            h.key("Ctrl+Tab");
+        };
+        let h = scenario!(
+            Blink,
+            scene: |s: Scene| s.project(&[("a.txt", "а"), ("b.txt", "б")]).open("a.txt").open("b.txt"),
+            steps: fall,
+        );
+        assert!(h.view::<Blink>().visible());
+        h.copies_agree();
+    }
 
     #[test]
     fn caret_blinks_only_in_a_focused_window() {

@@ -12,6 +12,7 @@ mod editor;
 mod files;
 mod frame;
 mod guard;
+mod history;
 mod keymap;
 mod lang;
 mod layout;

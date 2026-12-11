@@ -52,7 +52,7 @@ pub(crate) fn scale(parts: &Parts, screen: impl Into<Screen>) -> f32 {
 pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout {
     let screen = screen.into();
     let (split, scale) = (parts.layout.split(), scale(parts, screen));
-    let shown = parts.texts.at(parts.panes.shown());
+    let shown = parts.texts.shown();
     let blame = match git_facts::authors(&parts.review, shown, &parts.lang) {
         Some(_) => split.blame_width,
         None => 0.0,
@@ -130,7 +130,7 @@ pub(crate) fn halves(parts: &Parts) -> Option<paint::PaneSplit> {
 /// Справа от редактора - предпросмотр: он включён, показан файл Markdown, таблица или SVG и нет
 /// окошка поиска по проекту.
 pub(crate) fn previewed(parts: &Parts) -> bool {
-    let shown = parts.texts.at(parts.panes.shown());
+    let shown = parts.texts.shown();
 
     parts.viewers.preview_shown()
         && shown.is_some_and(|editor| preview::has(editor.buffer().path()))
@@ -159,8 +159,7 @@ pub(crate) fn language(parts: &Parts, index: usize) -> Option<Language> {
 /// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
 /// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
 pub(crate) fn caret_drawn(parts: &Parts) -> bool {
-    let text =
-        (parts.texts.at(parts.panes.shown())).is_some_and(|editor| editor.buffer().is_supported());
+    let text = (parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
 
     text && !parts.panes.browsing()
         && !parts.chrome.setup_shown()

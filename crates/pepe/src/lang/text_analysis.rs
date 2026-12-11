@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(app.parts.lang.text_facts[&path].method_marks[0].line, 4);
         let authors = crate::lang::git_facts::authors(
             &app.parts.review,
-            app.parts.texts.at(app.parts.panes.shown()),
+            app.parts.texts.shown(),
             &app.parts.lang,
         )
         .expect("авторы сдвинуты, а не сняты");

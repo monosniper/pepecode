@@ -343,7 +343,7 @@ impl App {
 impl App {
     /// PDF показанной вкладки.
     pub(crate) fn shown_pdf(&self) -> Option<&PdfView> {
-        let editor = self.parts.texts.at(self.parts.panes.shown())?;
+        let editor = self.parts.texts.shown()?;
 
         self.parts.viewers.pdf(editor.buffer().path())
     }

@@ -25,12 +25,7 @@ impl App {
         (method, name, question): (Places, String, u64),
         at: Spot,
     ) {
-        let Some(cursor) = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .map(pepe_core::Editor::cursor)
-        else {
+        let Some(cursor) = self.parts.texts.shown().map(pepe_core::Editor::cursor) else {
             return;
         };
         let Some((x, y)) = self.spot(cursor) else {
@@ -108,7 +103,7 @@ impl App {
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (screen, editor) = (
             crate::app::screen(&self.surface)?,
-            self.parts.texts.at(self.parts.panes.shown())?,
+            self.parts.texts.shown()?,
         );
         let scale = scale(&self.parts, screen);
         let column = editor.row_column(cursor) as f64 - editor.left();
