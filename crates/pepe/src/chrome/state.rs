@@ -200,7 +200,26 @@ impl crate::app::Component for Chrome {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        use crate::app::{Layer, Layers};
+        let mut layers = Layers::default();
+        let on = |layers: Layers, on: bool, layer| if on { layers.with(layer) } else { layers };
+        if let Some(menu) = &self.menu {
+            layers = on(layers, menu.completing(), Layer::Completion);
+            layers = on(layers, !menu.completing(), Layer::Menu);
+        }
+        layers = on(layers, self.modal.is_some(), Layer::Modal);
+        layers = on(layers, self.setup.shown.is_some(), Layer::Setup);
+        if self.keys_shown() && self.modal.is_none() {
+            let keys = &self.setup.keys;
+            let taking = keys.recording() || keys.by_press().is_some() || keys.popup().is_some();
+            layers = layers.with(if taking {
+                Layer::KeysRecording
+            } else {
+                Layer::Keys
+            });
+        }
+
+        layers
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

@@ -102,9 +102,72 @@ pub(crate) enum Fact {
     /// Сменилась хранимая раскладка окна.
     #[expect(dead_code, reason = "раскладку читают получатели Laid (Т17б)")]
     Laid(Split),
+    /// Пользователь что-то сделал: нажал клавишу, кнопку, повернул колесо, сдвинул указатель.
+    Acted { input: InputKind },
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
     Reset(Part),
+}
+
+/// Слой ввода компонента (plan.md 3.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layer {
+    Drag,
+    KeysRecording,
+    Modal,
+    Permit,
+    Menu,
+    Completion,
+    Question,
+    Keys,
+    Setup,
+    Prompt,
+    PromptList,
+    Peek,
+    Search,
+    Signature,
+    Overloads,
+    Carets,
+    Opening,
+    Welcome,
+    Tree,
+    Viewer,
+    Editor,
+}
+
+/// Набор активных слоёв.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Layers(u32);
+
+impl Layers {
+    pub(crate) fn with(self, layer: Layer) -> Layers {
+        Layers(self.0 | 1 << layer as u32)
+    }
+
+    /// С `layer`, если `on`.
+    pub(crate) fn when(self, on: bool, layer: Layer) -> Layers {
+        if on { self.with(layer) } else { self }
+    }
+
+    pub(crate) fn join(self, other: Layers) -> Layers {
+        Layers(self.0 | other.0)
+    }
+
+    pub(crate) fn has(self, layer: Layer) -> bool {
+        self.0 & 1 << layer as u32 != 0
+    }
+}
+
+/// Вид ввода, о котором говорит `Fact::Acted`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputKind {
+    Key,
+    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
+    Button,
+    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
+    Wheel,
+    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
+    Move,
 }
 
 /// Кому факт: всем или только одному (повтор состояния сброшенному держателю).

@@ -3,8 +3,7 @@
 
 use pepe_core::is_word;
 
-use pepe_ui::keys::Mods;
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::{Act, Mods};
 
 use crate::search::fuzzy::byte;
 
@@ -225,63 +224,61 @@ impl Field {
         }
     }
 
-    /// Клавиша `key` с набранным `text`, буквой сочетания `letter` и зажатыми `mods`:
-    /// стрелки, Home и End (с Ctrl - по словам, с Shift - выделяя), Backspace и Delete (с
-    /// Ctrl - слово), Ctrl+A, Ctrl+Z, Ctrl+Shift+Z и Ctrl+Y, ввод текста; Ctrl+C, Ctrl+X,
-    /// Ctrl+V - решает владелец буфера обмена.
-    pub(crate) fn key(
-        &mut self,
-        key: &Key,
-        text: Option<&str>,
-        letter: Option<char>,
-        mods: Mods,
-    ) -> KeyOutcome {
-        let ctrl = mods.has(Mods::CTRL);
-        let step = match key {
-            Key::Named(NamedKey::ArrowLeft) if ctrl => Some(CursorMove::WordLeft),
-            Key::Named(NamedKey::ArrowLeft) => Some(CursorMove::Left),
-            Key::Named(NamedKey::ArrowRight) if ctrl => Some(CursorMove::WordRight),
-            Key::Named(NamedKey::ArrowRight) => Some(CursorMove::Right),
-            Key::Named(NamedKey::Home) => Some(CursorMove::Home),
-            Key::Named(NamedKey::End) => Some(CursorMove::End),
+    /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
+    /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
+    /// вырезание и вставку решает владелец буфера обмена.
+    pub(crate) fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> KeyOutcome {
+        let step = match act {
+            Some(Act::CaretLeft | Act::CaretLeftSelect) => Some(CursorMove::Left),
+            Some(Act::CaretRight | Act::CaretRightSelect) => Some(CursorMove::Right),
+            Some(Act::CaretWordLeft | Act::CaretWordLeftSelect) => Some(CursorMove::WordLeft),
+            Some(Act::CaretWordRight | Act::CaretWordRightSelect) => Some(CursorMove::WordRight),
+            Some(Act::CaretLineStart | Act::CaretLineStartSelect) => Some(CursorMove::Home),
+            Some(Act::CaretLineEnd | Act::CaretLineEndSelect) => Some(CursorMove::End),
             _ => None,
         };
         if let Some(step) = step {
             self.go(step, mods.has(Mods::SHIFT));
             return KeyOutcome::Moved;
         }
-        match (key, text) {
-            (Key::Named(NamedKey::Backspace), _) => self.edit(Some(Run::Erase(true)), |field| {
-                field.delete_chars(true, ctrl)
-            }),
-            (Key::Named(NamedKey::Delete), _) => self.edit(Some(Run::Erase(false)), |field| {
-                field.delete_chars(false, ctrl)
-            }),
-            _ if ctrl => {
-                return match letter {
-                    Some('a') => {
-                        self.select_all();
-                        KeyOutcome::Moved
-                    }
-                    Some(letter @ ('z' | 'y')) => {
-                        match self.undo_or_redo(letter == 'z' && !mods.has(Mods::SHIFT)) {
-                            true => KeyOutcome::Edited,
-                            false => KeyOutcome::Moved,
-                        }
-                    }
-                    Some(letter @ ('c' | 'x')) => KeyOutcome::Copy(letter == 'x'),
-                    Some('v') => KeyOutcome::Paste,
-                    _ => KeyOutcome::Passed,
+        match act {
+            Some(act @ (Act::EditBackspace | Act::EditDeleteWordLeft)) => {
+                let word = act == Act::EditDeleteWordLeft;
+                self.edit(Some(Run::Erase(true)), |field| {
+                    field.delete_chars(true, word)
+                })
+            }
+            Some(act @ (Act::EditDelete | Act::EditDeleteWordRight)) => {
+                let word = act == Act::EditDeleteWordRight;
+                self.edit(Some(Run::Erase(false)), |field| {
+                    field.delete_chars(false, word)
+                })
+            }
+            Some(Act::EditSelectAll) => {
+                self.select_all();
+                return KeyOutcome::Moved;
+            }
+            Some(act @ (Act::EditUndo | Act::EditRedo)) => {
+                return match self.undo_or_redo(act == Act::EditUndo) {
+                    true => KeyOutcome::Edited,
+                    false => KeyOutcome::Moved,
                 };
             }
-            (_, Some(text))
-                if !mods.has(Mods::ALT)
-                    && !mods.has(Mods::SUPER)
-                    && !text.chars().any(char::is_control) =>
-            {
-                self.edit(Some(Run::Type), |field| field.put(text))
+            Some(act @ (Act::EditCopy | Act::EditCut)) => {
+                return KeyOutcome::Copy(act == Act::EditCut);
             }
-            _ => return KeyOutcome::Passed,
+            Some(Act::EditPaste) => return KeyOutcome::Paste,
+            _ if mods.has(Mods::CTRL) => return KeyOutcome::Passed,
+            _ => match text {
+                Some(text)
+                    if !mods.has(Mods::ALT)
+                        && !mods.has(Mods::SUPER)
+                        && !text.chars().any(char::is_control) =>
+                {
+                    self.edit(Some(Run::Type), |field| field.put(text))
+                }
+                _ => return KeyOutcome::Passed,
+            },
         }
 
         KeyOutcome::Edited
@@ -332,6 +329,15 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pepe_ui::keys::Context;
+
+    /// Нажатие `stroke` в поле строки ввода, как его видит раскладка по умолчанию.
+    fn key(field: &mut Field, stroke: &str) -> KeyOutcome {
+        let pressed = crate::keymap::pressed::press::pressed(stroke);
+        let act = (pressed.stroke())
+            .and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &[Context::Prompt]));
+        field.key(act, pressed.text.as_deref(), pressed.mods)
+    }
 
     #[test]
     fn step_aside_from_a_selection_lands_on_its_edge() {
@@ -415,61 +421,27 @@ mod tests {
 
     #[test]
     fn keys_move_select_and_edit() {
-        let none = Mods::NONE;
-        let (ctrl, shift) = (Mods::CTRL, Mods::SHIFT);
-        let named = Key::Named;
         let mut field = Field::new("раз два".into());
-        let key = |field: &mut Field, key: Key, modifiers| field.key(&key, None, None, modifiers);
-        assert_eq!(
-            key(&mut field, named(NamedKey::Home), none),
-            KeyOutcome::Moved
-        );
-        assert_eq!(
-            key(&mut field, named(NamedKey::ArrowRight), ctrl.with(shift)),
-            KeyOutcome::Moved
-        );
+        assert_eq!(key(&mut field, "Home"), KeyOutcome::Moved);
+        assert_eq!(key(&mut field, "Ctrl+Shift+Right"), KeyOutcome::Moved);
         assert_eq!(field.selected_text().as_deref(), Some("раз"));
-        assert_eq!(
-            key(&mut field, named(NamedKey::Delete), none),
-            KeyOutcome::Edited
-        );
+        assert_eq!(key(&mut field, "Delete"), KeyOutcome::Edited);
         assert_eq!(field.text, " два");
-        key(&mut field, named(NamedKey::End), none);
-        assert_eq!(
-            key(&mut field, named(NamedKey::Backspace), ctrl),
-            KeyOutcome::Edited
-        );
+        key(&mut field, "End");
+        assert_eq!(key(&mut field, "Ctrl+Backspace"), KeyOutcome::Edited);
         assert_eq!(field.text, " ");
-        key(&mut field, named(NamedKey::ArrowLeft), shift);
+        key(&mut field, "Shift+Left");
         assert_eq!(field.selection(), Some((0, 1)));
-        assert_eq!(
-            field.key(&Key::Character("ж".into()), Some("ж"), None, none),
-            KeyOutcome::Edited
-        );
+        assert_eq!(field.key(None, Some("ж"), Mods::NONE), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("ж", 1));
-        let letter = |field: &mut Field, letter: char| {
-            field.key(
-                &Key::Character(letter.to_string().into()),
-                None,
-                Some(letter),
-                ctrl,
-            )
-        };
-        assert_eq!(letter(&mut field, 'a'), KeyOutcome::Moved);
+        assert_eq!(key(&mut field, "Ctrl+A"), KeyOutcome::Moved);
         assert_eq!(field.selection(), Some((0, 1)));
-        assert_eq!(letter(&mut field, 'c'), KeyOutcome::Copy(false));
-        assert_eq!(letter(&mut field, 'x'), KeyOutcome::Copy(true));
-        assert_eq!(letter(&mut field, 'v'), KeyOutcome::Paste);
-        assert_eq!(letter(&mut field, 'q'), KeyOutcome::Passed);
+        assert_eq!(key(&mut field, "Ctrl+C"), KeyOutcome::Copy(false));
+        assert_eq!(key(&mut field, "Ctrl+X"), KeyOutcome::Copy(true));
+        assert_eq!(key(&mut field, "Ctrl+V"), KeyOutcome::Paste);
         // Сочетание с Ctrl текст не набирает, Escape - не клавиша поля.
-        assert_eq!(
-            field.key(&Key::Character("q".into()), Some("q"), None, ctrl),
-            KeyOutcome::Passed
-        );
-        assert_eq!(
-            key(&mut field, named(NamedKey::Escape), none),
-            KeyOutcome::Passed
-        );
+        assert_eq!(key(&mut field, "Ctrl+Q"), KeyOutcome::Passed);
+        assert_eq!(key(&mut field, "Esc"), KeyOutcome::Passed);
         assert_eq!(field.text, "ж");
     }
 
@@ -487,9 +459,7 @@ mod tests {
 
     fn typed(field: &mut Field, text: &str) {
         for sign in text.chars() {
-            let sign = sign.to_string();
-            let key = Key::Character(sign.as_str().into());
-            field.key(&key, Some(&sign), None, Mods::NONE);
+            field.key(None, Some(&sign.to_string()), Mods::NONE);
         }
     }
 
@@ -511,14 +481,13 @@ mod tests {
 
     #[test]
     fn erasing_in_a_row_is_one_record_and_the_selection_is_another() {
-        let backspace = Key::Named(NamedKey::Backspace);
         let mut field = Field::new("раз два".into());
         for _ in 0..2 {
-            field.key(&backspace, None, None, Mods::NONE);
+            key(&mut field, "Backspace");
         }
         field.place(0, false);
         field.place(2, true);
-        field.key(&backspace, None, None, Mods::NONE);
+        key(&mut field, "Backspace");
         assert_eq!(field.text, "з д");
         field.undo_or_redo(true);
         assert_eq!(
@@ -543,24 +512,16 @@ mod tests {
 
     #[test]
     fn paste_is_undone_and_redone_by_keys() {
-        let ctrl = Mods::CTRL;
-        let letter = |field: &mut Field, letter: char, modifiers| {
-            let key = Key::Character(letter.to_string().into());
-            field.key(&key, None, Some(letter), modifiers)
-        };
         let mut field = Field::new("ab".into());
         typed(&mut field, "c");
         field.insert("де");
-        assert_eq!(letter(&mut field, 'z', ctrl), KeyOutcome::Edited);
+        assert_eq!(key(&mut field, "Ctrl+Z"), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abc", 3));
-        assert_eq!(
-            letter(&mut field, 'z', ctrl.with(Mods::SHIFT)),
-            KeyOutcome::Edited
-        );
+        assert_eq!(key(&mut field, "Ctrl+Shift+Z"), KeyOutcome::Edited);
         assert_eq!((field.text.as_str(), field.caret), ("abcде", 5));
         field.undo_or_redo(true);
-        assert_eq!(letter(&mut field, 'y', ctrl), KeyOutcome::Edited);
-        assert_eq!(letter(&mut field, 'y', ctrl), KeyOutcome::Moved);
+        assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Edited);
+        assert_eq!(key(&mut field, "Ctrl+Y"), KeyOutcome::Moved);
         // Набор после вставки - своя запись; новая правка стирает возвраты.
         typed(&mut field, "ж");
         field.undo_or_redo(true);

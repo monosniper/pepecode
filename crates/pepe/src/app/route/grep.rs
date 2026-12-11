@@ -7,8 +7,7 @@ use std::{
 };
 
 use pepe_core::{Command, Cursor, Snapshot};
-use pepe_ui::keys::Mods;
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::{
     app::screen,
@@ -21,7 +20,6 @@ use crate::{
     },
     frame::derive,
     infra::answers,
-    keymap::pressed::Pressed,
     paint::{Target, Zone},
     search::{
         project_search::{
@@ -170,20 +168,19 @@ impl App {
 
     /// Клавиша списка в окошке: стрелки и страницы выбирают строку, Enter открывает её.
     /// `false` - клавиша не для списка, она правит текст поиска.
-    pub(crate) fn grep_key(&mut self, pressed: &Pressed, page: usize) -> bool {
-        let key = &pressed.logical;
+    pub(crate) fn grep_key(&mut self, act: Option<Act>, shift: bool, page: usize) -> bool {
         let (count, picked) = (
             self.parts.search.grep().lines.len(),
             self.parts.search.grep().picked,
         );
-        if let Some(index) = crate::editor::keys::pick(key, picked, (count, page), false, |_| false)
+        if let Some(index) = crate::editor::keys::pick(act, picked, (count, page), false, |_| false)
         {
             self.pick_line(index, page);
 
             return true;
         }
-        match key {
-            Key::Named(NamedKey::Enter)
+        match act {
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
                 if self.parts.search.grep().lines.is_empty()
                     && self.parts.search.grep().guess.is_some() =>
             {
@@ -191,11 +188,8 @@ impl App {
 
                 true
             }
-            Key::Named(NamedKey::Enter) => {
-                self.open_line(
-                    self.parts.search.grep().picked,
-                    pressed.mods.has(Mods::SHIFT),
-                );
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound) => {
+                self.open_line(self.parts.search.grep().picked, shift);
 
                 true
             }

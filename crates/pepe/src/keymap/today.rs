@@ -26,7 +26,7 @@ mod tests {
     };
 
     /// Итоги нажатий: состояние, сочетание и то, что после него стало другим.
-    const TODAY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/editor/keys/today.txt");
+    const TODAY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/keymap/today.txt");
 
     /// Текст вкладки: три строки, курсор встаёт во вторую.
     const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";

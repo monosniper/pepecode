@@ -360,7 +360,11 @@ impl crate::app::Component for Files {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        let moving = self.drag.as_ref().is_some_and(|drag| drag.moving);
+        match moving {
+            true => crate::app::Layers::default().with(crate::app::Layer::Drag),
+            false => crate::app::Layers::default(),
+        }
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

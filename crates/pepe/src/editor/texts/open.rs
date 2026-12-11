@@ -480,18 +480,22 @@ impl crate::app::Component for Texts {
         }
     }
 
-    /// Файл читается - клавиши правки ждут; показан текст - редактор.
+    /// Файл читается - клавиши правки ждут; показан текст - редактор, у него несколько
+    /// курсоров - слой курсоров.
     fn layers(&self) -> Layers {
-        let layers = Layers::default();
-        let layers = match self.opening.is_empty() {
-            true => layers,
-            false => layers.with(Layer::Opening),
-        };
+        let carets = (self.shown.as_ref()).is_some_and(|path| {
+            self.get(path)
+                .is_some_and(|editor| editor.caret_count() > 1)
+        });
+        let layers = [
+            (!self.opening.is_empty(), Layer::Opening),
+            (self.shown.is_some(), Layer::Editor),
+            (carets, Layer::Carets),
+        ];
 
-        match self.shown.is_some() {
-            true => layers.with(Layer::Editor),
-            false => layers,
-        }
+        (layers.into_iter())
+            .filter(|(on, _)| *on)
+            .fold(Layers::default(), |all, (_, layer)| all.with(layer))
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

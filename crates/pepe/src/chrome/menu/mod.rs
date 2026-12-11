@@ -300,12 +300,6 @@ pub(crate) fn paint_menu(
     menu.view(|view| painter.popup(pane, scale, *view));
 }
 
-/// Клавиши цифр по месту: переключатели видов мест списка использований.
-pub(crate) const DIGITS: [winit::keyboard::KeyCode; 7] = {
-    use winit::keyboard::KeyCode::*;
-    [Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7]
-};
-
 #[cfg(test)]
 mod tests {
     use super::*;

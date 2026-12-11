@@ -1,5 +1,5 @@
-//! C8 "Правка текста и разлёт": клавиша (старый путь, `legacy("клавиша")`, Т20а) ->
-//! `TextsMsg::Apply { on: Shown }` -> `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели
+//! C8 "Правка текста и разлёт": клавиша (`Keymap`, C26) -> `TextsMsg::Apply { on: Shown }` ->
+//! `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели
 //! копий сдвигают своё по `changes` (`Lang`: цвета, токены, отметки строк; разбор - своим потоком
 //! подсветки, ответ `LangMsg::Highlighted`; `Servers`: текст серверу), `Fact::Caret` -> набор:
 //! дополнение (мост Т9б), знак вызова (мост Т9а). `Parse` и `Hints` протокола - пока `Lang` (Т24а).
@@ -13,14 +13,11 @@ mod tests {
     const HIGHLIGHT: &str = "подсветка";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    ///   - to(Цикл, Keymap, "Key")
-    ///     - ..
     /// - legacy("дополнение")
     const TRACE_1: &str = r#"
-- legacy("клавиша")
-  - to(Цикл, Texts, "Apply")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Texts, "Apply")
     - to(Texts, Notice, "Clear")
     - fact(Texts, "Edited")
     - fact(Texts, "Caret")
@@ -28,15 +25,12 @@ mod tests {
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    ///   - to(Цикл, Keymap, "Key")
-    ///     - ..
     /// - legacy("подсказка параметров")
     /// - legacy("дополнение")
     const TRACE_2: &str = r#"
-- legacy("клавиша")
-  - to(Цикл, Texts, "Apply")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Texts, "Apply")
     - to(Texts, Notice, "Clear")
     - fact(Texts, "Edited")
       - spawn(Lang, "подсветка")

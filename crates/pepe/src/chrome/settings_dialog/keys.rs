@@ -6,7 +6,7 @@
 use pepe_ui::keys::{Act, Context, Group, KeyName, Mods, Stroke};
 
 use crate::editor::input_field::Field;
-use crate::keymap::{self, Keymap, Refusal};
+use crate::keymap::{self, Bindings, Refusal};
 use crate::search::fuzzy;
 use crate::text::{Phrase, Text, t};
 
@@ -24,7 +24,7 @@ pub(crate) const ENTER: Stroke = Stroke::new(Mods::NONE, KeyName::Enter);
 /// Что знает вкладка о раскладке: она сама и ошибки строк `key.*` по действиям.
 #[derive(Clone, Copy)]
 pub(crate) struct Facts<'a> {
-    pub(crate) keymap: &'a Keymap,
+    pub(crate) keymap: &'a Bindings,
     pub(crate) problems: &'a [(Act, String)],
 }
 
@@ -156,7 +156,7 @@ fn above(near: Context, far: Context, stroke: Stroke) -> bool {
 }
 
 /// Итог сочетания `stroke`, записанного действию `act` на место `slot`.
-pub(crate) fn verdict(keymap: &Keymap, act: Act, slot: usize, stroke: Stroke) -> Verdict {
+pub(crate) fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verdict {
     let Some(row) = row(act) else {
         return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
     };
@@ -223,14 +223,14 @@ pub(crate) fn verdict(keymap: &Keymap, act: Act, slot: usize, stroke: Stroke) ->
 /// Что нужно плашкам строк, один раз на список: таблица раскладки и перекрытия сверх
 /// задуманных умолчаниями.
 pub(crate) struct Marks<'a> {
-    keymap: &'a Keymap,
+    keymap: &'a Bindings,
     table: Vec<keymap::Bound>,
     overlaps: Vec<(Context, Stroke, Act, Act)>,
 }
 
 impl<'a> Marks<'a> {
-    pub(crate) fn new(keymap: &'a Keymap) -> Self {
-        let designed = Keymap::default().overlaps();
+    pub(crate) fn new(keymap: &'a Bindings) -> Self {
+        let designed = Bindings::default().overlaps();
         let overlaps = (keymap.overlaps().into_iter())
             .filter(|overlap| !designed.contains(overlap))
             .collect();
@@ -477,7 +477,7 @@ impl KeysTab {
     }
 
     /// Итог идущей записи.
-    pub(crate) fn verdict(&self, keymap: &Keymap) -> Option<Verdict> {
+    pub(crate) fn verdict(&self, keymap: &Bindings) -> Option<Verdict> {
         let popup = self.popup?;
         let record = popup.record?;
 
@@ -490,7 +490,7 @@ impl KeysTab {
 
     /// Основная кнопка поверхности: назначить (заменить) записанное. Возвращает значения для
     /// файла настроек и сообщение о снятом с другого действия; запрет начинает запись заново.
-    pub(crate) fn confirm(&mut self, keymap: &Keymap) -> Option<(Values, Option<String>)> {
+    pub(crate) fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;
         let record = popup.record?;
         let Heard::Stroke(stroke) = record.heard else {
@@ -542,7 +542,7 @@ impl KeysTab {
 }
 
 /// Значения файла настроек без сочетания номер `at` у действия `act`.
-pub(crate) fn without(keymap: &Keymap, act: Act, at: usize) -> Values {
+pub(crate) fn without(keymap: &Bindings, act: Act, at: usize) -> Values {
     let mut strokes = keymap.strokes(act);
     if at < strokes.len() {
         strokes.remove(at);
@@ -553,7 +553,7 @@ pub(crate) fn without(keymap: &Keymap, act: Act, at: usize) -> Values {
 
 /// Сброс действия `act`: строка файла удаляется; если его умолчание отдано другому изменённому
 /// действию - `Err` с этим сочетанием.
-pub(crate) fn reset(keymap: &Keymap, act: Act) -> Result<Values, Stroke> {
+pub(crate) fn reset(keymap: &Bindings, act: Act) -> Result<Values, Stroke> {
     let Some(row) = row(act) else {
         return Ok(Vec::new());
     };
@@ -583,7 +583,7 @@ pub(crate) fn reset_all(facts: Facts) -> Values {
 }
 
 /// Сколько действий изменено.
-pub(crate) fn changed(keymap: &Keymap) -> usize {
+pub(crate) fn changed(keymap: &Bindings) -> usize {
     (Act::ALL.iter())
         .filter(|act| keymap.changed(**act))
         .count()
@@ -599,7 +599,7 @@ mod tests {
         Stroke::new(Mods::CTRL, Letter(letter))
     }
 
-    fn acts(tab: &KeysTab, keymap: &Keymap, problems: &[(Act, String)]) -> Vec<Act> {
+    fn acts(tab: &KeysTab, keymap: &Bindings, problems: &[(Act, String)]) -> Vec<Act> {
         let facts = Facts { keymap, problems };
 
         tab.lines(facts).iter().filter_map(Line::act).collect()
@@ -607,7 +607,7 @@ mod tests {
 
     #[test]
     fn list_follows_the_search_the_press_and_the_segment() {
-        let keymap = Keymap::default();
+        let keymap = Bindings::default();
         let mut tab = KeysTab::default();
         let all = acts(&tab, &keymap, &[]);
         assert!(all.contains(&Act::EditDuplicate) && !all.contains(&Act::ListUp));
@@ -648,7 +648,7 @@ mod tests {
 
     #[test]
     fn verdict_tells_collision_overlap_neighbour_and_refusal() {
-        let keymap = Keymap::default();
+        let keymap = Bindings::default();
         let verdict = |act: Act, stroke| verdict(&keymap, act, 9, stroke);
         assert_eq!(verdict(Act::EditDuplicate, ctrl(b'D')), Verdict::Same);
         assert_eq!(
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn confirm_writes_the_lines_and_replace_takes_the_stroke_away() {
-        let keymap = Keymap::default();
+        let keymap = Bindings::default();
         let mut tab = KeysTab::default();
         tab.open(Act::CodeSignature, None, Some(1));
         assert!(tab.recording() && tab.capturing());

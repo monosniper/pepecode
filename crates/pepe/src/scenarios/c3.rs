@@ -1,5 +1,6 @@
 //! C3 "Закрыть вкладку": `PanesMsg::Close` -> `TextsMsg::Close` -> `Fact::Closed`; правки -
-//! вопрос `Guard`. Клавиши - старый путь (`legacy("клавиша")`), показ соседней вкладки -
+//! вопрос `Guard`. Ctrl+W - `Keymap` (C26), окошко - старый путь (`legacy("клавиша")`; нажатия
+//! мыши в обвязке нет до Т21а, кнопку окошка выбирают клавиши), показ соседней вкладки -
 //! `Fact::Shown` (C2) с мостами его получателей. Окошки - пока `Chrome` (`Popup` протокола -
 //! Т24б).
 
@@ -11,17 +12,14 @@ mod tests {
     const LIST: &str = "чтение каталога";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    ///   - to(Цикл, Keymap, "Key")
-    ///     - ..
     /// - legacy("поиск в файле")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_1: &str = r#"
-- legacy("клавиша")
-  - to(Цикл, Panes, "Close")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Panes, "Close")
     - to(Panes, Texts, "Close")
       - fact(Texts, "Closed")
         - fact(Panes, "Shown")
@@ -34,36 +32,34 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    ///   - to(Цикл, Keymap, "Key")
-    ///     - ..
     /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    /// - legacy("клавиша")
-    ///   - to(Цикл, Mouse, "Press")
-    ///     - to(Mouse, Popup, "ModalPress")
-    ///       - ..
+    ///   - ..
     /// - legacy("поиск в файле")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE_2: &str = r#"
-- legacy("клавиша")
-  - to(Цикл, Panes, "Close")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Panes, "Close")
     - to(Panes, Texts, "Close")
       - to(Texts, Guard, "Unsaved")
         - to(Guard, Chrome, "Ask")
-- legacy("клавиша")
-- legacy("клавиша")
-  - to(Chrome, Guard, "Answered")
-    - to(Guard, Texts, "Drop")
-      - fact(Texts, "Closed")
-        - fact(Panes, "Shown")
-          - fact(Texts, "Caret")
-        - legacy("поиск в файле")
-        - legacy("указатель")
-        - legacy("авторы строк")
-        - legacy("предпросмотр")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+    - to(Chrome, Guard, "Answered")
+      - to(Guard, Texts, "Drop")
+        - fact(Texts, "Closed")
+          - fact(Panes, "Shown")
+            - fact(Texts, "Caret")
+          - legacy("поиск в файле")
+          - legacy("указатель")
+          - legacy("авторы строк")
+          - legacy("предпросмотр")
 "#;
 
     /// Две вкладки в одной панели, показана `b.txt`; без серверов, git, чатов.

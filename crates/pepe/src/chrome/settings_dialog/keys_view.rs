@@ -194,7 +194,7 @@ impl KeysTab {
 
 /// Номер места записи для плашки `chip` строки действия `act`: плашка занятого умолчания - новое
 /// сочетание.
-pub(crate) fn slot(keymap: &crate::keymap::Keymap, act: Act, chip: usize) -> usize {
+pub(crate) fn slot(keymap: &crate::keymap::Bindings, act: Act, chip: usize) -> usize {
     let now = keymap.strokes(act);
     let shown = keys::Marks::new(keymap).chips(act);
 

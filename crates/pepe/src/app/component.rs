@@ -17,7 +17,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
 use super::ask::{Message, Ticket};
 pub(crate) use super::effect::Fx;
-use super::effect::{Audience, Effect, Fact};
+use super::effect::{Audience, Effect, Fact, Layers};
 use super::{App, Msg, Part, Parts, measure::Measure};
 use crate::config::settings::Settings;
 use crate::frame::derive::{self, Geometry};
@@ -36,7 +36,6 @@ pub(crate) trait Component: Debug + Sized + 'static {
     fn next_deadline(&self) -> Option<(Instant, &'static str)>;
     fn on_deadline(&mut self, now: Instant, cx: &mut Cx, fx: &mut Fx<Self>);
     /// Свои активные слои ввода; порядок слоёв задаёт `Keymap`.
-    #[expect(dead_code, reason = "слои читает Keymap (Т20а)")]
     fn layers(&self) -> Layers;
     /// Держит билет к `part` без последнего ответа.
     fn waits_on(&self, part: Part) -> bool;
@@ -52,48 +51,6 @@ pub(crate) trait Component: Debug + Sized + 'static {
 pub(crate) trait Listed: Component {
     fn msg(msg: Self::Msg) -> Msg;
     fn answer(answer: Self::Answer) -> super::Answer;
-}
-
-/// Слой ввода компонента (plan.md 3.11).
-#[expect(dead_code, reason = "слои читает Keymap (Т20а)")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Layer {
-    Drag,
-    KeysRecording,
-    Modal,
-    Permit,
-    Menu,
-    Completion,
-    Question,
-    Keys,
-    Setup,
-    Prompt,
-    PromptList,
-    Peek,
-    Search,
-    Signature,
-    Overloads,
-    Carets,
-    Opening,
-    Welcome,
-    Tree,
-    Viewer,
-    Editor,
-}
-
-/// Набор активных слоёв.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Layers(u32);
-
-#[cfg_attr(not(test), expect(dead_code, reason = "слои читает Keymap (Т20а)"))]
-impl Layers {
-    pub(crate) fn with(self, layer: Layer) -> Layers {
-        Layers(self.0 | 1 << layer as u32)
-    }
-
-    pub(crate) fn has(self, layer: Layer) -> bool {
-        self.0 & 1 << layer as u32 != 0
-    }
 }
 
 /// Окно: размер в пикселях, масштаб, развёрнуто ли.
@@ -265,6 +222,7 @@ pub(crate) trait AnyPart {
     fn next_deadline(&self) -> Option<(Instant, &'static str)>;
     fn on_deadline(&mut self, cx: &mut Cx) -> Result<Vec<Step>, Fallen>;
     fn waits_on(&self, part: Part) -> bool;
+    fn layers(&self) -> Layers;
     /// Факты повтора; `None` - `replay` запаниковал.
     fn replay(&mut self) -> Option<Vec<Step>>;
     /// Впрыск паники обвязки: следующая доставка `at` упадёт.
@@ -286,6 +244,10 @@ impl<C: Listed> AnyPart for Slot<C> {
 
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         self.component.next_deadline()
+    }
+
+    fn layers(&self) -> Layers {
+        self.component.layers()
     }
 
     fn on_deadline(&mut self, cx: &mut Cx) -> Result<Vec<Step>, Fallen> {
@@ -341,6 +303,31 @@ macro_rules! command {
 pub(crate) use command;
 
 impl App {
+    /// Нажатие клавиши: факт `Acted`, затем `KeymapMsg::Key` со слоями всех компонентов (C26).
+    pub(crate) fn key(&mut self, pressed: &crate::keymap::pressed::Pressed) {
+        let layers = (self.parts.all().into_iter())
+            .fold(Layers::default(), |all, part| all.join(part.layers()));
+        let press = crate::keymap::msg::Press {
+            stroke: pressed.stroke(),
+            modifier: pressed.is_modifier(),
+            text: pressed.text.as_ref().map(ToString::to_string),
+            repeat: pressed.repeat,
+            act: None,
+        };
+        let acted = Fact::Acted {
+            input: super::InputKind::Key,
+        };
+        let key = crate::keymap::msg::KeymapMsg::Key { press, layers };
+        #[cfg(not(test))]
+        let mark = || Mark;
+        #[cfg(test)]
+        let mark = || super::harness::opened(None);
+        self.run(vec![
+            (Step::Effect(Effect::Fact(acted, Audience::All)), mark()),
+            (Step::Effect(Effect::To(key.into())), mark()),
+        ]);
+    }
+
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.
     pub(crate) fn send(&mut self, msg: impl Into<Msg>) {
         #[cfg(not(test))]
@@ -796,6 +783,7 @@ mod tests {
 
     #[test]
     fn layers_are_a_set() {
+        use crate::app::Layer;
         let layers = Layers::default().with(Layer::Modal).with(Layer::Editor);
         assert!(layers.has(Layer::Modal) && layers.has(Layer::Editor));
         assert!(!layers.has(Layer::Menu));

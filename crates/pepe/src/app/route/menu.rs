@@ -16,7 +16,7 @@ use crate::{
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::ScrollAfter,
     frame::derive::layout,
-    keymap::pressed::Pressed,
+    keymap::msg::Press,
     paint,
     text::Phrase,
 };
@@ -47,14 +47,14 @@ impl App {
     }
 
     /// Клавиша при открытом списке: стрелки выбирают строку, Enter выполняет, остальные закрывают.
-    pub(crate) fn menu_key(&mut self, pressed: &Pressed) {
+    pub(crate) fn menu_key(&mut self, press: &Press) -> bool {
         let pressed = MenuKey {
-            key: &pressed.logical,
-            text: pressed.text.as_deref(),
-            physical: pressed.physical,
-            repeat: pressed.repeat,
-            held: pressed.mods.has(Mods::CTRL) || pressed.mods.has(Mods::ALT),
-            shift: pressed.mods.has(Mods::SHIFT),
+            act: press.act,
+            stroke: press.stroke,
+            text: press.text.as_deref(),
+            repeat: press.repeat,
+            held: press.held(Mods::CTRL) || press.held(Mods::ALT),
+            shift: press.held(Mods::SHIFT),
         };
         match command!(self.chrome, |chrome, _| chrome.menu_key(pressed)) {
             Some(MenuStep::Redraw) => self.redraw(),
@@ -64,6 +64,8 @@ impl App {
             Some(MenuStep::Close) => self.close_menu(),
             Some(MenuStep::Nothing) | None => {}
         }
+
+        true
     }
 
     /// Нажатие левой кнопки при открытом списке: строка под указателем выполняется, список

@@ -5,31 +5,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Файлы, где клавиши ещё решаются или подписываются мимо раскладки, и число находок в каждом.
-/// Список только сокращается.
+/// Файлы, где клавиши ещё решаются или подписываются мимо раскладки, и число находок в каждом:
+/// модификаторы мыши (этап 7) и подписи (этап 8). Список только сокращается.
 const ALLOWED: &[(&str, usize)] = &[
     ("crates/pepe/src/app/route/code_nav.rs", 2),
-    ("crates/pepe/src/app/route/edit.rs", 3),
+    ("crates/pepe/src/app/route/edit.rs", 1),
     ("crates/pepe/src/app/route/file_moves.rs", 2),
-    ("crates/pepe/src/app/route/find.rs", 4),
-    ("crates/pepe/src/app/route/grep.rs", 5),
+    ("crates/pepe/src/app/route/grep.rs", 1),
     ("crates/pepe/src/app/route/hints.rs", 1),
-    ("crates/pepe/src/app/route/keys.rs", 82),
     ("crates/pepe/src/app/route/menu.rs", 1),
-    ("crates/pepe/src/app/route/preview.rs", 2),
     ("crates/pepe/src/app/route/prompt_lists.rs", 1),
-    ("crates/pepe/src/app/route/setup.rs", 10),
     ("crates/pepe/src/app/route/text_click.rs", 5),
-    ("crates/pepe/src/app/route/tree.rs", 12),
-    ("crates/pepe/src/chrome/menu/keys.rs", 9),
-    ("crates/pepe/src/chrome/menu/mod.rs", 1),
-    ("crates/pepe/src/chrome/modal/mod.rs", 10),
-    ("crates/pepe/src/editor/input_field.rs", 16),
-    ("crates/pepe/src/editor/keys/mod.rs", 46),
-    ("crates/pepe/src/files/tree_keys.rs", 8),
-    ("crates/pepe/src/lang/completion/mod.rs", 12),
-    ("crates/pepe/src/project/welcome.rs", 4),
-    ("crates/pepe/src/search/prompt/keys.rs", 20),
+    ("crates/pepe/src/app/route/tree.rs", 3),
     ("crates/ui/src/text/ru/mod.rs", 4),
     ("crates/ui/src/text/ru/phrase.rs", 1),
 ];

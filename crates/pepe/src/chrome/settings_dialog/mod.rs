@@ -115,7 +115,6 @@ pub(crate) fn at_ends(size: f32) -> [bool; 2] {
 #[cfg(test)]
 mod tests {
     use crate::app::App;
-    use crate::keymap::pressed::press::pressed;
     use crate::paint::Spot;
     use crate::search::prompt::PromptKind;
 
@@ -128,7 +127,7 @@ mod tests {
         app.setup_shortcut(false);
         assert!(app.parts.chrome.setup.shown.is_none());
         app.open_setup(0);
-        app.setup_key(&pressed("Esc"));
+        crate::app::tests::press(&mut app, "Esc");
         assert!(app.parts.chrome.setup.shown.is_none());
         for spot in [Spot::Close, Spot::Outside] {
             app.open_setup(0);
@@ -163,7 +162,14 @@ mod tests {
         let closes: [fn(&mut App); 4] = [
             |app| crate::app::tests::switch(app, 0),
             |app| app.setup_shortcut(false),
-            |app| app.setup_key(&pressed("Esc")),
+            |app| {
+                let act = Some(pepe_ui::keys::Act::CommonCancel);
+                let press = crate::keymap::msg::Press {
+                    act,
+                    ..Default::default()
+                };
+                app.setup_key(&press);
+            },
             |app| {
                 app.parts.mouse.set_hot(Target::Form(Spot::Close));
                 app.setup_click();

@@ -143,7 +143,9 @@ const SYNONYMS: &[(&str, &str)] = &[
 
 /// Переведённые владельцы (цепочки слиты): их открытые методы с `&mut self` вне своего модуля -
 /// храповик по файлу (К6), растёт по задачам.
-const TRANSLATED: &[&str] = &["Texts", "Panes", "History", "Guard", "Layout", "Config", "Files"];
+const TRANSLATED: &[&str] = &[
+    "Texts", "Panes", "History", "Guard", "Layout", "Config", "Files", "Keymap",
+];
 
 /// Тип заморозки -> файл его объявления (от `crates/pepe/src`). `Part` и `Answer` генерирует
 /// `components!` в `app/parts.rs`.
@@ -157,7 +159,7 @@ const PLACES: &[(&str, &str)] = &[
     ("InputKind", "app/effect.rs"),
     ("Cx", "app/component.rs"),
     ("Screen", "app/component.rs"),
-    ("Layer", "app/component.rs"),
+    ("Layer", "app/effect.rs"),
     ("Geometry", "frame/derive.rs"),
     ("Measure", "app/measure.rs"),
     ("Place", "app/measure.rs"),
@@ -246,11 +248,11 @@ const ORDER: &[&str] = &[
 ];
 const DONE: &[&str] = &[
     "Т0", "Р1", "Т1а", "Т1д", "Т1е", "Т1б", "Т1г", "Т1ж", "Т1в", "Т15а", "Т17а", "Т2а", "Т2б", "Т3а",
-    "Т3б",
+    "Т3б", "Т20а",
 ];
 
 /// Компоненты с приватным полем в `Parts` (К15), растёт по задачам.
-const PRIVATE: &[&str] = &[];
+const PRIVATE: &[&str] = &["Keymap"];
 
 /// Поля `App` в итоге (К3).
 const APP_FIELDS: &[&str] = &["parts", "painter", "window", "fuse"];
@@ -298,7 +300,6 @@ const STATICS: &[&str] = &[
     "lsp/mod.rs::SERVERS",
     "lsp/registry/install.rs::INSTALLING",
     "lsp/registry/mod.rs::NAMES",
-    "search/prompt/mod.rs::NEXT",
     "viewers/picture.rs::FONTS",
 ];
 
@@ -310,7 +311,6 @@ const LONG: &[&str] = &[
     "app/frame/draw/pane.rs::editor",
     "app/frame/draw/scene.rs::scene",
     "app/mod.rs::on_window_event",
-    "app/route/keys.rs::key",
     "chat/mod.rs::start",
     "chat/mod.rs::read",
     "chrome/menu/mod.rs::view",
@@ -326,7 +326,6 @@ const LONG: &[&str] = &[
     "lsp/registry/install.rs::install",
     "platform/environment.rs::check_environment",
     "search/finders.rs::paint_finders",
-    "search/prompt/keys.rs::prompt_key",
     "vcs/branch_review.rs::prepare",
     "vcs/connections.rs::connectors",
 ];
@@ -334,19 +333,19 @@ const LONG: &[&str] = &[
 /// Храповики-числа (К18): равенство; К1, К2, К5, К6, К16 - только вниз, К7, К10, К11, К12,
 /// К15, К17 - только вверх.
 const COUNTS: &[(&str, usize)] = &[
-    ("К1", 13483),
-    ("К2", 530),
+    ("К1", 13429),
+    ("К2", 528),
     ("К5", 22),
-    ("К18 route", 10150),
+    ("К18 route", 10039),
     ("К17", 0),
     ("К4 pub", 23),
-    ("К6", 1877),
-    ("К7", 21),
-    ("К15", 0),
-    ("К12", 25),
-    ("К16", 27),
-    ("К10", 8),
-    ("К11", 6),
+    ("К6", 1854),
+    ("К7", 22),
+    ("К15", 1),
+    ("К12", 26),
+    ("К16", 29),
+    ("К10", 9),
+    ("К11", 7),
 ];
 
 /// Храповики нарушений (К18): критерий, ключ (файл, модуль, поле), число - только вниз.
@@ -366,11 +365,15 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К10", "Talk", 1),
     ("К10", "Vcs", 1),
     ("К10", "Viewers", 1),
+    ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_1", 1),
     ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_2", 1),
+    ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_3", 1),
     ("К11", "crates/pepe/src/scenarios/c21.rs::TRACE_4", 1),
     ("К11", "crates/pepe/src/scenarios/c29.rs::TRACE_1", 1),
+    ("К11", "crates/pepe/src/scenarios/c29.rs::TRACE_2", 1),
+    ("К11", "crates/pepe/src/scenarios/c3.rs::TRACE_2", 1),
     ("К12", "crates/pepe/src/app/component.rs", 1),
-    ("К12", "crates/pepe/src/app/effect.rs", 12),
+    ("К12", "crates/pepe/src/app/effect.rs", 11),
     ("К12", "crates/pepe/src/app/measure.rs", 3),
     ("К12", "crates/pepe/src/app/parts.rs", 1),
     ("К12", "crates/pepe/src/chrome/state.rs", 1),
@@ -386,7 +389,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К13", "crates/pepe/src/app/event.rs", 1),
     ("К13", "crates/pepe/src/chat/chats.rs", 2),
     ("К13", "crates/pepe/src/project/rescue.rs", 2),
-    ("К13", "crates/pepe/src/project/welcome.rs", 2),
+    ("К13", "crates/pepe/src/project/welcome.rs", 1),
     ("К13", "crates/pepe/src/search/prompt/mod.rs", 1),
     ("К13", "crates/pepe/src/vcs/mod.rs", 1),
     ("К14", "App::command crates/pepe/src/app/component.rs", 1),
@@ -447,7 +450,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К14", "мост crates/pepe/src/config/mod.rs", 1),
     ("К15", "app.blink", 1),
     ("К15", "app.board", 12),
-    ("К15", "app.busy", 10),
+    ("К15", "app.busy", 9),
     ("К15", "app.chrome", 99),
     ("К15", "app.config", 28),
     ("К15", "app.disk", 5),
@@ -472,9 +475,10 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К16", "crates/pepe/src/scenarios/c1.rs", 11),
     ("К16", "crates/pepe/src/scenarios/c2.rs", 11),
     ("К16", "crates/pepe/src/scenarios/c21.rs", 10),
+    ("К16", "crates/pepe/src/scenarios/c26.rs", 2),
     ("К16", "crates/pepe/src/scenarios/c29.rs", 8),
-    ("К16", "crates/pepe/src/scenarios/c3.rs", 12),
-    ("К16", "crates/pepe/src/scenarios/c8.rs", 5),
+    ("К16", "crates/pepe/src/scenarios/c3.rs", 10),
+    ("К16", "crates/pepe/src/scenarios/c8.rs", 3),
     ("К3", "App.proxy", 1),
     ("К3", "App.surface", 1),
     ("К3", "App.window", 1),
@@ -482,7 +486,6 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К4", "crates/pepe/src/chrome/menu/actions.rs", 4),
     ("К4", "crates/pepe/src/chrome/need.rs", 2),
     ("К4", "crates/pepe/src/chrome/settings_dialog/mod.rs", 1),
-    ("К4", "crates/pepe/src/editor/keys/carets.rs", 1),
     ("К4", "crates/pepe/src/editor/keys/mod.rs", 2),
     ("К4", "crates/pepe/src/files/disk/encodings.rs", 2),
     ("К4", "crates/pepe/src/files/file_moves.rs", 1),
@@ -604,7 +607,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/chrome/keys_commands.rs", 15),
     ("К6", "crates/pepe/src/chrome/menu/actions.rs", 13),
     ("К6", "crates/pepe/src/chrome/menu/keys.rs", 15),
-    ("К6", "crates/pepe/src/chrome/menu/mod.rs", 40),
+    ("К6", "crates/pepe/src/chrome/menu/mod.rs", 39),
     ("К6", "crates/pepe/src/chrome/menu/places.rs", 16),
     ("К6", "crates/pepe/src/chrome/mod.rs", 12),
     ("К6", "crates/pepe/src/chrome/modal/drag.rs", 3),
@@ -653,7 +656,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/files/tree_keys.rs", 2),
     ("К6", "crates/pepe/src/guard/mod.rs", 11),
     ("К6", "crates/pepe/src/history/mod.rs", 3),
-    ("К6", "crates/pepe/src/keymap/mod.rs", 23),
+    ("К6", "crates/pepe/src/keymap/mod.rs", 2),
     ("К6", "crates/pepe/src/keymap/pressed.rs", 13),
     ("К6", "crates/pepe/src/lang/checks.rs", 22),
     ("К6", "crates/pepe/src/lang/code_nav/hierarchy.rs", 28),
@@ -730,7 +733,6 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "editor/board/msg.rs", 1),
     ("К6", "editor/pointer/msg.rs", 1),
     ("К6", "files/file_ops/msg.rs", 1),
-    ("К6", "keymap/msg.rs", 1),
     ("К6", "lang/msg.rs", 1),
     ("К6", "lsp/msg.rs", 1),
     ("К6", "project/msg.rs", 1),

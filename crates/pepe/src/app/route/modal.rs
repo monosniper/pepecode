@@ -2,7 +2,6 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_ui::keys::Mods;
 use winit::dpi::PhysicalPosition;
 
 use crate::{
@@ -14,7 +13,7 @@ use crate::{
     chrome::popup::msg::PopupAnswer,
     files::file_moves::{CollisionPolicy, Transfer},
     guard::AfterSave,
-    keymap::pressed::Pressed,
+    keymap::msg::Press,
     paint::{Focus, ModalSpot},
     project::{rescue::Rescue, welcome::Project},
 };
@@ -108,12 +107,11 @@ impl App {
     }
 
     /// Клавиша при открытом окошке окна.
-    pub(crate) fn modal_key(&mut self, pressed: &Pressed) {
+    pub(crate) fn modal_key(&mut self, press: &Press) -> bool {
         let Some(modal) = self.parts.chrome.modal() else {
-            return;
+            return true;
         };
-        let shift = pressed.mods.has(Mods::SHIFT);
-        match key(modal.focus, &pressed.logical, shift, modal.shape()) {
+        match key(modal.focus, press.act, modal.shape()) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => {
                 self.parts.chrome.focus_modal(focus);
@@ -122,6 +120,8 @@ impl App {
             ModalAction::Press(button) => self.modal_press(button),
             ModalAction::Toggle(row) => self.modal_toggle(row),
         }
+
+        true
     }
 
     /// Нажатие в окошке: окна, если оно открыто, иначе вопроса о файле.

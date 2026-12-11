@@ -1,10 +1,12 @@
 //! Маршрутизация к строке ввода: открытие, набор, выбор, поиск в файле и замена.
 
+use pepe_ui::keys::{Act, Context, Mods};
+
 use crate::history::msg::HistoryMsg;
 use crate::{
     app::{App, command},
-    editor::keys::{CLIPBOARD_BUSY, Exchange, exchange, shortcut},
-    keymap::pressed::Pressed,
+    editor::keys::{CLIPBOARD_BUSY, Exchange, exchange},
+    keymap::msg::Press,
     search::prompt::{
         Line, PromptKind, RowTarget,
         keys::{PromptKey, PromptStep},
@@ -66,14 +68,16 @@ impl App {
         self.refresh();
     }
 
-    /// Нажатие при открытой строке ввода. Мимо строки проходит только Alt+1: остальные
-    /// сочетания ждут её закрытия.
-    pub(crate) fn prompt_key(&mut self, pressed: &Pressed) {
-        let key = &pressed.logical;
+    /// Нажатие при открытой строке ввода; `false` - строке оно не нужно, а это сочетание окна
+    /// с Ctrl или Alt+1: оно идёт мимо строки.
+    pub(crate) fn prompt_key(&mut self, press: &Press) -> bool {
+        let keymap = &self.parts.config.settings().keymap;
+        let global = (press.stroke).and_then(|stroke| keymap.find(stroke, &[Context::Global]));
+        let act = press.act;
         if self.parts.prompt.grepping() {
             let page = self.finder_page();
-            if self.grep_key(pressed, page) {
-                return;
+            if self.grep_key(act, press.held(Mods::SHIFT), page) {
+                return true;
             }
         }
         // Список под строкой ввода есть у быстрого открытия и выбора ветки.
@@ -81,20 +85,23 @@ impl App {
             self.parts
                 .prompt
                 .asking(&[PromptKind::File, PromptKind::Branch, PromptKind::Checkout]);
-        if listed && self.hit_key(key, false) {
-            return;
+        if listed && self.hit_key(act, false) {
+            return true;
         }
         let pressed = PromptKey {
-            key,
-            text: pressed.text.as_deref(),
-            letter: shortcut(key, pressed.physical),
-            repeat: pressed.repeat,
-            mods: pressed.mods,
+            act,
+            global,
+            text: press.text.as_deref(),
+            repeat: press.repeat,
+            mods: press.mods(),
             listed,
         };
         let step = command!(self.prompt, |prompt, _| prompt.prompt_key(pressed));
         match step.unwrap_or(PromptStep::Nothing) {
-            PromptStep::Nothing => {}
+            PromptStep::Nothing => {
+                let window = press.held(Mods::CTRL) || global == Some(Act::PanelFiles);
+                return !(global.is_some() && window);
+            }
             PromptStep::Redraw => self.redraw(),
             PromptStep::Refresh => self.refresh(),
             PromptStep::Switch(switch) => self.switch(switch),
@@ -108,6 +115,8 @@ impl App {
             PromptStep::Copy(cut, text) => self.copy_typed(cut, text),
             PromptStep::Paste(id) => self.paste_typed(id),
         }
+
+        true
     }
 
     /// Ctrl+C или Ctrl+X (`cut`) в поле строки ввода с выделенным `text`.

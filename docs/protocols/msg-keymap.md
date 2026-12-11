@@ -4,8 +4,10 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Key` | `stroke: Stroke, text: Option<String>, repeat: bool, layers: Layers` | цикл | C26 |
+| `Key` | `press: Press, layers: Layers` | цикл; старый путь слоя, которому нажатие не нужно (`layers` - слои ниже него) | C26 |
 | `Act` | `act: Act, context: Context` | Mouse (кнопки "назад/вперёд"), Popup (выбор в меню действий - замороженный "Вход действий") | C24, C27 |
+
+`Press = { stroke: Option<Stroke>, modifier: bool, text: Option<String>, repeat: bool, act: Option<Act> }` (`msg.rs`): сочетание (`None` - один модификатор или неопознанная клавиша, `modifier` - первое), набранный текст, автоповтор; `act` - действие, найденное в цепочке слоя (строкам старого пути), во входе цикла - `None`.
 
 Входы: цикл (`Key`), `Mouse` и `Popup` (`Act` - действие выбрано не клавишей; отправители `Act` заморожены, plan.md 3.11 "Вход действий"). Счёт нажатий мыши `Mouse` сбрасывает сам на `Fact::Acted { input: Key }` - сообщения `Mouse` на каждую клавишу нет. `Keymap` ничего не спрашивает, билетов и `Answered` у него нет (issues И33). "Взял ли клавишу" - статическая таблица `dispatch.rs` по слоям (issues И3).
 Факты: не пишет. Принимает: `Configured` (новая раскладка), `Reset`.

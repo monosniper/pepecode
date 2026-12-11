@@ -1,339 +1,73 @@
 //! Раскладка: умолчания и переопределения пользователя, поиск действия по сочетанию,
-//! столкновения и перекрытия, запись сочетаний в файл настроек.
-// Нажатие, поиск действия и жесты зовёт перевод клавиатуры и мыши на раскладку.
+//! столкновения и перекрытия, запись сочетаний в файл настроек; компонент `Keymap` - нажатие
+//! по слоям в действие и действие в сообщение владельцу.
+// Жесты мыши зовёт перевод мыши на раскладку (этап 7).
 #![allow(dead_code)]
 
 mod defaults;
+mod dispatch;
+pub(crate) mod msg;
 #[cfg(test)]
 mod outside;
 pub(crate) mod pressed;
+#[cfg(test)]
+mod today;
 
-pub(crate) use defaults::{Binding, DEFAULTS};
+pub(crate) use defaults::{
+    Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
+};
 
-use pepe_ui::keys::{Act, Context, KeyName, Labels, Mods, Stroke};
+use crate::app::{Component, Cx, Fact, Fx, Layers, Part, ask::Never};
+use msg::{KeymapMsg, Press};
 
-/// Значение `key.*` без сочетаний.
-pub(crate) const NONE: &str = "none";
+/// Перевод нажатия в действие по слоям и действия в сообщение владельцу (C26). Своего состояния
+/// нет: раскладка - в `Cx.settings`.
+#[derive(Debug, Default)]
+pub(crate) struct Keymap;
 
-/// Раскладка: умолчания и переопределения пользователя по порядку файла настроек.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Keymap {
-    own: Vec<(Act, Vec<Stroke>)>,
+/// Таблица `dispatch.rs`: только чтение себя и `Cx`, эффекты - через `Fx`.
+trait Dispatch {
+    fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>);
 }
 
-/// Почему сочетание не назначено.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Refusal {
-    /// У действия нет перенастраиваемых сочетаний.
-    Fixed(Act),
-    /// В этом контексте сочетание у неизменяемого действия.
-    Locked(Stroke, Context),
-    /// Клавиша без Ctrl, Alt и Super набирает текст в этом контексте.
-    Types(Stroke, Context),
-    /// Сочетание уже назначено пользователем другому действию в этом контексте.
-    Collision {
-        stroke: Stroke,
-        context: Context,
-        first: Act,
-    },
-}
+impl Component for Keymap {
+    const PART: Part = Part::Keymap;
+    type Msg = KeymapMsg;
+    type Answer = Never;
 
-/// Сочетание действия в контексте.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Bound {
-    pub(crate) act: Act,
-    pub(crate) context: Context,
-    pub(crate) stroke: Stroke,
-    pub(crate) fixed: bool,
-}
-
-/// Контекст, сочетания которого работают и в `context`, если у него своего такого нет.
-/// В вопросе о файле - только сочетания с Ctrl.
-pub(crate) fn parent(context: Context, stroke: Stroke) -> Option<Context> {
-    match context {
-        Context::Completion | Context::Signature => Some(Context::Editor),
-        Context::Question if stroke.mods.has(Mods::CTRL) => Some(Context::Editor),
-        Context::PromptList | Context::Peek => Some(Context::Prompt),
-        Context::Prompt
-        | Context::Settings
-        | Context::Welcome
-        | Context::Opening
-        | Context::Tree
-        | Context::Viewer
-        | Context::Editor => Some(Context::Global),
-        Context::Drag | Context::Modal | Context::Menu | Context::Question | Context::Global => {
-            None
-        }
-    }
-}
-
-/// Принимает ли контекст набор текста (сам или в потомке).
-fn types_in(context: Context) -> bool {
-    matches!(
-        context,
-        Context::Global
-            | Context::Editor
-            | Context::Signature
-            | Context::Completion
-            | Context::Prompt
-            | Context::PromptList
-            | Context::Menu
-    )
-}
-
-/// Перенастраиваемые сочетания действия по умолчанию.
-fn changeable(act: Act) -> Option<&'static Binding> {
-    DEFAULTS.iter().find(|row| row.act == act && !row.fixed)
-}
-
-impl Keymap {
-    fn own(&self, act: Act) -> Option<&[Stroke]> {
-        let own = self.own.iter().find(|(owned, _)| *owned == act);
-
-        own.map(|(_, strokes)| strokes.as_slice())
-    }
-
-    /// Пользовательское действие с этим сочетанием в контексте.
-    fn owner(&self, context: Context, stroke: Stroke) -> Option<Act> {
-        self.own
-            .iter()
-            .filter(|(act, strokes)| {
-                strokes.contains(&stroke)
-                    && changeable(*act).is_some_and(|row| row.contexts.contains(&context))
-            })
-            .map(|(act, _)| *act)
-            .next()
-    }
-
-    /// Все сочетания по контекстам. Умолчание, которое пользователь отдал другому действию в
-    /// том же контексте, с действия снимается.
-    pub(crate) fn table(&self) -> Vec<Bound> {
-        let mut table = Vec::new();
-        for row in DEFAULTS {
-            let own = (!row.fixed).then(|| self.own(row.act)).flatten();
-            for &context in row.contexts {
-                for &stroke in own.unwrap_or(row.strokes) {
-                    let taken =
-                        !row.fixed && own.is_none() && self.owner(context, stroke).is_some();
-                    if !taken {
-                        table.push(Bound {
-                            act: row.act,
-                            context,
-                            stroke,
-                            fixed: row.fixed,
-                        });
-                    }
-                }
-            }
-        }
-
-        table
-    }
-
-    /// Сочетания действия: первые - в подписях.
-    pub(crate) fn strokes(&self, act: Act) -> Vec<Stroke> {
-        strokes_in(&self.table(), act)
-    }
-
-    /// Изменено ли действие пользователем.
-    pub(crate) fn changed(&self, act: Act) -> bool {
-        self.own(act).is_some()
-    }
-
-    /// Назначает действию сочетания `strokes` целиком; список, равный умолчанию, снимает
-    /// переопределение.
-    pub(crate) fn set(&mut self, act: Act, strokes: Vec<Stroke>) -> Result<(), Refusal> {
-        let row = changeable(act).ok_or(Refusal::Fixed(act))?;
-        let table = self.table();
-        for &stroke in &strokes {
-            for &context in row.contexts {
-                let bare = !stroke.mods.has(Mods::CTRL)
-                    && !stroke.mods.has(Mods::ALT)
-                    && !stroke.mods.has(Mods::SUPER);
-                if bare && stroke.key.types() && types_in(context) {
-                    return Err(Refusal::Types(stroke, context));
-                }
-                let same = table.iter().filter(|bound| {
-                    bound.context == context && bound.stroke == stroke && bound.act != act
-                });
-                for bound in same {
-                    if bound.fixed {
-                        return Err(Refusal::Locked(stroke, context));
-                    }
-                    if self.changed(bound.act) {
-                        return Err(Refusal::Collision {
-                            stroke,
-                            context,
-                            first: bound.act,
-                        });
-                    }
-                }
-            }
-        }
-        self.own.retain(|(owned, _)| *owned != act);
-        if strokes != row.strokes {
-            self.own.push((act, strokes));
-        }
-
-        Ok(())
-    }
-
-    /// Действие на сочетание `stroke` в цепочке контекстов `chain` (ближний к месту первым).
-    /// Сначала точное совпадение; без него - сочетание с той же клавишей, модификаторы которого
-    /// все зажаты, а из таких - с наибольшим их числом.
-    pub(crate) fn find(&self, stroke: Stroke, chain: &[Context]) -> Option<Act> {
-        let table = self.table();
-        let exact = chain.iter().find_map(|&context| {
-            let bound = table
-                .iter()
-                .find(|bound| bound.context == context && bound.stroke == stroke);
-            bound.map(|bound| bound.act)
-        });
-        let loose = || {
-            let mut best: Option<(u32, Act)> = None;
-            for &context in chain {
-                for bound in table.iter().filter(|bound| {
-                    bound.context == context
-                        && bound.stroke.key == stroke.key
-                        && stroke.mods.has(bound.stroke.mods)
-                }) {
-                    let count = bound.stroke.mods.count();
-                    if best.is_none_or(|(most, _)| count > most) {
-                        best = Some((count, bound.act));
-                    }
-                }
-            }
-            best.map(|(_, act)| act)
-        };
-
-        exact.or_else(loose)
-    }
-
-    /// Действия с этим сочетанием во всех контекстах.
-    pub(crate) fn same(&self, stroke: Stroke) -> Vec<(Act, Context)> {
-        let table = self.table();
-
-        table
-            .iter()
-            .filter(|bound| bound.stroke == stroke)
-            .map(|bound| (bound.act, bound.context))
-            .collect()
-    }
-
-    /// Одно сочетание у двух действий в одном контексте: (контекст, сочетание, первое, второе).
-    pub(crate) fn collisions(&self) -> Vec<(Context, Stroke, Act, Act)> {
-        let table = self.table();
-        let mut found = Vec::new();
-        for (at, first) in table.iter().enumerate() {
-            for second in &table[at + 1..] {
-                if (first.context, first.stroke) == (second.context, second.stroke)
-                    && first.act != second.act
-                {
-                    found.push((first.context, first.stroke, first.act, second.act));
-                }
-            }
-        }
-
-        found
-    }
-
-    /// Одно сочетание в контексте и в его предке: (контекст, сочетание, действие в нём,
-    /// действие предка). Работает действие контекста.
-    pub(crate) fn overlaps(&self) -> Vec<(Context, Stroke, Act, Act)> {
-        let table = self.table();
-        let mut found = Vec::new();
-        for near in &table {
-            let mut context = parent(near.context, near.stroke);
-            while let Some(above) = context {
-                let far = table.iter().filter(|far| {
-                    far.context == above && far.stroke == near.stroke && far.act != near.act
-                });
-                found.extend(far.map(|far| (near.context, near.stroke, near.act, far.act)));
-                context = parent(above, near.stroke);
-            }
-        }
-
-        found
-    }
-
-    /// Подписи первых сочетаний действий.
-    pub(crate) fn labels(&self) -> Labels {
-        Labels::new(Act::ALL.iter().filter_map(|&act| {
-            let first = match changeable(act) {
-                Some(_) => self.strokes(act).first().copied(),
-                None => DEFAULTS
-                    .iter()
-                    .find(|row| row.act == act)
-                    .and_then(|row| row.strokes.first().copied()),
-            };
-            first.map(|stroke| (act, stroke))
-        }))
-    }
-}
-
-/// Сочетания действия по таблице раскладки (`Keymap::table`): в первом его перенастраиваемом
-/// контексте.
-pub(crate) fn strokes_in(table: &[Bound], act: Act) -> Vec<Stroke> {
-    let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
-    let context = first.map(|bound| bound.context);
-
-    table
-        .iter()
-        .filter(|bound| bound.act == act && Some(bound.context) == context)
-        .map(|bound| bound.stroke)
-        .collect()
-}
-
-/// Действие по id файла настроек.
-pub(crate) fn act(id: &str) -> Option<Act> {
-    Act::ALL.iter().copied().find(|act| act.id() == id)
-}
-
-/// Значение `key.*`: сочетания через ", " в каноническом виде; `none` - без сочетаний.
-pub(crate) fn write(strokes: &[Stroke]) -> String {
-    if strokes.is_empty() {
-        return NONE.to_owned();
-    }
-    let names: Vec<String> = strokes.iter().map(|stroke| stroke.file_name()).collect();
-
-    names.join(", ")
-}
-
-/// Разбирает значение `key.*`; ошибка - часть, которую не удалось понять. Регистр и порядок
-/// модификаторов не важны.
-pub(crate) fn parse(value: &str) -> Result<Vec<Stroke>, String> {
-    if value.trim().eq_ignore_ascii_case(NONE) {
-        return Ok(Vec::new());
-    }
-    let mut strokes = Vec::new();
-    for piece in value.split(',').map(str::trim) {
-        let stroke = stroke(piece).ok_or_else(|| piece.to_owned())?;
-        if !strokes.contains(&stroke) {
-            strokes.push(stroke);
+    fn handle(&mut self, msg: KeymapMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        match msg {
+            KeymapMsg::Key { press, layers } => self.key(&press, layers, cx, fx),
+            KeymapMsg::Act { .. } => {}
         }
     }
 
-    Ok(strokes)
-}
+    fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
 
-/// Одно сочетание вида `Ctrl+Shift+D`.
-fn stroke(piece: &str) -> Option<Stroke> {
-    let mut parts: Vec<&str> = piece.split('+').map(str::trim).collect();
-    let key = KeyName::from_file_name(parts.pop()?)?;
-    let mut mods = Mods::NONE;
-    for part in parts {
-        let (named, _) = Mods::NAMES
-            .iter()
-            .find(|(_, name)| name.eq_ignore_ascii_case(part))?;
-        mods = mods.with(*named);
+    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
+        None
     }
 
-    Some(Stroke::new(mods, key))
+    fn on_deadline(&mut self, _: std::time::Instant, _: &mut Cx, _: &mut Fx<Self>) {}
+
+    fn layers(&self) -> Layers {
+        Layers::default()
+    }
+
+    fn waits_on(&self, _: Part) -> bool {
+        false
+    }
+
+    fn reset_after_panic(&mut self) {}
+
+    fn replay(&self, _: &mut Fx<Self>) {}
 }
 
 #[cfg(test)]
 mod tests {
+    use super::defaults::changeable;
     use super::*;
+    use pepe_ui::keys::{Act, Context, KeyName, Mods, Stroke};
     use pepe_ui::keys::{Group, KeyName::*};
 
     fn ctrl(letter: u8) -> Stroke {
@@ -362,11 +96,11 @@ mod tests {
                 "{act:?}"
             );
         }
-        let keymap = Keymap::default();
+        let keymap = Bindings::default();
         assert_eq!(keymap.collisions(), []);
         // Умолчания не нарушают запретов назначения: каждое назначается заново.
         for row in DEFAULTS.iter().filter(|row| !row.fixed) {
-            let mut fresh = Keymap::default();
+            let mut fresh = Bindings::default();
             assert_eq!(
                 fresh.set(row.act, row.strokes.to_vec()),
                 Ok(()),
@@ -430,7 +164,7 @@ mod tests {
 
     #[test]
     fn find_prefers_exact_strokes_then_the_closest_held_modifiers() {
-        let keymap = Keymap::default();
+        let keymap = Bindings::default();
         let editor = [Context::Editor, Context::Global];
         assert_eq!(keymap.find(ctrl(b'D'), &editor), Some(Act::EditDuplicate));
         // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует, Shift+Enter - новая строка.
@@ -461,7 +195,7 @@ mod tests {
 
     #[test]
     fn overrides_take_strokes_from_defaults_and_refuse_what_they_cannot() {
-        let mut keymap = Keymap::default();
+        let mut keymap = Bindings::default();
         let alt_d = Stroke::new(Mods::ALT, Letter(b'D'));
         assert_eq!(keymap.set(Act::EditDuplicate, vec![alt_d]), Ok(()));
         let editor = [Context::Editor, Context::Global];
@@ -529,5 +263,21 @@ mod tests {
         assert!(!keymap.changed(Act::EditDuplicate));
         assert_eq!(act("edit.duplicate"), Some(Act::EditDuplicate));
         assert_eq!(act("edit.nope"), None);
+    }
+
+    #[test]
+    fn reset_after_panic_on_key_loses_the_press_and_keeps_the_text() {
+        use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Keymap, Step::Msg("Key"));
+            h.key("B");
+            h.key("C");
+        };
+        let h = scenario!(
+            Keymap,
+            scene: |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt"),
+            steps: fall,
+        );
+        h.copies_agree();
     }
 }

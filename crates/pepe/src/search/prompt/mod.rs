@@ -4,7 +4,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::Instant,
 };
 
@@ -85,15 +84,13 @@ pub(crate) struct Line {
 impl Line {
     /// Строка ввода вопроса `ask` с текстом `text`; курсор - в конце.
     pub(crate) fn new(ask: PromptKind, text: String) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-
         Self {
             ask,
             field: Field::new(text),
             replace: None,
             on_replace: false,
             in_text: false,
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: 0,
         }
     }
 
@@ -177,15 +174,16 @@ impl Hit {
     }
 }
 
-/// Строка ввода, которую открывает Ctrl (`shift` - Ctrl+Shift) с буквой `letter`.
-pub(crate) fn asked(letter: char, shift: bool) -> Option<PromptKind> {
-    match (letter, shift) {
-        ('f', false) => Some(PromptKind::Find),
-        ('f', true) => Some(PromptKind::Grep),
-        ('n', true) => Some(PromptKind::File),
-        ('b', true) => Some(PromptKind::Branch),
-        ('g', true) => Some(PromptKind::Checkout),
-        ('m', true) => Some(PromptKind::Review),
+/// Строка ввода, которую открывает действие `act`.
+pub(crate) fn asked(act: pepe_ui::keys::Act) -> Option<PromptKind> {
+    use pepe_ui::keys::Act;
+    match act {
+        Act::FindInFile => Some(PromptKind::Find),
+        Act::FindProject => Some(PromptKind::Grep),
+        Act::FindFile => Some(PromptKind::File),
+        Act::GitBranches => Some(PromptKind::Branch),
+        Act::GitCheckout => Some(PromptKind::Checkout),
+        Act::GitReview => Some(PromptKind::Review),
         _ => None,
     }
 }
@@ -202,6 +200,8 @@ pub(crate) struct Prompt {
     pub(super) hits_scroll: List,
     /// Панель файлов показывает список, а не дерево.
     pub(super) listing: bool,
+    /// Номер следующей открытой строки ввода.
+    next: u64,
 }
 
 impl Prompt {
@@ -388,7 +388,8 @@ impl Prompt {
     }
 
     /// Открывает строку ввода `line` вместо открытой; прежняя - в ответе.
-    pub(crate) fn replace_line(&mut self, line: Line) -> Option<Line> {
+    pub(crate) fn replace_line(&mut self, mut line: Line) -> Option<Line> {
+        (line.id, self.next) = (self.next, self.next + 1);
         self.line.replace(line)
     }
 
@@ -427,7 +428,16 @@ impl crate::app::Component for Prompt {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        use crate::app::{Layer, Layers};
+        let layers = [
+            (self.typing(), Layer::Prompt),
+            (self.listing, Layer::PromptList),
+            (self.asking(&[PromptKind::Find]), Layer::Search),
+        ];
+
+        (layers.into_iter())
+            .filter(|(on, _)| *on)
+            .fold(Layers::default(), |all, (_, layer)| all.with(layer))
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {
@@ -451,7 +461,7 @@ impl crate::app::Component for Prompt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keymap::pressed::press::{pressed, pressed_ru};
+    use crate::app::tests::{press, press_ru};
 
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
@@ -460,13 +470,13 @@ mod tests {
             .texts
             .apply(app.parts.panes.get(0), pepe_core::Command::Type("b".into()));
         app.ask(PromptKind::Find);
-        app.prompt_key(&pressed("X"));
+        press(&mut app, "X");
         // Ctrl+Z в русской раскладке: Я на месте Z.
-        app.prompt_key(&pressed_ru("Ctrl+я"));
+        press_ru(&mut app, "Ctrl+я");
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "");
-        app.prompt_key(&pressed("Ctrl+Z"));
+        press(&mut app, "Ctrl+Z");
         assert_eq!(crate::app::tests::text(&app), "ba");
-        app.prompt_key(&pressed("Ctrl+Y"));
+        press(&mut app, "Ctrl+Y");
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "x");
         assert_eq!(crate::app::tests::text(&app), "ba");
     }
@@ -476,24 +486,24 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
         app.ask(PromptKind::Find);
         // Буква по месту клавиши: Ц в русской раскладке - на месте W.
-        app.prompt_key(&pressed("Alt+C"));
-        app.prompt_key(&pressed_ru("Alt+ц"));
-        app.prompt_key(&pressed("Alt+R"));
+        press(&mut app, "Alt+C");
+        press_ru(&mut app, "Alt+ц");
+        press(&mut app, "Alt+R");
         assert_eq!(app.parts.search.switches(), [true, true, true]);
-        app.prompt_key(&pressed("Alt+C"));
+        press(&mut app, "Alt+C");
         assert_eq!(app.parts.search.switches(), [false, true, true]);
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "");
-        app.prompt_key(&pressed("Ctrl+R"));
+        press(&mut app, "Ctrl+R");
         assert!(app.parts.prompt.line().unwrap().on_replace);
-        app.prompt_key(&pressed("X"));
-        app.prompt_key(&pressed("Tab"));
-        app.prompt_key(&pressed("Y"));
+        press(&mut app, "X");
+        press(&mut app, "Tab");
+        press(&mut app, "Y");
         let prompt = app.parts.prompt.line().unwrap();
         assert_eq!(
             (prompt.field.text.as_str(), prompt.with()),
             ("y", Some("x"))
         );
-        app.prompt_key(&pressed("Ctrl+R"));
+        press(&mut app, "Ctrl+R");
         assert!(app.parts.prompt.line().unwrap().replace.is_none());
     }
 }

@@ -285,11 +285,13 @@ struct Expand<'a> {
 }
 
 impl Expand<'_> {
-    fn trees(&mut self, list: Vec<Tree>) -> Vec<Tree> {
+    /// Деревья `list` с мостами, заменёнными строками таблицы; `parent` - запись над ними.
+    fn trees(&mut self, list: Vec<Tree>, parent: Option<&Node>) -> Vec<Tree> {
         let mut out = Vec::new();
         for mut t in list {
             if t.node.kind != "legacy" {
-                t.kids = self.trees(t.kids);
+                let node = t.node.clone();
+                t.kids = self.trees(t.kids, Some(&node));
                 out.push(t);
                 continue;
             }
@@ -317,13 +319,15 @@ impl Expand<'_> {
                     mine.get(k).copied()
                 }
             };
-            let kids = self.trees(t.kids);
+            let node = t.node.clone();
+            let kids = self.trees(t.kids, Some(&node));
             let Some(b) = entry else {
                 continue;
             };
             let mut frag = trees(&b.nodes);
             let mut kids = Some(kids);
-            place(&mut frag, None, &mut kids);
+            // `..` в начале строки: дети моста - от получателя записи над мостом.
+            place(&mut frag, parent, &mut kids);
             out.extend(frag);
         }
         out
@@ -368,7 +372,7 @@ pub fn expand(nodes: &[Node], table: &[Bridge]) -> (Vec<Node>, Vec<(usize, Strin
         seen: Vec::new(),
         errors: Vec::new(),
     };
-    let done = e.trees(trees(nodes));
+    let done = e.trees(trees(nodes), None);
     for b in table {
         if !e.seen.contains(&b.name) {
             let text = format!(

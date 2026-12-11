@@ -6,7 +6,7 @@ pub(crate) mod drag;
 
 use std::path::{Path, PathBuf};
 
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 pub(crate) use drag::ModalDrag;
 
@@ -145,13 +145,12 @@ pub(crate) enum ModalAction {
     Toggle(usize),
 }
 
-/// Клавиша `key` в окошке со строками `rows` и кнопками `buttons`; `cancel` - кнопка Esc.
+/// Действие `act` в окошке со строками `rows` и кнопками `buttons`; `cancel` - кнопка Esc.
 /// Tab ходит по списку и кнопкам, стрелки - внутри списка или ряда кнопок, Enter нажимает
 /// выбранную кнопку, пробел - кнопку или флажок.
 pub(crate) fn key(
     focus: Focus,
-    key: &Key,
-    shift: bool,
+    act: Option<Act>,
     (rows, buttons, cancel): (usize, usize, Option<usize>),
 ) -> ModalAction {
     let list = usize::from(rows > 0);
@@ -165,29 +164,27 @@ pub(crate) fn key(
         false => Focus::Button(stop - list),
     };
     if let Focus::Row(row) = focus
-        && let Some(row) = crate::editor::keys::pick(key, row, (rows, rows), true, |_| false)
+        && let Some(row) = crate::editor::keys::pick(act, row, (rows, rows), true, |_| false)
     {
         return ModalAction::Moved(Focus::Row(row));
     }
-    let named = match key {
-        Key::Named(named) => *named,
-        Key::Character(text) if text == " " => NamedKey::Space,
-        _ => return ModalAction::Stay,
+    let Some(act) = act else {
+        return ModalAction::Stay;
     };
-    match (named, focus) {
-        (NamedKey::Escape, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
-        (NamedKey::Tab, _) if stops > 0 => {
-            let step = if shift { stops - 1 } else { 1 };
+    match (act, focus) {
+        (Act::CommonCancel, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
+        (Act::FocusNext | Act::FocusPrev, _) if stops > 0 => {
+            let step = if act == Act::FocusPrev { stops - 1 } else { 1 };
             ModalAction::Moved(to_stop((stop + step) % stops))
         }
-        (NamedKey::ArrowLeft, Focus::Button(index)) if buttons > 0 => {
+        (Act::ChoicePrev, Focus::Button(index)) if buttons > 0 => {
             ModalAction::Moved(Focus::Button((index + buttons - 1) % buttons))
         }
-        (NamedKey::ArrowRight, Focus::Button(index)) if buttons > 0 => {
+        (Act::ChoiceNext, Focus::Button(index)) if buttons > 0 => {
             ModalAction::Moved(Focus::Button((index + 1) % buttons))
         }
-        (NamedKey::Space, Focus::Row(row)) => ModalAction::Toggle(row),
-        (NamedKey::Space | NamedKey::Enter, Focus::Button(index)) => ModalAction::Press(index),
+        (Act::ButtonPress, Focus::Row(row)) => ModalAction::Toggle(row),
+        (Act::ButtonPress | Act::ListAccept, Focus::Button(index)) => ModalAction::Press(index),
         _ => ModalAction::Stay,
     }
 }
@@ -454,52 +451,47 @@ mod tests {
 
     #[test]
     fn keys_walk_the_list_and_buttons() {
-        let tab = Key::Named(NamedKey::Tab);
-        let enter = Key::Named(NamedKey::Enter);
-        let escape = Key::Named(NamedKey::Escape);
-        let space = Key::Character(" ".into());
+        let (tab, back) = (Some(Act::FocusNext), Some(Act::FocusPrev));
+        let (enter, escape, space) = (
+            Some(Act::ListAccept),
+            Some(Act::CommonCancel),
+            Some(Act::ButtonPress),
+        );
         let shape = (3, 3, Some(CANCEL));
         // Enter нажимает выбранную кнопку, Esc - отмену.
         assert_eq!(
-            key(Focus::Button(SAVE), &enter, false, shape),
+            key(Focus::Button(SAVE), enter, shape),
             ModalAction::Press(SAVE)
         );
         assert_eq!(
-            key(Focus::Row(1), &escape, false, shape),
+            key(Focus::Row(1), escape, shape),
             ModalAction::Press(CANCEL)
         );
         // Tab: последняя кнопка - к списку, список - к первой кнопке; Shift+Tab - обратно.
         assert_eq!(
-            key(Focus::Button(SAVE), &tab, false, shape),
+            key(Focus::Button(SAVE), tab, shape),
             ModalAction::Moved(Focus::Row(0))
         );
         assert_eq!(
-            key(Focus::Row(2), &tab, false, shape),
+            key(Focus::Row(2), tab, shape),
             ModalAction::Moved(Focus::Button(0))
         );
         assert_eq!(
-            key(Focus::Row(0), &tab, true, shape),
+            key(Focus::Row(0), back, shape),
             ModalAction::Moved(Focus::Button(SAVE))
         );
         // В списке Enter кнопку не нажимает, пробел переключает флажок.
-        assert_eq!(key(Focus::Row(1), &enter, false, shape), ModalAction::Stay);
-        assert_eq!(
-            key(Focus::Row(1), &space, false, shape),
-            ModalAction::Toggle(1)
-        );
+        assert_eq!(key(Focus::Row(1), enter, shape), ModalAction::Stay);
+        assert_eq!(key(Focus::Row(1), space, shape), ModalAction::Toggle(1));
         // Без списка Tab ходит по кнопкам по кругу, без кнопки отмены Esc ничего не делает.
         let shape = (0, 2, None);
         assert_eq!(
-            key(Focus::Button(1), &tab, false, shape),
+            key(Focus::Button(1), tab, shape),
             ModalAction::Moved(Focus::Button(0))
         );
+        assert_eq!(key(Focus::Button(1), escape, shape), ModalAction::Stay);
         assert_eq!(
-            key(Focus::Button(1), &escape, false, shape),
-            ModalAction::Stay
-        );
-        let left = Key::Named(NamedKey::ArrowLeft);
-        assert_eq!(
-            key(Focus::Button(0), &left, false, shape),
+            key(Focus::Button(0), Some(Act::ChoicePrev), shape),
             ModalAction::Moved(Focus::Button(1))
         );
     }

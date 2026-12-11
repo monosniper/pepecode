@@ -14,8 +14,8 @@ use crate::{
         },
     },
     config::settings::Settings,
-    editor::{input_field::Field, input_field::KeyOutcome, keys::shortcut},
-    keymap::{Keymap, pressed::Pressed},
+    editor::{input_field::Field, input_field::KeyOutcome},
+    keymap::{Bindings, msg::Press},
     paint::{KeySpot, KeysView},
 };
 
@@ -73,16 +73,11 @@ impl Chrome {
 
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
     /// поиск по нажатию, раскладка не работает: вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
-    pub(crate) fn keys_press(
-        &mut self,
-        pressed: &Pressed,
-        page: usize,
-        now: &Settings,
-    ) -> KeysStep {
+    pub(crate) fn keys_press(&mut self, pressed: &Press, page: usize, now: &Settings) -> KeysStep {
         if !self.keys_shown() || self.modal.is_some() {
             return KeysStep::Passed;
         }
-        let stroke = pressed.stroke();
+        let stroke = pressed.stroke;
         // Tab и Shift+Tab - разделы, и запись они прерывают.
         if let Some(stroke) = stroke
             && stroke.key == KeyName::Tab
@@ -102,7 +97,7 @@ impl Chrome {
         if self.setup.keys.by_press().is_some() {
             let tab = &mut self.setup.keys;
             match stroke {
-                _ if pressed.is_modifier() => {}
+                _ if pressed.modifier => {}
                 Some(ESC) => tab.toggle_press(),
                 stroke => tab.press_heard(stroke),
             }
@@ -119,11 +114,11 @@ impl Chrome {
     /// Нажатие во время записи сочетания.
     fn keys_record(
         &mut self,
-        pressed: &Pressed,
+        pressed: &Press,
         stroke: Option<Stroke>,
-        keymap: &Keymap,
+        keymap: &Bindings,
     ) -> KeysStep {
-        if pressed.is_modifier() {
+        if pressed.modifier {
             return KeysStep::Redraw;
         }
         let tab = &mut self.setup.keys;
@@ -141,7 +136,7 @@ impl Chrome {
 
     /// Нажатие при открытой поверхности без записи: стрелки - плашки, Enter - запись на
     /// выбранной, Delete - снять её сочетание, Esc - закрыть.
-    fn keys_popup_key(&mut self, stroke: Option<Stroke>, keymap: &Keymap) -> KeysStep {
+    fn keys_popup_key(&mut self, stroke: Option<Stroke>, keymap: &Bindings) -> KeysStep {
         let tab = &mut self.setup.keys;
         let Some(popup) = tab.popup().copied() else {
             return KeysStep::Taken;
@@ -171,7 +166,7 @@ impl Chrome {
     /// Esc - очистить поиск, а пустой - закрыть настройки; остальное - полю.
     fn keys_list_key(
         &mut self,
-        pressed: &Pressed,
+        pressed: &Press,
         stroke: Option<Stroke>,
         page: usize,
         now: &Settings,
@@ -180,8 +175,7 @@ impl Chrome {
         let picked = self.setup.keys.picked(&lines).unwrap_or(0);
         let skip = |at: usize| lines[at].act().is_none();
         let shape = (lines.len(), page);
-        if let Some(line) = crate::editor::keys::pick(&pressed.logical, picked, shape, false, skip)
-        {
+        if let Some(line) = crate::editor::keys::pick(pressed.act, picked, shape, false, skip) {
             self.setup.keys.pick(&lines, line);
             return KeysStep::Reveal;
         }
@@ -202,10 +196,9 @@ impl Chrome {
             }
             _ => {}
         }
-        let letter = shortcut(&pressed.logical, pressed.physical);
         let text = pressed.text.as_deref();
         let field = self.setup.keys.field_mut();
-        match field.key(&pressed.logical, text, letter, pressed.mods) {
+        match field.key(pressed.act, text, pressed.mods()) {
             KeyOutcome::Passed => KeysStep::Passed,
             KeyOutcome::Moved => KeysStep::Redraw,
             KeyOutcome::Edited => self.keys_searched(),
@@ -263,7 +256,7 @@ impl Chrome {
     }
 
     /// Основная кнопка поверхности: записанное назначается (или запись начинается заново).
-    fn keys_confirm(&mut self, keymap: &Keymap) -> KeysStep {
+    fn keys_confirm(&mut self, keymap: &Bindings) -> KeysStep {
         match self.setup.keys.confirm(keymap) {
             Some((values, notice)) => KeysStep::Store(values, notice),
             None => KeysStep::Redraw,

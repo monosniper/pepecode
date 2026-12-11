@@ -213,9 +213,8 @@ mod tests {
 
     /// Delete на выбранной строке стартового экрана.
     fn forget_picked(app: &mut crate::app::App) {
-        let key = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Delete);
         app.project(welcome::Project::WelcomeKey {
-            key,
+            act: Some(pepe_ui::keys::Act::RecentForget),
             repeat: false,
             fit: 10,
         });
@@ -229,16 +228,15 @@ mod tests {
 
     #[test]
     fn recent_project_is_forgotten_the_same_way_by_every_path() {
-        use crate::keymap::pressed::press::pressed;
         use crate::paint::{Target, WelcomeSpot};
-        let key = |app: &mut crate::app::App, named| app.menu_key(&pressed(named));
+        let key = |app: &mut crate::app::App, named| crate::app::tests::press(app, named);
         // Пункт меню по правой кнопке: Enter или Delete.
         fn menu(app: &mut crate::app::App, named: &str) {
             app.parts
                 .mouse
                 .set_hot(Target::Welcome(WelcomeSpot::Recent(1)));
             app.recent_menu();
-            app.menu_key(&crate::keymap::pressed::press::pressed(named));
+            crate::app::tests::press(app, named);
         }
         let welcome_paths: [fn(&mut crate::app::App); 4] = [
             // Крестик строки.

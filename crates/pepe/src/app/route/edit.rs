@@ -3,11 +3,9 @@
 use std::path::Path;
 
 use pepe_core::{Command, Editor};
-use pepe_ui::keys::Mods;
 use winit::{
     dpi::PhysicalPosition,
     event::{MouseScrollDelta, TouchPhase},
-    keyboard::{KeyCode, PhysicalKey},
 };
 
 use crate::{
@@ -20,7 +18,6 @@ use crate::{
         texts::msg::{Aim, How, On, TextsMsg},
     },
     frame::derive::{self, layout, scale},
-    keymap::pressed::Pressed,
     layout::msg::{LayoutMsg, Sizing},
     paint::Target,
     search::prompt::PromptKind,
@@ -146,22 +143,6 @@ impl App {
                 .texts
                 .apply(self.parts.panes.get(index), Command::Wrap(columns));
         }
-    }
-
-    /// Alt+Z по месту клавиши; `true` - клавиша взята.
-    pub(crate) fn wrap_key(&mut self, pressed: &Pressed) -> bool {
-        let alt = pressed.mods.has(Mods::ALT)
-            && !pressed.mods.has(Mods::CTRL)
-            && !pressed.mods.has(Mods::SHIFT);
-        if !alt
-            || pressed.physical != PhysicalKey::Code(KeyCode::KeyZ)
-            || self.parts.texts.shown().is_none()
-        {
-            return false;
-        }
-        self.toggle_wrap();
-
-        true
     }
 
     /// Перенос строк показанной вкладки включается или выключается; помнится в сеансе.

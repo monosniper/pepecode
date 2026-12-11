@@ -1,7 +1,7 @@
 //! Клавиши дерева панели файлов: ход по строкам, выделение с Shift, раскрытие и сворачивание
 //! каталогов, переход к родителю.
 
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::files::Files;
 
@@ -20,40 +20,40 @@ pub(crate) enum TreeStep {
 }
 
 impl Files {
-    /// Клавиша `key` дерева; `shift` - с Shift, `page` - строк на страницу.
-    pub(crate) fn tree_key(&mut self, key: NamedKey, shift: bool, page: usize) -> TreeStep {
+    /// Действие `act` в дереве; `shift` - с Shift, `page` - строк на страницу.
+    pub(crate) fn tree_key(&mut self, act: Act, shift: bool, page: usize) -> TreeStep {
         let row = self.tree().selected();
         let node = row.and_then(|row| self.tree().nodes().get(row));
         let folder = node.map(|node| (node.dir, node.open));
         let shape = (self.tree().nodes().len(), page);
-        let named = Key::Named(key);
         let moved = match row {
-            Some(row) => crate::editor::keys::pick(&named, row, shape, true, |_| false),
+            Some(row) => crate::editor::keys::pick(Some(act), row, shape, true, |_| false),
             // Без выбранной строки любая клавиша списка выбирает первую.
-            None => crate::editor::keys::pick(&named, 0, shape, true, |_| false).map(|_| 0),
+            None => crate::editor::keys::pick(Some(act), 0, shape, true, |_| false).map(|_| 0),
         };
-        match (key, row) {
+        match (act, row) {
             _ if let Some(moved) = moved
                 && shift =>
             {
                 self.extend(moved)
             }
             _ if let Some(moved) = moved => self.select(moved),
-            (NamedKey::Escape, _) => return TreeStep::Escape,
-            (NamedKey::Enter, Some(_)) if shift => return TreeStep::Aside,
-            (NamedKey::Enter, Some(row)) => return TreeStep::Enter(row),
+            (Act::CommonCancel, _) => return TreeStep::Escape,
+            (Act::ListOpenAside, Some(_)) => return TreeStep::Aside,
+            (Act::ListAccept, Some(_)) if shift => return TreeStep::Aside,
+            (Act::ListAccept, Some(row)) => return TreeStep::Enter(row),
             // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
-            (NamedKey::ArrowRight, Some(row)) if folder == Some((true, false)) => {
+            (Act::TreeExpand, Some(row)) if folder == Some((true, false)) => {
                 return TreeStep::Enter(row);
             }
-            (NamedKey::ArrowRight, Some(row)) if self.tree().parent(row + 1) == Some(row) => {
+            (Act::TreeExpand, Some(row)) if self.tree().parent(row + 1) == Some(row) => {
                 self.step(1);
             }
             // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
-            (NamedKey::ArrowLeft, Some(row)) if folder == Some((true, true)) => {
+            (Act::TreeCollapse, Some(row)) if folder == Some((true, true)) => {
                 return TreeStep::Enter(row);
             }
-            (NamedKey::ArrowLeft, Some(row)) => {
+            (Act::TreeCollapse, Some(row)) => {
                 if let Some(parent) = self.tree().parent(row) {
                     self.select(parent);
                 }
