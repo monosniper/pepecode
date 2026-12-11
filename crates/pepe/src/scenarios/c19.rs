@@ -1,5 +1,5 @@
 //! C19 "Смена проекта": выбор недавнего проекта в меню проекта - ответ меню `Session`; без
-//! правок сеанс пишется сразу (мост Т14б), `FilesMsg::OpenProject` - `Files` пишет
+//! правок сеанс пишется сразу (части по вопросу, C20), `FilesMsg::OpenProject` - `Files` пишет
 //! `ProjectClosing` (тексты, вкладки, история, поиск, строка, экран настроек, проверки, серверы,
 //! сеанс забывают прежний проект), читает корень, ставит заголовок окна и пишет
 //! `ProjectOpened`. Нажатия мыши в обвязке нет до Т21а: кнопку проекта заменяет сообщение
@@ -9,46 +9,45 @@
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
     use crate::files::msg::FilesMsg;
-    use crate::project::msg::Project;
+    use crate::session::msg::SessionMsg;
 
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("запись сеанса")
-    ///   - to(Session, Texts, "Keep")
-    ///     - to(Texts, Session, "Answered")
-    ///   - to(Session, Panes, "Keep")
-    ///     - to(Panes, Session, "Answered")
-    ///   - to(Session, Files, "Keep")
-    ///     - to(Files, Session, "Answered")
-    ///   - to(Session, Layout, "Keep")
-    ///     - to(Layout, Session, "Answered")
-    ///       - spawn(Session, "запись сеанса")
     /// - legacy("указатель")
     const TRACE: &str = r#"
-- to(Mouse, Session, "Menu")
+- to(Mouse, Session, "ProjectMenu")
   - to(Session, Popup, "Show")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - to(Keymap, Popup, "Key")
     - to(Popup, Session, "Answered")
-      - legacy("запись сеанса")
-      - to(Session, Files, "OpenProject")
-        - fact(Files, "ProjectClosing")
-          - fact(Texts, "Closed")
-          - fact(Panes, "Shown")
-          - legacy("указатель")
-        - to(Files, Layout, "ShowPanel")
-        - to(Files, Files, "List")
-          - to(Files, Busy, "Begin")
-          - spawn(Files, "чтение каталога")
-        - window(Files, "Title")
-        - fact(Files, "ProjectOpened")
-          - spawn(Session, "поиск спасённого")
-          - spawn(Session, "чтение сеанса")
-          - spawn(Vcs, "текущая ветка")
-          - spawn(Vcs, "состояния файлов")
+      - to(Session, Texts, "Keep")
+        - to(Texts, Session, "Answered")
+      - to(Session, Panes, "Keep")
+        - to(Panes, Session, "Answered")
+      - to(Session, Files, "Keep")
+        - to(Files, Session, "Answered")
+      - to(Session, Layout, "Keep")
+        - to(Layout, Session, "Answered")
+          - spawn(Session, "запись сеанса")
+          - to(Session, Files, "OpenProject")
+            - fact(Files, "ProjectClosing")
+              - fact(Texts, "Closed")
+              - fact(Panes, "Shown")
+              - legacy("указатель")
+            - to(Files, Layout, "ShowPanel")
+            - to(Files, Files, "List")
+              - to(Files, Busy, "Begin")
+              - spawn(Files, "чтение каталога")
+            - window(Files, "Title")
+            - fact(Files, "ProjectOpened")
+              - spawn(Session, "поиск спасённого")
+              - spawn(Session, "недавние проекты")
+              - spawn(Session, "чтение сеанса")
+              - spawn(Vcs, "текущая ветка")
+              - spawn(Vcs, "состояния файлов")
 "#;
 
     /// Открыт один `.txt` без правок, сеанс прочитан, панель файлов видна; недавний проект в
@@ -61,7 +60,7 @@ mod tests {
 
     /// Кнопка проекта в заголовке и Enter на недавнем проекте.
     fn switch(h: &mut Harness) {
-        h.send(Part::Mouse, Project::Menu { at: (10.0, 10.0) });
+        h.send(Part::Mouse, SessionMsg::ProjectMenu { at: (10.0, 10.0) });
         h.key("Enter");
     }
 

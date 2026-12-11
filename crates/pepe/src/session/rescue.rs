@@ -3,46 +3,51 @@
 
 use std::path::PathBuf;
 
-use crate::app::{Event, Fx, ProjectEvent};
+use crate::app::{Fx, Keep, Reply};
 use crate::chrome::{
     popup::modal::RESTORE,
     popup::{Popup, msg::PopupMsg},
 };
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::paint::Focus;
-use crate::project::{
+use crate::session::{
     menu::Asked,
-    rescue_files::{self, RescuedFile},
-    session::Session,
+    msg::{Rescue, RescuedFile, SessionMsg},
+    rescue_files,
+    state::Session,
 };
 
 /// Поток поиска сохранённого после сбоя.
 const RESCUE_THREAD: &str = "поиск спасённого";
+/// Поток удаления файлов восстановления.
+const FORGET_THREAD: &str = "восстановление";
 
 impl Session {
     /// Каталог восстановления открытого проекта.
     pub(crate) fn rescue_dir(&self) -> Option<PathBuf> {
-        let home = (self.rescue_home.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
+        let state = (self.state.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
+        let name = crate::session::state::session_name(&self.root);
 
-        Some(home.join(crate::project::session::session_name(&self.root)))
+        Some(state.join("recovery").join(name))
     }
 
-    /// Ищет в фоне сохранённое после сбоя для открытого проекта; оно приходит событием
-    /// `RescueFound`.
-    pub(super) fn recall_rescued(&self, fx: &mut Fx<super::session::Session>) {
+    /// Ищет своим потоком сохранённое после сбоя для открытого проекта; поток упал - ничего не
+    /// найдено.
+    pub(super) fn recall_rescued(&self, fx: &mut Fx<super::state::Session>) {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
         let root = self.root.clone();
-        fx.legacy_background(RESCUE_THREAD, move || {
-            Event::Project(ProjectEvent::RescueFound(root, rescue_files::read(&dir)))
-        });
+        let lost = SessionMsg::Rescue(Rescue::Found(root.clone(), Vec::new()));
+        let job = move || SessionMsg::Rescue(Rescue::Found(root, rescue_files::read(&dir)));
+        fx.background(RESCUE_THREAD, job, lost);
     }
 
     /// Сохранённое после сбоя: найденное для проекта `root` - вопрос, восстановить или
-    /// отбросить; выбранное восстановить - вкладками с несохранённым текстом (файлы
-    /// восстановления остаются до записи файла); отброшенное и записанное - забыть.
-    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::session::Session>) {
+    /// отбросить; выбранное восстановить - текстом каждому файлу раньше его чтения, не открытые
+    /// открываются без истории (файлы восстановления остаются до записи файла); отброшенное и
+    /// записанное - забыть.
+    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::state::Session>) {
         match message {
             Rescue::Found(root, found) => {
                 if root == self.root && !found.is_empty() {
@@ -59,43 +64,47 @@ impl Session {
             }
             Rescue::Restore(found) => {
                 for RescuedFile { path, text } in found {
+                    let open = self.dirty.contains_key(&path);
                     fx.to(TextsMsg::Rescued {
                         path: path.clone(),
                         text,
                     });
-                    let (at, how) = (None, How::default());
-                    fx.to(TextsMsg::Open { path, at, how });
+                    if !open {
+                        let how = How {
+                            skip_history: true,
+                            ..How::default()
+                        };
+                        fx.to(TextsMsg::Open {
+                            path,
+                            at: None,
+                            how,
+                        });
+                    }
                 }
             }
             Rescue::Discard => {
                 if let Some(dir) = self.rescue_dir() {
-                    fx.spawn("восстановление", move |_| {
-                        rescue_files::forget_all(&dir)
-                    });
+                    forget(move || rescue_files::forget_all(&dir), fx);
                 }
             }
             Rescue::Saved(paths) => {
                 if let Some(dir) = self.rescue_dir().filter(|_| !paths.is_empty()) {
-                    fx.spawn("восстановление", move |_| {
-                        rescue_files::forget(&dir, &paths)
-                    });
+                    forget(move || rescue_files::forget(&dir, &paths), fx);
                 }
             }
         }
     }
 }
 
-/// Сообщение о сохранённом после сбоя.
-#[derive(Debug)]
-pub(crate) enum Rescue {
-    /// Найдено сохранённое для проекта с этим корнем.
-    Found(PathBuf, Vec<RescuedFile>),
-    /// Восстановить найденное.
-    Restore(Vec<RescuedFile>),
-    /// Отбросить сохранённое проекта.
-    Discard,
-    /// Файлы записаны: их сохранённое больше не нужно.
-    Saved(Vec<PathBuf>),
+/// Поток удаления файлов восстановления `job`: ответа нет; упал - отказ `Saved` без путей, то
+/// есть ничего.
+fn forget(job: impl FnOnce() + Send + 'static, fx: &mut Fx<Session>) {
+    let job = move |reply: Reply<Session>| {
+        job();
+        reply.end();
+    };
+    let lost = SessionMsg::Rescue(Rescue::Saved(Vec::new()));
+    fx.stream(FORGET_THREAD, job, lost, Keep::Detach);
 }
 
 #[cfg(test)]
@@ -113,7 +122,7 @@ mod tests {
             &mut app,
             pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap()),
         );
-        app.parts.session.rescue_home = Some(home.join("recovery"));
+        app.parts.session.state = Some(home.join("state"));
         app.send(crate::files::msg::FilesMsg::OpenProject(home.to_path_buf()));
         app.parts
             .texts
@@ -135,7 +144,7 @@ mod tests {
         let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
         let path = app.parts.panes[0].to_owned();
         app.parts.texts.put(&path, fresh);
-        app.project(crate::project::welcome::Project::Rescue(Rescue::Restore(
+        app.project(crate::session::msg::SessionMsg::Rescue(Rescue::Restore(
             found,
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");

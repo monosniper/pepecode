@@ -324,7 +324,7 @@ pub(crate) fn unencodable(path: &Path, sign: char, encoding: pepe_core::Encoding
 }
 
 /// Несохранённые правки `found`, найденные после сбоя: восстановить или отбросить.
-pub(crate) fn rescued(found: &[crate::project::rescue_files::RescuedFile]) -> Question {
+pub(crate) fn rescued(found: &[crate::session::msg::RescuedFile]) -> Question {
     let names: Vec<String> = (found.iter())
         .map(|rescued| crate::infra::util::name(&rescued.path))
         .collect();

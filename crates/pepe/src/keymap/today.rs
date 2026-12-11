@@ -22,8 +22,8 @@ mod tests {
             press::{of, pressed},
         },
         paint,
-        project::welcome::Project,
         search::{msg::SearchMsg, prompt::msg::Hit},
+        session::msg::SessionMsg,
         viewers::{
             ViewKind,
             msg::{Listing, ViewersMsg},
@@ -123,7 +123,7 @@ mod tests {
 
     fn recent(mut app: App) -> App {
         let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
-        app.project(Project::Recent(recent.into()));
+        app.project(SessionMsg::Recent(recent.into()));
 
         app
     }
@@ -219,7 +219,7 @@ mod tests {
 
     fn projects_menu(fixture: &Fixture) -> App {
         let mut app = recent(project(fixture));
-        app.send(Project::Menu { at: (0.0, 0.0) });
+        app.send(SessionMsg::ProjectMenu { at: (0.0, 0.0) });
 
         app
     }

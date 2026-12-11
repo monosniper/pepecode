@@ -1,6 +1,7 @@
 //! Сообщения `Layout` и хранимая раскладка окна (`Split`).
 
-use crate::app::ask::{Message, Ticket};
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::layout::Layout;
 
 /// Хранимая раскладка окна; части окна из неё и состояния компонентов выводит кадр
 /// (`frame::derive`).
@@ -41,6 +42,8 @@ pub(crate) enum LayoutMsg {
     FlipPanel,
     /// Спрятанная панель файлов возвращается прежней ширины.
     ShowPanel,
+    /// Часть сеанса: `hidden`, если панель файлов спрятана.
+    Keep { asker: Asker<Layout> },
 }
 
 impl Message for LayoutMsg {
