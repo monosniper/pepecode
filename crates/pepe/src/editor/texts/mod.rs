@@ -188,15 +188,8 @@ impl Texts {
         self[path] = editor;
     }
 
-    /// Команда старого пути тексту `path`, которая текст не меняет (вид, курсор, подсказки);
-    /// `true` - она что-то изменила. Правка текста - только `TextsMsg::Apply`: иначе `Edited` не
-    /// уходит и копии держателей расходятся с текстом.
+    /// Команда `command` тексту `path`; `true` - она что-то изменила.
     pub(crate) fn apply(&mut self, path: Option<&Path>, command: Command) -> bool {
-        if command.changes_text() {
-            log!("правка текста мимо TextsMsg::Apply отклонена: {command:?}");
-            return false;
-        }
-
         self.at_mut(path)
             .is_some_and(|editor| editor.apply(command))
     }
