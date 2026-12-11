@@ -5,15 +5,15 @@ use std::time::Instant;
 use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
-    Chrome,
-    modal::drag::pulled,
-    toggle_buttons::{OpenOverlay, Source},
+    popup::modal::drag::pulled,
+    setup::Setup,
+    setup::toggle_buttons::{OpenOverlay, Source},
 };
 
-impl Chrome {
+impl Setup {
     /// Экран настроек.
-    pub(crate) fn setup(&self) -> &crate::chrome::settings_dialog::Setup {
-        &self.setup
+    pub(crate) fn dialog(&self) -> &crate::chrome::setup::settings_dialog::Dialog {
+        &self.dialog
     }
 
     /// Место, открывшее открытое; `None` - забыть.
@@ -27,7 +27,7 @@ impl Chrome {
         let again = self.head_clicks.press(now, ()) > 1;
         if again {
             self.head_clicks.reset();
-            self.setup.shift = (0.0, 0.0);
+            self.dialog.shift = (0.0, 0.0);
         } else {
             self.moving = Some(at);
         }
@@ -41,8 +41,37 @@ impl Chrome {
         let Some(from) = self.moving.replace(to) else {
             return false;
         };
-        self.setup.shift = pulled(self.setup.shift, from, to);
+        self.dialog.shift = pulled(self.dialog.shift, from, to);
 
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use winit::dpi::PhysicalPosition;
+
+    use crate::chrome::setup::Setup;
+
+    #[test]
+    fn head_drag_moves_the_setup_and_double_press_brings_it_back() {
+        let mut setup = Setup::new();
+        let at = |x, y| PhysicalPosition::new(x, y);
+        let now = Instant::now();
+        setup.head_press(now, at(100.0, 50.0));
+        setup.head_pull(at(130.0, 40.0));
+        setup.head_pull(at(160.0, 45.0));
+        assert_eq!(setup.dialog.shift, (60.0, -5.0));
+        assert!(setup.stop_moving() && !setup.moving());
+        // После отпускания указатель модалку не тянет.
+        assert!(!setup.head_pull(at(400.0, 400.0)));
+        assert_eq!(setup.dialog.shift, (60.0, -5.0));
+        let later = now + Duration::from_secs(5);
+        setup.head_press(later, at(100.0, 50.0));
+        setup.stop_moving();
+        assert!(setup.head_press(later, at(100.0, 50.0)));
+        assert_eq!(setup.dialog.shift, (0.0, 0.0));
     }
 }

@@ -67,16 +67,9 @@ impl App {
         }
     }
 
-    /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
+    /// Событие обвязки окна: значок, шрифты, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
-            ChromeEvent::ConnectionsReport(report) => self.within(
-                |parts| &mut parts.chrome,
-                |chrome, fx| {
-                    chrome.connections_reported(&report);
-                    fx.redraw();
-                },
-            ),
             ChromeEvent::Favicon(picture) => {
                 self.painter.favicon(picture);
                 self.redraw();

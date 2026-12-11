@@ -303,13 +303,6 @@ impl Prompt {
     pub(crate) fn reveal_hit(&mut self, page: usize) {
         self.hits_scroll.show(self.hit, page);
     }
-
-    /// Закрывает строку ввода значения настройки и отдаёт набранное в ней.
-    pub(crate) fn take_setting(&mut self) -> Option<String> {
-        let line = self.line.take_if(|line| line.ask == PromptKind::Gitlab)?;
-
-        Some(line.field.text)
-    }
 }
 
 impl crate::app::Component for Prompt {
@@ -410,11 +403,15 @@ impl Prompt {
                 self.typed(shift, fx);
             }
             PromptMsg::Close(ticket) => {
-                if (self.line.as_ref())
-                    .is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
-                {
+                if self.asked(ticket) {
                     self.line = None;
                 }
+            }
+            PromptMsg::Submit(ticket) => {
+                if !self.asked(ticket) {
+                    return;
+                }
+                self.typed(false, fx);
             }
             PromptMsg::Dismiss => self.dismiss(fx),
             PromptMsg::Key(key) => return self.key(key, cx, fx),
@@ -432,6 +429,11 @@ impl Prompt {
             PromptMsg::Answered(ticket, answer) => return self.clipped(ticket, answer, fx),
         }
         fx.redraw();
+    }
+
+    /// Открыта строка вопроса `ticket`.
+    fn asked(&self, ticket: Ticket) -> bool {
+        (self.line.as_ref()).is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
     }
 
     /// Открыта строка по вопросу.

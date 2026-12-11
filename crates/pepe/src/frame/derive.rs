@@ -8,13 +8,13 @@ use crate::app::{
     Parts,
     component::{Has, Screen},
 };
-use crate::chrome::status::{BackgroundWork, PanelHead};
 use crate::editor::board::Board;
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
 use crate::viewers::{picture_viewer::Spot, preview};
+use crate::{chrome::busy::msg::BackgroundWork, frame::status::PanelHead};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
 /// панели, полосы вкладок, предпросмотр, заголовок; рисуется ли курсор текста.
@@ -239,7 +239,7 @@ pub(crate) fn caret_drawn(parts: &Parts) -> bool {
     let text = (parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
 
     text && !parts.panes.browsing()
-        && !parts.chrome.setup_shown()
+        && !parts.setup.setup_shown()
         && (!parts.prompt.grepping() || !parts.prompt.typing())
 }
 
@@ -306,7 +306,7 @@ pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
     let Some(menu) = parts.popup.menu() else {
         return Vec::new();
     };
-    let crate::chrome::menu::Kind::Acts { acts, context } = &menu.kind else {
+    let crate::chrome::popup::menu::Kind::Acts { acts, context } = &menu.kind else {
         return Vec::new();
     };
     let on = |row: usize| {

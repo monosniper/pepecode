@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use crate::{
     app::{App, Event, LspEvent, command},
-    chrome::status::BackgroundWork,
+    chrome::busy::msg::BackgroundWork,
     frame::derive,
     lang::{diag::msg::DiagMsg, parse::msg::ParseMsg, syntax::Language},
     lsp,

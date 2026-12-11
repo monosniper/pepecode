@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use crate::app::{Event, Fx, ProjectEvent};
 use crate::chrome::{
-    modal::RESTORE,
+    popup::modal::RESTORE,
     popup::{Popup, msg::PopupMsg},
 };
 use crate::editor::texts::msg::{How, TextsMsg};
@@ -44,7 +44,7 @@ impl Session {
             Rescue::Found(root, found) => {
                 if root == self.root && !found.is_empty() {
                     let (ticket, asker) = fx.ask::<Popup>();
-                    let question = Box::new(crate::chrome::modal::rescued(&found));
+                    let question = Box::new(crate::chrome::popup::modal::rescued(&found));
                     self.asked.wait(ticket, Asked::Rescued(found));
                     let focus = Focus::Button(RESTORE);
                     fx.to(PopupMsg::Ask {

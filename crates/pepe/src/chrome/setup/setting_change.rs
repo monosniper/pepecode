@@ -2,14 +2,12 @@
 
 use crate::{
     chrome::{
-        Chrome,
-        settings_dialog::{RowAction, rows::script},
+        setup::Setup,
+        setup::settings_dialog::{RowAction, rows::script},
     },
     config::settings,
     lang::syntax::Language,
-    paint,
-    search::prompt::msg::PromptKind,
-    theme,
+    paint, theme,
 };
 
 /// Что делать по строке настроек.
@@ -18,8 +16,8 @@ pub(crate) enum Change {
     /// Записать значение ключа.
     Store(String, String),
     OpenSettings,
-    /// Открыть строку ввода значения с нынешним.
-    Edit(PromptKind, String),
+    /// Открыть поле узла GitLab с нынешним значением.
+    Edit(String),
     Connectors,
     /// Открыть код проверки: путь сценария, `None` - команда без сценария.
     CheckCode(Option<String>),
@@ -29,7 +27,7 @@ pub(crate) enum Change {
     Nothing,
 }
 
-impl Chrome {
+impl Setup {
     /// Строка с действием `act`: значение на шаг `step` (или карточка `card`) дальше
     /// нынешнего либо действие строки.
     /// `now` - действующие настройки.
@@ -87,7 +85,7 @@ impl Chrome {
                 )
             }
             RowAction::OpenSettings => return Change::OpenSettings,
-            RowAction::Gitlab => return Change::Edit(PromptKind::Gitlab, now.gitlab.clone()),
+            RowAction::Gitlab => return Change::Edit(now.gitlab.clone()),
             RowAction::Connectors => return Change::Connectors,
             RowAction::CheckCode(number) => {
                 return Change::CheckCode(script(&now.checks[number].command));
@@ -108,7 +106,7 @@ mod tests {
 
     #[test]
     fn switches_flip_and_themes_step_round() {
-        let (chrome, now) = (Chrome::new(), settings::Settings::default());
+        let (chrome, now) = (Setup::new(), settings::Settings::default());
         let wrap = chrome.setting_change(RowAction::Wrap, 1, None, &now);
         let on = if now.wrap { "off" } else { "on" };
         assert!(wrap == Change::Store("wrap".into(), on.into()));

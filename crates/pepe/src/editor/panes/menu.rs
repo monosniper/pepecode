@@ -2,7 +2,7 @@
 
 use crate::app::ask::Ticket;
 use crate::app::{Answer, Cx, Fx};
-use crate::chrome::menu::actions::TabAction;
+use crate::chrome::popup::menu::actions::TabAction;
 use crate::chrome::popup::{
     Popup,
     msg::{Item, MenuView, PopupAnswer, PopupMsg},

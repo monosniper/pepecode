@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
-    chrome::{Chrome, menu, popup::Popup, settings_dialog},
+    chrome::{popup::Popup, popup::menu, setup::Setup, setup::settings_dialog},
     editor::pointer::Mouse,
     files::file_moves,
     paint::{self, Painter},
@@ -42,7 +42,7 @@ pub(super) fn modals(
     painter: &mut Painter,
     sheet: &mut Sheet,
     (scene, parts): (&Scene, &ReadOnlyOwners),
-    (chrome, popup, mouse): (&mut Chrome, &mut Popup, &Mouse),
+    (setup, popup, mouse): (&mut Setup, &mut Popup, &Mouse),
 ) {
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
     let title = sheet.layout.title.height;
@@ -58,15 +58,15 @@ pub(super) fn modals(
             body,
             pinned: 0,
             picked: *row,
-            scroll: chrome.setup_top() as f32,
+            scroll: setup.setup_top() as f32,
             file,
             editing: (parts.prompt.line())
                 .filter(|prompt| prompt.ask == PromptKind::Gitlab)
                 .map(|prompt| prompt.field.input()),
-            shift: chrome.setup_shift(),
+            shift: setup.setup_shift(),
         };
         let shift = painter.form_modal(&mut whole, scale, &form);
-        chrome.setup_drawn(shift);
+        setup.setup_drawn(shift);
     }
     // Окошко веток - под кнопкой ветки.
     if let Some((left, lines)) = &scene.branch_view {

@@ -326,12 +326,12 @@
 редактор | Ctrl+Comma | настройки: Some((0, 1))
 редактор | Ctrl+Alt+Comma | настройки: Some((0, 1))
 редактор | Shift+Comma | вкладки: a.txt*+; текст: "alpha beta\nfoo <bar foo\n    baz(1, 2);\n"; курсоры: 1:5
-редактор | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-редактор | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+редактор | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+редактор | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 редактор | Ctrl+Super+Comma | настройки: Some((0, 1))
 редактор | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-редактор | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-редактор | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+редактор | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+редактор | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 редактор | Period | вкладки: a.txt*+; текст: "alpha beta\nfoo .bar foo\n    baz(1, 2);\n"; курсоры: 1:5
 редактор | Shift+Period | вкладки: a.txt*+; текст: "alpha beta\nfoo >bar foo\n    baz(1, 2);\n"; курсоры: 1:5
 редактор | Slash | вкладки: a.txt*+; текст: "alpha beta\nfoo /bar foo\n    baz(1, 2);\n"; курсоры: 1:5
@@ -700,12 +700,12 @@
 курсоры | Ctrl+Comma | настройки: Some((0, 1))
 курсоры | Ctrl+Alt+Comma | настройки: Some((0, 1))
 курсоры | Shift+Comma | вкладки: a.txt*+; текст: "alpha beta\nfoo <bar foo\n    <baz(1, 2);\n"; курсоры: 1:5 2:5
-курсоры | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-курсоры | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+курсоры | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+курсоры | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 курсоры | Ctrl+Super+Comma | настройки: Some((0, 1))
 курсоры | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-курсоры | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-курсоры | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+курсоры | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+курсоры | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 курсоры | Period | вкладки: a.txt*+; текст: "alpha beta\nfoo .bar foo\n    .baz(1, 2);\n"; курсоры: 1:5 2:5
 курсоры | Shift+Period | вкладки: a.txt*+; текст: "alpha beta\nfoo >bar foo\n    >baz(1, 2);\n"; курсоры: 1:5 2:5
 курсоры | Slash | вкладки: a.txt*+; текст: "alpha beta\nfoo /bar foo\n    /baz(1, 2);\n"; курсоры: 1:5 2:5
@@ -1088,12 +1088,12 @@
 перегрузки | Ctrl+Comma | настройки: Some((0, 1))
 перегрузки | Ctrl+Alt+Comma | настройки: Some((0, 1))
 перегрузки | Shift+Comma | вкладки: a.txt*+; текст: "alpha beta\nfoo <bar foo\n    baz(1, 2);\n"; курсоры: 1:5; подсказка: 
-перегрузки | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-перегрузки | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+перегрузки | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+перегрузки | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 перегрузки | Ctrl+Super+Comma | настройки: Some((0, 1))
 перегрузки | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-перегрузки | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-перегрузки | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+перегрузки | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+перегрузки | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 перегрузки | Period | вкладки: a.txt*+; текст: "alpha beta\nfoo .bar foo\n    baz(1, 2);\n"; курсоры: 1:5; подсказка: 
 перегрузки | Shift+Period | вкладки: a.txt*+; текст: "alpha beta\nfoo >bar foo\n    baz(1, 2);\n"; курсоры: 1:5; подсказка: 
 перегрузки | Slash | вкладки: a.txt*+; текст: "alpha beta\nfoo /bar foo\n    baz(1, 2);\n"; курсоры: 1:5; подсказка: 
@@ -2457,17 +2457,17 @@
 дополнение | Alt+Comma | меню: 
 дополнение | Ctrl+Alt+Comma | меню: ; настройки: Some((0, 1))
 дополнение | Shift+Comma | вкладки: a.txt*+; текст: "alpha beta\nfo<o bar foo\n    baz(1, 2);\n"; курсоры: 1:3; меню: 
-дополнение | Ctrl+Shift+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+дополнение | Ctrl+Shift+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 дополнение | Alt+Shift+Comma | меню: 
-дополнение | Ctrl+Alt+Shift+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+дополнение | Ctrl+Alt+Shift+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 дополнение | Super+Comma | меню: 
 дополнение | Ctrl+Super+Comma | меню: ; настройки: Some((0, 1))
 дополнение | Alt+Super+Comma | меню: 
 дополнение | Ctrl+Alt+Super+Comma | меню: ; настройки: Some((0, 1))
 дополнение | Shift+Super+Comma | меню: 
-дополнение | Ctrl+Shift+Super+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+дополнение | Ctrl+Shift+Super+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 дополнение | Alt+Shift+Super+Comma | меню: 
-дополнение | Ctrl+Alt+Shift+Super+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+дополнение | Ctrl+Alt+Shift+Super+Comma | меню: ; настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 дополнение | Period | вкладки: a.txt*+; текст: "alpha beta\nfo.o bar foo\n    baz(1, 2);\n"; курсоры: 1:3; меню: 
 дополнение | Ctrl+Period | меню: 
 дополнение | Alt+Period | меню: 
@@ -2962,12 +2962,12 @@
 поиск в файле | Ctrl+Comma | настройки: Some((0, 1))
 поиск в файле | Ctrl+Alt+Comma | настройки: Some((0, 1))
 поиск в файле | Shift+Comma | строка: Найти "foo<" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
-поиск в файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+поиск в файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+поиск в файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 поиск в файле | Ctrl+Super+Comma | настройки: Some((0, 1))
 поиск в файле | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-поиск в файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+поиск в файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+поиск в файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 поиск в файле | Period | строка: Найти "foo." [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Shift+Period | строка: Найти "foo>" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Slash | строка: Найти "foo/" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
@@ -3220,12 +3220,12 @@
 поиск по проекту | Ctrl+Comma | настройки: Some((0, 1))
 поиск по проекту | Ctrl+Alt+Comma | настройки: Some((0, 1))
 поиск по проекту | Shift+Comma | строка: Найти в проекте "foo<" [false, false, false] замена в фокусе false
-поиск по проекту | Ctrl+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-поиск по проекту | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
+поиск по проекту | Ctrl+Shift+Comma | настройки: Some((3, 1)); потоки: подключения
+поиск по проекту | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); потоки: подключения
 поиск по проекту | Ctrl+Super+Comma | настройки: Some((0, 1))
 поиск по проекту | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-поиск по проекту | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-поиск по проекту | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
+поиск по проекту | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); потоки: подключения
+поиск по проекту | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); потоки: подключения
 поиск по проекту | Period | строка: Найти в проекте "foo." [false, false, false] замена в фокусе false
 поиск по проекту | Shift+Period | строка: Найти в проекте "foo>" [false, false, false] замена в фокусе false
 поиск по проекту | Slash | строка: Найти в проекте "foo/" [false, false, false] замена в фокусе false
@@ -3526,12 +3526,12 @@
 выбор файла | Ctrl+Comma | настройки: Some((0, 1))
 выбор файла | Ctrl+Alt+Comma | настройки: Some((0, 1))
 выбор файла | Shift+Comma | строка: Файл "<" [false, false, false] замена в фокусе false; потоки: фоновая работа
-выбор файла | Ctrl+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-выбор файла | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
+выбор файла | Ctrl+Shift+Comma | настройки: Some((3, 1)); потоки: подключения
+выбор файла | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); потоки: подключения
 выбор файла | Ctrl+Super+Comma | настройки: Some((0, 1))
 выбор файла | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-выбор файла | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-выбор файла | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
+выбор файла | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); потоки: подключения
+выбор файла | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); потоки: подключения
 выбор файла | Period | строка: Файл "." [false, false, false] замена в фокусе false; потоки: фоновая работа
 выбор файла | Shift+Period | строка: Файл ">" [false, false, false] замена в фокусе false; потоки: фоновая работа
 выбор файла | Slash | строка: Файл "/" [false, false, false] замена в фокусе false; потоки: фоновая работа
@@ -7002,12 +7002,12 @@
 вопрос о файле | Alt+Shift+Super+Space | вкладки: ; текст: ; курсоры: ; вопрос: 
 вопрос о файле | Ctrl+Comma | настройки: Some((0, 1))
 вопрос о файле | Ctrl+Alt+Comma | настройки: Some((0, 1))
-вопрос о файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-вопрос о файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+вопрос о файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+вопрос о файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 вопрос о файле | Ctrl+Super+Comma | настройки: Some((0, 1))
 вопрос о файле | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-вопрос о файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-вопрос о файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+вопрос о файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+вопрос о файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 настройки | Ctrl+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
 настройки | Ctrl+Alt+A | авторы: true
 настройки | Ctrl+Shift+A | статус: правка не сделана: открыты настройки, Esc - вернуться к тексту
@@ -7248,12 +7248,12 @@
 старт | Ctrl+Alt+Super+0 | статус: размер шрифта кода: 13; работа: SavingSettings; потоки: запись настроек
 старт | Ctrl+Comma | настройки: Some((0, 1))
 старт | Ctrl+Alt+Comma | настройки: Some((0, 1))
-старт | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-старт | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+старт | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+старт | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 старт | Ctrl+Super+Comma | настройки: Some((0, 1))
 старт | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-старт | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-старт | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+старт | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+старт | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 дерево | Ctrl+A | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 3
 дерево | Ctrl+Alt+A | авторы: true
 дерево | Ctrl+Shift+A | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 3
@@ -7510,12 +7510,12 @@
 дерево | Ctrl+Alt+Shift+Super+Down | дерево: клавиши true, строк 3, выбрана Some(0), отмечено 1
 дерево | Ctrl+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
 дерево | Ctrl+Alt+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
-дерево | Ctrl+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
-дерево | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
+дерево | Ctrl+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
+дерево | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
 дерево | Ctrl+Super+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
 дерево | Ctrl+Alt+Super+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
-дерево | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
-дерево | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
+дерево | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
+дерево | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
 список найденного | Ctrl+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
 список найденного | Ctrl+Alt+A | авторы: true
 список найденного | Ctrl+Shift+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
@@ -7732,12 +7732,12 @@
 список найденного | Ctrl+Alt+Shift+Super+Down | список: 2 строк, выбрана 1, в панели true
 список найденного | Ctrl+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
 список найденного | Ctrl+Alt+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
-список найденного | Ctrl+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
-список найденного | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
+список найденного | Ctrl+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
+список найденного | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
 список найденного | Ctrl+Super+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
 список найденного | Ctrl+Alt+Super+Comma | настройки: Some((0, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0
-список найденного | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
-список найденного | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: фоновая работа
+список найденного | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
+список найденного | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); дерево: клавиши false, строк 3, выбрана None, отмечено 0; потоки: подключения
 картинка | A | статус: правка не сделана: текст этой вкладки сейчас не правится
 картинка | Ctrl+Alt+A | авторы: true
 картинка | Shift+A | статус: правка не сделана: текст этой вкладки сейчас не правится
@@ -7977,12 +7977,12 @@
 картинка | Ctrl+Comma | настройки: Some((0, 1))
 картинка | Ctrl+Alt+Comma | настройки: Some((0, 1))
 картинка | Shift+Comma | статус: правка не сделана: текст этой вкладки сейчас не правится
-картинка | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-картинка | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+картинка | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+картинка | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 картинка | Ctrl+Super+Comma | настройки: Some((0, 1))
 картинка | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-картинка | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-картинка | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+картинка | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+картинка | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 картинка | Period | статус: правка не сделана: текст этой вкладки сейчас не правится
 картинка | Shift+Period | статус: правка не сделана: текст этой вкладки сейчас не правится
 картинка | Slash | статус: правка не сделана: текст этой вкладки сейчас не правится
@@ -8253,12 +8253,12 @@
 архив | Ctrl+Comma | настройки: Some((0, 1))
 архив | Ctrl+Alt+Comma | настройки: Some((0, 1))
 архив | Shift+Comma | статус: правка не сделана: текст этой вкладки сейчас не правится
-архив | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-архив | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+архив | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+архив | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 архив | Ctrl+Super+Comma | настройки: Some((0, 1))
 архив | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-архив | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
-архив | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+архив | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
+архив | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: подключения
 архив | Period | статус: правка не сделана: текст этой вкладки сейчас не правится
 архив | Shift+Period | статус: правка не сделана: текст этой вкладки сейчас не правится
 архив | Slash | статус: правка не сделана: текст этой вкладки сейчас не правится

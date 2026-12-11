@@ -181,7 +181,7 @@ impl App {
         match self.parts.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
             // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
-            Zone::Float if self.parts.chrome.setup_shown() => self.setup_click(),
+            Zone::Float if self.parts.setup.setup_shown() => self.setup_click(),
             // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => {}
             Zone::AsideGrip => self.parts.mouse.start_sizing(Sizing::Aside),
@@ -234,7 +234,7 @@ impl App {
     fn pane_press(&mut self) -> bool {
         let target = self.parts.mouse.hovered_target();
         match target {
-            _ if self.parts.chrome.setup_shown() => self.setup_click(),
+            _ if self.parts.setup.setup_shown() => self.setup_click(),
             _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 self.project(crate::project::welcome::Project::WelcomeClick(target));
             }
@@ -265,7 +265,7 @@ impl App {
         if dragged {
             self.send(PopupMsg::Release);
         }
-        if panned | dragged | self.parts.chrome.stop_moving() {
+        if panned | dragged | self.parts.setup.stop_moving() {
             self.update_cursor_icon();
         }
         self.parts.search.peek_release();
@@ -357,7 +357,7 @@ impl App {
             let at = (position.x, position.y);
             self.send(PopupMsg::HeadPull { at });
         }
-        if self.parts.chrome.head_pull(position) {
+        if self.parts.setup.head_pull(position) {
             self.redraw();
         }
         self.parts.mouse.moved_to(position);
@@ -425,7 +425,7 @@ impl App {
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn update_cursor_icon(&mut self) {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
-            || self.parts.chrome.moving()
+            || self.parts.setup.moving()
             || self.parts.popup.moving()
             || self.parts.files.tree_dragging();
         if grabbing

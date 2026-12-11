@@ -10,7 +10,7 @@ mod tests {
 
     use crate::{
         app::{App, tests::deliver},
-        chrome::menu::Menu,
+        chrome::popup::menu::Menu,
         config::settings::Settings,
         editor::texts::msg::ScrollAfter,
         files::disk::msg::{DiskCheck, DiskMsg},

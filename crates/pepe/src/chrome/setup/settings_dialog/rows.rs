@@ -74,13 +74,13 @@ pub(crate) fn style_cards(base: Theme) -> Vec<paint::Card> {
     cards.collect()
 }
 
-impl crate::chrome::Chrome {
+impl crate::chrome::setup::Setup {
     /// Стили подсветки для экрана настроек: карточка - фон темы и образец кода цветами стиля.
     /// Собираются на смену темы, а не на каждый кадр экрана.
     pub(crate) fn card_styles(&mut self, now: &crate::config::settings::Settings) {
-        if (self.setup.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
+        if (self.dialog.style_cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
             let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.setup.style_cards = Some((now.theme_name.clone(), cards));
+            self.dialog.style_cards = Some((now.theme_name.clone(), cards));
         }
     }
 }

@@ -7,7 +7,7 @@ use pepe_ui::keys::Act;
 
 use crate::app::{Effect, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
-    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
+    chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg},
     editor::Panes,
     files::Files,
     paint,

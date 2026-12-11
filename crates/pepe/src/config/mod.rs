@@ -301,8 +301,8 @@ impl Component for Config {
 mod tests {
     use super::*;
     use crate::app::harness::{Harness, Part, Scene, Source, Step, scenario};
+    use crate::chrome::busy::msg::BackgroundWork;
     use crate::chrome::notice::Notice;
-    use crate::chrome::status::BackgroundWork;
     use crate::lang::syntax::Language;
 
     #[test]

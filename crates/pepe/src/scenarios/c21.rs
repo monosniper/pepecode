@@ -15,6 +15,8 @@ mod tests {
     const SAVE: &str = "запись файлов";
     /// Поток чтения файла настроек после сброса.
     const READ: &str = "чтение настроек";
+    /// Поток отчёта о подключениях.
+    const CONNECT: &str = "подключения";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
@@ -90,7 +92,10 @@ mod tests {
   - legacy("клавиша")
     - to(Цикл, Panes, "Cover")
       - fact(Panes, "Shown")
-    - to(Цикл, Busy, "Begin")
+    - to(Setup, Busy, "Begin")
+    - spawn(Setup, "подключения")
+- reply(Setup, "Connections")
+  - to(Setup, Busy, "End")
 "#;
 
     /// Файл настроек есть, вкладок нет, экран закрыт.
@@ -123,8 +128,10 @@ mod tests {
         h.run(Part::Disk, SAVE);
     }
 
+    /// Отчёт без сети и программ: поток отвечает отказом - тем же `Connections`, пустым.
     fn connections(h: &mut Harness) {
         h.key("Ctrl+Shift+Comma");
+        h.lose(Part::Setup, CONNECT);
     }
 
     /// Чтение файла после сброса обогнала запись новой темы: его ответ устарел.

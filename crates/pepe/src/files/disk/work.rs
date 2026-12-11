@@ -12,7 +12,7 @@ use crate::app::ask::{Asker, Pending, Ticket};
 use crate::app::{Answer, Component, Cx, Fact, Fx, Keep, Layer, Layers, Part, Reply};
 use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
-    modal::{self, GO},
+    popup::modal::{self, GO},
     popup::{
         Popup,
         msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign},
@@ -26,7 +26,7 @@ use crate::files::disk::{
 };
 use crate::guard::msg::GuardMsg;
 use crate::paint::Focus;
-use crate::text::{Text, t};
+use crate::text::{Phrase, Text, t};
 
 /// Поток записи текстов в трассе.
 const FILES_THREAD: &str = "запись файлов";
@@ -108,7 +108,7 @@ impl Disk {
         }
         self.running = None;
         end(BackgroundWork::Saving, fx);
-        let (done, asked, failure) = crate::chrome::status::tally(results);
+        let (done, asked, failure) = tally(results);
         for (path, refused) in asked {
             match refused {
                 SaveError::Unencodable(sign) => self.unencodable(path, sign, fx),
@@ -431,6 +431,50 @@ impl Component for Disk {
     }
 }
 
+/// Записанные файлы, отказы с вопросом и отказ.
+type SaveSummary = (
+    Vec<(PathBuf, u64)>,
+    Vec<(PathBuf, SaveError)>,
+    Option<String>,
+);
+
+/// Итоги записи файлов: записанные (файл и состояние редактора, попавшее на диск), отказы
+/// с вопросом (файл изменён на диске, знака нет в кодировке) и отказ. Отказ назван по первому
+/// файлу; остальные сосчитаны, чтобы повторное сохранение не затёрло их молча.
+fn tally(saved: Vec<(PathBuf, Result<u64, SaveError>)>) -> SaveSummary {
+    let (mut written, mut asked, mut failures) = (Vec::new(), Vec::new(), Vec::new());
+    for (path, result) in saved {
+        match result {
+            Ok(state) => written.push((path, state)),
+            Err(SaveError::Changed) => {
+                failures.push(Phrase::ChangedOutside(&path.display()).to_string());
+                asked.push((path, SaveError::Changed));
+            }
+            Err(SaveError::Unencodable(sign)) => {
+                failures.push(Phrase::Unencodable(&path.display(), sign).to_string());
+                asked.push((path, SaveError::Unencodable(sign)));
+            }
+            Err(SaveError::Failed(error)) => {
+                log!("{error}");
+                failures.push(error);
+            }
+        }
+    }
+    let failure = match failures.len() {
+        0 => None,
+        1 => failures.pop(),
+        count => Some(
+            Phrase::NotWrittenFiles {
+                first: &failures[0],
+                count,
+            }
+            .to_string(),
+        ),
+    };
+
+    (written, asked, failure)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +530,54 @@ mod tests {
             Some(crate::infra::guard::NOTICE)
         );
         h.copies_agree();
+    }
+
+    #[test]
+    fn saving_results_name_the_first_failure_and_count_the_rest() {
+        let ok = |name: &str, state| (PathBuf::from(name), Ok(state));
+        let bad = |name: &str, error: &str| {
+            (
+                PathBuf::from(name),
+                Err(SaveError::Failed(error.to_owned())),
+            )
+        };
+        assert_eq!(
+            tally(vec![ok("a", 1), ok("b", 2)]),
+            (
+                vec![(PathBuf::from("a"), 1), (PathBuf::from("b"), 2)],
+                vec![],
+                None
+            )
+        );
+        assert_eq!(
+            tally(vec![ok("a", 1), bad("b", "нет места")]),
+            (
+                vec![(PathBuf::from("a"), 1)],
+                vec![],
+                Some("нет места".into())
+            )
+        );
+        let (written, _, failure) = tally(vec![bad("a", "нет прав"), bad("b", "нет места")]);
+        assert!(written.is_empty());
+        assert_eq!(failure.as_deref(), Some("нет прав; не записано файлов: 2"));
+        // Изменённый на диске файл - отказ и вопрос о нём.
+        let changed = (PathBuf::from("c"), Err(SaveError::Changed));
+        let (_, asked, failure) = tally(vec![changed]);
+        assert_eq!(asked, vec![(PathBuf::from("c"), SaveError::Changed)]);
+        assert_eq!(
+            failure.as_deref(),
+            Some("c изменён на диске вне редактора: не записан")
+        );
+        // Знака нет в кодировке файла - отказ и вопрос о кодировке.
+        let unencodable = (PathBuf::from("d"), Err(SaveError::Unencodable('✓')));
+        let (_, asked, failure) = tally(vec![unencodable]);
+        assert_eq!(
+            asked,
+            vec![(PathBuf::from("d"), SaveError::Unencodable('✓'))]
+        );
+        assert_eq!(
+            failure.as_deref(),
+            Some("d: знака \"✓\" нет в кодировке файла: не записан")
+        );
     }
 }

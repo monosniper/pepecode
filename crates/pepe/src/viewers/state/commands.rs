@@ -12,10 +12,10 @@ use pepe_ui::keys::Act;
 use crate::{
     app::{Answer, Cx, Fx, Keep, ask::Ticket},
     chrome::{
+        busy::msg::BackgroundWork,
         busy::msg::BusyMsg,
         need::msg::{NeedAnswer, Purpose},
         notice::msg::NoticeMsg,
-        status::BackgroundWork,
     },
     editor::{keys::scroll_lines, scroll::WheelInput},
     paint::{self, Area, Rect, ZoomButton},

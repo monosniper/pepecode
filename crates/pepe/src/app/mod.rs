@@ -489,7 +489,7 @@ pub(crate) mod tests {
     }
 
     /// Открытое окошко для отрисовки, пути - от пустого корня.
-    pub(crate) fn modal(app: &App) -> Option<crate::chrome::modal::View> {
+    pub(crate) fn modal(app: &App) -> Option<crate::chrome::popup::modal::View> {
         app.parts.popup.modal_view(std::path::Path::new(""))
     }
 
@@ -504,7 +504,7 @@ pub(crate) mod tests {
     }
 
     /// Список старого пути `menu` (дополнение, места, кодировки, исправления) вместо открытого.
-    pub(crate) fn open_list(app: &mut App, menu: crate::chrome::menu::Menu) {
+    pub(crate) fn open_list(app: &mut App, menu: crate::chrome::popup::menu::Menu) {
         app.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
@@ -736,7 +736,7 @@ pub(crate) mod tests {
                 ("вопрос", some(question)),
                 (
                     "настройки",
-                    format!("{:?}", self.parts.chrome.setup().shown),
+                    format!("{:?}", self.parts.setup.dialog().shown),
                 ),
                 ("дерево", tree),
                 (
