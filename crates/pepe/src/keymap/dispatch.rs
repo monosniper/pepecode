@@ -6,12 +6,12 @@ use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
 use super::{
     Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, keys_tab,
-    msg::Press, old, peek, prompt_layer, typed,
+    listed, menu_key, msg::Press, old, peek, prompt_layer, typed,
 };
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
-    chrome::popup::msg::{MenuKey, PopupMsg},
+    chrome::popup::msg::PopupMsg,
     config::msg::ConfigMsg,
     editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
     editor::texts::msg::{Exchange, On, ScrollAfter, TextsMsg},
@@ -56,8 +56,7 @@ impl Dispatch for Keymap {
         editor(&press, layers, cx, fx);
     }
 
-    /// Действие, выбранное не клавишей (меню действий): строка таблицы слоя контекста, как у
-    /// нажатия этого действия без модификаторов.
+    /// Действие меню действий: строка таблицы слоя контекста, как у нажатия без модификаторов.
     fn act(&self, act: Act, context: Context, cx: &Cx, fx: &mut Fx<Keymap>) {
         let press = Press {
             stroke: None,
@@ -92,9 +91,8 @@ fn take(
         Layer::Prompt => prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
-        Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
-            old(Some(layer), press, below, fx)
-        }
+        Layer::Drag | Layer::Peek if cancel => old(Some(layer), press, below, fx),
+        Layer::PromptList if cancel => hit(Act::CommonCancel, fx),
         // Клавиши у поля окошка поиска по проекту: шаг по строкам - списку.
         Layer::Peek if layers.has(Layer::Prompt) => line(press, fx),
         Layer::Signature if cancel => hide_signature(fx),
@@ -130,14 +128,7 @@ fn take(
 
 /// Клавиша открытого списка - ему.
 fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PopupMsg::Key(MenuKey {
-        act: press.act,
-        stroke: press.stroke,
-        text: press.text.clone(),
-        repeat: press.repeat,
-        held: press.held(Mods::CTRL) || press.held(Mods::ALT),
-        shift: press.held(Mods::SHIFT),
-    }));
+    fx.to(PopupMsg::Key(menu_key(press)));
 
     true
 }
@@ -291,6 +282,12 @@ fn jump(step: isize, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn hit(act: Act, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Hit(act));
+
+    true
+}
+
 fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     fx.to(PromptMsg::Dismiss);
 
@@ -333,8 +330,7 @@ fn code_size(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-/// Сочетание окна над слоем, который держит клавиши: с Ctrl и Alt+1; под экраном
-/// настроек закрытие вкладки и поиск в файле - о тексте под ним, ничего.
+/// Сочетание окна (с Ctrl и Alt+1) над слоем, который держит клавиши; `silent` - ничего.
 fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     let act = found(press, Context::Global, false, cx);
     let silent = layers.has(Layer::Setup)
@@ -357,7 +353,11 @@ fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool
 }
 
 fn welcome(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    press.act.is_none() || old(Some(Layer::Welcome), press, below, fx)
+    if press.act.is_some() {
+        old(Some(Layer::Welcome), press, below, fx);
+    }
+
+    true
 }
 
 /// Сочетания окна; `false` - действие не их.
@@ -405,8 +405,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-/// Действие показанного текста под слоем, который держит клавиши (экран настроек, открытие,
-/// дерево): правка - отказ `refusal`, `silent` - ничего, работающее и под слоем - дальше.
+/// Текст под слоем с клавишами: правка - отказ `refusal`, `silent` - ничего, остальное - дальше.
 /// `Some(true)` - взято, `Some(false)` - дальше, `None` - решает слой.
 fn under(
     press: &Press,
@@ -448,11 +447,12 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     }
 }
 
-/// Дерево: действия с файлами - `Files` (не при списке найденного), остальное - старый путь.
+/// Дерево: список в панели (не правка) - ему, действия с файлами - `Files`, иное - старый путь.
 fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
     use Act::{PathCopy, PathCopyFromRoot, PathCopyName};
     match press.act {
+        Some(act) if layers.has(Layer::PromptList) && listed(act) => hit(act, fx),
         Some(
             act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo
             | PathCopy | PathCopyFromRoot | PathCopyName),

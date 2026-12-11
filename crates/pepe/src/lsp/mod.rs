@@ -13,11 +13,8 @@ use std::{
     fmt::Write as _,
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc::{self, Sender},
-    },
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::mpsc::{self, Sender},
 };
 
 use lsp_types::{
@@ -29,19 +26,15 @@ use lsp_types::{
 use pepe_core::{Buffer, Cursor, Snapshot};
 use serde_json::{Value, json};
 
-use crate::infra::{
-    answers::{Answers, PendingQuestion},
-    proxy::Proxy,
-};
+use crate::app::Reply;
+use crate::infra::answers::{Answers, PendingQuestion};
+use crate::lsp::{language_servers::Servers, msg::ServersMsg};
 use crate::text::{self, Phrase, t};
 
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
 /// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
 const HEADER: u64 = 8 << 10;
-static SERVERS: AtomicU64 = AtomicU64::new(1);
-/// Номер следующего запроса, общий для всех серверов: номер называет вопрос однозначно.
-static REQUESTS: AtomicU64 = AtomicU64::new(1);
 
 /// Текст файла и указатель JSON на место в сообщении, куда его подставляет поток записи:
 /// текст собирается в строку вне UI-потока.
@@ -58,26 +51,43 @@ pub struct Server {
     /// Номер запуска: с ним приходят события этого сервера.
     pub id: u64,
     /// Сообщения серверу: их пишет в его ввод отдельный поток.
-    input: Sender<(Value, Text)>,
+    input: Link,
     /// Ответы на прошлые вопросы, вопросы в ожидании свежего ответа и файлы, правленные
     /// с открытия: их закрытие возвращает серверу текст с диска.
     answers: Answers<Value>,
     asking: HashMap<u64, PendingQuestion>,
     edited: HashSet<PathBuf>,
-    /// Отправитель ответов из кэша: они идут тем же путём, что и ответы сервера.
-    proxy: Proxy<(u64, Option<Value>)>,
+    /// Ответы из кэша на заданные вопросы: их разбирают, как ответы сервера.
+    known: Vec<Value>,
+    /// Номер последнего запроса: номер называет вопрос серверу.
+    requests: u64,
+}
+
+/// Чтение вывода сервера в потоке сервера: сообщения и конец работы - `Servers`.
+type Listen = Box<dyn FnOnce(Reply<Servers>) + Send>;
+
+/// Куда уходят сообщения серверу.
+#[derive(Debug)]
+enum Link {
+    /// Очередь потока ввода процесса.
+    Process(Sender<(Value, Text)>),
+    /// Подложной сервер обвязки сценариев: ответы списком, без процесса.
+    #[cfg(test)]
+    Fake(crate::app::harness::fake::Replies),
 }
 
 impl Server {
-    /// Запускает сервер командой `command` в каталоге проекта `root`. Его ответы приходят с
-    /// номером запуска, конец работы - номером и `None`.
-    pub fn start(
-        command: &[OsString],
-        root: &Path,
-        proxy: Proxy<(u64, Option<Value>)>,
-    ) -> Result<Self, String> {
+    /// Запускает сервер с номером запуска `id` командой `command` в каталоге проекта `root`;
+    /// второе - чтение его вывода в потоке сервера: сообщения и конец работы - `Servers`.
+    pub fn start(command: &[OsString], root: &Path, id: u64) -> Result<(Self, Listen), String> {
         if command.is_empty() {
             return Err(t(text::Text::EmptyServerCommand).into());
+        }
+        #[cfg(test)]
+        if let Some(replies) = crate::app::harness::fake::replies(command) {
+            // Сказанное подложным сервером подаёт обвязка.
+            let listen: Listen = Box::new(|reply| reply.end());
+            return Ok((Self::new(None, id, Link::Fake(replies)), listen));
         }
         // Пониженный приоритет: полная индексация большого проекта идёт минутами на нескольких
         // ядрах и не должна отнимать процессор у окна и остальной системы.
@@ -104,8 +114,6 @@ impl Server {
             crate::infra::process::end(process);
             return Err(t(text::Text::ServerNoPipes).into());
         };
-        let id = SERVERS.fetch_add(1, Ordering::Relaxed);
-        let answering = proxy.clone();
         let (input, letters) = mpsc::channel::<(Value, Text)>();
         crate::infra::guard::spawn("ввод сервера", move || {
             for (mut message, text) in letters {
@@ -119,46 +127,31 @@ impl Server {
                 }
             }
         });
-        let replies = input.clone();
-        crate::infra::guard::spawn("вывод сервера", move || {
-            let mut output = BufReader::new(output);
-            while let Some(message) = read(&mut output) {
-                let sent = match (message.get("id"), message.get("method")) {
-                    // Запрос сервера к редактору (настройки, регистрация возможностей) ждёт
-                    // ответа: редактор отвечает пустым, иначе сервер может остановиться.
-                    (Some(request), Some(_)) => {
-                        let result = empty_reply(&message);
-                        let reply = json!({"jsonrpc": "2.0", "id": request, "result": result});
+        let (output, replies) = (BufReader::new(output), input.clone());
+        let server = Self::new(Some(process), id, Link::Process(input));
 
-                        replies.send((reply, None)).is_ok()
-                    }
-                    (Some(_), None) => proxy.send_event((id, Some(message))).is_ok(),
-                    // О ходе своей работы (индексация проекта) сервер сообщает уведомлениями.
-                    (None, Some(method))
-                        if progress(&message).is_some() || method == PublishDiagnostics::METHOD =>
-                    {
-                        proxy.send_event((id, Some(message))).is_ok()
-                    }
-                    // Остальные уведомления сервера редактору не нужны.
-                    _ => true,
-                };
-                if !sent {
-                    break;
-                }
-            }
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event((id, None));
-        });
+        Ok((
+            server,
+            Box::new(move |reply| listen(id, output, &replies, reply)),
+        ))
+    }
 
-        Ok(Self {
-            process: Some(process),
+    fn new(process: Option<Child>, id: u64, input: Link) -> Self {
+        Self {
+            process,
             id,
             input,
             answers: Answers::new(cached::LIMIT),
             asking: HashMap::new(),
             edited: HashSet::new(),
-            proxy: answering,
-        })
+            known: Vec::new(),
+            requests: 0,
+        }
+    }
+
+    /// Ответы из кэша, ещё не разобранные.
+    fn take_known(&mut self) -> Vec<Value> {
+        std::mem::take(&mut self.known)
     }
 
     /// Отправляет запрос `R` и возвращает его номер: с ним придёт ответ. Известный ответ на тот
@@ -166,13 +159,12 @@ impl Server {
     pub fn request<R: Request>(&mut self, params: R::Params) -> u64 {
         let method = R::METHOD;
         let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
-        let id = REQUESTS.fetch_add(1, Ordering::Relaxed);
+        self.requests += 1;
+        let id = self.requests;
         if let Some(key) = cached::key(method, &params) {
             let (known, asking) = self.answers.ask(key);
             if let Some(result) = known {
-                let message = json!({"id": id, "result": result, cached::MARK: true});
-                // Ошибка означает, что цикл событий уже завершён.
-                let _ = self.proxy.send_event((self.id, Some(message)));
+                (self.known).push(json!({"id": id, "result": result, cached::MARK: true}));
             }
             self.asking.insert(id, asking);
         }
@@ -196,8 +188,12 @@ impl Server {
     }
 
     fn send(&self, message: Value, text: Text) {
-        // Ошибка означает, что сервер завершился: конец работы придёт итогом с `None`.
-        let _ = self.input.send((message, text));
+        match &self.input {
+            // Ошибка означает, что сервер завершился: конец работы придёт `Stopped`.
+            Link::Process(input) => _ = input.send((message, text)),
+            #[cfg(test)]
+            Link::Fake(replies) => crate::app::harness::fake::heard(self.id, replies, &message),
+        }
     }
 }
 
@@ -209,6 +205,39 @@ impl Drop for Server {
             .into_iter()
             .for_each(crate::infra::process::end);
     }
+}
+
+/// Читает сообщения сервера `id` из `output`, пока он работает, - `Servers`; конец - `Stopped`.
+/// На запросы сервера к редактору (настройки, регистрация возможностей) - пустой ответ в его
+/// ввод `replies`, иначе сервер может остановиться; из уведомлений нужны только ход работы и
+/// замечания.
+fn listen(
+    id: u64,
+    mut output: BufReader<ChildStdout>,
+    replies: &Sender<(Value, Text)>,
+    reply: Reply<Servers>,
+) {
+    while let Some(message) = read(&mut output) {
+        let wanted = match (message.get("id"), message.get("method")) {
+            (Some(request), Some(_)) => {
+                let result = empty_reply(&message);
+                let answer = json!({"jsonrpc": "2.0", "id": request, "result": result});
+                if replies.send((answer, None)).is_err() {
+                    break;
+                }
+                false
+            }
+            (Some(_), None) => true,
+            (None, Some(method)) => {
+                progress(&message).is_some() || method == PublishDiagnostics::METHOD
+            }
+            _ => false,
+        };
+        if wanted {
+            reply.send(ServersMsg::Reply { id, message });
+        }
+    }
+    reply.last(ServersMsg::Stopped { id });
 }
 
 /// Команда для показа: программа и аргументы через пробел.

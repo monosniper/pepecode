@@ -22,7 +22,7 @@ impl Default for Blink {
     fn default() -> Self {
         Self {
             focused: false,
-            start: Instant::now(),
+            start: crate::app::clock(),
             visible: true,
             due: None,
         }
@@ -32,7 +32,7 @@ impl Default for Blink {
 impl Blink {
     /// Действие с курсором: он виден и мигает заново.
     pub(crate) fn restart(&mut self) {
-        self.start = Instant::now();
+        self.start = crate::app::clock();
         self.due = Some(self.start);
     }
 

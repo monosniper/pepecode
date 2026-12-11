@@ -294,7 +294,7 @@ impl Hierarchy {
 pub(crate) mod tests {
     use super::*;
     use crate::app::App;
-    use crate::app::{Event, LspEvent};
+    use crate::app::Event;
     use crate::lang::nav::msg::NavMsg;
     use crate::lsp::language_servers::{PendingRequest, ServerCapabilities};
     use serde_json::json;
@@ -373,19 +373,14 @@ pub(crate) mod tests {
     }
 
     /// Отвечает за сервер `command` на вопросы о структуре и иерархии, пока они задаются;
-    /// ответы из кэша приходят событиями `events`.
+    /// ответы из кэша `Servers` разбирает сам.
     pub(crate) fn serve(
-        (app, events): (&mut App, &Receiver<Event>),
+        (app, _events): (&mut App, &Receiver<Event>),
         command: &lsp::Program,
         root: &Path,
         types: &[Fake],
     ) {
         for _ in 0..1000 {
-            for event in events.try_iter() {
-                if let Event::Lsp(LspEvent::Reply(id, message)) = event {
-                    app.server_replied(id, message);
-                }
-            }
             let service = app.parts.lsp.service(command).unwrap();
             let asked = (service.asked.iter()).find_map(|(id, asked)| match asked {
                 PendingRequest::Hierarchy(step) => Some((*id, answer(root, types, step))),

@@ -36,7 +36,7 @@ impl Talk {
     /// Ctrl+L: есть ли Claude Code - вопрос `Need`; есть или поставлен - строка сообщения.
     fn need(&mut self, fx: &mut Fx<Self>) {
         let (ticket, asker) = fx.ask::<Need>();
-        self.asked.wait(ticket, ());
+        self.asked.wait(ticket, false);
         fx.to(NeedMsg::Lacking {
             programs: vec!["claude"],
             purpose: Purpose::Chat,
@@ -47,7 +47,7 @@ impl Talk {
     /// Строка сообщения Claude.
     fn ask(&mut self, fx: &mut Fx<Self>) {
         let (ticket, asker) = fx.ask::<Prompt>();
-        self.asked.wait(ticket, ());
+        self.asked.wait(ticket, false);
         fx.to(PromptMsg::Ask {
             kind: PromptKind::Chat,
             text: String::new(),
@@ -67,6 +67,9 @@ impl Talk {
                     self.ask(fx);
                 }
                 return;
+            }
+            Answer::Prompt(answer) if self.asked.get(ticket) == Some(&true) => {
+                return self.chat_picked(ticket, *answer, fx);
             }
             Answer::Prompt(answer) => *answer,
             _ => return,
@@ -268,15 +271,29 @@ impl Talk {
         if hits.is_empty() {
             return fx.to(NoticeMsg::Show(t(Text::NoSavedChats).into()));
         }
-        // мост: Т12в
-        fx.legacy("список чатов", move |app| {
-            // Открытая за время чтения строка ввода важнее списка.
-            if app.parts.prompt.line().is_none() {
-                app.offer(hits);
-                app.focus(true);
-                app.redraw();
+        let (ticket, asker) = fx.ask::<Prompt>();
+        self.asked.wait(ticket, true);
+        fx.to(PromptMsg::List { hits, asker });
+    }
+
+    /// Ответ списка чатов: выбранная стенограмма открыта (`back` - в соседней панели), закрыт -
+    /// вопроса нет.
+    fn chat_picked(&mut self, ticket: Ticket, answer: PromptAnswer, fx: &mut Fx<Self>) {
+        match answer {
+            PromptAnswer::Typed { picked, back, .. } => {
+                if let Some(path) = picked.as_ref().and_then(Hit::path) {
+                    let how = How::jump(true, back);
+                    let path = path.to_owned();
+                    fx.to(TextsMsg::Open {
+                        path,
+                        at: None,
+                        how,
+                    });
+                }
             }
-        });
+            PromptAnswer::Dismissed => _ = self.asked.take(ticket),
+            PromptAnswer::Typing { .. } => {}
+        }
     }
 
     /// Копия первой строки стенограммы `doc`; номер не больше хранимого - не применяется.
@@ -367,7 +384,9 @@ impl Component for Talk {
                 }
             }
             Fact::Shown { path, .. } => self.shown = path.clone(),
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+            }
             _ => {}
         }
     }

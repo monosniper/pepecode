@@ -225,16 +225,7 @@ impl Disk {
                 .cloned()
                 .collect(),
         };
-        let all = lost || batch.git();
-        let foreign = batch.foreign.clone();
         fx.fact(Fact::DiskChanged(batch, lost));
-        // мост: Т7а
-        fx.legacy(
-            "ответы серверов устарели",
-            move |app| {
-                app.parts.lsp.stale((!all).then_some(&foreign[..]));
-            },
-        );
         self.check(paths, fx);
     }
 

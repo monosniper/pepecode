@@ -1,9 +1,8 @@
 //! C23 "Нехватка и окружение": спросивший шлёт `NeedMsg::Lacking`/`Server` со своим `Asker`,
 //! `Need` по итогу проверки окружения отвечает сразу или открывает окошко нехватки
 //! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - `NeedMsg::Survey`, свой
-//! поток проверки, `Surveyed`. Вопрос `Servers` задаёт старый путь `prepare_server` (Т7а, мост
-//! "сервер языка" у `Texts`); подготовка сервера после ответа - поток старого пути
-//! (`CommandReady`). Экран настроек - старый путь клавиш (Т15в): щелчка мыши в обвязке нет до
+//! поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
+//! ответа - свой поток "сервер языка". Экран настроек - старый путь клавиш (Т15в): щелчка мыши в обвязке нет до
 //! Т21а, "Проверить снова" нажимает Enter.
 
 #[cfg(test)]
@@ -19,12 +18,9 @@ mod tests {
     /// Кнопка "Установить" окошка нехватки.
     const GO: usize = 1;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста. Вопрос
-    /// `Server` - старый путь `prepare_server` под мостом `Texts` (Т7а): храповик К11.
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("сервер языка")
-    ///   - ..
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
@@ -38,15 +34,14 @@ mod tests {
   - fact(Texts, "Opened")
     - spawn(Parse, "подсветка")
     - to(Hints, Servers, "Ask")
+    - to(Servers, Need, "Server")
+      - to(Need, Popup, "Ask")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-  - legacy("сервер языка")
-    - to(Servers, Need, "Server")
-      - to(Need, Popup, "Ask")
   - legacy("предпросмотр поиска")
 - to(Mouse, Popup, "ModalPress")
   - to(Popup, Need, "Answered")

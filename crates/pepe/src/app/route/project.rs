@@ -28,7 +28,6 @@ impl App {
         let all = self.parts.panes.tabs().to_vec();
         self.send(TextsMsg::Drop(all));
         self.parts.panes.reset_panes();
-        self.hide_listing();
         self.close_setup();
         self.parts.history.clear();
         self.painter.forget_rows();
@@ -38,11 +37,7 @@ impl App {
     /// Открывает проект в этом окне и запоминает его среди недавних.
     pub(crate) fn open_project(&mut self, root: PathBuf) {
         log!("проект {}", root.display());
-        // Сервер живёт, пока открыт проект: закрытие последней вкладки языка его не
-        // останавливает, иначе следующий файл ждал бы полной индексации заново.
-        self.stop_servers();
         self.parts.search.forget_project();
-        self.parts.prompt.forget_project();
         self.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
         self.parts.session.set_read(false);
         self.parts.session.forget_places();

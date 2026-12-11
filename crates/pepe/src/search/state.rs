@@ -24,8 +24,10 @@ pub(crate) struct Search {
     pub(super) grep: crate::search::project_search::Grep,
     /// Файлы проекта для быстрого открытия, пути от его корня.
     pub(super) files: Arc<Vec<String>>,
-    /// Номер последнего запроса быстрого открытия файла: ответы на прежние отбрасываются.
+    /// Номер последнего ранжирования быстрого открытия файла: ответы на прежние отбрасываются.
     pub(super) ranked: u64,
+    /// Набранное в строке поиска файла и номер набора.
+    pub(super) typed_file: (String, u64),
     /// Место, на которое встанет предпросмотр поиска, когда покажется его файл: файл, начало
     /// и конец найденного.
     pub(super) peek_at: Option<(PathBuf, Cursor, Cursor)>,
@@ -41,11 +43,6 @@ impl Search {
         self.files = Arc::default();
         self.peek_at = None;
         self.ranked += 1;
-    }
-
-    /// Число файлов проекта для поиска по имени.
-    pub(crate) fn file_count(&self) -> usize {
-        self.files.len()
     }
 
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
@@ -105,25 +102,31 @@ mod tests {
 
     #[test]
     fn project_switch_forgets_search_and_files() {
+        use crate::files::msg::FilesMsg;
+        use crate::search::msg::SearchMsg;
         let (mut app, _events) = crate::app::tests::headless();
         let (old, new) = (PathBuf::from("/old"), PathBuf::from("/new"));
-        app.parts.files.open_project(old.clone());
-        app.files(&old, vec!["a.php".into()], false);
+        let files = |root: &PathBuf, name: &str| SearchMsg::Files {
+            root: root.clone(),
+            files: vec![name.into()],
+            cut: false,
+        };
+        app.send(FilesMsg::OpenProject(old.clone()));
+        app.send(files(&old, "a.php"));
         assert_eq!(app.parts.search.files.len(), 1);
         app.parts.prompt.listing = true;
         let start = Cursor { line: 0, column: 0 };
         app.parts.search.peek_at = Some((old.join("a.php"), start, start));
         let ranked = app.parts.search.ranked;
         app.parts.search.forget_project();
-        app.parts.prompt.forget_project();
-        app.parts.files.open_project(new.clone());
+        app.send(FilesMsg::OpenProject(new.clone()));
         assert!(app.parts.search.files.is_empty() && app.parts.prompt.hits.is_empty());
         assert!(!app.parts.prompt.listing && app.parts.search.peek_at.is_none());
         assert!(app.parts.search.ranked > ranked);
         // Список прежнего проекта, дочитанный после смены, отбрасывается.
-        app.files(&old, vec!["a.php".into()], false);
+        app.send(files(&old, "a.php"));
         assert!(app.parts.search.files.is_empty());
-        app.files(&new, vec!["b.php".into()], false);
+        app.send(files(&new, "b.php"));
         assert_eq!(*app.parts.search.files, ["b.php"]);
     }
 }

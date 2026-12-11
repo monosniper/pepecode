@@ -34,6 +34,8 @@ pub(crate) enum FilesMsg {
     Reread(PathBuf),
     /// Выбрать пути в дереве, когда они появятся.
     Choose(Vec<PathBuf>),
+    /// На месте дерева список строки ввода (`true`) или снова дерево.
+    Listing(bool),
     /// Ответ `FileOps`, есть ли что вставить.
     Answered(Ticket, crate::app::Answer),
 }

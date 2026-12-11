@@ -23,7 +23,6 @@ use crate::{
     editor::texts::msg::{Caret, Doc, Placement, TextsState},
     files::disk::msg::DiskEventBatch,
     layout::msg::Split,
-    search::prompt::msg::Hit,
 };
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
@@ -411,8 +410,6 @@ pub(crate) enum Effect {
     Keep,
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
-    /// Список в панель файлов с фокусом клавиш.
-    Listed(Vec<Hit>),
 }
 
 impl App {
@@ -442,11 +439,6 @@ impl App {
             }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::SwitchProject(root) => self.switch_project(root),
-            Effect::Listed(hits) => {
-                self.offer(hits);
-                self.focus(true);
-                self.redraw();
-            }
         }
     }
 }

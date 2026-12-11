@@ -6,6 +6,7 @@ use pepe_core::Cursor;
 use pepe_ui::keys::{Act, Mods};
 
 use crate::app::ask::{Asker, Message, Ticket};
+use crate::editor::pointer::msg::WheelInput;
 use crate::search::prompt::Prompt;
 use crate::text::{Text, t};
 
@@ -31,8 +32,23 @@ pub(crate) enum PromptMsg {
         seq: u64,
         hits: Vec<Hit>,
     },
-    /// Нажатие по строке `row` списка строки по вопросу (`shift` - с Shift): выбор и Enter.
+    /// Список `hits` в панели файлов по вопросу без строки; открыта строка со своим списком или
+    /// полем в дереве - спросившему сразу `Dismissed`. Выбор строки - `Typed` (список остаётся),
+    /// закрытие - `Dismissed`.
+    List {
+        hits: Vec<Hit>,
+        asker: Asker<Prompt>,
+    },
+    /// Нажатие по строке `row` списка строки по вопросу или списка в панели (`shift` - с
+    /// Shift): выбор и Enter.
     HitPress { row: usize, shift: bool },
+    /// Клавиша списка в панели (слой `PromptList`): шаг по строкам, Enter - выбранная.
+    Hit(Act),
+    /// Список в панели закрыт: на его месте дерево, клавиши - редактору; спросившему -
+    /// `Dismissed`.
+    CloseListing,
+    /// Колесо над списком окошка или панели.
+    WheelHits(WheelInput),
     /// Строка вопроса `Ticket` закрыта спросившим без ответа.
     Close(Ticket),
     /// Набранное строки вопроса `Ticket` - спросившему, как по Enter.
@@ -68,11 +84,13 @@ impl Message for PromptMsg {
 /// Ответ строки ввода спросившему по `Asker<Prompt>`.
 #[derive(Debug)]
 pub(crate) enum PromptAnswer {
-    /// Enter (`back` - с Shift); `picked` - выбранная строка списка.
+    /// Enter (`back` - с Shift); `picked` - выбранная строка списка, `entered` - в каком поле и
+    /// каким сочетанием.
     Typed {
         text: String,
         picked: Option<Hit>,
         back: bool,
+        entered: Entered,
     },
     /// Набранное: поле и поле замены (`None` - закрыто); `seq` - номер набора строки.
     Typing {
@@ -82,6 +100,15 @@ pub(crate) enum PromptAnswer {
     },
     /// Строка закрыта без ответа.
     Dismissed,
+}
+
+/// Чем отдано набранное: Enter в поле строки, Alt+Enter в поле поиска в файле, Enter или
+/// Alt+Enter в поле замены.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Entered {
+    Field,
+    All,
+    Replace,
 }
 
 /// О чём спрашивает строка ввода.

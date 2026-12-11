@@ -332,6 +332,9 @@ impl crate::app::Component for Files {
             }
             FilesMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
             FilesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            // На месте дерева список: спрятанная панель показывается.
+            FilesMsg::Listing(true) => fx.to(LayoutMsg::ShowPanel),
+            FilesMsg::Listing(false) => {}
         }
     }
 

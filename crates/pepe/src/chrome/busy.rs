@@ -67,16 +67,6 @@ impl Busy {
         self.work.len() != before
     }
 
-    /// Закончилась одна работа `work` любого заказчика (событие потока старого пути); `false` -
-    /// такой не шло.
-    pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
-        let at = self.work.iter().position(|&(known, ..)| known == work);
-        let finished = at.map(|at| self.work.remove(at)).is_some();
-        self.mark_start();
-
-        finished
-    }
-
     /// Работа `work` заказчика `by` идёт (`on`) или нет; идущая сохраняет время начала.
     fn set(&mut self, work: BackgroundWork, on: bool, by: By) {
         let known = |&(known, _, of): &(BackgroundWork, Instant, By)| known == work && of == by;
@@ -243,7 +233,7 @@ mod tests {
             );
             h.send(Part::Servers, set(false, servers));
             h.send(Part::Servers, set(true, servers));
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Servers,
                 BusyMsg::End {
@@ -251,7 +241,7 @@ mod tests {
                     by: servers,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Need,
                 BusyMsg::End {
@@ -259,7 +249,10 @@ mod tests {
                     by: need,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((indexing, 0)));
+            assert_eq!(
+                h.view::<Busy>().shown().map(|(work, _)| work),
+                Some(indexing)
+            );
             h.send(Part::Servers, set(false, servers));
         };
         let h = scenario!(Busy, scene: |s: Scene| s, steps: steps);

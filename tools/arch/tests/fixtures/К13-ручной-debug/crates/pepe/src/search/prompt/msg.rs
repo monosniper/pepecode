@@ -15,7 +15,7 @@ pub(crate) enum PromptMsg {
 
 #[derive(Debug)]
 pub(crate) enum PromptAnswer {
-    Typed { text: String, picked: Option<Hit>, back: bool },
+    Typed { text: String, picked: Option<Hit>, back: bool, entered: Entered },
     Typing { text: String, with: Option<String>, seq: u64 },
     Dismissed,
 }
@@ -37,4 +37,11 @@ pub(crate) enum RowTarget {
     File { path: PathBuf, place: Option<Cursor> },
     Branch { name: String, remote: bool },
     Title,
+}
+
+#[derive(Debug)]
+pub(crate) enum Entered {
+    Field,
+    All,
+    Replace,
 }

@@ -117,6 +117,12 @@ impl Need {
         lacking(needs, entry.install.tools(), purpose, cx)
     }
 
+    /// Установку сервера `name` разрешили раньше (обстановка сценария).
+    #[cfg(test)]
+    pub(crate) fn allow(&mut self, name: &'static str) {
+        self.allowed.insert(name);
+    }
+
     /// Окошко нехватки `lack` вопроса `wait`.
     fn show(&mut self, lack: Lack, wait: Wait, fx: &mut Fx<Self>) {
         let terminal = match &wait.ask {

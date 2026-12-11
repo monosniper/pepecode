@@ -15,9 +15,16 @@ pub(crate) enum PromptMsg {
 
 #[derive(Debug)]
 pub(crate) enum PromptAnswer {
-    Typed { text: String, picked: Option<Hit>, back: bool },
+    Typed { text: String, picked: Option<Hit>, back: bool, entered: Entered },
     Typing { text: String, with: Option<String>, seq: u64 },
     Dismissed,
+}
+
+#[derive(Debug)]
+pub(crate) enum Entered {
+    Field,
+    All,
+    Replace,
 }
 
 #[derive(Debug)]

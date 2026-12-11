@@ -10,9 +10,8 @@
 | `Found` | `id: u64, revision: u64, found: Vec<(usize, usize, usize)>` | поток (свой) | C15 |
 | `Jump` | `isize` | Keymap, Mouse (`Find(Previous/Next)`) | C15 |
 | `Switch` | `SearchToggle` | Mouse, Keymap | C15, C16 |
-| `ReplaceOne` | - | Mouse (`Find(Replace)`), Prompt (Enter в поле замены строки `Find`, И98) | C15 |
+| `ReplaceOne` | - | Mouse (`Find(Replace)`); Enter в поле замены строки `Find` - ответ `Typed { entered: Replace }` (И101) | C15 |
 | `ReplaceAll` | - | Mouse (`Find(ReplaceAll)`) | C15, C16 |
-| `SelectFound` | - | Prompt (Alt+Enter в поле поиска строки `Find`, И98) | C15 |
 | `GrepDone` | `id: u64, found: SearchResults` | поток (свой) | C16 |
 | `Replaced` | `ReplaceResult` | поток (свой) | C16 |
 | `Line` | `Act` (список окошка) | Keymap (слой `Peek`) | C16 |
@@ -23,7 +22,7 @@
 | `Leave` | `at: (f64, f64)` (Ctrl+нажатие в предпросмотре: открыть файл насовсем) | Mouse | C27, C16 |
 | `Files` | `root: PathBuf, files: Vec<String>, cut: bool` | поток индекса (свой) | C17 |
 | `Ranked` | `id: u64, files: Vec<String>` | поток ранжирования (свой) | C17 |
-| `Answered` | `Ticket, Answer` (`Typing`, `Typed`, `Dismissed` - Prompt) | генерирует `components!` | C15, C16, C17 |
+| `Answered` | `Ticket, Answer` (`Typing`, `Typed`, `Dismissed` - Prompt; `Typed.entered` строки `Find`: `Field` - к следующему, `All` - курсоры на всё найденное, `Replace` - заменить выделенное, И101) | генерирует `components!` | C15, C16, C17 |
 
 Кнопки окошка поиска (`Target::Find(FindButton)`) `Mouse` переводит строками таблицы нажатий (C27): `Previous`/`Next` - `SearchMsg::Jump(∓1)`, `Replace` - `SearchMsg::ReplaceOne`, `ReplaceAll` - `SearchMsg::ReplaceAll`, `Close` - `PromptMsg::Dismiss`, `Expand` - `PromptMsg::ToggleReplace`.
 
