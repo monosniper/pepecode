@@ -190,18 +190,18 @@ mod tests {
 
     use super::*;
     use crate::app::App;
+    use crate::lang::parse::msg::ParseMsg;
 
     #[test]
     fn forgotten_syntax_leaves_no_signs_and_no_colors() {
-        let (mut app, _events) = crate::app::tests::with_tab("forget.php", "<?php\n");
-        let path = app.parts.panes[0].to_owned();
-        let known = app.parts.parse.text_facts.entry(path).or_default();
-        known.plain = Some(Arc::new(vec![Arc::from([])]));
-        known.foldable = Arc::new(vec![(0, 1)]);
+        let mut known = TextFacts {
+            plain: Some(Arc::new(vec![Arc::from([])])),
+            foldable: Arc::new(vec![(0, 1)]),
+            ..TextFacts::default()
+        };
         assert!(known.forget_syntax() && !known.forget_syntax());
-        let decor = app.decor(crate::app::tests::tab(&app, 0));
-        assert!(decor.foldable.is_empty() && decor.contracts.is_empty());
-        assert!(decor.tints.is_none());
+        assert!(known.foldable.is_empty() && known.contracts.is_empty());
+        assert!(known.plain.is_none() && known.tokens.is_none());
     }
 
     #[test]
@@ -210,21 +210,21 @@ mod tests {
         crate::app::tests::opened(&mut app, 0);
         let path = app.parts.panes[0].to_owned();
         let class = |line: usize| syntax::Class(line as u8);
-        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-        let known = app.parts.parse.text_facts.entry(path).or_default();
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         let spans = (0..4).map(|line| Arc::from([(0, 2, class(line))]));
-        (known.plain, known.plain_at) = (Some(Arc::new(spans.collect())), buffer.revision());
+        let colors = syntax::ParseResult {
+            colors: spans.collect(),
+            folds: Vec::new(),
+            contracts: Vec::new(),
+        };
+        app.send(ParseMsg::Highlighted(path.clone(), revision, Ok(colors)));
         let tokens = (0..4).map(|line| Token {
             line,
             start: 0,
             length: 2,
             class: class(line),
         });
-        known.tokens = Some(Tokens {
-            revision: buffer.revision(),
-            lines: buffer.line_count(),
-            tokens: tokens.collect(),
-        });
+        app.send(ParseMsg::Tokens(path, revision, tokens.collect()));
         let line = |app: &App, line: usize| {
             let decor = app.decor(crate::app::tests::tab(app, 0));
             let tint = decor.tints.unwrap()[line].first().map(|span| span.2);
@@ -261,10 +261,12 @@ mod tests {
         let path = crate::app::tests::tab(&app, 0).buffer().path().to_owned();
         let at = |line, column| syntax::Place { line, column };
         let old = crate::app::tests::tab(&app, 0).buffer().revision();
-        let known = app.parts.parse.text_facts.entry(path.clone()).or_default();
-        known.marks_at = Some(old);
-        known.foldable = Arc::new(vec![(2, 4)]);
-        known.contracts = Arc::new(vec![at(1, 10), at(3, 13)]);
+        let marks = syntax::ParseResult {
+            colors: vec![Arc::from([]); 6],
+            folds: vec![(2, 4)],
+            contracts: vec![at(1, 10), at(3, 13)],
+        };
+        app.send(ParseMsg::Highlighted(path.clone(), old, Ok(marks)));
         crate::app::tests::insert_line(&mut app);
 
         let decor = app.decor(crate::app::tests::tab(&app, 0));
@@ -276,12 +278,9 @@ mod tests {
             folds: vec![(2, 4)],
             contracts: vec![at(1, 10)],
         };
-        app.send(crate::lang::parse::msg::ParseMsg::Highlighted(
-            path.clone(),
-            old,
-            Ok(parsed),
-        ));
-        let known = &app.parts.parse.text_facts[&path];
+        app.send(ParseMsg::Highlighted(path.clone(), old, Ok(parsed)));
+        let parse = crate::app::component::Has::<crate::lang::parse::Parse>::part(&app.parts);
+        let known = &parse.text_facts[&path];
         assert_eq!(
             (&*known.foldable, &*known.contracts),
             (&vec![(3, 5)], &vec![at(2, 10)])
@@ -291,15 +290,16 @@ mod tests {
     #[test]
     fn tokens_of_an_older_text_stay_while_the_line_count_holds() {
         let (mut app, _events) = crate::app::tests::with_tab("tokens.php", "<?php\n$a;\n");
+        crate::app::tests::opened(&mut app, 0);
         let path = app.parts.panes[0].to_owned();
-        let known = app.parts.parse.text_facts.entry(path).or_default();
-        known.plain = Some(Arc::new(vec![Arc::from([]); 3]));
-        let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-        known.tokens = Some(Tokens {
-            revision: buffer.revision(),
-            lines: buffer.line_count(),
-            tokens: Arc::from([]),
-        });
+        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
+        let colors = syntax::ParseResult {
+            colors: vec![Arc::from([]); 3],
+            folds: Vec::new(),
+            contracts: Vec::new(),
+        };
+        app.send(ParseMsg::Highlighted(path.clone(), revision, Ok(colors)));
+        app.send(ParseMsg::Tokens(path, revision, Vec::new()));
         let tokens = |app: &App| app.decor(crate::app::tests::tab(app, 0)).tokens.is_some();
         assert!(tokens(&app));
         app.parts

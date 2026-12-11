@@ -2,6 +2,7 @@
 //! второго окна.
 
 mod menu;
+pub(crate) mod msg;
 pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
@@ -171,7 +172,8 @@ mod tests {
             maximized: false,
         });
         let dir = std::env::temp_dir();
-        app.switch_project(dir.clone());
+        let switch = |dir: &Path| crate::files::msg::FilesMsg::OpenProject(dir.to_owned());
+        app.send(switch(&dir));
         // Граница у точки 409 окна: панель шириной 400 (зазор у границы - 9).
         let at = 409.0;
         app.send(LayoutMsg::Pull {
@@ -180,10 +182,10 @@ mod tests {
         });
         let panel = |app: &crate::app::App| app.parts.layout.split().panel;
         assert_eq!(panel(&app), 400.0);
-        app.switch_project(dir.clone());
+        app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
         app.flip_panel();
-        app.switch_project(dir);
+        app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
     }
 
@@ -191,6 +193,7 @@ mod tests {
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
         crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("b".into()));
+        crate::app::tests::edited(&mut app, 0);
         let chosen = Some(PathBuf::from("/pepe-chosen"));
         app.project(welcome::Project::Chosen {
             chosen,

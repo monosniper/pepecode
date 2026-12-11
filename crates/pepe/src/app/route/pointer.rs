@@ -372,7 +372,7 @@ impl App {
             self.tell_problem();
             self.tell_pointer(true);
         }
-        self.peek_drag();
+        self.pull_peek();
         if self.parts.viewers.preview_dragging() {
             let at = (position.x, position.y);
             self.send(ViewersMsg::PreviewDrag { at });
@@ -444,11 +444,12 @@ impl App {
         {
             return;
         }
+        let nav: &crate::lang::nav::Nav = crate::app::component::Has::part(&self.parts);
         let icon = match self.parts.mouse.hovered_target() {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             _ if self.parts.mouse.panning() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            paint::Target::Text if self.parts.nav.link().is_some() => CursorIcon::Pointer,
+            paint::Target::Text if nav.link().is_some() => CursorIcon::Pointer,
             _ => self.parts.mouse.aimed(),
         };
         if self.parts.mouse.set_icon(icon)

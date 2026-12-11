@@ -37,15 +37,4 @@ impl<T: 'static> Proxy<T> {
 
         Proxy(Arc::new(move |event| proxy.send_event(into(event))))
     }
-
-    /// Делает `work` в фоновом потоке и отправляет её итог.
-    pub fn spawn(self, work: impl FnOnce() -> T + Send + 'static)
-    where
-        T: Send,
-    {
-        crate::infra::guard::spawn("фоновая работа", move || {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = self.send_event(work());
-        });
-    }
 }

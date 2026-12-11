@@ -364,7 +364,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.send(crate::chrome::notice::msg::NoticeMsg::Show(problem));
     }
     if let Some(root) = root {
-        app.switch_project(root);
+        app.send(crate::files::msg::FilesMsg::OpenProject(root));
         app.send(crate::vcs::msg::VcsMsg::Review { list: false });
     }
     crate::infra::guard::report_to(
@@ -729,7 +729,9 @@ pub(crate) mod tests {
                     .map(|spot| spot.zoom.scale),
             );
             let signature = shown.and_then(|editor| {
-                let tip = self.parts.hints.signature_tip(editor.buffer().path())?;
+                let hints =
+                    crate::app::component::Has::<crate::lang::hints::Hints>::part(&self.parts);
+                let tip = hints.signature_tip(editor.buffer().path())?;
                 Some(format!("{} {}", tip.0, tip.2))
             });
             let archive = (self.parts.panes.shown())

@@ -75,7 +75,8 @@ impl App {
         });
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
-        let word = self.parts.hints.hint_word();
+        let word =
+            crate::app::component::Has::<crate::lang::hints::Hints>::part(&self.parts).hint_word();
         let screen_now = crate::app::screen(&self.surface);
         let (parts, painter) = (&self.parts, &mut self.painter);
         let mut spot = |at| crate::frame::derive::spot(parts, screen_now, painter, at);

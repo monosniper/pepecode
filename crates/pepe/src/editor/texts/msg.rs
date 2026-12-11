@@ -129,12 +129,11 @@ pub(crate) enum Shape {
 }
 
 /// Кому команда `Apply`: показанному тексту (ввод), показанному в области предпросмотра поиска
-/// по проекту (строк на страницу и ширина области - их знает старый путь окошка поиска) или
-/// тексту `path` номера `revision`.
+/// по проекту (область - `Cx.measure.peek_area`) или тексту `path` номера `revision`.
 #[derive(Debug)]
 pub(crate) enum On {
     Shown,
-    Peek { page: usize, width: usize },
+    Peek,
     At { path: PathBuf, revision: u64 },
 }
 

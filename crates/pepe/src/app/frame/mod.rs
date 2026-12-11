@@ -39,14 +39,21 @@ impl App {
     pub(crate) fn signs(&self, editor: &Editor) -> paint::TextDecorations {
         let path = editor.buffer().path();
         let mut decor = paint::TextDecorations::default();
-        if let Some(parsed) = self.parts.parse.text_facts(path) {
+        if let Some(parsed) =
+            crate::app::component::Has::<crate::lang::parse::Parse>::part(&self.parts)
+                .text_facts(path)
+        {
             decor.foldable = Arc::clone(&parsed.foldable);
             decor.contracts = Arc::clone(&parsed.contracts);
         }
-        if let Some(marks) = self.parts.nav.marks(path) {
+        if let Some(marks) =
+            crate::app::component::Has::<crate::lang::nav::Nav>::part(&self.parts).marks(path)
+        {
             decor.method_signs = Arc::clone(&marks.method_signs);
         }
-        if let Some(known) = self.parts.hints.known(path) {
+        if let Some(known) =
+            crate::app::component::Has::<crate::lang::hints::Hints>::part(&self.parts).known(path)
+        {
             decor.docs = Arc::clone(&known.docs.blocks);
         }
 
@@ -58,21 +65,21 @@ impl App {
     pub(crate) fn decor(&self, editor: &Editor) -> paint::TextDecorations {
         let path = editor.buffer().path();
         let mut decor = self.signs(editor);
-        if let Some(parsed) = self.parts.parse.text_facts(path) {
+        if let Some(parsed) =
+            crate::app::component::Has::<crate::lang::parse::Parse>::part(&self.parts)
+                .text_facts(path)
+        {
             decor.tints = parsed.plain.clone();
             decor.tokens = (parsed.tokens.as_ref())
                 .filter(|known| known.fit(editor.buffer()))
                 .map(|known| Arc::clone(&known.tokens));
         }
-        (decor.problems, decor.starts) = self
-            .parts
-            .diag
-            .underlined(path)
-            .cloned()
-            .unwrap_or_default();
-        decor.link = self
-            .parts
-            .nav
+        (decor.problems, decor.starts) =
+            crate::app::component::Has::<crate::lang::diag::Diag>::part(&self.parts)
+                .underlined(path)
+                .cloned()
+                .unwrap_or_default();
+        decor.link = crate::app::component::Has::<crate::lang::nav::Nav>::part(&self.parts)
             .link()
             .filter(|(file, _)| *file == path)
             .map(|(_, word)| word);

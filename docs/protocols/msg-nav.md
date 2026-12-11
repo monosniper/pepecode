@@ -22,6 +22,7 @@
 | `Outlined` | `file: PathBuf, revision: u64, types: Vec<Type>` (`Type { name, class: bool, range, at, methods }` в `nav/msg.rs`, без `lsp_types::SymbolKind`: К13, И95) | Hints | структура файла: типы для иерархии |
 | `PlaceLines` | `id: u64, lines: Vec<PlaceLine>` | поток "строки мест" (свой; `lost` - без строк) | строки мест для меню (C10) |
 | `ServersReady` | - | Servers | сервер закончил скан: знаки у методов всех вкладок заново |
+| `Moved` | `PathBuf` | старый путь до `Fact::Moved` (Т6б) | файл ушёл с пути: копия, его типы и знаки забыты (issues И103) |
 | `Answered` | `Ticket, Answer` | Servers (`Places`, `Target`, `Hierarchy`, `Deferred`, `Refused`), Popup (`Chosen { item, aside }`, `Filter(bit)`, `Dismissed`) | ответы сервера (места и шаги иерархии - с правом второго ответа, И95); выбор места; `Filter` - вид мест скрыт или возвращён: `Nav` помнит его для следующих списков, список уже отфильтровал `Popup` |
 
 Срок: подсказка о переходе гаснет сама (`TOLD`).

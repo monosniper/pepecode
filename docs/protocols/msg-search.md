@@ -14,12 +14,12 @@
 | `ReplaceAll` | - | Mouse (`Find(ReplaceAll)`) | C15, C16 |
 | `GrepDone` | `id: u64, found: SearchResults` | поток (свой) | C16 |
 | `Replaced` | `ReplaceResult` | поток (свой) | C16 |
-| `Line` | `Act` (список окошка) | Keymap (слой `Peek`) | C16 |
+| `Line` | `Act` (список окошка; `CaretPage*` - страница предпросмотра, её высота - `Cx.measure.peek_area`) | Keymap (слой `Peek`) | C16 |
 | `LinePress` | `row: usize, shift: bool` | Mouse | C16 |
 | `Check` | `usize` | Mouse | C16 |
 | `WheelGrep` | `WheelInput` | Mouse | C16 |
 | `Colored` | `path: PathBuf, colors: Arc<Colors>` | Parse | C16 |
-| `Leave` | `at: (f64, f64)` (Ctrl+нажатие в предпросмотре: открыть файл насовсем) | Mouse | C27, C16 |
+| `Leave` | `at: Cursor` (Ctrl+нажатие в предпросмотре: открыть показанный файл насовсем на месте `at`; место под указателем - `Mouse`, `Measure::locate`) | Mouse | C27, C16 |
 | `Files` | `root: PathBuf, files: Vec<String>, cut: bool` | поток индекса (свой) | C17 |
 | `Ranked` | `id: u64, files: Vec<String>` | поток ранжирования (свой) | C17 |
 | `Answered` | `Ticket, Answer` (`Typing`, `Typed`, `Dismissed` - Prompt; `Typed.entered` строки `Find`: `Field` - к следующему, `All` - курсоры на всё найденное, `Replace` - заменить выделенное, И101) | генерирует `components!` | C15, C16, C17 |

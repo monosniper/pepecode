@@ -5,11 +5,13 @@ use std::{num::NonZeroU32, ops::Range, sync::Arc};
 
 use super::OtherPane;
 use crate::{
+    app::component::Has,
     app::screen,
     app::{App, Outcome},
     chrome::popup::modal,
     frame::derive::{layout, scale},
     frame::status,
+    lang::{diag::Diag, hints::Hints},
     paint::{self, Canvas, Painter},
     viewers::pdf_viewer::Frame,
 };
@@ -48,8 +50,11 @@ struct ReadOnlyOwners<'a> {
     panes: &'a crate::editor::Panes,
     /// Тексты вкладок по порядку.
     tabs: Vec<&'a pepe_core::Editor>,
-    diag: &'a crate::lang::diag::Diag,
-    hints: &'a crate::lang::hints::Hints,
+    /// Файлы с замечаниями для отметок в дереве.
+    flagged: Arc<Vec<(std::path::PathBuf, bool)>>,
+    /// Подсказка у слова под указателем и текст замечаний под ним.
+    info: Option<crate::lang::hints::msg::Info>,
+    tip: Option<crate::lang::diag::problems::Tip>,
     file_ops: &'a crate::files::file_ops::FileOps,
     disk: &'a crate::files::disk::Disk,
     session: &'a crate::project::session::Session,
@@ -142,6 +147,15 @@ impl App {
             return Ok(());
         };
         let stride = screen.width as usize;
+        let (diag, hints) = (
+            Has::<Diag>::part(&self.parts),
+            Has::<Hints>::part(&self.parts),
+        );
+        let (flagged, info, tip) = (
+            diag.flagged(),
+            hints.hint_info().cloned(),
+            diag.problem_tip().cloned(),
+        );
         let App {
             painter,
             surface,
@@ -149,8 +163,6 @@ impl App {
                 crate::app::Parts {
                     texts,
                     panes,
-                    diag,
-                    hints,
                     viewers,
                     file_ops,
                     disk,
@@ -202,8 +214,9 @@ impl App {
             texts,
             panes,
             tabs: texts.ordered(panes.tabs()),
-            diag,
-            hints,
+            flagged,
+            info,
+            tip,
             file_ops,
             disk,
             session,
@@ -245,5 +258,5 @@ fn backdrop(painter: &mut Painter, sheet: &mut Sheet, parts: &ReadOnlyOwners) {
     let layout = &sheet.layout;
     let mut whole = sheet.pixels.canvas(window);
     painter.regions(&mut whole, scale, layout, maximized);
-    painter.flagged(parts.diag.flagged());
+    painter.flagged(Arc::clone(&parts.flagged));
 }

@@ -36,6 +36,7 @@ mod tests {
 - reply(FileOps, "Done")
   - to(FileOps, Busy, "End")
   - legacy("перенос")
+    - to(Цикл, History, "Moved")
   - to(FileOps, Files, "Reread")
     - spawn(Files, "чтение каталогов")
   - to(FileOps, Files, "Reread")

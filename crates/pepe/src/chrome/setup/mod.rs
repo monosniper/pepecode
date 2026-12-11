@@ -223,7 +223,8 @@ impl crate::app::Component for Setup {
 
     /// Новые настройки - карточки стилей показанного экрана, новые сочетания - на вкладке
     /// "Клавиши"; зажатые модификаторы - там же; потеря фокуса прерывает запись сочетания;
-    /// сброшенные `Board`, `Popup` и `Prompt` больше не ответят.
+    /// сброшенные `Board`, `Popup` и `Prompt` больше не ответят; проект закрывается - экран
+    /// настроек закрыт, кнопки списка и настроек ничего не открыли.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Configured(settings, diff) => {
@@ -244,6 +245,14 @@ impl crate::app::Component for Setup {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.editing.forget(*part);
+            }
+            Fact::ProjectClosing => {
+                use crate::chrome::setup::toggle_buttons::OpenOverlay;
+                self.dialog.keys.leave();
+                self.dialog.shown = None;
+                self.forget_opener(OpenOverlay::Setup);
+                self.forget_opener(OpenOverlay::Listing);
+                fx.redraw();
             }
             _ => {}
         }

@@ -44,7 +44,7 @@ impl Texts {
     /// Перед кадром: строки показанного текста и текста другой панели переносятся по ширине
     /// своей области, если перенос у текста включён; текст предпросмотра поиска - по ширине
     /// области предпросмотра.
-    pub(super) fn lay(&mut self, cx: &mut Cx, fx: &mut Fx<Self>) {
+    pub(super) fn lay(&mut self, cx: &mut Cx) {
         let peeked = self.peek.is_some() && self.peek == self.shown;
         let panes = [
             (
@@ -69,25 +69,22 @@ impl Texts {
                 fit_wrap(editor, columns);
             }
         }
-        if let (true, Some(path)) = (peeked, self.shown.clone()) {
+        let Some(path) = self.shown.clone().filter(|_| peeked) else {
+            return;
+        };
+        let (_, width) = cx.measure.peek_area();
+        if width > 0.0 {
             let on = self.wraps(&path, cx.settings.wrap);
-            // мост: Т11в
-            fx.legacy(
-                "перенос в предпросмотре поиска",
-                move |app| {
-                    let Some((_, width)) = app.peek_view() else {
-                        return;
-                    };
-                    let cell = app.painter.cell_width(scale);
-                    if let Some(editor) = app.parts.texts.get_mut(&path) {
-                        let columns = match on {
-                            true => crate::paint::text_columns(width, scale, cell, editor) as usize,
-                            false => 0,
-                        };
-                        fit_wrap(editor, columns);
+            let cell = cx.measure.cell_width(scale);
+            if let Some(editor) = self.get_mut(&path) {
+                let columns = match on {
+                    true => {
+                        crate::paint::text_columns(width as usize, scale, cell, editor) as usize
                     }
-                },
-            );
+                    false => 0,
+                };
+                fit_wrap(editor, columns);
+            }
         }
     }
 }

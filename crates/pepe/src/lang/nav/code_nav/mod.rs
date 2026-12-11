@@ -308,6 +308,10 @@ mod tests {
         assert_eq!(dir("Crm\\Nope"), None);
     }
 
+    fn nav(app: &App) -> &crate::lang::nav::Nav {
+        crate::app::component::Has::part(&app.parts)
+    }
+
     /// Вкладка PHP с текстом `text` в проекте - её каталоге - и курсором на символе `column`
     /// второй строки.
     fn php_tab(text: &str, column: usize) -> App {
@@ -344,8 +348,7 @@ mod tests {
         );
         assert!(app.parts.files.pending().0.is_empty() && app.parts.files.pending().1.is_none());
         assert_eq!(
-            app.parts
-                .nav
+            nav(&app)
                 .defs
                 .nav_hint
                 .as_ref()
@@ -355,10 +358,10 @@ mod tests {
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
         app.deadlines(now);
-        let due = crate::app::Component::next_deadline(&*app.parts.nav).map(|(at, _)| at);
-        assert!(due.is_some() && app.parts.nav.defs.nav_hint.is_some());
+        let due = crate::app::Component::next_deadline(nav(&app)).map(|(at, _)| at);
+        assert!(due.is_some() && nav(&app).defs.nav_hint.is_some());
         app.deadlines(now + TOLD * 2);
-        assert!(app.parts.nav.defs.nav_hint.is_none());
+        assert!(nav(&app).defs.nav_hint.is_none());
     }
 
     #[test]
@@ -373,9 +376,9 @@ mod tests {
         // Отсчёт - от первой точки указателя после появления подсказки.
         app.send(pointer(100.0));
         app.send(pointer(100.0 + JITTER / 2.0));
-        assert!(app.parts.nav.defs.nav_hint.is_some());
+        assert!(nav(&app).defs.nav_hint.is_some());
         app.send(pointer(100.0 + JITTER * 2.0));
-        assert!(app.parts.nav.defs.nav_hint.is_none());
+        assert!(nav(&app).defs.nav_hint.is_none());
     }
 
     #[test]
@@ -387,7 +390,7 @@ mod tests {
         app.send(NavMsg::FollowLink);
         let bots = root.join("Crm/Bots");
         let panel = app.parts.layout.split().panel;
-        assert!(panel > 0.0 && app.parts.nav.defs.nav_hint.is_none());
+        assert!(panel > 0.0 && nav(&app).defs.nav_hint.is_none());
         assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
         assert!(!app.parts.panes.browsing() && app.parts.files.found() == Some(bots.as_path()));
