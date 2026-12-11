@@ -4,6 +4,7 @@ use std::marker::PhantomData;
 
 pub(crate) struct Ticket {
     id: u64,
+    from: Part,
     to: Part,
 }
 
