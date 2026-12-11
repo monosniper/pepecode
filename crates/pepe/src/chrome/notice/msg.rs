@@ -9,6 +9,8 @@ pub(crate) enum NoticeMsg {
     Show(String),
     /// Ошибка: красным со значком.
     Fail(String),
+    /// Сделано: с галочкой.
+    Done(String),
     /// Сообщение гаснет: начато действие.
     Clear,
 }

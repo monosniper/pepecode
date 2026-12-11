@@ -16,6 +16,7 @@ use crate::{
     lsp::language_servers::Places,
     search::prompt::PromptKind,
     text::{Phrase, Text, t},
+    viewers::msg::ViewersMsg,
 };
 
 impl App {
@@ -54,7 +55,7 @@ impl App {
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в, Т6а, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
-            // мост: Т16а, Т16б, Т16в
+            // мост: Т16б, Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
             // мост: Т9а
             Some(Layer::Signature) => {
@@ -266,7 +267,14 @@ impl App {
                 // `)` на месте нуля - не масштаб.
                 !(act == Act::ViewZoomToggle && press.held(Mods::SHIFT)) && self.zoom_key(act)
             }
-            act => self.archive_key(act, press.repeat) || self.pdf_key(act),
+            Some(act) if self.parts.viewers.takes(act) => {
+                // Удержание Enter не распаковывает снова.
+                if !(press.repeat && act == Act::ArchiveUnpack) {
+                    self.send(ViewersMsg::Act(act));
+                }
+                true
+            }
+            _ => false,
         }
     }
 }

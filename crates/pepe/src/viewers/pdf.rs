@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        mpsc::{self, Sender},
+        mpsc::{self, Receiver, Sender},
     },
 };
 
@@ -16,43 +16,59 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 
+use crate::app::Reply;
 use crate::text::{Phrase, Text, t};
-use crate::{infra::proxy::Proxy, viewers::picture::Picture};
-
-/// Нарисованная страница или миниатюра: файл, что просили нарисовать, и картинка.
-pub type Page = (PathBuf, Job, Arc<Picture>);
+use crate::viewers::{
+    Viewers,
+    msg::{Job, ViewersMsg},
+    picture::Picture,
+};
 
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
 const MAX_SIDE: f32 = 16_384.0;
 
-/// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
-/// миниатюр (`thumb`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Job {
-    pub page: usize,
-    pub width: usize,
-    pub thumb: bool,
-}
-
-/// Открытый документ: размеры страниц в пунктах, очередь просьб потоку отрисовки и то, что
-/// нужно экрану сейчас: поток рисует только это.
+/// Открытый документ: размеры страниц в пунктах и просьбы его потоку отрисовки.
+#[derive(Debug)]
 pub struct Document {
     pub pages: Vec<(f32, f32)>,
+    pub pager: Pager,
+}
+
+/// Очередь просьб потоку отрисовки и то, что нужно экрану сейчас: поток рисует только это.
+pub struct Pager {
     jobs: Sender<Job>,
     wanted: Arc<Mutex<HashSet<Job>>>,
 }
 
-impl std::fmt::Debug for Document {
+/// Конец очереди просьб у потока отрисовки.
+pub struct Queue {
+    jobs: Receiver<Job>,
+    wanted: Arc<Mutex<HashSet<Job>>>,
+}
+
+impl std::fmt::Debug for Pager {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.debug_struct("Document")
-            .field("pages", &self.pages)
-            .finish_non_exhaustive()
+        f.debug_struct("Pager").finish_non_exhaustive()
     }
 }
 
-impl Document {
-    /// Просит нарисовать страницу: придёт нарисованная страница `Page`, если к тому времени она ещё нужна
-    /// (`want`).
+/// Очередь просьб: её конец уходит потоку, `Pager` остаётся у вида.
+pub fn pager() -> (Pager, Queue) {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    let wanted = Arc::new(Mutex::new(HashSet::new()));
+    let still = Arc::clone(&wanted);
+
+    (
+        Pager { jobs, wanted },
+        Queue {
+            jobs: queue,
+            wanted: still,
+        },
+    )
+}
+
+impl Pager {
+    /// Просит нарисовать страницу: придёт `PdfPage`, если к тому времени она ещё нужна (`want`).
     pub fn ask(&self, job: Job) {
         let _ = self.jobs.send(job);
     }
@@ -65,7 +81,7 @@ impl Document {
     }
 }
 
-impl Drop for Document {
+impl Drop for Pager {
     /// Вкладка закрыта: поток не дорисовывает очередь.
     fn drop(&mut self) {
         self.want(HashSet::new());
@@ -76,13 +92,47 @@ pub fn is_pdf(path: &Path) -> bool {
     (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
 }
 
-/// Разбирает файл и запускает его поток отрисовки: вызывать не из UI-потока. Поток живёт,
-/// пока жив `Document`.
-pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
+/// Разбирает файл `path` (`PdfOpened` с номером чтения `read`) и рисует его страницы по
+/// просьбам из `queue` (`PdfPage`), пока очередь жива. Вызывать не из UI-потока.
+pub fn read(path: PathBuf, read: u64, queue: Queue, reply: Reply<Viewers>) {
+    let (pdf, pages) = match parse(&path) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let pages = Err(error);
+            return reply.last(ViewersMsg::PdfOpened { path, read, pages });
+        }
+    };
+    let pages = Ok(pages);
+    reply.send(ViewersMsg::PdfOpened {
+        path: path.clone(),
+        read,
+        pages,
+    });
+    let cache = RenderCache::new();
+    // Свежие просьбы первыми, и только те, что экрану ещё нужны.
+    let merge =
+        |jobs| crate::infra::work_queue::newest_first(jobs, |one: &Job, other: &Job| one == other);
+    crate::infra::work_queue::serve(&queue.jobs, merge, |job| {
+        let needed = (queue.wanted.lock()).is_ok_and(|wanted| wanted.contains(&job));
+        let picture = needed
+            .then(|| draw(&pdf, &cache, job.page, job.width))
+            .flatten();
+        if let Some(picture) = picture {
+            let (path, picture) = (path.clone(), Arc::new(picture));
+            reply.send(ViewersMsg::PdfPage { path, job, picture });
+        }
+
+        Ok(())
+    });
+    reply.end();
+}
+
+/// Документ файла `path` и размеры его страниц; кривой файл - текст ошибки.
+fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
     let bytes = crate::infra::util::read_regular(path, crate::infra::util::WHOLE)
         .map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let parsed = crate::infra::guard::guarded(t(Text::PdfNotParsed), || {
+    let (pdf, pages) = crate::infra::guard::guarded(t(Text::PdfNotParsed), || {
         let pdf =
             Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
         let pages = (pdf.pages().iter())
@@ -90,50 +140,12 @@ pub fn open(path: &Path, proxy: Proxy<Page>) -> Result<Document, String> {
             .collect::<Vec<_>>();
 
         Ok((pdf, pages))
-    });
-    let (pdf, pages) = parsed?;
+    })?;
     if pages.is_empty() {
         return Err(t(Text::PdfNoPages).into());
     }
-    let (jobs, queue) = mpsc::channel::<Job>();
-    let wanted = Arc::new(Mutex::new(HashSet::new()));
-    let (path, still) = (path.to_owned(), Arc::clone(&wanted));
-    crate::infra::guard::spawn_lasting("страницы PDF", move || {
-        let cache = RenderCache::new();
-        // Свежие просьбы первыми, и только те, что экрану ещё нужны.
-        let merge = |jobs| {
-            crate::infra::work_queue::newest_first(jobs, |one: &Job, other: &Job| one == other)
-        };
-        crate::infra::work_queue::serve(&queue, merge, |job| {
-            let needed = still.lock().is_ok_and(|wanted| wanted.contains(&job));
-            match needed {
-                true => render(&pdf, &cache, job, &path, &proxy),
-                false => Ok(()),
-            }
-        });
-    });
 
-    Ok(Document {
-        pages,
-        jobs,
-        wanted,
-    })
-}
-
-/// Рисует страницу и отдаёт её циклу событий; `Err` - цикл событий завершён.
-fn render<'a>(
-    pdf: &'a Pdf,
-    cache: &RenderCache<'a>,
-    job: Job,
-    path: &Path,
-    proxy: &Proxy<Page>,
-) -> Result<(), crate::infra::proxy::EventLoopClosed> {
-    let Some(picture) = draw(pdf, cache, job.page, job.width) else {
-        return Ok(());
-    };
-    let page = (PathBuf::from(path), job, Arc::new(picture));
-
-    proxy.send_event(page)
+    Ok((pdf, pages))
 }
 
 /// Страница `page` шириной `width` пикселей; `None` - страницы нет или hayro на ней упал.

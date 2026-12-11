@@ -21,6 +21,7 @@ use crate::{
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
     paint::Zone,
+    viewers::msg::{ViewTarget, ViewersMsg},
 };
 
 impl App {
@@ -67,14 +68,21 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
+        let view = match self.parts.mouse.hovered_target() {
+            paint::Target::Unpack => Some(ViewTarget::Unpack),
+            paint::Target::Thumb(page) => Some(ViewTarget::Thumb(page)),
+            _ => None,
+        };
         if self.input_click()
             || self.branch_click()
             || self.findbar_click()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
             || self.bar_click()
-            || self.archive_click()
-            || self.thumb_click()
+            || view.is_some_and(|target| {
+                self.send(ViewersMsg::Press { target });
+                true
+            })
             || self.picture_press()
             || (self.parts.popup.menu().is_some() && self.menu_click())
         {

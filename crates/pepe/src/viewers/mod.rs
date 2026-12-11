@@ -4,7 +4,7 @@
 
 pub(crate) mod archive;
 pub(crate) mod archive_viewer;
-mod commands;
+pub(crate) mod msg;
 pub(crate) mod pdf;
 pub(crate) mod pdf_viewer;
 pub(crate) mod picture;
@@ -14,6 +14,7 @@ pub(crate) mod preview_images;
 pub(crate) mod preview_selection;
 mod state;
 pub(crate) mod video;
+pub(crate) mod view;
 
 pub(crate) use state::Viewers;
 
@@ -145,7 +146,7 @@ pub(crate) enum ViewKind {
     Picture,
     Video,
     Pdf,
-    Archive(crate::viewers::archive::Format),
+    Archive(crate::viewers::msg::Format),
 }
 
 impl ViewKind {
@@ -305,12 +306,26 @@ mod tests {
     }
 
     #[test]
+    fn reset_after_panic_forgets_the_views_and_reads_them_again() {
+        use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Viewers, Step::Msg("Act"));
+            h.key("Enter");
+            let read = |job: &crate::app::harness::Job| job.part == Part::Viewers;
+            assert!(h.jobs().iter().any(read), "вид архива не читается заново");
+            h.run_all();
+        };
+        let scene = |s: Scene| s.project(&[("a.7z", "")]).open("a.7z");
+        scenario!(Viewers, scene: scene, steps: fall).copies_agree();
+    }
+
+    #[test]
     fn kind_of_file_by_name() {
         let kind = |name: &str| ViewKind::of(Path::new(name));
         assert_eq!(kind("a.PDF"), ViewKind::Pdf);
         assert_eq!(
             kind("a.tar.gz"),
-            ViewKind::Archive(crate::viewers::archive::Format::TarGz)
+            ViewKind::Archive(crate::viewers::msg::Format::TarGz)
         );
         assert_eq!(kind("a.mp4"), ViewKind::Video);
         assert_eq!(kind("a.png"), ViewKind::Picture);

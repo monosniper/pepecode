@@ -7,6 +7,7 @@ use std::{
     fmt::{self, Debug},
     marker::PhantomData,
     ops::{Deref, DerefMut},
+    path::Path,
     sync::Arc,
     time::Instant,
 };
@@ -88,6 +89,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
     pub(crate) screen: Screen,
     pub(crate) settings: Arc<Settings>,
+    /// Корень открытого проекта (владелец - `Files`).
+    pub(crate) root: Option<Arc<Path>>,
     #[expect(
         dead_code,
         reason = "раскладку читают Keymap, Mouse, Panes (Т17б, Т20а, Т21а)"
@@ -279,15 +282,23 @@ impl<C: Listed> AnyPart for Slot<C> {
 }
 
 /// Снимок окружения доставки: время, окно, настройки, раскладка и её производное.
-type Around = (Instant, Screen, Arc<Settings>, Split, Geometry);
+type Around = (
+    Instant,
+    Screen,
+    Arc<Settings>,
+    Option<Arc<Path>>,
+    Split,
+    Geometry,
+);
 
 /// Окружение доставки: снимок и мерка прошлого кадра.
-fn cx((now, screen, settings, split, geometry): Around, painter: &mut Painter) -> Cx<'_> {
+fn cx((now, screen, settings, root, split, geometry): Around, painter: &mut Painter) -> Cx<'_> {
     let measure = Measure(painter);
     Cx {
         now,
         screen,
         settings,
+        root,
         split,
         geometry,
         measure,
@@ -440,8 +451,17 @@ impl App {
         let now = super::harness::now().unwrap_or_else(Instant::now);
         let settings = Arc::clone(self.parts.config.settings());
         let geometry = derive::geometry(&self.parts, screen);
+        let files = &self.parts.files;
+        let root = (files.has_project()).then(|| Arc::from(files.tree().root()));
 
-        (now, screen, settings, self.parts.layout.split(), geometry)
+        (
+            now,
+            screen,
+            settings,
+            root,
+            self.parts.layout.split(),
+            geometry,
+        )
     }
 
     /// Атомарная рассылка: все получатели видят факт с одним снимком (у каждого своя копия `Cx`),

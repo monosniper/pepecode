@@ -370,6 +370,11 @@ impl<C: Listed> Reply<C> {
         self.outlet.lost = None;
         self.send(msg);
     }
+
+    /// Поток кончил работу без последнего ответа (очередь просьб закрыта): отказ не нужен.
+    pub(crate) fn end(mut self) {
+        self.outlet.lost = None;
+    }
 }
 
 /// Просьба обработчика компонента.

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 pub(crate) mod commands;
 pub(crate) mod drag;
+pub(crate) mod msg;
 mod state;
 pub(crate) mod text_click;
 pub(crate) mod wheel;
