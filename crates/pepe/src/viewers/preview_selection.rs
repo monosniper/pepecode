@@ -123,7 +123,7 @@ mod tests {
 
     fn frame(app: &mut App) -> Vec<Drawn> {
         for _ in 0..2 {
-            app.arrange();
+            app.derive();
             app.draw_to(&mut Vec::new()).unwrap();
             app.point();
         }

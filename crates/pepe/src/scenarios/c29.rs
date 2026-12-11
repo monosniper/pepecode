@@ -24,7 +24,11 @@ mod tests {
 - legacy("клавиша")
 - legacy("клавиша")
 - legacy("клавиша")
-  - to(Цикл, Busy, "Start")
+  - to(Цикл, Texts, "Open")
+    - to(Texts, Panes, "Focus")
+      - legacy("мигание")
+    - legacy("открытие")
+      - to(Цикл, Busy, "Start")
 "#;
 
     /// Проект: свёрнутый каталог только с файлами и не открытый `.txt`; клавиши у редактора.

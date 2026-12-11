@@ -712,7 +712,7 @@ mod bench {
         pub fn frame(&mut self) {
             self.event(Some("legacy(\"кадр\")".into()), |app| {
                 let mut pixels = Vec::new();
-                app.arrange();
+                app.derive();
                 app.draw_to(&mut pixels).expect("кадр");
                 app.point();
                 app.update_cursor_icon();
@@ -1614,6 +1614,7 @@ mod bench {
                   - to(Probe, Echo, "Note")
                     - panic(Echo)
                       - fact(Исполнитель, "Reset")
+                      - fact(Panes, "Shown")
                       - fact(Layout, "Laid")
                       - fact(Config, "Configured")
                   - to(Probe, Echo, "Note")
@@ -1640,6 +1641,7 @@ mod bench {
                     - to(Echo, Tally, "Heard")
                     - panic(Tally)
                       - fact(Исполнитель, "Reset")
+                      - fact(Panes, "Shown")
                       - fact(Layout, "Laid")
                       - fact(Config, "Configured")
                 "#,
@@ -1660,6 +1662,7 @@ mod bench {
                     - fact(Исполнитель, "Reset")
                       - to(Echo, Tally, "Heard")
                       - to(Tally, Tally, "Heard")
+                    - fact(Panes, "Shown")
                     - fact(Layout, "Laid")
                     - fact(Config, "Configured")
                 "#,

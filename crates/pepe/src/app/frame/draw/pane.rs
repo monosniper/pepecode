@@ -149,11 +149,7 @@ pub(super) fn preview(
     parts: &ReadOnlyOwners,
 ) {
     let area = sheet.layout.preview;
-    let Some(editor) = parts
-        .texts
-        .at(parts.panes.shown())
-        .filter(|_| area.width > 0)
-    else {
+    let Some(editor) = parts.texts.shown().filter(|_| area.width > 0) else {
         return;
     };
     let scale = sheet.scale;

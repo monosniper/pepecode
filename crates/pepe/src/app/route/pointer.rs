@@ -11,6 +11,7 @@ use winit::{
 
 use crate::{
     app::{App, screen},
+    editor::panes::msg::Pick,
     editor::pointer::{
         commands::Sizing,
         drag::{DRAG_STEP, drag_speed},
@@ -169,7 +170,7 @@ impl App {
     /// Клавиши переходят к другой панели; кадр рисуется сразу, чтобы карта попаданий и место
     /// под указателем были уже о ней.
     pub(crate) fn refocus(&mut self, event_loop: &ActiveEventLoop) {
-        self.focus_pane(None);
+        self.pick_tab(Pick::Pane(None));
         let result = self.draw();
         self.fail_on(result, event_loop);
         self.point();
@@ -359,7 +360,7 @@ impl App {
                 screen(&self.surface),
                 self.parts.panes.active(),
             ),
-            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.texts.shown(),
         ) else {
             return;
         };
@@ -437,7 +438,7 @@ impl App {
     pub(crate) fn drag_speed(&mut self) -> (f64, f64) {
         let (Some(surface), Some(editor), true) = (
             &self.surface,
-            self.parts.texts.at(self.parts.panes.shown()),
+            self.parts.texts.shown(),
             self.parts.mouse.dragging(),
         ) else {
             return (0.0, 0.0);

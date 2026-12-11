@@ -15,7 +15,7 @@ use winit::{
 
 use crate::{
     app::{App, command, screen},
-    editor::scroll::wheel_of,
+    editor::{jump::JumpOptions, scroll::wheel_of},
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
     frame::derive,
@@ -94,7 +94,7 @@ impl App {
         let node = (self.parts.files.tree().selected())
             .and_then(|row| self.parts.files.tree().nodes().get(row));
         if let Some(path) = node.filter(|node| !node.dir).map(|node| node.path.clone()) {
-            self.go_aside(path, None, false);
+            self.go_to(path, None, JumpOptions::aside(false));
         }
     }
 

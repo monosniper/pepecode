@@ -97,7 +97,7 @@ impl App {
             .pointed(self.parts.mouse.at().y)
             .filter(|_| over && marked.is_none())
             .and_then(|cursor| {
-                let editor = self.parts.texts.at(self.parts.panes.shown())?;
+                let editor = self.parts.texts.shown()?;
                 // За концом строки указатель не над текстом; у пустой строки - одна ячейка,
                 // там рисуется волна замечания к ней.
                 if cursor.column >= editor.buffer().line_len(cursor.line).max(1) {
@@ -259,16 +259,13 @@ impl App {
 
     /// Показан файл `file` с текстом `revision`, а курсор (если `at`) - на том же месте.
     pub(crate) fn still_at(&self, file: &Path, revision: u64, at: Option<Cursor>) -> bool {
-        self.parts
-            .texts
-            .at(self.parts.panes.shown())
-            .is_some_and(|editor| {
-                let buffer = editor.buffer();
+        self.parts.texts.shown().is_some_and(|editor| {
+            let buffer = editor.buffer();
 
-                buffer.path() == file
-                    && buffer.revision() == revision
-                    && at.is_none_or(|at| editor.cursor() == at)
-            })
+            buffer.path() == file
+                && buffer.revision() == revision
+                && at.is_none_or(|at| editor.cursor() == at)
+        })
     }
 
     /// Правки `edit` показанного файла `file` с текстом `revision` - одним шагом отмены; правки
@@ -277,7 +274,7 @@ impl App {
         if !self.still_at(file, revision, None) {
             return;
         }
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let chars = |at: Cursor| lsp::cursor(editor.buffer(), at.line, at.column);

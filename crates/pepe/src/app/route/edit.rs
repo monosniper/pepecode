@@ -15,10 +15,13 @@ use crate::{
     app::{App, screen},
     editor::{
         commands::{ScrollAfter, slide},
-        jump::{JumpOptions, JumpTarget, landing_top},
+        jump::{JumpOptions, landing_top},
+        panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
+        texts::msg::{Aim, How, TextsMsg},
     },
     frame::derive::{self, layout, pane, rows, scale},
+    history::msg::HistoryMsg,
     keymap::pressed::Pressed,
     layout::msg::{LayoutMsg, Sizing},
     paint::Target,
@@ -35,7 +38,7 @@ impl App {
     /// Правится ли текст показанной вкладки: есть вкладка текста (не стенограмма чата), нет
     /// экрана настроек и вопроса о файле - ответ на него о нынешнем тексте.
     pub(crate) fn editable(&self) -> bool {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return false;
         };
         let path = editor.buffer().path();
@@ -64,7 +67,7 @@ impl App {
         let page = page.unwrap_or(1);
         // Без окна (в тестах) команда применяется без следования области просмотра.
         let window = self.surface.as_ref().map(Surface::window);
-        if self.parts.texts.at(self.parts.panes.shown()).is_none() {
+        if self.parts.texts.shown().is_none() {
             return false;
         }
         let noticed = self.parts.guard.acted() | self.parts.notice.clear();
@@ -78,13 +81,7 @@ impl App {
             let width = view.map_or(pane(&self.parts, window).width, |view| view.1);
             (scale(&self.parts, window), width, page)
         });
-        let applied = self.parts.texts.run(
-            self.parts.panes.shown(),
-            command,
-            follow,
-            room,
-            &mut self.painter,
-        );
+        let applied = (self.parts.texts).run(command, follow, room, &mut self.painter);
         if let Some(window) = window
             && (applied.changed || noticed)
         {
@@ -136,48 +133,69 @@ impl App {
     }
 
     /// Открыть файл и перейти к месту - единственная точка: история, место курсора, соседняя
-    /// панель, клавиши редактору. Недоделанный прежний переход (файл ещё читается) забывается.
+    /// панель, клавиши редактору, отложенное закрытие окна отменяется. Недоделанный прежний
+    /// переход (файл ещё читается) забывается.
     pub(crate) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: JumpOptions) {
-        if !how.skip_history {
-            self.trace();
+        if self.parts.guard.acted() {
+            self.redraw();
         }
-        self.parts.history.aim(place.map(|cursor| JumpTarget {
-            path: path.clone(),
-            cursor,
+        self.parts.history.forget_target();
+        self.parts.panes.ask_aside(None);
+        let at = place.map(|start| Aim {
+            start,
+            end: None,
             utf16: how.utf16,
-        }));
-        self.parts.panes.ask_aside(how.aside.then(|| path.clone()));
-        self.focus(false);
-        match self.parts.panes.index_of(&path) {
-            Some(index) => {
-                let index = self.aside_open(index);
-                match how.skip_history {
-                    true => self.show_tab(index),
-                    false => self.switch_tab(index),
-                }
-                self.place_caret_at_target();
-            }
-            None => {
-                if how.skip_history {
-                    self.parts.history.skip(path.clone());
-                }
-                self.load(path, None);
-            }
+            center: true,
+        });
+        let how = How {
+            aside: how.aside,
+            record: !how.skip_history && self.records(),
+            skip_history: how.skip_history,
+            peek: false,
+            template: None,
+        };
+        self.send(TextsMsg::Open { path, at, how });
+    }
+
+    /// Файл `path` не открыт: он читается, курсор встанет на `at`, когда он прочитается.
+    pub(crate) fn load_aimed(&mut self, path: PathBuf, at: Option<Aim>, how: How) {
+        if let Some(aim) = at {
+            self.parts.history.aim(path.clone(), aim.start, aim.utf16);
         }
+        self.parts.panes.ask_aside(how.aside.then(|| path.clone()));
+        if how.skip_history {
+            self.parts.history.skip(path.clone());
+        }
+        self.load(path, how.template);
+    }
+
+    /// Курсор показанного текста `path` встаёт на `aim`.
+    pub(crate) fn put_aimed(&mut self, path: &Path, aim: Aim) {
+        let Some(buffer) = (self.parts.texts.shown().map(pepe_core::Editor::buffer))
+            .filter(|buffer| buffer.path() == path)
+        else {
+            return;
+        };
+        let at = |cursor: Cursor| match aim.utf16 {
+            true => crate::lsp::cursor(buffer, cursor.line, cursor.column),
+            false => cursor,
+        };
+        let (start, end) = (at(aim.start), aim.end.map(at));
+        self.put(start, end, aim.center);
     }
 
     /// Ставит курсор на место, ради которого открывали показанный файл.
     pub(crate) fn place_caret_at_target(&mut self) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let shown = editor.buffer().path();
-        let Some(landing) = self.parts.history.take_target(shown) else {
+        let Some((cursor, utf16)) = self.parts.history.take_target(shown) else {
             return;
         };
-        let cursor = match landing.utf16 {
-            true => crate::lsp::cursor(editor.buffer(), landing.cursor.line, landing.cursor.column),
-            false => landing.cursor,
+        let cursor = match utf16 {
+            true => crate::lsp::cursor(editor.buffer(), cursor.line, cursor.column),
+            false => cursor,
         };
         self.put(cursor, None, true);
     }
@@ -218,15 +236,30 @@ impl App {
 
     /// Запоминает показанное место, чтобы к нему можно было вернуться.
     pub(crate) fn trace(&mut self) {
-        // Переходы предпросмотра поиска по проекту и шаги поиска в файле в историю не
-        // попадают: поиск в файле записывает место, с которого начался.
-        if self.parts.prompt.grepping() || self.parts.prompt.asking(&[PromptKind::Find]) {
+        if !self.records() {
             return;
         }
-        if let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) {
-            let place = (editor.buffer().path().to_owned(), editor.cursor());
-            self.parts.history.record(place);
+        if let Some(editor) = self.parts.texts.shown() {
+            let left = HistoryMsg::Left(editor.buffer().path().to_owned(), editor.cursor());
+            self.send(left);
         }
+    }
+
+    /// Уход с показанного места пишется в историю: переходы предпросмотра поиска по проекту и
+    /// шаги поиска в файле в неё не попадают (поиск в файле записывает место, с которого
+    /// начался).
+    pub(crate) fn records(&self) -> bool {
+        !self.parts.prompt.grepping() && !self.parts.prompt.asking(&[PromptKind::Find])
+    }
+
+    /// Пользователь выбрал вкладку `pick` (Ctrl+Tab, Ctrl+1/2, щелчок): отложенное закрытие
+    /// окна отменяется.
+    pub(crate) fn pick_tab(&mut self, pick: Pick) {
+        if self.parts.guard.acted() {
+            self.redraw();
+        }
+        let record = self.records();
+        self.send(PanesMsg::Switch { pick, record });
     }
 
     /// Кнопки мыши "назад" и "вперёд", Alt+влево и Alt+вправо: возвращает к прошлому месту
@@ -235,7 +268,7 @@ impl App {
         let here = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .map(|editor| (editor.buffer().path().to_owned(), editor.cursor()));
         let Some((path, cursor)) = self.parts.history.step(backward, here) else {
             return;
@@ -276,7 +309,7 @@ impl App {
             && !pressed.mods.has(Mods::SHIFT);
         if !alt
             || pressed.physical != PhysicalKey::Code(KeyCode::KeyZ)
-            || self.parts.texts.at(self.parts.panes.shown()).is_none()
+            || self.parts.texts.shown().is_none()
         {
             return false;
         }

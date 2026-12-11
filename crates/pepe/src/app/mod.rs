@@ -172,7 +172,7 @@ impl App {
         let file = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
@@ -455,7 +455,7 @@ pub(crate) mod tests {
     impl App {
         /// Файл, номер текста и курсор показанной вкладки.
         pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
-            let editor = self.parts.texts.at(self.parts.panes.shown())?;
+            let editor = self.parts.texts.shown()?;
             let buffer = editor.buffer();
 
             Some((buffer.path().to_owned(), buffer.revision(), editor.cursor()))
@@ -480,7 +480,7 @@ pub(crate) mod tests {
                     name
                 })
                 .collect::<Vec<_>>();
-            let shown = self.parts.texts.at(self.parts.panes.shown());
+            let shown = self.parts.texts.shown();
             let text = shown.map(|editor| {
                 let buffer = editor.buffer();
                 let lines = (0..buffer.line_count())
@@ -602,7 +602,15 @@ pub(crate) mod tests {
 
     /// Новая вкладка `editor` в конце ряда.
     pub(crate) fn add_tab(app: &mut App, editor: Editor) {
-        app.parts.panes.push(app.parts.texts.push(editor));
+        let path = app.parts.texts.push(editor);
+        app.within(|parts| &mut parts.panes, |panes, fx| panes.push(path, fx));
+    }
+
+    /// Пользователь выбрал вкладку `index`, как щелчком.
+    pub(crate) fn switch(app: &mut App, index: usize) {
+        let path = app.parts.panes[index].to_owned();
+        let pick = crate::editor::panes::msg::Pick::Path(path);
+        app.send(crate::editor::panes::msg::PanesMsg::Switch { pick, record: true });
     }
 
     pub(crate) fn text(app: &App) -> String {

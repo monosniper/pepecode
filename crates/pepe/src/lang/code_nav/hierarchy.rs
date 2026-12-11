@@ -631,22 +631,13 @@ pub(crate) mod tests {
         let b = root.join("B.php");
         std::fs::write(&b, "<?php\nclass B\n{\n\n\n    function stop() {}\n}\n").unwrap();
         let buffer = pepe_core::Buffer::open(&b).unwrap();
-        app.parts
-            .panes
-            .push(app.parts.texts.push(pepe_core::Editor::new(buffer)));
+        crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
         let mut mark = app.parts.lang.text_facts[&file].method_marks[1].clone();
         mark.targets.truncate(1);
         app.go_to_marked(mark, None);
         assert_eq!(app.parts.panes.shown(), Some(b.as_path()));
-        assert_eq!(
-            app.parts
-                .texts
-                .at(app.parts.panes.shown())
-                .unwrap()
-                .cursor(),
-            at(5)
-        );
-        app.switch_tab(0);
+        assert_eq!(app.parts.texts.shown().unwrap().cursor(), at(5));
+        crate::app::tests::switch(&mut app, 0);
         crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,

@@ -74,18 +74,13 @@ impl App {
         let shown = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
             decor.marks = self.parts.search.found();
-            decor.note = crate::lang::git_facts::note(
-                self.parts.texts.at(self.parts.panes.shown()),
-                &self.parts.lang,
-            );
-            decor.changed = crate::lang::git_facts::changed(
-                self.parts.texts.at(self.parts.panes.shown()),
-                &self.parts.lang,
-            );
+            decor.note = crate::lang::git_facts::note(self.parts.texts.shown(), &self.parts.lang);
+            decor.changed =
+                crate::lang::git_facts::changed(self.parts.texts.shown(), &self.parts.lang);
         }
 
         decor
@@ -103,8 +98,7 @@ impl App {
             | self.pdf_step(now)
             | self.archive_step(now)
             | self.animate_tabs(now);
-        let (shown, other) = (self.parts.panes.shown(), self.parts.panes.shown_other());
-        let rolled = self.parts.texts.rolled(shown, other);
+        let rolled = self.parts.texts.rolled();
         let rolled = rolled.as_deref();
         // Сколько колонок вкладки уходит за край: столько можно листать вбок.
         let index = rolled.and_then(|path| self.parts.panes.index_of(path));
@@ -117,25 +111,25 @@ impl App {
                 Some(editor.buffer().longest_line() as f64 - visible)
             });
         let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
-        let shown = self.parts.panes.shown();
-        let text =
-            (self.parts.texts.at(shown)).is_some_and(|editor| editor.buffer().is_supported());
-        (self.parts.texts).glide(now, (rolled, room), (shown, held, text), bar_alpha);
+        let text = (self.parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
+        (self.parts.texts).glide(now, (rolled, room), (held, text), bar_alpha);
 
         gliding
     }
 
-    /// Раскладка перед кадром: разложенные строки панели с клавишами у отрисовки, ряды вкладок.
+    /// Раскладка перед кадром: разложенные строки панели с клавишами у отрисовки, ряды вкладок -
+    /// к показанной вкладке, если показ сменился.
     pub(crate) fn derive(&mut self) {
         if let Some(halves) = derive::halves(&self.parts) {
             self.painter.side(halves.right);
         }
-        self.slide_tabs(0, false);
+        let reveal = self.parts.panes.take_reveal();
+        self.slide_tabs(0, reveal);
     }
 
     /// Непрозрачность полосы прокрутки показанной вкладки: видна при прокрутке и под мышью.
     pub(crate) fn bar(&self, now: Instant) -> u32 {
-        if self.parts.texts.at(self.parts.panes.shown()).is_none() {
+        if self.parts.texts.shown().is_none() {
             return 0;
         }
         let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();

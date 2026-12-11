@@ -69,22 +69,18 @@ impl App {
             self.head(),
             crate::lang::git_facts::authors(
                 &self.parts.review,
-                self.parts.texts.at(self.parts.panes.shown()),
+                self.parts.texts.shown(),
                 &self.parts.lang,
             ),
             self.pdf_frame(),
         );
         // Кадр анимации картинки показанной вкладки.
-        let animated = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .and_then(|editor| {
-                let path = editor.buffer().path();
-                let (frame, left) = self.frame_now(path)?;
+        let animated = self.parts.texts.shown().and_then(|editor| {
+            let path = editor.buffer().path();
+            let (frame, left) = self.frame_now(path)?;
 
-                Some((path.to_owned(), frame, std::time::Instant::now() + left))
-            });
+            Some((path.to_owned(), frame, std::time::Instant::now() + left))
+        });
         let heading = crate::project::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word = self.parts.lang.hint_word();
@@ -102,8 +98,8 @@ impl App {
             .and_then(|path| self.parts.panes.index_of(path));
         let counter = self.counter();
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
-        let shown_decor = (self.parts.texts.at(self.parts.panes.shown()))
-            .map_or_else(Default::default, |editor| self.decor(editor));
+        let shown_decor =
+            (self.parts.texts.shown()).map_or_else(Default::default, |editor| self.decor(editor));
         let behind_decor = match from {
             Some(index) if index != self.parts.panes.active() => {
                 self.decor(&self.parts.texts[&self.parts.panes[index]])
@@ -113,11 +109,7 @@ impl App {
         // Вкладка под окошком поиска по проекту или показанная: надпись, пилюля и полоса вида.
         let behind_path = match from {
             Some(index) => self.parts.texts.at(self.parts.panes.get(index)),
-            None => self
-                .parts
-                .texts
-                .at(self.parts.panes.shown())
-                .filter(|_| !grepping),
+            None => self.parts.texts.shown().filter(|_| !grepping),
         }
         .map(|editor| editor.buffer().path().to_owned());
         let notice = behind_path.as_deref().and_then(|path| self.notice_of(path));

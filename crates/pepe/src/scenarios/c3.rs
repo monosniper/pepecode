@@ -1,6 +1,7 @@
 //! C3 "Закрыть вкладку": `PanesMsg::Close` -> `TextsMsg::Close` -> `Fact::Closed`; правки -
-//! вопрос `Guard`. Клавиши - старый путь (`legacy("клавиша")`), показ соседней вкладки - мост
-//! `legacy("показ")` (Т2а). Окошки - пока `Chrome` (`Popup` протокола - Т24б).
+//! вопрос `Guard`. Клавиши - старый путь (`legacy("клавиша")`), показ соседней вкладки -
+//! `Fact::Shown` (C2) с мостами его получателей. Окошки - пока `Chrome` (`Popup` протокола -
+//! Т24б).
 
 #[cfg(test)]
 mod tests {
@@ -14,7 +15,12 @@ mod tests {
   - to(Цикл, Panes, "Close")
     - to(Panes, Texts, "Close")
       - fact(Texts, "Closed")
-        - legacy("показ")
+        - fact(Panes, "Shown")
+          - fact(Texts, "Caret")
+        - legacy("поиск в файле")
+        - legacy("указатель")
+        - legacy("авторы строк")
+        - legacy("предпросмотр")
 "#;
 
     const TRACE_2: &str = r#"
@@ -28,7 +34,12 @@ mod tests {
   - to(Chrome, Guard, "Answered")
     - to(Guard, Texts, "Drop")
       - fact(Texts, "Closed")
-        - legacy("показ")
+        - fact(Panes, "Shown")
+          - fact(Texts, "Caret")
+        - legacy("поиск в файле")
+        - legacy("указатель")
+        - legacy("авторы строк")
+        - legacy("предпросмотр")
 "#;
 
     /// Две вкладки в одной панели, показана `b.txt`; без серверов, git, чатов.

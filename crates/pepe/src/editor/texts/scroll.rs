@@ -32,25 +32,25 @@ impl Texts {
         }
     }
 
-    /// Текст, который листают доезды: показанный другой панели `other` или с клавишами `shown`.
-    pub(crate) fn rolled(&mut self, shown: Option<&Path>, other: Option<&Path>) -> Option<PathBuf> {
+    /// Текст, который листают доезды: показанный другой панели или с клавишами.
+    pub(crate) fn rolled(&mut self) -> Option<PathBuf> {
         // Доезды листают текст, который начали листать; его панель закрылась - доезды стоят.
-        if self.scroll_target.is_some() && self.scroll_target.as_deref() != other {
+        if self.scroll_target.is_some() && self.scroll_target != self.other {
             self.set_scroll_target(None);
         }
 
-        self.scroll_target.clone().or(shown.map(Path::to_owned))
+        self.scroll_target.clone().or(self.shown.clone())
     }
 
     /// Шаг доездов прокрутки к `now`: вбок на столько колонок, сколько даёт `slide` (`room` -
     /// сколько колонок текста `rolled` за краем), вниз - по строкам. Затем время прокрутки
-    /// показанного текста `shown` для полосы: она видна, пока её держит указатель (`held`), и
-    /// гаснет через `BAR_HOLD`; `alpha` - непрозрачность полосы при этом времени.
+    /// показанного текста для полосы: она видна, пока её держит указатель (`held`), и гаснет
+    /// через `BAR_HOLD`; `alpha` - непрозрачность полосы при этом времени.
     pub(crate) fn glide(
         &mut self,
         now: Instant,
         (rolled, room): (Option<&Path>, Option<f64>),
-        (shown, held, text): (Option<&Path>, bool, bool),
+        (held, text): (bool, bool),
         alpha: impl Fn(bool, Option<Duration>) -> u32,
     ) {
         let mut editor = rolled.and_then(|rolled| {
@@ -67,7 +67,7 @@ impl Texts {
         self.scroller.animate(now, |lines| {
             (editor.as_deref_mut()).is_some_and(|editor| editor.apply(Command::Scroll(lines)))
         });
-        let top = self.at(shown).map(Editor::top);
+        let top = self.shown().map(Editor::top);
         if let Some(top) = top
             && std::mem::replace(&mut self.seen_top, top) != top
         {
@@ -89,12 +89,6 @@ impl Texts {
         self.scroller.stop();
         self.horizontal_scroller.stop();
         self.scroll_target = None;
-    }
-
-    /// Показан другой текст `shown`: прокрутка полосы считается от него.
-    pub(crate) fn shown_changed(&mut self, shown: Option<&Path>) {
-        self.seen_top = self.at(shown).map_or(0.0, Editor::top);
-        self.scrolled = None;
     }
 
     /// Текст доезжает на `shift` строк, начиная с `now`.

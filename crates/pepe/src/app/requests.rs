@@ -100,7 +100,7 @@ impl App {
             .map(|prompt| prompt.field.text)
             .unwrap_or_default();
         self.redraw();
-        let shown = self.parts.texts.at(self.parts.panes.shown()).map(|editor| {
+        let shown = self.parts.texts.shown().map(|editor| {
             let buffer = editor.buffer();
             let first = buffer.line(0, 0..buffer.line_len(0)).into_owned();
 
@@ -174,10 +174,7 @@ impl App {
 
     /// Показанная вкладка, у которой нет авторов строк, спрашивает их.
     pub(crate) fn blame_shown(&mut self) {
-        if git_facts::blame_missing(
-            self.parts.texts.at(self.parts.panes.shown()),
-            &self.parts.lang,
-        ) {
+        if git_facts::blame_missing(self.parts.texts.shown(), &self.parts.lang) {
             self.ask_blame(self.parts.panes.active());
         }
     }
@@ -211,7 +208,7 @@ impl App {
             return;
         }
         let start = Cursor { line: 0, column: 0 };
-        let fresh = (self.parts.texts.at(self.parts.panes.shown()))
+        let fresh = (self.parts.texts.shown())
             .is_some_and(|editor| editor.buffer().path() == path && editor.cursor() == start);
         let line = lines.first().copied().filter(|_| fresh && first);
         self.within(
@@ -243,13 +240,10 @@ impl App {
     /// F7 и Shift+F7: курсор к началу следующего (`step` 1) или предыдущего (-1) изменённого
     /// места показанного файла, по кругу.
     pub(crate) fn jump_to_change(&mut self, step: isize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let changed = git_facts::changed(
-            self.parts.texts.at(self.parts.panes.shown()),
-            &self.parts.lang,
-        );
+        let changed = git_facts::changed(self.parts.texts.shown(), &self.parts.lang);
         match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
             Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
             None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),

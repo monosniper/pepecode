@@ -26,7 +26,7 @@ use crate::{
 impl App {
     /// Слово под указателем в показанном тексте; за концом строки указатель не над словом.
     pub(crate) fn word_under(&self) -> Option<WordSpan> {
-        let editor = self.parts.texts.at(self.parts.panes.shown())?;
+        let editor = self.parts.texts.shown()?;
         let cursor = self.pointed(self.parts.mouse.at().y)?;
         let (start, end) = editor.buffer().word_at(cursor.line, cursor.column)?;
 
@@ -54,7 +54,7 @@ impl App {
         let text = self
             .parts
             .texts
-            .at(self.parts.panes.shown())
+            .shown()
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         // Наступит срок - о слове спросит цикл событий.
@@ -70,7 +70,7 @@ impl App {
         (file, revision, word): (PathBuf, u64, WordSpan),
         hover: Option<Hover>,
     ) {
-        let shown = (self.parts.texts.at(self.parts.panes.shown())).map(|editor| editor.buffer());
+        let shown = (self.parts.texts.shown()).map(|editor| editor.buffer());
         if shown.is_none_or(|buffer| buffer.path() != file || buffer.revision() != revision) {
             return;
         }
@@ -148,7 +148,7 @@ impl App {
         (file, revision, at): (PathBuf, u64, Cursor),
         result: Option<SignatureHelp>,
     ) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let buffer = editor.buffer();
@@ -162,12 +162,7 @@ impl App {
     /// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
     /// перегрузки и точка места, о котором ответ.
     pub(crate) fn signature_at(&mut self) -> Option<Tip> {
-        let file = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())?
-            .buffer()
-            .path();
+        let file = self.parts.texts.shown()?.buffer().path();
         let (label, active, hint, at) = self.parts.lang.signature_tip(file)?;
 
         Some((label, active, hint, self.spot(at)?))
@@ -336,7 +331,7 @@ impl App {
     /// Щелчок по докблоку с первой строкой `line` или по его знаку: оформленный блок
     /// показывается исходным текстом, исходный - оформленным.
     pub(crate) fn toggle_doc(&mut self, line: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let Some((block, (width, scale))) =
@@ -357,7 +352,7 @@ impl App {
 
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
-        let editor = self.parts.texts.at(self.parts.panes.shown())?;
+        let editor = self.parts.texts.shown()?;
         let docs = &self.parts.lang.text_facts(editor.buffer().path())?.docs;
 
         (self.documented(self.parts.panes.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
@@ -365,7 +360,7 @@ impl App {
 
     /// Докблоки показанной вкладки - исходным текстом при `raw`, иначе оформленными.
     pub(crate) fn show_docs_raw(&mut self, raw: bool) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let Some(blocks) = self.parts.lang.docs_raw(editor.buffer().path(), raw) else {
@@ -376,7 +371,7 @@ impl App {
             .map(|block| Command::Fold(block.head, block.last))
             .collect();
         for fold in folds {
-            self.parts.texts.apply(self.parts.panes.shown(), fold);
+            let _ = (self.parts.texts).run(fold, ScrollAfter::Stay, None, &mut self.painter);
         }
         self.redraw();
     }
@@ -425,7 +420,7 @@ impl App {
 
     /// Щелчок по части `part` крошек показанной вкладки: курсор - в её начало.
     pub(crate) fn crumb_clicked(&mut self, part: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.shown()) else {
+        let Some(editor) = self.parts.texts.shown() else {
             return;
         };
         let start = (self.parts.lang.symbols(editor.buffer().path()))
