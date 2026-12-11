@@ -73,6 +73,7 @@ impl Viewers {
                 target,
             } => self.listed(path, listing, target, fx),
             ViewersMsg::Unpacked { path, done, next } => self.unpacked(path, done, next, cx, fx),
+            ViewersMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
             ViewersMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
             ViewersMsg::PreviewPress { at, link } => self.select(at, link, cx, fx),
             ViewersMsg::PreviewDrag { at } => self.drag_to(at, cx, fx),

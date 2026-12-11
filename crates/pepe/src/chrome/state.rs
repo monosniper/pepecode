@@ -2,11 +2,17 @@
 
 use winit::dpi::PhysicalPosition;
 
+use crate::app::ask::{Pending, Ticket};
+use crate::app::{Answer, Fx};
 use crate::chrome::{
+    msg::ChromeMsg,
+    notice::msg::NoticeMsg,
     settings_dialog::Setup,
     toggle_buttons::{OpenOverlay, Source},
 };
+use crate::editor::board::msg::BoardAnswer;
 use crate::editor::pointer::Clicks;
+use crate::text::{Text, t};
 
 #[derive(Debug)]
 pub(crate) struct Chrome {
@@ -18,6 +24,9 @@ pub(crate) struct Chrome {
     pub(super) moving: Option<PhysicalPosition<f64>>,
     /// Нажатия по шапке экрана настроек: двойное возвращает его на место.
     pub(super) head_clicks: Clicks<()>,
+    /// Вопросы `Board` о поле поиска вкладки "Клавиши": копия (`Some(cut)`, `cut` -
+    /// вырезание) или вставка (`None`).
+    pub(super) clips: Pending<Option<bool>>,
 }
 
 impl Chrome {
@@ -27,6 +36,7 @@ impl Chrome {
             opener: None,
             moving: None,
             head_clicks: Clicks::default(),
+            clips: Pending::default(),
         }
     }
 
@@ -90,21 +100,50 @@ impl Chrome {
     }
 }
 
+impl Chrome {
+    /// Ответ `Board` о поле поиска: отказ вставке - "буфер занят" (копии - молча); вырезанное
+    /// стирается после записи; прочитанное встаёт в поле, если вкладка показана.
+    fn clipped(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let (Answer::Board(answer), Some(cut)) = (answer, self.clips.take(ticket)) else {
+            return;
+        };
+        match (*answer, cut) {
+            (BoardAnswer::Refused, None) => {
+                fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into()));
+            }
+            (BoardAnswer::Copied, Some(true)) => {
+                self.keys_cut();
+                fx.redraw();
+            }
+            (
+                BoardAnswer::Pasted {
+                    text: Some(text), ..
+                },
+                None,
+            ) if self.keys_paste(&text) => {
+                fx.redraw();
+            }
+            _ => {}
+        }
+    }
+}
+
 impl crate::app::Component for Chrome {
     const PART: crate::app::Part = crate::app::Part::Chrome;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = ChromeMsg;
     type Answer = crate::app::ask::Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        match msg {
+            ChromeMsg::Answered(ticket, answer) => self.clipped(ticket, answer, fx),
+        }
     }
 
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
+    /// Сброшенный `Board` больше не ответит: его билеты забыты.
+    fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
+        if let crate::app::Fact::Reset(part) = fact {
+            self.clips.forget(*part);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -126,8 +165,8 @@ impl crate::app::Component for Chrome {
         layers
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.clips.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -144,9 +183,10 @@ impl crate::app::Component for Chrome {
     ) {
     }
 
-    /// Экран настроек закрывается.
+    /// Экран настроек закрывается, вопросы `Board` забываются.
     fn reset_after_panic(&mut self) {
         (self.opener, self.moving) = (None, None);
+        self.clips = Pending::default();
         self.setup.shown = None;
         self.setup.keys.leave();
     }

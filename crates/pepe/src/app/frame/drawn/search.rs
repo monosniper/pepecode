@@ -61,7 +61,7 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     });
     app.parts.prompt.type_in("run");
     app.parts.prompt.type_replacement("go");
-    app.refresh();
+    crate::app::tests::retyped(&mut app);
     app.deadlines(Instant::now() + Duration::from_secs(1));
     loop {
         let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
@@ -114,9 +114,12 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
 #[test]
 fn quick_open_row_shows_the_line_it_will_jump_to_after_the_name() {
     let (_dir, mut app, events) = project(1400, &["src/a.rs"], &[], "x\n");
-    app.ask(crate::search::prompt::msg::PromptKind::File);
+    app.send(SearchMsg::Open {
+        kind: SearchKind::File,
+        replace: false,
+    });
     app.parts.prompt.type_in("src/a.rs:158");
-    app.refresh();
+    crate::app::tests::retyped(&mut app);
     loop {
         match events.recv_timeout(Duration::from_secs(20)).unwrap() {
             Event::Search(SearchEvent::Files(root, files, cut)) => app.files(&root, files, cut),

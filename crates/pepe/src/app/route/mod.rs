@@ -11,7 +11,6 @@ mod keys_tab;
 mod menu;
 mod pointer;
 mod project;
-mod prompt;
 mod prompt_lists;
 mod servers;
 mod setup;
@@ -62,7 +61,6 @@ impl App {
     /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
-            ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
             ChromeEvent::ConnectionsReport(report) => self.within(
                 |parts| &mut parts.chrome,
                 |chrome, fx| {

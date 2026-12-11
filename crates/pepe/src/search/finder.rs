@@ -7,15 +7,15 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use pepe_core::{Command, Cursor, Query, Snapshot};
 
 use crate::app::ask::{Pending, Ticket};
-use crate::app::{Answer, Fx};
+use crate::app::{Answer, Cx, Fx};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::editor::texts::msg::{Caret, Doc, On, ScrollAfter, TextsMsg};
+use crate::editor::texts::msg::{Aim, Caret, Doc, How, On, ScrollAfter, TextsMsg};
 use crate::infra::work_queue::Latest;
 use crate::search::Search;
 use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
-use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
+use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg, RowTarget};
 use crate::text::Phrase;
 
 mod input;
@@ -539,6 +539,61 @@ fn swaps_in_line(
         .collect()
 }
 
+/// Строка поиска файла по имени (C17); список файлов и ранжирование - старым путём (Т12в).
+impl Search {
+    /// Ctrl+Shift+N: строка поиска файла; без проекта - ничего, открытая - закрывается.
+    fn open_file(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
+        if let Some(ticket) = self.find.asked.find(|kind| *kind == SearchKind::File) {
+            self.find.asked.take(ticket);
+            return fx.to(PromptMsg::Close(ticket));
+        }
+        if cx.root.is_none() {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Prompt>();
+        fx.to(PromptMsg::Ask {
+            kind: PromptKind::File,
+            text: String::new(),
+            select: None,
+            replace: None,
+            close_on_submit: true,
+            asker,
+        });
+        self.find.asked.wait(ticket, SearchKind::File);
+        listed(true, fx);
+    }
+
+    /// Набранное - список заново; Enter - выбранный файл (`back` - в соседней панели) открыт.
+    fn file_answered(&mut self, ticket: Ticket, answer: PromptAnswer, fx: &mut Fx<Self>) {
+        match answer {
+            PromptAnswer::Typing { .. } => listed(false, fx),
+            PromptAnswer::Typed { picked, back, .. } => {
+                self.find.asked.take(ticket);
+                let Some(RowTarget::File { path, place }) = picked.map(|hit| hit.aim) else {
+                    return;
+                };
+                fx.to(TextsMsg::Open {
+                    path,
+                    at: place.map(|place| Aim::center(place, false)),
+                    how: How::jump(true, back),
+                });
+            }
+            PromptAnswer::Dismissed => _ = self.find.asked.take(ticket),
+        }
+    }
+}
+
+/// Список файлов проекта (`index` - прочитать заново) и ранжирование по набранному.
+fn listed(index: bool, fx: &mut Fx<Search>) {
+    // мост: Т12в
+    fx.legacy("список файлов", move |app| {
+        if index {
+            app.index();
+        }
+        app.filter();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,7 +619,7 @@ mod tests {
         if let Some(with) = with {
             app.parts.prompt.type_replacement(with);
         }
-        app.refresh();
+        crate::app::tests::retyped(&mut app);
         found(&mut app, &events);
 
         (app, events)
@@ -642,7 +697,7 @@ mod tests {
         press(&mut app, "Ctrl+F");
         app.send(SearchMsg::Switch(SearchToggle::Regex));
         app.parts.prompt.type_in("a(b");
-        app.refresh();
+        crate::app::tests::retyped(&mut app);
         assert_eq!(
             app.parts.search.bad().as_deref(),
             Some("знак 2: не закрыта (")
@@ -681,5 +736,40 @@ mod tests {
         // Курсор между вхождениями.
         assert_eq!(next(&found, (3, 0), 1), 2);
         assert_eq!(next(&found, (3, 0), -1), 1);
+    }
+
+    #[test]
+    fn quick_open_opens_the_picked_file_and_its_shortcut_closes_it() {
+        use crate::app::tests::{headless, loaded, open_project, press, prompt, text};
+        use crate::app::{Event, SearchEvent};
+        let dir = crate::infra::util::TempDir::new("quick");
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/a.rs"), "x\ny\n").unwrap();
+        let (mut app, events) = headless();
+        open_project(&mut app, dir.to_path_buf());
+        press(&mut app, "Ctrl+Shift+N");
+        assert!(prompt(&app).by_question());
+        press(&mut app, "Ctrl+Shift+N");
+        assert!(prompt(&app).line().is_none());
+        press(&mut app, "Ctrl+Shift+N");
+        // Enter в пустом списке ничего не открывает, строка остаётся.
+        press(&mut app, "Enter");
+        assert!(prompt(&app).line().is_some());
+        press(&mut app, "A");
+        let wait = std::time::Duration::from_secs(20);
+        while prompt(&app).hits().is_empty() {
+            match events.recv_timeout(wait).unwrap() {
+                Event::Search(SearchEvent::Files(root, files, cut)) => app.files(&root, files, cut),
+                Event::Search(SearchEvent::FilesRanked(id, found)) => app.ranked(id, found),
+                _ => continue,
+            }
+        }
+        press(&mut app, "Enter");
+        assert!(prompt(&app).line().is_none());
+        loaded(
+            &mut app,
+            pepe_core::Buffer::open(&dir.join("src/a.rs")).unwrap(),
+        );
+        assert_eq!(text(&app), "x\ny\n");
     }
 }

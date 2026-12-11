@@ -70,7 +70,7 @@ pub(crate) enum ViewersMsg {
     Release,
     /// Нажатие мимо предпросмотра: его выделение и фокус сняты.
     PreviewLeave,
-    /// Выделенное в предпросмотре - в буфер обмена.
+    /// Ctrl+C у предпросмотра Markdown с фокусом: выделенное в нём - в буфер обмена.
     Copy,
     /// Предпросмотр справа включён или выключен.
     TogglePreview,
@@ -82,7 +82,7 @@ pub(crate) enum ViewersMsg {
         preview: Option<Preview>,
         images: Images,
     },
-    /// Ответ `Need` о недостающей программе.
+    /// Ответ `Need` о недостающей программе или `Board` о копии.
     Answered(Ticket, crate::app::Answer),
 }
 

@@ -1,10 +1,14 @@
 //! Сообщения `Panes`: показ, клавиши, закрытие вкладок, перенос и протяжка вкладок, доля
 //! панелей, прокрутка рядов.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+use pepe_ui::keys::Act;
 
 use crate::app::ask::{Message, Ticket};
 use crate::editor::pointer::msg::WheelInput;
+use crate::infra::util;
+use crate::text::{Text, t};
 
 /// Сообщение раскладке вкладок и панелей.
 #[derive(Debug)]
@@ -44,7 +48,9 @@ pub(crate) enum PanesMsg {
     ScrollTabs(WheelInput),
     /// Правая кнопка на вкладке `index` у точки окна `at`: меню вкладки.
     TabMenu { index: usize, at: (f64, f64) },
-    /// Ответ меню вкладки.
+    /// Путь показанной с клавишами вкладки в виде `form` - в буфер обмена.
+    CopyPath(PathForm),
+    /// Ответ меню вкладки или `Board` о копии пути.
     Answered(Ticket, crate::app::Answer),
 }
 
@@ -113,6 +119,45 @@ impl CloseAction {
             Self::Others => other != index,
             Self::Right => other > index,
             Self::All => true,
+        }
+    }
+}
+
+/// Вид копируемого пути.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PathForm {
+    /// Абсолютный путь.
+    Full,
+    /// От корня проекта; вне проекта - абсолютный.
+    FromRoot,
+    /// Имя файла или папки.
+    Name,
+}
+
+impl PathForm {
+    /// Вид пути пункта копирования пути `act`.
+    pub(crate) fn of_act(act: Act) -> Option<Self> {
+        match act {
+            Act::PathCopy => Some(Self::Full),
+            Act::PathCopyFromRoot => Some(Self::FromRoot),
+            Act::PathCopyName => Some(Self::Name),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn label(self) -> (&'static str, Act) {
+        match self {
+            Self::Full => (t(Text::CopyPath), Act::PathCopy),
+            Self::FromRoot => (t(Text::CopyPathFromRoot), Act::PathCopyFromRoot),
+            Self::Name => (t(Text::CopyName), Act::PathCopyName),
+        }
+    }
+
+    pub(crate) fn of(self, path: &Path, root: &Path) -> String {
+        match self {
+            Self::Full => path.display().to_string(),
+            Self::FromRoot => util::relative(path, root).display().to_string(),
+            Self::Name => util::name(path),
         }
     }
 }

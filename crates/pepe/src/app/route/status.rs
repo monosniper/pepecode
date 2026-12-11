@@ -112,7 +112,7 @@ impl App {
             OpenOverlay::Menu(_) | OpenOverlay::Completion(_) => {
                 self.send(crate::chrome::popup::msg::PopupMsg::Close)
             }
-            OpenOverlay::Prompt(_) => self.dismiss(),
+            OpenOverlay::Prompt(_) => self.send(crate::search::prompt::msg::PromptMsg::Dismiss),
             OpenOverlay::Setup => self.close_setup(),
             OpenOverlay::Listing => self.close_listing(),
         }

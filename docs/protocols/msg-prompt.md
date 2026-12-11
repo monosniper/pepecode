@@ -12,7 +12,7 @@
 | `Offer` | `to: Ticket, seq: u64, hits: Vec<Hit>` (список строки с билетом `to`; `seq` - номер набора из `Typing`; не нынешняя строка или старый `seq` - отброшен) | Search, Vcs | C17, C18 |
 | `Close` | `Ticket` (спрашивающий снимает свою строку без ответа) | Search, FileOps, Vcs, Talk | C17, C7, C16 |
 | `Submit` | `Ticket` (отдать набранное своей строки, как Enter) | Setup (закрытие экрана настроек) | C21 |
-| `Key` | `PromptKey { act: Option<Act>, text: Option<String>, letter: Option<char>, repeat: bool, mods: Mods }` | Keymap (слой `Prompt`/`PromptList`) | C17 |
+| `Key` | `PromptKey { act: Option<Act>, text: Option<String>, repeat: bool, mods: Mods }` (`act` - в контексте `Prompt`; переключатели Alt с буквой - у `Keymap`, И98) | Keymap (слой `Prompt`) | C17 |
 | `Dismiss` | - | Keymap (Esc), Mouse (мимо строки) | C16, C17 |
 | `Outside` | - (нажатие мимо строки и её списков; Р2: что закрыть - решает `Prompt`) | Mouse | C27 |
 | `Hit` | `Act` (стрелки и страницы списка) | Keymap (слой `PromptList`) | C17 |
@@ -28,4 +28,4 @@
 Ответы `PromptAnswer` (по `Asker<Prompt>`, plan.md 3.11): `Typing { text, with, seq }` - промежуточный (набор, поле замены, выбор строки списка); `Typed { text, picked, back }` - промежуточный, если `close_on_submit` ложно (строка остаётся, следующий Enter - снова `Typed`), иначе последний; `Dismissed` - последний. После последнего ответа `Prompt` забывает `Asker`, строка закрыта.
 
 Факты: не пишет. Принимает: `ProjectClosing` (строка и список закрыты, спрашивающим `Dismissed`), `Reset` (строка или список сброшенного спрашивающего закрыты без ответа - обязательство).
-Адресаты (К14): Files (`Listing`), Panes (`Focus`) - 2; службы: Board; ответы по `Asker<Prompt>`.
+Адресаты (К14): Files (`Listing`), Panes (`Focus`), Search (`ReplaceOne`, `SelectFound` - Enter и Alt+Enter строки `Find` по полю, у которого клавиши, И98) - 3; службы: Board; ответы по `Asker<Prompt>`.

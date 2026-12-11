@@ -49,7 +49,7 @@ impl App {
             crate::search::prompt::msg::PromptKind::Rename,
         ]) && !matches!(self.parts.mouse.hovered_target(), paint::Target::Field(_))
         {
-            self.dismiss();
+            self.send(PromptMsg::Dismiss);
         }
         if self.overlay_press() || self.target_press() || self.zone_press(event_loop) {
             return;
@@ -120,11 +120,11 @@ impl App {
         match self.parts.mouse.hovered_target() {
             Target::Find(FindButton::Previous) => self.send(SearchMsg::Jump(-1)),
             Target::Find(FindButton::Next) => self.send(SearchMsg::Jump(1)),
-            Target::Find(FindButton::Close) => self.dismiss(),
+            Target::Find(FindButton::Close) => self.send(PromptMsg::Dismiss),
             Target::Find(FindButton::Expand) => self.send(PromptMsg::ToggleReplace),
             Target::Find(FindButton::Replace) => self.send(SearchMsg::ReplaceOne),
             Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
-            Target::Switch(switch) => self.switch_search(switch),
+            Target::Switch(switch) => self.send(SearchMsg::Switch(switch)),
             Target::Check(row) => self.send(SearchMsg::Check(row)),
             _ if grepping => return self.grep_press(),
             _ => return false,
@@ -304,7 +304,8 @@ impl App {
                 return self.send(crate::project::welcome::Project::Menu { at });
             }
             Some(paint::Button::Branch) => {
-                return self.ask(crate::search::prompt::msg::PromptKind::Checkout);
+                let checkout = crate::search::prompt::msg::PromptKind::Checkout;
+                return self.send(crate::vcs::msg::VcsMsg::Prompt(checkout));
             }
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),

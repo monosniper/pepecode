@@ -13,7 +13,7 @@ use std::{
 
 use pepe_core::Snapshot;
 
-use crate::app::ask::Pending;
+use crate::app::ask::{Pending, Ticket};
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
 use crate::chrome::{
     need::{
@@ -21,6 +21,10 @@ use crate::chrome::{
         msg::{NeedMsg, Purpose},
     },
     notice::msg::NoticeMsg,
+};
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
 };
 use crate::editor::pointer::Clicks;
 use crate::paint::{Area, Icon, MarkdownSpot, Notice, Rect};
@@ -72,6 +76,8 @@ pub(crate) struct Viewers {
     previews: HashMap<PathBuf, Previewed>,
     /// Вопросы `Need` о недостающей программе.
     asked: Pending<Retry>,
+    /// Копии выделенного в предпросмотре, ждущие ответа `Board`.
+    copying: Pending<()>,
 }
 
 impl Default for Viewers {
@@ -93,6 +99,7 @@ impl Default for Viewers {
             pan: None,
             previews: HashMap::new(),
             asked: Pending::default(),
+            copying: Pending::default(),
         }
     }
 }
@@ -149,7 +156,10 @@ impl crate::app::Component for Viewers {
                 };
                 paths.into_iter().for_each(|path| self.reread(path, fx));
             }
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+                self.copying.forget(*part);
+            }
             _ => {}
         }
         if let Fact::Opened(_) | Fact::Edited { .. } | Fact::Resynced(_) | Fact::Shown { .. } = fact
@@ -169,7 +179,7 @@ impl crate::app::Component for Viewers {
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.asked.waits_on(part)
+        self.asked.waits_on(part) || self.copying.waits_on(part)
     }
 
     fn replay(&self, _: &mut Fx<Self>) {}
@@ -200,7 +210,7 @@ impl crate::app::Component for Viewers {
         self.pdfs.clear();
         self.frames.clear();
         self.pan = None;
-        self.asked = Pending::default();
+        (self.asked, self.copying) = (Pending::default(), Pending::default());
         self.selection = Selection::default();
         (self.shots, self.parsing) = (HashMap::new(), None);
         (self.shown_frame, self.glide) = (None, None);
@@ -565,16 +575,24 @@ impl Viewers {
         }
     }
 
-    /// Ctrl+C при фокусе у предпросмотра: выделенный текст по раскладке прошлого кадра - в
-    /// буфер обмена.
+    /// Ctrl+C при фокусе у предпросмотра: выделенное в нём у показанного текста по раскладке
+    /// прошлого кадра - в буфер обмена (`BoardMsg::Copy`); без выделения - ничего.
     fn copy_chosen(&mut self, cx: &mut Cx, fx: &mut Fx<Self>) {
         let chosen = self.preview_chosen().filter(|_| self.selection.focused);
         let text = chosen.map(|(from, to)| cx.measure.markdown_text(from, to));
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            // мост: Т18б
-            fx.legacy("копия предпросмотра", move |app| {
-                app.parts.board.copy(text)
-            });
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return;
+        };
+        let (ticket, asker) = fx.ask::<Board>();
+        self.copying.wait(ticket, ());
+        let lines = false;
+        fx.to(BoardMsg::Copy { text, lines, asker });
+    }
+
+    /// Ответ `Board` о копии из предпросмотра: отказ - "буфер занят".
+    fn copied(&mut self, ticket: Ticket, answer: BoardAnswer, fx: &mut Fx<Self>) {
+        if self.copying.take(ticket).is_some() && matches!(answer, BoardAnswer::Refused) {
+            fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into()));
         }
     }
 }

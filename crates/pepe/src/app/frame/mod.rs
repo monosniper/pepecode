@@ -253,8 +253,12 @@ mod tests {
         app.parts.chrome.set_setup(Some((0, 0)));
         assert!(!derive::caret_drawn(&app.parts));
         app.parts.chrome.set_setup(None);
-        app.open_prompt(Line::new(PromptKind::Grep, String::new()));
-        assert!(app.parts.prompt.grepping() && !derive::caret_drawn(&app.parts));
+        app.within(
+            |parts| &mut parts.prompt,
+            |prompt, _| _ = prompt.replace_line(Line::new(PromptKind::Grep, String::new())),
+        );
+        let grepping = crate::app::tests::prompt(&app).grepping();
+        assert!(grepping && !derive::caret_drawn(&app.parts));
     }
 
     #[test]

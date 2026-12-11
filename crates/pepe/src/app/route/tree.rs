@@ -13,7 +13,6 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, command, screen},
-    chrome::menu::actions::PathForm,
     editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
@@ -141,21 +140,6 @@ impl App {
                 _ => {}
             };
             return true;
-        }
-        match act {
-            // Пути отмеченных строк (пункты меню строки дерева).
-            Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName => {
-                let form = match act {
-                    Act::PathCopy => PathForm::Full,
-                    Act::PathCopyFromRoot => PathForm::FromRoot,
-                    _ => PathForm::Name,
-                };
-                let marked = self.parts.files.tree().marked();
-                let paths: Vec<PathBuf> = marked.iter().map(|node| node.path.clone()).collect();
-                self.copy_paths(&paths, form);
-                return true;
-            }
-            _ => {}
         }
         let page = self.tree_page().floor().max(1.0) as usize;
         let step = command!(self.files, |files, _| files.tree_key(act, shift, page));

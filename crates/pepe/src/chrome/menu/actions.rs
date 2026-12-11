@@ -1,11 +1,8 @@
-//! Пункты меню вкладки и виды копируемого пути.
-
-use std::path::Path;
+//! Пункты меню вкладки.
 
 use pepe_ui::keys::Act;
 
-use crate::editor::panes::msg::CloseAction;
-use crate::infra::util;
+use crate::editor::panes::msg::{CloseAction, PathForm};
 use crate::text::{Text, t};
 
 /// Строка меню вкладки.
@@ -58,35 +55,6 @@ impl TabAction {
     }
 }
 
-/// Вид копируемого пути.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum PathForm {
-    /// Абсолютный путь.
-    Full,
-    /// От корня проекта; вне проекта - абсолютный.
-    FromRoot,
-    /// Имя файла или папки.
-    Name,
-}
-
-impl PathForm {
-    pub(crate) fn label(self) -> (&'static str, Act) {
-        match self {
-            Self::Full => (t(Text::CopyPath), Act::PathCopy),
-            Self::FromRoot => (t(Text::CopyPathFromRoot), Act::PathCopyFromRoot),
-            Self::Name => (t(Text::CopyName), Act::PathCopyName),
-        }
-    }
-
-    pub(crate) fn of(self, path: &Path, root: &Path) -> String {
-        match self {
-            Self::Full => path.display().to_string(),
-            Self::FromRoot => util::relative(path, root).display().to_string(),
-            Self::Name => util::name(path),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,16 +83,12 @@ mod tests {
         (zone, target): (paint::Zone, paint::Target),
         row: impl Fn(&Kind) -> Option<usize>,
     ) -> String {
-        let (clipboard, queue) = crate::infra::clipboard::Clipboard::headless();
-        app.parts.board.attach(clipboard);
         crate::app::tests::right_click(app, zone, target);
         let row = row(&app.parts.popup.menu().unwrap().kind);
         crate::app::tests::choose_row(app, row);
-        app.parts.board.stop();
-        match queue.try_recv() {
-            Ok(crate::infra::clipboard::Request::Copy(text)) => text,
-            _ => panic!("в буфер ничего не легло"),
-        }
+        let copied = crate::app::tests::clipboard(app).expect("в буфер ничего не легло");
+
+        copied.to_owned()
     }
 
     #[test]

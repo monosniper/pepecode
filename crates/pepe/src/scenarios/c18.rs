@@ -2,8 +2,7 @@
 //! потоком; переход на ветку - `VcsMsg::Prompt(Checkout)` -> строка у `Prompt` по вопросу и список
 //! веток (`PromptMsg::Offer`) по ответам потоков веток и текущей ветки; Enter - ответ `Typed` ->
 //! поток `git checkout` -> `Fact::Resync` (дерево перечитывается, `Disk` сверяет открытые с
-//! диском; ответы серверов - мост Т7а). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`,
-//! Т12а).
+//! диском; ответы серверов - мост Т7а).
 
 #[cfg(test)]
 mod tests {
@@ -45,9 +44,6 @@ mod tests {
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Prompt, "Key")
-    ///     - ..
     /// - legacy("ответы серверов устарели")
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
@@ -64,7 +60,7 @@ mod tests {
   - to(Vcs, Busy, "End")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, Vcs, "Answered")
       - to(Vcs, Busy, "Begin")
       - spawn(Vcs, "переход на ветку")
