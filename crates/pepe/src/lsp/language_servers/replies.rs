@@ -22,7 +22,7 @@ use super::{
     ask,
 };
 use crate::{
-    lang::{code_nav::Step, hover::WordSpan, semantic_tokens::Token},
+    lang::{hints::hover::WordSpan, nav::code_nav::Step, parse::semantic_tokens::Token},
     lsp,
     text::{Phrase, Text, t},
 };
@@ -182,7 +182,7 @@ fn answer(
                 Some(SemanticTokensResult::Partial(part)) => part.data,
                 None => Vec::new(),
             };
-            let tokens = crate::lang::semantic_tokens::decode(&data, &service.legend);
+            let tokens = crate::lang::parse::semantic_tokens::decode(&data, &service.legend);
             Answer::Tokens(file, revision, tokens)
         }
         PendingRequest::Symbols(..) if !ok => {

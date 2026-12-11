@@ -12,6 +12,7 @@ use crate::{
     config::msg::ConfigMsg,
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    guard::msg::GuardMsg,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::PromptMsg,
@@ -234,6 +235,12 @@ fn blame(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn save(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(GuardMsg::Save(None));
+
+    true
+}
+
 fn choose(fx: &mut Fx<Keymap>) -> bool {
     fx.to(Project::Choose);
 
@@ -310,6 +317,8 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     let (repeat, shift) = (press.repeat, press.held(Mods::SHIFT));
     match press.act {
         Some(Act::ProjectOpen) if !repeat => choose(fx),
+        // Удержание клавиши не ставит запись в очередь повторно.
+        Some(Act::FileSave) if !repeat => save(fx),
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
         Some(Act::TabsClosePane) if !repeat => close(Closing::Pane, fx),
         Some(Act::GitBlame) => blame(fx),
@@ -317,11 +326,10 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
-        Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane) => true,
+        Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
-            | Act::FileSave
             | Act::FindFile
             | Act::FindProject
             | Act::ReplaceProject

@@ -47,7 +47,8 @@ struct ReadOnlyOwners<'a> {
     panes: &'a crate::editor::Panes,
     /// Тексты вкладок по порядку.
     tabs: Vec<&'a pepe_core::Editor>,
-    lang: &'a crate::lang::Lang,
+    diag: &'a crate::lang::diag::Diag,
+    hints: &'a crate::lang::hints::Hints,
     file_ops: &'a crate::files::file_ops::FileOps,
     disk: &'a crate::files::disk::Disk,
     session: &'a crate::project::session::Session,
@@ -84,7 +85,7 @@ struct Scene {
     heading: (String, String),
     info_at: Option<(f64, f64)>,
     nav_hint: Option<(std::borrow::Cow<'static, str>, (f64, f64))>,
-    signature: Option<crate::lang::signature::Tip>,
+    signature: Option<crate::lang::hints::signature::Tip>,
     question: Option<modal::View>,
     window_modal: Option<modal::View>,
     grepping: bool,
@@ -145,7 +146,8 @@ impl App {
                 crate::app::Parts {
                     texts,
                     panes,
-                    lang,
+                    diag,
+                    hints,
                     viewers,
                     file_ops,
                     disk,
@@ -197,7 +199,8 @@ impl App {
             texts,
             panes,
             tabs: texts.ordered(panes.tabs()),
-            lang,
+            diag,
+            hints,
             file_ops,
             disk,
             session,
@@ -211,7 +214,7 @@ impl App {
         let folders = config.settings().changed_folders;
         painter.names(files.tree().root(), review.statuses(), folders);
         pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, popup));
-        pane::preview(painter, &mut sheet, &scene, &parts);
+        pane::preview(painter, &mut sheet, &scene, (&parts, viewers));
         bars::tabs(painter, &mut sheet, (&scene, &parts), (viewers, mouse));
         bars::panel(painter, &mut sheet, &scene, &parts);
         bars::edges(painter, &mut sheet, &scene);
@@ -244,5 +247,5 @@ fn backdrop(painter: &mut Painter, sheet: &mut Sheet, parts: &ReadOnlyOwners) {
     let layout = &sheet.layout;
     let mut whole = sheet.pixels.canvas(window);
     painter.regions(&mut whole, scale, layout, maximized);
-    painter.flagged(parts.lang.flagged());
+    painter.flagged(parts.diag.flagged());
 }

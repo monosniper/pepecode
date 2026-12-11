@@ -1,17 +1,18 @@
-//! C21 "Настройки": значение -> `ConfigMsg::Store` -> свой поток записи `Config` -> применение,
-//! `Fact::Configured`. Клавиши экрана настроек - старый путь строк `Keymap` (`legacy("клавиша")`,
-//! Т15в, Т4а), открытый экран закрывает основную область (`PanesMsg::Cover` ->
-//! `Fact::Shown { covered }`); проверка записи вкладок перед записью настроек и запись вкладок
-//! после неё - мосты Т4а, получатели новых настроек - мост Т15б, сверка открытой вкладки файла -
-//! мост Т5. Колесо обвязке недоступно до Т21а: колонку раздела листает PageDown; запись вкладок
-//! старым путём в обвязке не идёт.
+//! C21 "Настройки": значение -> `ConfigMsg::Store` -> запись настроек очередью `Disk` ->
+//! применение, `Fact::Configured`; записанная вкладка файла настроек - `Fact::Saved` ->
+//! применение. Клавиши экрана настроек - старый путь строк `Keymap` (`legacy("клавиша")`, Т15в),
+//! открытый экран закрывает основную область (`PanesMsg::Cover` -> `Fact::Shown { covered }`);
+//! получатели новых настроек - мост Т15б, сверка открытой вкладки файла - мост Т5. Колесо
+//! обвязке недоступно до Т21а: колонку раздела листает PageDown.
 
 #[cfg(test)]
 mod tests {
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::app::harness::{Harness, Part, SETTINGS, Scene, Step, scenario};
 
-    /// Поток записи файла настроек в трассе.
+    /// Поток записи файла настроек (очередь `Disk`) в трассе.
     const WRITE: &str = "запись настроек";
+    /// Поток записи вкладок (очередь `Disk`) в трассе.
+    const SAVE: &str = "запись файлов";
     /// Поток чтения файла настроек после сброса.
     const READ: &str = "чтение настроек";
 
@@ -34,13 +35,8 @@ mod tests {
     /// - legacy("клавиша")
     ///   - to(Keymap, Setup, "Key")
     ///     - ..
-    /// - legacy("запись вкладок")
-    ///   - to(Config, Disk, "WriteSettings")
-    ///     - to(Disk, Busy, "Begin")
-    ///     - spawn(Disk, "запись настроек")
     /// - legacy("применить настройки")
     /// - legacy("сверка вкладки настроек")
-    /// - legacy("вкладки после настроек")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -51,40 +47,39 @@ mod tests {
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
     - to(Цикл, Config, "Store")
-      - legacy("запись вкладок")
-        - to(Цикл, Config, "Write")
-          - to(Config, Busy, "Begin")
-          - spawn(Config, "запись настроек")
-- reply(Config, "Written")
-  - to(Config, Busy, "End")
-  - paint(Config, "Settings")
-  - fact(Config, "Configured")
-  - legacy("применить настройки")
-  - legacy("сверка вкладки настроек")
-  - legacy("вкладки после настроек")
+      - to(Config, Disk, "WriteSettings")
+        - to(Disk, Busy, "Begin")
+        - spawn(Disk, "запись настроек")
+- reply(Disk, "SettingsDone")
+  - to(Disk, Busy, "End")
+  - to(Disk, Config, "Answered")
+    - paint(Config, "Settings")
+    - fact(Config, "Configured")
+    - legacy("применить настройки")
+    - legacy("сверка вкладки настроек")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Guard, "Save")
-    ///     - to(Guard, Texts, "Write")
-    ///       - to(Texts, Disk, "Write")
-    ///         - to(Disk, Busy, "Begin")
-    ///         - spawn(Disk, "запись файлов")
-    ///   - reply(Disk, "Stamp")
-    ///   - reply(Disk, "Written")
-    ///     - to(Disk, Busy, "End")
-    ///     - to(Disk, Texts, "Saved")
-    ///       - fact(Texts, "Saved")
-    ///         - spawn(Session, "восстановление")
-    ///         - paint(Config, "Settings")
-    ///         - fact(Config, "Configured")
-    ///     - to(Disk, Guard, "Written")
+    /// - legacy("применить настройки")
     const TRACE_3: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Busy, "Start")
+  - to(Keymap, Guard, "Save")
+    - to(Guard, Notice, "Clear")
+    - to(Guard, Texts, "Write")
+      - to(Texts, Disk, "Write")
+        - to(Disk, Busy, "Begin")
+        - spawn(Disk, "запись файлов")
+- reply(Disk, "Stamp")
+- reply(Disk, "Written")
+  - to(Disk, Busy, "End")
+  - to(Disk, Texts, "Saved")
+    - fact(Texts, "Saved")
+      - spawn(Session, "восстановление")
+      - paint(Config, "Settings")
+      - fact(Config, "Configured")
+      - legacy("применить настройки")
+  - to(Disk, Guard, "Written")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
@@ -105,12 +100,12 @@ mod tests {
         s.settings("theme = forest\n")
     }
 
-    /// Проект с правленой вкладкой; файл настроек есть.
+    /// Проект открыт, вкладка файла настроек правлена: сменилась только тема.
     fn edited(s: Scene) -> Scene {
         scene(s)
             .project(&[("a.txt", "а")])
-            .open("a.txt")
-            .edited("a.txt", "аа")
+            .open(SETTINGS)
+            .edited(SETTINGS, "theme = midnight\n")
     }
 
     fn page(h: &mut Harness) {
@@ -122,11 +117,12 @@ mod tests {
     fn theme(h: &mut Harness) {
         h.key("Ctrl+Comma");
         h.key("Right");
-        h.run(Part::Config, WRITE);
+        h.run(Part::Disk, WRITE);
     }
 
     fn save(h: &mut Harness) {
         h.key("Ctrl+S");
+        h.run(Part::Disk, SAVE);
     }
 
     fn connections(h: &mut Harness) {
@@ -140,12 +136,12 @@ mod tests {
         h.key("Right");
         let read = h.hold(Part::Config, READ);
         h.key("Right");
-        h.run(Part::Config, WRITE);
+        h.run(Part::Disk, WRITE);
         h.late_reply(read);
     }
 
     fn fall(h: &mut Harness) {
-        h.panic_in(Part::Config, Step::Msg("Written"));
+        h.panic_in(Part::Config, Step::Msg("Answered"));
         theme(h);
     }
 
@@ -161,7 +157,10 @@ mod tests {
 
     #[test]
     fn trace_3() {
-        scenario!(C21, scene: edited, steps: save).expect_trace(TRACE_3);
+        let h = scenario!(C21, scene: edited, steps: save);
+        h.expect_trace(TRACE_3);
+        let theme = &h.view::<crate::config::Config>().settings().theme_name;
+        assert_eq!(theme, "midnight");
     }
 
     #[test]

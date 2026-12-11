@@ -47,7 +47,7 @@ mod tests {
   - to(Texts, Busy, "End")
   - to(Texts, Disk, "Stamp")
   - fact(Texts, "Opened")
-    - spawn(Lang, "подсветка")
+    - spawn(Parse, "подсветка")
     - legacy("предпросмотр")
     - to(Talk, Busy, "Begin")
     - to(Talk, Disk, "Live")

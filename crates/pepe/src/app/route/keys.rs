@@ -86,14 +86,6 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // Удержание клавиши не ставит запись в очередь повторно. мост: Т4а
-            Some(Act::FileSave) if !press.repeat && !self.parts.panes.is_empty() => {
-                // Предупреждение о закрытии вкладки гаснет: после отказа записи закрытие
-                // начинается с него заново, а ошибка записи видна в строке статуса.
-                self.parts.notice.clear();
-                let next = self.parts.guard.save(None);
-                self.follow(next);
-            }
             // мост: Т12а, Т11б, Т13
             Some(Act::FindFile) => self.ask(PromptKind::File),
             Some(Act::FindProject) => self.ask(PromptKind::Grep),
@@ -168,7 +160,9 @@ impl App {
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т9а
-            Some(Act::CodeSignature) => self.ask_signature(crate::lang::signature::Call::Invoked),
+            Some(Act::CodeSignature) => {
+                self.ask_signature(crate::lang::hints::signature::Call::Invoked)
+            }
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
             // мост: Т9в

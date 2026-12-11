@@ -17,7 +17,7 @@ use crate::files::file_moves::CollisionPolicy;
 use crate::keymap::msg::KeymapMsg;
 use crate::paint::{self, Focus, ModalSpot};
 use crate::text::{Text, t};
-use msg::{Item, MenuKey, PopupAnswer, PopupMsg, Question};
+use msg::{Item, MenuKey, PopupAnswer, PopupMsg, Question, RowSign};
 
 /// Всплывающий список и что о нём помнится до закрытия редактора.
 #[derive(Debug, Default)]
@@ -62,7 +62,14 @@ impl Component for Popup {
     fn handle(&mut self, msg: PopupMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             PopupMsg::Show { menu, items, asker } => {
-                self.open(Menu::shown(menu, items, Kind::Asked(asker)), fx);
+                // Выбрана отмеченная строка - нынешнее значение - и видна.
+                let checked = items
+                    .iter()
+                    .position(|item| item.sign == Some(RowSign::Check));
+                let mut menu = Menu::shown(menu, items, Kind::Asked(asker));
+                menu.picked = checked.unwrap_or(0);
+                menu.scroll.show(menu.picked, crate::chrome::menu::FEW);
+                self.open(menu, fx);
             }
             PopupMsg::Offer {
                 menu,
@@ -396,12 +403,10 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 }
             });
         }
-        ask @ (Ask::Reread(..) | Ask::Unencodable(_)) if button == GO => {
-            // мост: Т4а
-            fx.legacy("вопрос о кодировке", move |app| match ask {
-                Ask::Reread(path, encoding) => app.reread(path, encoding),
-                Ask::Unencodable(path) => app.save_in(path, pepe_core::Encoding::UTF8),
-                _ => {}
+        Ask::Reread(path, encoding) if button == GO => {
+            // мост: Т4б
+            fx.legacy("вопрос о кодировке", move |app| {
+                app.reread(path, encoding)
             });
         }
         Ask::Need(asked) => {
@@ -414,11 +419,11 @@ fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
                 app.keys_reset_all(button)
             });
         }
-        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) | Ask::Reread(..) | Ask::Unencodable(_) => {}
+        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) | Ask::Reread(..) => {}
     }
 }
 
-/// Выбрана строка `item` списка старого пути: место, кодировка, исправление.
+/// Выбрана строка `item` списка старого пути: место, исправление.
 fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
     match kind {
         Kind::Places { mut places, .. } if item < places.len() => {
@@ -426,18 +431,6 @@ fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
             // мост: Т8
             fx.legacy("место списка", move |app| {
                 app.open_place(path, place, aside)
-            });
-        }
-        kind @ (Kind::Encoding(_) | Kind::Encodings { .. }) => {
-            // мост: Т4а
-            fx.legacy("кодировка", move |app| match kind {
-                Kind::Encoding(path) => app.encodings_menu(path, item == 0),
-                Kind::Encodings { path, reread, list } => match (list.get(item), reread) {
-                    (Some(&encoding), true) => app.reread_in(path, encoding),
-                    (Some(&encoding), false) => app.save_in(path, encoding),
-                    (None, _) => {}
-                },
-                _ => {}
             });
         }
         Kind::Fixes(asking, mut list) if item < list.len() => {

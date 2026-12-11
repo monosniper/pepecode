@@ -12,7 +12,7 @@ use crate::chrome::popup::{
     msg::{Anchor, Item, MenuView, RowSign},
 };
 use crate::text::{Phrase, Text, t};
-use crate::{lang::completion::Completing, lsp::language_servers::Places, paint};
+use crate::{lang::hints::completion::Completing, lsp::language_servers::Places, paint};
 
 pub(crate) mod actions;
 pub(crate) mod keys;
@@ -40,17 +40,11 @@ pub(crate) enum Kind {
     },
     /// Варианты дополнения.
     Completion(Completing),
-    /// Меню кодировки файла: перечитать в другой или сохранить в другой.
-    Encoding(PathBuf),
-    /// Кодировки `list` на выбор: файл перечитывается в выбранной (`reread`) или сохраняется
-    /// в ней.
-    Encodings {
-        path: PathBuf,
-        reread: bool,
-        list: Vec<pepe_core::Encoding>,
-    },
     /// Быстрые исправления на выбор и место, о котором их спросили.
-    Fixes(crate::lang::fixes::FixesQuery, Vec<crate::lang::fixes::Fix>),
+    Fixes(
+        crate::lang::diag::fixes::FixesQuery,
+        Vec<crate::lang::diag::fixes::Fix>,
+    ),
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
@@ -295,7 +289,14 @@ mod tests {
             ..Item::default()
         };
         let rows = vec![row("Foo.php", "a:1"), row("Bar.php", "b:2")];
-        let mut menu = Menu::new((0.0, 0.0), rows, Kind::Encoding(PathBuf::new()));
+        let mut menu = Menu::new(
+            (0.0, 0.0),
+            rows,
+            Kind::Acts {
+                acts: Vec::new(),
+                context: pepe_ui::keys::Context::Editor,
+            },
+        );
         menu.filter = "bar".into();
         menu.refilter();
         assert_eq!(menu.origin, [1]);

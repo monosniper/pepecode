@@ -516,7 +516,7 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     );
     // Щелчок - меню над строкой статуса, его первая строка - список кодировок, нынешняя
     // отмечена галочкой.
-    app.encoding_menu();
+    crate::app::tests::click_encoding(&mut app);
     let (_, list) = frame(&mut app);
     let reread = drawn::text(&list, crate::text::t(crate::text::Text::RereadInEncoding));
     let reread = reread.expect("меню кодировки");

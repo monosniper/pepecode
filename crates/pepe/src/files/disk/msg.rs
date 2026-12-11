@@ -1,4 +1,5 @@
-//! Сообщения `Disk`: отметки диска открытых файлов.
+//! Сообщения `Disk`: отметки диска открытых файлов, очередь записей (тексты и файл настроек),
+//! меню кодировки; ответ записи настроек.
 
 use std::{
     fs,
@@ -6,7 +7,10 @@ use std::{
     time::SystemTime,
 };
 
-use crate::app::ask::{Message, Ticket};
+use pepe_core::Snapshot;
+
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::files::disk::Disk;
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
 pub(crate) type Stamp = (Option<SystemTime>, u64);
@@ -21,8 +25,28 @@ pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
 /// Сообщение открытым файлам против диска.
 #[derive(Debug)]
 pub(crate) enum DiskMsg {
-    /// Отметка диска файла `path`, снятая до его чтения; `None` - файла нет.
+    /// Отметка диска файла `path`: снятая до его чтения или после своей записи; `None` - файла
+    /// нет.
     Stamp { path: PathBuf, stamp: Option<Stamp> },
+    /// Записать снимки текстов (с номером состояния каждого) заданием очереди записей.
+    Write { jobs: Vec<(Snapshot, u64)> },
+    /// Ответ потока записи текстов: по каждому файлу записанное состояние либо отказ.
+    Written(Vec<(PathBuf, Result<u64, SaveError>)>),
+    /// Записать значения в файл настроек `file` заданием очереди (`None` удаляет строки ключа);
+    /// ответ `SettingsWritten` по `asker`.
+    WriteSettings {
+        file: PathBuf,
+        values: Vec<(String, Option<String>)>,
+        asker: Asker<Disk>,
+    },
+    /// Ответ потока записи настроек: новый текст файла или ошибка.
+    SettingsDone(Result<String, String>),
+    /// Окно закрывается (потоки дождались): задания очереди, которые не начались, пишутся сразу.
+    Flush,
+    /// Нажата кодировка в строке статуса: меню "перечитать в / сохранить в".
+    EncodingMenu,
+    /// Ответ меню кодировки или окошка о знаке вне кодировки.
+    Answered(Ticket, crate::app::Answer),
     /// Файл `path` изменил чат: его вкладка сверяется с диском.
     Recheck(PathBuf),
     /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
@@ -31,7 +55,24 @@ pub(crate) enum DiskMsg {
 }
 
 impl Message for DiskMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(DiskMsg::Answered(ticket, answer))
     }
+}
+
+/// Ответ `Disk` спросившему по `Asker<Disk>`.
+#[derive(Debug)]
+pub(crate) enum DiskAnswer {
+    /// Файл настроек записан: его новый текст, или ошибка.
+    SettingsWritten(Result<String, String>),
+}
+
+/// Почему файл не записан.
+#[derive(Debug, PartialEq)]
+pub(crate) enum SaveError {
+    /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
+    Changed,
+    /// Знака нет в кодировке файла: запись потеряла бы его.
+    Unencodable(char),
+    Failed(String),
 }

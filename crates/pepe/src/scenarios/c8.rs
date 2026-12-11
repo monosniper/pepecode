@@ -1,8 +1,9 @@
 //! C8 "Правка текста и разлёт": клавиша (`Keymap`, C26) -> `TextsMsg::Apply { on: Shown }` ->
-//! `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели
-//! копий сдвигают своё по `changes` (`Lang`: цвета, токены, отметки строк; разбор - своим потоком
-//! подсветки, ответ `LangMsg::Highlighted`; `Servers`: текст серверу), `Fact::Caret` -> набор:
-//! дополнение (мост Т9б), знак вызова (мост Т9а). `Parse` и `Hints` протокола - пока `Lang` (Т24а).
+//! `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели копий сдвигают своё по `changes`
+//! (`Parse`: цвета, токены, свёртки; разбор - своим потоком подсветки, ответ
+//! `ParseMsg::Highlighted`; `Nav`, `Hints`, `Diag`, `Vcs`: знаки, подсказки в коде, замечания,
+//! авторы строк; `Servers`: текст серверу), `Fact::Caret` -> `Hints`: дополнение (мост Т9б),
+//! знак вызова (мост Т9а).
 
 #[cfg(test)]
 mod tests {
@@ -33,11 +34,11 @@ mod tests {
   - to(Keymap, Texts, "Apply")
     - to(Texts, Notice, "Clear")
     - fact(Texts, "Edited")
-      - spawn(Lang, "подсветка")
+      - spawn(Parse, "подсветка")
     - fact(Texts, "Caret")
       - legacy("подсказка параметров")
       - legacy("дополнение")
-- reply(Lang, "Highlighted")
+- reply(Parse, "Highlighted")
 "#;
 
     /// Показан `.txt`: язык не определён, без серверов, git, проверок, предпросмотра, строк
@@ -57,20 +58,20 @@ mod tests {
 
     fn typed_and_colored(h: &mut Harness) {
         h.key("B");
-        h.run(Part::Lang, HIGHLIGHT);
+        h.run(Part::Parse, HIGHLIGHT);
     }
 
     /// Текст закрыт, пока поток его разбирал: цвета отброшены.
     fn closed(h: &mut Harness) {
         h.key("B");
-        let held = h.hold(Part::Lang, HIGHLIGHT);
+        let held = h.hold(Part::Parse, HIGHLIGHT);
         let path = h.path("a.rs");
         h.send(Part::Guard, TextsMsg::Drop(vec![path]));
         h.late_reply(held);
     }
 
     fn fall(h: &mut Harness) {
-        h.panic_in(Part::Lang, Step::Fact("Edited"));
+        h.panic_in(Part::Parse, Step::Fact("Edited"));
         h.key("B");
         h.run_all();
     }
@@ -91,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn panic_on_edited_resets_lang_and_copies_agree() {
+    fn panic_on_edited_resets_parse_and_copies_agree() {
         scenario!(C8, scene: colored, steps: fall).copies_agree();
     }
 
@@ -109,7 +110,7 @@ mod tests {
     fn fallen_highlighting_thread_fails_without_a_new_thread() {
         let lose = |h: &mut Harness| {
             h.key("B");
-            h.lose(Part::Lang, HIGHLIGHT);
+            h.lose(Part::Parse, HIGHLIGHT);
         };
         let h = scenario!(C8, scene: colored, steps: lose);
         assert!(h.jobs().is_empty());

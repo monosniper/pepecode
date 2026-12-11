@@ -13,7 +13,7 @@ use crate::{
     app::{App, Event, LspEvent, command},
     chrome::status::BackgroundWork,
     frame::derive,
-    lang::{LangMsg, syntax::Language},
+    lang::{parse::msg::ParseMsg, syntax::Language},
     lsp,
     lsp::{
         Server,
@@ -189,14 +189,16 @@ impl App {
     /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
     /// их зададут снова.
     pub(crate) fn forget_server_state(&mut self, id: u64) {
-        let files = self.parts.lang.forget_server(id);
+        self.parts.nav.forget_server();
+        let files = self.parts.diag.forget_server(id);
         self.remerge_many(files.keys().map(PathBuf::as_path));
     }
 
     /// Проект сменился: серверы прежнего проекта останавливаются, их ошибки забываются.
     pub(crate) fn stop_servers(&mut self) {
         self.parts.lsp.stop_all();
-        self.parts.lang.unserve_all();
+        self.parts.nav.unserve_all();
+        self.parts.diag.unserve_all();
         self.remerge_all();
         self.rest();
     }
@@ -221,7 +223,7 @@ impl App {
         let reply = command!(self.lsp, |lsp, fx| match lsp.reply(id, message) {
             // Семантические токены - тексту разбора.
             Some(Reply::Answer(Answer::Tokens(file, revision, tokens))) => {
-                fx.to(LangMsg::Tokens(file, revision, tokens));
+                fx.to(ParseMsg::Tokens(file, revision, tokens));
                 None
             }
             other => other,

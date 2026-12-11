@@ -318,14 +318,18 @@ impl App {
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
-            self.parts.lang.problems_closed(&path);
+            self.parts.diag.problems_closed(&path);
             self.rest();
-            self.parts.lang.forget_file(&path);
+            self.parts.parse.forget_file(&path);
+            self.parts.diag.forget_file(&path);
+            self.parts.hints.forget_file(&path);
+            self.parts.nav.forget_file(&path);
+            self.parts.review.forget_lines(&path);
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново по `Edited` нового пути.
-            self.parts.lang.forget_checked_file(&path);
+            self.parts.diag.forget_checked_file(&path);
             self.remap_problems(&path);
             let to = moved.clone();
             let retarget = |texts: &mut crate::editor::Texts, fx: &mut _| {
@@ -339,71 +343,6 @@ impl App {
             self.ask_blame(index);
             self.ask_diff(index);
         }
-    }
-
-    /// Файлы записаны: вкладки записанных помечаются сохранёнными; возвращает отказ записи.
-    pub(crate) fn saved(
-        &mut self,
-        saved: Vec<(PathBuf, Result<u64, crate::files::disk::save::SaveError>)>,
-    ) -> Option<String> {
-        let (written, asked, failure) = crate::chrome::status::tally(saved);
-        // Файл изменён на диске вне редактора: вопрос, брать ли его текст или писать поверх;
-        // знака нет в кодировке файла: вопрос, сохранить ли в UTF-8.
-        for (path, refused) in asked {
-            match refused {
-                crate::files::disk::save::SaveError::Unencodable(sign) => {
-                    self.unencodable(path, sign)
-                }
-                _ => {
-                    let changed = crate::files::disk::changes::DiskChange::Changed;
-                    let asked = |disk: &mut crate::files::disk::Disk, fx: &mut _| {
-                        disk.disk_changed(path, changed, fx);
-                    };
-                    self.within(|parts| &mut parts.disk, asked);
-                }
-            }
-        }
-        let mut clean = Vec::new();
-        for (path, state) in written {
-            // Вкладку закрыли, пока файл писался.
-            let Some(index) = self.parts.panes.index_of(&path) else {
-                continue;
-            };
-            self.parts
-                .texts
-                .apply(self.parts.panes.get(index), Command::Saved(state));
-            log!("записан {}", path.display());
-            // Записанный текст и есть файл на диске: вопрос о нём снят.
-            self.within(
-                |parts| &mut parts.disk,
-                |disk, fx| disk.forget_disk(&path, fx),
-            );
-            let checks = &self.parts.config.settings().checks;
-            (self.parts.lang).check_soon(checks, &path, std::time::Instant::now());
-            // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
-            self.parts.review.stale(Some(std::slice::from_ref(&path)));
-            self.git(Git::StatusSoon);
-            self.ask_blame(index);
-            // Правка, набранная за время записи, на диск не попала: настройки применит её
-            // сохранение.
-            let written = !self.parts.texts[&self.parts.panes[index]].is_dirty();
-            if written && settings::path().as_deref() == Some(&path) {
-                let text = self.parts.texts[&self.parts.panes[index]]
-                    .buffer()
-                    .snapshot()
-                    .text();
-                self.send(ConfigMsg::OnDisk(text));
-            }
-            if written {
-                clean.push(path);
-            }
-        }
-        self.project(crate::project::welcome::Project::Rescue(
-            crate::project::rescue::Rescue::Saved(clean),
-        ));
-        self.redraw();
-
-        failure
     }
 }
 

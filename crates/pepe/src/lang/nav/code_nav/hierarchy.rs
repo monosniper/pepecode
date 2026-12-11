@@ -121,7 +121,7 @@ pub(crate) struct Hierarchy {
     pub(crate) subs: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
 }
 
-impl crate::lang::Lang {
+impl crate::lang::nav::Nav {
     /// Ответ `result` сервера на вопрос `step` об иерархии; ошибка - пустой ответ.
     pub(crate) fn hierarchy_answered(&mut self, step: Step, result: Value) {
         let known = &mut self.defs.hierarchy;
@@ -501,7 +501,7 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(abilities());
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
-        let facts = &app.parts.lang.text_facts[&file];
+        let facts = &app.parts.nav.marks[&file];
         let signs: Vec<_> = (facts.method_signs.iter())
             .map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
             .collect();
@@ -553,7 +553,7 @@ pub(crate) mod tests {
         ];
         let (mut app, events, command, root) = tab(abilities());
         serve((&mut app, &events), &command, &root, types);
-        let sign = &app.parts.lang.text_facts[&root.join("C.php")].method_signs[0];
+        let sign = &app.parts.nav.marks[&root.join("C.php")].method_signs[0];
         assert!(sign.up && !sign.inherited);
         assert_eq!(*sign.tip, *"Реализует I::run");
     }
@@ -591,7 +591,7 @@ pub(crate) mod tests {
         serve((&mut app, &events), &command, &root, types);
         // Наследник в файле самого класса, ниже него.
         let key = (file.clone(), Cursor { line: 1, column: 6 });
-        let mut subs = app.parts.lang.defs.hierarchy.subs[&key].clone().unwrap();
+        let mut subs = app.parts.nav.defs.hierarchy.subs[&key].clone().unwrap();
         subs.push((
             file.clone(),
             Cursor {
@@ -599,9 +599,9 @@ pub(crate) mod tests {
                 column: 6,
             },
         ));
-        app.parts.lang.defs.hierarchy.subs.insert(key, Some(subs));
+        app.parts.nav.defs.hierarchy.subs.insert(key, Some(subs));
         app.resolve(&file);
-        let facts = &app.parts.lang.text_facts[&file];
+        let facts = &app.parts.nav.marks[&file];
         assert_eq!(facts.method_marks[0].targets, [(root.join("D.php"), at(2))]);
     }
 
@@ -614,9 +614,9 @@ pub(crate) mod tests {
         let (mut app, events, command, root) = tab(bare);
         serve((&mut app, &events), &command, &root, TYPES);
         let service = app.parts.lsp.service(&command).unwrap();
-        assert!(app.parts.lang.defs.hierarchy.items.is_empty() && service.asked.is_empty());
+        assert!(app.parts.nav.defs.hierarchy.items.is_empty() && service.asked.is_empty());
         assert!(
-            app.parts.lang.text_facts[&root.join("C.php")]
+            app.parts.nav.marks[&root.join("C.php")]
                 .method_signs
                 .is_empty()
         );
@@ -632,7 +632,7 @@ pub(crate) mod tests {
         std::fs::write(&b, "<?php\nclass B\n{\n\n\n    function stop() {}\n}\n").unwrap();
         let buffer = pepe_core::Buffer::open(&b).unwrap();
         crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
-        let mut mark = app.parts.lang.text_facts[&file].method_marks[1].clone();
+        let mut mark = app.parts.nav.marks[&file].method_marks[1].clone();
         mark.targets.truncate(1);
         app.go_to_marked(mark, None);
         assert_eq!(app.parts.panes.shown(), Some(b.as_path()));
@@ -644,7 +644,7 @@ pub(crate) mod tests {
             factor: 1.0,
             maximized: false,
         });
-        let mark = app.parts.lang.text_facts[&file].method_marks[2].clone();
+        let mark = app.parts.nav.marks[&file].method_marks[2].clone();
         let mut heirs = mark.clone();
         heirs.targets.push((root.join("E.php"), at(2)));
         app.go_to_marked(heirs, Some((10.0, 10.0)));
@@ -665,7 +665,7 @@ pub(crate) mod tests {
         let file = root.join("C.php");
         serve((&mut app, &events), &command, &root, TYPES);
         app.forget_hierarchy([root.join("Other.php").as_path()]);
-        assert!(!app.parts.lang.defs.hierarchy.items.is_empty());
+        assert!(!app.parts.nav.defs.hierarchy.items.is_empty());
         let mut changed: Vec<Fake> = Vec::new();
         for fake in TYPES {
             let methods: &'static [(&str, usize)] = match fake.name {
@@ -676,9 +676,9 @@ pub(crate) mod tests {
         }
         app.forget_hierarchy([root.join("B.php").as_path()]);
         serve((&mut app, &events), &command, &root, &changed);
-        let targets = &app.parts.lang.text_facts[&file].method_marks[0].targets;
+        let targets = &app.parts.nav.marks[&file].method_marks[0].targets;
         assert_eq!(targets[0], (root.join("B.php"), at(9)));
-        let sign = &app.parts.lang.text_facts[&file].method_signs[0];
+        let sign = &app.parts.nav.marks[&file].method_signs[0];
         assert!(sign.tip.starts_with("Переопределяет B::run;"));
     }
 }

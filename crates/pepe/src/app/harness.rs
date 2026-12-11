@@ -183,6 +183,8 @@ mod bench {
     const PROJECT: &str = "<проект>";
     /// Каталог файла настроек обстановки в сводке.
     const CONFIG: &str = "<настройки>";
+    /// Файл настроек обстановки в `Scene::open`/`Scene::edited`.
+    pub(crate) const SETTINGS: &str = "<файл настроек>";
 
     /// Номера текстов прогона: с этого, свои в каждом проходе.
     const REVISIONS: u64 = 1 << 40;
@@ -714,10 +716,13 @@ mod bench {
                 self.project = Some(dir);
             }
             let root = self.project.as_ref().map(|dir| dir.to_path_buf());
-            let at = |path: &str| {
-                root.as_ref()
+            let settings = self.config.as_ref().map(|dir| dir.join("settings.conf"));
+            let at = |path: &str| match path {
+                SETTINGS => settings.clone().expect("файл настроек обстановки"),
+                path => root
+                    .as_ref()
                     .expect("файл обстановки - в проекте")
-                    .join(path)
+                    .join(path),
             };
             let text = match &root {
                 Some(root) => scene.session.replace(PROJECT, &root.display().to_string()),
@@ -761,6 +766,11 @@ mod bench {
             let dir = self.project.as_ref().expect("обстановка без проекта");
 
             dir.join(relative)
+        }
+
+        /// Отметка заказчика `part` для подложенного сообщения с обязательством.
+        pub fn by(&self, part: Part) -> crate::app::ask::By {
+            crate::app::ask::by(part)
         }
 
         // Внешние события.
@@ -1011,7 +1021,7 @@ mod bench {
     /// Владелец текстов и вид его записи текста в сводке.
     const OWNER: (&str, &str) = ("texts", "Editor");
     /// Держатели копий всех открытых текстов (поля `Parts`).
-    const HOLDERS: &[&str] = &["lang", "lsp"];
+    const HOLDERS: &[&str] = &["parse", "diag", "hints", "nav", "lsp", "review"];
 
     /// Копии в сводке: у держателя всех текстов - ровно тексты владельца, у остальных - только
     /// тексты владельца.
@@ -2055,12 +2065,12 @@ mod bench {
         fn holder_that_lost_a_copy_fails() {
             let text = |doc: &str| {
                 format!(
-                    "Parts {{\n    texts: Texts {{\n        list: [\n            Editor {{\n                path: \"a\",\n                revision: 1,\n                dirty: false,\n            }},\n        ],\n    }},\n    lang: Lang {{\n        docs: [{doc}],\n    }},\n}}\n"
+                    "Parts {{\n    texts: Texts {{\n        list: [\n            Editor {{\n                path: \"a\",\n                revision: 1,\n                dirty: false,\n            }},\n        ],\n    }},\n    parse: Parse {{\n        docs: [{doc}],\n    }},\n}}\n"
                 )
             };
             let copy = "\n            Doc {\n                path: \"a\",\n                revision: 1,\n                dirty: false,\n            },\n        ";
-            assert_eq!(super::agree(&text(copy), &["lang"]), Ok(()));
-            let lost = super::agree(&text(""), &["lang"]).expect_err("потеря копии");
+            assert_eq!(super::agree(&text(copy), &["parse"]), Ok(()));
+            let lost = super::agree(&text(""), &["parse"]).expect_err("потеря копии");
             assert!(lost.contains("потерял копию"), "{lost}");
             assert_eq!(super::agree(&text(""), &[]), Ok(()));
         }

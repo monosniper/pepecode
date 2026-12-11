@@ -120,7 +120,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
 
 #[test]
 fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_green() {
-    use crate::lang::code_nav::hierarchy::tests::{Fake, abilities, serve};
+    use crate::lang::nav::code_nav::hierarchy::tests::{Fake, abilities, serve};
     let text = "<?php\nclass C extends B implements I\n{\n    function run() {}\n    function \
                 stop() {}\n    function own() {}\n}\n";
     let (dir, mut app, events) = project(1400, &["C.php"], &["C.php"], text);

@@ -85,6 +85,16 @@ pub(crate) enum Fact {
     },
     /// Файл `path` не открылся.
     OpenFailed(PathBuf),
+    /// Текст `path` записан в состоянии `state`; `clean` - правок после снимка нет.
+    Saved {
+        path: PathBuf,
+        #[expect(
+            dead_code,
+            reason = "номер состояния записанного держателям не нужен до Т4б"
+        )]
+        state: u64,
+        clean: bool,
+    },
     /// Повтор после сброса: все открытые тексты и курсор показанного.
     Resynced(TextsState),
     /// Показан текст `path` с клавишами, `other` - в другой панели; `covered` - основная
@@ -391,7 +401,7 @@ pub(crate) enum Effect {
     /// Фоновой работе в строке статуса.
     Busy(crate::chrome::busy::msg::BusyMsg),
     /// Спросить языковой сервер о слове под указателем.
-    AskHover(crate::lang::hover::WordSpan),
+    AskHover(crate::lang::hints::hover::WordSpan),
     /// Искать по проекту набранное в окошке.
     Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
@@ -471,20 +481,20 @@ impl App {
                 self.redraw();
             }
             Effect::BlameAsked(path, asked, revision, shown) => self.within(
-                |parts| &mut parts.lang,
-                |lang, _| lang.blame_asked(path, asked, revision, shown),
+                |parts| &mut parts.review,
+                |review, _| review.blame_asked(path, asked, revision, shown),
             ),
             Effect::Blamed(path, asked, lines) => {
                 if self.parts.panes.index_of(&path).is_none() {
                     return Vec::new();
                 }
-                let done = (self.parts.lang).attempt(|lang, fx| {
-                    if lang.blamed(&path, asked, lines) {
+                let done = (self.parts.review).attempt(|review, fx| {
+                    if review.blamed(&path, asked, lines) {
                         fx.redraw();
                     }
                 });
                 #[cfg(test)]
-                let mark = super::harness::member(mark, Part::Lang);
+                let mark = super::harness::member(mark, Part::Vcs);
                 return match done {
                     Ok(((), steps)) => steps.into_iter().map(|step| (step, mark)).collect(),
                     Err(fallen) => self.fell(vec![fallen], mark),

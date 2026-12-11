@@ -34,37 +34,18 @@ use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, Sear
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
-    /// Событие файлов: чтение, запись, перемены на диске.
+    /// Событие файлов: чтение, перемены на диске, действия с файлами.
     pub(crate) fn on_file(&mut self, event: FileEvent) {
         match event {
-            FileEvent::Disk(paths, lost) => return self.disk_changed(paths, lost),
-            FileEvent::Rechecked(path, state, outcome) => {
-                return self.rechecked(path, state, outcome);
-            }
+            FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
+            FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
             FileEvent::Restored(Ok(buffer), state, stamp) => {
-                return self.reloaded(buffer, state, stamp, true);
+                self.reloaded(buffer, state, stamp, true)
             }
-            FileEvent::Restored(Err(error), ..) => return self.fail(error),
-            FileEvent::StampRead(path, stamp) => {
-                return self.within(
-                    |parts| &mut parts.disk,
-                    |disk, _| disk.set_stamp(&path, stamp),
-                );
-            }
-            FileEvent::FileOp(Ok(result)) => return self.file_op_done(result),
-            FileEvent::FileOp(Err(error)) => return self.refused(error),
-            FileEvent::Saved(saved) => {
-                let failure = self.saved(saved);
-                let failed = failure.is_some();
-                let next = self
-                    .parts
-                    .guard
-                    .saved(failure, self.parts.texts.any_dirty());
-                self.follow(next);
-                self.close_saved(failed);
-            }
+            FileEvent::Restored(Err(error), ..) => self.fail(error),
+            FileEvent::FileOp(Ok(result)) => self.file_op_done(result),
+            FileEvent::FileOp(Err(error)) => self.refused(error),
         }
-        self.redraw();
     }
 
     /// Событие проекта: недавние, выбор папки, прошлый сеанс, сохранённое после сбоя.
@@ -97,9 +78,9 @@ impl App {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
             LangEvent::HoverReady(id, info) => self.within(
-                |parts| &mut parts.lang,
-                |lang, fx| {
-                    if lang.hover_ready(id, info) {
+                |parts| &mut parts.hints,
+                |hints, fx| {
+                    if hints.hover_ready(id, info) {
                         fx.redraw();
                     }
                 },

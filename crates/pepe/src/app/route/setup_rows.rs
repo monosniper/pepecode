@@ -28,7 +28,7 @@ impl App {
     pub(crate) fn apply_settings(&mut self, before: &Settings, after: &Settings) {
         // Проверки или их область сменились: замечания собираются заново.
         if (&before.checks, before.whole_project) != (&after.checks, after.whole_project) {
-            self.parts.lang.forget_checked();
+            self.parts.diag.forget_checked();
             self.remerge_all();
             self.check_scope();
         }
@@ -41,7 +41,7 @@ impl App {
             .lsp
             .commands_changed(&before.servers, &after.servers);
         let retired = self.stop_unneeded(&after.languages);
-        // Выключенный язык теряет цвета, включённый разбирается (`Lang` на `Configured`) и
+        // Выключенный язык теряет цвета, включённый разбирается (`Parse` на `Configured`) и
         // получает свой сервер.
         let languages = before.languages != after.languages;
         if before.inlays != after.inlays {

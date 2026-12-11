@@ -176,7 +176,7 @@ pub(crate) struct NavHint {
 /// Место ссылки: файл, строка и границы слова.
 pub(crate) type LinkPlace = (PathBuf, (usize, usize, usize));
 
-impl crate::lang::Lang {
+impl crate::lang::nav::Nav {
     /// Короткая подсказка о переходе до `until`; гаснет и от движения указателя дальше от
     /// `from`.
     pub(crate) fn tell_nav(&mut self, hint: NavHint) {
@@ -363,7 +363,7 @@ mod tests {
         assert!(app.parts.files.pending().0.is_empty() && app.parts.files.pending().1.is_none());
         assert_eq!(
             app.parts
-                .lang
+                .nav
                 .defs
                 .nav_hint
                 .as_ref()
@@ -373,10 +373,10 @@ mod tests {
         // Подсказка держится до срока и гаснет сама.
         let now = std::time::Instant::now();
         app.deadlines(now);
-        let due = crate::app::Component::next_deadline(&*app.parts.lang).map(|(at, _)| at);
-        assert!(due.is_some() && app.parts.lang.defs.nav_hint.is_some());
+        let due = crate::app::Component::next_deadline(&*app.parts.nav).map(|(at, _)| at);
+        assert!(due.is_some() && app.parts.nav.defs.nav_hint.is_some());
         app.deadlines(now + TOLD * 2);
-        assert!(app.parts.lang.defs.nav_hint.is_none());
+        assert!(app.parts.nav.defs.nav_hint.is_none());
     }
 
     #[test]
@@ -388,13 +388,13 @@ mod tests {
             .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER / 2.0, at.y));
         app.hide_nav_hint_if_moved();
-        assert!(app.parts.lang.defs.nav_hint.is_some());
+        assert!(app.parts.nav.defs.nav_hint.is_some());
         let at = app.parts.mouse.window();
         app.parts
             .mouse
             .moved_to(winit::dpi::PhysicalPosition::new(at.x + JITTER * 2.0, at.y));
         app.hide_nav_hint_if_moved();
-        assert!(app.parts.lang.defs.nav_hint.is_none());
+        assert!(app.parts.nav.defs.nav_hint.is_none());
     }
 
     #[test]
@@ -406,7 +406,7 @@ mod tests {
         app.follow_link();
         let bots = root.join("Crm/Bots");
         let panel = app.parts.layout.split().panel;
-        assert!(panel > 0.0 && app.parts.lang.defs.nav_hint.is_none());
+        assert!(panel > 0.0 && app.parts.nav.defs.nav_hint.is_none());
         assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
         assert!(!app.parts.panes.browsing() && app.parts.files.found() == Some(bots.as_path()));

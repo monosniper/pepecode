@@ -12,19 +12,18 @@ use crate::{
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
-        completion::{
+        hints::completion::{
             Completing, Item, Pick, TypedPrefix,
             insert::{Insertion, insertion},
             narrow, place,
             server::items,
             shifted, trigger,
         },
-        facts::PreviewAsk,
+        parse::text_analysis::piece_colorer,
         syntax::Language,
-        text_analysis::piece_colorer,
     },
     text::{Text, t},
-    viewers::ViewKind,
+    viewers::{ViewKind, preview::PreviewAsk},
 };
 
 impl App {
@@ -32,7 +31,10 @@ impl App {
     /// не было), тексты подсвечиваются снова.
     pub(crate) fn restart_highlighting(&mut self) {
         let pieces = piece_colorer(&self.proxy);
-        self.within(|parts| &mut parts.lang, |lang, fx| lang.restart(pieces, fx));
+        self.within(
+            |parts| &mut parts.parse,
+            |parse, fx| parse.restart(pieces, fx),
+        );
     }
 
     /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
@@ -49,7 +51,7 @@ impl App {
         {
             return;
         }
-        match self.parts.lang.ask_preview(buffer) {
+        match self.parts.viewers.ask_preview(buffer) {
             PreviewAsk::Asked => {}
             PreviewAsk::TooLarge => self.redraw(),
             PreviewAsk::Parse => self
@@ -62,7 +64,7 @@ impl App {
     /// Предпросмотр файла `path` разобран.
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
         if self.parts.panes.index_of(&path).is_some() {
-            self.parts.lang.previewed(path, ready);
+            self.parts.viewers.previewed(path, ready);
         }
         self.redraw();
     }
@@ -104,7 +106,7 @@ impl App {
         // слова файла.
         let mut items = self.parts.popup.take_completion_items(&file, cursor.line);
         if !asked {
-            items = (self.parts.lang).near_words(
+            items = (self.parts.hints).near_words(
                 &self.parts.texts[&self.parts.panes[self.parts.panes.active()]],
                 prefix,
             );
@@ -163,7 +165,7 @@ impl App {
             cursor.line,
             prefix.clone(),
         );
-        let found = self.parts.lang.phrases(
+        let found = self.parts.hints.phrases(
             (
                 &self.parts.texts.ordered(self.parts.panes.tabs()),
                 self.parts.panes.active(),

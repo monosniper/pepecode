@@ -13,11 +13,11 @@ use crate::{
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{
-        crumbs::{path, symbols},
-        docs::rendered,
-        hover::{Info, WordSpan, lines, markdown},
-        inlays::{PAGE, inlay},
-        signature::{Call, Tip},
+        hints::crumbs::{path, symbols},
+        hints::docs::rendered,
+        hints::hover::{Info, WordSpan, lines, markdown},
+        hints::inlays::{PAGE, inlay},
+        hints::signature::{Call, Tip},
         syntax::Language,
     },
     lsp::language_servers::{Kind, Question},
@@ -45,7 +45,7 @@ impl App {
             }
             _ => false,
         };
-        if self.parts.lang.hint_info().is_some() && over {
+        if self.parts.hints.hint_info().is_some() && over {
             return;
         }
         let calm = self.pane_free()
@@ -59,7 +59,7 @@ impl App {
             .is_some_and(|editor| editor.buffer().is_supported());
         let word = self.word_under().filter(|_| calm && text);
         // Наступит срок - о слове спросит цикл событий.
-        if self.parts.lang.hover_moved(word, Instant::now()) {
+        if self.parts.hints.hover_moved(word, Instant::now()) {
             self.redraw();
         }
     }
@@ -81,7 +81,7 @@ impl App {
         if text.trim().is_empty() {
             return;
         }
-        let (proxy, id) = (self.proxy.clone(), self.parts.lang.hover_request());
+        let (proxy, id) = (self.proxy.clone(), self.parts.hints.hover_request());
         let language = Language::of(&file);
         proxy.spawn(move || {
             let lines = lines(&text, language).into();
@@ -92,7 +92,7 @@ impl App {
 
     /// Гасит подсказку: нажата клавиша или текст сдвинулся под указателем.
     pub(crate) fn hide_info(&mut self) {
-        if self.parts.lang.hide_hover() {
+        if self.parts.hints.hide_hover() {
             self.redraw();
         }
     }
@@ -100,7 +100,7 @@ impl App {
 
 impl App {
     /// Набран текст `typed`: знак вызова сервера спрашивает параметры (видимая подсказка
-    /// следует за правкой и так: `Lang` на `Caret`).
+    /// следует за правкой и так: `Hints` на `Caret`).
     pub(crate) fn signature_typed(&mut self, typed: &str) {
         let Some(last) = typed.chars().last() else {
             return;
@@ -148,7 +148,7 @@ impl App {
         if buffer.path() != file || buffer.revision() != revision || editor.cursor() != at {
             return;
         }
-        self.parts.lang.show_signature(file, at, result);
+        self.parts.hints.show_signature(file, at, result);
         self.redraw();
     }
 
@@ -156,21 +156,21 @@ impl App {
     /// перегрузки и точка места, о котором ответ.
     pub(crate) fn signature_at(&mut self) -> Option<Tip> {
         let file = self.parts.texts.shown()?.buffer().path();
-        let (label, active, hint, at) = self.parts.lang.signature_tip(file)?;
+        let (label, active, hint, at) = self.parts.hints.signature_tip(file)?;
 
         Some((label, active, hint, self.spot(at)?))
     }
 
     /// Подсказка параметров гаснет.
     pub(crate) fn hide_signature(&mut self) {
-        if self.parts.lang.hide_signature() {
+        if self.parts.hints.hide_signature() {
             self.redraw();
         }
     }
 
     /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу.
     pub(crate) fn turn_signature(&mut self, step: isize) {
-        if self.parts.lang.turn_signature(step) {
+        if self.parts.hints.turn_signature(step) {
             self.redraw();
         }
     }
@@ -196,14 +196,14 @@ impl App {
         let (file, revision) = (buffer.path(), buffer.revision());
         let top = editor.top() as usize;
         let seen = editor.line_at(top)..editor.line_at((top + page).min(editor.rows() - 1)) + 1;
-        if self.parts.lang.inlays_covered(file, revision, &seen)
+        if self.parts.hints.inlays_covered(file, revision, &seen)
             || !self.parts.lsp.inlays_ready(language, file, revision)
         {
             return;
         }
         let lines = seen.start.saturating_sub(page)..(seen.end + page).min(buffer.line_count());
         self.parts
-            .lang
+            .hints
             .inlays_asked(file.to_owned(), revision, lines.clone());
         self.parts.lsp.ask_inlays(language, (file, revision), lines);
     }
@@ -230,7 +230,7 @@ impl App {
         let fresh = (hints.into_iter())
             .filter_map(|hint| inlay(buffer, hint))
             .collect();
-        self.parts.lang.inlays_arrived(file, &lines, fresh);
+        self.parts.hints.inlays_arrived(file, &lines, fresh);
         if self.show_inlays(index) {
             self.redraw();
         }
@@ -240,8 +240,7 @@ impl App {
     /// Возвращает, сменились ли они у редактора.
     pub(crate) fn show_inlays(&mut self, index: usize) -> bool {
         let path = self.parts.texts[&self.parts.panes[index]].buffer().path();
-        let known =
-            (self.parts.lang.text_facts(path)).filter(|_| self.parts.config.settings().inlays);
+        let known = (self.parts.hints.known(path)).filter(|_| self.parts.config.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
         self.parts.texts.apply(
@@ -253,7 +252,7 @@ impl App {
     /// Подсказки включены или выключены в настройках: известные забываются, видимые строки
     /// спрашиваются заново.
     pub(crate) fn inlays_switched(&mut self) {
-        self.parts.lang.forget_inlays();
+        self.parts.hints.forget_inlays();
         for index in 0..self.parts.panes.len() {
             self.show_inlays(index);
         }
@@ -289,10 +288,10 @@ impl App {
         }
         let zoom = self.parts.config.settings().code_zoom().to_bits();
         let editor = &self.parts.texts[&self.parts.panes[index]];
-        let Some((start, blocks)) = self
-            .parts
-            .lang
-            .lay_docs(editor.buffer(), (width, scale), zoom)
+        let Some((start, blocks)) =
+            self.parts
+                .hints
+                .lay_docs(editor.buffer(), (width, scale), zoom)
         else {
             return;
         };
@@ -318,7 +317,7 @@ impl App {
             return;
         };
         let Some((block, (width, scale))) =
-            self.parts.lang.toggle_doc(editor.buffer().path(), line)
+            self.parts.hints.toggle_doc(editor.buffer().path(), line)
         else {
             return;
         };
@@ -336,7 +335,7 @@ impl App {
     /// Есть ли у показанной вкладки докблоки и показаны ли они текстом.
     pub(crate) fn docs_shown_raw(&self) -> Option<bool> {
         let editor = self.parts.texts.shown()?;
-        let docs = &self.parts.lang.text_facts(editor.buffer().path())?.docs;
+        let docs = &self.parts.hints.known(editor.buffer().path())?.docs;
 
         (self.documented(self.parts.panes.active()) && !docs.blocks.is_empty()).then_some(docs.raw)
     }
@@ -346,7 +345,7 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let Some(blocks) = self.parts.lang.docs_raw(editor.buffer().path(), raw) else {
+        let Some(blocks) = self.parts.hints.docs_raw(editor.buffer().path(), raw) else {
             return;
         };
         let folds: Vec<Command> = (blocks.iter())
@@ -379,10 +378,10 @@ impl App {
         if buffer.revision() != revision {
             return;
         }
-        let types = crate::lang::code_nav::types(result.as_ref());
+        let types = crate::lang::nav::code_nav::types(result.as_ref());
         let found = symbols(result, buffer);
         self.parts
-            .lang
+            .hints
             .outline(file.clone(), (revision, Arc::new(found)));
         self.redraw();
         self.tab_outlined(file, types);
@@ -394,7 +393,7 @@ impl App {
             return None;
         }
         let editor = &self.parts.texts[&self.parts.panes[index]];
-        let known = self.parts.lang.symbols(editor.buffer().path());
+        let known = self.parts.hints.symbols(editor.buffer().path());
         let names = known.map_or_else(Vec::new, |(_, symbols)| {
             (path(symbols, editor.cursor()).into_iter())
                 .map(|symbol| symbol.name.clone())
@@ -409,7 +408,7 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let start = (self.parts.lang.symbols(editor.buffer().path()))
+        let start = (self.parts.hints.symbols(editor.buffer().path()))
             .and_then(|(_, symbols)| Some(path(symbols, editor.cursor()).get(part)?.start));
         if let Some(start) = start {
             let select = TextsMsg::select(editor, start, None, self.records());

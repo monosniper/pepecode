@@ -64,7 +64,7 @@ pub(crate) fn path(symbols: &[Symbol], cursor: Cursor) -> Vec<&Symbol> {
 /// Структура файлов от серверов: номер текста, о котором ответ, и части.
 pub(crate) type FileSymbols = (u64, Arc<Vec<Symbol>>);
 
-impl crate::lang::Lang {
+impl crate::lang::hints::Hints {
     /// Структура файла `file` от сервера.
     pub(crate) fn outline(&mut self, file: PathBuf, symbols: FileSymbols) {
         self.symbols.insert(file, symbols);

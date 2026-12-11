@@ -20,7 +20,7 @@ use pepe_core::Buffer;
 
 use super::{Kind, PendingRequest, Question, Servers, questions::send};
 use crate::{
-    lang::{code_nav::Step, syntax::Language},
+    lang::{nav::code_nav::Step, syntax::Language},
     lsp,
 };
 
@@ -184,7 +184,9 @@ impl Servers {
 /// Вид вопроса, ответа на который ждут.
 fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
     let kind = match asked {
-        PendingRequest::Signature(..) => Kind::Signature(crate::lang::signature::Call::Moved),
+        PendingRequest::Signature(..) => {
+            Kind::Signature(crate::lang::hints::signature::Call::Moved)
+        }
         PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
         PendingRequest::Info(_, _, word) => Kind::Info(*word),
         PendingRequest::Complete(..) => Kind::Complete,

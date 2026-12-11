@@ -8,6 +8,7 @@ use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 
 use crate::text::{Phrase, Text, t};
 
+pub(crate) mod follow;
 mod own;
 pub(crate) mod pieces;
 mod structure;

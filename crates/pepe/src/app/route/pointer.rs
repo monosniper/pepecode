@@ -161,7 +161,7 @@ impl App {
             paint::Target::Modal(paint::ModalSpot::Button(button)) => self.answer(button),
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
-            paint::Target::Encoding => self.encoding_menu(),
+            paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
             paint::Target::Crumb(part) => self.crumb_clicked(part),
             _ => return false,
         }
@@ -426,7 +426,7 @@ impl App {
             // Картинку тянут ладонью: сжатой, пока кнопка зажата.
             _ if self.parts.mouse.panning() => CursorIcon::Grabbing,
             // Над словом-ссылкой указатель - рука.
-            paint::Target::Text if self.parts.lang.link().is_some() => CursorIcon::Pointer,
+            paint::Target::Text if self.parts.nav.link().is_some() => CursorIcon::Pointer,
             _ => self.parts.mouse.aimed(),
         };
         if self.parts.mouse.set_icon(icon)

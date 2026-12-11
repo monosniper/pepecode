@@ -62,7 +62,12 @@ impl App {
                 blink: Default::default(),
                 busy: Default::default(),
                 notice: Default::default(),
-                lang: crate::lang::Lang::new(crate::lang::text_analysis::piece_colorer(&proxy)),
+                parse: crate::lang::parse::Parse::new(
+                    crate::lang::parse::text_analysis::piece_colorer(&proxy),
+                ),
+                diag: Default::default(),
+                hints: Default::default(),
+                nav: Default::default(),
                 lsp: Default::default(),
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),

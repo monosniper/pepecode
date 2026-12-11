@@ -16,7 +16,7 @@ const TALL: u32 = 1000;
 /// панели.
 const TABS: [&str; 5] = [
     "crates/pepe/src/editor/tabs.rs",
-    "crates/pepe/src/lang/text_analysis.rs",
+    "crates/pepe/src/lang/parse/text_analysis.rs",
     "crates/pepe/src/files/files_panel.rs",
     "crates/core/src/buffer.rs",
     "README.md",
@@ -43,7 +43,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .filter(|&index| crate::frame::derive::language(&app.parts, index).is_some())
             .all(|index| {
                 let path = app.parts.texts[&app.parts.panes[index]].buffer().path();
-                (app.parts.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
+                (app.parts.parse.text_facts(path)).is_some_and(|known| known.plain.is_some())
             })
     };
     while !tree_ready(app) || !colored(app) {
@@ -52,7 +52,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .recv_timeout(left)
             .expect("фоновая работа не закончилась")
         {
-            Event::Reply(msg @ (Msg::Files(_) | Msg::Lang(_))) => app.send(msg),
+            Event::Reply(msg @ (Msg::Files(_) | Msg::Parse(_))) => app.send(msg),
             Event::Lang(event) => app.on_lang(event),
             _ => {}
         }
