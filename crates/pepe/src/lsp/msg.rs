@@ -1,4 +1,5 @@
-//! Сообщения `Servers`: вопрос серверу о тексте по билету спрашивающего и ответы на него.
+//! Сообщения `Servers`: вопрос серверу о тексте по билету спрашивающего и ответы на него; ответ
+//! `Need`, можно ли запускать сервер языка.
 
 use std::{ops::Range, path::PathBuf};
 
@@ -23,11 +24,13 @@ pub(crate) enum ServersMsg {
         scan: bool,
         asker: Asker<Servers>,
     },
+    /// Ответ `Need` о сервере языка.
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for ServersMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(ServersMsg::Answered(ticket, answer))
     }
 }
 

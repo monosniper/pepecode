@@ -28,8 +28,8 @@ use crate::{
 impl App {
     /// Открыт файл языка `language`: его языковой сервер по записи реестра готовится в фоновом
     /// потоке (находится или ставится) и запускается; команда приходит событием `CommandReady`.
-    /// Языку без проекта, выключенному и уже готовому ничего не нужно. Сервер, которого нет,
-    /// ставится только с согласия в окошке нехватки (`server_ready`).
+    /// Языку без проекта, выключенному и уже готовому ничего не нужно. Сервер, который ставит
+    /// редактор, готовится по ответу `Need` (окошко нехватки, согласие на установку).
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
         if !self.parts.files.has_project()
@@ -42,8 +42,8 @@ impl App {
             return self.serve(&command, module);
         }
         let entry = lsp::registry::entry(module, &self.parts.config.settings().servers);
-        if entry.is_some() && !self.server_ready(language) {
-            return;
+        if (entry.as_ref()).is_some_and(|entry| entry.install != lsp::registry::Install::Nothing) {
+            return self.within(|parts| &mut parts.lsp, |lsp, fx| lsp.need(language, fx));
         }
         self.parts.lsp.providing(module);
         let proxy = self.proxy.clone();

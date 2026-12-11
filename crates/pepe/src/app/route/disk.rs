@@ -1,35 +1,27 @@
-//! Маршрутизация к переменам на диске, записи и кодировкам файлов.
+//! Маршрутизация к переменам на диске, вопросу о файле, закрытию окна и перечитыванию в
+//! кодировке.
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::{Buffer, Command, Editor, Encoding};
+use pepe_core::{Buffer, Encoding};
 
 use crate::{
     app::{App, Event, FileEvent},
-    chrome::{
-        menu::{Kind, Menu},
-        modal,
-        modal::Ask,
-        modal::ModalAction,
-        need::Again,
-        popup::msg::{Anchor, Item, MenuView, RowSign},
-        status::BackgroundWork,
-    },
+    chrome::{modal, modal::Ask, modal::ModalAction},
     editor::texts::msg::TextsMsg,
     files::{
         disk::changes::{
             Action, DiskChange, DiskCheck, DiskEventBatch, OWN, Question, ReloadedText, Reply,
             action, ask, check_against_disk, reply, sort_out,
         },
-        disk::save,
         disk::save::stamp,
     },
-    guard::{AfterSave, Scope},
+    guard::{AfterSave, msg::GuardMsg},
     keymap::msg::Press,
     paint::Focus,
     platform::Change,
     project::session,
-    text::{Phrase, Text, t},
+    text::Phrase,
     viewers::ViewKind,
 };
 
@@ -132,7 +124,7 @@ impl App {
             .filter(|editor| {
                 let path = editor.buffer().path();
                 (editor.buffer().is_supported() || !ViewKind::of(path).edits_text())
-                    && !self.parts.talk.has_chat(path)
+                    && !self.parts.disk.live(path)
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
@@ -179,7 +171,10 @@ impl App {
             }
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
                 self.parts.disk.set_stamp(&path, stamp);
-                return self.again(Again::Reread(path));
+                return self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| viewers.reread(path, fx),
+                );
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };
@@ -274,8 +269,7 @@ impl App {
                 );
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
                 self.parts.disk.set_stamp(&path, None);
-                let next = self.parts.guard.save(Some(vec![path]));
-                self.follow(next);
+                self.send(GuardMsg::Save(Some(vec![path])));
             }
             Reply::Close => self.send(TextsMsg::Drop(vec![path])),
         }
@@ -284,11 +278,9 @@ impl App {
 }
 
 impl App {
-    /// Выполняет решение `Guard`: пишет файлы с несохранёнными правками в фоновом потоке
-    /// или закрывает окно.
+    /// Выполняет решение `Guard` о закрытии окна: вопрос о правках или выход.
     pub(crate) fn follow(&mut self, next: AfterSave) {
         match next {
-            AfterSave::Save(only) => self.write_files(only),
             AfterSave::Ask => {
                 let dirty = (self
                     .parts
@@ -298,7 +290,7 @@ impl App {
                 .filter(|editor| editor.is_dirty())
                 .map(|editor| editor.buffer().path().to_owned())
                 .collect();
-                self.send(crate::guard::msg::GuardMsg::Unsaved {
+                self.send(GuardMsg::Unsaved {
                     paths: dirty,
                     exit: true,
                 });
@@ -310,96 +302,9 @@ impl App {
             AfterSave::Stay => {}
         }
     }
-
-    /// Пишет файлы `paths` с несохранёнными правками, как Ctrl+S: идущая запись дожидается.
-    pub(crate) fn save_files(&mut self, paths: Vec<PathBuf>) {
-        if let AfterSave::Save(only) = self.parts.guard.save(Some(paths)) {
-            self.write_files(only);
-        }
-    }
-
-    /// Пишет файлы `only` с несохранёнными правками в фоновом потоке. Идущая запись настроек и
-    /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут ответа её потока.
-    pub(crate) fn write_files(&mut self, only: Scope) {
-        if self.parts.busy.has(BackgroundWork::SavingSettings) {
-            return self.parts.chrome.save_after_settings_write(only);
-        }
-        self.begin(BackgroundWork::Saving);
-        let chosen = |editor: &Editor| {
-            only.as_ref()
-                .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
-        };
-        let mut snapshots = self.parts.texts.dirty_snapshots(chosen);
-        snapshots.sort_by_key(|(snapshot, _)| self.parts.panes.index_of(snapshot.path()));
-        let jobs: Vec<save::Job> = (snapshots.into_iter())
-            .map(|(snapshot, state)| save::Job {
-                known: self.parts.disk.stamp(snapshot.path()),
-                snapshot,
-                state,
-            })
-            .collect();
-        let now = Instant::now();
-        for job in &jobs {
-            let path = job.snapshot.path().to_owned();
-            self.parts.disk.writing(path, now);
-        }
-        let proxy = self.proxy.map(|written| match written {
-            save::SaveEvent::Stamped(path, stamp) => Event::File(FileEvent::StampRead(path, stamp)),
-            save::SaveEvent::Saved(saved) => Event::File(FileEvent::Saved(saved)),
-        });
-        self.parts.disk.writer(save::spawn(jobs, proxy));
-    }
 }
 
-/// Меню кодировки - над ней в строке статуса, поверх всего окна.
-const ENCODING: MenuView = MenuView {
-    at: Anchor::Encoding,
-    over_window: true,
-    tall: false,
-};
-
 impl App {
-    /// Щелчок по кодировке в строке статуса: меню "перечитать" и "сохранить" над ней.
-    pub(crate) fn encoding_menu(&mut self) {
-        let Some(path) = self.parts.panes.shown().map(PathBuf::from) else {
-            return;
-        };
-        let rows = [Text::RereadInEncoding, Text::SaveInEncoding]
-            .map(|text| Item::plain(t(text), ""))
-            .into();
-        let menu = Menu::shown(ENCODING, rows, Kind::Encoding(path));
-        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
-    }
-
-    /// Строка меню кодировки: список кодировок, в которые файл `path` перечитывается
-    /// (`reread`) или сохраняется; нынешняя выбрана и отмечена галочкой.
-    pub(crate) fn encodings_menu(&mut self, path: PathBuf, reread: bool) {
-        let Some(index) = self.parts.panes.index_of(&path) else {
-            return;
-        };
-        let mut now = self.parts.texts[&self.parts.panes[index]]
-            .buffer()
-            .encoding();
-        let list: Vec<Encoding> = match reread {
-            true => {
-                now = now.without_bom();
-                Encoding::readable().collect()
-            }
-            false => Encoding::writable().collect(),
-        };
-        let rows = (list.iter())
-            .map(|&encoding| Item {
-                sign: (encoding == now).then_some(RowSign::Check),
-                ..Item::plain(encoding.name(), "")
-            })
-            .collect();
-        let picked = list.iter().position(|&encoding| encoding == now);
-        let mut menu = Menu::shown(ENCODING, rows, Kind::Encodings { path, reread, list });
-        menu.picked = picked.unwrap_or(0);
-        menu.scroll.show(menu.picked, crate::chrome::menu::FEW);
-        self.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
-    }
-
     /// Выбрано "перечитать файл `path` в кодировке `encoding`": с правками - вопрос.
     pub(crate) fn reread_in(&mut self, path: PathBuf, encoding: Encoding) {
         let Some(index) = self.parts.panes.index_of(&path) else {
@@ -441,34 +346,5 @@ impl App {
                 });
             Event::File(FileEvent::Restored(read, state, stamp(&path)))
         });
-    }
-
-    /// Сохраняет файл `path` в кодировке `encoding`: пункт меню кодировки и ответ на вопрос
-    /// о знаке, которого нет в кодировке файла.
-    pub(crate) fn save_in(&mut self, path: PathBuf, encoding: Encoding) {
-        let Some(index) = self.parts.panes.index_of(&path) else {
-            return;
-        };
-        self.parts
-            .texts
-            .apply(self.parts.panes.get(index), Command::Encode(encoding));
-        self.save_files(vec![path]);
-        self.redraw();
-    }
-
-    /// Запись файла `path` отказалась: знака `sign` нет в кодировке файла.
-    pub(crate) fn unencodable(&mut self, path: PathBuf, sign: char) {
-        let Some(index) = self.parts.panes.index_of(&path) else {
-            return;
-        };
-        let encoding = self.parts.texts[&self.parts.panes[index]]
-            .buffer()
-            .encoding();
-        let question = modal::unencodable(&path, sign, encoding);
-        let (ask, focus) = (Ask::Unencodable(path), Focus::Button(modal::GO));
-        self.within(
-            |parts| &mut parts.popup,
-            |popup, fx| popup.ask(question, focus, ask, fx),
-        );
     }
 }

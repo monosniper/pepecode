@@ -158,11 +158,10 @@ impl App {
             Some(PromptKind::Branch) => self.submit_branch(),
             Some(PromptKind::Review) => self.submit_review(),
             Some(PromptKind::Checkout) => self.submit_checkout(),
-            Some(PromptKind::Chat) => self.tell(),
             Some(PromptKind::Gitlab) => self.typed_setting(),
             Some(PromptKind::Create) => self.create(),
             Some(PromptKind::Rename) => self.rename(),
-            Some(PromptKind::Find) | None => {}
+            Some(PromptKind::Find | PromptKind::Chat) | None => {}
         }
     }
 

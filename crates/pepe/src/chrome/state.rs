@@ -12,8 +12,6 @@ use crate::editor::pointer::Clicks;
 pub(crate) struct Chrome {
     /// Экран настроек.
     pub(super) setup: Setup,
-    /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
-    pub(super) need: super::need::Needs,
     /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
     pub(super) opener: Option<(Source, OpenOverlay)>,
     /// Прошлая точка указателя, пока экран настроек тянут за шапку.
@@ -26,7 +24,6 @@ impl Chrome {
     pub(crate) fn new() -> Self {
         Self {
             setup: Setup::default(),
-            need: Default::default(),
             opener: None,
             moving: None,
             head_clicks: Clicks::default(),
@@ -61,16 +58,6 @@ impl Chrome {
     /// Окно настроек нарисовано со сдвигом `shift`, подправленным под окно.
     pub(crate) fn setup_drawn(&mut self, shift: (f32, f32)) {
         self.setup.shift = shift;
-    }
-
-    /// Запись вкладок ждёт конца записи настроек: обе пишут файл настроек.
-    pub(crate) fn save_after_settings_write(&mut self, only: crate::guard::Scope) {
-        self.setup.save_after = Some(only);
-    }
-
-    /// Запись вкладок, ждавшая конца записи настроек.
-    pub(crate) fn take_save_after(&mut self) -> Option<crate::guard::Scope> {
-        self.setup.save_after.take()
     }
 
     /// Пришёл отчёт о подключениях для экрана настроек.

@@ -16,6 +16,7 @@ impl App {
             keys: &self.painter,
             lsp: &self.parts.lsp,
             typed_gitlab: typed.map(|prompt| prompt.field.text.as_str()),
+            needs: self.parts.need.surveyed(),
         };
 
         (self.parts.chrome).setup_rows(section, self.parts.config.settings(), &around)

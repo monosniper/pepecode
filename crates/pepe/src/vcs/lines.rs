@@ -114,7 +114,7 @@ impl Vcs {
             Fact::Opened(doc) => self.text_changed(doc, &[]),
             Fact::Edited { doc, changes } => self.text_changed(doc, changes),
             Fact::Resynced(state) => {
-                let (gone, fresh) = follow::resync(&self.docs, state);
+                let (gone, fresh) = follow::resync(&mut self.docs, state);
                 for path in gone {
                     self.forget_lines(&path);
                     fx.redraw();
@@ -127,6 +127,7 @@ impl Vcs {
                 self.forget_lines(path);
                 fx.redraw();
             }
+            Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             _ => {}
         }
     }

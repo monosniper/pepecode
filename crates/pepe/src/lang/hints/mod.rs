@@ -338,7 +338,7 @@ impl crate::app::Component for Hints {
             Fact::Opened(doc) => self.changed(doc, &[], fx),
             Fact::Edited { doc, changes } => self.changed(doc, changes, fx),
             Fact::Resynced(state) => {
-                let (gone, fresh) = follow::resync(&self.docs, state);
+                let (gone, fresh) = follow::resync(&mut self.docs, state);
                 for path in gone {
                     self.forget_file(&path);
                     fx.redraw();
@@ -353,6 +353,7 @@ impl crate::app::Component for Hints {
                 fx.redraw();
             }
             Fact::Shown { path, .. } => self.shown = path.clone(),
+            Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Caret(caret) => self.caret_moved(caret, fx),
             Fact::Acted {
                 input: crate::app::InputKind::Key,

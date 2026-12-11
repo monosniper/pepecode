@@ -11,16 +11,24 @@ use std::{
 use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
 use pepe_core::{Change, Cursor};
 
+use crate::lsp::msg::ServersMsg;
 use crate::text::{Text, t};
 use crate::{
-    app::{Cx, Fact, Fx, Part, ask::Asker},
-    chrome::busy::msg::{BackgroundWork, BusyMsg},
+    app::{Answer, Cx, Event, Fact, Fx, LspEvent, Part, ask::Asker, ask::Ticket},
+    chrome::{
+        busy::msg::{BackgroundWork, BusyMsg},
+        need::{
+            Need,
+            msg::{NeedAnswer, NeedMsg},
+        },
+    },
     editor::texts::msg::{Doc, Held},
     lang::hints::msg::Call,
     lang::syntax::Language,
     lsp::{
         self, Server,
-        msg::{Kind, Question, ServersAnswer, ServersMsg, Spot, Why, WordSpan},
+        msg::{Kind, Question, ServersAnswer, Spot, Why, WordSpan},
+        registry,
     },
 };
 
@@ -273,6 +281,8 @@ pub(crate) struct Servers {
     docs: HashMap<PathBuf, Held>,
     /// Право ответа спросившим по номеру запуска сервера и номеру запроса к нему.
     askers: HashMap<(u64, u64), Asker<Servers>>,
+    /// Вопросы `Need`, можно ли готовить сервер модуля.
+    needing: crate::app::ask::Pending<usize>,
 }
 
 impl Servers {
@@ -670,25 +680,74 @@ mod indexing_tests {
 /// Имя срока в трассе.
 const PAUSE_DEADLINE: &str = "пауза набора";
 
+impl Servers {
+    /// Сервер языка `language` ставит редактор: можно ли его готовить - вопрос `Need`; о его
+    /// модуле уже спрошено - ничего.
+    pub(crate) fn need(&mut self, language: Language, fx: &mut Fx<Self>) {
+        let module = language.module();
+        if self.needing.asks().any(|&asked| asked == module) {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Need>();
+        self.needing.wait(ticket, module);
+        fx.to(NeedMsg::Server { language, asker });
+    }
+
+    /// Ответ `Need`: можно - сервер модуля готовится в фоновом потоке (находится или ставится),
+    /// команда приходит событием `CommandReady`; отказ - модуль не ждёт, следующее открытие
+    /// файла спросит снова.
+    fn need_answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(module) = self.needing.take(ticket) else {
+            return;
+        };
+        let Answer::Need(answer) = answer else {
+            return;
+        };
+        let (NeedAnswer::Present | NeedAnswer::Installed) = *answer else {
+            return;
+        };
+        if self.waits(module)
+            || self.provided.contains_key(&module)
+            || !cx.settings.languages[module]
+        {
+            return;
+        }
+        let entry = registry::entry(module, &cx.settings.servers);
+        self.providing(module);
+        fx.to(BusyMsg::Begin {
+            work: BackgroundWork::Providing,
+            by: fx.by(),
+        });
+        fx.spawn("сервер языка", move |proxy| {
+            let command = entry.map(|entry| registry::provide(&entry)).transpose();
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = proxy.send_event(Event::Lsp(LspEvent::CommandReady(module, command)));
+        });
+    }
+}
+
 impl crate::app::Component for Servers {
     const PART: crate::app::Part = crate::app::Part::Servers;
     type Msg = ServersMsg;
     type Answer = ServersAnswer;
 
-    fn handle(&mut self, msg: ServersMsg, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: ServersMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             ServersMsg::Ask {
                 question,
                 scan,
                 asker,
             } => self.asked(*question, scan, asker, fx),
+            ServersMsg::Answered(ticket, answer) => {
+                self.need_answered(ticket, answer, cx, fx);
+            }
         }
         self.settle(fx);
     }
 
     /// Копии текстов: новый или правленый текст - серверу; закрытый - серверы забывают его и
     /// читают файл с диска, вопрос о нём снят; сменилось, чем заняты серверы, - подпись в
-    /// строке статуса.
+    /// строке статуса; сброшенный `Need` на вопросы о серверах не ответит.
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         if let Fact::Reset(part) = fact {
             self.forget_asks(*part);
@@ -706,6 +765,12 @@ impl crate::app::Component for Servers {
                 synced.push(doc.path.clone());
             }
             Fact::Closed { path, .. } => self.close_file(path),
+            Fact::Saved { path, clean, .. } => {
+                if let Some(held) = self.docs.get_mut(path) {
+                    held.mark(!clean);
+                }
+                return;
+            }
             Fact::Resynced(state) => {
                 let gone: Vec<PathBuf> = (self.services.values())
                     .flat_map(|service| service.opened.keys())
@@ -721,7 +786,12 @@ impl crate::app::Component for Servers {
                     match known {
                         None => self.held(doc, None),
                         Some(known) if known != doc.revision => self.held(doc, Some(&[])),
-                        Some(_) => continue,
+                        Some(_) => {
+                            self.docs
+                                .entry(doc.path.clone())
+                                .and_modify(|held| held.mark(doc.dirty));
+                            continue;
+                        }
                     }
                     synced.push(doc.path.clone());
                 }
@@ -732,6 +802,7 @@ impl crate::app::Component for Servers {
                         .filter(|language| settings.languages[language.module()]);
                 }
             }
+            Fact::Reset(part) => return self.needing.forget(*part),
             _ => return,
         }
         for path in synced {
@@ -757,8 +828,8 @@ impl crate::app::Component for Servers {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.needing.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -784,13 +855,14 @@ impl crate::app::Component for Servers {
         self.settle(fx);
     }
 
-    /// Отложенный вопрос о местах и паузы набора забываются, копии текстов - тоже (`Resynced`
-    /// вернёт их); серверы работают дальше.
+    /// Отложенный вопрос о местах, паузы набора и вопросы `Need` забываются, копии текстов -
+    /// тоже (`Resynced` вернёт их); серверы работают дальше.
     fn reset_after_panic(&mut self) {
         self.askers.clear();
         self.deferred_places = None;
         self.due.clear();
         self.docs.clear();
+        self.needing = Default::default();
     }
 }
 

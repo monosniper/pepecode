@@ -6,7 +6,7 @@ use std::{fs, path::Path, sync::mpsc::Receiver, time::Duration};
 use pepe_core::Command;
 
 use super::{color, frame, in_tabs, project, screen};
-use crate::app::{App, Event, FileEvent, VcsEvent};
+use crate::app::{App, Event, VcsEvent};
 use crate::frame::derive::layout;
 use crate::infra::process::LOCAL;
 use crate::paint::drawn::{self, Drawn, Place};
@@ -132,16 +132,11 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
     let text = color(&app, "text");
     assert_eq!(drawn::text_color(&in_tabs(&app, &list), "a.rs"), Some(text));
 
+    crate::app::tests::opened(&mut app, 0);
     app.parts
         .texts
         .apply(app.parts.panes.get(0), Command::Type("y".into()));
-    app.save_files(vec![dir.join("a.rs")]);
-    loop {
-        match events.recv_timeout(Duration::from_secs(5)).unwrap() {
-            Event::File(FileEvent::Saved(saved)) => break drop(app.saved(saved)),
-            _ => continue,
-        }
-    }
+    crate::app::tests::save(&mut app, &events, vec![dir.join("a.rs")]);
     let due = crate::app::Component::next_deadline(&*app.parts.review)
         .map(|(at, _)| at)
         .expect("вопрос назначен");

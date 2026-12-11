@@ -161,7 +161,7 @@ impl App {
             paint::Target::Modal(paint::ModalSpot::Button(button)) => self.answer(button),
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
-            paint::Target::Encoding => self.encoding_menu(),
+            paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
             paint::Target::Crumb(part) => self.crumb_clicked(part),
             _ => return false,
         }

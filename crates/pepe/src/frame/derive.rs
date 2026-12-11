@@ -255,13 +255,6 @@ pub(crate) fn pane(parts: &Parts, screen: impl Into<Screen>) -> Area {
     layout(parts, screen).pane
 }
 
-/// Число строк текста, целиком помещающихся в область панели с клавишами.
-pub(crate) fn rows(parts: &Parts, screen: impl Into<Screen>) -> usize {
-    let screen = screen.into();
-
-    paint::page(layout(parts, screen).pane.height, scale(parts, screen))
-}
-
 /// Высота области текста в пикселях, включая неполную нижнюю строку: по ней можно кликнуть, и
 /// автопрокрутка с неё не начинается.
 pub(crate) fn text_height(parts: &Parts, screen: impl Into<Screen>) -> f64 {

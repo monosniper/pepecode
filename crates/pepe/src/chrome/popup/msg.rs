@@ -10,7 +10,7 @@ use crate::paint;
 #[derive(Debug)]
 pub(crate) enum PopupMsg {
     /// Меню с данными вместо открытого (прежнему спросившему - `Dismissed`): строки - у
-    /// спросившего, выбор - ответ `Chosen` ему.
+    /// спросившего, выбор - ответ `Chosen` ему; выбрана строка, отмеченная галочкой.
     Show {
         menu: MenuView,
         items: Vec<Item>,
@@ -40,10 +40,6 @@ pub(crate) enum PopupMsg {
         asker: Asker<Popup>,
     },
     /// Спросивший снимает своё окошко без ответа; окошко другого вопроса остаётся.
-    #[expect(
-        dead_code,
-        reason = "снятие вопроса спросившим - Т4б (Guard при записи)"
-    )]
     Dismiss(Ticket),
     /// Клавиша при открытом окошке (слой `Modal`).
     ModalKey(Act),

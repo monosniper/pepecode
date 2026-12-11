@@ -1,24 +1,28 @@
 //! Чат с Claude Code: дочерний процесс `claude` в потоковом режиме. Его события становятся
-//! текстом стенограммы: он дописывается в файл и уходит окну, которое показывает этот файл
-//! во вкладке.
+//! текстом стенограммы: он дописывается в файл и уходит `Talk` ответами потока чата.
 
 pub(crate) mod chats;
+pub(crate) mod msg;
+pub(crate) mod view;
 
 use std::{
-    ffi::OsString,
+    collections::{HashMap, VecDeque},
+    fmt,
     fs::{self, OpenOptions},
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        OnceLock,
-        mpsc::{self, Sender},
+        Arc, Mutex, PoisonError,
+        mpsc::{self, Receiver, Sender},
     },
 };
 
 use serde_json::{Value, json};
 
-use crate::infra::proxy::Proxy;
+use crate::app::Reply;
+use crate::app::ask::Pending;
+use crate::chat::msg::{ChatUpdate, Launch, TalkMsg};
 use crate::text::{Phrase, Text, t};
 
 /// Начало первой строки стенограммы: за ним каталог, в котором работает чат.
@@ -30,38 +34,77 @@ const BRIEF: usize = 160;
 /// в стенограмме.
 const LINE: u64 = 64 << 20;
 
-/// Что произошло в чате.
-#[derive(Debug)]
-pub enum ChatUpdate {
-    /// Текст, дописанный в стенограмму.
-    Appended(String),
-    /// Claude изменил файл по этому пути.
-    FileEdited(PathBuf),
-    /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
-    /// и входные данные вызова, которые возвращаются с согласием.
-    PermissionAsked(String, String, Value),
-    /// Ход окончен.
-    Done,
-    /// Процесс завершился.
-    Ended,
+/// Чаты Claude: работающие и ждущие своей стенограммы, запросы разрешений, строка сообщения.
+#[derive(Debug, Default)]
+pub(crate) struct Talk {
+    /// Чаты по путям стенограмм.
+    chats: HashMap<PathBuf, Talking>,
+    /// Новые чаты, ждущие открытия своей стенограммы: каталог и первое сообщение.
+    waiting: HashMap<PathBuf, (PathBuf, String)>,
+    permits: VecDeque<PermissionRequest>,
+    /// Вопросы к `Need` (есть ли Claude Code) и к `Prompt` (строка сообщения).
+    asked: Pending<()>,
+    /// Первые строки открытых стенограмм с номером текста (копия `Opened`/`Edited`).
+    heads: HashMap<PathBuf, (u64, String)>,
+    /// Показанный путь (копия `Shown`).
+    shown: Option<PathBuf>,
+    /// Подпись `Chatting` стоит: хоть один чат занят ходом.
+    busy: bool,
 }
 
-/// Запущенный чат.
+/// Чат стенограммы: процесс, число ходов, которых он не закончил, и сообщения, ждущие запуска
+/// процесса (`None` - процесс запущен).
 #[derive(Debug)]
-pub struct Chat {
-    /// `None` только во время завершения.
-    process: Option<Child>,
+struct Talking {
+    chat: Chat,
+    turns: usize,
+    queued: Option<Vec<String>>,
+}
+
+/// Запрос разрешения от чата.
+#[derive(Debug)]
+struct PermissionRequest {
+    /// Стенограмма чата.
+    script: PathBuf,
+    /// Номер запроса.
+    id: String,
+    /// Вопрос.
+    about: String,
+    /// Входные данные вызова.
+    input: Value,
+}
+
+/// Чат у `Talk`: ввод процесса и сам процесс, который завершается вместе с чатом.
+pub(crate) struct Chat {
     /// Строки для ввода процесса: их пишет отдельный поток.
     input: Sender<String>,
+    process: Arc<Mutex<Process>>,
 }
 
-/// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
-/// ли записанная сессия.
-#[derive(Debug)]
-pub struct Launch {
-    command: String,
-    words: Vec<OsString>,
-    resume: bool,
+/// Процесс чата: поток его ещё запускает, он идёт, чат закрыт.
+enum Process {
+    Starting,
+    Running(Child),
+    Closed,
+}
+
+/// Что получает поток чата: строки ввода и место процесса.
+pub(crate) struct Feed {
+    lines: Receiver<String>,
+    process: Arc<Mutex<Process>>,
+}
+
+impl fmt::Debug for Chat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        let state = match *process {
+            Process::Starting => "starting",
+            Process::Running(_) => "running",
+            Process::Closed => "closed",
+        };
+
+        f.debug_struct("Chat").field("process", &state).finish()
+    }
 }
 
 /// Готовит запуск `claude` командой `command` (`process::command`) в каталоге `root`
@@ -79,135 +122,80 @@ pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, Stri
     })
 }
 
+/// Запускает готовый `launch` в каталоге `root`. Сессия `session` продолжается, если Claude Code
+/// её уже записал, иначе начинается.
+fn spawn(
+    launch: &Launch,
+    root: &Path,
+    session: &str,
+) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), String> {
+    let mut words = launch.words.iter();
+    let program = words.next().ok_or(t(Text::EmptyClaudeCommand))?;
+    let stream = [
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+    ];
+    let shown = [
+        "--include-partial-messages",
+        "--include-hook-events",
+        "--replay-user-messages",
+    ];
+    let mut process = Command::new(program);
+    // Своя группа процессов: с чатом завершаются и программы, запущенные им.
+    let mut process = crate::platform::own_group(&mut process)
+        .args(words)
+        .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])
+        .args(stream)
+        .args(shown)
+        .args([
+            if launch.resume {
+                "--resume"
+            } else {
+                "--session-id"
+            },
+            session,
+        ])
+        .current_dir(root)
+        // С ключом API чат шёл бы мимо подписки.
+        .env_remove("ANTHROPIC_API_KEY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| {
+            Phrase::NotStarted {
+                program: &launch.command,
+                error: &error,
+            }
+            .to_string()
+        })?;
+    let pipes = (
+        process.stdin.take(),
+        process.stdout.take(),
+        process.stderr.take(),
+    );
+    let (Some(input), Some(output), Some(errors)) = pipes else {
+        crate::infra::process::end(process);
+
+        return Err(t(Text::ClaudeNoPipes).into());
+    };
+
+    Ok((process, input, output, errors))
+}
+
 impl Chat {
-    /// Запускает готовый `launch` в каталоге `root`. Сессия `session` продолжается, если
-    /// Claude Code её уже записал, иначе начинается. События чата приходят с путём стенограммы
-    /// `script`.
-    pub fn start(
-        launch: Launch,
-        root: &Path,
-        script: PathBuf,
-        session: &str,
-        proxy: Proxy<(PathBuf, ChatUpdate)>,
-    ) -> Result<Self, String> {
-        let Launch {
-            command,
-            words,
-            resume,
-        } = launch;
-        let mut words = words.into_iter();
-        let program = words.next().ok_or(t(Text::EmptyClaudeCommand))?;
-        let stream = [
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-        ];
-        let shown = [
-            "--include-partial-messages",
-            "--include-hook-events",
-            "--replay-user-messages",
-        ];
-        let mut process = Command::new(program);
-        // Своя группа процессов: с чатом завершаются и программы, запущенные им.
-        let mut process = crate::platform::own_group(&mut process)
-            .args(words)
-            .args(["-p", "--verbose", "--permission-prompt-tool", "stdio"])
-            .args(stream)
-            .args(shown)
-            .args([if resume { "--resume" } else { "--session-id" }, session])
-            .current_dir(root)
-            // С ключом API чат шёл бы мимо подписки.
-            .env_remove("ANTHROPIC_API_KEY")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| {
-                Phrase::NotStarted {
-                    program: &command,
-                    error: &error,
-                }
-                .to_string()
-            })?;
-        let pipes = (
-            process.stdin.take(),
-            process.stdout.take(),
-            process.stderr.take(),
-        );
-        let (Some(mut pipe), Some(output), Some(mut errors)) = pipes else {
-            crate::infra::process::end(process);
-
-            return Err(t(Text::ClaudeNoPipes).into());
+    /// Чат и то, что получает его поток.
+    pub(crate) fn new() -> (Chat, Feed) {
+        let (input, lines) = mpsc::channel();
+        let process = Arc::new(Mutex::new(Process::Starting));
+        let feed = Feed {
+            lines,
+            process: process.clone(),
         };
-        let (input, lines) = mpsc::channel::<String>();
-        crate::infra::guard::spawn("ввод чата", move || {
-            // Запись прекращается, когда чат закрыт или процесс перестал читать.
-            let sent = |line: String| writeln!(pipe, "{line}").and_then(|()| pipe.flush()).is_ok();
-            lines.into_iter().all(sent);
-        });
-        // Дописывает текст в файл стенограммы (окно создаёт и читает его до запуска чата) и отдаёт
-        // окну.
-        let scribe = move || {
-            let (script, proxy) = (script.clone(), proxy.clone());
 
-            // Файл открывается при первой удачной попытке и держится до конца потока.
-            let mut file: Option<fs::File> = None;
-            move |told: ChatUpdate| {
-                if let ChatUpdate::Appended(text) = &told {
-                    if file.is_none() {
-                        file = OpenOptions::new().append(true).open(&script).ok();
-                    }
-                    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и
-                    // так.
-                    if let Some(file) = &mut file {
-                        let _ = file.write_all(text.as_bytes());
-                    }
-                }
-
-                proxy.send_event((script.clone(), told)).is_ok()
-            }
-        };
-        let mut complain = scribe();
-        crate::infra::guard::spawn("ошибки чата", move || {
-            // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча. Сверх
-            // 64 КБ вывод дочитывается в никуда: закрытый канал уронил бы claude на записи.
-            let mut said = Vec::new();
-            let _ = (&mut errors).take(64 << 10).read_to_end(&mut said);
-            let _ = std::io::copy(&mut errors, &mut std::io::sink());
-            let said = String::from_utf8_lossy(&said);
-            if !said.trim().is_empty() {
-                complain(ChatUpdate::Appended(format!("[claude] {}\n", said.trim())));
-            }
-        });
-        let mut tell = scribe();
-        crate::infra::guard::spawn("вывод чата", move || {
-            let mut open = false;
-            for (line, cut) in crate::infra::util::lines(BufReader::new(output), LINE) {
-                if cut {
-                    let skipped = Phrase::LineSkipped(LINE >> 20);
-                    if !tell(ChatUpdate::Appended(format!("[pepe] {skipped}\n"))) {
-                        return;
-                    }
-                    continue;
-                }
-                let Ok(event) = serde_json::from_slice::<Value>(&line) else {
-                    continue;
-                };
-                let (text, told) = read(&mut open, &event);
-                if (!text.is_empty() && !tell(ChatUpdate::Appended(text)))
-                    || told.is_some_and(|told| !tell(told))
-                {
-                    return;
-                }
-            }
-            tell(ChatUpdate::Ended);
-        });
-
-        Ok(Self {
-            process: Some(process),
-            input,
-        })
+        (Chat { input, process }, feed)
     }
 
     /// Отправляет сообщение пользователя.
@@ -237,11 +225,107 @@ impl Chat {
 impl Drop for Chat {
     fn drop(&mut self) {
         // Чат не работает без своей вкладки.
-        self.process
-            .take()
-            .into_iter()
-            .for_each(crate::infra::process::end);
+        let mut process = self.process.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Process::Running(child) = std::mem::replace(&mut *process, Process::Closed) {
+            crate::infra::process::end(child);
+        }
     }
+}
+
+/// Поток чата стенограммы `script`: готовит запуск команды `command` в каталоге `root` для сессии
+/// `session`, запускает процесс (`Launched`) и отдаёт `Talk` его события (`Update`), последним -
+/// `Ended`. Чат, закрытый до запуска процесса, процесс сразу завершает.
+pub(crate) fn run(
+    feed: Feed,
+    (command, root, session): (String, PathBuf, String),
+    script: PathBuf,
+    reply: Reply<Talk>,
+) {
+    let launch = prepare(&command, &root, &session);
+    let started = (launch.as_ref())
+        .map_err(Clone::clone)
+        .and_then(|launch| spawn(launch, &root, &session));
+    let (child, input, output, errors) = match started {
+        Ok(started) => started,
+        Err(error) => {
+            let launch = Err(error);
+            return reply.last(TalkMsg::Launched { script, launch });
+        }
+    };
+    {
+        let mut process = feed.process.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*process, Process::Closed) {
+            crate::infra::process::end(child);
+            return reply.end();
+        }
+        *process = Process::Running(child);
+    }
+    let script = &script;
+    reply.send(TalkMsg::Launched {
+        script: script.clone(),
+        launch,
+    });
+    write(input, feed.lines);
+    let said = crate::infra::guard::spawn("ошибки чата", move || complaint(errors));
+    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так. Файл
+    // открывается при первой удачной попытке и держится до конца потока.
+    let mut file: Option<fs::File> = None;
+    let mut tell = |told: ChatUpdate| {
+        if let ChatUpdate::Appended(text) = &told {
+            if file.is_none() {
+                file = OpenOptions::new().append(true).open(script).ok();
+            }
+            if let Some(file) = &mut file {
+                let _ = file.write_all(text.as_bytes());
+            }
+        }
+        reply.send(TalkMsg::Update(script.clone(), told));
+    };
+    let mut open = false;
+    for (line, cut) in crate::infra::util::lines(BufReader::new(output), LINE) {
+        if cut {
+            let skipped = Phrase::LineSkipped(LINE >> 20);
+            tell(ChatUpdate::Appended(format!("[pepe] {skipped}\n")));
+            continue;
+        }
+        let Ok(event) = serde_json::from_slice::<Value>(&line) else {
+            continue;
+        };
+        let (text, told) = read(&mut open, &event);
+        if !text.is_empty() {
+            tell(ChatUpdate::Appended(text));
+        }
+        told.into_iter().for_each(&mut tell);
+    }
+    // То, чем claude объясняет отказ запуска: без этого чат завершался бы молча.
+    let said = said.join().unwrap_or_default();
+    if !said.trim().is_empty() {
+        tell(ChatUpdate::Appended(format!("[claude] {}\n", said.trim())));
+    }
+    reply.last(TalkMsg::Update(script.clone(), ChatUpdate::Ended));
+}
+
+/// Строки `lines` уходят во ввод процесса отдельным потоком: запись прекращается, когда чат
+/// закрыт или процесс перестал читать.
+fn write(mut input: ChildStdin, lines: Receiver<String>) {
+    crate::infra::guard::spawn("ввод чата", move || {
+        let sent = |line: String| {
+            writeln!(input, "{line}")
+                .and_then(|()| input.flush())
+                .is_ok()
+        };
+        lines.into_iter().all(sent);
+    });
+}
+
+/// Вывод ошибок процесса: первые 64 КБ; остальное дочитывается в никуда - закрытый канал уронил
+/// бы claude на записи.
+fn complaint(mut errors: ChildStderr) -> String {
+    let mut said = Vec::new();
+    let _ = (&mut errors).take(64 << 10).read_to_end(&mut said);
+    let _ = std::io::copy(&mut errors, &mut std::io::sink());
+
+    String::from_utf8_lossy(&said).into_owned()
 }
 
 /// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
@@ -259,15 +343,56 @@ fn recorded(root: &Path, session: &str) -> Option<PathBuf> {
 
 /// Номер новой сессии: случайный UUID.
 pub fn session() -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(id) = bench::session() {
+        return Ok(id);
+    }
+
     crate::platform::uuid()
 }
 
 /// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`; считается один раз.
-pub fn home() -> Option<&'static Path> {
-    static HOME: OnceLock<Option<PathBuf>> = OnceLock::new();
+#[cfg(not(test))]
+pub fn home() -> Option<PathBuf> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
     HOME.get_or_init(|| Some(crate::platform::state()?.join("chats")))
-        .as_deref()
+        .clone()
+}
+
+/// В тестах стенограммы - во временном каталоге потока теста, номера сессий - по порядку с 1;
+/// `fresh` (обстановка сценария) начинает их заново.
+#[cfg(test)]
+pub(crate) use bench::{fresh, home};
+
+#[cfg(test)]
+mod bench {
+    use std::{cell::Cell, path::PathBuf};
+
+    thread_local! {
+        static SESSIONS: Cell<u64> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn home() -> Option<PathBuf> {
+        let thread = format!("{:?}", std::thread::current().id());
+        let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
+
+        Some(std::env::temp_dir().join(format!("pepe-chats-{}-{thread}", std::process::id())))
+    }
+
+    pub(super) fn session() -> Option<String> {
+        SESSIONS.set(SESSIONS.get() + 1);
+
+        Some(SESSIONS.get().to_string())
+    }
+
+    /// Стенограммы и номера сессий потока теста - заново.
+    pub(crate) fn fresh() {
+        SESSIONS.set(0);
+        if let Some(home) = home() {
+            let _ = std::fs::remove_dir_all(home);
+        }
+    }
 }
 
 /// Текст для стенограммы и событие для окна из события `claude`. `open` - набирается ли

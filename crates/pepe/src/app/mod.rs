@@ -22,8 +22,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
-    ChromeEvent, ClaudeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy,
-    SearchEvent, VcsEvent,
+    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent, VcsEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -41,14 +40,12 @@ use winit::{
 
 use crate::text::{Text, t};
 use crate::{
-    chrome::status,
     config::settings,
     infra::{clipboard::Clipboard, proxy::EventLoopClosed},
     keymap::pressed::Pressed,
     paint::Zone,
     project::{self, session},
 };
-use status::BackgroundWork;
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
@@ -199,9 +196,6 @@ impl App {
         if done.is_some_and(|done| self.parts.busy.finish(done)) {
             self.redraw();
         }
-        if done == Some(BackgroundWork::Saving) {
-            self.send(crate::config::msg::ConfigMsg::Write);
-        }
         match event {
             Event::File(event) => self.on_file(event),
             Event::Project(event) => self.on_project(event),
@@ -209,7 +203,6 @@ impl App {
             Event::Lang(event) => self.on_lang(event),
             Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::Lsp(event) => self.on_lsp(event),
-            Event::Claude(event) => self.on_claude(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
         }
@@ -217,8 +210,7 @@ impl App {
 
     fn on_exiting(&mut self) {
         self.fuse.join_threads();
-        self.parts.disk.join_writer();
-        self.send(crate::config::msg::ConfigMsg::Flush);
+        self.send(crate::files::disk::msg::DiskMsg::Flush);
         if !self.parts.board.stop() {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
             if let Some(error) = self.fuse.error() {
@@ -511,6 +503,38 @@ pub(crate) mod tests {
                     revision,
                     found,
                 });
+                if last {
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Щелчок по кодировке первой вкладки в строке статуса: её текст - держателям копий, меню.
+    pub(crate) fn click_encoding(app: &mut App) {
+        opened(app, 0);
+        app.send(crate::files::disk::msg::DiskMsg::EncodingMenu);
+    }
+
+    /// Запись файлов `paths`, как "сохранить" окошка: ответы потока записи - `Disk`, пока не
+    /// придёт итог.
+    pub(crate) fn save(
+        app: &mut App,
+        events: &std::sync::mpsc::Receiver<Event>,
+        paths: Vec<std::path::PathBuf>,
+    ) {
+        app.send(crate::guard::msg::GuardMsg::Save(Some(paths)));
+        written(app, events);
+    }
+
+    /// Ответы идущей записи файлов - `Disk`, пока не придёт итог.
+    pub(crate) fn written(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::files::disk::msg::DiskMsg;
+        loop {
+            let event = events.recv_timeout(std::time::Duration::from_secs(5));
+            if let Event::Reply(Msg::Disk(msg)) = event.expect("ответ записи") {
+                let last = matches!(msg, DiskMsg::Written(_));
+                app.send(msg);
                 if last {
                     return;
                 }

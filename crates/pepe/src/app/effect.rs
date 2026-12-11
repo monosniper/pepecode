@@ -84,7 +84,17 @@ pub(crate) enum Fact {
         placement: Option<Placement>,
     },
     /// Файл `path` не открылся.
-    OpenFailed(#[expect(dead_code, reason = "путь читают Talk (Т12б), Search (Т11в)")] PathBuf),
+    OpenFailed(PathBuf),
+    /// Текст `path` записан в состоянии `state`; `clean` - правок после снимка нет.
+    Saved {
+        path: PathBuf,
+        #[expect(
+            dead_code,
+            reason = "номер состояния записанного держателям не нужен до Т4б"
+        )]
+        state: u64,
+        clean: bool,
+    },
     /// Повтор после сброса: все открытые тексты и курсор показанного.
     Resynced(TextsState),
     /// Показан текст `path` с клавишами, `other` - в другой панели; `covered` - основная
@@ -390,12 +400,8 @@ pub(crate) enum Effect {
     Busy(crate::chrome::busy::msg::BusyMsg),
     /// Искать по проекту набранное в окошке.
     Grep,
-    /// Тексты стенограмм дописаны: факт `Edited` о них (подсветка, предпросмотр, проверка).
-    Retext(Vec<PathBuf>),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// У проекта есть git: нет программы - окошко нехватки.
-    NeedGit,
     /// Открытая строка ввода одного из этих видов пересобирает свой список.
     RefreshPrompt(&'static [PromptKind]),
     /// Ветки origin сменились: открытый выбор ветки показывает их, выбор остаётся на той же.
@@ -403,10 +409,6 @@ pub(crate) enum Effect {
     /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
     /// сверяются.
     Resync,
-    /// Дописать текст во вкладку стенограммы.
-    Transcribe(PathBuf, String),
-    /// Сверить вкладку файла с диском.
-    Recheck(PathBuf),
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
     /// Список в панель файлов с фокусом клавиш.
@@ -453,14 +455,7 @@ impl App {
             Effect::Done(notice) => self.done(notice),
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
             Effect::Grep => self.grep_due(),
-            Effect::Retext(paths) => {
-                self.within(
-                    |parts| &mut parts.texts,
-                    |texts, fx| texts.announce(&paths, fx),
-                );
-            }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
                 if self.parts.prompt.asking(asks) {
                     self.refresh();
@@ -472,12 +467,6 @@ impl App {
                 self.sync();
             }
             Effect::SwitchProject(root) => self.switch_project(root),
-            Effect::Transcribe(script, text) => self.transcribe(&script, text),
-            Effect::Recheck(path) => {
-                if let Some(index) = self.parts.panes.index_of(&path) {
-                    self.recheck(index);
-                }
-            }
             Effect::Listed(hits) => {
                 self.offer(hits);
                 self.focus(true);

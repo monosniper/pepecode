@@ -2,7 +2,8 @@
 //! язык и сервер, кодировка и концы строк.
 
 use crate::{
-    app::{App, screen},
+    app::{App, component::Has, screen},
+    chat::Talk,
     chrome::status::{StatusLine, server_name},
     paint::Tone,
     text::{CountNoun, Phrase, Text, t},
@@ -25,7 +26,9 @@ impl App {
         let notice = self.status_notice();
         let link = (notice.as_ref()).is_some_and(|(text, _)| *text == crate::infra::guard::NOTICE);
         let mut line = StatusLine {
-            text: self.parts.talk.permit_line().unwrap_or_default(),
+            text: Has::<Talk>::part(&self.parts)
+                .permit_line()
+                .unwrap_or_default(),
             notice,
             link,
             job: self.job(),

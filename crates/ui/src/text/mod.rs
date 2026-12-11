@@ -147,6 +147,7 @@ pub enum Text {
     RunInTerminal,
     PackageNote,
     OwnInstallNote,
+    InstallerFailed,
     ClaudeSetupNote,
     ForVideo,
     ForGit,

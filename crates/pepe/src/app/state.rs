@@ -8,7 +8,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
 use crate::app::Proxy;
 use crate::{
-    chat::chats,
+    chat::Talk,
     config::settings,
     guard,
     paint::{self, Painter, Zone},
@@ -71,6 +71,7 @@ impl App {
                 lsp: Default::default(),
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
+                need: Default::default(),
                 chrome: crate::chrome::Chrome::new(),
                 popup: Default::default(),
                 files: Default::default(),
@@ -79,7 +80,7 @@ impl App {
                 prompt: Default::default(),
                 search: Default::default(),
                 viewers: Default::default(),
-                talk: chats::Talk::new(proxy.clone()),
+                talk: Talk::new(),
                 board: Default::default(),
                 mouse: Default::default(),
                 keymap: Default::default(),

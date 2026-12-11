@@ -15,7 +15,14 @@ use pepe_ui::git_status::GitStatuses;
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::{Effect, Event, Fx, VcsEvent, WindowOp},
-    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
+    chrome::{
+        busy::msg::BusyMsg,
+        need::{
+            Need,
+            msg::{NeedAnswer, NeedMsg, Purpose},
+        },
+        status::BackgroundWork,
+    },
     editor::texts::msg::Held,
     search::prompt::msg::{Hit, PromptKind},
 };
@@ -62,11 +69,13 @@ pub(crate) enum Git {
     ToggleBlame,
     /// Итог фонового вопроса git.
     Done(VcsEvent),
+    /// Ответ `Need` о программе git.
+    Answered(crate::app::ask::Ticket, crate::app::Answer),
 }
 
 impl crate::app::ask::Message for Git {
-    fn answered(_: crate::app::ask::Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: crate::app::ask::Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(Git::Answered(ticket, answer))
     }
 }
 
@@ -100,6 +109,35 @@ impl Vcs {
                 fx.redraw();
             }
             Git::Done(event) => self.done(event, fx),
+            Git::Answered(ticket, answer) => self.need_answered(ticket, answer, fx),
+        }
+    }
+
+    /// У проекта есть git: есть ли программа - вопрос `Need`; уже спрошено - ничего.
+    fn need_git(&mut self, fx: &mut Fx<Vcs>) {
+        if self.needing.asks().next().is_some() {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Need>();
+        self.needing.wait(ticket, ());
+        fx.to(NeedMsg::Lacking {
+            programs: vec!["git"],
+            purpose: Purpose::Git,
+            asker,
+        });
+    }
+
+    /// Ответ `Need` о git: поставлен - ветки перечитываются, всё на диске сверяется заново.
+    fn need_answered(
+        &mut self,
+        ticket: crate::app::ask::Ticket,
+        answer: crate::app::Answer,
+        fx: &mut Fx<Vcs>,
+    ) {
+        let installed = matches!(answer, crate::app::Answer::Need(need) if matches!(*need, NeedAnswer::Installed));
+        if self.needing.take(ticket).is_some() && installed {
+            self.heads(fx);
+            fx.push(Effect::Resync);
         }
     }
 }
@@ -117,7 +155,7 @@ impl Vcs {
             VcsEvent::Heads(head, locals, repo) => {
                 (self.head, self.local_names, self.repo) = (head, locals, repo);
                 if self.repo {
-                    fx.push(Effect::NeedGit);
+                    self.need_git(fx);
                 }
                 fx.push(Effect::RefreshPrompt(&[PromptKind::Checkout]));
                 fx.redraw();
@@ -483,13 +521,11 @@ pub(crate) struct Vcs {
     docs: HashMap<PathBuf, Held>,
     /// Авторы строк и изменённые строки открытых текстов.
     lines: HashMap<PathBuf, lines::Lines>,
+    /// Вопрос `Need` о программе git.
+    needing: crate::app::ask::Pending<()>,
 }
 
 impl Vcs {
-    pub(crate) fn repo(&self) -> bool {
-        self.repo
-    }
-
     /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.
     pub(crate) fn base(&self) -> Option<&str> {
         self.base.as_deref()

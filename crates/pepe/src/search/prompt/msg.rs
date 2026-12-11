@@ -43,10 +43,6 @@ impl Message for PromptMsg {
 pub(crate) enum PromptAnswer {
     /// Enter (`back` - с Shift); `picked` - выбранная строка списка.
     Typed {
-        #[expect(
-            dead_code,
-            reason = "набранное при Enter читают строки File, Grep - Т11б, Т12а"
-        )]
         text: String,
         #[expect(dead_code, reason = "выбор строки списка - Т12а")]
         picked: Option<Hit>,

@@ -160,12 +160,12 @@ pub struct TempDir(PathBuf);
 #[cfg(test)]
 impl TempDir {
     /// Пустой каталог `pepe-<name>-<процесс>-<номер>`: номер свой у каждого вызова, тесты идут
-    /// параллельно.
+    /// параллельно; номер одной длины - пути каталогов одного имени одной длины.
     pub fn new(name: &str) -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("pepe-{name}-{}-{number}", std::process::id()));
+            std::env::temp_dir().join(format!("pepe-{name}-{}-{number:06}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
 
