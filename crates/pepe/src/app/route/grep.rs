@@ -342,7 +342,10 @@ impl App {
             let (top, left) = (editor.top(), editor.left());
             let scroll = Command::Scroll(row - (rows / 3.0).floor() - top);
             for command in [scroll, Command::Shift(-left)] {
-                let _ = (self.parts.texts).run(command, ScrollAfter::Stay, None, &mut self.painter);
+                let run = |texts: &mut crate::editor::Texts, fx: &mut _| {
+                    texts.run(command, ScrollAfter::Stay, None, fx);
+                };
+                self.within(|parts| &mut parts.texts, run);
             }
         }
         self.redraw();
@@ -516,7 +519,11 @@ impl App {
                 .texts
                 .apply(self.parts.panes.get(index), Command::Replace(swaps))
             {
-                self.text_changed(index);
+                let path = [path];
+                self.within(
+                    |parts| &mut parts.texts,
+                    |texts, fx| texts.announce(&path, fx),
+                );
                 (count, files) = (count + swapped, files + 1);
             }
         }

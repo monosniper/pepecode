@@ -125,7 +125,7 @@ fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_gr
                 stop() {}\n    function own() {}\n}\n";
     let (dir, mut app, events) = project(1400, &["C.php"], &["C.php"], text);
     let command = crate::lsp::language_servers::tests::serving(&mut app, abilities());
-    app.sync_server(0);
+    crate::app::tests::opened(&mut app, 0);
     let fake = |file, name, interface, methods, supers, subs| Fake {
         file,
         name,

@@ -54,13 +54,21 @@ impl crate::app::Component for Viewers {
         msg.never()
     }
 
-    /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт.
+    /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт; новый
+    /// текст файла с предпросмотром - разбор заново.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Opened(doc) | crate::app::Fact::Edited { doc, .. } = fact
+            && self.preview_shown
+            && super::preview::has(&doc.path)
+        {
+            // мост: Т16в
+            fx.legacy("предпросмотр", |app| app.ask_preview());
+        }
         match fact {
             crate::app::Fact::Opened(doc) => self.read(doc.path.clone(), fx),
             crate::app::Fact::Resynced(state) => self.views.retain(|path, _| state.has(path)),

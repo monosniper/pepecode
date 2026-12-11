@@ -1,17 +1,11 @@
 //! Подсветка синтаксиса: фоновый поток разбирает текст файла целиком (tree-sitter) и отдаёт
 //! цвета по строкам. UI-поток деревьев разбора не видит.
 
-use std::{
-    cmp::Reverse,
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::mpsc::Sender,
-};
+use std::{cmp::Reverse, collections::HashMap, path::Path};
 
 use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 
-use crate::infra::proxy::Proxy;
 use crate::text::{Phrase, Text, t};
 
 mod own;
@@ -382,6 +376,7 @@ type Grammars = HashMap<Language, Result<Grammar, String>>;
 
 /// Место в тексте: строка и символ в ней.
 /// Итог разбора текста для окна.
+#[derive(Debug)]
 pub struct ParseResult {
     pub colors: Colors,
     pub folds: Folds,
@@ -517,22 +512,29 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
     spans
 }
 
-/// Запускает поток подсветки. Он берёт из очереди последнюю просьбу для каждого файла и отвечает
-/// путём, номером разобранного текста и цветами; грамматика языка готовится при первом его файле.
-pub fn start(proxy: Proxy<(PathBuf, u64, Result<ParseResult, String>)>) -> Sender<Request> {
-    let mut grammars = HashMap::new();
-    let same = |one: &Request, other: &Request| one.text.path() == other.text.path();
+/// Грамматики подсветки текстов: общие для всех потоков подсветки, каждая готовится при первом
+/// тексте на своём языке.
+static HIGHLIGHTING: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
 
-    crate::infra::work_queue::worker(
-        "подсветка",
-        move |all| crate::infra::work_queue::newest_first(all, same),
-        move |request: Request| {
-            let text = request.text.text();
-            let colored = colors(&mut grammars, request.language, text.as_bytes());
-            let path = request.text.path().to_owned();
-            proxy.send_event((path, request.text.revision(), colored))
-        },
+/// Цвета текста просьбы `request`; вызывать не из UI-потока.
+pub fn highlight(request: &Request) -> Result<ParseResult, String> {
+    let text = request.text.text();
+    let mut grammars = HIGHLIGHTING
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+
+    colors(
+        grammars.get_or_insert_with(HashMap::new),
+        request.language,
+        text.as_bytes(),
     )
+}
+
+/// Поставлены грамматики: подсветка готовит их заново, в том числе те, которых не было.
+pub fn forget_grammars() {
+    *HIGHLIGHTING
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = None;
 }
 
 /// Цвета строк текста `text` языка `language`, разобранного целиком (код подсказки сервера);

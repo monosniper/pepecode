@@ -3,6 +3,8 @@
 
 use std::{marker::PhantomData, path::PathBuf, sync::Arc};
 
+use pepe_core::Change;
+
 use pepe_ui::{
     paint::{FontBase, Painter, Target},
     picture::Picture,
@@ -69,6 +71,9 @@ impl Drop for Outlet {
 pub(crate) enum Fact {
     /// Текст открыт.
     Opened(Doc),
+    /// Текст сменился; `changes` - правки от номера прошлого факта о нём до нынешнего, пустые -
+    /// разрыв (перечитан, переехал, правок больше, чем помнит буфер).
+    Edited { doc: Doc, changes: Arc<[Change]> },
     /// Курсор, выделение и видимые строки показанного текста.
     #[expect(
         dead_code,
@@ -330,14 +335,10 @@ pub(crate) enum Effect {
     Busy(crate::chrome::busy::msg::BusyMsg),
     /// Спросить языковой сервер о слове под указателем.
     AskHover(crate::lang::hover::WordSpan),
-    /// Проверить файлы после затихшего набора.
-    CheckFiles(Vec<PathBuf>),
     /// Искать по проекту набранное в окошке.
     Grep,
-    /// Тексты стенограмм дописаны: подсветка, предпросмотр и проверка заново.
+    /// Тексты стенограмм дописаны: факт `Edited` о них (подсветка, предпросмотр, проверка).
     Retext(Vec<PathBuf>),
-    /// Пауза набора кончилась: текст файла - языковому серверу.
-    SendText(PathBuf),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
     /// У проекта есть git: нет программы - окошко нехватки.
@@ -403,16 +404,13 @@ impl App {
             Effect::Done(notice) => self.done(notice),
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
             Effect::AskHover(word) => self.ask_info(word),
-            Effect::CheckFiles(paths) => self.check_due(paths),
             Effect::Grep => self.grep_due(),
             Effect::Retext(paths) => {
-                for path in paths {
-                    if let Some(index) = self.parts.panes.index_of(&path) {
-                        self.text_changed(index);
-                    }
-                }
+                self.within(
+                    |parts| &mut parts.texts,
+                    |texts, fx| texts.announce(&paths, fx),
+                );
             }
-            Effect::SendText(path) => self.send_after_pause(&path),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
@@ -444,12 +442,11 @@ impl App {
                 |lang, _| lang.blame_asked(path, asked, revision, shown),
             ),
             Effect::Blamed(path, asked, lines) => {
-                let Some(index) = self.parts.panes.index_of(&path) else {
+                if self.parts.panes.index_of(&path).is_none() {
                     return Vec::new();
-                };
-                let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
+                }
                 let done = (self.parts.lang).attempt(|lang, fx| {
-                    if lang.blamed(asked, lines, buffer) {
+                    if lang.blamed(&path, asked, lines) {
                         fx.redraw();
                     }
                 });

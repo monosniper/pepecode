@@ -419,7 +419,7 @@ pub(crate) mod tests {
             .to_owned();
         app.parts.files.open_project(root.clone());
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        app.sync_server(0);
+        crate::app::tests::opened(&mut app, 0);
 
         (app, events, command, root)
     }

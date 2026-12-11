@@ -78,8 +78,7 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let language = self
-            .language(self.parts.panes.active())
+        let language = crate::frame::derive::language(&self.parts, self.parts.panes.active())
             .filter(|_| editor.buffer().is_supported());
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
@@ -121,8 +120,7 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return;
         };
-        let Some(language) = self
-            .language(self.parts.panes.active())
+        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -143,7 +141,8 @@ impl App {
         let Some(editor) = self.parts.texts.shown() else {
             return false;
         };
-        let Some(language) = self.language(self.parts.panes.active()) else {
+        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
+        else {
             return false;
         };
         let question = Question::at(editor, language, Kind::Complete, editor.cursor());
@@ -388,8 +387,7 @@ impl App {
         let (Some(word), Some(editor)) = (word, self.parts.texts.shown()) else {
             return;
         };
-        let Some(language) = self
-            .language(self.parts.panes.active())
+        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
             .filter(|_| editor.buffer().is_supported())
         else {
             return;
@@ -488,7 +486,7 @@ impl App {
         let root = self.parts.files.tree().root().to_owned();
         let steps = self.parts.lang.raise(path, &root);
         self.redraw();
-        let Some(language) = self.language(index) else {
+        let Some(language) = crate::frame::derive::language(&self.parts, index) else {
             return;
         };
         if !self.parts.texts[&self.parts.panes[index]]

@@ -91,10 +91,14 @@ impl App {
             return self.show_notice(Phrase::NoLongerText(&name).to_string());
         }
         log!("перечитан с диска {}", buffer.path().display());
+        let path = [buffer.path().to_owned()];
         self.parts
             .texts
             .apply(self.parts.panes.get(index), Command::Reload(buffer));
-        self.text_changed(index);
+        self.within(
+            |parts| &mut parts.texts,
+            |texts, fx| texts.announce(&path, fx),
+        );
         self.ask_blame(index);
         if settings::path().as_deref()
             == Some(self.parts.texts[&self.parts.panes[index]].buffer().path())
@@ -310,15 +314,18 @@ impl App {
             self.parts.viewers.forget(&path);
             self.parts.disk.forget(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
-            // заново из `text_changed`.
+            // заново по `Edited` нового пути.
             self.parts.lang.forget_checked_file(&path);
             self.remap_problems(&path);
-            self.parts.texts.retarget(&path, moved.clone());
+            let to = moved.clone();
+            let retarget = |texts: &mut crate::editor::Texts, fx: &mut _| {
+                texts.retarget(&path, to, fx);
+            };
+            self.within(|parts| &mut parts.texts, retarget);
             self.within(
                 |parts| &mut parts.panes,
                 |panes, fx| panes.retarget(index, moved, fx),
             );
-            self.text_changed(index);
             self.ask_blame(index);
             self.ask_diff(index);
         }
@@ -355,7 +362,8 @@ impl App {
             log!("записан {}", path.display());
             // Записанный текст и есть файл на диске: вопрос о нём снят.
             self.parts.disk.forget_disk(&path);
-            self.check_soon(index);
+            let checks = &self.parts.config.settings().checks;
+            (self.parts.lang).check_soon(checks, &path, std::time::Instant::now());
             // Ответы git о записанном файле и о проекте устарели, не дожидаясь слежки за диском.
             self.parts.review.stale(Some(std::slice::from_ref(&path)));
             self.git(Git::StatusSoon);

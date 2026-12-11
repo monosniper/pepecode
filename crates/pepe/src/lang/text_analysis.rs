@@ -3,17 +3,11 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use crate::editor::texts::msg::Held;
 use crate::lang::{
     semantic_tokens::Token,
-    syntax::{self, Colors, Contracts, Request},
+    syntax::{self, Colors, Contracts},
 };
-
-/// Поток подсветки, отвечающий событием `Highlighted`.
-pub(crate) fn highlighter(proxy: &crate::app::Proxy) -> std::sync::mpsc::Sender<Request> {
-    syntax::start(proxy.map(|(path, revision, colored)| {
-        crate::app::Event::Lang(crate::app::LangEvent::Highlighted(path, revision, colored))
-    }))
-}
 
 /// Поток цветов файлов без вкладки, отвечающий событием `FileColored`.
 pub(crate) fn piece_colorer(
@@ -104,16 +98,16 @@ impl TextFacts {
         had
     }
 
-    /// Цвета, токены и отметки строк едут вслед за правками текста `buffer`, сделанными после
-    /// их текста, до ответа о нём: строки ниже правки - вместе с ней, текст по краям правки -
-    /// с ним, у вставленного цвета и отметок нет. Неизвестные буферу правки оставляют их как
-    /// есть. Возвращает правки, по которым сдвинуты отметки строк.
-    pub(crate) fn follow(&mut self, buffer: &pepe_core::Buffer) -> Vec<pepe_core::Change> {
-        let revision = buffer.revision();
+    /// Цвета, токены и отметки строк едут вслед за правками текста копии `held`, сделанными
+    /// после их текста, до ответа о нём: строки ниже правки - вместе с ней, текст по краям
+    /// правки - с ним, у вставленного цвета и отметок нет. Правки, которых копия не помнит,
+    /// оставляют их как есть. Возвращает правки, по которым сдвинуты отметки строк.
+    pub(crate) fn follow(&mut self, held: &Held) -> Vec<pepe_core::Change> {
+        let (revision, lines) = (held.doc.revision, held.doc.snapshot.line_count());
         if let Some(plain) = self.plain.as_mut().filter(|_| self.plain_at != revision)
-            && let Some(changes) = buffer.changes_since(self.plain_at)
+            && let Some(changes) = held.since(self.plain_at)
         {
-            *plain = Arc::new(changes.fold(Vec::clone(plain), |colors, change| {
+            *plain = Arc::new(changes.iter().fold(Vec::clone(plain), |colors, change| {
                 shift_colors(&colors, change)
             }));
             self.plain_at = revision;
@@ -122,31 +116,33 @@ impl TextFacts {
             .tokens
             .as_mut()
             .filter(|known| known.revision != revision)
-            && let Some(changes) = buffer.changes_since(tokens.revision)
+            && let Some(changes) = held.since(tokens.revision)
         {
-            let shifted = changes.fold(tokens.tokens.to_vec(), |tokens, change| {
-                tokens
-                    .iter()
-                    .filter_map(|&token| shift_token(token, change))
-                    .collect()
-            });
+            let shifted = changes
+                .iter()
+                .fold(tokens.tokens.to_vec(), |tokens, change| {
+                    tokens
+                        .iter()
+                        .filter_map(|&token| shift_token(token, change))
+                        .collect()
+                });
             (tokens.tokens, tokens.revision) = (shifted.into(), revision);
-            tokens.lines = buffer.line_count();
+            tokens.lines = lines;
         }
         let moves = match self.marks_at.replace(revision) {
-            Some(at) => (buffer.changes_since(at).into_iter().flatten().copied()).collect(),
+            Some(at) => held.since(at).map(<[_]>::to_vec).unwrap_or_default(),
             None => Vec::new(),
         };
-        self.shift_marks(&moves, buffer.line_count());
+        self.shift_marks(&moves, lines);
 
         moves
     }
 
     /// Отметки строк `self`, найденные для текста с номером `revision`, сдвинутые до нынешнего
-    /// текста `buffer`.
-    pub(crate) fn caught_up(mut self, revision: u64, buffer: &pepe_core::Buffer) -> Self {
+    /// текста копии `held`.
+    pub(crate) fn caught_up(mut self, revision: u64, held: &Held) -> Self {
         self.marks_at = Some(revision);
-        self.follow(buffer);
+        self.follow(held);
 
         self
     }
@@ -357,6 +353,7 @@ mod tests {
     #[test]
     fn colors_below_an_edit_that_moves_lines_follow_their_text() {
         let (mut app, _events) = crate::app::tests::with_tab("follow.php", "<?php\n$a;\n$b;\n");
+        crate::app::tests::opened(&mut app, 0);
         let path = app.parts.panes[0].to_owned();
         let class = |line: usize| syntax::Class(line as u8);
         let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
@@ -384,7 +381,7 @@ mod tests {
         };
         let apply = |app: &mut App, command| {
             crate::app::tests::tab_mut(app, 0).apply(command);
-            app.text_changed(0);
+            crate::app::tests::edited(app, 0);
         };
         let place = |line, column| pepe_core::Command::Place {
             cursor: pepe_core::Cursor { line, column },
@@ -406,6 +403,7 @@ mod tests {
     fn line_marks_below_an_inserted_line_follow_their_text() {
         let source = "<?php\ninterface A\n{\n    function a();\n}\n";
         let (mut app, _events) = crate::app::tests::with_tab("marks.php", source);
+        crate::app::tests::opened(&mut app, 0);
         let path = app.parts.panes[0].to_owned();
         let at = |line, column| syntax::Place { line, column };
         let blame = Arc::new(crate::vcs::git::Blame {
@@ -446,7 +444,7 @@ mod tests {
         app.parts
             .texts
             .apply(app.parts.panes.get(0), pepe_core::Command::NewLine);
-        app.text_changed(0);
+        crate::app::tests::edited(&mut app, 0);
 
         let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert_eq!(*decor.foldable, [(3, 5)]);
@@ -470,7 +468,11 @@ mod tests {
             folds: vec![(2, 4)],
             contracts: vec![at(1, 10)],
         };
-        app.colored(path.clone(), old, Ok(parsed));
+        app.send(crate::lang::LangMsg::Highlighted(
+            path.clone(),
+            old,
+            Ok(parsed),
+        ));
         let known = &app.parts.lang.text_facts[&path];
         assert_eq!(
             (&*known.foldable, &*known.contracts),

@@ -1,9 +1,6 @@
 //! Маршрутизация к замечаниям: серверов и своих проверок, исправления.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 use lsp_types::{CodeAction, CodeActionOrCommand, PublishDiagnosticsParams, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
@@ -13,6 +10,7 @@ use crate::{
     app::App,
     chrome::menu::{Item, Kind as MenuKind, Menu},
     editor::commands::ScrollAfter,
+    frame::derive,
     lang::{
         checks,
         checks::CheckResults,
@@ -117,31 +115,6 @@ impl App {
 }
 
 impl App {
-    /// Текст вкладки `index` изменился или она открыта: проверка пойдёт, когда набор затихнет.
-    pub(crate) fn check_soon(&mut self, index: usize) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.get(index)) else {
-            return;
-        };
-        let path = editor.buffer().path();
-        (self.parts.lang).check_soon(&self.parts.config.settings().checks, path, Instant::now());
-    }
-
-    /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
-    /// текста из редактора.
-    pub(crate) fn check_due(&mut self, paths: Vec<PathBuf>) {
-        let targets: Vec<checks::Target> = (paths.into_iter())
-            .filter_map(|path| {
-                let editor =
-                    &self.parts.texts[&self.parts.panes[self.parts.panes.index_of(&path)?]];
-                let text = editor.is_dirty().then(|| editor.buffer().snapshot());
-                Some(checks::Target { path, text })
-            })
-            .collect();
-        if !targets.is_empty() {
-            self.run_checks(targets, false);
-        }
-    }
-
     /// Проверяет файлы области из настроек: изменённые в git (без git - правленые вкладки) или
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
@@ -197,8 +170,8 @@ impl App {
         else {
             return;
         };
-        let language =
-            (self.language(index)).filter(|&language| self.parts.lsp.fixes_offered(language));
+        let language = (derive::language(&self.parts, index))
+            .filter(|&language| self.parts.lsp.fixes_offered(language));
         let Some(language) = language else {
             return self.nav_tip(t(Text::NothingToFix));
         };
@@ -246,7 +219,7 @@ impl App {
         if let Some(edit) = &fix.action.edit {
             return self.apply_edit(&asking.0, asking.1, edit);
         }
-        if let Some(language) = self.language(self.parts.panes.active()) {
+        if let Some(language) = derive::language(&self.parts, self.parts.panes.active()) {
             self.parts
                 .lsp
                 .resolve_fix(language, fix.action, (asking.0, asking.1));

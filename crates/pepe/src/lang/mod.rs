@@ -20,4 +20,4 @@ mod state;
 pub(crate) mod syntax;
 pub(crate) mod text_analysis;
 
-pub(crate) use state::Lang;
+pub(crate) use state::{Lang, LangMsg};

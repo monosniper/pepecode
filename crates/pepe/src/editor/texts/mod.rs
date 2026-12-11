@@ -6,16 +6,17 @@ use std::{
     collections::HashMap,
     ops::{Index, IndexMut},
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
-use pepe_core::{Command, Editor, Encoding};
+use pepe_core::{Change, Command, Editor, Encoding};
 
 use crate::app::{Cx, Fact, Fx};
 use crate::editor::scroll::Scroller;
 use crate::guard::msg::GuardMsg;
 use crate::lang::syntax::Language;
-use msg::{Aim, Caret, CaretCause, How, Placement};
+use msg::{Aim, Caret, CaretCause, Doc, How, Placement};
 
 mod edit;
 pub(crate) mod msg;
@@ -61,6 +62,8 @@ pub(crate) struct Texts {
     last_caret: Option<Caret>,
     /// Какие языки включены в настройках - копия `Cx.settings` для языка `Doc`.
     languages: [bool; Language::MODULES.len()],
+    /// Номер текста в прошлом факте о нём (`Opened`, `Edited`): от него - правки `Edited`.
+    told: HashMap<PathBuf, u64>,
 }
 
 /// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
@@ -90,6 +93,7 @@ impl Default for Texts {
             reveal: None,
             last_caret: None,
             languages: [true; Language::MODULES.len()],
+            told: HashMap::new(),
         }
     }
 }
@@ -130,7 +134,7 @@ impl Texts {
         self.get(self.shown.as_deref()?)
     }
 
-    pub(crate) fn at_mut(&mut self, path: Option<&Path>) -> Option<&mut Editor> {
+    fn at_mut(&mut self, path: Option<&Path>) -> Option<&mut Editor> {
         self.get_mut(path?)
     }
 
@@ -164,6 +168,14 @@ impl Texts {
         path
     }
 
+    /// Текст `path` - держателям копий, как после открытия.
+    #[cfg(test)]
+    pub(crate) fn tell_opened(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let doc = self.doc(&self[path]);
+        self.told.insert(path.to_owned(), doc.revision);
+        fx.fact(Fact::Opened(doc));
+    }
+
     #[cfg(test)]
     pub(crate) fn put(&mut self, path: &Path, editor: Editor) {
         self[path] = editor;
@@ -176,14 +188,51 @@ impl Texts {
     }
 
     /// Файл текста `from` переехал в `to`: текст, прокрутка, которая его листала, и показ идут
-    /// за ним.
-    pub(crate) fn retarget(&mut self, from: &Path, to: PathBuf) {
+    /// за ним; `Edited` нового пути - разрывом (язык нового пути).
+    pub(crate) fn retarget(&mut self, from: &Path, to: PathBuf, fx: &mut Fx<Self>) {
         for path in [&mut self.scroll_target, &mut self.shown, &mut self.other] {
             if path.as_deref() == Some(from) {
                 *path = Some(to.clone());
             }
         }
-        self.apply(Some(from), Command::Retarget(to));
+        self.told.remove(from);
+        self.apply(Some(from), Command::Retarget(to.clone()));
+        self.announce(&[to], fx);
+    }
+
+    /// Тексты `paths`, сменившиеся с прошлого факта о них: `Edited` с правками от него.
+    pub(crate) fn announce(&mut self, paths: &[PathBuf], fx: &mut Fx<Self>) {
+        for path in paths {
+            let Some(editor) = self.get(path) else {
+                continue;
+            };
+            let (buffer, told) = (editor.buffer(), self.told.get(path).copied());
+            if told == Some(buffer.revision()) {
+                continue;
+            }
+            let changes = told.and_then(|told| buffer.changes_since(told));
+            let changes: Arc<[Change]> = changes.into_iter().flatten().copied().collect();
+            let doc = self.doc(editor);
+            self.told.insert(path.clone(), doc.revision);
+            fx.fact(Fact::Edited { doc, changes });
+        }
+    }
+
+    /// Открытый текст: язык - включённый в настройках язык файла.
+    fn doc(&self, editor: &Editor) -> Doc {
+        let buffer = editor.buffer();
+        let language = Language::of(buffer.path())
+            .filter(|language| self.languages.get(language.module()).copied() == Some(true));
+
+        Doc {
+            path: buffer.path().to_owned(),
+            revision: buffer.revision(),
+            snapshot: buffer.snapshot(),
+            language,
+            supported: buffer.is_supported(),
+            dirty: editor.is_dirty(),
+            encoding: buffer.encoding(),
+        }
     }
 
     pub(crate) fn any_dirty(&self) -> bool {
@@ -245,6 +294,7 @@ impl Texts {
         let Some(closed) = self.remove(path) else {
             return;
         };
+        self.told.remove(path);
         let dir = path.parent();
         let dir_still_open = self
             .iter()

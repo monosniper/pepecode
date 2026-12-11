@@ -634,6 +634,35 @@ pub(crate) mod tests {
         app.within(|parts| &mut parts.panes, |panes, fx| panes.push(path, fx));
     }
 
+    /// Текст вкладки `index` - держателям копий, как после открытия: `Opened`.
+    pub(crate) fn opened(app: &mut App, index: usize) {
+        let path = tab(app, index).buffer().path().to_owned();
+        app.within(
+            |parts| &mut parts.texts,
+            |texts, fx| texts.tell_opened(&path, fx),
+        );
+    }
+
+    /// Правки текста вкладки `index` мимо команды - держателям копий: `Edited`.
+    pub(crate) fn edited(app: &mut App, index: usize) {
+        let path = [tab(app, index).buffer().path().to_owned()];
+        app.within(
+            |parts| &mut parts.texts,
+            |texts, fx| texts.announce(&path, fx),
+        );
+    }
+
+    /// Ждёт цвета своего потока подсветки и отдаёт их `Lang`.
+    pub(crate) fn highlighted(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        let wait = std::time::Duration::from_secs(10);
+        while let Ok(event) = events.recv_timeout(wait) {
+            if let Event::Reply(msg @ Msg::Lang(crate::lang::LangMsg::Highlighted(..))) = event {
+                return app.send(msg);
+            }
+        }
+        panic!("нет цветов подсветки");
+    }
+
     /// Пользователь выбрал вкладку `index`, как щелчком.
     pub(crate) fn switch(app: &mut App, index: usize) {
         let path = app.parts.panes[index].to_owned();
@@ -670,7 +699,7 @@ pub(crate) mod tests {
         let (mut app, _events) = with_tab("shown.md", "# a");
         let path = app.parts.panes[0].to_owned();
         app.parts.viewers.set_preview(false);
-        app.text_changed(0);
+        opened(&mut app, 0);
         assert!(
             app.parts
                 .lang

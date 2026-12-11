@@ -1,9 +1,12 @@
 //! Сведения git о тексте файла: авторы строк и строки, изменённые от ревизии просмотра.
 //! Хранятся с остальным известным о тексте и сдвигаются вслед за правками.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use pepe_core::{Buffer, Editor};
+use pepe_core::Editor;
 
 use crate::{
     lang::{Lang, text_analysis::TextFacts},
@@ -21,11 +24,12 @@ impl Lang {
         }
     }
 
-    /// Ответ git о строках файла `path` с текстом `buffer` на вопрос номер `asked`; ответ на
-    /// прежний вопрос отбрасывается, ответ о тексте до правок сдвигается вслед за ними.
+    /// Ответ git о строках файла `path` на вопрос номер `asked`; ответ на прежний вопрос
+    /// отбрасывается, ответ о тексте до правок сдвигается вслед за ними по копии текста.
     /// `true` - авторы сменились.
-    pub(crate) fn blamed(&mut self, asked: u64, lines: git::Blames, buffer: &Buffer) -> bool {
-        let parsed = self.text_facts_entry(buffer.path().to_owned());
+    pub(crate) fn blamed(&mut self, path: &Path, asked: u64, lines: git::Blames) -> bool {
+        let held = self.docs.get(path);
+        let parsed = self.text_facts.entry(path.to_owned()).or_default();
         if parsed.blame_asked != asked {
             return false;
         }
@@ -36,7 +40,10 @@ impl Lang {
             blame: Some(Arc::new(if recorded { lines } else { Vec::new() })),
             ..TextFacts::default()
         };
-        parsed.blame = (fresh.caught_up(parsed.blame_text, buffer)).blame;
+        parsed.blame = match held {
+            Some(held) => fresh.caught_up(parsed.blame_text, held).blame,
+            None => fresh.blame,
+        };
 
         true
     }

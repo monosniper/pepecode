@@ -2,7 +2,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Instant,
 };
 
@@ -12,7 +12,8 @@ use serde_json::Value;
 use crate::{
     app::{App, Event, LspEvent, command},
     chrome::status::BackgroundWork,
-    lang::syntax::Language,
+    frame::derive,
+    lang::{LangMsg, syntax::Language},
     lsp,
     lsp::{
         Server,
@@ -23,38 +24,6 @@ use crate::{
     },
     text::{Phrase, Text, t},
 };
-
-impl App {
-    /// Сообщает готовому языковому серверу текст вкладки `index`, если он его не знает: в ответ
-    /// сервер присылает ошибки файла. Новый файл уходит сразу, правка открытого - после паузы
-    /// набора (`Servers::due`), вместе с вопросом о семантических токенах.
-    pub(crate) fn sync_server(&mut self, index: usize) {
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
-        if buffer.is_supported() && self.parts.lsp.sync(language, buffer) {
-            self.ask_inlays(index);
-        }
-    }
-
-    /// Пауза набора в файле `path` кончилась: сервер получает его текст, если ещё не знает,
-    /// и вопросы о семантических токенах и подсказках в коде.
-    pub(crate) fn send_after_pause(&mut self, path: &Path) {
-        let Some(index) = self.parts.panes.index_of(path) else {
-            return;
-        };
-        let Some(language) = self.language(index) else {
-            return;
-        };
-        if self.parts.lsp.send_paused(
-            language,
-            self.parts.texts[&self.parts.panes[index]].buffer(),
-        ) {
-            self.ask_inlays(index);
-        }
-    }
-}
 
 impl App {
     /// Открыт файл языка `language`: его языковой сервер по записи реестра готовится в фоновом
@@ -198,7 +167,7 @@ impl App {
     /// Запускает серверы языков открытых вкладок, которые ещё не запущены.
     pub(crate) fn start_servers_for_open_tabs(&mut self) {
         let open: HashSet<_> = (0..self.parts.panes.len())
-            .filter_map(|index| self.language(index))
+            .filter_map(|index| derive::language(&self.parts, index))
             .collect();
         open.into_iter()
             .for_each(|language| self.prepare_server(language));
@@ -249,7 +218,15 @@ impl App {
 impl App {
     /// Сообщение языкового сервера с номером запуска `id`: разобранный ответ - его месту.
     pub(crate) fn server_replied(&mut self, id: u64, message: Value) {
-        match command!(self.lsp, |lsp, _| lsp.reply(id, message)).flatten() {
+        let reply = command!(self.lsp, |lsp, fx| match lsp.reply(id, message) {
+            // Семантические токены - тексту разбора.
+            Some(Reply::Answer(Answer::Tokens(file, revision, tokens))) => {
+                fx.to(LangMsg::Tokens(file, revision, tokens));
+                None
+            }
+            other => other,
+        });
+        match reply.flatten() {
             Some(Reply::Diagnostics(params)) => self.diagnosed(id, params),
             Some(Reply::Progress) => self.redraw(),
             Some(Reply::Rested(ready)) => {
@@ -268,8 +245,13 @@ impl App {
         match answer {
             // Открытые файлы уходят серверу сразу: он присылает их ошибки.
             Answer::Started => {
-                (0..self.parts.panes.len()).for_each(|index| self.sync_server(index))
+                let served = command!(self.lsp, |lsp, _| lsp.serve_open()).unwrap_or_default();
+                let served: Vec<usize> = (served.iter())
+                    .filter_map(|path| self.parts.panes.index_of(path))
+                    .collect();
+                served.into_iter().for_each(|index| self.ask_inlays(index));
             }
+            Answer::Tokens(..) => {}
             Answer::Refused(failure) => {
                 self.rest();
                 let key = self.painter.key(pepe_ui::keys::Act::CodeDefinition);
@@ -284,7 +266,6 @@ impl App {
             }
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
             Answer::Info(asked, hover) => self.answered_info(asked, hover),
-            Answer::Tokens(file, revision, tokens) => self.tokens_arrived(file, revision, tokens),
             Answer::Symbols(file, revision, symbols) => {
                 self.answered_symbols(file, revision, symbols);
             }

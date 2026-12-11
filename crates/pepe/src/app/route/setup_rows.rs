@@ -41,11 +41,9 @@ impl App {
             .lsp
             .commands_changed(&before.servers, &after.servers);
         let retired = self.stop_unneeded(&after.languages);
+        // Выключенный язык теряет цвета, включённый разбирается (`Lang` на `Configured`) и
+        // получает свой сервер.
         let languages = before.languages != after.languages;
-        if languages {
-            // Выключенный язык теряет цвета, включённый разбирается и получает свой сервер.
-            (0..self.parts.panes.len()).for_each(|index| self.text_changed(index));
-        }
         if before.inlays != after.inlays {
             self.inlays_switched();
         }

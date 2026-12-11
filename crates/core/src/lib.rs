@@ -11,7 +11,7 @@ mod word;
 
 #[cfg(feature = "local-revisions")]
 pub use buffer::local_revisions;
-pub use buffer::{Buffer, Change, Cursor, LARGEST, Snapshot, Spot};
+pub use buffer::{Buffer, Change, Cursor, LARGEST, Snapshot, Spot, joined};
 pub use cells::TAB_WIDTH;
 pub use editor::{Command, Editor, Fold, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{Encoding, decode};

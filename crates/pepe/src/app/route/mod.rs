@@ -113,9 +113,6 @@ impl App {
                     }
                 },
             ),
-            LangEvent::Highlighted(path, revision, colored) => {
-                self.colored(path, revision, colored)
-            }
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }

@@ -1,10 +1,7 @@
 //! Запуск и остановка языковых серверов: команда языка, прогрев, перезапуск после смены
 //! настроек, закрытие файлов и простаивающих серверов.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 use lsp_types::{
     DidCloseTextDocumentParams, TextDocumentIdentifier, notification::DidCloseTextDocument,
@@ -16,11 +13,6 @@ use crate::lsp::{self};
 use pepe_core::Cursor;
 
 impl crate::lsp::language_servers::Servers {
-    /// Правка открытого файла `file` уйдёт серверу после паузы набора, к `at`.
-    pub(crate) fn send_later(&mut self, file: PathBuf, at: Instant) {
-        self.due.insert(file, at);
-    }
-
     /// Сервер модуля `module` готовится или ждёт Ctrl+B: открытие файла его не запускает.
     pub(crate) fn waits(&self, module: usize) -> bool {
         self.providing.contains(&module) || self.deferred_start.contains(&module)
@@ -109,6 +101,8 @@ impl crate::lsp::language_servers::Servers {
     /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла и
     /// читают его с диска, вопрос о нём отменяется.
     pub(crate) fn close_file(&mut self, file: &Path) {
+        self.docs.remove(file);
+        self.due.remove(file);
         for service in self.services.values_mut() {
             if service.opened.remove(file).is_some() {
                 let params = DidCloseTextDocumentParams {

@@ -1,19 +1,31 @@
-//! Команды известного о тексте: сдвиг вслед за правками, итоги разбора и предпросмотра,
-//! токены, подсказки в коде, докблоки, масштаб картинки предпросмотра. Текст вкладки приносит
-//! маршрутизатор аргументом.
+//! Известное о тексте: копии открытых текстов и сдвиг вслед за их правками, разбор у потока
+//! подсветки и его итоги, токены, подсказки в коде, докблоки, предпросмотр, масштаб картинки
+//! предпросмотра. Текст вкладки вне копий приносит маршрутизатор аргументом.
 
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{Buffer, Change, Inlay};
 
 use crate::{
+    app::{Cx, Fx},
+    chrome::notice::msg::NoticeMsg,
+    editor::texts::msg::{Doc, Held, TextsState},
     lang::{
-        Lang,
-        syntax::ParseResult,
+        Lang, LangMsg,
+        semantic_tokens::Token,
+        syntax::{self, Language, ParseResult, Request},
         text_analysis::{TextFacts, Tokens},
     },
     paint::{DocBlock, Zoom},
-    viewers::preview::{self, Preview},
+    text::{Text, t},
+    viewers::{
+        ViewKind,
+        preview::{self, Preview},
+    },
 };
 
 /// Что делать с предпросмотром нового текста.
@@ -28,14 +40,204 @@ pub(crate) enum PreviewAsk {
 }
 
 impl Lang {
-    /// Известное о тексте `buffer` едет вслед за его правками; возвращает сдвиги.
-    pub(crate) fn follow(&mut self, buffer: &Buffer) -> Vec<Change> {
-        self.text_facts_entry(buffer.path().to_owned())
-            .follow(buffer)
+    /// Копия открытого текста: разбор, проверка.
+    pub(super) fn taken(&mut self, doc: &Doc, cx: &Cx, fx: &mut Fx<Self>) {
+        self.docs.insert(doc.path.clone(), Held::new(doc.clone()));
+        self.changed(&doc.path, cx, fx);
+    }
+
+    /// Текст сменился: копия - новая (разрыв или новый путь - с нуля), известное едет за
+    /// правками `changes`, разбор и проверка - заново.
+    pub(super) fn edited(&mut self, doc: &Doc, changes: &[Change], cx: &Cx, fx: &mut Fx<Self>) {
+        match self.docs.get_mut(&doc.path) {
+            Some(held) => held.edited(doc, changes),
+            None => {
+                self.docs.insert(doc.path.clone(), Held::new(doc.clone()));
+            }
+        }
+        self.changed(&doc.path, cx, fx);
+    }
+
+    /// Повтор после сброса: копии сверяются с открытыми текстами - закрытые забыты, новые
+    /// взяты, другой номер - разрыв.
+    pub(super) fn resynced(&mut self, state: &TextsState, cx: &Cx, fx: &mut Fx<Self>) {
+        let gone: Vec<PathBuf> = (self.docs.keys())
+            .filter(|path| !state.has(path))
+            .cloned()
+            .collect();
+        for path in gone {
+            self.problems_closed(&path);
+            self.forget_file(&path);
+            fx.redraw();
+        }
+        for doc in state.docs.iter() {
+            match self.docs.get(&doc.path) {
+                None => self.taken(doc, cx, fx),
+                Some(held) if held.doc.revision != doc.revision => self.edited(doc, &[], cx, fx),
+                Some(_) => {}
+            }
+        }
+    }
+
+    /// Включённые языки сменились: язык копий заново, разбор - тоже.
+    pub(super) fn relanguage(&mut self, languages: &[bool], fx: &mut Fx<Self>) {
+        let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
+        for held in self.docs.values_mut() {
+            held.doc.language = Language::of(&held.doc.path)
+                .filter(|language| languages.get(language.module()).copied() == Some(true));
+        }
+        for path in paths {
+            self.highlight(&path, fx);
+        }
+    }
+
+    /// Текст копии `path` сменился: известное о нём едет за правками, текст - потоку
+    /// подсветки, проверка - когда набор затихнет.
+    fn changed(&mut self, path: &Path, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(held) = self
+            .docs
+            .get(path)
+            .filter(|_| ViewKind::of(path).edits_text())
+        else {
+            return;
+        };
+        let known = self.text_facts.entry(path.to_owned()).or_default();
+        let inlays = !known.inlays.list.is_empty();
+        let moves = known.follow(held);
+        let supported = held.doc.supported;
+        let problems = (self.problems.served.values()).any(|files| files.contains_key(path))
+            || self.checks.checked.contains_key(path);
+        if problems && !moves.is_empty() {
+            let path = path.to_owned();
+            // мост: Т10
+            fx.legacy("замечания едут", move |app| {
+                app.follow_problems(&path, &moves)
+            });
+        }
+        if inlays {
+            let path = path.to_owned();
+            // мост: Т9в
+            fx.legacy("подсказки в коде едут", move |app| {
+                if let Some(index) = app.parts.panes.index_of(&path) {
+                    app.show_inlays(index);
+                }
+            });
+        }
+        self.highlight(path, fx);
+        if supported {
+            self.check_soon(&cx.settings.checks, path, cx.now);
+        }
+    }
+
+    /// Текст копии `path` - своему потоку подсветки, если язык есть, текст не больше его
+    /// порога, а поток не разбирает этот файл (тогда - после ответа); без языка полученное
+    /// разбором снимается.
+    pub(super) fn highlight(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let Some(held) = self.docs.get(path) else {
+            return;
+        };
+        let Some(language) = held.doc.parsed_as() else {
+            self.asked.remove(path);
+            if self.forget_syntax(path) && self.shows(path) {
+                fx.redraw();
+            }
+            return;
+        };
+        if self.asked.contains_key(path) {
+            return;
+        }
+        let (revision, path) = (held.doc.revision, path.to_owned());
+        let request = Request {
+            language,
+            text: held.doc.snapshot.clone(),
+        };
+        self.asked.insert(path.clone(), revision);
+        let stopped = Err(t(Text::HighlightStopped).into());
+        let lost = LangMsg::Highlighted(path.clone(), revision, stopped);
+        let job = move || LangMsg::Highlighted(path, revision, syntax::highlight(&request));
+        fx.background("подсветка", job, lost);
+    }
+
+    /// Цвета текста `revision` файла `path` от потока подсветки: текста нет или язык выключен -
+    /// отброшены; копия помнит правки после него - цвета, свёртки и знаки интерфейсов догоняют
+    /// нынешний текст; текст с тех пор сменился - разбор заново.
+    pub(super) fn colored(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        colored: Result<ParseResult, String>,
+        fx: &mut Fx<Self>,
+    ) {
+        if self.asked.get(&path) == Some(&revision) {
+            self.asked.remove(&path);
+        }
+        let Some(held) = (self.docs.get(&path)).filter(|held| held.doc.parsed_as().is_some())
+        else {
+            return;
+        };
+        let stale = held.doc.revision != revision;
+        match colored {
+            Ok(parsed) if held.since(revision).is_some() => {
+                let ParseResult {
+                    colors,
+                    folds,
+                    contracts,
+                } = parsed;
+                let fresh = TextFacts {
+                    foldable: Arc::new(folds),
+                    contracts: Arc::new(contracts),
+                    ..TextFacts::default()
+                }
+                .caught_up(revision, held);
+                let known = self.text_facts.entry(path.clone()).or_default();
+                (known.foldable, known.contracts) = (fresh.foldable, fresh.contracts);
+                (known.plain, known.plain_at) = (Some(Arc::new(colors)), revision);
+                known.follow(held);
+            }
+            Ok(_) => {}
+            Err(error) => fx.to(NoticeMsg::Fail(error)),
+        }
+        if stale {
+            self.highlight(&path, fx);
+        }
+        if self.shows(&path) {
+            fx.redraw();
+        }
+    }
+
+    /// Семантические токены текста `revision` файла `path` от сервера: текста нет или язык
+    /// выключен - отброшены; иначе едут за правками до нынешнего текста.
+    pub(super) fn tokens(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        tokens: Vec<Token>,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(held) = (self.docs.get(&path)).filter(|held| held.doc.parsed_as().is_some())
+        else {
+            return;
+        };
+        let tokens = Tokens {
+            revision,
+            lines: held.doc.snapshot.line_count(),
+            tokens: tokens.into(),
+        };
+        let known = self.text_facts.entry(path.clone()).or_default();
+        known.tokens = Some(tokens);
+        known.follow(held);
+        if self.shows(&path) {
+            fx.redraw();
+        }
+    }
+
+    /// Текст `path` показан в одной из панелей.
+    fn shows(&self, path: &Path) -> bool {
+        self.shown.0.as_deref() == Some(path) || self.shown.1.as_deref() == Some(path)
     }
 
     /// Полученное разбором файла `path` снимается; `true` - было что снять.
-    pub(crate) fn forget_syntax(&mut self, path: &std::path::Path) -> bool {
+    fn forget_syntax(&mut self, path: &Path) -> bool {
         (self.text_facts.get_mut(path)).is_some_and(TextFacts::forget_syntax)
     }
 
@@ -58,30 +260,6 @@ impl Lang {
     pub(crate) fn previewed(&mut self, path: PathBuf, ready: Preview) {
         let known = self.text_facts_entry(path);
         known.preview = Some(preview::keep_last(known.preview.as_ref(), ready));
-    }
-
-    /// Разбор текста `revision` файла `buffer` готов: сворачиваемое, контракты и цвета
-    /// догоняют нынешний текст.
-    pub(crate) fn colored(&mut self, buffer: &Buffer, revision: u64, parsed: ParseResult) {
-        let ParseResult {
-            colors,
-            folds,
-            contracts,
-        } = parsed;
-        let fresh = TextFacts {
-            foldable: Arc::new(folds),
-            contracts: Arc::new(contracts),
-            ..TextFacts::default()
-        }
-        .caught_up(revision, buffer);
-        let known = self.text_facts_entry(buffer.path().to_owned());
-        (known.foldable, known.contracts) = (fresh.foldable, fresh.contracts);
-        (known.plain, known.plain_at) = (Some(Arc::new(colors)), revision);
-    }
-
-    /// Семантические токены файла `path` от сервера.
-    pub(crate) fn tokens_arrived(&mut self, path: PathBuf, tokens: Tokens) {
-        self.text_facts_entry(path).tokens = Some(tokens);
     }
 
     /// О подсказках строк `seen` текста `revision` файла `file` уже спросили.
