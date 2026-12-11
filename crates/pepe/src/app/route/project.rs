@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::{
     app::{App, Event, ProjectEvent},
     project::{
-        session::{Resume, SaveTiming, encodings, session_name, wraps},
+        session::{Resume, SaveTiming, resume, session_name},
         welcome,
     },
     text::Phrase,
@@ -137,37 +137,7 @@ impl App {
         proxy.spawn(move || {
             let text = crate::infra::util::read_regular(&session, crate::infra::util::STATE);
             let text = text.unwrap_or_default();
-            let of = |kind: &str| {
-                let paths = (text.split(|&byte| byte == b'\n'))
-                    .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
-
-                paths
-                    .map(|path| PathBuf::from(crate::platform::os_str(path)))
-                    .collect::<Vec<_>>()
-            };
-            // Файл, которого с прошлого сеанса не стало, не открывается.
-            let exist = |kind| of(kind).into_iter().filter(|path| path.is_file()).collect();
-            let share = (text.split(|&byte| byte == b'\n'))
-                .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
-                .find_map(|share| share.trim().parse().ok());
-            let hidden = text
-                .split(|&byte| byte == b'\n')
-                .any(|line| line == b"hidden");
-            let encodings = encodings(&text);
-            let wraps = wraps(&text);
-            let places = crate::project::places::places(&text);
-            Event::Project(ProjectEvent::SessionRead(Resume {
-                dirs: of("dir"),
-                tabs: exist("tab"),
-                sides: exist("side"),
-                shown: of("shown").pop(),
-                other: of("other").pop(),
-                share,
-                hidden,
-                encodings,
-                wraps,
-                places,
-            }))
+            Event::Project(ProjectEvent::SessionRead(resume(&text)))
         });
     }
 

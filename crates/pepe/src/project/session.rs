@@ -111,6 +111,43 @@ pub struct Resume {
     pub(crate) places: Vec<(PathBuf, Placement)>,
 }
 
+/// Прошлый сеанс проекта из текста его файла; файлы, которых с прошлого сеанса не стало, не
+/// открываются.
+pub(crate) fn resume(text: &[u8]) -> Resume {
+    let of = |kind: &str| {
+        let paths = (text.split(|&byte| byte == b'\n'))
+            .filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
+
+        paths
+            .map(|path| PathBuf::from(crate::platform::os_str(path)))
+            .collect::<Vec<_>>()
+    };
+    // Файл, которого с прошлого сеанса не стало, не открывается.
+    let exist = |kind| of(kind).into_iter().filter(|path| path.is_file()).collect();
+    let share = (text.split(|&byte| byte == b'\n'))
+        .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
+        .find_map(|share| share.trim().parse().ok());
+    let hidden = text
+        .split(|&byte| byte == b'\n')
+        .any(|line| line == b"hidden");
+    let encodings = encodings(text);
+    let wraps = wraps(text);
+    let places = crate::project::places::places(text);
+
+    Resume {
+        dirs: of("dir"),
+        tabs: exist("tab"),
+        sides: exist("side"),
+        shown: of("shown").pop(),
+        other: of("other").pop(),
+        share,
+        hidden,
+        encodings,
+        wraps,
+        places,
+    }
+}
+
 /// Сеанс: чтение и запись сохранённого, недавние проекты и выбор проекта.
 #[derive(Debug)]
 pub(crate) struct Session {

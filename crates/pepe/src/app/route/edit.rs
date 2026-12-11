@@ -365,7 +365,7 @@ impl App {
     pub(crate) fn screen(&self) -> Option<Screen> {
         let screen = self.surface.as_ref().map(|surface| surface.window().into());
         #[cfg(test)]
-        let screen = screen.or(self.split.screen);
+        let screen = (screen.or(self.split.screen)).or_else(crate::app::harness::layout_screen);
 
         screen
     }

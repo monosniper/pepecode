@@ -1,9 +1,9 @@
 //! Список компонентов.
 
 macro_rules! components {
-    ($($vis:vis $field:ident: $part:ident),* $(,)?) => {
+    ($($(#[$on:meta])* $vis:vis $field:ident: $part:ident),* $(,)?) => {
         pub(crate) struct Parts {
-            $($vis $field: $part),*
+            $($(#[$on])* $vis $field: $part),*
         }
     };
 }
@@ -37,5 +37,8 @@ components!(
     pub(crate) talk: Talk,
     pub(crate) board: Board,
     pub(crate) mouse: Mouse,
-    pub(crate) keymap: Keymap
+    pub(crate) keymap: Keymap,
+    // Подложенный компонент обвязки сценариев - не из списка.
+    #[cfg(test)]
+    probe: Probe
 );
