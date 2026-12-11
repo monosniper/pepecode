@@ -34,7 +34,7 @@ use crate::{
 };
 
 /// Что пришло от сервера.
-pub(crate) enum Reply {
+pub(super) enum Reply {
     /// Сменилась подпись хода индексации.
     Progress,
     /// Сменилась работа сервера; `true` - первый скан закончился.
@@ -44,7 +44,7 @@ pub(crate) enum Reply {
 }
 
 /// Ответ сервера на запрос редактора: файл, номер его текста и разобранный итог.
-pub(crate) enum Answer {
+pub(super) enum Answer {
     /// Сервер готов: открытые файлы уходят ему.
     Started,
     /// Сервер не начал работу: он остановлен и ждёт Ctrl+B.
@@ -71,7 +71,7 @@ pub(crate) enum Answer {
 impl Servers {
     /// Сообщение `message` сервера с номером запуска `id`; `None` - показывать нечего. Ответ на
     /// вопрос по билету уходит спросившему сразу.
-    pub(crate) fn reply(
+    pub(super) fn message(
         &mut self,
         id: u64,
         mut message: Value,

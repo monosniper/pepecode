@@ -23,7 +23,6 @@ impl App {
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
             self.parts.lsp.close_file(&path);
-            self.rest();
             self.parts.parse.forget_file(&path);
             self.send(DiagMsg::Moved(path.clone()));
             self.parts.hints.forget_file(&path);

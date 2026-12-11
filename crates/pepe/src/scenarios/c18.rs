@@ -2,7 +2,7 @@
 //! потоком; переход на ветку - `VcsMsg::Prompt(Checkout)` -> строка у `Prompt` по вопросу и список
 //! веток (`PromptMsg::Offer`) по ответам потоков веток и текущей ветки; Enter - ответ `Typed` ->
 //! поток `git checkout` -> `Fact::Resync` (дерево перечитывается, `Disk` сверяет открытые с
-//! диском; ответы серверов - мост Т7а).
+//! диском, ответы серверов устаревают у `Servers`).
 
 #[cfg(test)]
 mod tests {
@@ -21,7 +21,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
@@ -38,13 +37,11 @@ mod tests {
       - fact(Texts, "Caret")
       - spawn(Vcs, "авторы строк")
     - legacy("указатель")
-  - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Vcs, "Done")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("ответы серверов устарели")
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
   - to(Vcs, Prompt, "Ask")
@@ -70,7 +67,6 @@ mod tests {
   - fact(Vcs, "Resync")
     - spawn(Files, "чтение каталогов")
     - spawn(Disk, "сверка с диском")
-  - legacy("ответы серверов устарели")
   - to(Vcs, Notice, "Done")
 "#;
 
