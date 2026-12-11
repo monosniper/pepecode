@@ -1,7 +1,9 @@
-//! Состояние языка текста: что известно о тексте открытых файлов, очередь разбора, замечания
-//! и свои проверки, подсказка у слова, переходы к определениям, кэш фраз дополнения.
+//! Состояние языка текста: копии открытых текстов, что известно о них, разбор у потоков
+//! подсветки, замечания и свои проверки, подсказка у слова, переходы к определениям, кэш фраз
+//! дополнения; вход - сообщения и факты.
 
-use crate::app::ask::Never;
+use crate::app::ask::{Message, Never, Ticket};
+use crate::app::{Cx, Fact, Fx};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -9,22 +11,43 @@ use std::{
     time::Instant,
 };
 
+use crate::editor::texts::msg::Held;
 use crate::lang::{
-    checks::Checks,
+    checks::{Checks, Target},
     code_nav::Definitions,
     completion::PhraseCache,
     hover::{HoverState, Info, WordSpan},
     problems::{Problem, ProblemLines, Problems, Tip, Underlines},
-    syntax::{Colors, Language, Request, pieces},
+    semantic_tokens::Token,
+    syntax::{Colors, Language, ParseResult, pieces},
     text_analysis::TextFacts,
 };
 
+/// Сообщение `Lang`: ответы о тексте файла с номером.
+#[derive(Debug)]
+pub(crate) enum LangMsg {
+    /// Цвета от своего потока подсветки либо текст ошибки.
+    Highlighted(PathBuf, u64, Result<ParseResult, String>),
+    /// Семантические токены от `Servers`.
+    Tokens(PathBuf, u64, Vec<Token>),
+}
+
+impl Message for LangMsg {
+    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Lang {
+    /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`).
+    pub(super) docs: HashMap<PathBuf, Held>,
+    /// Показанные тексты - копия `Shown`: с клавишами и в другой панели.
+    pub(super) shown: (Option<PathBuf>, Option<PathBuf>),
+    /// Номер текста, который разбирает поток подсветки файла: следующий разбор - после ответа.
+    pub(super) asked: HashMap<PathBuf, u64>,
     /// Что известно о тексте открытых файлов из подсветки и сервера.
     pub(super) text_facts: HashMap<PathBuf, TextFacts>,
-    /// Очередь потока подсветки синтаксиса; `None`, когда поток остановился.
-    pub(super) syntax: Option<Sender<Request>>,
     /// Очередь потока цветов файлов без вкладки для кусков их кода.
     pub(super) pieces: Sender<pieces::Ask>,
     /// Замечания своих проверок и очередь проверок.
@@ -44,10 +67,12 @@ pub(crate) struct Lang {
 }
 
 impl Lang {
-    pub(crate) fn new(syntax: Sender<Request>, pieces: Sender<pieces::Ask>) -> Self {
+    pub(crate) fn new(pieces: Sender<pieces::Ask>) -> Self {
         Self {
+            docs: HashMap::new(),
+            shown: (None, None),
+            asked: HashMap::new(),
             text_facts: HashMap::new(),
-            syntax: Some(syntax),
             pieces,
             checks: Checks::default(),
             problems: Problems::default(),
@@ -164,31 +189,23 @@ impl Lang {
         }
     }
 
-    /// Потоки подсветки и цветов кусков - новые (поставлены грамматики).
-    pub(crate) fn restart_parsing(&mut self, syntax: Sender<Request>, pieces: Sender<pieces::Ask>) {
-        (self.syntax, self.pieces) = (Some(syntax), pieces);
-    }
-
-    /// Текст - потоку подсветки; `false` - поток завершён паникой (она уже в логе): новые
-    /// просьбы не шлются, а прежние цвета и знаки снимаются, иначе разошлись бы с текстом.
-    pub(crate) fn parse(&mut self, request: Request) -> bool {
-        let Some(syntax) = self.syntax.as_ref() else {
-            return true;
-        };
-        if syntax.send(request).is_ok() {
-            return true;
+    /// Поставлены грамматики: поток цветов кусков - новый `pieces`, подсветка готовит
+    /// грамматики заново, тексты подсвечиваются снова.
+    pub(crate) fn restart(&mut self, pieces: Sender<pieces::Ask>, fx: &mut Fx<Self>) {
+        self.pieces = pieces;
+        crate::lang::syntax::forget_grammars();
+        self.asked.clear();
+        let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
+        for path in paths {
+            self.highlight(&path, fx);
         }
-        self.syntax = None;
-        self.text_facts.values_mut().for_each(|parsed| {
-            parsed.forget_syntax();
-        });
-
-        false
     }
 
-    /// Вкладки файла `path` больше нет: всё известное о его тексте забывается. Замечания своих
-    /// проверок остаются: они о файле на диске.
+    /// Вкладки файла `path` больше нет: копия и всё известное о его тексте забываются.
+    /// Замечания своих проверок остаются: они о файле на диске.
     pub(crate) fn forget_file(&mut self, path: &Path) {
+        self.docs.remove(path);
+        self.asked.remove(path);
         self.text_facts.remove(path);
         self.defs.hierarchy.forget_file(path);
         self.problems.underlined.remove(path);
@@ -206,24 +223,35 @@ const NAV_HINT_DEADLINE: &str = "подсказка о переходе";
 
 impl crate::app::Component for Lang {
     const PART: crate::app::Part = crate::app::Part::Lang;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = LangMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
+        match msg {
+            LangMsg::Highlighted(path, revision, colored) => {
+                self.colored(path, revision, colored, fx);
+            }
+            LangMsg::Tokens(path, revision, tokens) => self.tokens(path, revision, tokens, fx),
+        }
     }
 
-    /// Закрытый текст: всё известное о нём забыто, замечания сервера о нём сняты.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        if let crate::app::Fact::Closed { path, .. } = fact {
-            self.problems_closed(path);
-            self.forget_file(path);
-            fx.redraw();
+    /// Копии текстов и показа; закрытый текст: всё известное о нём забыто, замечания сервера о
+    /// нём сняты; сменились включённые языки - разбор заново.
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        match fact {
+            Fact::Opened(doc) => self.taken(doc, cx, fx),
+            Fact::Edited { doc, changes } => self.edited(doc, changes, cx, fx),
+            Fact::Resynced(state) => self.resynced(state, cx, fx),
+            Fact::Closed { path, .. } => {
+                self.problems_closed(path);
+                self.forget_file(path);
+                fx.redraw();
+            }
+            Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
+            Fact::Configured(settings, diff) if diff.languages => {
+                self.relanguage(&settings.languages, fx);
+            }
+            _ => {}
         }
     }
 
@@ -257,8 +285,19 @@ impl crate::app::Component for Lang {
             fx.push(crate::app::Effect::AskHover(word));
         }
         let (due, _) = self.checks.take_due(now);
-        if !due.is_empty() {
-            fx.push(crate::app::Effect::CheckFiles(due));
+        let targets: Vec<Target> = (due.into_iter())
+            .filter_map(|path| {
+                let doc = &self.docs.get(&path)?.doc;
+                let text = doc.dirty.then(|| doc.snapshot.clone());
+
+                Some(Target { path, text })
+            })
+            .collect();
+        if !targets.is_empty() {
+            // мост: Т10
+            fx.legacy("проверка", move |app| {
+                app.run_checks(targets, false)
+            });
         }
         if (self.defs.nav_hint.as_ref()).is_some_and(|told| told.until <= now) {
             self.defs.nav_hint = None;
@@ -266,9 +305,12 @@ impl crate::app::Component for Lang {
         }
     }
 
-    /// Подсказки у слова, о переходе и параметров гаснут; известное о тексте остаётся.
+    /// Подсказки у слова, о переходе и параметров гаснут, копии текстов и разборы забыты
+    /// (`Resynced` вернёт копии, тексты разберутся заново); известное о тексте остаётся.
     fn reset_after_panic(&mut self) {
         self.hint = Default::default();
         (self.defs.nav_hint, self.signature) = (None, None);
+        self.docs.clear();
+        self.asked.clear();
     }
 }

@@ -1,7 +1,10 @@
 //! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте, подсказки в коде,
 //! достройка исправления. Текст вкладки приносит маршрутизатор аргументом.
 
-use std::{ops::Range, path::Path, time::Instant};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use lsp_types::{
     CodeAction, DocumentSymbolParams, InlayHintParams, PartialResultParams, Position,
@@ -15,52 +18,22 @@ use lsp_types::{
 };
 use pepe_core::Buffer;
 
-use super::{
-    Kind, PendingRequest, Question, Servers, TYPING,
-    questions::{ask_symbols, ask_tokens, send},
-    sync::send_text,
-};
+use super::{Kind, PendingRequest, Question, Servers, questions::send};
 use crate::{
     lang::{code_nav::Step, syntax::Language},
     lsp,
 };
 
 impl Servers {
-    /// Готовый сервер языка `language` получает текст `buffer`, если его не знает: новый файл
-    /// уходит сразу, правка открытого - после паузы набора. `false` - сервера нет.
-    pub(crate) fn sync(&mut self, language: Language, buffer: &Buffer) -> bool {
-        let Some(service) = self.ready(language, false) else {
-            return false;
-        };
-        let (file, revision) = (buffer.path(), buffer.revision());
-        match service.opened.get(file) {
-            Some(&(known, _)) if known == revision => {}
-            Some(_) => self.send_later(file.to_owned(), Instant::now() + TYPING),
-            None => {
-                send_text(service, file.to_owned(), language, buffer.snapshot(), None);
-                ask_tokens(service, file, revision);
-                ask_symbols(service, file, revision);
-            }
-        }
+    /// Сервер запущен: копии открытых текстов уходят готовым серверам сразу - в ответ они
+    /// присылают ошибки файлов. Возвращает файлы, чей нынешний текст сервер знает.
+    pub(crate) fn serve_open(&mut self) -> Vec<PathBuf> {
+        let paths: Vec<PathBuf> = self.docs.keys().cloned().collect();
 
-        true
-    }
-
-    /// Пауза набора в тексте `buffer` кончилась: сервер получает его, если ещё не знает, и
-    /// вопросы о семантических токенах и структуре. `false` - сервера нет.
-    pub(crate) fn send_paused(&mut self, language: Language, buffer: &Buffer) -> bool {
-        let Some(service) = self.ready(language, false) else {
-            return false;
-        };
-        let (path, revision) = (buffer.path(), buffer.revision());
-        if service.opened.get(path).map(|&(known, _)| known) != Some(revision) {
-            let text = buffer.snapshot();
-            send_text(service, path.to_owned(), language, text, Some(buffer));
-        }
-        ask_tokens(service, path, revision);
-        ask_symbols(service, path, revision);
-
-        true
+        paths
+            .into_iter()
+            .filter(|path| self.sync(path, None))
+            .collect()
     }
 
     /// Вопрос `question` о тексте `buffer` готовому серверу его языка (`scan` - и закончившему

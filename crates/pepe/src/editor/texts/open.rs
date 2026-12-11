@@ -21,10 +21,9 @@ use crate::editor::panes::msg::{Keys, PanesMsg};
 use crate::editor::texts::{Opening, Texts, msg};
 use crate::files::disk::msg::{DiskMsg, Stamp, stamp};
 use crate::history::msg::HistoryMsg;
-use crate::lang::syntax::Language;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
-use msg::{Aim, CaretCause, Doc, How, Placement, TextsMsg, TextsState};
+use msg::{Aim, CaretCause, How, Placement, TextsMsg, TextsState};
 
 impl Texts {
     /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору
@@ -136,6 +135,7 @@ impl Texts {
             self.reveal = Some((path.clone(), aim.center));
         }
         let doc = self.doc(&self[path.as_path()]);
+        self.told.insert(path.clone(), doc.revision);
         self.fresh = Some((path.clone(), doc.revision, at));
         fx.fact(Fact::Opened(doc));
         fx.to(PanesMsg::Put {
@@ -148,20 +148,16 @@ impl Texts {
         self.opened(path, cx, fx);
     }
 
-    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - разбору, git, замечаниям,
+    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
     /// грамматике и серверу языка, предпросмотру поиска, чату стенограммы; вкладки сеанса.
     fn opened(&mut self, path: PathBuf, cx: &Cx, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
-        let (one, two) = (path.clone(), path.clone());
-        // мост: Т3а
-        fx.legacy("разбор", move |app| {
-            if let Some(index) = at(app, &one) {
-                app.text_changed(index);
-            }
-        });
+        let language =
+            |app: &crate::app::App, index| crate::frame::derive::language(&app.parts, index);
+        let one = path.clone();
         // мост: Т13
         fx.legacy("авторы и изменения", move |app| {
-            if let Some(index) = at(app, &two) {
+            if let Some(index) = at(app, &one) {
                 app.ask_blame(index);
                 app.ask_diff(index);
             }
@@ -172,13 +168,13 @@ impl Texts {
         let (one, two) = (path.clone(), path.clone());
         // мост: Т7б
         fx.legacy("грамматика", move |app| {
-            if let Some(language) = at(app, &one).and_then(|index| app.language(index)) {
+            if let Some(language) = at(app, &one).and_then(|index| language(app, index)) {
                 app.need_grammar(language);
             }
         });
         // мост: Т7а
         fx.legacy("сервер языка", move |app| {
-            if let Some(language) = at(app, &two).and_then(|index| app.language(index)) {
+            if let Some(language) = at(app, &two).and_then(|index| language(app, index)) {
                 app.prepare_server(language);
             }
         });
@@ -233,12 +229,7 @@ impl Texts {
             return;
         }
         if self.replace_text(&path, text) {
-            // мост: Т3а
-            fx.legacy("разбор", move |app| {
-                if let Some(index) = app.parts.panes.index_of(&path) {
-                    app.text_changed(index);
-                }
-            });
+            self.announce(&[path], fx);
             fx.redraw();
         }
     }
@@ -372,21 +363,21 @@ impl Texts {
         )));
     }
 
-    /// Открытый текст: язык - включённый в настройках язык файла.
-    fn doc(&self, editor: &Editor) -> Doc {
-        let buffer = editor.buffer();
-        let language = Language::of(buffer.path())
-            .filter(|language| self.languages.get(language.module()).copied() == Some(true));
+    /// Текст `path` целиком заменяется на `text`, курсор - в начало; `false` - файл не текста.
+    fn replace_text(&mut self, path: &Path, text: String) -> bool {
+        let Some(editor) = (self.get_mut(path)).filter(|editor| editor.buffer().is_supported())
+        else {
+            return false;
+        };
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert(text));
+        let cursor = Cursor { line: 0, column: 0 };
+        editor.apply(Command::Place {
+            cursor,
+            select: false,
+        });
 
-        Doc {
-            path: buffer.path().to_owned(),
-            revision: buffer.revision(),
-            snapshot: buffer.snapshot(),
-            language,
-            supported: buffer.is_supported(),
-            dirty: editor.is_dirty(),
-            encoding: buffer.encoding(),
-        }
+        true
     }
 }
 

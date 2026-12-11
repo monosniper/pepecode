@@ -9,7 +9,7 @@ use lsp_types::{
     TextDocumentSyncCapability, TextDocumentSyncKind, VersionedTextDocumentIdentifier,
     notification::{DidChangeTextDocument, DidOpenTextDocument},
 };
-use pepe_core::{Buffer, Snapshot, Spot};
+use pepe_core::{Change, Snapshot, Spot};
 
 use super::Service;
 use crate::{lang::syntax::Language, lsp};
@@ -58,18 +58,18 @@ fn position(spot: Spot, units: PositionEncoding) -> Position {
     Position::new(spot.line as u32, character as u32)
 }
 
-/// Правка для `didChange` от текста `known` до снимка `text` буфера `buffer` одним диапазоном
-/// в единицах `units`; `None` - при любом сомнении: сервер не принимает диапазоны, снимок не
-/// нынешний текст буфера, буфер не помнит правок (перечитан с диска) или их слишком много.
+/// Правка для `didChange` от текста `known` до снимка `text` одним диапазоном в единицах
+/// `units`; `joined(known, most)` - правки от `known` до снимка одной правкой, не больше `most`.
+/// `None` - при любом сомнении: сервер не принимает диапазоны, правки не известны (текст
+/// перечитан с диска) или их слишком много.
 fn ranged(
     units: Option<PositionEncoding>,
     known: u64,
     text: &Snapshot,
-    buffer: Option<&Buffer>,
+    joined: impl FnOnce(u64, usize) -> Option<Change>,
 ) -> Option<TextDocumentContentChangeEvent> {
     let units = units?;
-    let buffer = buffer.filter(|buffer| buffer.revision() == text.revision())?;
-    let change = buffer.joined_since(known, MOST_CHANGES)?;
+    let change = joined(known, MOST_CHANGES)?;
     let inserted = text.between(change.start, change.new_end);
     if inserted.len() > MOST_INSERTED {
         return None;
@@ -87,13 +87,13 @@ fn ranged(
 }
 
 /// Отправляет серверу текст файла `file` из снимка `text`: открывает файл у сервера или сообщает
-/// правку - диапазоном по правкам буфера `buffer`, если можно, иначе всем текстом.
+/// правку - диапазоном по правкам `joined` (как у `ranged`), если можно, иначе всем текстом.
 pub(crate) fn send_text(
     service: &mut Service,
     file: PathBuf,
     language: Language,
     text: Snapshot,
-    buffer: Option<&Buffer>,
+    joined: impl FnOnce(u64, usize) -> Option<Change>,
 ) {
     let address = lsp::uri(&file);
     let revision = text.revision();
@@ -101,7 +101,7 @@ pub(crate) fn send_text(
         Some((known, version)) => {
             service.opened.insert(file, (revision, version + 1));
             let sync = service.abilities.sync;
-            let (change, text) = match ranged(sync, known, &text, buffer) {
+            let (change, text) = match ranged(sync, known, &text, joined) {
                 Some(change) => (change, None),
                 None => {
                     let whole = TextDocumentContentChangeEvent {
@@ -134,7 +134,14 @@ pub(crate) fn send_text(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::{Command, Cursor, Editor};
+    use pepe_core::{Buffer, Command, Cursor, Editor};
+
+    /// Правки буфера `buffer`, если снимок `text` - его нынешний текст.
+    fn of(buffer: Option<&Buffer>, text: &Snapshot) -> impl FnOnce(u64, usize) -> Option<Change> {
+        let buffer = buffer.filter(|buffer| buffer.revision() == text.revision());
+
+        move |known, most| buffer?.joined_since(known, most)
+    }
 
     /// Текст `text` после правки `change` с позициями в единицах `units`.
     fn applied(
@@ -194,7 +201,8 @@ mod tests {
                 }
                 let buffer = editor.buffer();
                 let snapshot = buffer.snapshot();
-                let change = ranged(Some(units), known, &snapshot, Some(buffer)).unwrap();
+                let change =
+                    ranged(Some(units), known, &snapshot, of(Some(buffer), &snapshot)).unwrap();
                 assert_eq!(
                     applied(old, &change, units),
                     snapshot.text(),
@@ -216,20 +224,36 @@ mod tests {
         let buffer = editor.buffer();
         let now = buffer.snapshot();
         let units = Some(PositionEncoding::Utf16);
-        assert!(ranged(units, known, &now, Some(buffer)).is_some());
-        assert_eq!(ranged(None, known, &now, Some(buffer)), None);
-        assert_eq!(ranged(units, known, &now, None), None);
-        assert_eq!(ranged(units, known, &before, Some(buffer)), None);
+        assert!(ranged(units, known, &now, of(Some(buffer), &now)).is_some());
+        assert_eq!(ranged(None, known, &now, of(Some(buffer), &now)), None);
+        assert_eq!(ranged(units, known, &now, of(None, &now)), None);
+        assert_eq!(
+            ranged(units, known, &before, of(Some(buffer), &before)),
+            None
+        );
         // Перечитанный с диска текст правок не помнит.
         let reread = Buffer::open(&path).unwrap();
         assert_eq!(
-            ranged(units, known, &reread.snapshot(), Some(&reread)),
+            ranged(
+                units,
+                known,
+                &reread.snapshot(),
+                of(Some(&reread), &reread.snapshot())
+            ),
             None
         );
         let big = "я".repeat(MOST_INSERTED);
         editor.apply(Command::Insert(big));
         let buffer = editor.buffer();
-        assert_eq!(ranged(units, known, &buffer.snapshot(), Some(buffer)), None);
+        assert_eq!(
+            ranged(
+                units,
+                known,
+                &buffer.snapshot(),
+                of(Some(buffer), &buffer.snapshot())
+            ),
+            None
+        );
     }
 
     /// `textDocumentSync` - число или `TextDocumentSyncOptions`, `positionEncoding` - любая

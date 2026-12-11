@@ -2,7 +2,7 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Cursor, Editor, Encoding, Snapshot};
+use pepe_core::{Buffer, Change, Cursor, Editor, Encoding, Snapshot};
 
 use crate::app::ask::{Message, Ticket};
 use crate::files::disk::msg::Stamp;
@@ -138,11 +138,7 @@ impl How {
 
 /// Открытый текст: путь, номер, снимок, язык (`lang::detect`), текст ли, есть ли правки,
 /// кодировка.
-#[expect(
-    dead_code,
-    reason = "снимок, язык и правки читают Parse, Diag, Servers, Vcs, Disk (Т3а, Т4а)"
-)]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Doc {
     pub(crate) path: PathBuf,
     pub(crate) revision: u64,
@@ -150,7 +146,60 @@ pub(crate) struct Doc {
     pub(crate) language: Option<Language>,
     pub(crate) supported: bool,
     pub(crate) dirty: bool,
+    #[expect(dead_code, reason = "кодировку читает Disk (Т4а)")]
     pub(crate) encoding: Encoding,
+}
+
+impl Doc {
+    /// Язык, которым разбирается текст: язык файла, если текст не больше его порога.
+    pub(crate) fn parsed_as(&self) -> Option<Language> {
+        (self.language).filter(|language| self.snapshot.len_bytes() <= language.limit())
+    }
+}
+
+/// Сколько последних правок помнит копия текста у держателя.
+const KEPT: usize = 4096;
+
+/// Копия открытого текста у держателя (3.5): `Doc` последнего факта о нём и последние правки
+/// до него - по ним держатель сдвигает известное о прежних номерах текста.
+#[derive(Debug)]
+pub(crate) struct Held {
+    pub(crate) doc: Doc,
+    changes: Vec<Change>,
+}
+
+impl Held {
+    pub(crate) fn new(doc: Doc) -> Self {
+        Held {
+            doc,
+            changes: Vec::new(),
+        }
+    }
+
+    /// Факт `Edited`: копия - новая, правки `changes` продолжают помнящиеся; не продолжают
+    /// (разрыв: пустые или от другого номера) - помнящиеся забыты.
+    pub(crate) fn edited(&mut self, doc: &Doc, changes: &[Change]) {
+        match changes.first() {
+            Some(first) if first.from == self.doc.revision => {
+                self.changes.extend_from_slice(changes);
+                let over = self.changes.len().saturating_sub(KEPT);
+                self.changes.drain(..over);
+            }
+            _ => self.changes.clear(),
+        }
+        self.doc = doc.clone();
+    }
+
+    /// Правки по порядку от текста с номером `revision` до нынешнего; `None` - копия их не
+    /// помнит.
+    pub(crate) fn since(&self, revision: u64) -> Option<&[Change]> {
+        if revision == self.doc.revision {
+            return Some(&[]);
+        }
+        let at = (self.changes.iter()).position(|change| change.from == revision)?;
+
+        Some(&self.changes[at..])
+    }
 }
 
 /// Все открытые тексты и курсор показанного: повтор после сброса.

@@ -1,12 +1,12 @@
-//! Команды текстам: команда показанному тексту с ведением области просмотра за курсором, место
-//! прошлого открытия, замена и дописывание текста, снимки несохранённых правок. Раскладку и
-//! `Painter` приносит маршрутизатор.
+//! Команды текстам: команда показанному тексту с ведением области просмотра за курсором,
+//! дописывание текста, снимки несохранённых правок. Раскладку приносит маршрутизатор.
 
 use std::{path::Path, time::Instant};
 
 use pepe_core::{Command, Editor, Snapshot};
 
 use crate::{
+    app::Fx,
     editor::{
         commands::{ScrollAfter, follow_cursor, reveal},
         texts::Texts,
@@ -23,18 +23,19 @@ pub(crate) struct Applied {
     pub(crate) edited: bool,
 }
 
-/// Область текста для ведения за курсором: масштаб, ширина в пикселях, строк на страницу.
-pub(crate) type Room = (f32, usize, usize);
+/// Область текста для ведения за курсором: масштаб, ширина в пикселях, строк на страницу,
+/// ширина символа.
+pub(crate) type Room = (f32, usize, usize, f32);
 
 impl Texts {
     /// Команда `command` показанному тексту; область просмотра ведётся за курсором по `follow`
-    /// в области `room` (`None` - окна нет, вид не следует).
+    /// в области `room` (`None` - окна нет, вид не следует); сменился текст - `Edited`.
     pub(crate) fn run(
         &mut self,
         command: Command,
         follow: ScrollAfter,
         room: Option<Room>,
-        painter: &mut paint::Painter,
+        fx: &mut Fx<Self>,
     ) -> Applied {
         let shown = self.shown.clone();
         let Some(editor) = self.at_mut(shown.as_deref()) else {
@@ -44,7 +45,7 @@ impl Texts {
         let changed = editor.apply(command);
         let moved = editor.cursor() != caret;
         let edited = editor.state() != before;
-        let page = room.map_or(1, |(_, _, page)| page);
+        let page = room.map_or(1, |(_, _, page, _)| page);
         let shift = |editor: &Editor, glide| {
             follow_cursor(
                 editor.row_at(editor.cursor()) as f64,
@@ -67,8 +68,8 @@ impl Texts {
         };
         // По горизонтали область просмотра встаёт к курсору сразу.
         let slid = match room {
-            Some((scale, width, _)) if !matches!(follow, ScrollAfter::Stay) => {
-                let columns = painter.text_columns(width, scale, editor);
+            Some((scale, width, _, cell)) if !matches!(follow, ScrollAfter::Stay) => {
+                let columns = paint::text_columns(width, scale, cell, editor);
                 let column = paint::cursor_column(editor);
                 let shift = reveal(column, column + 1.0, editor.left(), columns);
 
@@ -79,29 +80,15 @@ impl Texts {
         if let Some(shift) = glide {
             self.glide_by(shift, Instant::now());
         }
+        if let Some(path) = shown.filter(|_| edited) {
+            self.announce(&[path], fx);
+        }
 
         Applied {
             changed: changed || scrolled || slid,
             moved,
             edited,
         }
-    }
-
-    /// Текст `path` целиком заменяется на `text`, курсор - в начало; `false` - файл не текста.
-    pub(crate) fn replace_text(&mut self, path: &Path, text: String) -> bool {
-        let Some(editor) = (self.get_mut(path)).filter(|editor| editor.buffer().is_supported())
-        else {
-            return false;
-        };
-        editor.apply(Command::SelectAll);
-        editor.apply(Command::Insert(text));
-        let cursor = pepe_core::Cursor { line: 0, column: 0 };
-        editor.apply(Command::Place {
-            cursor,
-            select: false,
-        });
-
-        true
     }
 
     /// Текст `text` дописывается в конец текста `path`; у показанного (`page` - строк на

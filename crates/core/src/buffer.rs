@@ -341,19 +341,7 @@ impl Buffer {
     /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
     /// `most`.
     pub fn joined_since(&self, revision: u64, most: usize) -> Option<Change> {
-        let mut changes = self.changes_since(revision)?;
-        let first = *changes.next()?;
-        let mut count = 1;
-        let mut joined = first;
-        for change in changes {
-            count += 1;
-            if count > most {
-                return None;
-            }
-            joined = join(joined, change);
-        }
-
-        Some(joined)
+        joined(self.changes_since(revision)?, most)
     }
 
     /// Номер текста: меняется с каждой правкой, в том числе с каждой набранной буквой, и не
@@ -361,6 +349,21 @@ impl Buffer {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+}
+
+/// Правки `changes` по порядку одной правкой: от первого затронутого места до последнего.
+/// `None` - правок нет или их больше `most`.
+pub fn joined<'a>(changes: impl IntoIterator<Item = &'a Change>, most: usize) -> Option<Change> {
+    let mut changes = changes.into_iter();
+    let mut joined = *changes.next()?;
+    for (count, change) in (2..).zip(changes) {
+        if count > most {
+            return None;
+        }
+        joined = join(joined, change);
+    }
+
+    Some(joined)
 }
 
 /// Порядок мест в тексте.
@@ -427,7 +430,9 @@ impl std::fmt::Debug for Buffer {
     }
 }
 
-/// Снимок текста: читается вне UI-потока, пока редактор правит свой текст дальше.
+/// Снимок текста: читается вне UI-потока, пока редактор правит свой текст дальше. Копия -
+/// клон `Rope`, без копирования текста.
+#[derive(Clone)]
 pub struct Snapshot {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,
@@ -469,6 +474,16 @@ impl Snapshot {
 
     pub fn encoding(&self) -> Encoding {
         self.encoding
+    }
+
+    /// Размер текста в байтах.
+    pub fn len_bytes(&self) -> usize {
+        self.text.len_bytes()
+    }
+
+    /// Число строк, как `Buffer::line_count`.
+    pub fn line_count(&self) -> usize {
+        self.text.len_lines()
     }
 
     pub fn text(&self) -> String {

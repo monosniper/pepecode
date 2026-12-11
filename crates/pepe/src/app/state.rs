@@ -63,7 +63,6 @@ impl App {
                 busy: Slot::new(Default::default()),
                 notice: Slot::new(Default::default()),
                 lang: Slot::new(crate::lang::Lang::new(
-                    crate::lang::text_analysis::highlighter(&proxy),
                     crate::lang::text_analysis::piece_colorer(&proxy),
                 )),
                 lsp: Slot::new(Default::default()),

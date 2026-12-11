@@ -333,7 +333,6 @@ mod tests {
 
     #[test]
     fn found_lines_take_colors_of_a_clean_tab_at_once_and_of_the_file_on_disk_otherwise() {
-        use crate::app::LangEvent;
         let dir = crate::infra::util::TempDir::new("grep-colors");
         let (open, closed) = (dir.join("open.php"), dir.join("closed.rs"));
         std::fs::write(&open, "<?php\n/*\n * $a\n */\n").unwrap();
@@ -341,13 +340,8 @@ mod tests {
         let (mut app, events) = crate::app::tests::headless();
         let buffer = pepe_core::Buffer::open(&open).unwrap();
         crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
-        app.text_changed(0);
-        while let Ok(event) = events.recv_timeout(Duration::from_secs(10)) {
-            if let Event::Lang(event @ LangEvent::Highlighted(..)) = event {
-                app.on_lang(event);
-                break;
-            }
-        }
+        crate::app::tests::opened(&mut app, 0);
+        crate::app::tests::highlighted(&mut app, &events);
         let found = |app: &mut App| {
             let lines = vec![
                 scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
@@ -390,7 +384,7 @@ mod tests {
         // Строка над комментарием во вкладке: её строки разошлись с диском, где искал поиск.
         crate::app::tests::tab_mut(&mut app, 0)
             .apply(pepe_core::Command::Insert("$b = 1;\n".into()));
-        app.text_changed(0);
+        crate::app::tests::edited(&mut app, 0);
         found(&mut app);
         assert!(app.parts.search.grep.lines[0].colors.is_empty());
         while app.parts.search.grep.lines[0].colors.is_empty() {

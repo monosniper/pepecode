@@ -20,53 +20,19 @@ use crate::{
             shifted, trigger,
         },
         facts::PreviewAsk,
-        syntax,
-        syntax::{Language, Request},
-        text_analysis::{Tokens, highlighter, piece_colorer},
+        syntax::Language,
+        text_analysis::piece_colorer,
     },
     text::{Text, t},
     viewers::ViewKind,
 };
 
 impl App {
-    /// Поставлены грамматики: поток подсветки начинается заново (прежний помнит грамматики,
-    /// которых не было), вкладки подсвечиваются снова.
+    /// Поставлены грамматики: подсветка начинается заново (прежняя помнит грамматики, которых
+    /// не было), тексты подсвечиваются снова.
     pub(crate) fn restart_highlighting(&mut self) {
-        (self.parts.lang).restart_parsing(highlighter(&self.proxy), piece_colorer(&self.proxy));
-        for index in 0..self.parts.panes.len() {
-            self.highlight(index);
-        }
-    }
-
-    /// Язык, которым подсвечивается вкладка `index`: он включён в настройках, а файл не больше
-    /// порога.
-    pub(crate) fn language(&self, index: usize) -> Option<Language> {
-        derive::language(&self.parts, index)
-    }
-
-    /// Текст вкладки `index` новый (открыт, изменён, перечитан): он уходит в предпросмотр,
-    /// потоку подсветки (цвета приходят событием `Highlighted`; файл выключенного языка и файл
-    /// больше порога остаются без цветов), языковому серверу и на проверку.
-    pub(crate) fn text_changed(&mut self, index: usize) {
-        if !ViewKind::of(self.parts.texts[&self.parts.panes[index]].buffer().path()).edits_text() {
-            return;
-        }
-        self.follow_text(index);
-        self.ask_preview();
-        self.highlight(index);
-        self.sync_server(index);
-        self.check_soon(index);
-    }
-
-    /// Всё известное о тексте вкладки `index` по номерам строк (цвета, токены, знаки у номеров,
-    /// замечания, авторы, изменённые строки, подсказки в коде) едет вслед за правками до ответов
-    /// о нём.
-    pub(crate) fn follow_text(&mut self, index: usize) {
-        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
-        let path = buffer.path().to_owned();
-        let moves = self.parts.lang.follow(buffer);
-        self.follow_problems(&path, &moves);
-        self.show_inlays(index);
+        let pieces = piece_colorer(&self.proxy);
+        self.within(|parts| &mut parts.lang, |lang, fx| lang.restart(pieces, fx));
     }
 
     /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
@@ -100,84 +66,6 @@ impl App {
         }
         self.redraw();
     }
-
-    /// Текст вкладки `index` уходит потоку подсветки; без языка снимается всё полученное
-    /// разбором.
-    pub(crate) fn highlight(&mut self, index: usize) {
-        let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
-        let Some(language) = self.language(index) else {
-            let had = self.parts.lang.forget_syntax(buffer.path());
-            if had && index == self.parts.panes.active() {
-                self.redraw();
-            }
-            return;
-        };
-        let text = buffer.snapshot();
-        if !self.parts.lang.parse(Request { language, text }) {
-            self.fail(t(Text::HighlightStopped).into());
-        }
-    }
-
-    /// Цвета подсветки файла `path` для текста с номером `revision`. Ответ для текста, уже
-    /// изменённого, тоже применяется со сдвигом вслед за правками: за ним идёт ответ для
-    /// нынешнего.
-    pub(crate) fn colored(
-        &mut self,
-        path: PathBuf,
-        revision: u64,
-        colored: Result<syntax::ParseResult, String>,
-    ) {
-        // Вкладку закрыли, язык выключили или файл перерос порог, пока текст разбирался.
-        let Some(index) = self
-            .parts
-            .panes
-            .index_of(&path)
-            .filter(|&index| self.language(index).is_some())
-        else {
-            return;
-        };
-        match colored {
-            Ok(parsed) => {
-                self.parts.lang.colored(
-                    self.parts.texts[&self.parts.panes[index]].buffer(),
-                    revision,
-                    parsed,
-                );
-                self.follow_text(index);
-                if index == self.parts.panes.active() {
-                    self.redraw();
-                }
-            }
-            Err(error) => self.fail(error),
-        }
-    }
-
-    /// Семантические токены файла `file` с номером текста `revision` пришли от сервера.
-    pub(crate) fn tokens_arrived(
-        &mut self,
-        file: PathBuf,
-        revision: u64,
-        tokens: Vec<crate::lang::semantic_tokens::Token>,
-    ) {
-        let Some(index) =
-            (self.parts.panes.index_of(&file)).filter(|&index| self.language(index).is_some())
-        else {
-            return;
-        };
-        let lines = self.parts.texts[&self.parts.panes[index]]
-            .buffer()
-            .line_count();
-        let tokens = Tokens {
-            revision,
-            lines,
-            tokens: tokens.into(),
-        };
-        self.parts.lang.tokens_arrived(file, tokens);
-        self.follow_text(index);
-        if index == self.parts.panes.active() {
-            self.redraw();
-        }
-    }
 }
 
 impl App {
@@ -204,8 +92,7 @@ impl App {
         let cursor = editor.cursor();
         let typing = TypedPrefix::of(editor);
         let (before, prefix) = (&typing.before, &typing.prefix);
-        let dot =
-            self.language(self.parts.panes.active()) != Some(crate::lang::syntax::Language::Php);
+        let dot = derive::language(&self.parts, self.parts.panes.active()) != Some(Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(before, typed, dot));
         // Ввод без слова перед курсором и без знака обращения к члену список закрывает.
         if prefix.is_empty() && !triggered || typed.is_none() && !open {

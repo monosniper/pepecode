@@ -40,7 +40,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
     };
     let colored = |app: &App| {
         (0..app.parts.panes.len())
-            .filter(|&index| app.language(index).is_some())
+            .filter(|&index| crate::frame::derive::language(&app.parts, index).is_some())
             .all(|index| {
                 let path = app.parts.texts[&app.parts.panes[index]].buffer().path();
                 (app.parts.lang.text_facts(path)).is_some_and(|known| known.plain.is_some())
@@ -52,7 +52,7 @@ fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
             .recv_timeout(left)
             .expect("фоновая работа не закончилась")
         {
-            Event::Reply(msg @ Msg::Files(_)) => app.send(msg),
+            Event::Reply(msg @ (Msg::Files(_) | Msg::Lang(_))) => app.send(msg),
             Event::Lang(event) => app.on_lang(event),
             _ => {}
         }
@@ -98,7 +98,8 @@ fn screenshot() {
             &mut app,
             Editor::new(Buffer::open(&root.join(name)).unwrap()),
         );
-        app.text_changed(app.parts.panes.len() - 1);
+        let last = app.parts.panes.len() - 1;
+        crate::app::tests::opened(&mut app, last);
     }
     app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
     let shown = app.parts.panes.index_of(&root.join(TABS[0])).unwrap();

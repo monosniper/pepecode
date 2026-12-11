@@ -178,7 +178,7 @@ impl App {
     pub(crate) fn needs_surveyed(&mut self) {
         self.need_git();
         let open: HashSet<Language> = (0..self.parts.panes.len())
-            .filter_map(|index| self.language(index))
+            .filter_map(|index| crate::frame::derive::language(&self.parts, index))
             .collect();
         for language in open {
             self.need_grammar(language);

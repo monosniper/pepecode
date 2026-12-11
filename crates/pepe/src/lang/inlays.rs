@@ -69,6 +69,7 @@ mod tests {
     #[test]
     fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
         let (mut app, _events) = with_tab("inlays.php", "<?php\nf($a, '😀', $b);\n");
+        crate::app::tests::opened(&mut app, 0);
         let file = app.parts.panes[0].to_owned();
         let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});

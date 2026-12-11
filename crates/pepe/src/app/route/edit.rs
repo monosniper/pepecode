@@ -12,7 +12,7 @@ use winit::{
 };
 
 use crate::{
-    app::{App, screen},
+    app::{App, command, screen},
     editor::{
         commands::{ScrollAfter, slide},
         panes::msg::{PanesMsg, Pick},
@@ -77,16 +77,15 @@ impl App {
         self.parts.blink.restart();
         let room = window.map(|window| {
             let width = view.map_or(pane(&self.parts, window).width, |view| view.1);
-            (scale(&self.parts, window), width, page)
+            let scale = scale(&self.parts, window);
+            (scale, width, page, self.painter.cell_width(scale))
         });
-        let applied = (self.parts.texts).run(command, follow, room, &mut self.painter);
-        if let Some(window) = window
-            && (applied.changed || noticed)
-        {
-            window.request_redraw();
+        let applied = command!(self.texts, |texts, fx| texts.run(command, follow, room, fx));
+        let applied = applied.unwrap_or_default();
+        if applied.changed || noticed {
+            self.redraw();
         }
         if applied.edited {
-            self.text_changed(self.parts.panes.active());
             self.find_edited();
         }
         if applied.edited || applied.moved {

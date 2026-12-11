@@ -69,12 +69,14 @@ pub(crate) fn send(service: &mut Service, question: Question, buffer: Option<&pe
     let revision = question.revision;
     let known = service.opened.get(&question.file).map(|(known, _)| *known);
     if known != Some(revision) {
+        let buffer = buffer.filter(|buffer| buffer.revision() == revision);
+        let joined = |known, most| buffer?.joined_since(known, most);
         send_text(
             service,
             question.file.clone(),
             question.language,
             question.text,
-            buffer,
+            joined,
         );
     }
     let (line, character) = question.position;

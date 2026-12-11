@@ -5,16 +5,18 @@
 use crate::app::ask::Never;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Change, Cursor, Snapshot};
 
 use crate::text::{Text, t};
 use crate::{
+    app::{Cx, Fact, Fx},
     chrome::busy::msg::{BackgroundWork, BusyMsg},
+    editor::texts::msg::{Doc, Held},
     lang::syntax::Language,
     lsp::{self, Server},
 };
@@ -316,6 +318,8 @@ pub(crate) struct Servers {
     deferred_places: Option<(Places, Spot, Cursor, (PathBuf, u64))>,
     /// Файлы с правкой, которая уйдёт серверу после паузы набора, и срок паузы.
     due: HashMap<PathBuf, Instant>,
+    /// Копии открытых текстов (`Opened`, `Edited`, `Resynced`): из них текст - серверам.
+    docs: HashMap<PathBuf, Held>,
 }
 
 impl Servers {
@@ -330,6 +334,52 @@ impl Servers {
     /// скан проекта.
     fn ready(&mut self, language: Language, scan: bool) -> Option<&mut Service> {
         (self.of(language)).filter(|service| service.ready && !(scan && service.scanning()))
+    }
+
+    /// Копия - новая (`changes` - `None`) или после правок `changes`.
+    fn held(&mut self, doc: &Doc, changes: Option<&[Change]>) {
+        match (self.docs.get_mut(&doc.path), changes) {
+            (Some(held), Some(changes)) => held.edited(doc, changes),
+            _ => {
+                self.docs.insert(doc.path.clone(), Held::new(doc.clone()));
+            }
+        }
+    }
+
+    /// Копия `path` - готовому серверу её языка, если он её не знает: новый для него файл -
+    /// сразу, с вопросами о семантических токенах и структуре; правка открытого (`now` - момент
+    /// правки) - после паузы набора, по её концу (`now` - `None`) - сразу. `true` - сервер знает
+    /// нынешний текст.
+    fn sync(&mut self, path: &Path, now: Option<Instant>) -> bool {
+        let Some(held) = self.docs.get(path).filter(|held| held.doc.supported) else {
+            return false;
+        };
+        let Some(language) = held.doc.parsed_as() else {
+            return false;
+        };
+        let command = self.provided.get(&language.module());
+        let service = command.and_then(|command| self.services.get_mut(command));
+        let Some(service) = service.filter(|service| service.ready) else {
+            return false;
+        };
+        let (revision, known) = (held.doc.revision, service.opened.get(path).map(|at| at.0));
+        match (known, now) {
+            (Some(known), Some(_)) if known == revision => return true,
+            (Some(_), Some(now)) => {
+                self.due.insert(path.to_owned(), now + TYPING);
+                return false;
+            }
+            _ => {}
+        }
+        if known != Some(revision) {
+            let joined = |known, most| pepe_core::joined(held.since(known)?, most);
+            let text = held.doc.snapshot.clone();
+            send_text(service, path.to_owned(), language, text, joined);
+        }
+        questions::ask_tokens(service, path, revision);
+        questions::ask_symbols(service, path, revision);
+
+        true
     }
 
     /// Команда сервера модуля `module`, найденная или поставленная; пустая - сервера нет.
@@ -577,28 +627,54 @@ impl crate::app::Component for Servers {
         msg.never()
     }
 
-    /// Закрытый текст: серверы забывают его и читают файл с диска, вопрос о нём снят;
-    /// сменилось, чем заняты серверы, - подпись в строке статуса.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
+    /// Копии текстов: новый или правленый текст - серверу; закрытый - серверы забывают его и
+    /// читают файл с диска, вопрос о нём снят; сменилось, чем заняты серверы, - подпись в
+    /// строке статуса.
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         let was = self.activity();
+        let mut synced = Vec::new();
         match fact {
-            crate::app::Fact::Closed { path, .. } => self.close_file(path),
-            crate::app::Fact::Resynced(state) => {
+            Fact::Opened(doc) => {
+                self.held(doc, None);
+                synced.push(doc.path.clone());
+            }
+            Fact::Edited { doc, changes } => {
+                self.held(doc, Some(changes));
+                synced.push(doc.path.clone());
+            }
+            Fact::Closed { path, .. } => self.close_file(path),
+            Fact::Resynced(state) => {
                 let gone: Vec<PathBuf> = (self.services.values())
                     .flat_map(|service| service.opened.keys())
+                    .chain(self.docs.keys())
                     .filter(|path| !state.has(path))
                     .cloned()
                     .collect();
                 for path in gone {
                     self.close_file(&path);
                 }
+                for doc in state.docs.iter() {
+                    let known = self.docs.get(&doc.path).map(|held| held.doc.revision);
+                    match known {
+                        None => self.held(doc, None),
+                        Some(known) if known != doc.revision => self.held(doc, Some(&[])),
+                        Some(_) => continue,
+                    }
+                    synced.push(doc.path.clone());
+                }
+            }
+            Fact::Configured(settings, diff) if diff.languages => {
+                for held in self.docs.values_mut() {
+                    held.doc.language = Language::of(&held.doc.path)
+                        .filter(|language| settings.languages[language.module()]);
+                }
             }
             _ => return,
+        }
+        for path in synced {
+            if self.sync(&path, Some(cx.now)) {
+                inlays(path, fx);
+            }
         }
         let now = self.activity();
         if now == was {
@@ -629,19 +705,36 @@ impl crate::app::Component for Servers {
         (self.due.values().min()).map(|&at| (at, PAUSE_DEADLINE))
     }
 
-    fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+    /// Пауза набора кончилась: текст - серверу, вопросы о токенах, структуре и подсказках в
+    /// коде.
+    fn on_deadline(&mut self, now: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
         let ripe: Vec<PathBuf> = (self.due.iter())
             .filter(|&(_, &at)| at <= now)
             .map(|(path, _)| path.clone())
             .collect();
         for path in ripe {
             self.due.remove(&path);
-            fx.push(crate::app::Effect::SendText(path));
+            if self.sync(&path, None) {
+                inlays(path, fx);
+            }
         }
     }
 
-    /// Отложенный вопрос о местах забывается; серверы работают дальше.
+    /// Отложенный вопрос о местах и паузы набора забываются, копии текстов - тоже (`Resynced`
+    /// вернёт их); серверы работают дальше.
     fn reset_after_panic(&mut self) {
         self.deferred_places = None;
+        self.due.clear();
+        self.docs.clear();
     }
+}
+
+/// Сервер знает нынешний текст `path`: подсказки в коде его видимых строк.
+fn inlays(path: PathBuf, fx: &mut Fx<Servers>) {
+    // мост: Т9в
+    fx.legacy("подсказки в коде", move |app| {
+        if let Some(index) = app.parts.panes.index_of(&path) {
+            app.ask_inlays(index);
+        }
+    });
 }

@@ -105,7 +105,7 @@ impl App {
         let Some(last) = typed.chars().last() else {
             return;
         };
-        let language = self.language(self.parts.panes.active());
+        let language = crate::frame::derive::language(&self.parts, self.parts.panes.active());
         let triggered =
             language.is_some_and(|language| self.parts.lsp.triggers_signature(language, last));
         if triggered {
@@ -133,7 +133,7 @@ impl App {
         else {
             return self.hide_signature();
         };
-        let Some(language) = self.language(index) else {
+        let Some(language) = crate::frame::derive::language(&self.parts, index) else {
             return self.hide_signature();
         };
         let question = Question::at(editor, language, Kind::Signature(call), editor.cursor());
@@ -202,7 +202,7 @@ impl App {
         if !self.parts.config.settings().inlays || index >= self.parts.panes.len() {
             return;
         }
-        let Some(language) = self.language(index) else {
+        let Some(language) = crate::frame::derive::language(&self.parts, index) else {
             return;
         };
         let page = (derive::sheet(&self.parts, screen(&self.surface), index))
@@ -244,8 +244,6 @@ impl App {
         {
             return;
         }
-        // Отметки строк догоняют нынешний текст: новые подсказки - о нём.
-        self.follow_text(index);
         let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let fresh = (hints.into_iter())
             .filter_map(|hint| inlay(buffer, hint))
@@ -295,7 +293,9 @@ impl App {
             self.parts.files.tree().root(),
         );
 
-        library && (self.language(index)).is_some_and(|language| languages.contains(&language))
+        library
+            && (crate::frame::derive::language(&self.parts, index))
+                .is_some_and(|language| languages.contains(&language))
     }
 
     /// Перед кадром: докблоки вкладки `index` найдены по нынешнему тексту, высоты оформленных
@@ -372,7 +372,10 @@ impl App {
             .map(|block| Command::Fold(block.head, block.last))
             .collect();
         for fold in folds {
-            let _ = (self.parts.texts).run(fold, ScrollAfter::Stay, None, &mut self.painter);
+            let run = |texts: &mut crate::editor::Texts, fx: &mut _| {
+                texts.run(fold, ScrollAfter::Stay, None, fx);
+            };
+            self.within(|parts| &mut parts.texts, run);
         }
         self.redraw();
     }
