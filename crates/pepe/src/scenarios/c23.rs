@@ -53,6 +53,7 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста. Экран
     /// настроек - старый путь клавиш (Т15в), щелчка обвязки нет до Т21а: храповик К11.
     /// - legacy("клавиша")
+    /// - legacy("экран настроек")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -65,8 +66,9 @@ mod tests {
     - to(Цикл, Panes, "Cover")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
+  - to(Keymap, Setup, "Key")
+    - legacy("экран настроек")
+      - to(Цикл, Panes, "Cover")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
