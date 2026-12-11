@@ -1,29 +1,33 @@
-//! Переходы и иерархия: копии открытых текстов, иерархия типов от сервера и знаки у методов
-//! по ней, ссылка под указателем с Ctrl, подсказка о переходе, номер показанного ответа о
-//! местах; вход - сообщения (указатель, подсказка, ответы серверов) и факты.
+//! Переходы и иерархия: копии открытых текстов и показанного, иерархия типов от сервера и знаки
+//! у методов по ней, ссылка под указателем с Ctrl, подсказка о переходе, вопросы о местах и
+//! списки мест; вход - сообщения (ввод, ответы серверов и списков, поток строк мест) и факты.
 
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
 use pepe_core::Cursor;
 
-use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::ask::{Never, Pending};
 use crate::app::{Cx, Fact, Fx, Part};
-use crate::editor::texts::msg::{Doc, Held};
+use crate::chrome::popup::msg::Item;
+use crate::editor::texts::msg::{Caret, Doc, Held};
 use crate::lang::{
-    nav::code_nav::{Definitions, JITTER, NavHint, TOLD, links::link_at, marks::Marks},
+    nav::code_nav::{Definitions, JITTER, Step, links::link_at, marks::Marks},
     nav::msg::NavMsg,
     syntax::{Language, follow},
 };
-use crate::lsp::language_servers::Servers;
-use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg};
+use crate::lsp::language_servers::{Places, Servers};
+use crate::lsp::msg::{Kind, Question, ServersMsg, Spot};
 use crate::viewers::ViewKind;
 
 pub(crate) mod code_nav;
+mod define;
 pub(crate) mod msg;
+mod places;
 
 #[derive(Debug, Default)]
 pub(crate) struct Nav {
@@ -35,11 +39,56 @@ pub(crate) struct Nav {
     defs: Definitions,
     /// Знаки у методов открытых файлов.
     marks: HashMap<PathBuf, Marks>,
-    /// Вопросы серверам о слове под указателем с Ctrl.
-    /// Вопросы о слове под Ctrl: номер вопроса и право ли это второго ответа (свежий после
-    /// ответа из кэша).
-    asked: Pending<(u64, bool)>,
+    /// Курсор показанного текста - копия `Caret`.
+    caret: Option<Caret>,
+    /// Корень проекта - копия `Cx.root`.
+    root: Option<Arc<Path>>,
+    /// Вопросы серверам и списки мест у `Popup` по билетам.
+    asked: Pending<Asked>,
+    /// Номера вопросов о слове под Ctrl, о местах и списков мест: ответ не на последний
+    /// отбрасывается.
     serial: u64,
+    place_serial: u64,
+    list_serial: u64,
+    /// Скрытые виды мест использования битами: помнятся до закрытия редактора.
+    usages_hidden: u8,
+}
+
+/// Что спрошено по билету.
+#[derive(Debug)]
+enum Asked {
+    /// Есть ли определение у слова под Ctrl: номер вопроса и право ли это второго ответа.
+    Target(u64, bool),
+    /// Места.
+    Places(PlacesAsk),
+    /// Шаг иерархии типов и право ли это второго ответа (свежий после ответа из кэша).
+    Step(Step, bool),
+    /// Открытый список мест.
+    List(List),
+}
+
+/// Вопрос о местах: номер, право ли второго ответа, вид мест, точка списка, место вопроса и
+/// текст, о котором спросили.
+#[derive(Debug)]
+struct PlacesAsk {
+    serial: u64,
+    fresh: bool,
+    method: Places,
+    at: Spot,
+    from: Cursor,
+    path: PathBuf,
+    revision: u64,
+}
+
+/// Список мест у `Popup`: места, имя, номер списка (по нему приходят строки кода), номер
+/// вопроса, свежий ответ на который его обновит, и строки.
+#[derive(Debug)]
+struct List {
+    places: Vec<(PathBuf, Cursor)>,
+    name: String,
+    id: u64,
+    question: Option<u64>,
+    items: Vec<Item>,
 }
 
 impl Nav {
@@ -53,19 +102,36 @@ impl Nav {
         self.defs.link.as_ref().map(|(file, word)| (file, *word))
     }
 
-    /// Файлы, о типах которых известно от серверов.
-    pub(crate) fn declared_files(&self) -> Vec<PathBuf> {
-        self.defs.hierarchy.files.keys().cloned().collect()
+    /// Файлы `paths` изменились на диске, `lost` - события потеряны и изменилось что угодно
+    /// (C14 шаг 7): их типы (у открытых текстов типы - из текста) и вся иерархия забываются;
+    /// было что - знаки всех текстов заново.
+    fn disk_changed(&mut self, paths: &[PathBuf], lost: bool, fx: &mut Fx<Self>) {
+        let known = &mut self.defs.hierarchy;
+        let declared: Vec<PathBuf> = match lost {
+            true => known.files.keys().cloned().collect(),
+            false => paths.to_vec(),
+        };
+        let stale = (declared.iter())
+            .filter(|path| !self.docs.contains_key(*path))
+            .filter(|path| known.files.remove(*path).is_some())
+            .count();
+        if stale == 0 {
+            return;
+        }
+        known.items.clear();
+        known.supers.clear();
+        known.subs.clear();
+        self.resolve_all(fx);
     }
 
-    /// Сервер остановлен: вопросы об иерархии типов без ответа забываются.
-    pub(crate) fn forget_server(&mut self) {
-        self.defs.hierarchy.forget_unanswered();
-    }
-
-    /// Все серверы остановлены: иерархия типов забывается.
-    pub(crate) fn unserve_all(&mut self) {
-        self.defs.hierarchy = Default::default();
+    /// Корень проекта - копия `Cx.root`; проект сменился - иерархия прежнего забыта.
+    fn rooted(&mut self, cx: &Cx) {
+        if self.root != cx.root {
+            if self.root.is_some() {
+                self.defs.hierarchy = Default::default();
+            }
+            self.root = cx.root.clone();
+        }
     }
 
     /// Вкладки файла `path` больше нет: копия, его типы и знаки забываются.
@@ -179,31 +245,20 @@ impl Nav {
             fresh: Some(fresh),
         });
         self.serial += 1;
-        self.asked.wait(ticket, (self.serial, false));
-        self.asked.wait(second, (self.serial, true));
+        self.asked.wait(ticket, Asked::Target(self.serial, false));
+        self.asked.wait(second, Asked::Target(self.serial, true));
     }
+}
 
-    /// Ответ серверов о слове под указателем с Ctrl (C11 шаг 7): слово - ссылка, если
-    /// определение есть, копия той же ревизии и указатель с него не ушёл.
-    fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, fx: &mut Fx<Self>) {
-        let Some((serial, fresh)) = self.asked.take(ticket) else {
-            return;
-        };
-        let crate::app::Answer::Servers(answer) = answer else {
-            return;
-        };
-        // Отказ: второго ответа не будет, его билет снят.
-        if let (false, ServersAnswer::Refused(_)) = (fresh, &*answer) {
-            while let Some(ticket) = self.asked.find(|asked| *asked == (serial, true)) {
-                self.asked.take(ticket);
-            }
-        }
-        let ServersAnswer::Target(file, revision, word, found) = *answer else {
-            return;
-        };
-        let same = (self.shown.0.as_ref() == Some(&file))
-            && (self.docs.get(&file)).is_some_and(|held| held.doc.revision == revision);
-        self.ctrl_answered((file, word), found && same);
+impl Nav {
+    /// Подсказка о переходе `text` у курсора.
+    fn tip(&mut self, text: std::borrow::Cow<'static, str>, cx: &Cx, fx: &mut Fx<Self>) {
+        let until = cx.now + code_nav::TOLD;
+        self.defs.nav_hint = Some(code_nav::NavHint {
+            text,
+            until,
+            from: None,
+        });
         fx.redraw();
     }
 }
@@ -217,24 +272,28 @@ impl crate::app::Component for Nav {
     type Answer = Never;
 
     fn handle(&mut self, msg: NavMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.rooted(cx);
         match msg {
+            msg @ (NavMsg::Define { .. }
+            | NavMsg::FollowLink
+            | NavMsg::MarkClick { .. }
+            | NavMsg::PlaceLines { .. }) => self.go(msg, cx, fx),
             NavMsg::Pointer { at, pointed, held } => self.pointer(at, pointed, held, fx),
-            NavMsg::Tip(text) => {
-                let until = cx.now + TOLD;
-                self.defs.nav_hint = Some(NavHint {
-                    text,
-                    until,
-                    from: None,
-                });
-                fx.redraw();
-            }
-            NavMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            NavMsg::Tip(text) => self.tip(text, cx, fx),
+            NavMsg::Outlined {
+                file,
+                revision,
+                types,
+            } => self.outlined(file, revision, types, fx),
+            NavMsg::ServersReady => self.resolve_all(fx),
+            NavMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
         }
     }
 
-    /// Копии текстов и показа; закрытый текст: его типы и знаки забыты; клавиша, кнопка и
-    /// колесо гасят подсказку о переходе; сброшен сервер - его билеты забыты.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+    /// Копии текстов, показа и курсора; закрытый текст: его типы и знаки забыты; клавиша,
+    /// кнопка и колесо гасят подсказку о переходе; сброшенный отвечающий - его билеты забыты.
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.rooted(cx);
         match fact {
             Fact::Opened(doc) => self.changed(doc, &[], fx),
             Fact::Edited { doc, changes } => self.changed(doc, changes, fx),
@@ -247,6 +306,7 @@ impl crate::app::Component for Nav {
                 for (doc, _) in fresh {
                     self.changed(doc, &[], fx);
                 }
+                self.caret = state.caret.clone();
             }
             Fact::Closed { path, .. } => {
                 self.forget_file(path);
@@ -254,13 +314,20 @@ impl crate::app::Component for Nav {
             }
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
+            Fact::Caret(caret) => self.caret = Some(caret.clone()),
+            Fact::DiskChanged(batch, lost) => self.disk_changed(&batch.tabs, *lost, fx),
             Fact::Acted {
                 input:
                     crate::app::InputKind::Key
                     | crate::app::InputKind::Button
                     | crate::app::InputKind::Wheel,
             } if self.hide_nav_hint() => fx.redraw(),
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                if *part == Part::Servers {
+                    self.defs.hierarchy.forget_unanswered();
+                }
+                self.asked.forget(*part);
+            }
             Fact::Configured(settings, diff) if diff.languages => {
                 self.relanguage(&settings.languages, fx);
             }
@@ -290,13 +357,15 @@ impl crate::app::Component for Nav {
         }
     }
 
-    /// Подсказка о переходе гаснет, ссылка под указателем и вопросы о ней забыты, копии
-    /// текстов забыты (`Resynced` вернёт копии); иерархия и знаки остаются.
+    /// Подсказка о переходе гаснет, ссылка под указателем, вопросы и списки мест забыты (шаги
+    /// иерархии без ответа спросят снова), копии текстов и курсора забыты (`Resynced` вернёт
+    /// их); иерархия и знаки остаются.
     fn reset_after_panic(&mut self) {
         (self.defs.nav_hint, self.defs.link, self.defs.url) = (None, None, None);
         self.defs.hovering = None;
+        self.defs.hierarchy.forget_unanswered();
         self.asked = Pending::default();
-        self.docs.clear();
+        (self.docs, self.caret) = Default::default();
     }
 }
 

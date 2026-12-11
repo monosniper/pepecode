@@ -18,6 +18,8 @@ use crate::{
     history::msg::HistoryMsg,
     lang::diag::msg::DiagMsg,
     lang::hints::msg::{Call, HintsMsg},
+    lang::nav::msg::NavMsg,
+    lsp::language_servers::Places,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::{PromptKind, PromptMsg},
@@ -226,6 +228,24 @@ fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
 
 fn signature(fx: &mut Fx<Keymap>) -> bool {
     fx.to(HintsMsg::Signature(Call::Invoked));
+
+    true
+}
+
+/// Ctrl+B: ссылка под курсором, пространство имён PHP или определение.
+fn follow(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(NavMsg::FollowLink);
+
+    true
+}
+
+/// Alt+B, Alt+F7: реализации и использования того, что под курсором.
+fn define(method: Places, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(NavMsg::Define {
+        method,
+        at: None,
+        from: None,
+    });
 
     true
 }
@@ -497,6 +517,13 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::CodeNextChange) => return change(1, fx),
         Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
+        // Удержание клавиши перехода его не повторяет.
+        Some(Act::CodeDefinition | Act::CodeImplementation | Act::CodeUsages) if press.repeat => {
+            return true;
+        }
+        Some(Act::CodeDefinition) => return follow(fx),
+        Some(Act::CodeImplementation) => return define(Places::Implementation, fx),
+        Some(Act::CodeUsages) => return define(Places::References, fx),
         Some(Act::CodeFixes) => return fixes(fx),
         Some(Act::NavBack) => return walk(true, fx),
         Some(Act::NavForward) => return walk(false, fx),
@@ -520,7 +547,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         }
         Some(act) => match edit(act, ctrl) {
             Some(command) => command,
-            None if EDITOR_OLD.contains(&act) && !(press.repeat && REPEATLESS.contains(&act)) => {
+            None if EDITOR_OLD.contains(&act) => {
                 return old(Some(Layer::Editor), press, layers, fx);
             }
             None => return true,
@@ -541,22 +568,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 7] = [
-    Act::EditCopy,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::ViewWrap,
-    Act::CodeDefinition,
-    Act::CodeImplementation,
-    Act::CodeUsages,
-];
-
-/// Удержание клавиши их не повторяет.
-const REPEATLESS: [Act; 3] = [
-    Act::CodeDefinition,
-    Act::CodeImplementation,
-    Act::CodeUsages,
-];
+const EDITOR_OLD: [Act; 4] = [Act::EditCopy, Act::EditCut, Act::EditPaste, Act::ViewWrap];
 
 /// Шаг по истории переходов назад (`backward`) или вперёд.
 fn walk(backward: bool, fx: &mut Fx<Keymap>) -> bool {

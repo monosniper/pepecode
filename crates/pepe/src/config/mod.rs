@@ -309,8 +309,8 @@ mod tests {
         app.parts.lsp.provide(php, vec!["phpantom".into()]);
         app.parts.lsp.provide(rust, vec!["rust-analyzer".into()]);
         crate::app::tests::settings_on_disk(&mut app, "server.rust = ra-custom\n");
-        assert!(app.parts.lsp.server_command(php).is_some());
-        assert!(app.parts.lsp.server_command(rust).is_none());
+        assert!(app.parts.lsp.command(php).is_some());
+        assert!(app.parts.lsp.command(rust).is_none());
     }
 
     #[test]

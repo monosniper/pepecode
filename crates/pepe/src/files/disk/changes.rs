@@ -227,7 +227,6 @@ impl Disk {
         };
         let all = lost || batch.git();
         let foreign = batch.foreign.clone();
-        let declared = (!lost).then(|| batch.tabs.clone());
         fx.fact(Fact::DiskChanged(batch, lost));
         // мост: Т7а
         fx.legacy(
@@ -236,11 +235,6 @@ impl Disk {
                 app.parts.lsp.stale((!all).then_some(&foreign[..]));
             },
         );
-        // мост: Т8
-        fx.legacy("иерархия типов", move |app| {
-            let declared = declared.unwrap_or_else(|| app.parts.nav.declared_files());
-            app.forget_hierarchy(declared.iter().map(PathBuf::as_path));
-        });
         self.check(paths, fx);
     }
 

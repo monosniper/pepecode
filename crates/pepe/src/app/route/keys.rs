@@ -14,7 +14,6 @@ use crate::{
         texts::msg::ScrollAfter,
     },
     keymap::msg::{KeymapMsg, Press},
-    lsp::language_servers::Places,
     search::prompt::msg::PromptKind,
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
@@ -105,10 +104,6 @@ impl App {
             Some(Act::EditCut) => self.exchange('x'),
             Some(Act::EditPaste) => self.exchange('v'),
             Some(Act::ViewWrap) if self.parts.texts.shown().is_some() => self.toggle_wrap(),
-            // мост: Т8
-            Some(Act::CodeDefinition) => self.follow_link(),
-            Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
-            Some(Act::CodeUsages) => self.define(Places::References, None),
             // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
             Some(
                 act @ (Act::CaretPageUp

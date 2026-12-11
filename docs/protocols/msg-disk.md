@@ -7,7 +7,7 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Changes` | `changes: Vec<Change>, lost: bool` | поток слежки (ответ потока; поток запускает цикл и держит `Files`, issues И95) | C6 |
+| `Changes` | `changes: Vec<Change>, lost: bool` | поток слежки (ответ потока; поток запускает цикл и держит `Files`, issues И96) | C6 |
 | `Stamp` | `path: PathBuf, stamp: Option<Stamp>` (отметка до чтения - из `TextsMsg::Loaded`; отметка записанного - от своего потока записи) | Texts, поток записи (свой) | C1, C4 |
 | `Recheck` | `PathBuf` (сверить один путь) | Talk, Config | C31, C21 |
 | `Live` | `path: PathBuf, live: bool` (файл пишет чат: сверка его не трогает, issues И24) | Talk | C6, C31 |

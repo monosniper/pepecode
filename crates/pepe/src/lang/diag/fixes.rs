@@ -129,6 +129,8 @@ impl Diag {
             at: Anchor::Text(query.at),
             over_window: false,
             tall: false,
+            places: None,
+            filter: None,
         };
         let (ticket, asker) = fx.ask::<crate::chrome::popup::Popup>();
         fx.to(PopupMsg::Show { menu, items, asker });

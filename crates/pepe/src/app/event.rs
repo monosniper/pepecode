@@ -2,11 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::{
-    chrome::{menu, status},
-    project::session,
-    viewers::picture::Picture,
-};
+use crate::{chrome::status, project::session, viewers::picture::Picture};
 use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -66,12 +62,10 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Обвязка окна: буфер обмена, настройки, значок, шрифты, места, ошибки потоков.
+/// Обвязка окна: буфер обмена, настройки, значок, шрифты, ошибки потоков.
 pub enum ChromeEvent {
     /// Ответ на запрос вставки: текст, `None`, если вставлять нечего, либо текст ошибки.
     PasteReply(Result<Option<String>, String>),
-    /// Строки кода мест всплывающего списка: номер списка и строки.
-    PlaceLines(u64, Vec<menu::PlaceLine>),
     /// Текст отчёта о подключениях.
     ConnectionsReport(String),
     /// Значок приложения для заголовка окна прочитан.

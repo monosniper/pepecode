@@ -7,10 +7,9 @@ use lsp_types::{
     DidCloseTextDocumentParams, TextDocumentIdentifier, notification::DidCloseTextDocument,
 };
 
-use super::{PendingRequest, Places, SHORT_LIFE, Service, Spot};
+use super::{PendingRequest, SHORT_LIFE, Service};
 use crate::chrome::status::BackgroundWork;
 use crate::lsp::{self};
-use pepe_core::Cursor;
 
 impl crate::lsp::language_servers::Servers {
     /// Сервер модуля `module` готовится или ждёт Ctrl+B: открытие файла его не запускает.
@@ -38,19 +37,10 @@ impl crate::lsp::language_servers::Servers {
             }
             Err(()) => {
                 self.deferred_start.insert(module);
-                self.deferred_places = None;
             }
         }
 
         self.providing.is_empty()
-    }
-
-    /// Вопрос о местах, заданный до готовности сервера, о файле `file`.
-    pub(crate) fn take_deferred_places(
-        &mut self,
-        file: Option<&Path>,
-    ) -> Option<(Places, Spot, Cursor, (PathBuf, u64))> {
-        (self.deferred_places).take_if(|(.., (asked, _))| file.is_some_and(|file| file == asked))
     }
 
     /// Сервер с командой `command` запущен.
@@ -110,7 +100,6 @@ impl crate::lsp::language_servers::Servers {
                 };
                 (service.server).notify::<DidCloseTextDocument>(params, None);
             }
-            service.wanted.take_if(|question| question.file == file);
         }
     }
 
@@ -120,12 +109,12 @@ impl crate::lsp::language_servers::Servers {
         let waiting = |service: &Service| {
             let places = |asked| matches!(asked, &PendingRequest::Places(..));
 
-            service.wanted.is_some() || service.asked.values().any(places)
+            service.asked.values().any(places)
         };
         let services = || self.services.values();
         if services().any(Service::scanning) {
             Some(BackgroundWork::Indexing)
-        } else if services().any(waiting) {
+        } else if self.wanted.is_some() || services().any(waiting) {
             Some(BackgroundWork::Defining)
         } else if services().any(|service| service.indexing.busy()) {
             Some(BackgroundWork::Referencing)
@@ -184,6 +173,17 @@ mod tests {
     use serde_json::json;
     use std::time::Duration;
 
+    /// Ctrl+B в начале текста вкладки 0.
+    fn define() -> crate::lang::nav::msg::NavMsg {
+        let (method, at, from) = (
+            Places::Definition,
+            None,
+            Some(pepe_core::Cursor { line: 0, column: 0 }),
+        );
+
+        crate::lang::nav::msg::NavMsg::Define { method, at, from }
+    }
+
     #[test]
     fn server_that_stops_at_once_waits_for_ctrl_b() {
         let (mut app, events) = crate::app::tests::with_tab("stops.php", "<?php\n");
@@ -199,13 +199,15 @@ mod tests {
         app.stopped(id);
         app.prepare_server(Language::Php);
         assert!(app.parts.lsp.services.is_empty());
-        app.define(Places::Definition, None);
+        crate::app::tests::opened(&mut app, 0);
+        app.send(define());
+        crate::app::tests::command_ready(&mut app, &events);
         assert!(app.parts.lsp.services.contains_key(&command));
     }
 
     #[test]
     fn server_refusing_to_start_waits_for_ctrl_b() {
-        let (mut app, _events) = crate::app::tests::with_tab("refuses.php", "<?php\n");
+        let (mut app, events) = crate::app::tests::with_tab("refuses.php", "<?php\n");
         app.parts.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["cat".into()];
@@ -217,7 +219,9 @@ mod tests {
         assert!(app.parts.lsp.deferred_start.contains(&php));
         app.prepare_server(Language::Php);
         assert!(app.parts.lsp.services.is_empty());
-        app.define(Places::Definition, None);
+        crate::app::tests::opened(&mut app, 0);
+        app.send(define());
+        crate::app::tests::command_ready(&mut app, &events);
         assert!(app.parts.lsp.services.contains_key(&command));
     }
 
@@ -233,7 +237,8 @@ mod tests {
         app.provided(php, Err("нет сети".into()));
         app.prepare_server(Language::Php);
         assert!(app.parts.lsp.providing.is_empty());
-        app.define(Places::Definition, None);
+        crate::app::tests::opened(&mut app, 0);
+        app.send(define());
         assert!(app.parts.lsp.providing.contains(&php));
     }
 }

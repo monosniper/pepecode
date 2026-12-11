@@ -85,29 +85,18 @@ impl App {
                 by,
             });
         }
+        let ready = command.is_ok();
         match command {
             Ok(command) => {
                 self.serve(&command, module);
-                // Вопрос, заданный до готовности сервера, задаётся, если тот же файл ещё показан;
-                // после правки - о месте курсора.
-                let shown = (self.parts.texts.shown())
-                    .map(|editor| (editor.buffer().path(), editor.buffer().revision()));
-                let wish = self
-                    .parts
-                    .lsp
-                    .take_deferred_places(shown.map(|(path, _)| path));
-                if let Some((method, at, from, (_, revision))) = wish {
-                    match shown.is_some_and(|(_, now)| now == revision) {
-                        true => self.define_at(method, at, from),
-                        false => self.define(method, at),
-                    }
-                }
                 self.redraw();
             }
             Err(error) => {
                 self.send(NoticeMsg::Fail(error));
             }
         }
+        // Вопрос о местах, ждавший команды, - спросившему: задать заново или отказ.
+        command!(self.lsp, |lsp, fx| lsp.provided_places(module, ready, fx));
     }
 
     /// Запускает языковой сервер командой `command`, если он не запущен; пустая команда -
@@ -140,7 +129,6 @@ impl App {
                     ready: false,
                     asked: HashMap::from([(id, PendingRequest::Start)]),
                     opened: HashMap::new(),
-                    wanted: None,
                     indexing: Indexing::default(),
                     legend: Vec::new(),
                     abilities: Default::default(),
@@ -200,10 +188,8 @@ impl App {
         any
     }
 
-    /// Забывает ошибки сервера с номером запуска `id` и вопросы об интерфейсах без ответа:
-    /// их зададут снова.
+    /// Забывает ошибки сервера с номером запуска `id`.
     pub(crate) fn forget_server_state(&mut self, id: u64) {
-        self.parts.nav.forget_server();
         self.send(DiagMsg::ServerGone { id });
     }
 
@@ -211,7 +197,6 @@ impl App {
     /// забывает на `ProjectOpened`.
     pub(crate) fn stop_servers(&mut self) {
         self.parts.lsp.stop_all();
-        self.parts.nav.unserve_all();
         self.rest();
     }
 
@@ -246,12 +231,7 @@ impl App {
         });
         match reply.flatten() {
             Some(Reply::Progress) => self.redraw(),
-            Some(Reply::Rested(ready)) => {
-                self.rest();
-                if ready {
-                    self.resolve_tabs();
-                }
-            }
+            Some(Reply::Rested(_)) => self.rest(),
             Some(Reply::Answer(answer)) => self.answered(answer),
             None => {}
         }
@@ -281,11 +261,11 @@ impl App {
             | Answer::Signature(..)
             | Answer::Symbols(..)
             | Answer::Inlays(..)
+            | Answer::Hierarchy(..)
+            | Answer::Places(..)
             | Answer::Fixes(..)
             | Answer::Resolved(..) => {}
             Answer::Completed(file, revision, items) => self.completed(file, revision, items),
-            Answer::Hierarchy(step, result) => self.answered_hierarchy(step, result),
-            Answer::Places(asked, how, answer) => self.answered_places(asked, how, answer),
         }
     }
 }

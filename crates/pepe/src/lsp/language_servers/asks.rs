@@ -13,11 +13,12 @@ use lsp_types::{
     },
 };
 use pepe_core::Buffer;
+use serde_json::Value;
 
-use super::{PendingRequest, Servers, asked_kind, questions, questions::send};
+use super::{Servers, asked_kind, questions, questions::send};
 use crate::{
     app::{Fx, ask::Asker},
-    lang::{nav::code_nav::Step, syntax::Language},
+    lang::nav::code_nav::Step,
     lsp::{
         self,
         msg::{Kind, Question, ServersAnswer, Why},
@@ -120,67 +121,43 @@ impl Servers {
     }
 }
 
-impl Servers {
-    /// Сервер языка `language` отвечает об иерархии типов и закончил первый скан.
-    pub(crate) fn hierarchy_ready(&mut self, language: Language) -> bool {
-        (self.ready(language, true)).is_some_and(|service| service.abilities.hierarchy)
-    }
-
-    /// Вопросы `asks` об иерархии типов серверу языка `language`, если он умеет на них
-    /// отвечать и закончил первый скан. `false` - не умеет.
-    pub(crate) fn ask_hierarchy(
-        &mut self,
-        language: Language,
-        asks: Vec<(Step, Option<TypeHierarchyItem>)>,
-    ) -> bool {
-        let Some(service) = self
-            .ready(language, true)
-            .filter(|service| service.abilities.hierarchy)
-        else {
-            return false;
-        };
-        for (step, item) in asks {
-            let work = WorkDoneProgressParams::default();
-            let partial = PartialResultParams::default();
-            let server = &mut service.server;
-            let document = |file: &Path| TextDocumentIdentifier::new(lsp::uri(file));
-            let id = match (&step, item) {
-                (Step::Outline(file), _) => {
-                    server.request::<DocumentSymbolRequest>(DocumentSymbolParams {
-                        text_document: document(file),
-                        work_done_progress_params: work,
-                        partial_result_params: partial,
-                    })
-                }
-                (Step::Prepare(file, at), _) => {
-                    let position = Position::new(at.line as u32, at.column as u32);
-                    server.request::<TypeHierarchyPrepare>(TypeHierarchyPrepareParams {
-                        text_document_position_params: TextDocumentPositionParams::new(
-                            document(file),
-                            position,
-                        ),
-                        work_done_progress_params: work,
-                    })
-                }
-                (Step::Supers(_), Some(item)) => {
-                    server.request::<TypeHierarchySupertypes>(TypeHierarchySupertypesParams {
-                        item,
-                        work_done_progress_params: work,
-                        partial_result_params: partial,
-                    })
-                }
-                (Step::Subs(_), Some(item)) => {
-                    server.request::<TypeHierarchySubtypes>(TypeHierarchySubtypesParams {
-                        item,
-                        work_done_progress_params: work,
-                        partial_result_params: partial,
-                    })
-                }
-                (Step::Supers(_) | Step::Subs(_), None) => continue,
-            };
-            service.asked.insert(id, PendingRequest::Hierarchy(step));
+/// Вопрос серверу `server` о шаге иерархии `step`; `item` - элемент иерархии типа у родителей
+/// и наследников. Номер запроса; элемента нет - вопроса нет.
+pub(super) fn hierarchy(server: &mut lsp::Server, step: &Step, item: Value) -> Option<u64> {
+    let work = WorkDoneProgressParams::default();
+    let partial = PartialResultParams::default();
+    let document = |file: &Path| TextDocumentIdentifier::new(lsp::uri(file));
+    let item = serde_json::from_value::<TypeHierarchyItem>(item).ok();
+    Some(match (step, item) {
+        (Step::Outline(file), _) => server.request::<DocumentSymbolRequest>(DocumentSymbolParams {
+            text_document: document(file),
+            work_done_progress_params: work,
+            partial_result_params: partial,
+        }),
+        (Step::Prepare(file, at), _) => {
+            let position = Position::new(at.line as u32, at.column as u32);
+            server.request::<TypeHierarchyPrepare>(TypeHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams::new(
+                    document(file),
+                    position,
+                ),
+                work_done_progress_params: work,
+            })
         }
-
-        true
-    }
+        (Step::Supers(_), Some(item)) => {
+            server.request::<TypeHierarchySupertypes>(TypeHierarchySupertypesParams {
+                item,
+                work_done_progress_params: work,
+                partial_result_params: partial,
+            })
+        }
+        (Step::Subs(_), Some(item)) => {
+            server.request::<TypeHierarchySubtypes>(TypeHierarchySubtypesParams {
+                item,
+                work_done_progress_params: work,
+                partial_result_params: partial,
+            })
+        }
+        (Step::Supers(_) | Step::Subs(_), None) => return None,
+    })
 }
