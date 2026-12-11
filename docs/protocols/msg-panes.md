@@ -11,7 +11,7 @@
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
 | `Switch` | `pick: Pick, record: bool` (выбор пользователя: клавиши уходят редактору, `covered` снят) | Keymap, Mouse | C2 |
-| `Put` | `path: PathBuf, aside: bool, peek: bool, show: bool, record: bool` (вкладка открытого текста: нет - встаёт в панель клавиш, `aside` - в соседнюю; есть, `aside`, а она в панели клавиш - переезжает; `show` - показать, `covered` снят; `record` - уход с прежней в историю) | Texts, Search (предпросмотр поиска по проекту и возврат к `from`, без смены фокуса, как `show_tab`) | C1, C2, C20, C16 |
+| `Put` | `path: PathBuf, aside: bool, peek: bool, show: bool, record: bool, settled: bool` (новая вкладка при раскладке прошлого сеанса встаёт в свою панель, показанная сеанса показывается - `regroup`, C20 шаг 10; `settled` - других открытий у `Texts` нет: порядок сеанса забыт; вкладка открытого текста: нет - встаёт в панель клавиш, `aside` - в соседнюю; есть, `aside`, а она в панели клавиш - переезжает; `show` - показать, `covered` снят; `record` - уход с прежней в историю) | Texts, Search (предпросмотр поиска по проекту и возврат к `from`, без смены фокуса, как `show_tab`) | C1, C2, C20, C16 |
 | `Focus` | `Keys` (нынешний `focus(true/false)`; у `Files` признака фокуса нет) | Texts (`Open` - как `go_to`), Keymap (`CommonCancel` в дереве), Mouse (нажатие в дереве и в тексте), Prompt (список в панели - `Tree`, `CloseListing` - `Editor`) | C1, C2, C24, C29, C17, C31 |
 | `Cover` | `bool` (экран настроек открыт/закрыт; открытие - клавиши редактору, как `focus(false)` в `open_setup`) | Setup | C21 |
 | `Close` | `Closing` -> `TextsMsg::Close { paths }` | Keymap, Mouse | C3 |

@@ -25,21 +25,26 @@ impl Texts {
     /// Команда `command` тексту `on`: отказ - текста нет или номер не нынешний (молча), область
     /// закрыта экраном настроек, правка текста, который не правится (у `At` - с причиной в
     /// строке статуса); иначе строка статуса гаснет, доезд стоит, команда идёт с областью
-    /// `room` (`None` - области показанного по `Cx`), сменился курсор показанного - `Caret`.
+    /// показанного по `Cx` (у `Peek` - области предпросмотра), сменился курсор показанного -
+    /// `Caret`.
     pub(crate) fn edit(
         &mut self,
         on: On,
         command: Command,
         scroll: ScrollAfter,
-        room: Option<Room>,
         cx: &mut Cx,
         fx: &mut Fx<Self>,
     ) {
-        let (path, outside) = match on {
-            On::Shown => (self.shown.clone(), false),
+        let (path, outside, room) = match on {
+            On::Shown => (self.shown.clone(), false, None),
+            On::Peek { page, width } => {
+                let scale = cx.geometry.scale as f32;
+                let room = (scale, width, page, cx.measure.cell_width(scale));
+                (self.shown.clone(), false, Some(room))
+            }
             On::At { path, revision } => {
                 let now = self.get(&path).map(|editor| editor.buffer().revision());
-                ((now == Some(revision)).then_some(path), true)
+                ((now == Some(revision)).then_some(path), true, None)
             }
         };
         let Some(path) = path.filter(|path| self.get(path).is_some()) else {

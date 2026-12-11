@@ -5,10 +5,11 @@ use std::{collections::HashMap, fmt::Debug, marker::PhantomData};
 
 use super::{Answer, Part, component::Component};
 
-/// Билет вопроса: его держит спрашивающий, ответ несёт его же. `to` - кого спросили.
+/// Билет вопроса: его держит спрашивающий `from` (номер `id` - свой), ответ несёт его же.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Ticket {
     id: u64,
+    from: Part,
     to: Part,
 }
 
@@ -25,6 +26,14 @@ impl<C> Asker<C> {
     /// Вопрос задал `part`.
     pub(crate) fn is_from(&self, part: Part) -> bool {
         self.part == part
+    }
+}
+
+/// Право ответа брошено без последнего ответа: ждущий его спрашивающий - ошибка сценария.
+#[cfg(test)]
+impl<C> Drop for Asker<C> {
+    fn drop(&mut self) {
+        super::harness::dropped(self.ticket);
     }
 }
 
@@ -76,7 +85,7 @@ impl<T> Pending<T> {
     pub(crate) fn get(&self, ticket: Ticket) -> Option<&T> {
         let known = self.0.get(&ticket);
         if known.is_none() {
-            log!("ответ по неизвестному билету {ticket:?}");
+            unknown(ticket);
         }
 
         known
@@ -86,7 +95,7 @@ impl<T> Pending<T> {
     pub(crate) fn take(&mut self, ticket: Ticket) -> Option<T> {
         let known = self.0.remove(&ticket);
         if known.is_none() {
-            log!("ответ по неизвестному билету {ticket:?}");
+            unknown(ticket);
         }
 
         known
@@ -102,9 +111,20 @@ impl<T> Pending<T> {
     }
 }
 
-/// Вопрос компоненту `A` от `from`; `id` - следующий номер билета исполнителя.
+/// Ответ по билету, которого спрашивающий не держит: журнал, в сценарии - ошибка (3.4).
+fn unknown(ticket: Ticket) {
+    log!("ответ по неизвестному билету {ticket:?}");
+    #[cfg(test)]
+    super::harness::broken(format!("ответ по неизвестному билету {ticket:?}"));
+}
+
+/// Вопрос компоненту `A` от `from`; `id` - следующий номер билета спрашивающего.
 pub(super) fn ask<A: Component>(from: Part, id: u64) -> (Ticket, Asker<A>) {
-    let ticket = Ticket { id, to: A::PART };
+    let ticket = Ticket {
+        id,
+        from,
+        to: A::PART,
+    };
     let asker = Asker {
         part: from,
         ticket,
@@ -117,6 +137,12 @@ pub(super) fn ask<A: Component>(from: Part, id: u64) -> (Ticket, Asker<A>) {
 /// Кому и по какому билету ответ.
 pub(super) fn address<C>(asker: &Asker<C>) -> (Part, Ticket) {
     (asker.part, asker.ticket)
+}
+
+/// Последний ответ по `asker` дан: его конец - не брошенный вопрос.
+#[cfg(test)]
+pub(super) fn spent<C>(asker: &Asker<C>) {
+    super::harness::answered(asker.ticket);
 }
 
 pub(super) fn by(part: Part) -> By {

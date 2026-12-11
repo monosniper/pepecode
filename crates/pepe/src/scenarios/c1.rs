@@ -2,7 +2,8 @@
 //! `DiskMsg::Stamp`, `Fact::Opened` (место прошлого закрытия - `TextsMsg::Place` от `Session`) ->
 //! `PanesMsg::Put` -> `Fact::Shown` (C2). Получатели `Opened` из поздних задач - мосты `Texts`
 //! (git Т13, замечания Т10, грамматика Т7б, сервер Т7а, предпросмотр поиска Т11в, чат
-//! стенограммы Т12б, вкладки сеанса Т14б), получатели `Shown` - мосты C2.
+//! стенограммы Т12б), получатели `Shown` - мосты C2; вкладки прошлого сеанса `Panes` ставит
+//! сам по `Put`.
 
 #[cfg(test)]
 mod tests {
@@ -24,7 +25,6 @@ mod tests {
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     /// - legacy("чат стенограммы")
-    /// - legacy("вкладки сеанса")
     const TRACE: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -57,7 +57,6 @@ mod tests {
   - legacy("предпросмотр поиска")
   - legacy("чат стенограммы")
     - to(Цикл, Talk, "ScriptShown")
-  - legacy("вкладки сеанса")
 "#;
 
     /// Место прошлого закрытия `b.txt`: курсор во второй строке.
@@ -126,6 +125,16 @@ mod tests {
 
     #[test]
     fn panic_on_loaded_resets_texts_and_copies_agree() {
+        scenario!(C1, scene: scene, steps: fall).copies_agree();
+    }
+
+    /// Текст открыт, а `Panes` упал на его вкладке: вкладку даёт повтор `Resynced`.
+    #[test]
+    fn panic_on_put_leaves_no_text_without_a_tab() {
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Panes, Step::Msg("Put"));
+            read(h);
+        };
         scenario!(C1, scene: scene, steps: fall).copies_agree();
     }
 

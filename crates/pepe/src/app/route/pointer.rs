@@ -10,14 +10,13 @@ use winit::{
 };
 
 use crate::{
-    app::{App, Cx, screen},
-    editor::Texts,
+    app::{App, screen},
     editor::panes::msg::Pick,
     editor::pointer::{
         commands::Sizing,
         drag::{DRAG_STEP, drag_speed},
     },
-    editor::texts::msg::CaretCause,
+    editor::texts::msg::{On, ScrollAfter, TextsMsg},
     frame::derive::{self, layout, pane, scale, text_height},
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
@@ -412,7 +411,6 @@ impl App {
     /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим
     /// на крайней целой строке. Область просмотра не двигается, это дело `drag_scroll`.
     pub(crate) fn drag(&mut self) {
-        let active = self.parts.panes.active();
         let (Some(surface), true) = (&self.surface, self.parts.mouse.dragging()) else {
             return;
         };
@@ -424,16 +422,11 @@ impl App {
             .clamp(0.0, text_height(&self.parts, surface.window()) - 1.0);
         if let Some(cursor) = self.pointed(y) {
             let select = true;
-            if self.parts.texts.apply(
-                self.parts.panes.get(active),
-                Command::Place { cursor, select },
-            ) {
-                surface.window().request_redraw();
-                let told = |texts: &mut Texts, cx: &mut Cx, fx: &mut _| {
-                    texts.tell_caret(CaretCause::Pointer, cx, fx);
-                };
-                self.command_cx(|parts| &mut parts.texts, told);
-            }
+            self.send(TextsMsg::Apply {
+                on: On::Shown,
+                command: Command::Place { cursor, select },
+                scroll: ScrollAfter::Stay,
+            });
         }
     }
 

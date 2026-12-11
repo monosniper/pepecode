@@ -11,9 +11,8 @@ use winit::{
 };
 
 use crate::{
-    app::{App, Cx, screen},
+    app::{App, screen},
     editor::{
-        Texts,
         commands::slide,
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
@@ -28,24 +27,20 @@ use crate::{
 };
 
 impl App {
-    /// Команда показанному тексту от ввода старого пути (`On::Shown`): отложенное закрытие окна
-    /// отменяется. В предпросмотре поиска по проекту курсор ведёт область предпросмотра: её знает
-    /// только старый путь окошка (Т11в), команда идёт в обработчик `Texts` с ней.
+    /// Команда показанному тексту от ввода старого пути: отложенное закрытие окна отменяется. В
+    /// предпросмотре поиска по проекту курсор ведёт область предпросмотра: её знает только старый
+    /// путь окошка, и она идёт в сообщении (`On::Peek`, до `Measure::peek_rows` - Т11в).
     pub(crate) fn edit_shown(&mut self, command: Command, scroll: ScrollAfter) {
         self.acted();
-        let Some((page, width)) = self.peek_view() else {
-            return self.send(TextsMsg::Apply {
-                on: On::Shown,
-                command,
-                scroll,
-            });
+        let on = match self.peek_view() {
+            Some((page, width)) => On::Peek { page, width },
+            None => On::Shown,
         };
-        let run = |texts: &mut Texts, cx: &mut Cx, fx: &mut _| {
-            let scale = cx.geometry.scale as f32;
-            let room = (scale, width, page, cx.measure.cell_width(scale));
-            texts.edit(On::Shown, command, scroll, Some(room), cx, fx);
-        };
-        self.command_cx(|parts| &mut parts.texts, run);
+        self.send(TextsMsg::Apply {
+            on,
+            command,
+            scroll,
+        });
     }
 
     /// Правка показанного текста по его номеру (`On::At`) от старого пути дополнения, исправлений

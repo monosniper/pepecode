@@ -195,16 +195,19 @@ impl<C: Listed> Fx<C> {
     /// Последний ответ: `Asker` поглощается.
     pub(crate) fn answer(&mut self, asker: Asker<C>, answer: C::Answer) {
         self.reply(&asker, answer);
+        #[cfg(test)]
+        ask::spent(&asker);
     }
 
     fn reply(&mut self, asker: &Asker<C>, answer: C::Answer) {
         let (part, ticket) = ask::address(asker);
         match Msg::answered(part, ticket, C::answer(answer)) {
             Some(msg) => self.effect(Effect::To(msg)),
-            None => log!(
-                "{part:?} не принимает ответов: ответ {:?} отброшен",
-                C::PART
-            ),
+            None => {
+                log!("{part:?} не спрашивает: ответ {:?} отброшен", C::PART);
+                #[cfg(test)]
+                super::harness::broken(format!("{part:?} не спрашивает: ответ {:?}", C::PART));
+            }
         }
     }
 

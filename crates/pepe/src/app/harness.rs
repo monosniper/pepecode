@@ -9,7 +9,7 @@ pub(crate) use bench::*;
 mod bench {
     use std::{
         cell::{Cell, RefCell},
-        collections::VecDeque,
+        collections::{BTreeSet, VecDeque},
         fmt::{self, Debug},
         fs,
         path::{Path, PathBuf},
@@ -18,11 +18,13 @@ mod bench {
     };
 
     pub(crate) use crate::app::Part;
+    use crate::app::ask::Ticket;
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
     use crate::config::settings::{self, Settings};
     use crate::editor::texts::msg::{How, TextsMsg};
+    use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     use crate::project::{places::Placement, session};
 
@@ -131,6 +133,12 @@ mod bench {
         armed: Vec<(Part, Step)>,
         /// Компоненты по именам.
         parts: Vec<(String, Part)>,
+        /// Нарушения модели, найденные исполнителем и вопросами: ошибка события сценария.
+        broken: Vec<String>,
+        /// Билеты, по которым дан последний ответ.
+        answered: Vec<Ticket>,
+        /// Билеты брошенных без последнего ответа `Asker`: спрашивающий не должен их ждать.
+        abandoned: Vec<Ticket>,
     }
 
     impl Rig {
@@ -200,6 +208,60 @@ mod bench {
         with(|rig| rig.armed.retain(|(armed, _)| *armed != part));
     }
 
+    /// Нарушение модели: ошибка события сценария (исполнитель паники ловит сам).
+    pub(crate) fn broken(what: String) {
+        with(|rig| rig.broken.push(what));
+    }
+
+    /// Последний ответ по билету дан.
+    pub(crate) fn answered(ticket: Ticket) {
+        with(|rig| rig.answered.push(ticket));
+    }
+
+    /// `Asker` билета `ticket` кончился: без последнего ответа - брошен.
+    pub(crate) fn dropped(ticket: Ticket) {
+        with(
+            |rig| match rig.answered.iter().position(|known| *known == ticket) {
+                Some(at) => {
+                    rig.answered.swap_remove(at);
+                }
+                None => rig.abandoned.push(ticket),
+            },
+        );
+    }
+
+    /// Запись `Debug` без пробелов: по ней ищутся билеты и обязательства.
+    fn squeezed(text: &str) -> String {
+        text.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    /// После рассылки `Reset(fallen)`: обязательств перед ним нет - ни билетов к нему, ни его
+    /// вопросов и работ у служб (3.10 (а), (б)).
+    pub(crate) fn reset_done(parts: &Parts, fallen: Part) {
+        if with(|_| ()).is_none() {
+            return;
+        }
+        let all = squeezed(&format!("{parts:#?}"));
+        let owed = [
+            format!("Asker{{part:{fallen:?},"),
+            format!("By{{part:{fallen:?},}}"),
+        ];
+        let waits = all.match_indices("Ticket{").any(|(at, _)| {
+            all[at..]
+                .split('}')
+                .next()
+                .is_some_and(|t| t.ends_with(&format!("to:{fallen:?},")))
+        });
+        for owed in owed.iter().filter(|owed| all.contains(owed.as_str())) {
+            broken(format!(
+                "после Reset({fallen:?}) осталось обязательство {owed}"
+            ));
+        }
+        if waits {
+            broken(format!("после Reset({fallen:?}) ждут ответа от него"));
+        }
+    }
+
     /// Получатели факта в порядке прогона.
     pub(crate) fn ordered<T>(mut parts: Vec<T>) -> Vec<T> {
         if with(|rig| rig.order == Order::Reverse) == Some(true) {
@@ -264,8 +326,7 @@ mod bench {
         }
     }
 
-    pub(crate) fn panic(mark: Mark, part: Part) -> Mark {
-        let by = Source::Part(part);
+    pub(crate) fn panic(mark: Mark, by: Source) -> Mark {
         let under = node(mark, by, format!("panic({by})")).or(mark.under);
 
         Mark {
@@ -515,6 +576,9 @@ mod bench {
                     ops: Vec::new(),
                     armed: Vec::new(),
                     parts: Vec::new(),
+                    broken: Vec::new(),
+                    answered: Vec::new(),
+                    abandoned: Vec::new(),
                 }),
                 project: None,
                 config,
@@ -572,10 +636,24 @@ mod bench {
                 with(|rig| rig.open.push(Mark { under, by }));
                 app.boundary(work);
                 with(|rig| rig.open.pop());
+                Self::abandoned(app);
             });
+            let broken = std::mem::take(&mut self.rig.as_mut().expect("прогон").broken);
+            assert!(broken.is_empty(), "нарушения модели: {broken:?}");
             self.ended = self.app.fuse.leaving();
             if !self.ended {
                 self.pump();
+            }
+        }
+
+        /// Брошенные без последнего ответа `Asker`, чей билет спрашивающий ещё держит.
+        fn abandoned(app: &App) {
+            let tickets = with(|rig| std::mem::take(&mut rig.abandoned)).unwrap_or_default();
+            let all = squeezed(&format!("{:#?}", app.parts));
+            for ticket in tickets {
+                if all.contains(&squeezed(&format!("{ticket:#?}"))) {
+                    broken(format!("вопрос брошен без последнего ответа: {ticket:?}"));
+                }
             }
         }
 
@@ -881,22 +959,22 @@ mod bench {
             canonical(&text)
         }
 
-        /// Копии `(path, revision, dirty)` у держателей совпадают с текстами владельца.
+        /// Копии `(path, revision, dirty)` у держателей совпадают с текстами владельца, у
+        /// держателей всех текстов - все; вкладки - ровно открытые тексты.
         pub fn copies_agree(&self) {
-            let summary = self.summary();
-            let parts = fields(&summary);
-            let truth = (parts.iter())
-                .filter(|(name, _)| *name == OWNER.0)
-                .flat_map(|(_, text)| copies(text, OWNER.1))
-                .collect::<Vec<_>>();
-            for (name, text) in parts.iter().filter(|(name, _)| *name != OWNER.0) {
-                for copy in copies(text, "Doc") {
-                    assert!(
-                        truth.contains(&copy),
-                        "копия {copy:?} у {name} не совпала с текстами {truth:?}"
-                    );
-                }
+            if let Err(error) = agree(&self.summary(), HOLDERS) {
+                panic!("{error}");
             }
+            let tabs: BTreeSet<&Path> = (self.view::<Panes>().tabs().iter())
+                .map(PathBuf::as_path)
+                .collect();
+            let texts: BTreeSet<&Path> = (self.view::<Texts>().iter())
+                .map(|editor| editor.buffer().path())
+                .collect();
+            assert!(
+                tabs == texts,
+                "вкладки {tabs:?} не совпали с текстами {texts:?}"
+            );
         }
 
         /// Компонент - только методы его `view.rs` (К6).
@@ -937,6 +1015,33 @@ mod bench {
 
     /// Владелец текстов и вид его записи текста в сводке.
     const OWNER: (&str, &str) = ("texts", "Editor");
+    /// Держатели копий всех открытых текстов (поля `Parts`).
+    const HOLDERS: &[&str] = &["lang", "lsp"];
+
+    /// Копии в сводке: у держателя всех текстов - ровно тексты владельца, у остальных - только
+    /// тексты владельца.
+    fn agree(summary: &str, holders: &[&str]) -> Result<(), String> {
+        let parts = fields(summary);
+        let truth: BTreeSet<_> = (parts.iter())
+            .filter(|(name, _)| *name == OWNER.0)
+            .flat_map(|(_, text)| copies(text, OWNER.1))
+            .collect();
+        for (name, text) in parts.iter().filter(|(name, _)| *name != OWNER.0) {
+            let held: BTreeSet<_> = copies(text, "Doc").into_iter().collect();
+            if let Some(copy) = held.difference(&truth).next() {
+                return Err(format!(
+                    "копия {copy:?} у {name} не совпала с текстами {truth:?}"
+                ));
+            }
+            if holders.contains(name) && held != truth {
+                return Err(format!(
+                    "держатель {name} потерял копию: {held:?} против текстов {truth:?}"
+                ));
+            }
+        }
+
+        Ok(())
+    }
 
     /// Сводка по компонентам: имя поля `Parts` и его запись.
     fn fields(summary: &str) -> Vec<(&str, String)> {
@@ -1182,7 +1287,7 @@ mod bench {
             time::{Duration, Instant},
         };
 
-        use crate::app::ask::{Message, Never, Ticket};
+        use crate::app::ask::{Asker, Message, Never, Pending, Ticket};
         use crate::app::{Answer, Component, Cx, Fact, Fx, Layers, Part, WindowOp};
 
         /// Пишет эффекты по командам сценария.
@@ -1193,6 +1298,8 @@ mod bench {
             due: Option<(Instant, &'static str)>,
             /// Копии текстов, как у держателя.
             copies: Vec<Doc>,
+            /// Вопросы к `Tally`.
+            asked: Pending<()>,
         }
 
         /// Копия текста держателя.
@@ -1225,11 +1332,18 @@ mod bench {
             Bridge,
             /// Копия текста.
             Copy(PathBuf, u64, bool),
+            /// Вопрос `Tally`.
+            Ask,
+            Answered(Ticket, Answer),
+            /// Мост падает, затем запись `Echo`.
+            Crash,
+            /// Сообщение себе без конца.
+            Again,
         }
 
         impl Message for ProbeMsg {
-            fn answered(_: Ticket, _: Answer) -> Option<Self> {
-                None
+            fn answered(ticket: Ticket, answer: Answer) -> Option<Self> {
+                Some(ProbeMsg::Answered(ticket, answer))
             }
         }
 
@@ -1258,7 +1372,10 @@ mod bench {
                     }
                     ProbeMsg::Loaded(_) => {}
                     ProbeMsg::Lost => fx.to(EchoMsg::Note("отказ")),
-                    ProbeMsg::Forget => self.waiting = false,
+                    ProbeMsg::Forget => {
+                        self.waiting = false;
+                        self.asked = Pending::default();
+                    }
                     ProbeMsg::Wait(ms, name) => {
                         self.due = Some((cx.now + Duration::from_millis(ms), name));
                     }
@@ -1275,10 +1392,29 @@ mod bench {
                         revision,
                         dirty,
                     }),
+                    ProbeMsg::Ask => {
+                        let (ticket, asker) = fx.ask::<Tally>();
+                        self.asked.wait(ticket, ());
+                        fx.to(TallyMsg::Ask(asker));
+                    }
+                    ProbeMsg::Answered(ticket, answer) => {
+                        assert!(matches!(answer, Answer::Tally(Counted)), "{answer:?}");
+                        self.asked.take(ticket);
+                    }
+                    ProbeMsg::Crash => {
+                        // мост: Т23
+                        fx.legacy("падающий мост", |_| panic!("сбой в мосте"));
+                        fx.to(EchoMsg::Note("после моста"));
+                    }
+                    ProbeMsg::Again => fx.to(ProbeMsg::Again),
                 }
             }
 
-            fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
+            fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+                if let Fact::Reset(part) = fact {
+                    self.asked.forget(*part);
+                }
+            }
 
             fn next_deadline(&self) -> Option<(Instant, &'static str)> {
                 self.due
@@ -1296,12 +1432,13 @@ mod bench {
                 Layers::default()
             }
 
-            fn waits_on(&self, _: Part) -> bool {
-                false
+            fn waits_on(&self, part: Part) -> bool {
+                self.asked.waits_on(part)
             }
 
             fn reset_after_panic(&mut self) {
                 self.due = None;
+                self.asked = Pending::default();
             }
 
             fn replay(&self, _: &mut Fx<Self>) {}
@@ -1369,18 +1506,33 @@ mod bench {
             fn replay(&self, _: &mut Fx<Self>) {}
         }
 
-        /// Кто что слышал: множеством или, после `Ordered`, по порядку прихода.
+        /// Кто что слышал: множеством или, после `Ordered`, по порядку прихода; отвечает на
+        /// вопрос `Probe`.
         #[derive(Debug, Default)]
         pub(crate) struct Tally {
             heard: BTreeSet<&'static str>,
             ordered: Option<Vec<&'static str>>,
+            asker: Option<Asker<Tally>>,
+            /// Вопрос сброшенного спросившего не снимается (нарушение 3.10).
+            stubborn: bool,
         }
 
         #[derive(Debug)]
         pub(crate) enum TallyMsg {
             Heard(&'static str),
             Ordered,
+            Ask(Asker<Tally>),
+            /// Последний ответ на вопрос.
+            Reply,
+            /// Вопрос брошен без ответа.
+            Abandon,
+            /// Вопросы сброшенного не снимаются.
+            Stubborn,
         }
+
+        /// Ответ `Tally`.
+        #[derive(Debug)]
+        pub(crate) struct Counted;
 
         impl Message for TallyMsg {
             fn answered(_: Ticket, _: Answer) -> Option<Self> {
@@ -1391,9 +1543,9 @@ mod bench {
         impl Component for Tally {
             const PART: Part = Part::Tally;
             type Msg = TallyMsg;
-            type Answer = Never;
+            type Answer = Counted;
 
-            fn handle(&mut self, msg: TallyMsg, _: &mut Cx, _: &mut Fx<Self>) {
+            fn handle(&mut self, msg: TallyMsg, _: &mut Cx, fx: &mut Fx<Self>) {
                 match msg {
                     TallyMsg::Heard(name) => {
                         self.heard.insert(name);
@@ -1402,12 +1554,27 @@ mod bench {
                         }
                     }
                     TallyMsg::Ordered => self.ordered = Some(Vec::new()),
+                    TallyMsg::Ask(asker) => self.asker = Some(asker),
+                    TallyMsg::Reply => {
+                        if let Some(asker) = self.asker.take() {
+                            fx.answer(asker, Counted);
+                        }
+                    }
+                    TallyMsg::Abandon => self.asker = None,
+                    TallyMsg::Stubborn => self.stubborn = true,
                 }
             }
 
             fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
-                if let Fact::Reset(Part::Probe) = fact {
+                let Fact::Reset(part) = fact else {
+                    return;
+                };
+                if *part == Part::Probe {
                     fx.to(TallyMsg::Heard("tally"));
+                }
+                let from = (self.asker.as_ref()).is_some_and(|asker| asker.is_from(*part));
+                if from && !self.stubborn {
+                    self.asker = None;
                 }
             }
 
@@ -1425,7 +1592,9 @@ mod bench {
                 false
             }
 
-            fn reset_after_panic(&mut self) {}
+            fn reset_after_panic(&mut self) {
+                self.asker = None;
+            }
 
             fn replay(&self, _: &mut Fx<Self>) {}
         }
@@ -1437,6 +1606,7 @@ mod bench {
 
         use super::probe::{Echo, EchoMsg, Probe, ProbeMsg, TallyMsg};
         use super::{Order, Scene, Source, Step, canonical, copies};
+        use crate::app::Component;
         use crate::app::Part;
         use crate::editor::{Panes, Texts};
 
@@ -1684,6 +1854,76 @@ mod bench {
         }
 
         #[test]
+        fn question_answered_once_leaves_no_ticket() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Ask);
+            assert!(h.view::<Probe>().waits_on(Part::Tally));
+            h.send(Source::Loop, TallyMsg::Reply);
+            assert!(!h.view::<Probe>().waits_on(Part::Tally));
+        }
+
+        #[test]
+        #[should_panic(expected = "неизвестному билету")]
+        fn answer_by_an_unknown_ticket_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Ask);
+            h.send(Source::Loop, ProbeMsg::Forget);
+            h.send(Source::Loop, TallyMsg::Reply);
+        }
+
+        #[test]
+        #[should_panic(expected = "брошен без последнего ответа")]
+        fn asker_dropped_without_the_last_answer_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Ask);
+            h.send(Source::Loop, TallyMsg::Abandon);
+        }
+
+        #[test]
+        fn reset_of_either_side_ends_the_question() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Ask);
+            h.panic_in(Part::Tally, Step::Msg("Reply"));
+            h.send(Source::Loop, TallyMsg::Reply);
+            assert!(!h.view::<Probe>().waits_on(Part::Tally));
+            h.send(Source::Loop, ProbeMsg::Ask);
+            h.panic_in(Part::Probe, Step::Msg("Shout"));
+            h.send(Source::Loop, ProbeMsg::Shout);
+            h.send(Source::Loop, TallyMsg::Reply);
+        }
+
+        #[test]
+        #[should_panic(expected = "осталось обязательство")]
+        fn obligation_kept_after_the_reset_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Ask);
+            h.send(Source::Loop, TallyMsg::Stubborn);
+            h.panic_in(Part::Probe, Step::Msg("Shout"));
+            h.send(Source::Loop, ProbeMsg::Shout);
+        }
+
+        #[test]
+        fn panic_in_a_bridge_replays_the_state_and_the_stack_goes_on() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Crash);
+            assert_eq!(h.view::<Echo>().notes, ["после моста"]);
+            let trace = h.trace();
+            let want = "  - legacy(\"падающий мост\")\n    - panic(Цикл)\n      - fact(Texts, \"Resynced\")";
+            assert!(trace.contains(want), "{trace}");
+            assert!(trace.contains("  - to(Probe, Echo, \"Note\")\n"), "{trace}");
+        }
+
+        #[test]
+        fn endless_messages_are_cut_and_the_state_is_replayed() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Again);
+            let trace = h.trace();
+            assert!(trace.contains("- panic(Цикл)\n"), "{trace}");
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["дальше"]));
+            assert_eq!(h.view::<Echo>().notes, ["дальше"]);
+        }
+
+        #[test]
         fn bridge_is_a_legacy_entry_with_what_it_did_under_it() {
             let mut h = bare();
             h.send(Source::Loop, ProbeMsg::Bridge);
@@ -1814,6 +2054,20 @@ mod bench {
             let text = "Parts {\n    a: {\n        \"b\": 1,\n        \"a\": [\n            2,\n            1,\n        ],\n    },\n    at: Instant {\n        tv_sec: 5,\n        tv_nsec: 7,\n    },\n    s: S {\n        y: 1,\n        x: 2,\n    },\n}";
             let want = "Parts {\n    a: {\n        \"a\": [\n            2,\n            1,\n        ],\n        \"b\": 1,\n    },\n    at: Instant {\n        tv_sec: _,\n        tv_nsec: _,\n    },\n    s: S {\n        y: 1,\n        x: 2,\n    },\n}\n";
             assert_eq!(canonical(text), want);
+        }
+
+        #[test]
+        fn holder_that_lost_a_copy_fails() {
+            let text = |doc: &str| {
+                format!(
+                    "Parts {{\n    texts: Texts {{\n        list: [\n            Editor {{\n                path: \"a\",\n                revision: 1,\n                dirty: false,\n            }},\n        ],\n    }},\n    lang: Lang {{\n        docs: [{doc}],\n    }},\n}}\n"
+                )
+            };
+            let copy = "\n            Doc {\n                path: \"a\",\n                revision: 1,\n                dirty: false,\n            },\n        ";
+            assert_eq!(super::agree(&text(copy), &["lang"]), Ok(()));
+            let lost = super::agree(&text(""), &["lang"]).expect_err("потеря копии");
+            assert!(lost.contains("потерял копию"), "{lost}");
+            assert_eq!(super::agree(&text(""), &[]), Ok(()));
         }
 
         #[test]

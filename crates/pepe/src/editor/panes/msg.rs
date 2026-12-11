@@ -11,7 +11,8 @@ pub(crate) enum PanesMsg {
     /// уход с прежней пишется в историю.
     Switch { pick: Pick, record: bool },
     /// Вкладка открытого текста `path`: `aside`, а она в панели клавиш - переезжает в соседнюю;
-    /// `show` - показать; `record` - уход с прежней пишется в историю.
+    /// `show` - показать; `record` - уход с прежней пишется в историю; `settled` - других
+    /// открытий не ждут (вкладки прошлого сеанса встали все).
     Put {
         path: PathBuf,
         aside: bool,
@@ -19,6 +20,7 @@ pub(crate) enum PanesMsg {
         peek: bool,
         show: bool,
         record: bool,
+        settled: bool,
     },
     /// Куда идут клавиши.
     Focus(Keys),
