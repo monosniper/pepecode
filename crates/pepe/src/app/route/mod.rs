@@ -14,7 +14,6 @@ mod preview;
 mod project;
 mod prompt;
 mod prompt_lists;
-mod servers;
 mod setup;
 mod setup_rows;
 mod status;
@@ -24,7 +23,7 @@ mod text_click;
 mod tree;
 mod viewers;
 
-use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use super::{App, ChromeEvent, LangEvent, ProjectEvent, SearchEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
@@ -56,15 +55,6 @@ impl App {
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
-        }
-    }
-
-    /// Событие языковых серверов: команда готова, ответ, сервер завершился.
-    pub(crate) fn on_lsp(&mut self, event: LspEvent) {
-        match event {
-            LspEvent::CommandReady(module, command) => self.provided(module, command),
-            LspEvent::Reply(id, message) => self.server_replied(id, message),
-            LspEvent::Stopped(id) => self.stopped(id),
         }
     }
 

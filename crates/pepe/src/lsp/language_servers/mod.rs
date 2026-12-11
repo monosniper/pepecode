@@ -11,10 +11,9 @@ use std::{
 use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
 use pepe_core::{Change, Cursor};
 
-use crate::lsp::msg::ServersMsg;
 use crate::text::{Text, t};
 use crate::{
-    app::{Answer, Cx, Event, Fact, Fx, LspEvent, Part, ask::Asker, ask::Ticket},
+    app::{Answer, Cx, Fact, Fx, Part, ask::Asker, ask::Ticket},
     chrome::{
         busy::msg::{BackgroundWork, BusyMsg},
         need::{
@@ -27,7 +26,7 @@ use crate::{
     lang::syntax::Language,
     lsp::{
         self, Server,
-        msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, Why, WordSpan},
+        msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, ServersMsg, Why, WordSpan},
         registry,
     },
 };
@@ -288,6 +287,12 @@ pub(crate) struct Servers {
     waiting: HashMap<(PathBuf, bool), (Question, Asker<Servers>)>,
     /// Вопросы `Need`, можно ли готовить сервер модуля.
     needing: crate::app::ask::Pending<usize>,
+    /// Окно просмотра ветки (Р1), корень проекта запущенных серверов, записи настроек, по
+    /// которым готовились команды модулей, номер последнего запуска сервера.
+    review: bool,
+    root: Option<PathBuf>,
+    made: HashMap<usize, registry::Custom>,
+    launched: u64,
 }
 
 impl Servers {
@@ -373,15 +378,21 @@ impl Servers {
         self.deferred_start.remove(&module);
     }
 
-    /// Команды серверов в настройках сменились с `before` на `after`: модули со сменённой
-    /// командой готовят её заново.
-    pub(crate) fn commands_changed(
-        &mut self,
-        before: &[lsp::registry::Custom],
-        after: &[lsp::registry::Custom],
-    ) {
-        (self.provided).retain(|&module, _| before[module] == after[module]);
-        (self.deferred_start).retain(|&module| before[module] == after[module]);
+    /// Команды серверов в настройках - `after`: модули, команда которых готовилась по другой
+    /// записи, готовят её заново; `true` - такие были.
+    fn commands_changed(&mut self, after: &[registry::Custom]) -> bool {
+        let made = &self.made;
+        let kept = |module: &usize| made.get(module).cloned().unwrap_or_default() == after[*module];
+        let before = self.provided.len() + self.deferred_start.len();
+        (self.provided).retain(|module, _| kept(module));
+        (self.deferred_start).retain(kept);
+
+        self.provided.len() + self.deferred_start.len() != before
+    }
+
+    #[cfg(test)]
+    pub(crate) fn command(&self, module: usize) -> Option<&lsp::Program> {
+        self.provided.get(&module)
     }
 
     /// Подпись состояния языка `module` на экране настроек; `on` - язык включён, `served` -
@@ -427,9 +438,7 @@ impl Servers {
     pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
         self.indexed = indexed;
     }
-}
 
-impl crate::lsp::language_servers::Servers {
     /// Забывает ожидаемые ответы, для которых `stale` верно, у всех серверов и просит серверы
     /// не отвечать на них.
     pub(crate) fn cancel(&mut self, stale: impl Fn(&PendingRequest) -> bool) {
@@ -597,12 +606,9 @@ pub(crate) mod tests {
     /// остаются ждущими. Возвращает его команду.
     pub(crate) fn serving(app: &mut App, abilities: ServerCapabilities) -> lsp::Program {
         let dir = crate::infra::util::TempDir::new("serving");
-        let proxy = (app.proxy).map(|(id, message)| match message {
-            Some(message) => crate::app::Event::Lsp(crate::app::LspEvent::Reply(id, message)),
-            None => crate::app::Event::Lsp(crate::app::LspEvent::Stopped(id)),
-        });
         let command: lsp::Program = vec!["sleep".into(), "30".into()];
-        let server = Server::start(&command, &dir, proxy).unwrap();
+        // Номер запуска вне счёта `Servers`: другой сервер теста его не получит.
+        let (server, _listen) = Server::start(&command, &dir, 1 << 32).unwrap();
         let service = Service {
             server,
             ready: true,
@@ -726,13 +732,115 @@ mod indexing_tests {
     }
 }
 
-/// Имя срока в трассе.
-const PAUSE_DEADLINE: &str = "пауза набора";
+impl Servers {
+    /// Сервер модуля `module` готовится или ждёт Ctrl+B: открытие файла его не запускает.
+    fn waits(&self, module: usize) -> bool {
+        self.providing.contains(&module) || self.deferred_start.contains(&module)
+    }
+
+    /// Сервер языка `language` готовится (C9 шаг 1): без проекта, у выключенного языка, уже
+    /// готовящегося или ждущего Ctrl+B - ничего; команда известна - запуск; сервер, который
+    /// ставит редактор, - по ответу `Need`; иначе - свой поток "сервер языка".
+    fn prepare(&mut self, language: Language, cx: &Cx, fx: &mut Fx<Servers>) {
+        let module = language.module();
+        if cx.root.is_none() || !cx.settings.languages[module] || self.waits(module) {
+            return;
+        }
+        if let Some(command) = self.provided.get(&module).cloned() {
+            return self.serve(&command, module, cx, fx);
+        }
+        let entry = registry::entry(module, &cx.settings.servers);
+        match &entry {
+            Some(entry) if entry.install != registry::Install::Nothing => self.need(language, fx),
+            _ => self.provide_command(module, Err(entry), fx),
+        }
+    }
+
+    /// Сервер модуля `module` готовится в потоке "сервер языка": команда известна (`Ok` -
+    /// остановившийся сервер запускается заново) или находится либо ставится по записи
+    /// реестра (`Err`, знак подготовки); итог - `Provided`.
+    fn provide_command(
+        &mut self,
+        module: usize,
+        command: Result<lsp::Program, Option<registry::Entry>>,
+        fx: &mut Fx<Servers>,
+    ) {
+        if command.is_err() {
+            self.providing.insert(module);
+            fx.to(BusyMsg::Begin {
+                work: BackgroundWork::Providing,
+                by: fx.by(),
+            });
+        }
+        #[cfg(test)]
+        let command = crate::app::harness::fake::command(module).map_or(command, Ok);
+        let job = move || {
+            let command = match command {
+                Ok(command) => Ok(Some(command)),
+                Err(entry) => entry.map(|entry| registry::provide(&entry)).transpose(),
+            };
+
+            ServersMsg::Provided { module, command }
+        };
+        let command = Err(crate::infra::guard::NOTICE.into());
+        fx.background(
+            PROVIDE_THREAD,
+            job,
+            ServersMsg::Provided { module, command },
+        );
+    }
+    /// Запускает сервер модуля `module` командой `command` (C9 шаг 5): пустая команда, уже
+    /// запущенный, выключенный язык, нет проекта - ничего; вывод процесса читает поток
+    /// "языковой сервер", `Initialize` ждёт ответа; не запустился - строка статуса.
+    fn serve(
+        &mut self,
+        command: &[std::ffi::OsString],
+        module: usize,
+        cx: &Cx,
+        fx: &mut Fx<Servers>,
+    ) {
+        let Some(root) = cx.root.clone() else {
+            return;
+        };
+        if command.is_empty()
+            || self.services.contains_key(command)
+            || !cx.settings.languages[module]
+        {
+            return;
+        }
+        // В окне просмотра открыт чужой код: настройки сервера для него - из записи реестра.
+        let options = (self.review)
+            .then(|| registry::entry(module, &cx.settings.servers))
+            .flatten()
+            .and_then(|entry| entry.review);
+        log!("запуск языкового сервера: {}", lsp::shown(command));
+        self.launched += 1;
+        let (mut server, listen) = match Server::start(command, &root, self.launched) {
+            Ok(started) => started,
+            Err(error) => return fx.to(crate::chrome::notice::msg::NoticeMsg::Fail(error)),
+        };
+        let asked = server
+            .request::<lsp_types::request::Initialize>(lsp::initialize::params(&root, options));
+        let lost = ServersMsg::Stopped { id: server.id };
+        let service = Service {
+            server,
+            ready: false,
+            asked: HashMap::from([(asked, PendingRequest::Start)]),
+            opened: HashMap::new(),
+            indexing: Default::default(),
+            legend: Vec::new(),
+            abilities: Default::default(),
+            started: cx.now,
+        };
+        self.services.insert(command.to_vec(), service);
+        fx.stream(SERVER_THREAD, listen, lost, crate::app::Keep::Detach);
+    }
+}
 
 impl Servers {
     /// Сервер языка `language` ставит редактор: можно ли его готовить - вопрос `Need`; о его
     /// модуле уже спрошено - ничего.
-    pub(crate) fn need(&mut self, language: Language, fx: &mut Fx<Self>) {
+    fn need(&mut self, language: Language, fx: &mut Fx<Self>) {
         let module = language.module();
         if self.needing.asks().any(|&asked| asked == module) {
             return;
@@ -742,8 +850,8 @@ impl Servers {
         fx.to(NeedMsg::Server { language, asker });
     }
 
-    /// Ответ `Need`: можно - сервер модуля готовится в фоновом потоке (находится или ставится),
-    /// команда приходит событием `CommandReady`; отказ - модуль не ждёт, следующее открытие
+    /// Ответ `Need`: можно - сервер модуля готовится в потоке "сервер языка" (находится или
+    /// ставится), команда приходит `Provided`; отказ - модуль не ждёт, следующее открытие
     /// файла спросит снова.
     fn need_answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
         let Some(module) = self.needing.take(ticket) else {
@@ -764,33 +872,14 @@ impl Servers {
         let entry = registry::entry(module, &cx.settings.servers);
         self.provide_command(module, Err(entry), fx);
     }
-
-    /// Сервер модуля `module` готовится в фоновом потоке "сервер языка": команда известна
-    /// (`Ok` - остановившийся сервер запускается заново) или находится либо ставится по записи
-    /// реестра (`Err`); команда приходит событием `CommandReady`, по нему сервер запускается.
-    pub(super) fn provide_command(
-        &mut self,
-        module: usize,
-        command: Result<lsp::Program, Option<registry::Entry>>,
-        fx: &mut Fx<Self>,
-    ) {
-        if command.is_err() {
-            self.providing(module);
-            fx.to(BusyMsg::Begin {
-                work: BackgroundWork::Providing,
-                by: fx.by(),
-            });
-        }
-        fx.spawn("сервер языка", move |proxy| {
-            let command = match command {
-                Ok(command) => Ok(Some(command)),
-                Err(entry) => entry.map(|entry| registry::provide(&entry)).transpose(),
-            };
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::Lsp(LspEvent::CommandReady(module, command)));
-        });
-    }
 }
+
+/// Потоки в трассе: подготовка команды сервера и чтение работающего сервера.
+const PROVIDE_THREAD: &str = "сервер языка";
+const SERVER_THREAD: &str = "языковой сервер";
+
+/// Имя срока в трассе.
+const PAUSE_DEADLINE: &str = "пауза набора";
 
 impl crate::app::Component for Servers {
     const PART: crate::app::Part = crate::app::Part::Servers;
@@ -809,14 +898,20 @@ impl crate::app::Component for Servers {
             ServersMsg::Answered(ticket, answer) => {
                 self.need_answered(ticket, answer, cx, fx);
             }
+            ServersMsg::Provided { module, command } => self.on_provided(module, command, cx, fx),
+            ServersMsg::Reply { id, message } => self.reply(id, message, cx, fx),
+            ServersMsg::Stopped { id } => self.on_stopped(id, cx, fx),
         }
+        self.heard(cx, fx);
         self.settle(fx);
         self.rest(was, fx);
     }
 
-    /// Копии текстов: новый или правленый текст - серверу; закрытый - серверы забывают его и
-    /// читают файл с диска, вопрос о нём снят; сменилось, чем заняты серверы, - подпись в
-    /// строке статуса; сброшенный `Need` на вопросы о серверах не ответит.
+    /// Копии текстов: новый или правленый текст - серверу, новый - сервер его языка готовится;
+    /// закрытый - серверы забывают его и читают файл с диска, вопрос о нём снят; проект,
+    /// настройки и повтор после сброса - серверы языков копий; перемены на диске - ответы о
+    /// них устарели; сменилось, чем заняты серверы, - подпись в строке статуса; сброшенный
+    /// `Need` на вопросы о серверах не ответит.
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         let was = self.activity();
         if let Fact::Reset(part) = fact {
@@ -828,6 +923,9 @@ impl crate::app::Component for Servers {
             Fact::Opened(doc) => {
                 self.held(doc, None);
                 synced.push(doc.path.clone());
+                if let Some(language) = doc.parsed_as() {
+                    self.prepare(language, cx, fx);
+                }
             }
             Fact::Edited { doc, changes } => {
                 self.held(doc, Some(changes));
@@ -844,44 +942,26 @@ impl crate::app::Component for Servers {
                 return;
             }
             Fact::Resynced(state) => {
-                let gone: Vec<PathBuf> = (self.services.values())
-                    .flat_map(|service| service.opened.keys())
-                    .chain(self.docs.keys())
-                    .filter(|path| !state.has(path))
-                    .cloned()
-                    .collect();
-                for path in gone {
-                    self.close_file(&path);
-                }
-                for doc in state.docs.iter() {
-                    let known = self.docs.get(&doc.path).map(|held| held.doc.revision);
-                    match known {
-                        None => self.held(doc, None),
-                        Some(known) if known != doc.revision => self.held(doc, Some(&[])),
-                        Some(_) => {
-                            self.docs
-                                .entry(doc.path.clone())
-                                .and_modify(|held| held.mark(doc.dirty));
-                            continue;
-                        }
-                    }
-                    synced.push(doc.path.clone());
-                }
+                synced = self.resynced(state);
+                self.prepare_all(cx, fx);
             }
-            Fact::Configured(settings, diff) if diff.languages => {
-                for held in self.docs.values_mut() {
-                    held.doc.language = Language::of(&held.doc.path)
-                        .filter(|language| settings.languages[language.module()]);
-                }
+            Fact::Configured(settings, diff) => self.configured(settings, diff.languages, cx, fx),
+            Fact::ProjectOpened(root) => self.project(root, cx, fx),
+            Fact::DiskChanged(batch, lost) => {
+                let all = *lost || batch.git();
+                self.stale((!all).then_some(&batch.foreign[..]));
             }
+            Fact::Resync => self.stale(None),
             Fact::Reset(part) => self.needing.forget(*part),
-            _ => return self.rest(was, fx),
+            _ => {}
         }
         for path in synced {
             if self.sync(&path, Some(cx.now)) {
                 self.release(&path, fx);
             }
         }
+        self.heard(cx, fx);
+        self.settle(fx);
         self.rest(was, fx);
     }
 
@@ -916,9 +996,13 @@ impl crate::app::Component for Servers {
         self.settle(fx);
     }
 
-    /// Отложенный вопрос о местах, паузы набора и вопросы `Need` забываются, копии текстов -
-    /// тоже (`Resynced` вернёт их); серверы работают дальше.
+    /// Процессы серверов закрываются, вопросы, паузы набора, подготовка и вопросы `Need`
+    /// забываются, копии текстов - тоже (`Resynced` вернёт их и запустит серверы снова);
+    /// готовые команды остаются.
     fn reset_after_panic(&mut self) {
+        self.services.clear();
+        self.providing.clear();
+        (self.indexed, self.root) = (None, None);
         self.askers.clear();
         self.freshers.clear();
         self.waiting.clear();

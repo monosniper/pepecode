@@ -142,6 +142,10 @@ mod bench {
         answered: Vec<Ticket>,
         /// Билеты брошенных без последнего ответа `Asker`: спрашивающий не должен их ждать.
         abandoned: Vec<Ticket>,
+        /// Подложные языковые серверы по модулям языков и их сказанное, ещё не доставленное:
+        /// номер запуска и сообщение.
+        servers: Vec<(usize, fake::Replies)>,
+        said: VecDeque<(u64, serde_json::Value)>,
     }
 
     impl Rig {
@@ -191,6 +195,70 @@ mod bench {
 
     /// Номера текстов прогона: с этого, свои в каждом проходе.
     const REVISIONS: u64 = 1 << 40;
+
+    /// Подложной языковой сервер (`Scene::server`): ответы списком, без процесса.
+    pub(crate) mod fake {
+        use std::ffi::OsString;
+
+        use serde_json::{Value, json};
+
+        use super::with;
+
+        /// Ответы подложного сервера: на запрос метода - `result`, на уведомление метода -
+        /// сообщение сервера целиком; запрос без ответа в списке ждёт.
+        #[derive(Clone, Debug, Default)]
+        pub(crate) struct Replies(Vec<(&'static str, Value)>);
+
+        impl Replies {
+            pub(crate) fn new() -> Self {
+                Self::default()
+            }
+
+            /// На сообщение метода `method` - `value`.
+            pub(crate) fn on(mut self, method: &'static str, value: Value) -> Self {
+                self.0.push((method, value));
+                self
+            }
+        }
+
+        /// Команда подложного сервера модуля `module`.
+        fn named(module: usize) -> Vec<OsString> {
+            vec![format!("подложной сервер {module}").into()]
+        }
+
+        /// Команда подложного сервера модуля `module`, если он есть в обстановке.
+        pub(crate) fn command(module: usize) -> Option<Vec<OsString>> {
+            let known = with(|rig| rig.servers.iter().any(|(known, _)| *known == module));
+
+            known.unwrap_or(false).then(|| named(module))
+        }
+
+        /// Ответы подложного сервера с командой `command`.
+        pub(crate) fn replies(command: &[OsString]) -> Option<Replies> {
+            let found = with(|rig| {
+                (rig.servers.iter())
+                    .find(|(module, _)| named(*module) == command)
+                    .map(|(_, replies)| replies.clone())
+            });
+
+            found.flatten()
+        }
+
+        /// Подложной сервер `id` получил `message`: ответ по списку - в очередь сказанного.
+        pub(crate) fn heard(id: u64, replies: &Replies, message: &Value) {
+            let Some(method) = message.get("method").and_then(Value::as_str) else {
+                return;
+            };
+            let Some((_, value)) = replies.0.iter().find(|(known, _)| *known == method) else {
+                return;
+            };
+            let said = match message.get("id") {
+                Some(asked) => json!({"jsonrpc": "2.0", "id": asked, "result": value}),
+                None => value.clone(),
+            };
+            with(|rig| rig.said.push_back((id, said)));
+        }
+    }
 
     // Точки исполнителя (`component.rs`): без прогона - ничего.
 
@@ -487,6 +555,8 @@ mod bench {
         placements: Vec<(String, Placement)>,
         session: String,
         tree: Option<String>,
+        servers: Vec<(usize, fake::Replies)>,
+        allowed: Vec<&'static str>,
     }
 
     impl Scene {
@@ -503,7 +573,23 @@ mod bench {
                 placements: Vec::new(),
                 session: String::new(),
                 tree: None,
+                servers: Vec::new(),
+                allowed: Vec::new(),
             }
+        }
+
+        /// Установку сервера `name` (имя записи реестра) разрешили раньше.
+        pub fn allow(mut self, name: &'static str) -> Self {
+            self.allowed.push(name);
+            self
+        }
+
+        /// Подложной языковой сервер языка `language` (имя модуля реестра: `rust`, `php`):
+        /// ответы `replies`, без процесса; его сказанное подаёт `Harness::replies`.
+        pub fn server(mut self, language: &str, replies: fake::Replies) -> Self {
+            let module = crate::lsp::registry::module(language).expect("модуль языка");
+            self.servers.push((module, replies));
+            self
         }
 
         /// Временный каталог с файлами (путь от корня, текст); корень открыт проектом.
@@ -597,7 +683,7 @@ mod bench {
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
-                app: App::new(settings, file, proxy),
+                app: App::new(settings, file, proxy, false),
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
@@ -612,6 +698,8 @@ mod bench {
                     broken: Vec::new(),
                     answered: Vec::new(),
                     abandoned: Vec::new(),
+                    servers: self.servers.clone(),
+                    said: VecDeque::new(),
                 }),
                 project: None,
                 config,
@@ -624,6 +712,8 @@ mod bench {
                 .collect();
             harness.rig.as_mut().expect("прогон").parts = parts;
             harness.stage(self, &servers, &claude);
+            harness.run_all();
+            harness.replies();
             harness.run_all();
             if let Some(path) = tree {
                 let path = harness.path(&path);
@@ -720,7 +810,6 @@ mod bench {
                 Event::Project(_) => "Project",
                 Event::Search(_) => "Search",
                 Event::Lang(_) => "Lang",
-                Event::Lsp(_) => "Lsp",
                 Event::Chrome(_) => "Chrome",
                 Event::Reply(_) => "Reply",
             };
@@ -794,6 +883,11 @@ mod bench {
                 let needs = environment(claude, servers, present);
                 self.event(None, |app| app.send(NeedMsg::Surveyed(needs)));
             }
+            for name in scene.allowed {
+                self.event(None, |app| {
+                    app.within(|parts| &mut parts.need, |need, _| need.allow(name));
+                });
+            }
             for path in &scene.open {
                 let path = at(path);
                 self.event(None, |app| {
@@ -859,6 +953,23 @@ mod bench {
                 rig.reply = Some(format!("{msg:?}"));
             }
             self.event(Some("reply(Disk, \"Changes\")".into()), |app| app.send(msg));
+        }
+
+        /// Подложной языковой сервер говорит: каждое его сообщение - корень
+        /// `reply(Servers, "Reply")` по порядку, пока сказанное не кончится.
+        pub fn replies(&mut self) {
+            for _ in 0..LIMIT {
+                let rig = self.rig.as_mut().expect("прогон");
+                let Some((id, message)) = rig.said.pop_front() else {
+                    return;
+                };
+                let msg = Msg::from(crate::lsp::msg::ServersMsg::Reply { id, message });
+                rig.reply = Some(format!("{msg:?}"));
+                self.event(Some("reply(Servers, \"Reply\")".into()), |app| {
+                    app.send(msg)
+                });
+            }
+            panic!("подложной сервер не умолкает");
         }
 
         /// Окно получило фокус: корень `fact(Цикл, "Focused")`.

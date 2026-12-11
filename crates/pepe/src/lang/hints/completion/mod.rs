@@ -281,7 +281,6 @@ pub(crate) fn shifted(at: Cursor, text: &str) -> Cursor {
 mod tests {
     use super::*;
     use crate::app::App;
-    use crate::app::LspEvent;
 
     /// Окошко о несохранённых правках поверх.
     fn unsaved() -> crate::guard::msg::GuardMsg {
@@ -294,11 +293,8 @@ mod tests {
     fn completing() -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php fo");
         let dir = crate::infra::util::TempDir::new("complete");
-        let proxy = app.proxy.map(|(id, _): (u64, Option<serde_json::Value>)| {
-            crate::app::Event::Lsp(LspEvent::Stopped(id))
-        });
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
-        let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
+        let (server, _listen) = crate::lsp::Server::start(&command, &dir, 1).unwrap();
         let file = app.parts.panes[0].to_owned();
         let service = crate::lsp::language_servers::Service {
             server,

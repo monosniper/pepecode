@@ -24,23 +24,10 @@ impl App {
 }
 
 impl App {
-    /// Настройки сменились с `before` на `after`: экран настроек, масштаб, языки и серверы
-    /// следуют за ними.
-    pub(crate) fn apply_settings(&mut self, before: &Settings, after: &Settings) {
+    /// Настройки сменились на `after`: экран настроек следует за ними.
+    pub(crate) fn apply_settings(&mut self, _before: &Settings, after: &Settings) {
         if self.parts.chrome.setup().shown.is_some() {
             self.parts.chrome.card_styles(after);
-        }
-        // Модуль со сменённой командой сервера готовит её заново.
-        let forgotten = before.servers != after.servers;
-        self.parts
-            .lsp
-            .commands_changed(&before.servers, &after.servers);
-        let retired = self.stop_unneeded(&after.languages);
-        // Выключенный язык теряет цвета, включённый разбирается (`Parse` на `Configured`) и
-        // получает свой сервер.
-        let languages = before.languages != after.languages;
-        if forgotten || retired || languages {
-            self.start_servers_for_open_tabs();
         }
     }
 }

@@ -2,7 +2,7 @@
 //! потоком; переход на ветку - `VcsMsg::Prompt(Checkout)` -> строка у `Prompt` по вопросу и список
 //! веток (`PromptMsg::Offer`) по ответам потоков веток и текущей ветки; Enter - ответ `Typed` ->
 //! поток `git checkout` -> `Fact::Resync` (дерево перечитывается, `Disk` сверяет открытые с
-//! диском; ответы серверов - мост Т7а). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`,
+//! диском, ответы серверов устаревают у `Servers`). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`,
 //! Т12а).
 
 #[cfg(test)]
@@ -23,7 +23,6 @@ mod tests {
     /// - legacy("экран настроек")
     /// - legacy("указатель")
     /// - legacy("предпросмотр")
-    /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
@@ -41,7 +40,6 @@ mod tests {
       - spawn(Vcs, "авторы строк")
     - legacy("указатель")
     - legacy("предпросмотр")
-  - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Vcs, "Done")
 "#;
@@ -50,7 +48,6 @@ mod tests {
     /// - legacy("клавиша")
     ///   - to(Keymap, Prompt, "Key")
     ///     - ..
-    /// - legacy("ответы серверов устарели")
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
   - to(Vcs, Prompt, "Ask")
@@ -76,7 +73,6 @@ mod tests {
   - fact(Vcs, "Resync")
     - spawn(Files, "чтение каталогов")
     - spawn(Disk, "сверка с диском")
-  - legacy("ответы серверов устарели")
   - to(Vcs, Notice, "Done")
 "#;
 
