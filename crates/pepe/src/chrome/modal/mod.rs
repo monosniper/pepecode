@@ -1,6 +1,5 @@
-//! Модальные окошки: несохранённые правки при закрытии вкладок и окна, удаление в корзину,
-//! перечитать файл с правками в другой кодировке, знак вне кодировки файла при записи, нехватка
-//! программы; клавиши и нажатия всех окошек, включая вопрос о файле на диске.
+//! Окошки-вопросы: вид (`Question`) каждого вопроса для службы `Popup`, клавиши окошка и
+//! окошко для отрисовки, включая вопрос о файле на диске.
 
 pub(crate) mod drag;
 
@@ -8,51 +7,37 @@ use std::path::{Path, PathBuf};
 
 use pepe_ui::keys::Act;
 
-pub(crate) use drag::ModalDrag;
-
+use crate::app::ask::Asker;
+use crate::chrome::need::Asked;
+use crate::chrome::popup::{Popup, msg::Question};
 use crate::files::file_moves::Transfer;
 use crate::paint::{self, Focus, Role};
 use crate::text::{Phrase, Text, t};
+
+/// Кому ответ окошка: спросивший по билету; у окошка старого пути (спросивший ещё без
+/// сообщений) - данные вопроса, ответ - мост владельца в `Popup`.
+#[derive(Debug)]
+pub(crate) enum Ask {
+    /// Спросивший сообщением: ответ по билету.
+    Asker(Asker<Popup>),
+    /// Убрать путь в корзину.
+    Trash(PathBuf),
+    /// Занятое место переноса или копирования.
+    Taken(Transfer),
+    /// Перечитать файл с правками в кодировке.
+    Reread(PathBuf, pepe_core::Encoding),
+    /// Знака нет в кодировке файла: сохранить в UTF-8.
+    Unencodable(PathBuf),
+    /// Нехватка программы.
+    Need(Asked),
+    /// Сбросить все сочетания вкладки "Клавиши".
+    ResetKeys,
+}
 
 /// Кнопки окошка несохранённых правок.
 const DISCARD: usize = 0;
 const CANCEL: usize = 1;
 pub(crate) const SAVE: usize = 2;
-
-/// О чём спрашивает окошко.
-#[derive(Debug)]
-pub(crate) enum Kind {
-    /// Закрытие окна (`exit`) или вкладок с несохранёнными правками: файлы и флажки "сохранить".
-    Unsaved {
-        exit: bool,
-        files: Vec<(PathBuf, bool)>,
-        /// Кто спросил о закрытии вкладок; закрытие окна - старый путь, без вопроса.
-        asker: Option<crate::app::ask::Asker<super::Chrome>>,
-    },
-    /// Убрать путь в корзину; `dir` - каталог.
-    Trash(PathBuf, bool),
-    /// Место переноса или копирования занято: заменить, пропустить или оставить оба; флажок -
-    /// ответ для всех занятых.
-    Taken(Transfer, bool),
-    /// Несохранённые правки, найденные после сбоя: восстановить или отбросить.
-    Rescued(Vec<crate::project::rescue_files::RescuedFile>),
-    /// Перечитать файл с несохранёнными правками в кодировке.
-    Reread(PathBuf, pepe_core::Encoding),
-    /// Знака нет в кодировке файла: сохранить в UTF-8 или вернуться к правке.
-    Unencodable(Unencodable),
-    /// Действию не хватает программы: установить или отменить.
-    Need(super::need::Asked),
-    /// Сбросить все сочетания вкладки "Клавиши"; изменено действий.
-    ResetKeys(usize),
-}
-
-/// Файл, который не записан: знака `sign` нет в его кодировке `encoding`.
-#[derive(Debug)]
-pub(crate) struct Unencodable {
-    pub(crate) path: PathBuf,
-    pub(crate) sign: char,
-    pub(crate) encoding: pepe_core::Encoding,
-}
 
 /// Кнопки окошек с отменой слева: отмена и действие.
 const BACK: usize = 0;
@@ -71,12 +56,6 @@ pub(crate) const SKIP: usize = 1;
 pub(crate) const BOTH: usize = 2;
 const ABORT: usize = 3;
 
-#[derive(Debug)]
-pub(crate) struct Modal {
-    pub(crate) kind: Kind,
-    pub(crate) focus: Focus,
-}
-
 /// Окошко с готовыми текстами для отрисовки.
 #[derive(Debug)]
 pub(crate) struct View {
@@ -85,7 +64,7 @@ pub(crate) struct View {
     pub(crate) title: String,
     pub(crate) close: bool,
     pub(crate) name: String,
-    pub(crate) text: &'static str,
+    pub(crate) text: String,
     /// Имя, каталог, флажок.
     pub(crate) checks: Vec<(String, String, bool)>,
     pub(crate) buttons: Vec<(String, Role)>,
@@ -120,7 +99,7 @@ impl View {
             title: &self.title,
             close: self.close,
             name: &self.name,
-            text: self.text,
+            text: &self.text,
             checks: &checks,
             note: if matches!(self.focus, Focus::Row(_)) {
                 &note
@@ -211,18 +190,18 @@ pub(crate) fn modal_decision(files: &[(PathBuf, bool)], button: usize) -> Decisi
     }
 }
 
-/// Надпись основной кнопки окошка несохранённых правок по флажкам.
-fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
-    let total = files.len();
-    let on = files.iter().filter(|(_, on)| *on).count();
+/// Надпись основной кнопки окошка несохранённых правок по флажкам строк-путей `rows`.
+pub(crate) fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
+    let total = rows.len();
+    let on = rows.iter().filter(|(_, on)| *on).count();
     match (on, total - on) {
         (0, _) if exit => t(Text::QuitWithoutSaving).into(),
         (0, _) => t(Text::CloseWithoutSaving).into(),
         (count, 0) => Phrase::SaveAnd { count, exit }.to_string(),
         (count, 1) => {
-            let skipped = files.iter().find(|(_, on)| !on).map(|(path, _)| path);
+            let skipped = rows.iter().find(|(_, on)| !on).map(|(path, _)| path);
             let skipped = skipped
-                .map(|path| crate::infra::util::name(path))
+                .map(|path| crate::infra::util::name(Path::new(path)))
                 .unwrap_or_default();
 
             Phrase::SaveWithout {
@@ -235,159 +214,167 @@ fn save_label(exit: bool, files: &[(PathBuf, bool)]) -> String {
     }
 }
 
-impl Modal {
-    /// Строк списка, кнопок и кнопка Esc.
-    pub(crate) fn shape(&self) -> (usize, usize, Option<usize>) {
-        match &self.kind {
-            Kind::Unsaved { files, .. } => (files.len(), 3, Some(CANCEL)),
-            Kind::Trash(..) => (0, 2, Some(0)),
-            Kind::Taken(transfer, _) => (usize::from(transfer.left() > 1), 3, Some(ABORT)),
-            Kind::Rescued(_) => (0, 2, None),
-            Kind::Reread(..) | Kind::Unencodable(_) => (0, 2, Some(BACK)),
-            Kind::Need(asked) => asked.shape(),
-            Kind::ResetKeys(_) => (0, 2, Some(1)),
-        }
+/// Окошко без строк с флажками.
+fn plain(title: String, name: String, text: &str, buttons: Vec<(String, Role)>) -> Question {
+    Question {
+        title,
+        name,
+        text: text.into(),
+        rows: Vec::new(),
+        paths: false,
+        buttons,
+        cancel: None,
+        width: 480.0,
+        warning: false,
+        save: None,
     }
+}
 
-    pub(crate) fn view(&self, root: &Path) -> View {
-        match &self.kind {
-            Kind::Need(asked) => asked.view(self.focus),
-            Kind::ResetKeys(count) => View {
-                width: 380.0,
-                warning: false,
-                title: t(Text::ResetAllQuestion).into(),
-                close: true,
-                name: Phrase::ChangedCount(*count).to_string(),
-                text: "",
-                checks: Vec::new(),
-                buttons: vec![
-                    (t(Text::ResetStroke).into(), Role::Danger),
-                    (t(Text::Cancel).into(), Role::Secondary),
-                ],
-                focus: self.focus,
-            },
-            Kind::Unsaved { exit, files, .. } => View {
-                width: 560.0,
-                warning: false,
-                title: match exit {
-                    true => t(Text::SaveBeforeQuit),
-                    false => t(Text::SaveBeforeClose),
-                }
-                .into(),
-                close: true,
-                name: String::new(),
-                text: t(Text::UnsavedWillBeLost),
-                checks: (files.iter())
-                    .map(|(path, on)| {
-                        (
-                            crate::infra::util::name(path),
-                            crate::infra::util::folder(path, root),
-                            *on,
-                        )
-                    })
-                    .collect(),
-                buttons: vec![
-                    (t(Text::DontSave).into(), Role::Danger),
-                    (t(Text::Cancel).into(), Role::Secondary),
-                    (save_label(*exit, files), Role::Primary),
-                ],
-                focus: self.focus,
-            },
-            Kind::Trash(path, dir) => View {
-                width: 480.0,
-                warning: false,
-                title: t(Text::TrashQuestion).into(),
-                close: true,
-                name: crate::infra::util::name(path),
-                text: match dir {
-                    true => t(Text::TrashGoesWithContents),
-                    false => t(Text::TrashGoes),
-                },
-                checks: Vec::new(),
-                buttons: vec![
-                    (t(Text::Cancel).into(), Role::Secondary),
-                    (t(Text::ToTrash).into(), Role::Primary),
-                ],
-                focus: self.focus,
-            },
-            Kind::Taken(transfer, all) => {
-                let job = transfer.taken().map(|at| &transfer.jobs[at]);
-                let left = transfer.left();
-                View {
-                    width: 520.0,
-                    warning: true,
-                    title: t(Text::NameTaken).into(),
-                    close: true,
-                    name: job.map_or_else(String::new, |job| crate::infra::util::name(&job.to)),
-                    text: match transfer.copy {
-                        true => t(Text::TakenWhereCopied),
-                        false => t(Text::TakenWhereMoved),
-                    },
-                    checks: match left > 1 {
-                        true => vec![(Phrase::ForAllTaken(left).to_string(), String::new(), *all)],
-                        false => Vec::new(),
-                    },
-                    buttons: vec![
-                        (t(Text::Replace).into(), Role::Danger),
-                        (t(Text::Skip).into(), Role::Secondary),
-                        (t(Text::KeepBoth).into(), Role::Primary),
-                    ],
-                    focus: self.focus,
-                }
-            }
-            Kind::Reread(path, encoding) => View {
-                width: 480.0,
-                warning: true,
-                title: Phrase::RereadIn(&encoding.name()).to_string(),
-                close: true,
-                name: crate::infra::util::name(path),
-                text: t(Text::RereadLosesEdits),
-                checks: Vec::new(),
-                buttons: vec![
-                    (t(Text::Cancel).into(), Role::Secondary),
-                    (t(Text::Reread).into(), Role::Primary),
-                ],
-                focus: self.focus,
-            },
-            Kind::Unencodable(asked) => View {
-                width: 520.0,
-                warning: true,
-                title: Phrase::NotInEncoding {
-                    sign: asked.sign,
-                    encoding: &asked.encoding.name(),
-                }
-                .to_string(),
-                close: true,
-                name: crate::infra::util::name(&asked.path),
-                text: t(Text::UnencodableHint),
-                checks: Vec::new(),
-                buttons: vec![
-                    (t(Text::Cancel).into(), Role::Secondary),
-                    (t(Text::SaveInUtf8).into(), Role::Primary),
-                ],
-                focus: self.focus,
-            },
-            Kind::Rescued(found) => {
-                let count = found.len();
-                let names: Vec<String> = (found.iter())
-                    .map(|rescued| crate::infra::util::name(&rescued.path))
-                    .collect();
-                View {
-                    width: 520.0,
-                    warning: true,
-                    title: Phrase::RescueFound(count).to_string(),
-                    close: true,
-                    name: names.join(", "),
-                    text: t(Text::RestoreHint),
-                    checks: Vec::new(),
-                    buttons: vec![
-                        (t(Text::Discard).into(), Role::Danger),
-                        (t(Text::Restore).into(), Role::Primary),
-                    ],
-                    focus: self.focus,
-                }
-            }
-        }
+/// Закрыть окно (`exit`) или тексты `paths` с несохранёнными правками: все отмечены.
+pub(crate) fn unsaved(exit: bool, paths: &[PathBuf]) -> Question {
+    let title = match exit {
+        true => t(Text::SaveBeforeQuit),
+        false => t(Text::SaveBeforeClose),
+    };
+    let buttons = vec![
+        (t(Text::DontSave).into(), Role::Danger),
+        (t(Text::Cancel).into(), Role::Secondary),
+        (String::new(), Role::Primary),
+    ];
+    let rows = (paths.iter())
+        .map(|path| (path.to_string_lossy().into_owned(), true))
+        .collect();
+
+    Question {
+        rows,
+        paths: true,
+        cancel: Some(CANCEL),
+        width: 560.0,
+        save: Some((SAVE, exit)),
+        ..plain(
+            title.into(),
+            String::new(),
+            t(Text::UnsavedWillBeLost),
+            buttons,
+        )
+    }
+}
+
+/// Убрать `path` в корзину; `dir` - каталог.
+pub(crate) fn trash(path: &Path, dir: bool) -> Question {
+    let text = match dir {
+        true => t(Text::TrashGoesWithContents),
+        false => t(Text::TrashGoes),
+    };
+    let buttons = vec![
+        (t(Text::Cancel).into(), Role::Secondary),
+        (t(Text::ToTrash).into(), Role::Primary),
+    ];
+    let name = crate::infra::util::name(path);
+
+    Question {
+        cancel: Some(0),
+        ..plain(t(Text::TrashQuestion).into(), name, text, buttons)
+    }
+}
+
+/// Место переноса или копирования `transfer` занято: заменить, пропустить или оставить оба;
+/// флажок - ответ для всех занятых. Esc отменяет весь перенос.
+pub(crate) fn taken(transfer: &Transfer) -> Question {
+    let job = transfer.taken().map(|at| &transfer.jobs[at]);
+    let left = transfer.left();
+    let text = match transfer.copy {
+        true => t(Text::TakenWhereCopied),
+        false => t(Text::TakenWhereMoved),
+    };
+    let name = job.map_or_else(String::new, |job| crate::infra::util::name(&job.to));
+    let buttons = vec![
+        (t(Text::Replace).into(), Role::Danger),
+        (t(Text::Skip).into(), Role::Secondary),
+        (t(Text::KeepBoth).into(), Role::Primary),
+    ];
+    let rows = match left > 1 {
+        true => vec![(Phrase::ForAllTaken(left).to_string(), false)],
+        false => Vec::new(),
+    };
+
+    Question {
+        rows,
+        cancel: Some(ABORT),
+        width: 520.0,
+        warning: true,
+        ..plain(t(Text::NameTaken).into(), name, text, buttons)
+    }
+}
+
+/// Перечитать файл `path` с несохранёнными правками в кодировке `encoding`.
+pub(crate) fn reread(path: &Path, encoding: pepe_core::Encoding) -> Question {
+    let buttons = vec![
+        (t(Text::Cancel).into(), Role::Secondary),
+        (t(Text::Reread).into(), Role::Primary),
+    ];
+    let title = Phrase::RereadIn(&encoding.name()).to_string();
+    let name = crate::infra::util::name(path);
+
+    Question {
+        cancel: Some(BACK),
+        warning: true,
+        ..plain(title, name, t(Text::RereadLosesEdits), buttons)
+    }
+}
+
+/// Знака `sign` нет в кодировке `encoding` файла `path`: сохранить в UTF-8 или вернуться к
+/// правке.
+pub(crate) fn unencodable(path: &Path, sign: char, encoding: pepe_core::Encoding) -> Question {
+    let buttons = vec![
+        (t(Text::Cancel).into(), Role::Secondary),
+        (t(Text::SaveInUtf8).into(), Role::Primary),
+    ];
+    let encoding = encoding.name();
+    let title = Phrase::NotInEncoding {
+        sign,
+        encoding: &encoding,
+    };
+    let name = crate::infra::util::name(path);
+
+    Question {
+        cancel: Some(BACK),
+        width: 520.0,
+        warning: true,
+        ..plain(title.to_string(), name, t(Text::UnencodableHint), buttons)
+    }
+}
+
+/// Несохранённые правки `found`, найденные после сбоя: восстановить или отбросить.
+pub(crate) fn rescued(found: &[crate::project::rescue_files::RescuedFile]) -> Question {
+    let names: Vec<String> = (found.iter())
+        .map(|rescued| crate::infra::util::name(&rescued.path))
+        .collect();
+    let buttons = vec![
+        (t(Text::Discard).into(), Role::Danger),
+        (t(Text::Restore).into(), Role::Primary),
+    ];
+    let title = Phrase::RescueFound(found.len()).to_string();
+
+    Question {
+        width: 520.0,
+        warning: true,
+        ..plain(title, names.join(", "), t(Text::RestoreHint), buttons)
+    }
+}
+
+/// Сбросить все сочетания вкладки "Клавиши"; изменено `count` действий.
+pub(crate) fn reset_keys(count: usize) -> Question {
+    let buttons = vec![
+        (t(Text::ResetStroke).into(), Role::Danger),
+        (t(Text::Cancel).into(), Role::Secondary),
+    ];
+    let (title, name) = (t(Text::ResetAllQuestion), Phrase::ChangedCount(count));
+
+    Question {
+        cancel: Some(1),
+        width: 380.0,
+        ..plain(title.into(), name.to_string(), "", buttons)
     }
 }
 
@@ -399,6 +386,12 @@ mod tests {
         let names = ["a.php", "b.php", "sessions.md"];
         (names.iter().zip(marks))
             .map(|(name, on)| (PathBuf::from(name), *on))
+            .collect()
+    }
+
+    fn rows(marks: &[bool]) -> Vec<(String, bool)> {
+        (files(marks).into_iter())
+            .map(|(path, on)| (path.to_string_lossy().into_owned(), on))
             .collect()
     }
 
@@ -427,26 +420,23 @@ mod tests {
     #[test]
     fn save_label_tells_what_will_be_saved() {
         assert_eq!(
-            save_label(true, &files(&[true, true, true])),
+            save_label(true, &rows(&[true, true, true])),
             "Сохранить 3 и выйти"
         );
-        assert_eq!(save_label(false, &files(&[true])), "Сохранить и закрыть");
+        assert_eq!(save_label(false, &rows(&[true])), "Сохранить и закрыть");
         assert_eq!(
-            save_label(true, &files(&[true, true, false])),
+            save_label(true, &rows(&[true, true, false])),
             "Сохранить 2, без sessions.md"
         );
         assert_eq!(
-            save_label(true, &files(&[true, false, false])),
+            save_label(true, &rows(&[true, false, false])),
             "Сохранить 1 из 3"
         );
         assert_eq!(
-            save_label(true, &files(&[false, false])),
+            save_label(true, &rows(&[false, false])),
             "Выйти без сохранения"
         );
-        assert_eq!(
-            save_label(false, &files(&[false])),
-            "Закрыть без сохранения"
-        );
+        assert_eq!(save_label(false, &rows(&[false])), "Закрыть без сохранения");
     }
 
     #[test]

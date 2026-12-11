@@ -233,7 +233,13 @@ impl App {
             }
             Some(Spot::Close | Spot::Outside) => self.close_setup(),
             Some(Spot::File) => self.open_settings(),
-            Some(Spot::Head) => self.head_press(crate::chrome::modal::ModalDrag::Setup),
+            Some(Spot::Head) => {
+                let (now, at) = (std::time::Instant::now(), self.parts.mouse.window());
+                match self.parts.chrome.head_press(now, at) {
+                    true => self.redraw(),
+                    false => self.update_cursor_icon(),
+                }
+            }
             None => {}
         }
     }

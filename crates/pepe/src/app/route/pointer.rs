@@ -136,7 +136,17 @@ impl App {
     fn target_press(&mut self) -> bool {
         match self.parts.mouse.hovered_target() {
             paint::Target::Link(index) => self.open_link(index),
-            paint::Target::Modal(spot) => self.modal_click(spot),
+            paint::Target::Modal(paint::ModalSpot::Head) => {
+                let at = self.parts.mouse.window();
+                self.send(PopupMsg::HeadPress { at: (at.x, at.y) });
+                self.update_cursor_icon();
+            }
+            paint::Target::Modal(spot) if self.parts.popup.modal().is_some() => {
+                self.send(PopupMsg::ModalPress(spot));
+            }
+            // Окошка нет: кнопка вопроса о файле.
+            paint::Target::Modal(paint::ModalSpot::Button(button)) => self.answer(button),
+            paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.encoding_menu(),
             paint::Target::Crumb(part) => self.crumb_clicked(part),
@@ -225,7 +235,11 @@ impl App {
     /// заканчивает протяжку выделения и ползунка.
     pub(crate) fn left_release(&mut self) {
         let (panned, pane_sized) = self.parts.mouse.release();
-        if panned | self.parts.chrome.stop_moving() {
+        let dragged = self.parts.popup.moving();
+        if dragged {
+            self.send(PopupMsg::Release);
+        }
+        if panned | dragged | self.parts.chrome.stop_moving() {
             self.update_cursor_icon();
         }
         self.parts.search.peek_release();
@@ -305,7 +319,13 @@ impl App {
             return;
         }
         self.pull_borders(position);
-        self.head_pull(position);
+        if self.parts.popup.moving() {
+            let at = (position.x, position.y);
+            self.send(PopupMsg::HeadPull { at });
+        }
+        if self.parts.chrome.head_pull(position) {
+            self.redraw();
+        }
         self.parts.mouse.moved_to(position);
         self.hide_nav_hint_if_moved();
         self.point();
@@ -368,6 +388,7 @@ impl App {
     pub(crate) fn update_cursor_icon(&mut self) {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
             || self.parts.chrome.moving()
+            || self.parts.popup.moving()
             || self.parts.files.tree_dragging();
         if grabbing
             && self.parts.mouse.set_icon(CursorIcon::Grabbing)

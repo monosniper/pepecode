@@ -42,7 +42,7 @@ pub(super) fn modals(
     painter: &mut Painter,
     sheet: &mut Sheet,
     (scene, parts): (&Scene, &ReadOnlyOwners),
-    (chrome, popup, mouse): (&mut Chrome, &Popup, &Mouse),
+    (chrome, popup, mouse): (&mut Chrome, &mut Popup, &Mouse),
 ) {
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
     let title = sheet.layout.title.height;
@@ -98,7 +98,7 @@ pub(super) fn modals(
         painter.tree_ghost(&mut whole, scale, name, *count, at);
     }
     for dialog in [&scene.question, &scene.window_modal].into_iter().flatten() {
-        let shift = dialog.paint(painter, &mut whole, scale, chrome.dialog_shift());
-        chrome.dialog_drawn(shift);
+        let shift = dialog.paint(painter, &mut whole, scale, popup.dialog_shift());
+        popup.dialog_drawn(shift);
     }
 }

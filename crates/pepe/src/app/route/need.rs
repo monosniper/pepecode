@@ -19,7 +19,7 @@ impl App {
     /// Действию не хватает `lack`: окошко с установкой, если для него не отменено и не открыто
     /// другое окошко. После установки делается `again`.
     pub(crate) fn need(&mut self, lack: Lack, again: Again) {
-        if self.parts.chrome.need_declined(&lack) {
+        if self.parts.chrome.need_declined(&lack) || self.parts.popup.modal().is_some() {
             return;
         }
         let asked = Asked {
@@ -27,7 +27,12 @@ impl App {
             again,
             terminal: None,
         };
-        self.ask_need(asked, Focus::Button(GO));
+        let (question, focus) = (asked.question(), Focus::Button(GO));
+        let ask = crate::chrome::modal::Ask::Need(asked);
+        self.within(
+            |parts| &mut parts.popup,
+            |popup, fx| popup.ask(question, focus, ask, fx),
+        );
     }
 
     /// Нет программы `program` по проверке окружения: окошко нехватки её пакета для `purpose`.
@@ -91,7 +96,12 @@ impl App {
                     again,
                     terminal: Some(command),
                 };
-                self.ask_need(asked, Focus::Button(BACK));
+                let (question, focus) = (asked.question(), Focus::Button(BACK));
+                let ask = crate::chrome::modal::Ask::Need(asked);
+                self.within(
+                    |parts| &mut parts.popup,
+                    |popup, fx| popup.ask(question, focus, ask, fx),
+                );
             }
         }
     }

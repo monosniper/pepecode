@@ -74,7 +74,7 @@ impl Chrome {
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
     /// поиск по нажатию, раскладка не работает: вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
     pub(crate) fn keys_press(&mut self, pressed: &Press, page: usize, now: &Settings) -> KeysStep {
-        if !self.keys_shown() || self.modal.is_some() {
+        if !self.keys_shown() {
             return KeysStep::Passed;
         }
         let stroke = pressed.stroke;

@@ -461,6 +461,16 @@ pub(crate) mod tests {
         }
     }
 
+    /// Открытое окошко для отрисовки, пути - от пустого корня.
+    pub(crate) fn modal(app: &App) -> Option<crate::chrome::modal::View> {
+        app.parts.popup.modal_view(std::path::Path::new(""))
+    }
+
+    /// Нажатие в открытом окошке у места `spot`.
+    pub(crate) fn modal_press(app: &mut App, spot: crate::paint::ModalSpot) {
+        app.send(crate::chrome::popup::msg::PopupMsg::ModalPress(spot));
+    }
+
     /// Открытый список снят без выбора, как Esc.
     pub(crate) fn close_list(app: &mut App) {
         app.send(crate::chrome::popup::msg::PopupMsg::Close);
@@ -596,7 +606,8 @@ pub(crate) mod tests {
                     menu.filter
                 )
             });
-            let modal = self.modal_view().map(|view| {
+            let root = self.parts.files.tree().root();
+            let modal = self.parts.popup.modal_view(root).map(|view| {
                 let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });

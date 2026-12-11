@@ -119,7 +119,7 @@ impl Question {
             title: self.title.into(),
             close: false,
             name: self.name,
-            text: self.text,
+            text: self.text.into(),
             checks: Vec::new(),
             buttons: (self.buttons.iter())
                 .map(|(label, role)| ((*label).into(), *role))

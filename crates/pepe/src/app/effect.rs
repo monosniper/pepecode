@@ -418,8 +418,6 @@ pub(crate) enum Effect {
     Recheck(PathBuf),
     /// Открыть проект в этом окне.
     SwitchProject(PathBuf),
-    /// Найдено сохранённое после сбоя: вопрос, восстановить ли.
-    AskRescued(Vec<crate::project::rescue_files::RescuedFile>),
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
     /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
@@ -484,7 +482,6 @@ impl App {
                 self.sync();
             }
             Effect::SwitchProject(root) => self.switch_project(root),
-            Effect::AskRescued(found) => self.ask_rescued(found),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {
                 if let Some(index) = self.parts.panes.index_of(&path) {
