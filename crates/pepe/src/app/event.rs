@@ -199,8 +199,6 @@ pub enum ChromeEvent {
     Favicon(Picture),
     /// Собрана база шрифтов системы: запасные шрифты отрисовки.
     Fonts(pepe_ui::paint::FontBase),
-    /// Файл настроек записан с экрана настроек: его новый текст.
-    SettingsWritten(Result<String, String>),
     /// Ошибка фонового потока, которую надо показать в строке статуса.
     Failed(String),
     /// Фоновый поток с этим именем запаниковал.
@@ -212,7 +210,6 @@ pub enum ChromeEvent {
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
         Event::File(FileEvent::Loaded(_)) => Some(BackgroundWork::Opening),
-        Event::Chrome(ChromeEvent::SettingsWritten(_)) => Some(BackgroundWork::SavingSettings),
         Event::File(FileEvent::Saved(_)) => Some(BackgroundWork::Saving),
         Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),

@@ -145,6 +145,7 @@ impl App {
                     disk,
                     session,
                     chrome,
+                    config,
                     prompt,
                     search,
                     files,
@@ -199,7 +200,7 @@ impl App {
             caret: blink.visible(),
         };
         backdrop(painter, &mut sheet, &parts);
-        let folders = chrome.settings().changed_folders;
+        let folders = config.settings().changed_folders;
         painter.names(files.tree().root(), review.statuses(), folders);
         pane::editor(painter, &mut sheet, (&scene, &parts), (viewers, chrome));
         pane::preview(painter, &mut sheet, &scene, &parts);

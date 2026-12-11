@@ -10,10 +10,8 @@ mod tests {
 
     use crate::{
         app::{App, ViewEvent, tests::deliver},
-        chrome::{
-            menu::{Kind, Menu},
-            settings::Settings,
-        },
+        chrome::menu::{Kind, Menu},
+        config::settings::Settings,
         editor::commands::ScrollAfter,
         files::disk::changes::DiskCheck,
         infra::{guard, util::TempDir},

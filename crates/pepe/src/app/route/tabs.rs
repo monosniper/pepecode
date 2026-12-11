@@ -8,7 +8,8 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     app::{App, Event, FileEvent},
     chat::chats::Claude,
-    chrome::{settings, status::BackgroundWork},
+    chrome::status::BackgroundWork,
+    config::settings,
     editor::{
         layout::{layout, other_layout, scale},
         panes::msg::{Closing, PanesMsg},
@@ -184,7 +185,7 @@ impl App {
         // Файл открыт ради предпросмотра поиска: встаёт на найденное.
         self.place_peek();
         let path = self.parts.panes[index].to_owned();
-        let command = self.parts.chrome.settings().claude.clone();
+        let command = self.parts.config.settings().claude.clone();
         self.claude(Claude::ScriptShown(path, command));
         // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
         // была показана.

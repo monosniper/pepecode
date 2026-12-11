@@ -120,7 +120,7 @@ impl App {
             return;
         };
         let path = editor.buffer().path();
-        (self.parts.lang).check_soon(&self.parts.chrome.settings().checks, path, Instant::now());
+        (self.parts.lang).check_soon(&self.parts.config.settings().checks, path, Instant::now());
     }
 
     /// Набор в файлах `paths` затих: они проверяются одним заданием, правленые - по копии
@@ -143,7 +143,7 @@ impl App {
     /// весь проект; правленые вкладки - по тексту из редактора. Файлы, которые выпали из
     /// области, теряют замечания.
     pub(crate) fn check_scope(&mut self) {
-        if self.parts.chrome.settings().checks.is_empty() || !self.parts.files.has_project() {
+        if self.parts.config.settings().checks.is_empty() || !self.parts.files.has_project() {
             return;
         }
         let dirty: Vec<checks::Target> = (self
@@ -163,7 +163,7 @@ impl App {
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) в очередь рабочего
     /// потока; итог приходит событием `Checked`.
     pub(crate) fn run_checks(&mut self, targets: Vec<checks::Target>, whole: bool) {
-        let settings = self.parts.chrome.settings();
+        let settings = self.parts.config.settings();
         let scope = (
             self.parts.files.tree().root().to_owned(),
             settings.checks.clone(),

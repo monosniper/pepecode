@@ -64,7 +64,7 @@ impl App {
     pub(crate) fn prepare_server(&mut self, language: Language) {
         let module = language.module();
         if !self.parts.files.has_project()
-            || !self.parts.chrome.settings().languages[module]
+            || !self.parts.config.settings().languages[module]
             || self.parts.lsp.waits(module)
         {
             return;
@@ -72,7 +72,7 @@ impl App {
         if let Some(command) = self.parts.lsp.command(module) {
             return self.serve(&command, module);
         }
-        let entry = lsp::registry::entry(module, &self.parts.chrome.settings().servers);
+        let entry = lsp::registry::entry(module, &self.parts.config.settings().servers);
         if entry.is_some() && !self.server_ready(language) {
             return;
         }
@@ -132,7 +132,7 @@ impl App {
     pub(crate) fn serve(&mut self, command: &[std::ffi::OsString], module: usize) {
         if command.is_empty()
             || self.parts.lsp.runs(command)
-            || !self.parts.chrome.settings().languages[module]
+            || !self.parts.config.settings().languages[module]
         {
             return;
         }
@@ -141,7 +141,7 @@ impl App {
         let options = (self.parts.review.base())
             .and(lsp::registry::entry(
                 module,
-                &self.parts.chrome.settings().servers,
+                &self.parts.config.settings().servers,
             ))
             .and_then(|entry| entry.review);
         log!("запуск языкового сервера: {}", lsp::shown(command));

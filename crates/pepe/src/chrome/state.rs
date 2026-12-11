@@ -1,4 +1,4 @@
-//! Состояние обвязки окна: действующие настройки и их экран, всплывающий список, модальное
+//! Состояние обвязки окна: экран настроек, всплывающий список, модальное
 //! окошко и его сдвиг, место, открывшее открытое, скрытые виды мест.
 
 use winit::dpi::PhysicalPosition;
@@ -7,7 +7,6 @@ use crate::chrome::{
     menu::Menu,
     modal::{Kind, Modal, ModalDrag},
     popup::msg::{ChromeMsg, PopupAnswer, Question},
-    settings::Settings,
     settings_dialog::Setup,
     toggle_buttons::{OpenOverlay, Source},
 };
@@ -15,9 +14,7 @@ use crate::editor::pointer::Clicks;
 
 #[derive(Debug)]
 pub(crate) struct Chrome {
-    /// Настройки, которые сейчас действуют.
-    pub(super) settings: Settings,
-    /// Экран настроек и запись файла настроек.
+    /// Экран настроек.
     pub(super) setup: Setup,
     /// Нехватки программ: отменённые до перезапуска, разрешённые установки.
     pub(super) need: super::need::Needs,
@@ -38,9 +35,8 @@ pub(crate) struct Chrome {
 }
 
 impl Chrome {
-    pub(crate) fn new(settings: Settings) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            settings,
             setup: Setup::default(),
             need: Default::default(),
             menu: None,
@@ -51,10 +47,6 @@ impl Chrome {
             moving: None,
             head_clicks: Clicks::default(),
         }
-    }
-
-    pub(crate) fn settings(&self) -> &Settings {
-        &self.settings
     }
 
     /// Открыт экран настроек.
@@ -229,7 +221,7 @@ impl crate::app::Component for Chrome {
     ) {
     }
 
-    /// Окошки, меню и экран настроек закрываются; настройки остаются.
+    /// Окошки, меню и экран настроек закрываются.
     fn reset_after_panic(&mut self) {
         (self.menu, self.modal, self.opener, self.moving) = (None, None, None, None);
         self.dialog_shift = (0.0, 0.0);

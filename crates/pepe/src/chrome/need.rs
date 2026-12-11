@@ -278,7 +278,7 @@ mod tests {
         let look =
             |name: &str| (!absent.contains(&name)).then(|| PathBuf::from("/usr/bin").join(name));
         let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
-        let servers = registry::entries(&app.parts.chrome.settings().servers);
+        let servers = registry::entries(&app.parts.config.settings().servers);
         let needs =
             environment::check_environment("claude", &servers, look, grammar, Path::new("/d"));
         app.parts.chrome.setup.needs = Some(needs);

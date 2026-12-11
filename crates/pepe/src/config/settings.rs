@@ -2,12 +2,14 @@
 
 use std::{io, path::PathBuf};
 
-use crate::keymap::{self, Keymap, Refusal};
+use crate::keymap;
 use crate::lsp::registry::{Custom, Install};
 use crate::text::{Phrase, Text, t};
 use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
+/// Пределы размера кода, до которых его меняет Ctrl+колесо.
+pub const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
@@ -44,7 +46,7 @@ pub struct Settings {
     /// изменённого.
     pub changed_folders: bool,
     /// Раскладка с переопределениями `key.*`.
-    pub keymap: Keymap,
+    pub keymap: keymap::Keymap,
     /// Ошибки строк `key.*` о действиях: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::Act, String)>,
 }
@@ -90,10 +92,15 @@ impl Default for Settings {
             wrap: false,
             inlays: true,
             changed_folders: true,
-            keymap: Keymap::default(),
+            keymap: keymap::Keymap::default(),
             key_problems: Vec::new(),
         }
     }
+}
+
+/// Размер кода после шага `step` от `now`: целые пункты в пределах `CODE_SIZES`.
+pub fn code_size(now: f32, step: i32) -> f32 {
+    (now.round() + step as f32).clamp(*CODE_SIZES.start(), *CODE_SIZES.end())
 }
 
 pub fn path() -> Option<PathBuf> {
@@ -308,18 +315,18 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
         Err(refusal) => refusal,
     };
     let problem = match refusal {
-        Refusal::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
-        Refusal::Locked(stroke, context) => Phrase::LockedStroke {
+        keymap::Refusal::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
+        keymap::Refusal::Locked(stroke, context) => Phrase::LockedStroke {
             stroke: &stroke,
             context: &context.name(),
         }
         .to_string(),
-        Refusal::Types(stroke, context) => Phrase::TypingStroke {
+        keymap::Refusal::Types(stroke, context) => Phrase::TypingStroke {
             stroke: &stroke,
             context: &context.name(),
         }
         .to_string(),
-        Refusal::Collision {
+        keymap::Refusal::Collision {
             stroke,
             context,
             first,
@@ -414,6 +421,16 @@ fn uncommented(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn code_size_steps_by_a_point_within_limits() {
+        assert_eq!(code_size(13.0, 1), 14.0);
+        assert_eq!(code_size(13.0, -1), 12.0);
+        assert_eq!(code_size(12.7, 1), 14.0);
+        assert_eq!(code_size(8.0, -1), 8.0);
+        assert_eq!(code_size(32.0, 3), 32.0);
+        assert_eq!(code_size(31.0, 5), 32.0);
+    }
 
     #[test]
     fn comment_starts_only_after_a_space() {

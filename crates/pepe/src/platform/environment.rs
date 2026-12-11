@@ -174,7 +174,7 @@ mod tests {
         let has = |path: &Path| path.ends_with("grammars/php.so");
 
         let servers =
-            crate::lsp::registry::entries(&crate::chrome::settings::Settings::default().servers);
+            crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
         check_environment("claude --x", &servers, look, has, Path::new("/d"))
     }

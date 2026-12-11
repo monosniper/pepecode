@@ -7,6 +7,7 @@ mod infra;
 mod app;
 mod chat;
 mod chrome;
+mod config;
 mod editor;
 mod files;
 mod guard;

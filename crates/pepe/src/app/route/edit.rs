@@ -268,7 +268,7 @@ impl App {
             return;
         };
         let on =
-            (self.parts.texts).wraps(editor.buffer().path(), self.parts.chrome.settings().wrap);
+            (self.parts.texts).wraps(editor.buffer().path(), self.parts.config.settings().wrap);
         // Ячейка справа остаётся курсору в конце ряда.
         let columns = match on {
             true => (self.painter.text_columns(width, scale, editor) as usize - 1).max(1),
@@ -305,7 +305,7 @@ impl App {
         let on = self
             .parts
             .texts
-            .wraps(&path, self.parts.chrome.settings().wrap);
+            .wraps(&path, self.parts.config.settings().wrap);
         self.parts.texts.set_wrap(path, !on);
         self.parts.session.touch();
         self.redraw();
@@ -314,7 +314,7 @@ impl App {
     /// Переносятся ли строки показанной вкладки.
     pub(crate) fn shown_wraps(&self) -> bool {
         (self.parts.panes.shown())
-            .is_some_and(|path| (self.parts.texts).wraps(path, self.parts.chrome.settings().wrap))
+            .is_some_and(|path| (self.parts.texts).wraps(path, self.parts.config.settings().wrap))
     }
 }
 

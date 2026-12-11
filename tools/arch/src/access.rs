@@ -9,7 +9,7 @@ use syn::visit::{self, Visit};
 use syn::{ImplItem, Item, Visibility};
 
 use crate::model::{File, Krate, Res, is_test, last_ident, line, segs, use_paths, walk};
-use crate::{Ctx, Finding, Found};
+use crate::{Ctx, Finding, Found, Owner};
 
 pub fn check(ctx: &Ctx, found: &mut Found) {
     parts(ctx, found);
@@ -201,6 +201,19 @@ fn refs(ctx: &Ctx, file: &File, found: &mut Found) {
     }
 }
 
+/// Подмодуль `name` файла `file` - нейтральный.
+fn neutral_child(ctx: &Ctx, file: &File, name: &str) -> bool {
+    let dir = match file.local.strip_suffix("/mod.rs") {
+        Some(dir) => dir,
+        None => file.local.trim_end_matches(".rs"),
+    };
+
+    matches!(
+        ctx.owner_local(&format!("{dir}/{name}.rs")),
+        Owner::Neutral(_)
+    )
+}
+
 fn private(vis: &Visibility) -> bool {
     matches!(vis, Visibility::Inherited)
 }
@@ -285,9 +298,14 @@ fn visibility(ctx: &Ctx, found: &mut Found) {
                         }
                     }
                 }
-                // `pub(crate) mod msg;` и `mod view` - двери модуля наружу.
+                // `pub(crate) mod msg;` и `mod view` - двери модуля наружу; нейтральный модуль
+                // внутри компонента виден всем (3.11).
                 Item::Mod(m)
-                    if !open && !private(&m.vis) && m.ident != "msg" && m.ident != "view" =>
+                    if !open
+                        && !private(&m.vis)
+                        && m.ident != "msg"
+                        && m.ident != "view"
+                        && !neutral_child(ctx, file, &m.ident.to_string()) =>
                 {
                     push(
                         line(m.span()),

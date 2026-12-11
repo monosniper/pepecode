@@ -9,13 +9,12 @@ use crate::{
     app::{App, ChromeEvent, Event},
     chrome::setting_change::Change,
     chrome::{
-        settings,
         settings_dialog::{
-            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, code_size,
-            form_frame,
+            CHECK_TEMPLATE, CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, form_frame,
         },
         status::BackgroundWork,
     },
+    config::{msg::ConfigMsg, settings},
     editor::scroll::WheelInput,
     keymap::pressed::Pressed,
     paint,
@@ -58,7 +57,7 @@ impl App {
         let first = crate::editor::keys::nearest_selectable(0, 1, last, |row| {
             acts.get(row) == Some(&RowAction::Nothing)
         });
-        self.parts.chrome.open_setup(section, first);
+        (self.parts.chrome).open_setup(section, first, self.parts.config.settings());
         self.focus(false);
         if section == CONNECTIONS && self.parts.chrome.setup().report.is_empty() {
             self.connectors();
@@ -236,8 +235,10 @@ impl App {
         let Some(act) = self.setup_rows(section).get(row).map(|field| field.act) else {
             return;
         };
-        match self.parts.chrome.setting_change(act, step, card) {
-            Change::Store(key, value) => self.store(key, value),
+        let change =
+            (self.parts.chrome).setting_change(act, step, card, self.parts.config.settings());
+        match change {
+            Change::Store(key, value) => self.send(ConfigMsg::Store(vec![(key, Some(value))])),
             Change::OpenSettings => self.open_settings(),
             Change::Edit(ask, text) => self.edit(ask, text),
             Change::Connectors => self.connectors(),
@@ -261,12 +262,9 @@ impl App {
     pub(crate) fn add_check(&mut self) {
         let taken = |number: usize| {
             let name = format!("check-{number}");
-            self.parts
-                .chrome
-                .settings()
-                .checks
-                .iter()
-                .any(|check| check.name == name)
+            let checks = &self.parts.config.settings().checks;
+
+            checks.iter().any(|check| check.name == name)
         };
         let number = (1..).find(|&number| !taken(number)).unwrap_or(1);
         let name = format!("check-{number}");
@@ -277,13 +275,13 @@ impl App {
         let script = folder.join(format!("{name}.sh"));
         let home = crate::platform::home().unwrap_or_default();
         let shown = crate::infra::dirs::shorten_home(&script, &home);
-        self.store_all(vec![
+        self.send(ConfigMsg::Store(vec![
             (
                 format!("check.{name}"),
                 Some(format!("sh {shown} {{files}}")),
             ),
             (format!("check.{name}.files"), Some("php".into())),
-        ]);
+        ]));
         // Каталог проверок создаёт поток, который пишет образец.
         self.close_setup();
         self.load(script, Some(CHECK_TEMPLATE.into()));
@@ -300,7 +298,8 @@ impl App {
         let Some(prompt) = self.take_prompt() else {
             return;
         };
-        self.store("gitlab".into(), prompt.field.text.trim().to_owned());
+        let gitlab = prompt.field.text.trim().to_owned();
+        self.send(ConfigMsg::Store(vec![("gitlab".into(), Some(gitlab))]));
         // Отчёт о подключениях относился к прежнему узлу.
         self.parts.chrome.forget_report();
         self.redraw();
@@ -309,18 +308,7 @@ impl App {
     /// Ctrl+колесо над текстом: размер кода на `step` пунктов крупнее или мельче (`None` -
     /// как у интерфейса, Ctrl+0); сразу на экране и в файле настроек. Интерфейс не меняется.
     pub(crate) fn zoom_code(&mut self, step: Option<i32>) {
-        let now = self.parts.chrome.settings().code_size();
-        let ui = (self.parts.chrome.settings().zoom * paint::FONT_SIZE).round();
-        let size = step.map_or(ui, |step| code_size(now, step));
-        if size == now.round() && step.is_some() {
-            return;
-        }
-        self.parts.chrome.set_code_size(size);
-        self.painter
-            .set_code_zoom(self.parts.chrome.settings().code_zoom());
-        self.show_notice(Phrase::CodeSizeIs(&size).to_string());
-        self.store("code_size".into(), size.to_string());
-        self.redraw();
+        self.send(ConfigMsg::CodeSize { step });
     }
 
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
@@ -335,7 +323,7 @@ impl App {
             .has_project()
             .then(|| self.parts.files.tree().root().to_owned());
         let (gitlab, proxy) = (
-            self.parts.chrome.settings().gitlab.clone(),
+            self.parts.config.settings().gitlab.clone(),
             self.proxy.clone(),
         );
         self.begin(BackgroundWork::Connecting);
@@ -343,20 +331,6 @@ impl App {
             let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
             Event::Chrome(ChromeEvent::ConnectionsReport(report))
         });
-    }
-
-    /// Применяет настройки из вкладки `index` с их файлом: записан ровно её текст.
-    pub(crate) fn configure(&mut self, index: usize) {
-        let text = self.parts.texts[&self.parts.panes[index]]
-            .buffer()
-            .snapshot()
-            .text();
-        if text == self.parts.chrome.setup().applied {
-            return;
-        }
-        let (settings, problems) = settings::parse(&text);
-        self.apply_settings(settings, problems);
-        self.parts.chrome.applied(text);
     }
 }
 
@@ -367,8 +341,8 @@ impl App {
         if self.parts.busy.has(BackgroundWork::CheckingEnvironment) {
             return;
         }
-        let claude = self.parts.chrome.settings().claude.clone();
-        let servers = crate::lsp::registry::entries(&self.parts.chrome.settings().servers);
+        let claude = self.parts.config.settings().claude.clone();
+        let servers = crate::lsp::registry::entries(&self.parts.config.settings().servers);
         let home = crate::platform::home().unwrap_or_default();
         let data = crate::platform::data().unwrap_or_default();
         self.begin(BackgroundWork::CheckingEnvironment);

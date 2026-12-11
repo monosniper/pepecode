@@ -9,7 +9,7 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 use crate::app::{Proxy, component::Slot};
 use crate::{
     chat::chats,
-    chrome::settings,
+    config::settings,
     editor::layout,
     guard,
     paint::{self, Painter, Zone},
@@ -56,8 +56,9 @@ pub(crate) struct App {
 }
 
 impl App {
-    pub(super) fn new(settings: settings::Settings, proxy: Proxy) -> Self {
-        let chrome = crate::chrome::Chrome::new(settings.clone());
+    /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет).
+    pub(super) fn new(settings: settings::Settings, file: Option<PathBuf>, proxy: Proxy) -> Self {
+        let zoom = settings.zoom;
         let mut app = App {
             parts: super::Parts {
                 texts: Slot::new(Default::default()),
@@ -74,7 +75,8 @@ impl App {
                 )),
                 lsp: Slot::new(Default::default()),
                 review: Slot::new(Default::default()),
-                chrome: Slot::new(chrome),
+                config: Slot::new(crate::config::Config::new(settings, file)),
+                chrome: Slot::new(crate::chrome::Chrome::new()),
                 files: Slot::new(Default::default()),
                 file_ops: Slot::new(Default::default()),
                 disk: Slot::new(Default::default()),
@@ -99,7 +101,7 @@ impl App {
                 panel: 0.0,
                 project: false,
                 tab_rows: 1,
-                zoom: settings.zoom,
+                zoom,
                 blame: 0.0,
                 blame_width: BLAME,
                 preview: false,
@@ -115,11 +117,10 @@ impl App {
             proxy,
             fuse: Default::default(),
         };
-        app.painter.set_theme(app.parts.chrome.settings().theme);
-        app.painter
-            .set_keys(app.parts.chrome.settings().keymap.labels());
-        app.painter
-            .set_code_zoom(app.parts.chrome.settings().code_zoom());
+        let settings = app.parts.config.settings();
+        app.painter.set_theme(settings.theme);
+        app.painter.set_keys(settings.keymap.labels());
+        app.painter.set_code_zoom(settings.code_zoom());
 
         app
     }

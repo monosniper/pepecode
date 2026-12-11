@@ -11,7 +11,7 @@ use pepe_core::{Buffer, Command, Editor};
 
 use crate::{
     app::{App, Event, FileEvent},
-    chrome::settings,
+    config::{msg::ConfigMsg, settings},
     editor::texts::msg::TextsMsg,
     files::{
         disk::save::Stamp,
@@ -99,7 +99,11 @@ impl App {
         if settings::path().as_deref()
             == Some(self.parts.texts[&self.parts.panes[index]].buffer().path())
         {
-            self.configure(index);
+            let text = self.parts.texts[&self.parts.panes[index]]
+                .buffer()
+                .snapshot()
+                .text();
+            self.send(ConfigMsg::OnDisk(text));
         }
         if index == self.parts.panes.active() {
             // Вхождения поиска относились к прежнему тексту.
@@ -352,7 +356,11 @@ impl App {
             // сохранение.
             let written = !self.parts.texts[&self.parts.panes[index]].is_dirty();
             if written && settings::path().as_deref() == Some(&path) {
-                self.configure(index);
+                let text = self.parts.texts[&self.parts.panes[index]]
+                    .buffer()
+                    .snapshot()
+                    .text();
+                self.send(ConfigMsg::OnDisk(text));
             }
             if written {
                 clean.push(path);

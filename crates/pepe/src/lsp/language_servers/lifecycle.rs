@@ -234,7 +234,7 @@ mod tests {
         let php = Language::Php.module();
         // Своя команда: подготовка ничего не ставит.
         app.parts
-            .chrome
+            .config
             .tune(|settings| settings.servers[php].command = "true".into());
         app.provided(php, Err("нет сети".into()));
         app.prepare_server(Language::Php);

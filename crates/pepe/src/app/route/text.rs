@@ -42,7 +42,7 @@ impl App {
     pub(crate) fn language(&self, index: usize) -> Option<Language> {
         let buffer = self.parts.texts[&self.parts.panes[index]].buffer();
         let language = Language::of(buffer.path())
-            .filter(|language| self.parts.chrome.settings().languages[language.module()]);
+            .filter(|language| self.parts.config.settings().languages[language.module()]);
 
         language.filter(|language| buffer.len_bytes() <= language.limit())
     }
@@ -309,7 +309,7 @@ impl App {
             items,
             typed: prefix,
         };
-        let menu = Menu::completion(at, completing, &self.parts.chrome.settings().theme);
+        let menu = Menu::completion(at, completing, &self.parts.config.settings().theme);
         self.show_menu(menu);
     }
 

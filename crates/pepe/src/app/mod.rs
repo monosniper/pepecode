@@ -16,7 +16,7 @@ mod state;
 
 use component::command;
 pub(crate) use component::{Component, Cx, Fx, Layers, Silent};
-pub(crate) use effect::{Effect, Fact, Keep, Reply, WindowOp};
+pub(crate) use effect::{Effect, Fact, Keep, PaintOp, Reply, WindowOp};
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
@@ -40,7 +40,8 @@ use winit::{
 
 use crate::text::{Text, t};
 use crate::{
-    chrome::{settings, status},
+    chrome::status,
+    config::settings,
     infra::{clipboard::Clipboard, proxy::EventLoopClosed},
     keymap::pressed::Pressed,
     paint::Zone,
@@ -195,7 +196,7 @@ impl App {
             self.redraw();
         }
         if done == Some(BackgroundWork::Saving) {
-            self.store_pending();
+            self.send(crate::config::msg::ConfigMsg::Write);
         }
         match event {
             Event::File(event) => self.on_file(event),
@@ -214,7 +215,7 @@ impl App {
     fn on_exiting(&mut self) {
         self.fuse.join_threads();
         self.parts.disk.join_writer();
-        self.parts.chrome.finish_settings_write();
+        self.send(crate::config::msg::ConfigMsg::Flush);
         if !self.parts.board.stop() {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
             if let Some(error) = self.fuse.error() {
@@ -369,6 +370,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let proxy = event_loop.create_proxy();
     let mut app = App::new(
         settings,
+        settings::path(),
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
     );
     app.parts.review.start(base, label);
@@ -404,7 +406,11 @@ pub(crate) mod tests {
         let (sender, events) = std::sync::mpsc::channel();
         let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
 
-        (App::new(settings::Settings::default(), proxy), events)
+        // Файл настроек теста: записи идут во временный каталог, не в настройки пользователя.
+        let file = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
+        let file = Some(file.join("settings.conf"));
+
+        (App::new(settings::Settings::default(), file, proxy), events)
     }
 
     /// Окно без дисплея с вкладкой файла `name` с текстом `text`.
@@ -535,7 +541,7 @@ pub(crate) mod tests {
             let busy = self.parts.busy.shown().map(|(work, _)| format!("{work:?}"));
             let zoom = (
                 self.split.zoom,
-                self.parts.chrome.settings().code_size(),
+                self.parts.config.settings().code_size(),
                 self.picture_zoom().map(|zoom| zoom.scale),
             );
             let signature = shown.and_then(|editor| {

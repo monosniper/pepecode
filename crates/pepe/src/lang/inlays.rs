@@ -104,9 +104,9 @@ mod tests {
         app.apply_silently(Command::Delete(Motion::Right), ScrollAfter::Stay);
         assert_eq!(columns(&app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
-        let mut settings = app.parts.chrome.settings().clone();
-        settings.inlays = false;
-        app.apply_settings(settings, Vec::new());
+        app.send(crate::config::msg::ConfigMsg::OnDisk(
+            "inlay_hints = off\n".into(),
+        ));
         assert!(columns(&app).is_empty());
         let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
         app.inlays_arrived((file, revision, 0..3), answer());

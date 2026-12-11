@@ -442,7 +442,7 @@ mod tests {
     fn new_chat_starts_only_after_its_script_is_shown() {
         let (mut app, events) = headless();
         app.parts
-            .chrome
+            .config
             .tune(|settings| settings.claude = "/nonexistent/claude".into());
         let dir = crate::infra::util::TempDir::new("talk");
         let script = dir.join("chat.md");
@@ -452,7 +452,7 @@ mod tests {
         app.show(buffer);
         assert!(app.parts.talk.waiting.is_empty());
         // Второе сообщение до готовности запуска ждёт его.
-        let command = app.parts.chrome.settings().claude.clone();
+        let command = app.parts.config.settings().claude.clone();
         app.within(
             |parts| &mut parts.talk,
             |talk, fx| talk.launch_chat(script.clone(), Path::new("/"), "ещё", &command, fx),

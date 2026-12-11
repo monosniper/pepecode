@@ -5,6 +5,8 @@ use crate::app::ask::{Message, Ticket};
 /// Сообщение строке статуса.
 #[derive(Debug)]
 pub(crate) enum NoticeMsg {
+    /// Обычное сообщение.
+    Show(String),
     /// Ошибка: красным со значком.
     Fail(String),
 }

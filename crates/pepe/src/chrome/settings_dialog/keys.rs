@@ -592,7 +592,7 @@ pub(crate) fn changed(keymap: &Keymap) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::settings::parse;
+    use crate::config::settings::parse;
     use pepe_ui::keys::KeyName::*;
 
     fn ctrl(letter: u8) -> Stroke {

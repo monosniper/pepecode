@@ -25,7 +25,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     let answer = serde_json::from_value(answer).unwrap();
     app.answered_signature(asked, Some(answer));
     let (_, list) = frame(&mut app);
-    let theme = app.parts.chrome.settings().theme;
+    let theme = app.parts.config.settings().theme;
     assert_eq!(drawn::text_color(&list, "int $b"), Some(theme.text));
     assert_eq!(drawn::text_color(&list, "f(int $a, "), Some(theme.dim));
     let hint = crate::text::Phrase::Overload(1, 2).to_string();

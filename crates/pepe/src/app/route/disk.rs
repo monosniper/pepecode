@@ -97,10 +97,10 @@ impl App {
     /// Свои проверки после перемен на диске `sorted`: изменившиеся файлы, а при появлении,
     /// пропаже файла или смене индекса git в области изменённых файлов - вся область.
     fn check_changed(&mut self, sorted: &DiskEventBatch) {
-        if self.parts.chrome.settings().checks.is_empty() {
+        if self.parts.config.settings().checks.is_empty() {
             return;
         }
-        if sorted.scope && !self.parts.chrome.settings().whole_project {
+        if sorted.scope && !self.parts.config.settings().whole_project {
             return self.check_scope();
         }
         // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
@@ -301,7 +301,7 @@ impl App {
     }
 
     /// Пишет файлы `only` с несохранёнными правками в фоновом потоке. Идущая запись настроек и
-    /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут события `SettingsWritten`.
+    /// запись вкладок затёрли бы одна другую в файле настроек: вкладки ждут ответа её потока.
     pub(crate) fn write_files(&mut self, only: Scope) {
         if self.parts.busy.has(BackgroundWork::SavingSettings) {
             return self.parts.chrome.save_after_settings_write(only);

@@ -38,7 +38,6 @@ use super::{
 };
 use crate::{
     chat::chats::Claude,
-    guard::AfterSave,
     project::{rescue::Rescue, welcome::Project},
 };
 
@@ -187,12 +186,6 @@ impl App {
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
             ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
-            ChromeEvent::SettingsWritten(written) => {
-                self.settings_written(written);
-                if let Some(only) = self.parts.chrome.take_save_after() {
-                    self.follow(AfterSave::Save(only));
-                }
-            }
             ChromeEvent::ConnectionsReport(report) => self.within(
                 |parts| &mut parts.chrome,
                 |chrome, fx| {
