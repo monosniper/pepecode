@@ -90,30 +90,20 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::tests::press;
-    use crate::app::tests::{text, with_tab};
+    use crate::app::tests::{found, text, with_tab};
     use crate::editor::texts::msg::ScrollAfter;
-    use crate::search::prompt::PromptKind;
+    use crate::search::prompt::msg::{PromptKind, PromptMsg};
     use crate::text::{Text, t};
     use pepe_core::Command;
     use pepe_core::Motion;
 
-    /// Ждёт ответа на поиск в файле и отдаёт его приложению.
-    fn found(app: &mut App, events: &std::sync::mpsc::Receiver<crate::app::Event>) {
-        use crate::app::{Event, SearchEvent};
-        loop {
-            let event = events.recv_timeout(std::time::Duration::from_secs(20));
-            if let Event::Search(SearchEvent::Found(id, revision, found)) = event.unwrap() {
-                return app.found(id, revision, found);
-            }
-        }
-    }
-
     #[test]
     fn keys_go_to_the_text_under_an_open_search_and_ctrl_f_returns_them() {
         let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
+        crate::app::tests::opened(&mut app, 0);
         let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
         app.parts.board.attach(clipboard);
-        app.ask(PromptKind::Find);
+        press(&mut app, "Ctrl+F");
         app.parts.prompt.type_in("foo");
         app.refresh();
         found(&mut app, &events);
@@ -123,7 +113,7 @@ mod tests {
             app.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay);
         };
         // Щелчок в текст: клавиши у редактора, строка поиска открыта.
-        app.find_keys(true);
+        app.send(PromptMsg::KeysTo { field: false });
         place(&mut app, at(1, 0));
         press(&mut app, "Ctrl+X");
         assert_eq!(text(&app), "foo\nfoo\n");
@@ -153,7 +143,7 @@ mod tests {
         press(&mut app, "Ctrl+F");
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "zfoo");
         // Esc из текста закрывает строку поиска.
-        app.find_keys(true);
+        app.send(PromptMsg::KeysTo { field: false });
         press(&mut app, "Esc");
         assert!(app.parts.prompt.line().is_none());
     }

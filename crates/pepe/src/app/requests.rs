@@ -14,7 +14,7 @@ use crate::{
     frame::derive,
     lang::git_facts,
     lang::syntax::{Colors, Language},
-    search::prompt::PromptKind,
+    search::prompt::msg::PromptKind,
     vcs::Git,
 };
 
@@ -97,7 +97,7 @@ impl App {
     }
 
     /// Список сохранённых чатов прочитан. Открытая за это время строка ввода важнее списка.
-    pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::Hit>) {
+    pub(crate) fn chats_listed(&mut self, chats: Vec<crate::search::prompt::msg::Hit>) {
         if self.parts.prompt.line().is_some() {
             return;
         }

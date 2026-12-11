@@ -101,7 +101,7 @@ impl App {
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.parts.panes.index_of(path));
-        let counter = self.counter();
+        let counter = derive::find_counter(&self.parts);
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor =
             (self.parts.texts.shown()).map_or_else(Default::default, |editor| self.decor(editor));

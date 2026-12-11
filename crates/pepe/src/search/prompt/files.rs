@@ -170,8 +170,8 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::paint;
-    use crate::search::prompt::Hit;
-    use crate::search::prompt::PromptKind;
+    use crate::search::prompt::msg::Hit;
+    use crate::search::prompt::msg::PromptKind;
 
     #[test]
     fn shift_click_in_quick_open_opens_aside_and_closes_the_window() {

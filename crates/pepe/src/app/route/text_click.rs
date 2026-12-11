@@ -50,7 +50,7 @@ impl App {
             return false;
         };
         // Щелчок в текст забирает клавиши у строки поиска в файле, она остаётся открытой.
-        self.find_keys(true);
+        self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: false });
         // Нажатия подряд в одно место: второе выделяет слово, третье - строку.
         let clicks = self.parts.mouse.text_press(cursor, Instant::now());
 

@@ -20,7 +20,7 @@ use crate::{
     frame::derive::{self, layout, scale},
     layout::msg::{LayoutMsg, Sizing},
     paint::Target,
-    search::prompt::PromptKind,
+    search::prompt::msg::PromptKind,
 };
 
 impl App {
@@ -229,7 +229,7 @@ impl App {
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.parts.search.unfocus_peek();
-        self.find_keys(false);
+        self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: true });
         self.redraw();
 
         true

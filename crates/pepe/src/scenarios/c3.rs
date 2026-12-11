@@ -12,7 +12,6 @@ mod tests {
     const LIST: &str = "чтение каталога";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("поиск в файле")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
@@ -24,7 +23,6 @@ mod tests {
       - fact(Texts, "Closed")
         - fact(Panes, "Shown")
           - fact(Texts, "Caret")
-        - legacy("поиск в файле")
         - legacy("указатель")
         - legacy("авторы строк")
         - legacy("предпросмотр")
@@ -34,7 +32,6 @@ mod tests {
     /// - legacy("клавиша")
     /// - legacy("клавиша")
     ///   - ..
-    /// - legacy("поиск в файле")
     /// - legacy("указатель")
     /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
@@ -57,7 +54,6 @@ mod tests {
         - fact(Texts, "Closed")
           - fact(Panes, "Shown")
             - fact(Texts, "Caret")
-          - legacy("поиск в файле")
           - legacy("указатель")
           - legacy("авторы строк")
           - legacy("предпросмотр")

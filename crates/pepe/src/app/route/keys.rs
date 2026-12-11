@@ -14,7 +14,7 @@ use crate::{
     },
     keymap::msg::{KeymapMsg, Press},
     lsp::language_servers::Places,
-    search::prompt::PromptKind,
+    search::prompt::msg::{PromptKind, PromptMsg},
     text::{Phrase, Text, t},
     viewers::msg::ViewersMsg,
 };
@@ -68,8 +68,6 @@ impl App {
                 });
                 true
             }
-            // мост: Т11а
-            Some(Layer::Search) => self.search_key(&press),
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -98,12 +96,17 @@ impl App {
                 let next = self.parts.guard.save(None);
                 self.follow(next);
             }
-            // мост: Т12а, Т11а, Т11б, Т13
+            // мост: Т12а, Т11б, Т13
             Some(Act::FindFile) => self.ask(PromptKind::File),
             Some(Act::FindProject) => self.ask(PromptKind::Grep),
-            Some(Act::ReplaceProject) => self.ask_replace(PromptKind::Grep),
-            Some(Act::FindInFile) => self.ask(PromptKind::Find),
-            Some(Act::ReplaceInFile) => self.ask_replace(PromptKind::Find),
+            // Окошко поиска по проекту сразу с полем замены.
+            Some(Act::ReplaceProject) => {
+                self.ask(PromptKind::Grep);
+                let bare = (self.parts.prompt.line()).is_some_and(|line| line.replace.is_none());
+                if self.parts.prompt.grepping() && bare {
+                    self.send(PromptMsg::ToggleReplace);
+                }
+            }
             Some(Act::GitBranches) => self.ask(PromptKind::Branch),
             Some(Act::GitCheckout) => self.ask(PromptKind::Checkout),
             // В окне просмотра сочетание возвращает список изменённых файлов.
@@ -202,17 +205,6 @@ impl App {
                 );
             }
             _ => {}
-        }
-
-        true
-    }
-
-    /// F3, Shift+F3 и Esc при открытой строке поиска в файле, клавиши - у текста.
-    fn search_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            Some(Act::FindNext) => self.jump(1),
-            Some(Act::FindPrev) => self.jump(-1),
-            _ => self.dismiss(),
         }
 
         true

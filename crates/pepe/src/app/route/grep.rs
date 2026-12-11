@@ -29,7 +29,7 @@ use crate::{
             scan,
             scan::{guess, search},
         },
-        prompt::PromptKind,
+        prompt::msg::PromptKind,
     },
     text::{Phrase, Text, t},
     viewers::ViewKind,

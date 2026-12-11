@@ -22,6 +22,7 @@ use crate::{
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
     paint::Zone,
+    search::{msg::SearchMsg, prompt::msg::PromptMsg},
     viewers::msg::{ViewTarget, ViewersMsg},
 };
 
@@ -44,8 +45,8 @@ impl App {
     pub(crate) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
         if self.parts.prompt.asking(&[
-            crate::search::prompt::PromptKind::Create,
-            crate::search::prompt::PromptKind::Rename,
+            crate::search::prompt::msg::PromptKind::Create,
+            crate::search::prompt::msg::PromptKind::Rename,
         ]) && !matches!(self.parts.mouse.hovered_target(), paint::Target::Field(_))
         {
             self.dismiss();
@@ -76,7 +77,7 @@ impl App {
         };
         if self.input_click()
             || self.branch_click()
-            || self.findbar_click()
+            || self.find_press()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
             || self.bar_click()
@@ -107,6 +108,28 @@ impl App {
         self.preview_leave();
 
         false
+    }
+
+    /// Нажатие на кнопку окошка поиска в файле или по проекту: шаг по найденному, закрытие,
+    /// поле замены, замена, переключатели, флажки файлов. `true` - нажатие досталось кнопке.
+    fn find_press(&mut self) -> bool {
+        use paint::{FindButton, Target};
+        match self.parts.mouse.hovered_target() {
+            Target::Find(FindButton::Previous) => self.send(SearchMsg::Jump(-1)),
+            Target::Find(FindButton::Next) => self.send(SearchMsg::Jump(1)),
+            Target::Find(FindButton::Close) => self.dismiss(),
+            Target::Find(FindButton::Expand) => self.send(PromptMsg::ToggleReplace),
+            Target::Find(FindButton::Replace) => self.send(SearchMsg::ReplaceOne),
+            Target::Find(FindButton::ReplaceAll) if self.parts.prompt.grepping() => {
+                self.replace_project();
+            }
+            Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
+            Target::Switch(switch) => self.switch_search(switch),
+            Target::Check(row) => self.check_file(row),
+            _ => return false,
+        }
+
+        true
     }
 
     /// Нажатие на элемент окна вне зон: ссылка, окошко, сообщение, кодировка, крошка.
@@ -242,7 +265,7 @@ impl App {
                 return self.send(crate::project::welcome::Project::Menu { at });
             }
             Some(paint::Button::Branch) => {
-                return self.ask(crate::search::prompt::PromptKind::Checkout);
+                return self.ask(crate::search::prompt::msg::PromptKind::Checkout);
             }
             Some(paint::Button::Minimize) => window.set_minimized(true),
             Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),

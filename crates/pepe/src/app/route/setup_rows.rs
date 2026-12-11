@@ -5,7 +5,7 @@ use crate::{
     chrome::settings_dialog::{RowAction, sections::Around},
     config::settings::Settings,
     paint::Field,
-    search::prompt::PromptKind,
+    search::prompt::msg::PromptKind,
 };
 
 impl App {

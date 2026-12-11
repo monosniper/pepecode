@@ -8,6 +8,8 @@ use crate::paint::{
     self, Icon, Target,
     drawn::{self, Drawn, Kind, Place},
 };
+use crate::search::msg::{SearchKind, SearchMsg};
+use crate::search::prompt::msg::PromptMsg;
 use crate::text::{Text, t};
 
 /// Значки, нарисованные внутри места `place`.
@@ -24,8 +26,12 @@ fn icons_in(list: &[Drawn], place: &Place) -> Vec<Icon> {
 #[test]
 fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_buttons() {
     let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo foo\n");
-    app.ask_replace(crate::search::prompt::PromptKind::Find);
-    app.switch(paint::SearchToggle::Case);
+    crate::app::tests::opened(&mut app, 0);
+    app.send(SearchMsg::Open {
+        kind: SearchKind::Find,
+        replace: true,
+    });
+    app.send(SearchMsg::Switch(paint::SearchToggle::Case));
     let (_, list) = frame(&mut app);
     let case = hit(&app, Target::Switch(paint::SearchToggle::Case));
     let word = hit(&app, Target::Switch(paint::SearchToggle::Word));
@@ -50,7 +56,8 @@ fn search_switches_show_their_state_and_the_replace_row_holds_its_field_and_butt
 #[test]
 fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
     let (_dir, mut app, events) = project(1400, &["a.rs"], &[], "let x = run(1);\n");
-    app.ask_replace(crate::search::prompt::PromptKind::Grep);
+    app.ask(crate::search::prompt::msg::PromptKind::Grep);
+    app.send(PromptMsg::ToggleReplace);
     app.parts.prompt.type_in("run");
     app.parts.prompt.type_replacement("go");
     app.grep();
@@ -76,7 +83,11 @@ fn project_replace_lists_files_with_checks_and_lines_with_the_swap() {
 #[test]
 fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_back() {
     let (_dir, mut app, _events) = project(1400, &["a.rs"], &["a.rs"], "foo\nbar\n");
-    app.ask(crate::search::prompt::PromptKind::Find);
+    crate::app::tests::opened(&mut app, 0);
+    app.send(SearchMsg::Open {
+        kind: SearchKind::Find,
+        replace: false,
+    });
     let ringed = |app: &mut App| {
         let (_, list) = frame(app);
         let (field, accent) = (hit(app, Target::Field(0)), color(app, "accent"));
@@ -91,7 +102,10 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
     app.click();
     assert!(app.parts.prompt.line().is_some() && !app.parts.prompt.typing());
     assert!(!ringed(&mut app));
-    app.ask(crate::search::prompt::PromptKind::Find);
+    app.send(SearchMsg::Open {
+        kind: SearchKind::Find,
+        replace: false,
+    });
     assert!(app.parts.prompt.typing());
     assert!(ringed(&mut app));
 }
@@ -99,7 +113,7 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
 #[test]
 fn quick_open_row_shows_the_line_it_will_jump_to_after_the_name() {
     let (_dir, mut app, events) = project(1400, &["src/a.rs"], &[], "x\n");
-    app.ask(crate::search::prompt::PromptKind::File);
+    app.ask(crate::search::prompt::msg::PromptKind::File);
     app.parts.prompt.type_in("src/a.rs:158");
     app.refresh();
     loop {

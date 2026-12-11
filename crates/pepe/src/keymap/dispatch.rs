@@ -13,6 +13,8 @@ use crate::{
     editor::panes::msg::{Closing, PanesMsg},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     project::welcome::Project,
+    search::msg::{SearchKind, SearchMsg},
+    search::prompt::msg::PromptMsg,
     text::{Text, t},
     vcs::Git,
 };
@@ -140,9 +142,9 @@ fn take(
             !matches!(caret, Some(Act::CaretAddAbove | Act::CaretAddBelow))
                 && old(Some(layer), press, below, fx)
         }
-        Layer::Search if cancel || press.is(Act::FindNext) || press.is(Act::FindPrev) => {
-            old(Some(layer), press, below, fx)
-        }
+        Layer::Search if cancel => dismiss(fx),
+        Layer::Search if press.is(Act::FindNext) => jump(1, fx),
+        Layer::Search if press.is(Act::FindPrev) => jump(-1, fx),
         Layer::Carets if cancel => apply(Command::SingleCaret, ScrollAfter::Reveal, fx),
         Layer::Setup | Layer::Welcome | Layer::Opening | Layer::Tree | Layer::Viewer
             if windowed(press, layers, cx, fx) =>
@@ -226,6 +228,27 @@ fn choose(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+fn find(replace: bool, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(SearchMsg::Open {
+        kind: SearchKind::Find,
+        replace,
+    });
+
+    true
+}
+
+fn jump(step: isize, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(SearchMsg::Jump(step));
+
+    true
+}
+
+fn dismiss(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Dismiss);
+
+    true
+}
+
 fn code_size(fx: &mut Fx<Keymap>) -> bool {
     fx.to(ConfigMsg::CodeSize { step: None });
 
@@ -279,6 +302,8 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsClosePane) if !repeat => close(Closing::Pane, fx),
         Some(Act::GitBlame) => blame(fx),
         Some(Act::CodeSizeReset) if !shift => code_size(fx),
+        Some(Act::FindInFile) => find(false, fx),
+        Some(Act::ReplaceInFile) => find(true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane) => true,
         Some(
@@ -303,9 +328,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::PathCopyName
             | Act::GitBranches
             | Act::GitCheckout
-            | Act::GitReview
-            | Act::FindInFile
-            | Act::ReplaceInFile,
+            | Act::GitReview,
         ) => old(None, press, layers, fx),
         _ => false,
     }
@@ -376,6 +399,8 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     let (ctrl, shift) = (press.held(Mods::CTRL), press.held(Mods::SHIFT));
     let command = match press.act {
         Some(Act::ViewWrap) if ctrl || shift => return true,
+        Some(Act::FindNext) => return jump(1, fx),
+        Some(Act::FindPrev) => return jump(-1, fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown

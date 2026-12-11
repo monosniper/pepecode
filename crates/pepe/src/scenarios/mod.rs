@@ -2,6 +2,7 @@
 //! проверки через обвязку `app::harness`.
 
 mod c1;
+mod c15;
 mod c2;
 mod c21;
 mod c24;

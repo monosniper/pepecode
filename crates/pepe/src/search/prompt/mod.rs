@@ -7,63 +7,21 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::Cursor;
-
-use crate::app::ask::Never;
+use crate::app::ask::Asker;
+use crate::app::{Fx, Part};
 use crate::editor::input_field::Field;
 use crate::editor::scroll::{List, WheelInput};
 use crate::paint;
 use crate::text::{Phrase, Text, t};
+use keys::PromptStep;
+use msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
 
 pub(crate) mod branches;
 pub(crate) mod files;
-pub(crate) mod find_in_file;
 pub(crate) mod keys;
-pub(crate) mod replace;
+pub(crate) mod msg;
 
 pub(crate) use files::walk;
-
-/// О чём спрашивает строка ввода.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum PromptKind {
-    /// Поиск в показанном файле.
-    Find,
-    /// Поиск по файлам проекта.
-    Grep,
-    /// Открытие файла проекта по части имени.
-    File,
-    /// Имя нового файла или каталога.
-    Create,
-    /// Новое имя файла или каталога.
-    Rename,
-    /// Ветка из origin для быстрого просмотра.
-    Branch,
-    /// Ветка, на которую переключается проект: локальная либо из origin.
-    Checkout,
-    /// Ссылка на merge request или pull request.
-    Review,
-    /// Сообщение Claude.
-    Chat,
-    /// Узел GitLab: значение настройки с экрана настроек.
-    Gitlab,
-}
-
-impl PromptKind {
-    /// Подпись строки ввода в строке статуса или заголовок её окошка.
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            PromptKind::Find => t(Text::AskFind),
-            PromptKind::Grep => t(Text::AskGrep),
-            PromptKind::File => t(Text::AskFile),
-            PromptKind::Branch => t(Text::AskBranch),
-            PromptKind::Checkout => t(Text::AskCheckout),
-            PromptKind::Review => t(Text::AskReview),
-            PromptKind::Chat => "Claude",
-            PromptKind::Gitlab => t(Text::AskGitlab),
-            PromptKind::Create | PromptKind::Rename => t(Text::Name),
-        }
-    }
-}
 
 /// Строка ввода на месте строки статуса.
 #[derive(Debug)]
@@ -74,11 +32,17 @@ pub(crate) struct Line {
     pub(crate) replace: Option<Field>,
     /// Клавиши у поля замены, а не у поля поиска.
     pub(crate) on_replace: bool,
-    /// Клавиши у текста редактора, строка поиска в файле открыта: меняет `App::find_keys`.
+    /// Клавиши у текста редактора, строка поиска в файле открыта: меняет `PromptMsg::KeysTo`.
     pub(crate) in_text: bool,
     /// Номер строки ввода, свой у каждой открытой: по нему ответ буфера обмена находит ту,
     /// что его просила.
     pub(crate) id: u64,
+    /// Право ответа спросившему строку; без него - строка старого пути.
+    asker: Option<Asker<Prompt>>,
+    /// Enter закрывает строку.
+    close_on_submit: bool,
+    /// Номер последнего набора, ушедшего спросившему.
+    seq: u64,
 }
 
 impl Line {
@@ -91,6 +55,9 @@ impl Line {
             on_replace: false,
             in_text: false,
             id: 0,
+            asker: None,
+            close_on_submit: false,
+            seq: 0,
         }
     }
 
@@ -121,56 +88,6 @@ impl Line {
     /// Текст замены; без строки замены - `None`.
     pub(crate) fn with(&self) -> Option<&str> {
         self.replace.as_ref().map(|field| field.text.as_str())
-    }
-}
-
-/// Строка списка: подпись и то, к чему она ведёт.
-#[derive(Debug)]
-pub struct Hit {
-    pub(crate) label: String,
-    pub(crate) aim: RowTarget,
-    /// Номера символов набранного в имени: считаются, когда список предложен.
-    pub(crate) letters: Vec<usize>,
-}
-
-/// К чему ведёт строка списка.
-#[derive(Debug)]
-pub enum RowTarget {
-    /// Файл и место в нём, на которое встаёт курсор.
-    File {
-        path: PathBuf,
-        place: Option<Cursor>,
-    },
-    /// Ветка; `remote` - есть только в origin.
-    Branch { name: String, remote: bool },
-    /// Заголовок группы: не выбирается.
-    Title,
-}
-
-impl Hit {
-    /// Строка о файле `path`, с местом `place` в нём.
-    pub(crate) fn file(label: String, path: PathBuf, place: Option<Cursor>) -> Self {
-        Self {
-            label,
-            aim: RowTarget::File { path, place },
-            letters: Vec::new(),
-        }
-    }
-
-    /// Имя файла строки в окошке поиска файла и каталог, где он лежит (у файла в корне -
-    /// `root_name`).
-    pub(crate) fn parts<'a>(&'a self, root_name: &'a str) -> (&'a str, &'a str) {
-        let (dir, name) = (self.label.rsplit_once('/')).unwrap_or(("", &self.label));
-
-        (name, if dir.is_empty() { root_name } else { dir })
-    }
-
-    /// Файл, к которому ведёт строка, если она о файле.
-    pub(crate) fn path(&self) -> Option<&Path> {
-        match &self.aim {
-            RowTarget::File { path, .. } => Some(path),
-            _ => None,
-        }
     }
 }
 
@@ -412,19 +329,23 @@ impl Prompt {
 
 impl crate::app::Component for Prompt {
     const PART: crate::app::Part = crate::app::Part::Prompt;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
+    type Msg = PromptMsg;
+    type Answer = PromptAnswer;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: PromptMsg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.handle_msg(msg, fx);
     }
 
+    /// Строка сброшенного спросившего закрывается без ответа.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Reset(part) = fact {
+            self.forget_asker(*part, fx);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -432,7 +353,6 @@ impl crate::app::Component for Prompt {
         let layers = [
             (self.typing(), Layer::Prompt),
             (self.listing, Layer::PromptList),
-            (self.asking(&[PromptKind::Find]), Layer::Search),
         ];
 
         (layers.into_iter())
@@ -452,9 +372,164 @@ impl crate::app::Component for Prompt {
 
     fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
 
-    /// Строка ввода закрывается; список в панели остаётся.
+    /// Строка ввода закрывается без ответа; список в панели остаётся.
     fn reset_after_panic(&mut self) {
         self.line = None;
+    }
+}
+
+/// Строка ввода по вопросу (`PromptMsg`): открыть вместо прежней, закрыть, клавиши - полю или
+/// тексту, поле замены; ответы спросившему - набранное, Enter, закрытие.
+impl Prompt {
+    fn handle_msg(&mut self, msg: PromptMsg, fx: &mut Fx<Self>) {
+        match msg {
+            PromptMsg::Ask {
+                kind,
+                text,
+                select,
+                replace,
+                close_on_submit,
+                asker,
+            } => {
+                let mut line = Line::new(kind, text);
+                if let Some((from, to)) = select {
+                    line.field.place(from, false);
+                    line.field.place(to, true);
+                }
+                if let Some(with) = replace {
+                    line.on_replace = with.is_empty();
+                    line.replace = Some(Field::new(with));
+                }
+                (line.asker, line.close_on_submit) = (Some(asker), close_on_submit);
+                if let Some(old) = self.replace_line(line) {
+                    dropped(old, kind, fx);
+                }
+            }
+            PromptMsg::Close(ticket) => {
+                if (self.line.as_ref())
+                    .is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
+                {
+                    self.line = None;
+                }
+            }
+            PromptMsg::Dismiss => self.dismiss(fx),
+            PromptMsg::KeysTo { field } => {
+                if !self.keys_in_text(!field) {
+                    return;
+                }
+            }
+            PromptMsg::ToggleReplace => {
+                if !self.toggle_replace() {
+                    return;
+                }
+                self.retyped(fx);
+            }
+        }
+        fx.redraw();
+    }
+
+    /// Открыта строка по вопросу.
+    pub(crate) fn by_question(&self) -> bool {
+        (self.line.as_ref()).is_some_and(|line| line.asker.is_some())
+    }
+
+    /// Строка по вопросу закрыта: спросившему - `Dismissed`.
+    fn dismiss(&mut self, fx: &mut Fx<Self>) {
+        if !self.by_question() {
+            return;
+        }
+        if let Some(asker) = self.line.take().and_then(|line| line.asker) {
+            fx.answer(asker, PromptAnswer::Dismissed);
+        }
+    }
+
+    /// Сброшен `part`: его строка закрывается без ответа.
+    fn forget_asker(&mut self, part: Part, fx: &mut Fx<Self>) {
+        let asked = |line: &Line| line.asker.as_ref().is_some_and(|a| a.is_from(part));
+        if self.line.as_ref().is_some_and(asked) {
+            self.line = None;
+            fx.redraw();
+        }
+    }
+
+    /// Набранное строки по вопросу изменилось: спросившему - `Typing`.
+    pub(crate) fn retyped(&mut self, fx: &mut Fx<Self>) {
+        let Some(line) = self.line.as_mut() else {
+            return;
+        };
+        let Some(asker) = &line.asker else {
+            return;
+        };
+        line.seq += 1;
+        let (text, with) = (line.field.text.clone(), line.with().map(str::to_owned));
+        fx.update(
+            asker,
+            PromptAnswer::Typing {
+                text,
+                with,
+                seq: line.seq,
+            },
+        );
+    }
+
+    /// Enter в строке по вопросу (`back` - с Shift): спросившему - `Typed`; строка, которую
+    /// Enter закрывает, закрыта.
+    fn typed(&mut self, back: bool, fx: &mut Fx<Self>) {
+        let Some(line) = self.line.as_ref() else {
+            return;
+        };
+        let text = line.field.text.clone();
+        let picked = None;
+        match line.close_on_submit {
+            true => {
+                if let Some(asker) = self.line.take().and_then(|line| line.asker) {
+                    fx.answer(asker, PromptAnswer::Typed { text, picked, back });
+                }
+            }
+            false => {
+                if let Some(asker) = &line.asker {
+                    fx.update(asker, PromptAnswer::Typed { text, picked, back });
+                }
+            }
+        }
+    }
+
+    /// Шаг клавиши строки по вопросу - ответом спросившему; остальное - старым путём
+    /// (`App::prompt_key`). Стрелки и F3 в поле поиска в файле - Enter вперёд или назад.
+    fn answer_step(&mut self, step: PromptStep, fx: &mut Fx<Self>) -> PromptStep {
+        if !self.by_question() {
+            return step;
+        }
+        match step {
+            PromptStep::Refresh => self.retyped(fx),
+            PromptStep::ToggleReplace => {
+                self.toggle_replace();
+                self.retyped(fx);
+            }
+            PromptStep::Submit(back) => self.typed(back, fx),
+            PromptStep::Jump(step) => self.typed(step < 0, fx),
+            PromptStep::Dismiss => self.dismiss(fx),
+            step => return step,
+        }
+
+        PromptStep::Redraw
+    }
+}
+
+/// Строка закрыта строкой `new` вместо неё: спросившему - `Dismissed`; у строки старого пути
+/// другого вида забывается место, открывшее её.
+fn dropped(old: Line, new: PromptKind, fx: &mut Fx<Prompt>) {
+    let kind = old.ask;
+    match old.asker {
+        Some(asker) => fx.answer(asker, PromptAnswer::Dismissed),
+        None if kind != new => {
+            // мост: Т12а
+            fx.legacy("строка старого пути", move |app| {
+                let opened = crate::chrome::toggle_buttons::OpenOverlay::Prompt(kind);
+                app.parts.chrome.forget_opener(opened);
+            });
+        }
+        None => {}
     }
 }
 
@@ -466,10 +541,11 @@ mod tests {
     #[test]
     fn undo_in_the_prompt_leaves_the_tab_alone() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
+        crate::app::tests::opened(&mut app, 0);
         app.parts
             .texts
             .apply(app.parts.panes.get(0), pepe_core::Command::Type("b".into()));
-        app.ask(PromptKind::Find);
+        press(&mut app, "Ctrl+F");
         press(&mut app, "X");
         // Ctrl+Z в русской раскладке: Я на месте Z.
         press_ru(&mut app, "Ctrl+я");
@@ -484,7 +560,8 @@ mod tests {
     #[test]
     fn alt_letters_flip_switches_and_ctrl_r_toggles_the_replace_row() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        app.ask(PromptKind::Find);
+        crate::app::tests::opened(&mut app, 0);
+        press(&mut app, "Ctrl+F");
         // Буква по месту клавиши: Ц в русской раскладке - на месте W.
         press(&mut app, "Alt+C");
         press_ru(&mut app, "Alt+ц");
@@ -505,5 +582,19 @@ mod tests {
         );
         press(&mut app, "Ctrl+R");
         assert!(app.parts.prompt.line().unwrap().replace.is_none());
+    }
+
+    #[test]
+    fn reset_after_panic_prompt_on_ask_forgets_the_question_and_the_next_opens() {
+        use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Prompt, Step::Msg("Ask"));
+            h.key("Ctrl+F");
+            h.key("Ctrl+F");
+        };
+        let scene = |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt");
+        let h = scenario!(Prompt, scene: scene, steps: fall);
+        assert!(h.view::<Prompt>().by_question());
+        h.copies_agree();
     }
 }

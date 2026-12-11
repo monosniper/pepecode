@@ -16,7 +16,7 @@ use crate::text::{Text, t};
 use crate::{
     app::Event,
     chrome::{busy::msg::BusyMsg, status::BackgroundWork},
-    search::prompt::Hit,
+    search::prompt::msg::Hit,
 };
 
 /// Дописанная стенограмма уходит в подсветку и предпросмотр не чаще раза за столько.

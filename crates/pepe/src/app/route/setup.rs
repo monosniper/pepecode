@@ -22,7 +22,7 @@ use crate::{
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
-    search::prompt::{Line, PromptKind},
+    search::prompt::{Line, msg::PromptKind},
     text::Phrase,
 };
 
