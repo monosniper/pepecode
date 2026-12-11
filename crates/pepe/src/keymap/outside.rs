@@ -8,7 +8,6 @@ use std::{
 /// Файлы, где клавиши ещё решаются или подписываются мимо раскладки, и число находок в каждом:
 /// модификаторы мыши (этап 7) и подписи (этап 8). Список только сокращается.
 const ALLOWED: &[(&str, usize)] = &[
-    ("crates/pepe/src/app/route/code_nav.rs", 2),
     ("crates/pepe/src/app/route/edit.rs", 1),
     ("crates/pepe/src/app/route/file_moves.rs", 2),
     ("crates/pepe/src/app/route/grep.rs", 1),

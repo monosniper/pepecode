@@ -98,7 +98,7 @@ pub(crate) struct Cx<'a> {
     pub(crate) root: Option<Arc<Path>>,
     #[expect(
         dead_code,
-        reason = "раскладку читают Keymap, Mouse, Panes (Т17б, Т20а, Т21а)"
+        reason = "раскладку читают Keymap, Mouse, Panes (Т17в, Т20а, Т21а)"
     )]
     pub(crate) split: Split,
     pub(crate) geometry: Geometry,
@@ -344,6 +344,27 @@ impl App {
         ]);
     }
 
+    /// Закрыть окно (`CloseRequested`, кнопка заголовка): решает `Guard`.
+    pub(crate) fn close_window(&mut self) {
+        let close = crate::guard::msg::GuardMsg::Close;
+        self.run_looped(Step::Effect(Effect::To(close.into())));
+    }
+
+    /// Нажатие кнопки мыши или колесо: факт `Acted` и всё, что он вызвал.
+    pub(crate) fn acted_by(&mut self, input: super::InputKind) {
+        let acted = Fact::Acted { input };
+        self.run_looped(Step::Effect(Effect::Fact(acted, Audience::All)));
+    }
+
+    /// Шаг `step` от цикла событий и всё, что он вызвал.
+    fn run_looped(&mut self, step: Step) {
+        #[cfg(not(test))]
+        let mark = Mark;
+        #[cfg(test)]
+        let mark = super::harness::opened(None);
+        self.run(vec![(step, mark)]);
+    }
+
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.
     pub(crate) fn send(&mut self, msg: impl Into<Msg>) {
         #[cfg(not(test))]
@@ -392,9 +413,25 @@ impl App {
         result
     }
 
+    /// Такт перед кадром: `Fact::Frame` всем от исполнителя; перерисовка из его следствий
+    /// отброшена - кадр и так рисуется.
+    pub(crate) fn frame_fact(&mut self) {
+        #[cfg(not(test))]
+        let mark = Mark;
+        #[cfg(test)]
+        let mark = super::harness::executor();
+        let frame = Step::Effect(Effect::Fact(Fact::Frame, Audience::All));
+        self.stack(vec![(frame, mark)], true);
+    }
+
     /// Исполняет шаги стеком в глубину: шаги обработчика - в порядке записи, следствия шага -
     /// до следующего. Сверх предела `Fuse::spend` стек события обрывается (паника вне компонентов).
     pub(crate) fn run(&mut self, steps: Vec<(Step, Mark)>) {
+        self.stack(steps, false);
+    }
+
+    /// То же; `frame` - стек такта `Frame`: `Redraw` отброшен.
+    fn stack(&mut self, steps: Vec<(Step, Mark)>, frame: bool) {
         let mut stack: Vec<(Step, Mark)> = steps.into_iter().rev().collect();
         while let Some((step, mark)) = stack.pop() {
             if !self.fuse.spend() {
@@ -425,6 +462,7 @@ impl App {
                     let replay = (Step::Replay(Some(part)), mark);
                     self.broadcast(Fact::Reset(part), Audience::All, Some(replay), mark)
                 }
+                Step::Effect(Effect::Redraw) if frame => Vec::new(),
                 Step::Effect(effect) => {
                     let done = crate::infra::guard::catch(|| self.execute(effect, mark));
                     done.unwrap_or_else(|| self.fell(vec![Fallen::OUTSIDE], mark))

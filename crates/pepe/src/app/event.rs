@@ -2,12 +2,10 @@
 
 use std::path::PathBuf;
 
-use pepe_core::Buffer;
-
 use crate::{
     chrome::{menu, status},
-    files::{disk::changes as disk_changes, disk::save::Stamp, file_ops},
-    lang::{diag::checks, hints::hover, syntax},
+    files::{disk::changes as disk_changes, file_ops},
+    lang::{diag::checks, syntax},
     project::session,
     search::project_search,
     viewers::picture::Picture,
@@ -40,10 +38,8 @@ pub enum Event {
 pub enum FileEvent {
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
-    /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
+    /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
-    /// Текст файла прочитан с диска по выбору стереть правки вкладки.
-    Restored(Result<Buffer, String>, u64, Option<Stamp>),
     /// Итог создания, переименования или удаления файла либо текст ошибки.
     FileOp(Result<FileOpResult, String>),
 }
@@ -78,8 +74,6 @@ pub enum SearchEvent {
 pub enum LangEvent {
     /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
     Checked(checks::CheckResults),
-    /// Строки подсказки о слове готовы: номер ожидания и подсказка.
-    HoverReady(u64, hover::Info),
     /// Цвета строк файла без вкладки для кусков его кода.
     FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что

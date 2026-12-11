@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod panes;
 mod pointer;
 mod preview;
 mod problems;
@@ -38,10 +37,6 @@ impl App {
         match event {
             FileEvent::Disk(paths, lost) => self.disk_changed(paths, lost),
             FileEvent::Rechecked(path, state, outcome) => self.rechecked(path, state, outcome),
-            FileEvent::Restored(Ok(buffer), state, stamp) => {
-                self.reloaded(buffer, state, stamp, true)
-            }
-            FileEvent::Restored(Err(error), ..) => self.fail(error),
             FileEvent::FileOp(Ok(result)) => self.file_op_done(result),
             FileEvent::FileOp(Err(error)) => self.refused(error),
         }
@@ -72,18 +67,10 @@ impl App {
         }
     }
 
-    /// Событие языка текста: проверки, подсказка, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
             LangEvent::Checked(checked) => self.checked(checked),
-            LangEvent::HoverReady(id, info) => self.within(
-                |parts| &mut parts.hints,
-                |hints, fx| {
-                    if hints.hover_ready(id, info) {
-                        fx.redraw();
-                    }
-                },
-            ),
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }

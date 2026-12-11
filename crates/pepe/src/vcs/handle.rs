@@ -106,10 +106,10 @@ impl Vcs {
             }
             VcsMsg::Done(event) => self.done(event, fx),
             VcsMsg::Answered(ticket, Answer::Need(answer)) => {
-                self.need_answered(ticket, answer, fx);
+                self.need_answered(ticket, *answer, fx);
             }
             VcsMsg::Answered(ticket, Answer::Prompt(answer)) => {
-                self.prompt_answered(ticket, answer, fx);
+                self.prompt_answered(ticket, *answer, fx);
             }
             VcsMsg::Answered(..) => {}
         }

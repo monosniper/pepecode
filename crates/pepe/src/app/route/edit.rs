@@ -3,22 +3,17 @@
 use std::path::Path;
 
 use pepe_core::{Command, Editor};
-use winit::{
-    dpi::PhysicalPosition,
-    event::{MouseScrollDelta, TouchPhase},
-};
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     app::{App, screen},
     editor::{
-        commands::slide,
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
         texts::msg::ScrollAfter,
         texts::msg::{Aim, How, On, TextsMsg},
     },
-    frame::derive::{self, layout, scale},
-    layout::msg::{LayoutMsg, Sizing},
+    frame::derive::{self, scale},
     paint::Target,
     search::prompt::msg::PromptKind,
 };
@@ -58,24 +53,6 @@ impl App {
         });
 
         (self.parts.texts.get(&path)).is_some_and(|editor| editor.buffer().revision() != revision)
-    }
-
-    /// Сдвигает область просмотра вкладки `tab` по горизонтали на `columns` символов: не левее
-    /// начала строк и не правее конца самой длинной строки файла. Возвращает, сдвинулась ли она.
-    pub(crate) fn slide(&mut self, tab: usize, columns: f64) -> bool {
-        let Some((area, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab) else {
-            return false;
-        };
-        let Some(editor) = self.parts.texts.at(self.parts.panes.get(tab)) else {
-            return false;
-        };
-        let longest = editor.buffer().longest_line();
-        let visible = self.painter.text_columns(area.width, scale, editor);
-        let shift = slide(columns, editor.left(), longest as f64 - visible);
-
-        self.parts
-            .texts
-            .apply(self.parts.panes.get(tab), Command::Shift(shift))
     }
 }
 
@@ -157,34 +134,6 @@ impl App {
         self.parts.texts.set_wrap(path, !on);
         self.parts.session.touch();
         self.redraw();
-    }
-}
-
-impl App {
-    /// Граница панели файлов, колонки авторов или предпросмотра идёт за указателем.
-    pub(crate) fn pull_borders(&mut self, position: PhysicalPosition<f64>) {
-        let Some(surface) = &self.surface else {
-            return;
-        };
-        let left = layout(&self.parts, surface.window()).blame.left as f64;
-        if self.parts.mouse.resizing() {
-            self.send(LayoutMsg::Pull {
-                sizing: Sizing::Panel,
-                at: position.x,
-            });
-        }
-        if self.parts.mouse.blame_sizing() {
-            self.send(LayoutMsg::Pull {
-                sizing: Sizing::Blame,
-                at: position.x - left,
-            });
-        }
-        if self.parts.mouse.sizing() {
-            self.send(LayoutMsg::Pull {
-                sizing: Sizing::Preview,
-                at: position.x,
-            });
-        }
     }
 }
 

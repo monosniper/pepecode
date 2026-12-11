@@ -17,7 +17,6 @@ pub(crate) struct Geometry {
     pub(crate) scale: f64,
     pub(crate) panel: Rect,
     pub(crate) pane: (Rect, Option<Rect>),
-    #[expect(dead_code, reason = "полосы вкладок читает Panes (Т17б)")]
     pub(crate) strips: (Rect, Option<Rect>),
     pub(crate) preview: Option<Rect>,
     pub(crate) title: Rect,
@@ -171,6 +170,28 @@ pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot
     ))
 }
 
+/// Подсказка о переходе для кадра: текст и курсор показанной вкладки, у которого она встаёт.
+pub(crate) fn told(parts: &Parts) -> Option<(std::borrow::Cow<'static, str>, pepe_core::Cursor)> {
+    let text = parts.nav.nav_hint()?.text.clone();
+
+    Some((text, parts.texts.shown()?.cursor()))
+}
+
+/// Подсказка параметров показанной вкладки для кадра: подпись, текущий параметр, номер
+/// перегрузки и место, о котором ответ.
+pub(crate) fn signature(
+    parts: &Parts,
+) -> Option<(
+    String,
+    Option<std::ops::Range<usize>>,
+    String,
+    pepe_core::Cursor,
+)> {
+    let file = parts.texts.shown()?.buffer().path();
+
+    parts.hints.signature_tip(file)
+}
+
 /// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
 pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
     let Some(editor) = parts.texts.at(parts.panes.get(index)) else {
@@ -269,6 +290,24 @@ pub(crate) fn menu_off(parts: &Parts) -> Vec<bool> {
 }
 
 /// Высота строки кода в пикселях; окна ещё нет - 20.
+/// Точка редактора под местом `cursor` показанного текста (якорь всплывающего у курсора):
+/// левый край ячейки места, низ его строки; `None` - окна или показанного текста нет.
+pub(crate) fn spot(
+    parts: &Parts,
+    screen: Option<Screen>,
+    painter: &mut paint::Painter,
+    cursor: pepe_core::Cursor,
+) -> Option<(f64, f64)> {
+    let (screen, editor) = (screen?, parts.texts.shown()?);
+    let scale = scale(parts, screen);
+    let column = editor.row_column(cursor) as f64 - editor.left();
+    let cell = f64::from(painter.cell_width(scale));
+    let x = f64::from(painter.gutter(editor, scale)) + column * cell;
+    let y = (editor.row_at(cursor) as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
+
+    Some((x, y))
+}
+
 pub(crate) fn line_px(parts: &Parts, screen: Option<Screen>) -> f64 {
     screen.map_or(20.0, |screen| {
         paint::line_height(scale(parts, screen)) as f64

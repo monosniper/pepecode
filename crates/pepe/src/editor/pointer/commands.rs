@@ -37,6 +37,32 @@ impl Mouse {
         }
     }
 
+    /// Тянут границу панели файлов, колонки авторов или предпросмотра.
+    pub(crate) fn border(&self) -> Option<crate::layout::msg::Sizing> {
+        use crate::layout::msg::Sizing;
+        match (self.resizing, self.blame_sizing, self.sizing) {
+            (true, ..) => Some(Sizing::Panel),
+            (_, true, _) => Some(Sizing::Blame),
+            (.., true) => Some(Sizing::Preview),
+            _ => None,
+        }
+    }
+
+    /// Нажата вкладка в точке окна `from`, её левый верх - `spot`: её можно протянуть.
+    pub(crate) fn press_tab(&mut self, from: (f64, f64), spot: (f32, f32)) {
+        self.tab = Some((from, spot));
+    }
+
+    /// Нажатая вкладка: место нажатия и её левый верх.
+    pub(crate) fn tab_press(&self) -> Option<((f64, f64), (f32, f32))> {
+        self.tab
+    }
+
+    /// Нажатая вкладка отпущена или протяжка отменена; `true` - вкладку держали.
+    pub(crate) fn take_tab_press(&mut self) -> bool {
+        self.tab.take().is_some()
+    }
+
     /// Нажатие в тексте на `cursor` к `now`: которое подряд.
     pub(crate) fn text_press(&mut self, cursor: Cursor, now: Instant) -> usize {
         self.clicks.press(now, cursor)

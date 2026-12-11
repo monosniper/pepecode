@@ -298,6 +298,16 @@ mod bench {
         Mark { under, by }
     }
 
+    /// Такт исполнителя вне обработчика (`Fact::Frame`).
+    pub(crate) fn executor() -> Mark {
+        let under = with(|rig| rig.open.last().and_then(|top| top.under)).flatten();
+
+        Mark {
+            under,
+            by: Source::Executor,
+        }
+    }
+
     pub(crate) fn member(mark: Mark, part: Part) -> Mark {
         Mark {
             by: Source::Part(part),
@@ -473,6 +483,7 @@ mod bench {
         settings: Option<String>,
         open: Vec<String>,
         edited: Vec<(String, String)>,
+        changed: Vec<(String, String)>,
         placements: Vec<(String, Placement)>,
         session: String,
     }
@@ -487,6 +498,7 @@ mod bench {
                 settings: None,
                 open: Vec::new(),
                 edited: Vec::new(),
+                changed: Vec::new(),
                 placements: Vec::new(),
                 session: String::new(),
             }
@@ -528,6 +540,13 @@ mod bench {
         /// Открытый файл правлен до текста `text`, не записан.
         pub fn edited(mut self, path: &str, text: &str) -> Self {
             self.edited.push((path.to_owned(), text.to_owned()));
+            self
+        }
+
+        /// Открытый файл изменён на диске вне редактора до текста `text`, вопрос `Disk` о нём
+        /// задан.
+        pub fn changed(mut self, path: &str, text: &str) -> Self {
+            self.changed.push((path.to_owned(), text.to_owned()));
             self
         }
 
@@ -773,6 +792,17 @@ mod bench {
                 let path = at(&path);
                 self.event(None, |app| app.send(TextsMsg::Rescued { path, text }));
             }
+            for (path, text) in scene.changed {
+                let path = at(&path);
+                fs::write(&path, text).expect("файл обстановки");
+                let changed = crate::files::disk::changes::DiskChange::Changed;
+                self.event(None, |app| {
+                    app.within(
+                        |parts| &mut parts.disk,
+                        |disk, fx| disk.disk_changed(path, changed, fx),
+                    );
+                });
+            }
         }
 
         /// Путь файла проекта обстановки.
@@ -796,6 +826,16 @@ mod bench {
             self.event(None, |app| app.key(&pressed));
         }
 
+        /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.
+        pub fn close_window(&mut self) {
+            self.event(None, App::close_window);
+        }
+
+        /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
+        pub fn ended(&self) -> bool {
+            self.ended
+        }
+
         /// Подложенное сообщение от имени `from` (компонент или `Source::Loop`): корень
         /// `to(from, X, "V")`.
         pub fn send(&mut self, from: impl Into<Source>, msg: impl Into<Msg>) {
@@ -806,11 +846,10 @@ mod bench {
             });
         }
 
-        /// Кадр в память: раскладка, отрисовка, указатель по новой карте - старый путь.
+        /// Кадр в память: такт `Fact::Frame` и отрисовка, указатель по новой карте - старый путь.
         pub fn frame(&mut self) {
             self.event(Some("legacy(\"кадр\")".into()), |app| {
                 let mut pixels = Vec::new();
-                app.derive();
                 app.draw_to(&mut pixels).expect("кадр");
                 app.point();
                 app.update_cursor_icon();
@@ -975,6 +1014,9 @@ mod bench {
             let mut text = format!("{:#?}", self.app.parts);
             if let Some(dir) = &self.project {
                 text = text.replace(&dir.display().to_string(), PROJECT);
+                // Файл сеанса проекта (записанный при выходе) назван по корню.
+                let name = session::session_name(dir);
+                text = text.replace(&*name.to_string_lossy(), PROJECT);
             }
             if let Some(dir) = &self.config {
                 text = text.replace(&dir.display().to_string(), CONFIG);
@@ -1430,7 +1472,9 @@ mod bench {
                         fx.to(TallyMsg::Ask(asker));
                     }
                     ProbeMsg::Answered(ticket, answer) => {
-                        assert!(matches!(answer, Answer::Tally(Counted)), "{answer:?}");
+                        let counted =
+                            matches!(&answer, Answer::Tally(it) if matches!(**it, Counted));
+                        assert!(counted, "{answer:?}");
                         self.asked.take(ticket);
                     }
                     ProbeMsg::Crash => {
@@ -2084,7 +2128,8 @@ mod bench {
             h.frame();
             h.key("Ctrl+Shift+F12");
             let trace = h.trace();
-            assert!(trace.starts_with("- legacy(\"кадр\")\n"), "{trace}");
+            let frame = "- legacy(\"кадр\")\n  - fact(Исполнитель, \"Frame\")\n";
+            assert!(trace.starts_with(frame), "{trace}");
             assert!(trace.contains("- legacy(\"клавиша\")\n"), "{trace}");
         }
 

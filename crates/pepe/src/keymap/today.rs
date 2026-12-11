@@ -142,8 +142,8 @@ mod tests {
             active_signature: None,
             active_parameter: None,
         };
-        let shown = app.shown_at().unwrap();
-        app.answered_signature(shown, Some(help));
+        let (file, _, at) = app.shown_at().unwrap();
+        app.parts.hints.show_signature(file, at, Some(help));
 
         app
     }
@@ -224,7 +224,7 @@ mod tests {
     fn modal(fixture: &Fixture) -> App {
         let mut app = typed(editor(fixture), &["X"]);
         let paths = vec![fixture.path("a.txt")];
-        app.send(crate::guard::msg::GuardMsg::Unsaved { paths, exit: false });
+        app.send(crate::guard::msg::GuardMsg::Unsaved { paths });
 
         app
     }

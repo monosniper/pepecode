@@ -18,8 +18,9 @@ use crate::{
         fixes::{Fix, FixesQuery, fixes, text_edits},
         problems::problems,
     },
+    lang::nav::msg::NavMsg,
     lsp,
-    lsp::language_servers::{Kind, Question},
+    lsp::msg::{Kind, Question},
     paint::Target,
     text::{Text, t},
 };
@@ -174,7 +175,7 @@ impl App {
         let language = (derive::language(&self.parts, index))
             .filter(|&language| self.parts.lsp.fixes_offered(language));
         let Some(language) = language else {
-            return self.nav_tip(t(Text::NothingToFix));
+            return self.send(NavMsg::Tip(t(Text::NothingToFix).into()));
         };
         let mut question = Question::at(editor, language, Kind::Fixes(Vec::new()), editor.cursor());
         let (line, column) = question.position;
@@ -198,10 +199,15 @@ impl App {
         }
         let list = fixes(result);
         if list.is_empty() {
-            return self.nav_tip(t(Text::NothingToFix));
+            return self.send(NavMsg::Tip(t(Text::NothingToFix).into()));
         }
         // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
-        let Some(spot) = self.spot(at) else {
+        let Some(spot) = crate::frame::derive::spot(
+            &self.parts,
+            crate::app::screen(&self.surface),
+            &mut self.painter,
+            at,
+        ) else {
             return;
         };
         let rows = (list.iter())

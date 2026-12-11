@@ -9,7 +9,7 @@ use crate::{
     chrome::menu::actions::PathForm,
     editor::{
         keys::clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
-        panes::msg::{CloseAction, Closing, PanesMsg, Pick},
+        panes::msg::{PanesMsg, TabDragStep},
         texts::msg::ScrollAfter,
     },
     keymap::msg::{KeymapMsg, Press},
@@ -27,12 +27,10 @@ impl App {
             None => self.global_key(&press),
             // мост: Т20б
             Some(Layer::KeysRecording | Layer::Keys) => self.keys_pressed(&press),
-            // мост: Т17б, Т17в
+            // мост: Т17в, Т21а
             Some(Layer::Drag) => self.cancel_drag(),
             // мост: Т9б
             Some(Layer::Completion) => self.completion_key(&press),
-            // мост: Т4б
-            Some(Layer::Question) => self.question_key(&press),
             // мост: Т11в
             Some(Layer::Peek) => {
                 self.dismiss();
@@ -53,19 +51,6 @@ impl App {
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
-            // мост: Т9а
-            Some(Layer::Signature) => {
-                self.hide_signature();
-                true
-            }
-            // мост: Т9а
-            Some(Layer::Overloads) => {
-                self.turn_signature(match press.act {
-                    Some(Act::SignaturePrev) => -1,
-                    _ => 1,
-                });
-                true
-            }
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -105,26 +90,6 @@ impl App {
             }
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
-            // мост: Т17б
-            Some(Act::PaneLeft) => self.pick_tab(Pick::Pane(Some(false))),
-            Some(Act::PaneRight) => self.pick_tab(Pick::Pane(Some(true))),
-            Some(Act::TabsNext) => self.pick_tab(Pick::Cycle(1)),
-            Some(Act::TabsPrev) => self.pick_tab(Pick::Cycle(-1)),
-            Some(Act::TabsToLeftPane) => {
-                self.move_tab_to_other_pane(self.parts.panes.active(), Some(false))
-            }
-            Some(Act::TabsToRightPane) => {
-                self.move_tab_to_other_pane(self.parts.panes.active(), Some(true))
-            }
-            Some(act @ (Act::TabsCloseOthers | Act::TabsCloseRight)) if !press.repeat => {
-                let action = match act {
-                    Act::TabsCloseOthers => CloseAction::Others,
-                    _ => CloseAction::Right,
-                };
-                if let Some(path) = shown {
-                    self.send(PanesMsg::Close(Closing::Menu { path, action }));
-                }
-            }
             // мост: Т18б
             Some(act @ (Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName)) => {
                 let (paths, form) = paths(match act {
@@ -152,10 +117,6 @@ impl App {
             Some(Act::CodeDefinition) => self.follow_link(),
             Some(Act::CodeImplementation) => self.define(Places::Implementation, None),
             Some(Act::CodeUsages) => self.define(Places::References, None),
-            // мост: Т9а
-            Some(Act::CodeSignature) => {
-                self.ask_signature(crate::lang::hints::signature::Call::Invoked)
-            }
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
             // мост: Т9в
@@ -192,10 +153,10 @@ impl App {
         true
     }
 
-    /// Esc при протяжке: отменяется протяжка вкладки, иначе - строк дерева.
+    /// Esc при протяжке: отменяется протяжка нажатой вкладки, иначе - строк дерева.
     fn cancel_drag(&mut self) -> bool {
-        match self.parts.panes.tab_drag().is_some() {
-            true => self.cancel_tab_drag(),
+        match self.parts.mouse.take_tab_press() {
+            true => self.send(PanesMsg::DragTab(TabDragStep::Cancel)),
             false => {
                 self.cancel_tree_drag();
             }

@@ -135,11 +135,16 @@ impl Need {
         let Some((lack, wait)) = self.asking.take(ticket) else {
             return;
         };
-        match said {
-            Answer::Popup(PopupAnswer::Pressed { button, .. }) => {
-                self.pressed(ticket, lack, wait, button, cx, fx);
-            }
-            _ => self.pending.push_front(wait),
+        let pressed = match said {
+            Answer::Popup(said) => match *said {
+                PopupAnswer::Pressed { button, .. } => Some(button),
+                _ => None,
+            },
+            _ => None,
+        };
+        match pressed {
+            Some(button) => self.pressed(ticket, lack, wait, button, cx, fx),
+            None => self.pending.push_front(wait),
         }
     }
 

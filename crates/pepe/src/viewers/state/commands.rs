@@ -583,7 +583,7 @@ impl Viewers {
         let (Some(retry), Answer::Need(answer)) = (self.asked.take(ticket), answer) else {
             return;
         };
-        match (retry, answer) {
+        match (retry, *answer) {
             (Retry::Unpack(path), NeedAnswer::Present | NeedAnswer::Installed) => {
                 self.start_unpacking(path, fx)
             }

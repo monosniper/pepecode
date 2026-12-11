@@ -454,9 +454,10 @@ impl Files {
 
     /// Ответ, есть ли что вставить: меню строки дерева.
     fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
-        let Answer::FileOps(FileOpsAnswer::Clipped(clip)) = answer else {
+        let Answer::FileOps(answer) = answer else {
             return;
         };
+        let FileOpsAnswer::Clipped(clip) = *answer;
         let Some((file, at)) = self.asked.take(ticket) else {
             return;
         };

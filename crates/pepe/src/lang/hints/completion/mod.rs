@@ -287,7 +287,7 @@ mod tests {
     fn unsaved() -> crate::guard::msg::GuardMsg {
         let paths = vec![PathBuf::from("/x")];
 
-        crate::guard::msg::GuardMsg::Unsaved { paths, exit: false }
+        crate::guard::msg::GuardMsg::Unsaved { paths }
     }
 
     /// Открытый список дополнения и ждущий вопрос о вариантах у сервера-заглушки.

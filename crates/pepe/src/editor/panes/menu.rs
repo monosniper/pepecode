@@ -7,11 +7,7 @@ use crate::chrome::popup::{
     Popup,
     msg::{Item, MenuView, PopupAnswer, PopupMsg},
 };
-use crate::editor::panes::{
-    Panes,
-    msg::{Closing, Keys},
-    sides::Sides,
-};
+use crate::editor::panes::{Panes, msg::Closing};
 use crate::editor::texts::msg::TextsMsg;
 
 impl Panes {
@@ -41,7 +37,7 @@ impl Panes {
         let Answer::Popup(answer) = answer else {
             return;
         };
-        let item = match answer {
+        let item = match *answer {
             PopupAnswer::Chosen { item, .. } => item,
             PopupAnswer::Forget(_) | PopupAnswer::Filter(_) => {
                 self.asked.get(ticket);
@@ -59,14 +55,7 @@ impl Panes {
             return;
         };
         match action {
-            TabAction::Carry => {
-                let carry = |sides: &mut Sides, tabs: &mut Vec<_>, active: &mut usize| {
-                    sides.move_to_other_pane(tabs, active, index, None)
-                };
-                if self.rearrange(carry, fx) {
-                    self.focus(Keys::Editor, fx);
-                }
-            }
+            TabAction::Carry => self.carry(index, None, fx),
             TabAction::Path(form) => {
                 // мост: Т18б
                 fx.legacy("копия пути вкладки", move |app| {

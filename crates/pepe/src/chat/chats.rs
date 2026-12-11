@@ -63,12 +63,12 @@ impl Talk {
     fn answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
         let answer = match answer {
             Answer::Need(said) => {
-                if self.asked.take(ticket).is_some() && !matches!(said, NeedAnswer::Dropped) {
+                if self.asked.take(ticket).is_some() && !matches!(*said, NeedAnswer::Dropped) {
                     self.ask(fx);
                 }
                 return;
             }
-            Answer::Prompt(answer) => answer,
+            Answer::Prompt(answer) => *answer,
             _ => return,
         };
         match answer {

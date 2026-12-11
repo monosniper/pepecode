@@ -13,7 +13,7 @@ fn action_menu_rows_take_keys_from_the_keymap_and_grey_what_would_not_work() {
     // Сочетание собрано из частей: строки с клавишами - только в раскладке.
     let chord = ["Ctrl", "Alt", "K"].join("+");
     let keys = format!("key.edit.copy = {chord}\n");
-    app.send(crate::config::msg::ConfigMsg::OnDisk(keys));
+    crate::app::tests::settings_on_disk(&mut app, &keys);
     let all = TextsMsg::Apply {
         on: On::Shown,
         command: pepe_core::Command::SelectAll,

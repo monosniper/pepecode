@@ -110,10 +110,15 @@ pub(crate) enum Fact {
     /// Действуют настройки: что в них сменилось против прежних.
     Configured(Arc<Settings>, SettingsDiff),
     /// Сменилась хранимая раскладка окна.
-    #[expect(dead_code, reason = "раскладку читают получатели Laid (Т17б)")]
+    #[expect(
+        dead_code,
+        reason = "хранимое держатели берут из Cx.split (C28 шаг 11)"
+    )]
     Laid(Split),
     /// Пользователь что-то сделал: нажал клавишу, кнопку, повернул колесо, сдвинул указатель.
     Acted { input: InputKind },
+    /// Такт исполнителя перед кадром: компоненты раскладывают своё под своими границами.
+    Frame,
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
     Reset(Part),
@@ -172,9 +177,7 @@ impl Layers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InputKind {
     Key,
-    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Button,
-    #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Wheel,
     #[expect(dead_code, reason = "кнопки, колесо и указатель - Т25а")]
     Move,
@@ -396,8 +399,6 @@ pub(crate) enum Effect {
     Paint(PaintOp),
     /// Фоновой работе в строке статуса.
     Busy(crate::chrome::busy::msg::BusyMsg),
-    /// Спросить языковой сервер о слове под указателем.
-    AskHover(crate::lang::hints::hover::WordSpan),
     /// Искать по проекту набранное в окошке.
     Grep,
     /// Проверить, не пора ли записать состояние окна и сеанса.
@@ -435,7 +436,6 @@ impl App {
                 self.redraw();
             }
             Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
-            Effect::AskHover(word) => self.ask_info(word),
             Effect::Grep => self.grep_due(),
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::SwitchProject(root) => self.switch_project(root),

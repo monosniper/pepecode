@@ -2,6 +2,7 @@
 //! крошки.
 
 use super::*;
+use crate::lang::hints::msg::HintsMsg;
 
 #[test]
 fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
@@ -13,8 +14,10 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         select: false,
     };
     app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
-    let buffer = app.parts.texts[&app.parts.panes[0]].buffer();
-    let asked = (buffer.path().to_owned(), buffer.revision(), at);
+    let file = app.parts.texts[&app.parts.panes[0]]
+        .buffer()
+        .path()
+        .to_owned();
     let answer = serde_json::json!({
         "signatures": [
             {"label": "f(int $a, int $b)", "parameters": [{"label": "int $a"}, {"label": "int $b"}]},
@@ -23,7 +26,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
         "activeParameter": 1,
     });
     let answer = serde_json::from_value(answer).unwrap();
-    app.answered_signature(asked, Some(answer));
+    app.parts.hints.show_signature(file, at, Some(answer));
     let (_, list) = frame(&mut app);
     let theme = app.parts.config.settings().theme;
     assert_eq!(drawn::text_color(&list, "int $b"), Some(theme.text));
@@ -33,13 +36,16 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     // Над строкой курсора: строку набора и список дополнения под ней подсказка не закрывает.
     let tip = hit(&app, Target::Signature);
     let pane = layout(&app.parts, screen(&app)).pane;
-    let line_bottom = pane.top as f64 + app.spot(at).unwrap().1;
+    let line_bottom = pane.top as f64
+        + crate::frame::derive::spot(&app.parts, Some(screen(&app)), &mut app.painter, at)
+            .unwrap()
+            .1;
     let line_top = line_bottom - paint::line_height(1.0) as f64;
     assert!(f64::from(tip.bottom) <= line_top && tip.bottom > 0.0);
-    app.turn_signature(1);
+    app.send(HintsMsg::TurnSignature(1));
     let (_, list) = frame(&mut app);
     assert!(drawn::text(&list, "f(string $s)").is_some());
-    app.hide_signature();
+    app.send(HintsMsg::HideSignature);
     let (_, list) = frame(&mut app);
     assert!(drawn::text(&list, "f(string $s)").is_none());
 }
