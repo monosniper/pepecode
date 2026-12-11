@@ -32,7 +32,7 @@ use crate::{
     },
 };
 
-use super::Viewers;
+use super::{Viewers, lacking};
 
 /// Шаг доезда прокрутки: кадр за кадром.
 const GLIDE_EVERY: Duration = Duration::from_millis(16);
@@ -163,13 +163,12 @@ impl Viewers {
             return fx.redraw();
         };
         fx.to(NoticeMsg::Fail(failure));
-        // мост: Т7б
-        fx.legacy("нехватка", move |app| {
-            let again = Again::Reread(path);
-            if !app.lacking("ffprobe", Purpose::Video, again.clone()) {
-                app.lacking("ffmpeg", Purpose::Video, again);
-            }
-        });
+        lacking(
+            &["ffprobe", "ffmpeg"],
+            Purpose::Video,
+            Again::Reread(path),
+            fx,
+        );
     }
 
     /// Вкладка видео `path` закрылась: идущие чтения его кадра больше не ждут.
@@ -409,10 +408,12 @@ impl Viewers {
         let failed = listing.is_err();
         self.archive_listed(&path, listing, target);
         if let Some((program, extension)) = archive::program(&path, format).filter(|_| failed) {
-            // мост: Т7б
-            fx.legacy("нехватка", move |app| {
-                app.lacking(program, Purpose::Archive(extension), Again::Reread(path));
-            });
+            lacking(
+                &[program],
+                Purpose::Archive(extension),
+                Again::Reread(path),
+                fx,
+            );
         }
         fx.redraw();
     }
@@ -425,16 +426,12 @@ impl Viewers {
         let Some((program, extension)) = archive::program(&path, format) else {
             return self.start_unpacking(path, fx);
         };
-        // мост: Т7б
-        fx.legacy("нехватка", move |app| {
-            let again = Again::Unpack(path.clone());
-            if !app.lacking(program, Purpose::Archive(extension), again) {
-                let start = |viewers: &mut Viewers, fx: &mut Fx<Viewers>| {
-                    viewers.start_unpacking(path, fx);
-                };
-                app.within(|parts| &mut parts.viewers, start);
-            }
-        });
+        lacking(
+            &[program],
+            Purpose::Archive(extension),
+            Again::Unpack(path),
+            fx,
+        );
     }
 
     /// Распаковка архива `path` начинается в фоне; уже идёт - ничего.

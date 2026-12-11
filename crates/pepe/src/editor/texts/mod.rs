@@ -279,7 +279,10 @@ impl Texts {
             self.close(path, fx);
         }
         if !dirty.is_empty() {
-            fx.to(GuardMsg::Unsaved { paths: dirty });
+            fx.to(GuardMsg::Unsaved {
+                paths: dirty,
+                exit: false,
+            });
         }
     }
 

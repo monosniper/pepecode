@@ -258,9 +258,9 @@ impl App {
     /// Вопрос о файле и окошко окна; закрытое окошко забывает, куда его сдвигали.
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
         let question = (self.question()).map(|question| question.view(self.parts.disk.answer_at()));
-        let window_modal = self.modal_view();
+        let window_modal = (self.parts.popup).modal_view(self.parts.files.tree().root());
         if window_modal.is_none() && question.is_none() {
-            self.parts.chrome.dialog_drawn((0.0, 0.0));
+            self.parts.popup.dialog_drawn((0.0, 0.0));
         }
 
         (question, window_modal)

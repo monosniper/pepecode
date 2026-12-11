@@ -1,11 +1,11 @@
-//! Обвязка окна: всплывающий список (`popup`), модальные окошки, нехватка программ, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
+//! Обвязка окна: всплывающий список и окошки (`popup`), виды окошек (`modal`), нехватка программ, кнопки-переключатели, строка статуса, настройки, стартовый экран, фоновая работа.
 
 pub(crate) mod busy;
 mod commands;
 pub(crate) mod keys_commands;
 pub(crate) mod menu;
 pub(crate) mod modal;
-pub(crate) mod msg;
+mod msg;
 pub(crate) mod need;
 pub(crate) mod notice;
 pub(crate) mod popup;

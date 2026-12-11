@@ -6,10 +6,11 @@ use std::path::PathBuf;
 
 use crate::app::{Answer, Fact, Fx};
 use crate::chrome::{
-    Chrome,
-    modal::{Decision, SAVE, modal_decision},
-    msg::{ChromeMsg, Question},
-    popup::msg::PopupAnswer,
+    modal::{Decision, SAVE, modal_decision, unsaved},
+    popup::{
+        Popup,
+        msg::{PopupAnswer, PopupMsg},
+    },
 };
 use crate::editor::texts::msg::TextsMsg;
 use crate::paint::Focus;
@@ -56,8 +57,8 @@ pub(crate) struct Guard {
     failure: Option<String>,
     /// Вкладки, которые закроются после записи их файлов.
     closing: Vec<PathBuf>,
-    /// Вопросы о несохранённых правках: файлы каждого.
-    asked: Pending<Vec<PathBuf>>,
+    /// Вопросы о несохранённых правках: файлы каждого и закрывается ли окно.
+    asked: Pending<(Vec<PathBuf>, bool)>,
 }
 
 /// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
@@ -167,46 +168,51 @@ impl Guard {
 }
 
 impl Guard {
-    /// Вопрос о правках текстов `paths`; о тех же файлах уже спрошено - ничего.
-    fn ask_unsaved(&mut self, paths: Vec<PathBuf>, fx: &mut Fx<Self>) {
-        if self.asked.asks().any(|asked| *asked == paths) {
+    /// Вопрос о правках текстов `paths` при их закрытии или при закрытии окна (`exit`); о тех же
+    /// файлах или о закрытии окна уже спрошено - ничего: отмеченное не сбрасывается.
+    fn ask_unsaved(&mut self, paths: Vec<PathBuf>, exit: bool, fx: &mut Fx<Self>) {
+        let asked = |(files, quit): &(Vec<PathBuf>, bool)| exit && *quit || *files == paths;
+        if self.asked.asks().any(asked) {
             return;
         }
-        let (ticket, asker) = fx.ask::<Chrome>();
-        self.asked.wait(ticket, paths.clone());
-        fx.to(ChromeMsg::Ask {
-            question: Question::Unsaved(paths),
+        let (ticket, asker) = fx.ask::<Popup>();
+        let question = Box::new(unsaved(exit, &paths));
+        self.asked.wait(ticket, (paths, exit));
+        fx.to(PopupMsg::Ask {
+            question,
             focus: Focus::Button(SAVE),
             asker,
         });
     }
 
-    /// Ответ окошка о правках: "не сохранять" закрывает все тексты вопроса, "сохранить" -
-    /// снятые с флажка сразу, отмеченные - после их записи.
+    /// Ответ окошка о правках: "не сохранять" закрывает все тексты вопроса (окно - сразу),
+    /// "сохранить" - снятые с флажка сразу, отмеченные - после их записи (окно - после записи).
     fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
-        let Some(files) = self.asked.take(ticket) else {
+        let Some((files, exit)) = self.asked.take(ticket) else {
             return;
         };
-        let Answer::Chrome(PopupAnswer::Pressed { button, checks }) = answer else {
+        let Answer::Popup(PopupAnswer::Pressed { button, checks }) = answer else {
             return;
         };
         let marked: Vec<(PathBuf, bool)> = files.into_iter().zip(checks).collect();
-        match modal_decision(&marked, button) {
-            Decision::Cancel => {}
+        let next = match modal_decision(&marked, button) {
+            Decision::Cancel => return,
+            Decision::Discard if exit => AfterSave::Exit,
+            Decision::Save(on, _) if exit => self.quit(on),
             Decision::Discard => {
                 let paths = marked.into_iter().map(|(path, _)| path).collect();
-                fx.to(TextsMsg::Drop(paths));
+                return fx.to(TextsMsg::Drop(paths));
             }
             Decision::Save(on, off) => {
                 if !off.is_empty() {
                     fx.to(TextsMsg::Drop(off));
                 }
                 self.close_after_save(&on);
-                let next = self.save(Some(on));
-                // мост: Т4а
-                fx.legacy("запись", move |app| app.follow(next));
+                self.save(Some(on))
             }
-        }
+        };
+        // мост: Т4а
+        fx.legacy("запись", move |app| app.follow(next));
     }
 }
 
@@ -217,7 +223,7 @@ impl crate::app::Component for Guard {
 
     fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
         match msg {
-            GuardMsg::Unsaved { paths } => self.ask_unsaved(paths, fx),
+            GuardMsg::Unsaved { paths, exit } => self.ask_unsaved(paths, exit, fx),
             GuardMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
@@ -287,7 +293,7 @@ mod tests {
         );
         let guard: &Guard = h.view();
         assert!(guard.asked.asks().next().is_none());
-        assert!(h.view::<Chrome>().modal().is_none());
+        assert!(h.view::<Popup>().modal().is_none());
         assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 1);
         h.copies_agree();
     }

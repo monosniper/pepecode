@@ -83,7 +83,6 @@ mod tests {
   - to(Viewers, Busy, "End")
   - to(Viewers, Notice, "Fail")
   - legacy("нехватка")
-    - to(Цикл, Popup, "Close")
 "#;
 
     /// Показан `.png`.

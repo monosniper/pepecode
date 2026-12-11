@@ -3,9 +3,15 @@
 
 use std::path::PathBuf;
 
-use crate::app::{Effect, Event, Fx, ProjectEvent};
+use crate::app::{Event, Fx, ProjectEvent};
+use crate::chrome::{
+    modal::RESTORE,
+    popup::{Popup, msg::PopupMsg},
+};
 use crate::editor::texts::msg::{How, TextsMsg};
+use crate::paint::Focus;
 use crate::project::{
+    menu::Asked,
     rescue_files::{self, RescuedFile},
     session::Session,
 };
@@ -37,7 +43,15 @@ impl Session {
         match message {
             Rescue::Found(root, found) => {
                 if root == self.root && !found.is_empty() {
-                    fx.push(Effect::AskRescued(found));
+                    let (ticket, asker) = fx.ask::<Popup>();
+                    let question = Box::new(crate::chrome::modal::rescued(&found));
+                    self.asked.wait(ticket, Asked::Rescued(found));
+                    let focus = Focus::Button(RESTORE);
+                    fx.to(PopupMsg::Ask {
+                        question,
+                        focus,
+                        asker,
+                    });
                 }
             }
             Rescue::Restore(found) => {

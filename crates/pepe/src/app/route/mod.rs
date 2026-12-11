@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod modal;
 mod need;
 mod panes;
 mod pointer;

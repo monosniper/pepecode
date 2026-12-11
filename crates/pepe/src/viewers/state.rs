@@ -1,5 +1,6 @@
 //! Состояние просмотрщиков: виды вкладок без текста по пути файла, чтения видов, показанное в
-//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора.
+//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора; вопрос `Need` о
+//! недостающей программе.
 
 use crate::app::LangEvent;
 use crate::app::ask::Never;
@@ -11,6 +12,7 @@ use std::{
 };
 
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::chrome::need::{Again, Purpose};
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
 use crate::viewers::{
@@ -270,4 +272,21 @@ impl Viewers {
         (self.picture(path)).is_some_and(|view| view.video.is_some())
             || ViewKind::of(path) == ViewKind::Video
     }
+}
+
+/// Вопрос `Need` о первой недостающей из программ `programs` для `purpose`; есть все - распаковка
+/// начинается сразу, вид не перечитывается.
+fn lacking(programs: &[&'static str], purpose: Purpose, again: Again, fx: &mut Fx<Viewers>) {
+    let programs = programs.to_vec();
+    // мост: Т7б
+    fx.legacy("нехватка", move |app| {
+        let lacks =
+            (programs.into_iter()).any(|program| app.lacking(program, purpose, again.clone()));
+        if !lacks && matches!(again, Again::Unpack(_)) {
+            app.within(
+                |parts| &mut parts.viewers,
+                |viewers, fx| viewers.again(again, fx),
+            );
+        }
+    });
 }

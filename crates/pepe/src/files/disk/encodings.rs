@@ -86,7 +86,7 @@ pub(crate) mod tests {
         take_saved(&mut app, &events);
         assert_eq!(fs::read(&path).unwrap(), bytes, "файл не тронут");
         assert!(app.parts.texts[&app.parts.panes[0]].is_dirty());
-        let title = app.modal_view().map(|view| view.title);
+        let title = crate::app::tests::modal(&app).map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Знака \"✓\" нет в windows-1251"));
         app.save_in(path.clone(), Encoding::UTF8);
         take_saved(&mut app, &events);
@@ -119,7 +119,7 @@ pub(crate) mod tests {
             .texts
             .apply(app.parts.panes.get(0), Command::Type("!".into()));
         app.reread_in(path.clone(), koi8);
-        let title = app.modal_view().map(|view| view.title);
+        let title = crate::app::tests::modal(&app).map(|view| view.title);
         assert_eq!(title.as_deref(), Some("Перечитать в KOI8-R?"));
         app.reread(path.clone(), koi8);
         assert_eq!(take_reread(&mut app, &events), None);

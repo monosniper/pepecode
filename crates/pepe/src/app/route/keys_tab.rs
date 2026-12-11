@@ -5,7 +5,7 @@ use crate::{
     app::{App, PasteTarget, command},
     chrome::{
         keys_commands::KeysStep,
-        modal::{Kind, RESET_KEYS},
+        modal::{self, RESET_KEYS},
         settings_dialog::form_frame,
     },
     config::msg::ConfigMsg,
@@ -63,7 +63,12 @@ impl App {
                 self.redraw();
             }
             KeysStep::AskResetAll(count) => {
-                self.open_modal(Kind::ResetKeys(count), Focus::Button(1))
+                let (question, focus) = (modal::reset_keys(count), Focus::Button(1));
+                let ask = crate::chrome::modal::Ask::ResetKeys;
+                self.within(
+                    |parts| &mut parts.popup,
+                    |popup, fx| popup.ask(question, focus, ask, fx),
+                );
             }
             KeysStep::Section(section) => self.open_setup(section),
             KeysStep::Close => self.close_setup(),
@@ -338,8 +343,8 @@ mod tests {
             Some(&("key.edit.duplicate".to_owned(), None))
         );
         app.keys_click(KeySpot::ResetAll);
-        assert!(app.parts.chrome.modal_shown());
-        app.keys_reset_all(RESET_KEYS);
+        assert!(crate::app::tests::modal(&app).is_some());
+        crate::app::tests::modal_press(&mut app, paint::ModalSpot::Button(RESET_KEYS));
         let pending = &app.parts.config.pending();
         assert!(pending.contains(&("key.find.file".to_owned(), None)));
         // Крестик плашки снимает сочетание.

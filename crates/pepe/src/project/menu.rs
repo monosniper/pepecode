@@ -7,20 +7,23 @@ use pepe_ui::keys::Act;
 
 use crate::app::ask::Ticket;
 use crate::app::{Answer, Cx, Fx};
+use crate::chrome::modal::{DROP_RESCUED, RESTORE};
 use crate::chrome::popup::{
     Popup,
     msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign},
 };
-use crate::project::{session::Session, welcome::Project};
+use crate::project::{rescue::Rescue, session::Session, welcome::Project};
 use crate::text::{Text, t};
 
-/// Открытое меню сеанса: что за строки у него.
+/// Открытое меню или окошко сеанса: что за строки у него.
 #[derive(Debug)]
 pub(crate) enum Asked {
     /// Меню проекта: пути недавних по порядку строк и клавиша "Открыть папку...".
     Projects { roots: Vec<PathBuf>, open: String },
     /// Меню недавнего проекта стартового экрана.
     Recent(PathBuf),
+    /// Окошко правок, найденных после сбоя.
+    Rescued(Vec<crate::project::rescue_files::RescuedFile>),
 }
 
 impl Session {
@@ -76,13 +79,13 @@ impl Session {
                     None => self.receive(Project::Choose, fx),
                 },
                 Some(Asked::Recent(root)) => self.forget(&root, &current, fx),
-                None => {}
+                Some(Asked::Rescued(_)) | None => {}
             },
             PopupAnswer::Forget(item) => {
                 let (root, recent) = match self.asked.get(ticket) {
                     Some(Asked::Projects { roots, .. }) => (roots.get(item).cloned(), false),
                     Some(Asked::Recent(root)) => (Some(root.clone()), true),
-                    None => (None, false),
+                    Some(Asked::Rescued(_)) | None => (None, false),
                 };
                 if let Some(root) = root {
                     self.forget(&root, &current, fx);
@@ -95,7 +98,16 @@ impl Session {
             PopupAnswer::Filter(_) => {
                 self.asked.get(ticket);
             }
-            PopupAnswer::Pressed { .. } | PopupAnswer::Dismissed => {
+            PopupAnswer::Pressed { button, .. } => {
+                if let Some(Asked::Rescued(found)) = self.asked.take(ticket) {
+                    match button {
+                        RESTORE => self.rescued(Rescue::Restore(found), fx),
+                        DROP_RESCUED => self.rescued(Rescue::Discard, fx),
+                        _ => {}
+                    }
+                }
+            }
+            PopupAnswer::Dismissed => {
                 self.asked.take(ticket);
             }
         }
