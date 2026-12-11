@@ -284,8 +284,8 @@ impl Disk {
     }
 
     /// Итог сверки текста `path` с номером `revision`: текста нет - отброшен; файл пропал или
-    /// изменён при правках - вопрос; без правок - новый текст; не текст - только отметка (вид
-    /// перечитывает `Viewers` по факту).
+    /// изменён при правках - вопрос; без правок - новый текст; не текст - отметка и факт
+    /// `DiskChanged` о нём (вид перечитывает `Viewers`).
     pub(super) fn checked(
         &mut self,
         path: PathBuf,
@@ -299,8 +299,16 @@ impl Disk {
         fx.redraw();
         let (read, stamp) = match outcome {
             DiskCheck::Gone => return self.disk_changed(path, DiskChange::Deleted, fx),
+            // Вид не текста изменился без события слежки: перемена - фактом, вид перечитывает
+            // `Viewers`.
             DiskCheck::Changed(_, stamp) if !ViewKind::of(&path).edits_text() => {
-                return self.set_stamp(&path, stamp);
+                self.set_stamp(&path, stamp);
+                let tabs = vec![path];
+                let batch = DiskEventBatch {
+                    tabs,
+                    ..Default::default()
+                };
+                return fx.fact(Fact::DiskChanged(batch, false));
             }
             DiskCheck::Changed(read, stamp) => (read, stamp),
         };

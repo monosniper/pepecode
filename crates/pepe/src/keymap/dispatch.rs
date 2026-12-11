@@ -1,12 +1,12 @@
-//! Таблица клавиатуры (C26): слои сверху вниз, действие слоя -> сообщение владельцу; у владельца
-//! без сообщений - мост старого пути (`App::keyed`).
+//! Таблица клавиатуры (C26): слои сверху вниз (порядок - `LAYERS`), действие слоя -> сообщение
+//! владельцу; у владельца без сообщений - мост старого пути (`App::keyed`).
 
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
 use super::{
-    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, below, chord, edit, found, msg::Press, old, peek,
-    prompt_layer, typed,
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, VIEWER, below, chord, edit, found, msg::Press,
+    old, peek, prompt_layer, typed,
 };
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
@@ -120,7 +120,8 @@ fn take(
         Layer::Welcome => welcome(press, below, fx),
         Layer::Opening => opening(press, cx, fx),
         Layer::Tree => tree(press, below, layers, cx, fx),
-        Layer::Viewer => viewer(press, below, fx),
+        Layer::Viewer => viewer(press, fx),
+        Layer::Preview if press.is(Act::EditCopy) && !press.held(Mods::SHIFT) => copy_preview(fx),
         _ => false,
     }
 }
@@ -367,6 +368,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     let (repeat, shift) = (press.repeat, press.held(Mods::SHIFT));
     match press.act {
         Some(Act::ProjectOpen) if !repeat => choose(fx),
+        Some(Act::ViewPreview) => toggle_preview(fx),
         // Удержание клавиши не ставит запись в очередь повторно.
         Some(Act::FileSave) if !repeat => save(fx),
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
@@ -396,7 +398,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
         Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
-        Some(Act::SettingsOpen | Act::SettingsConnections | Act::ViewPreview | Act::PanelFiles) => {
+        Some(Act::SettingsOpen | Act::SettingsConnections | Act::PanelFiles) => {
             old(None, press, layers, fx)
         }
         Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
@@ -469,16 +471,26 @@ fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keyma
     }
 }
 
-fn viewer(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    match press.act {
-        None | Some(Act::CommonCancel) => false,
-        Some(Act::EditCopy) if press.held(Mods::SHIFT) => false,
-        Some(Act::EditCopy) => {
-            fx.to(ViewersMsg::Copy);
-            true
-        }
-        Some(_) => old(Some(Layer::Viewer), press, below, fx),
+fn viewer(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    let shifted = press.is(Act::ViewZoomToggle) && press.held(Mods::SHIFT);
+    let act = press.act.filter(|act| VIEWER.contains(act) && !shifted);
+    if let Some(act) = act.filter(|act| !(press.repeat && *act == Act::ArchiveUnpack)) {
+        fx.to(ViewersMsg::Act(act));
     }
+
+    act.is_some()
+}
+
+fn copy_preview(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(ViewersMsg::Copy);
+
+    true
+}
+
+fn toggle_preview(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(ViewersMsg::TogglePreview);
+
+    true
 }
 
 /// Показанный текст - низ стека.

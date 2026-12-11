@@ -123,7 +123,7 @@ impl App {
         let notice = behind.and_then(|path| view::notice(viewers, path, disk.bytes(path)));
         let pill = behind.and_then(|path| view::info_pill(viewers, path, disk.bytes(path)));
         let bar_texts = behind.map(|path| view::bar_texts(viewers, path, root, disk.bytes(path)));
-        let chosen = self.preview_chosen();
+        let chosen = self.parts.viewers.preview_chosen();
         let crumbs = (!self.parts.prompt.grepping())
             .then(|| derive::crumbs(&self.parts, self.parts.panes.active()))
             .flatten();

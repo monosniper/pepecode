@@ -21,7 +21,7 @@ use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
-pub use event::{ChromeEvent, Event, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent};
+pub use event::{ChromeEvent, Event, LspEvent, ProjectEvent, Proxy, SearchEvent};
 pub(crate) use state::{App, EMPTY, Outcome};
 
 use std::{fs, path::PathBuf, time::Instant};
@@ -193,7 +193,6 @@ impl App {
         match event {
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
-            Event::Lang(event) => self.on_lang(event),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
@@ -895,18 +894,5 @@ pub(crate) mod tests {
         assert!(!app.fuse.tripped());
         assert!(!app.boundary(|_| panic!("третья")));
         assert!(app.fuse.tripped());
-    }
-
-    #[test]
-    fn preview_is_parsed_only_when_shown() {
-        let (mut app, _events) = with_tab("shown.md", "# a");
-        let path = app.parts.panes[0].to_owned();
-        app.parts.viewers.set_preview(false);
-        opened(&mut app, 0);
-        assert!(app.parts.viewers.preview_asked(&path).is_none());
-        app.parts.viewers.set_preview(true);
-        app.ask_preview();
-        let revision = app.parts.texts[&app.parts.panes[0]].buffer().revision();
-        assert_eq!(app.parts.viewers.preview_asked(&path), Some(revision));
     }
 }

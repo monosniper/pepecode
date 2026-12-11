@@ -1,6 +1,6 @@
-//! Вкладки, у которых вместо текста другой вид: картинка (и кадр видео), PDF, архив. Всё,
-//! что о таком виде известно, лежит в одном месте по пути файла: закрытие и переименование
-//! вкладки трогают одну запись.
+//! Вкладки, у которых вместо текста другой вид: картинка (и кадр видео), PDF, архив, и
+//! предпросмотр справа от текста (Markdown, таблица, SVG). Всё, что о виде известно, лежит в
+//! одном месте по пути файла: закрытие и переименование вкладки трогают одну запись.
 
 pub(crate) mod archive;
 pub(crate) mod archive_viewer;
@@ -11,7 +11,8 @@ pub(crate) mod picture;
 pub(crate) mod picture_viewer;
 pub(crate) mod preview;
 pub(crate) mod preview_images;
-pub(crate) mod preview_selection;
+#[cfg(test)]
+mod preview_selection;
 mod state;
 pub(crate) mod video;
 pub(crate) mod view;
@@ -292,6 +293,53 @@ mod tests {
         };
         let scene = |s: Scene| s.project(&[("a.7z", "")]).open("a.7z");
         scenario!(Viewers, scene: scene, steps: fall).copies_agree();
+    }
+
+    #[test]
+    fn shown_markdown_is_parsed_by_its_own_thread_and_a_late_parse_is_dropped() {
+        use crate::app::harness::{Harness, Part, Scene, scenario};
+        use crate::editor::texts::msg::TextsMsg;
+        const PARSE: &str = "предпросмотр";
+        let steps = |h: &mut Harness| {
+            let path = h.path("a.md");
+            let parsing = |h: &Harness| {
+                let parse =
+                    |job: &crate::app::harness::Job| job.part == Part::Viewers && job.name == PARSE;
+                h.jobs().iter().filter(|job| parse(job)).count()
+            };
+            assert!(view::markdown_shown(h.view::<Viewers>(), &path));
+            // Предпросмотр выключен: правка не разбирается; включён - разбор нового текста.
+            h.key("Ctrl+Shift+V");
+            h.key("A");
+            assert_eq!(parsing(h), 0);
+            h.key("Ctrl+Shift+V");
+            assert_eq!(parsing(h), 1);
+            // Разбор, пришедший после закрытия вкладки, отброшен.
+            let held = h.hold(Part::Viewers, PARSE);
+            h.send(Part::Guard, TextsMsg::Drop(vec![path]));
+            h.late_reply(held);
+        };
+        let scene = |s: Scene| s.project(&[("a.md", "# а")]).open("a.md");
+        scenario!(Viewers, scene: scene, steps: steps).copies_agree();
+    }
+
+    #[test]
+    fn picture_changed_without_a_watch_event_is_read_again_on_focus() {
+        use crate::app::harness::{Harness, Part, Scene, scenario};
+        let steps = |h: &mut Harness| {
+            std::fs::write(h.path("a.png"), "другие байты").unwrap();
+            h.focus();
+            h.run(Part::Disk, "сверка с диском");
+            let read = |job: &crate::app::harness::Job| {
+                job.part == Part::Viewers && job.name == "чтение картинки"
+            };
+            assert!(
+                h.jobs().iter().any(read),
+                "изменённая картинка не читается заново"
+            );
+        };
+        let scene = |s: Scene| s.project(&[("a.png", "не картинка")]).open("a.png");
+        scenario!(Viewers, scene: scene, steps: steps);
     }
 
     #[test]

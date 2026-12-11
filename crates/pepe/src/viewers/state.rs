@@ -1,31 +1,44 @@
 //! Состояние просмотрщиков: виды вкладок без текста по пути файла, чтения видов, показанное в
-//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора; вопрос `Need` о
+//! панелях, кадр анимации и доезд вида; предпросмотр справа - копии текстов с ним, разбор
+//! своим потоком по снимку, масштаб SVG, выделение мышью и его копия; вопрос `Need` о
 //! недостающей программе.
 
-use crate::app::LangEvent;
 use crate::app::ask::Never;
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     path::{Path, PathBuf},
-    sync::mpsc::Sender,
     time::Instant,
 };
 
+use pepe_core::Snapshot;
+
 use crate::app::ask::{Pending, Ticket};
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
-use crate::chrome::need::{
-    Need,
-    msg::{NeedMsg, Purpose},
+use crate::chrome::{
+    need::{
+        Need,
+        msg::{NeedMsg, Purpose},
+    },
+    notice::msg::NoticeMsg,
 };
-use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
 };
-use crate::paint::{Icon, Notice};
-use crate::text::{Text, t};
+use crate::editor::pointer::Clicks;
+use crate::paint::{Area, Icon, MarkdownSpot, Notice, Rect};
+use crate::text::{Phrase, Text, t};
 use crate::viewers::{
-    View, ViewKind, archive_viewer::ArchiveView, msg::ViewersMsg, pdf::Pager, pdf_viewer::PdfView,
+    View, ViewKind,
+    archive_viewer::ArchiveView,
+    msg::{Pane, Preview, ViewersMsg},
+    pdf::Pager,
+    pdf_viewer::PdfView,
+    picture_viewer::{Spot, ZoomOp},
+    preview::{self, LIMIT, keep_last, too_large},
+    preview_images::Images,
+    view::Previewed,
 };
 
 mod commands;
@@ -36,11 +49,15 @@ pub(crate) struct Viewers {
     pub(super) views: HashMap<PathBuf, View>,
     /// Нарисованный кадр анимации картинки и когда сменится следующий.
     shown_frame: Option<(usize, Instant)>,
-    /// Предпросмотр справа (Markdown, таблица) включён: Ctrl+Shift+V.
+    /// Предпросмотр справа (Markdown, таблица, SVG) включён: Ctrl+Shift+V.
     preview_shown: bool,
-    /// Очередь потока разбора для предпросмотра справа.
-    preview_queue: Option<Sender<pepe_core::Snapshot>>,
-    pub(super) selection: super::preview_selection::Selection,
+    /// Снимки открытых текстов с предпросмотром - копии `Opened`/`Edited`/`Resynced`.
+    shots: HashMap<PathBuf, Snapshot>,
+    /// Текст, который сейчас разбирает поток предпросмотра: следующий разбор - по его ответу.
+    parsing: Option<PathBuf>,
+    /// Кэш картинок Markdown: уходит потоку разбора копией и возвращается с ответом.
+    images: Images,
+    selection: Selection,
     /// Показанный текст - копия `Shown.path`: его вид держит клавиши.
     shown: Option<PathBuf>,
     /// Текст другой панели - копия `Shown.other`.
@@ -56,7 +73,7 @@ pub(crate) struct Viewers {
     /// Прошлая точка окна протяжки картинки.
     pan: Option<(f64, f64)>,
     /// Предпросмотр справа открытых текстов.
-    pub(super) previews: HashMap<PathBuf, super::preview::Previewed>,
+    previews: HashMap<PathBuf, Previewed>,
     /// Вопросы `Need` о недостающей программе.
     asked: Pending<Retry>,
     /// Копии выделенного в предпросмотре, ждущие ответа `Board`.
@@ -69,8 +86,10 @@ impl Default for Viewers {
             views: HashMap::new(),
             shown_frame: None,
             preview_shown: true,
-            preview_queue: None,
-            selection: Default::default(),
+            shots: HashMap::new(),
+            parsing: None,
+            images: Images::default(),
+            selection: Selection::default(),
             shown: None,
             other: None,
             pdfs: HashMap::new(),
@@ -98,23 +117,22 @@ impl crate::app::Component for Viewers {
         self.command(msg, cx, fx);
     }
 
-    /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт; новый
-    /// текст файла с предпросмотром - разбор заново; после сброса виды открытых читаются заново;
-    /// файл вида изменился на диске - тоже.
+    /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт; после
+    /// сброса виды открытых читаются заново; файл вида изменился на диске - тоже. Снимки текстов
+    /// с предпросмотром - копии; показанный текст разбирается для предпросмотра.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
-        if let Fact::Opened(doc) | Fact::Edited { doc, .. } = fact
-            && self.preview_shown
-            && super::preview::has(&doc.path)
-        {
-            // мост: Т16в
-            fx.legacy("предпросмотр", |app| app.ask_preview());
-        }
         match fact {
-            Fact::Opened(doc) => self.read(doc.path.clone(), fx),
+            Fact::Opened(doc) => {
+                self.copy(&doc.snapshot);
+                self.read(doc.path.clone(), fx);
+            }
+            Fact::Edited { doc, .. } => self.copy(&doc.snapshot),
             Fact::Resynced(state) => {
                 self.views.retain(|path, _| state.has(path));
                 self.pdfs.retain(|path, _| state.has(path));
+                self.shots.clear();
                 for doc in state.docs.iter() {
+                    self.copy(&doc.snapshot);
                     if !self.reads(&doc.path) {
                         self.read(doc.path.clone(), fx);
                     }
@@ -144,6 +162,10 @@ impl crate::app::Component for Viewers {
             }
             _ => {}
         }
+        if let Fact::Opened(_) | Fact::Edited { .. } | Fact::Resynced(_) | Fact::Shown { .. } = fact
+        {
+            self.ask(fx);
+        }
     }
 
     fn layers(&self) -> Layers {
@@ -151,10 +173,9 @@ impl crate::app::Component for Viewers {
         let viewer = path.is_some_and(|path| {
             self.picture(path).is_some() || self.archive(path).is_some() || self.pdf(path).is_some()
         });
-        match viewer || self.preview_focused() {
-            true => Layers::default().with(Layer::Viewer),
-            false => Layers::default(),
-        }
+        (Layers::default())
+            .when(viewer, Layer::Viewer)
+            .when(self.selection.focused, Layer::Preview)
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
@@ -181,16 +202,17 @@ impl crate::app::Component for Viewers {
         fx.redraw();
     }
 
-    /// Виды, чтения, сроки, протяжка и выделение в предпросмотре забыты (работы кадра гаснут у
-    /// `Busy`): виды открытых читаются заново по повтору `Resynced`, показанное - по повтору
-    /// `Shown`.
+    /// Виды, чтения, сроки, протяжка, снимки текстов, разбор и выделение в предпросмотре забыты
+    /// (работы кадра гаснут у `Busy`): виды и снимки открытых - по повтору `Resynced`,
+    /// показанное - по повтору `Shown`.
     fn reset_after_panic(&mut self) {
         self.views.clear();
         self.pdfs.clear();
         self.frames.clear();
         self.pan = None;
         (self.asked, self.copying) = (Pending::default(), Pending::default());
-        self.selection = Default::default();
+        self.selection = Selection::default();
+        (self.shots, self.parsing) = (HashMap::new(), None);
         (self.shown_frame, self.glide) = (None, None);
         (self.shown, self.other) = (None, None);
     }
@@ -225,11 +247,15 @@ impl Viewers {
         self.views.contains_key(path) || self.pdfs.contains_key(path)
     }
 
-    /// Вкладка файла `path` закрылась: её вид забывается.
+    /// Вкладка файла `path` закрылась: её вид и предпросмотр забываются.
     pub(crate) fn forget(&mut self, path: &Path) {
         self.views.remove(path);
         self.pdfs.remove(path);
         self.previews.remove(path);
+        self.shots.remove(path);
+        if self.parsing.as_deref() == Some(path) {
+            self.parsing = None;
+        }
     }
 
     /// Файл переехал с `from` на `to`: вид переезжает с ним, страницы PDF просятся заново.
@@ -252,32 +278,26 @@ impl Viewers {
         self.preview_shown
     }
 
-    pub(crate) fn toggle_preview(&mut self) {
-        self.preview_shown = !self.preview_shown;
+    /// Предпросмотр файла `path`.
+    pub(crate) fn previewed_of(&self, path: &Path) -> Option<&Previewed> {
+        self.previews.get(path)
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_preview(&mut self, shown: bool) {
-        self.preview_shown = shown;
+    /// Выделение в предпросмотре показанного текста: начало и конец.
+    pub(crate) fn preview_chosen(&self) -> Option<(MarkdownSpot, MarkdownSpot)> {
+        let (path, from, to) = self.selection.range.as_ref()?;
+
+        (Some(path) == self.shown.as_ref()).then_some((*from, *to))
     }
 
-    /// Отдаёт снимок текста на разбор предпросмотра; поток запускается при первой просьбе.
-    pub(crate) fn parse_preview(
-        &mut self,
-        proxy: &crate::app::Proxy,
-        snapshot: pepe_core::Snapshot,
-    ) {
-        let proxy =
-            proxy.map(|(path, ready)| crate::app::Event::Lang(LangEvent::Preview(path, ready)));
-        let queue = self
-            .preview_queue
-            .get_or_insert_with(|| super::preview::worker(proxy));
-        let _ = queue.send(snapshot);
+    /// В предпросмотре есть выделение или фокус: нажатие мимо его снимает.
+    pub(crate) fn preview_selected(&self) -> bool {
+        self.selection.focused || self.selection.range.is_some()
     }
 
-    #[cfg(test)]
-    pub(crate) fn preview_started(&self) -> bool {
-        self.preview_queue.is_some()
+    /// Идёт протяжка выделения в предпросмотре.
+    pub(crate) fn preview_dragging(&self) -> bool {
+        self.selection.dragging
     }
 
     /// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео,
@@ -345,20 +365,224 @@ impl Viewers {
     }
 }
 
+/// Область вида панели `pane` и масштаб; без окна или без другой панели - `None`.
+fn sheet(pane: Pane, cx: &Cx) -> Option<(Area, f32)> {
+    let rect = match pane {
+        _ if cx.screen.width == 0 => return None,
+        Pane::Own => cx.geometry.pane.0,
+        Pane::Other => cx.geometry.pane.1?,
+    };
+
+    Some((area(rect), cx.geometry.scale as f32))
+}
+
+fn area(rect: Rect) -> Area {
+    Area {
+        left: rect.left.max(0.0) as usize,
+        top: rect.top.max(0) as usize,
+        width: (rect.right() - rect.left).max(0.0) as usize,
+        height: rect.height,
+    }
+}
+
+/// Выделение в предпросмотре справа.
+#[derive(Debug, Default)]
+struct Selection {
+    /// Файл, в предпросмотре которого выделено, начало и конец выделения.
+    range: Option<(PathBuf, MarkdownSpot, MarkdownSpot)>,
+    /// Последнее нажатие было в предпросмотре: Ctrl+C - его (слой `Preview`).
+    focused: bool,
+    dragging: bool,
+    /// Адрес ссылки под нажатием: отпускание без протяжки открывает её.
+    link: Option<String>,
+    clicks: Clicks<MarkdownSpot>,
+}
+
+/// Предпросмотр справа: копии текстов, разбор, масштаб SVG, выделение мышью и его копия.
 impl Viewers {
-    /// Ctrl+C у предпросмотра Markdown: выделенное в нём показанного текста - в буфер обмена;
-    /// без выделения - ничего.
-    fn copy_preview(&mut self, cx: &mut Cx, fx: &mut Fx<Self>) {
-        let Some((path, from, to)) = self.preview_range().filter(|_| self.preview_focused()) else {
+    /// Снимок текста с предпросмотром - копия; старше хранимого не берётся.
+    fn copy(&mut self, snapshot: &Snapshot) {
+        let path = snapshot.path();
+        if !preview::has(path) || !ViewKind::of(path).edits_text() {
+            return;
+        }
+        let newer =
+            (self.shots.get(path)).is_none_or(|known| known.revision() < snapshot.revision());
+        if newer {
+            self.shots.insert(path.to_owned(), snapshot.clone());
+        }
+    }
+
+    /// Предпросмотр показанного текста: ревизия ещё не спрошена - разбор потоком (идёт разбор
+    /// другого - по его ответу), крупный файл - надпись вместо разбора.
+    fn ask(&mut self, fx: &mut Fx<Self>) {
+        let Some(path) = self.shown.clone().filter(|_| self.preview_shown) else {
             return;
         };
-        if Some(path) != self.shown.as_ref() {
+        let Some(snapshot) = self.shots.get(&path).cloned() else {
+            return;
+        };
+        let revision = snapshot.revision();
+        let known = self.previews.entry(path.clone()).or_default();
+        if known.asked == Some(revision) || self.parsing.is_some() {
             return;
         }
-        let text = cx.measure.markdown_text(*from, *to);
-        if text.is_empty() {
+        known.asked = Some(revision);
+        if snapshot.len_bytes() > LIMIT {
+            known.preview = Some(too_large());
+            return fx.redraw();
+        }
+        self.parsing = Some(path.clone());
+        let mut images = self.images.clone();
+        let lost = ViewersMsg::Previewed {
+            path: path.clone(),
+            revision,
+            preview: None,
+            images: Images::default(),
+        };
+        let job = move || {
+            let preview = preview::parse(&path, &snapshot.text(), &mut images);
+            ViewersMsg::Previewed {
+                path,
+                revision,
+                preview: Some(preview),
+                images,
+            }
+        };
+        fx.background("предпросмотр", job, lost);
+    }
+
+    /// Разобран текст номер `revision` файла `path`: вкладки нет или ревизия не последняя
+    /// спрошенная - отброшен; дальше - разбор показанного, если он новее.
+    fn parsed(
+        &mut self,
+        (path, revision): (PathBuf, u64),
+        preview: Option<Preview>,
+        images: Images,
+        fx: &mut Fx<Self>,
+    ) {
+        if self.parsing.as_ref() == Some(&path) {
+            (self.parsing, self.images) = (None, images);
+        }
+        let known = (self.previews.get_mut(&path))
+            .filter(|known| known.asked == Some(revision) && self.shots.contains_key(&path));
+        if let (Some(known), Some(preview)) = (known, preview) {
+            known.preview = Some(keep_last(known.preview.as_ref(), preview));
+            fx.redraw();
+        }
+        self.ask(fx);
+    }
+
+    /// Ctrl+Shift+V: предпросмотр справа включается или выключается.
+    fn toggle(&mut self, fx: &mut Fx<Self>) {
+        self.preview_shown = !self.preview_shown;
+        self.ask(fx);
+        fx.redraw();
+    }
+
+    /// Масштаб картинки SVG в предпросмотре текста `path` после `op`.
+    fn zoom_preview(&mut self, path: &Path, op: ZoomOp, cx: &Cx, fx: &mut Fx<Self>) {
+        let (Some(rect), Some(known)) = (cx.geometry.preview, self.previews.get_mut(path)) else {
+            return;
+        };
+        let Some(Preview::Svg(svg)) = &known.preview else {
+            return;
+        };
+        let (Some(picture), place, pane) = (&svg.picture, area(rect), area(cx.geometry.pane.0))
+        else {
+            return;
+        };
+        let origin = (
+            place.left as f64 - pane.left as f64,
+            place.top as f64 - pane.top as f64,
+        );
+        let spot = Spot::new(picture, known.zoom, (place.width, place.height), origin);
+        known.zoom = spot.apply(op);
+        fx.redraw();
+    }
+
+    /// Нажатие над предпросмотром Markdown в точке окна `at`: место по раскладке прошлого кадра,
+    /// слово (второе нажатие подряд) или абзац (третье); с одиночного начинается протяжка, и
+    /// ссылка `link` под ним запоминается. Мимо текста - как нажатие мимо предпросмотра.
+    fn select(&mut self, at: (f64, f64), link: Option<usize>, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let path = (self.shown.clone()).filter(|path| super::view::markdown_shown(self, path));
+        let spot = path
+            .as_ref()
+            .and_then(|_| cx.measure.markdown_spot(at.0, at.1));
+        let (Some(path), Some(spot)) = (path, spot) else {
+            return self.leave(fx);
+        };
+        let clicks = self.selection.clicks.press(cx.now, spot);
+        let (from, to) = match clicks {
+            1 => (spot, spot),
+            2 => cx.measure.markdown_word(spot),
+            _ => cx.measure.markdown_paragraph(spot),
+        };
+        let selection = &mut self.selection;
+        selection.range = Some((path, from, to));
+        (selection.focused, selection.dragging) = (true, clicks == 1);
+        selection.link = link
+            .filter(|_| clicks == 1)
+            .and_then(|index| cx.measure.link(index));
+        fx.redraw();
+    }
+
+    /// Указатель в точке окна `at` при протяжке: конец выделения идёт за ним, ссылка под
+    /// нажатием уже не откроется.
+    fn drag_to(&mut self, at: (f64, f64), cx: &mut Cx, fx: &mut Fx<Self>) {
+        if !self.selection.dragging {
             return;
         }
+        let Some(spot) = cx.measure.markdown_spot(at.0, at.1) else {
+            return;
+        };
+        let selection = &mut self.selection;
+        let Some((_, from, to)) = &mut selection.range else {
+            return;
+        };
+        if *to == spot {
+            return;
+        }
+        *to = spot;
+        if *from != spot {
+            selection.link = None;
+        }
+        fx.redraw();
+    }
+
+    /// Кнопка отпущена: протяжки кончились; нажатие на ссылке без протяжки открывает её
+    /// браузером, редактор его не ждёт.
+    fn release(&mut self, fx: &mut Fx<Self>) {
+        self.pan = None;
+        let selection = &mut self.selection;
+        let link = std::mem::take(&mut selection.dragging)
+            .then(|| selection.link.take())
+            .flatten();
+        let Some(url) = link else {
+            return;
+        };
+        match crate::platform::open(OsStr::new(&url)) {
+            Ok(()) => fx.to(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
+            Err(error) => fx.to(NoticeMsg::Fail(error)),
+        }
+    }
+
+    /// Нажатие мимо предпросмотра: выделение в нём снято, Ctrl+C снова о тексте.
+    fn leave(&mut self, fx: &mut Fx<Self>) {
+        self.selection.focused = false;
+        if self.selection.range.take().is_some() {
+            fx.redraw();
+        }
+    }
+
+    /// Ctrl+C при фокусе у предпросмотра: выделенное в нём у показанного текста по раскладке
+    /// прошлого кадра - в буфер обмена (`BoardMsg::Copy`); без выделения - ничего.
+    fn copy_chosen(&mut self, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let chosen = self.preview_chosen().filter(|_| self.selection.focused);
+        let text = chosen.map(|(from, to)| cx.measure.markdown_text(from, to));
+        let Some(text) = text.filter(|text| !text.is_empty()) else {
+            return;
+        };
         let (ticket, asker) = fx.ask::<Board>();
         self.copying.wait(ticket, ());
         let lines = false;

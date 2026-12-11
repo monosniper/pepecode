@@ -73,6 +73,22 @@ impl Component for Keymap {
     fn replay(&self, _: &mut Fx<Self>) {}
 }
 
+/// Действия слоя `Viewer` (C30): что из них о показанном виде, решает `Viewers`; `)` (Shift+0) -
+/// не масштаб, удержание Enter не распаковывает снова. Фокус у предпросмотра (слой `Preview`) -
+/// только Ctrl+C.
+const VIEWER: [Act; 10] = [
+    Act::ViewZoomIn,
+    Act::ViewZoomOut,
+    Act::ViewZoomToggle,
+    Act::ArchiveUnpack,
+    Act::ListUp,
+    Act::ListDown,
+    Act::ListPageUp,
+    Act::ListPageDown,
+    Act::ListFirst,
+    Act::ListLast,
+];
+
 /// Действие сочетания `press` в контексте `context` (с предками, если `up`).
 fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
     let stroke = press.stroke?;
@@ -228,7 +244,7 @@ fn peek(
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
 /// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
 /// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
-const LAYERS: [(Layer, Context, bool); 21] = [
+const LAYERS: [(Layer, Context, bool); 22] = [
     (Layer::KeysRecording, Context::Settings, false),
     (Layer::Drag, Context::Drag, false),
     (Layer::Completion, Context::Completion, false),
@@ -245,6 +261,7 @@ const LAYERS: [(Layer, Context, bool); 21] = [
     (Layer::Opening, Context::Opening, false),
     (Layer::Tree, Context::Tree, false),
     (Layer::Viewer, Context::Viewer, false),
+    (Layer::Preview, Context::Viewer, false),
     (Layer::Signature, Context::Signature, true),
     (Layer::Overloads, Context::Signature, false),
     (Layer::Carets, Context::Editor, true),

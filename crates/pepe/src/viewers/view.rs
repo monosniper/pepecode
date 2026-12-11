@@ -1,13 +1,15 @@
-//! Чтение просмотрщиков для кадра: рамка PDF в области вкладки, надпись, пилюля и полоса вида.
+//! Чтение просмотрщиков для кадра: рамка PDF в области вкладки, надпись, пилюля и полоса вида,
+//! предпросмотр справа.
 
 use std::path::Path;
 
 use crate::{
     infra::util::{folder, name, size},
-    paint::{self, Area, BarButton, Icon, Notice},
+    paint::{self, Area, BarButton, Icon, Notice, Zoom},
     text::{CountNoun, Phrase, Text, t},
     viewers::{
         BarTexts, ViewKind, Viewers, format_of,
+        msg::Preview,
         pdf_viewer::{Frame, PAGE_GAP, STRIP, THUMB, THUMB_GAP, WIDEST},
     },
 };
@@ -104,4 +106,23 @@ pub(crate) fn bar_texts(
         aside,
         actions,
     }
+}
+
+/// Предпросмотр текста файла: готовое, номер текста, разбор которого спрошен, масштаб картинки
+/// SVG (`None` - вписана целиком).
+#[derive(Debug, Default)]
+pub(crate) struct Previewed {
+    pub(crate) preview: Option<Preview>,
+    pub(crate) asked: Option<u64>,
+    pub(crate) zoom: Option<Zoom>,
+}
+
+/// Справа от текста `path` - предпросмотр Markdown.
+pub(crate) fn markdown_shown(viewers: &Viewers, path: &Path) -> bool {
+    let known = viewers.previewed_of(path);
+
+    matches!(
+        known.and_then(|known| known.preview.as_ref()),
+        Some(Preview::Markdown(_))
+    )
 }

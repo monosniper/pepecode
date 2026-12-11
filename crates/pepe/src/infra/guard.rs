@@ -122,18 +122,6 @@ pub mod dry {
     }
 }
 
-/// Поток `name`, который после паники начинает `work` заново: рабочий поток очереди не
-/// умирает навсегда. Обычный возврат `work` завершает поток.
-pub fn spawn_lasting(name: &str, mut work: impl FnMut() + Send + 'static) -> JoinHandle<()> {
-    let own = name.to_owned();
-    spawn(name, move || {
-        while catch(&mut work).is_none() {
-            report_thread_panic(&own);
-            log!("поток {own} начат заново");
-        }
-    })
-}
-
 fn report_thread_panic(name: &str) {
     if let Some(report) = REPORT.get() {
         // Ошибка отправки означает, что цикл событий уже завершён.
@@ -265,26 +253,5 @@ mod tests {
         let fallen = spawn("тест", || panic!("упал"));
         assert!(fallen.join().is_err());
         assert_eq!(spawn("тест", || 7).join().unwrap(), 7);
-    }
-
-    #[test]
-    fn lasting_thread_starts_again_after_a_panic() {
-        let (asks, queue) = std::sync::mpsc::channel::<u32>();
-        let (done, results) = std::sync::mpsc::channel();
-        let worker = spawn_lasting("тест", move || {
-            // Просьбы кончились и очередь закрыта: поток завершается.
-            for ask in queue.iter() {
-                assert_ne!(ask, 1, "просьба 1 роняет поток");
-                done.send(ask).unwrap();
-            }
-        });
-        for ask in [2, 1, 3] {
-            asks.send(ask).unwrap();
-        }
-        drop(asks);
-        let wait = Duration::from_secs(10);
-        assert_eq!(results.recv_timeout(wait), Ok(2));
-        assert_eq!(results.recv_timeout(wait), Ok(3));
-        worker.join().unwrap();
     }
 }
