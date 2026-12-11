@@ -1,11 +1,13 @@
-//! Сообщения `Viewers`: ввод над видом вкладки и ответы своих потоков чтения вида.
+//! Сообщения `Viewers`: ввод над видом вкладки и предпросмотром справа, ответы своих потоков
+//! чтения вида и разбора предпросмотра.
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::Act, paint::ZoomButton, picture::Picture};
+use pepe_ui::{keys::Act, markdown::Block, paint::ZoomButton, picture::Picture, table::Shape};
 
 use crate::app::ask::{Message, Ticket};
 use crate::editor::pointer::msg::WheelInput;
+use crate::viewers::preview_images::Images;
 
 /// Сообщение просмотрщикам.
 #[derive(Debug)]
@@ -59,8 +61,44 @@ pub(crate) enum ViewersMsg {
         done: Result<PathBuf, String>,
         next: String,
     },
+    /// Нажатие левой кнопки над предпросмотром Markdown в точке окна `at`; `link` - номер
+    /// ссылки кадра под нажатием.
+    PreviewPress { at: (f64, f64), link: Option<usize> },
+    /// Указатель в точке окна `at` при протяжке выделения в предпросмотре.
+    PreviewDrag { at: (f64, f64) },
+    /// Левая кнопка отпущена: протяжка в предпросмотре кончилась.
+    Release,
+    /// Нажатие мимо предпросмотра: его выделение и фокус сняты.
+    PreviewLeave,
+    /// Выделенное в предпросмотре - в буфер обмена.
+    Copy,
+    /// Предпросмотр справа включён или выключен.
+    TogglePreview,
+    /// Текст номер `revision` файла `path` разобран для предпросмотра (`None` - разбор упал);
+    /// `images` - кэш картинок разбора, он идёт следующему.
+    Previewed {
+        path: PathBuf,
+        revision: u64,
+        preview: Option<Preview>,
+        images: Images,
+    },
     /// Ответ `Need` о недостающей программе.
     Answered(Ticket, crate::app::Answer),
+}
+
+/// Готовое для предпросмотра.
+#[derive(Debug, Clone)]
+pub(crate) enum Preview {
+    Markdown(Arc<Vec<Block>>),
+    Table(Arc<Shape>),
+    Svg(Arc<Svg>),
+}
+
+/// Растр SVG: последняя удачная картинка и ошибка разбора нынешнего текста.
+#[derive(Debug)]
+pub(crate) struct Svg {
+    pub(crate) picture: Option<Arc<Picture>>,
+    pub(crate) error: Option<String>,
 }
 
 impl Message for ViewersMsg {

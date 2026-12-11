@@ -1,10 +1,10 @@
-//! Таблица клавиатуры (C26): слои сверху вниз, действие слоя -> сообщение владельцу; у владельца
-//! без сообщений - мост старого пути (`App::keyed`).
+//! Таблица клавиатуры (C26): слои сверху вниз (порядок - `LAYERS`), действие слоя -> сообщение
+//! владельцу; у владельца без сообщений - мост старого пути (`App::keyed`).
 
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
+use super::{Dispatch, EDITS, Keymap, LAYERS, VIEWER, below, chord, edit, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -25,52 +25,8 @@ use crate::{
     search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
+    viewers::msg::ViewersMsg,
 };
-
-/// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
-/// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
-/// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
-const LAYERS: [(Layer, Context, bool); 21] = [
-    (Layer::KeysRecording, Context::Settings, false),
-    (Layer::Drag, Context::Drag, false),
-    (Layer::Completion, Context::Completion, false),
-    (Layer::Modal, Context::Modal, false),
-    (Layer::Menu, Context::Menu, false),
-    (Layer::Question, Context::Question, false),
-    (Layer::Permit, Context::Global, false),
-    (Layer::Peek, Context::Peek, true),
-    (Layer::PromptList, Context::PromptList, false),
-    (Layer::Prompt, Context::Prompt, false),
-    (Layer::Keys, Context::Prompt, false),
-    (Layer::Setup, Context::Settings, false),
-    (Layer::Welcome, Context::Welcome, false),
-    (Layer::Opening, Context::Opening, false),
-    (Layer::Tree, Context::Tree, false),
-    (Layer::Viewer, Context::Viewer, false),
-    (Layer::Signature, Context::Signature, true),
-    (Layer::Overloads, Context::Signature, false),
-    (Layer::Carets, Context::Editor, true),
-    (Layer::Search, Context::Editor, true),
-    (Layer::Editor, Context::Editor, true),
-];
-
-/// Правка текста: её не делают поверх экрана настроек, дерева и открытия.
-const EDITS: [Act; 6] = [
-    Act::EditUndo,
-    Act::EditRedo,
-    Act::EditSelectAll,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::EditDuplicate,
-];
-
-/// Слои ниже слоя номер `at`.
-fn below(layers: Layers, at: usize) -> Layers {
-    LAYERS[at + 1..]
-        .iter()
-        .filter(|(layer, ..)| layers.has(*layer))
-        .fold(Layers::default(), |below, (layer, ..)| below.with(*layer))
-}
 
 impl Dispatch for Keymap {
     fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) {
@@ -159,7 +115,8 @@ fn take(
         Layer::Welcome => welcome(press, below, fx),
         Layer::Opening => opening(press, cx, fx),
         Layer::Tree => tree(press, below, layers, cx, fx),
-        Layer::Viewer => viewer(press, below, fx),
+        Layer::Viewer => viewer(press, fx),
+        Layer::Preview => preview(press, fx),
         _ => false,
     }
 }
@@ -394,6 +351,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
     let (repeat, shift) = (press.repeat, press.held(Mods::SHIFT));
     match press.act {
         Some(Act::ProjectOpen) if !repeat => choose(fx),
+        Some(Act::ViewPreview) => toggle_preview(fx),
         // Удержание клавиши не ставит запись в очередь повторно.
         Some(Act::FileSave) if !repeat => save(fx),
         Some(Act::TabsClose) if !repeat => close(Closing::Active, fx),
@@ -426,7 +384,6 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             Act::SettingsOpen
             | Act::SettingsConnections
             | Act::FindFile
-            | Act::ViewPreview
             | Act::PanelFiles
             | Act::PathCopy
             | Act::PathCopyFromRoot
@@ -497,11 +454,32 @@ fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keyma
     }
 }
 
-fn viewer(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
-    match press.act {
-        None | Some(Act::CommonCancel) => false,
-        Some(_) => old(Some(Layer::Viewer), press, below, fx),
+/// Показанный вид: масштаб, распаковка, листание - `Viewers` (решает по виду); `)` (Shift+0) - не
+/// масштаб; удержание Enter не распаковывает снова.
+fn viewer(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    let shifted = press.is(Act::ViewZoomToggle) && press.held(Mods::SHIFT);
+    let act = press.act.filter(|act| VIEWER.contains(act) && !shifted);
+    if let Some(act) = act.filter(|act| !(press.repeat && *act == Act::ArchiveUnpack)) {
+        fx.to(ViewersMsg::Act(act));
     }
+
+    act.is_some()
+}
+
+/// Фокус у предпросмотра справа: Ctrl+C - его выделенное.
+fn preview(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    let copy = press.is(Act::EditCopy) && !press.held(Mods::SHIFT);
+    if copy {
+        fx.to(ViewersMsg::Copy);
+    }
+
+    copy
+}
+
+fn toggle_preview(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(ViewersMsg::TogglePreview);
+
+    true
 }
 
 /// Показанный текст - низ стека.

@@ -16,7 +16,6 @@ use crate::{
     keymap::msg::{KeymapMsg, Press},
     search::prompt::msg::PromptKind,
     text::{Phrase, Text, t},
-    viewers::msg::ViewersMsg,
 };
 
 impl App {
@@ -49,8 +48,6 @@ impl App {
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
-            // мост: Т16в
-            Some(Layer::Viewer) => self.viewer_key(&press),
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -73,12 +70,6 @@ impl App {
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
             // мост: Т12а
             Some(Act::FindFile) => self.ask(PromptKind::File),
-            // Предпросмотр Markdown справа от текста. мост: Т16в
-            Some(Act::ViewPreview) => {
-                self.parts.viewers.toggle_preview();
-                self.ask_preview();
-                self.redraw();
-            }
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
             // мост: Т18б
@@ -170,24 +161,6 @@ impl App {
         }
 
         true
-    }
-
-    /// Выделение в предпросмотре и показанный вид (масштаб картинки, архив, PDF); `false` -
-    /// нажатие не их.
-    fn viewer_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            Some(Act::EditCopy) => !press.held(Mods::SHIFT) && self.preview_copy(),
-            // `)` на месте нуля - не масштаб.
-            Some(Act::ViewZoomToggle) if press.held(Mods::SHIFT) => false,
-            Some(act) if self.parts.viewers.takes(act) => {
-                // Удержание Enter не распаковывает снова.
-                if !(press.repeat && act == Act::ArchiveUnpack) {
-                    self.send(ViewersMsg::Act(act));
-                }
-                true
-            }
-            _ => false,
-        }
     }
 }
 

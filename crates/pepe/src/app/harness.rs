@@ -719,7 +719,6 @@ mod bench {
             let kind = match &event {
                 Event::Project(_) => "Project",
                 Event::Search(_) => "Search",
-                Event::Lang(_) => "Lang",
                 Event::Lsp(_) => "Lsp",
                 Event::Chrome(_) => "Chrome",
                 Event::Reply(_) => "Reply",

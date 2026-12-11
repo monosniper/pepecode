@@ -24,7 +24,10 @@ use crate::{
     paint,
     paint::Zone,
     search::msg::SearchMsg,
-    viewers::msg::{Pane, ViewersMsg},
+    viewers::{
+        msg::{Pane, ViewersMsg},
+        view::markdown_shown,
+    },
 };
 
 impl App {
@@ -253,6 +256,26 @@ impl App {
 }
 
 impl App {
+    /// Нажатие над предпросмотром Markdown - ему (`true`); нажатие мимо снимает его выделение.
+    pub(crate) fn aside_press(&mut self) -> bool {
+        let viewers = &self.parts.viewers;
+        let markdown = (self.parts.panes.shown()).is_some_and(|path| markdown_shown(viewers, path));
+        if self.parts.mouse.zone() == Zone::Aside && markdown {
+            let link = match self.parts.mouse.hovered_target() {
+                paint::Target::Link(index) => Some(index),
+                _ => None,
+            };
+            let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+            self.send(ViewersMsg::PreviewPress { at, link });
+            return true;
+        }
+        if self.parts.viewers.preview_selected() {
+            self.send(ViewersMsg::PreviewLeave);
+        }
+
+        false
+    }
+
     /// Кому достаётся колесо. Над предпросмотром окошка поиска по проекту оно листает
     /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
     pub(crate) fn wheel_target(&mut self) -> WheelTarget {

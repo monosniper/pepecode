@@ -10,7 +10,7 @@ use crate::{
     lang::hints::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
-    viewers::{self, Viewers, preview::Preview},
+    viewers::{self, Viewers, msg::Preview},
 };
 
 /// Редактор: под окошком поиска по проекту - вкладка, показанная до него, иначе показанная.

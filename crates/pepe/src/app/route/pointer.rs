@@ -109,12 +109,7 @@ impl App {
                 _ => self.send(PopupMsg::Close),
             }
         }
-        if self.parts.mouse.zone() == Zone::Aside && self.preview_press() {
-            return true;
-        }
-        self.preview_leave();
-
-        false
+        self.aside_press()
     }
 
     /// Нажатие на окошко поиска: кнопки, переключатели, флажки; остальное при окошке поиска по
@@ -269,7 +264,9 @@ impl App {
             self.update_cursor_icon();
         }
         self.parts.search.peek_release();
-        self.preview_release();
+        if self.parts.viewers.preview_dragging() {
+            self.send(ViewersMsg::Release);
+        }
         if self.parts.mouse.take_tab_press() {
             self.send(PanesMsg::DragTab(TabDragStep::Drop));
         }
@@ -375,7 +372,10 @@ impl App {
             self.tell_pointer(true);
         }
         self.peek_drag();
-        self.preview_drag();
+        if self.parts.viewers.preview_dragging() {
+            let at = (position.x, position.y);
+            self.send(ViewersMsg::PreviewDrag { at });
+        }
         self.input_pull();
         if self.parts.mouse.panning() {
             let at = (position.x, position.y);

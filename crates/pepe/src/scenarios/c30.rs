@@ -2,8 +2,8 @@
 //! (`Decoded`, `Video`, `ArchiveListed`, `PdfOpened`, `PdfPage`), масштабирует картинку, листает
 //! и распаковывает по `ViewersMsg::{Act, Press, Pan, Wheel}`, отказы и итог распаковки -
 //! `NoticeMsg`. Нехватка программы - вопрос `NeedMsg::Lacking`; клавиши слоя `Viewer` - строка
-//! старого пути `App::keyed` (Т16в); колесо и нажатие мыши обвязка подаёт сообщением от имени
-//! `Mouse` до Т21а.
+//! `keymap/dispatch.rs`; колесо и нажатие мыши обвязка подаёт сообщением от имени `Mouse` до
+//! Т21а.
 
 #[cfg(test)]
 mod tests {
@@ -22,21 +22,16 @@ mod tests {
 - to(Mouse, Viewers, "Wheel")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - ..
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Viewers, "Act")
-      - to(Viewers, Need, "Lacking")
+  - to(Keymap, Viewers, "Act")
+    - to(Viewers, Need, "Lacking")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("предпросмотр")
     /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE_3: &str = r#"
@@ -57,7 +52,6 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-    - legacy("предпросмотр")
   - legacy("сервер языка")
   - legacy("предпросмотр поиска")
 - reply(Viewers, "Video")
