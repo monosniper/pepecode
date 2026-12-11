@@ -11,32 +11,34 @@ use crate::{
         BOTH, DROP_RESCUED, Decision, GO, Kind, Modal, ModalAction, ModalDrag, REPLACE, RESTORE,
         SAVE, SKIP, Unencodable, View, key, modal_decision,
     },
-    files::{
-        file_moves::{CollisionPolicy, Transfer},
-        save_and_close::AfterSave,
-    },
+    chrome::popup::msg::PopupAnswer,
+    files::file_moves::{CollisionPolicy, Transfer},
+    guard::AfterSave,
     keymap::pressed::Pressed,
     paint::{Focus, ModalSpot},
     project::{rescue::Rescue, welcome::Project},
 };
 
 impl App {
-    /// Окошко о несохранённых правках файлов `paths` при закрытии окна (`exit`) или вкладок.
-    pub(crate) fn ask_unsaved(&mut self, exit: bool, paths: Vec<PathBuf>) {
+    /// Окошко о несохранённых правках файлов `paths` при закрытии окна.
+    pub(crate) fn ask_unsaved(&mut self, paths: Vec<PathBuf>) {
         // Повторное закрытие окна не сбрасывает уже отмеченное.
-        if exit
-            && matches!(
-                self.parts.chrome.modal(),
-                Some(Modal {
-                    kind: Kind::Unsaved { exit: true, .. },
-                    ..
-                })
-            )
-        {
+        if matches!(
+            self.parts.chrome.modal(),
+            Some(Modal {
+                kind: Kind::Unsaved { exit: true, .. },
+                ..
+            })
+        ) {
             return;
         }
         let files = paths.into_iter().map(|path| (path, true)).collect();
-        self.open_modal(Kind::Unsaved { exit, files }, Focus::Button(SAVE));
+        let kind = Kind::Unsaved {
+            exit: true,
+            files,
+            asker: None,
+        };
+        self.open_modal(kind, Focus::Button(SAVE));
     }
 
     /// Окошко удаления `path` в корзину.
@@ -71,6 +73,20 @@ impl App {
 
     pub(crate) fn open_modal(&mut self, kind: Kind, focus: Focus) {
         self.close_menu();
+        // Прежнее окошко с вопросом снимается: спросившему - отказ.
+        if let Some(Modal {
+            kind: Kind::Unsaved {
+                asker: Some(asker), ..
+            },
+            ..
+        }) = self.parts.chrome.take_modal()
+        {
+            let dismissed = PopupAnswer::Dismissed;
+            self.within(
+                |parts| &mut parts.chrome,
+                |_, fx| fx.answer(asker, dismissed),
+            );
+        }
         self.parts.chrome.show_modal(Modal { kind, focus });
         self.redraw();
     }
@@ -165,21 +181,20 @@ impl App {
                 transfer.answer(take, all);
                 self.proceed(transfer);
             }
-            Kind::Unsaved { exit, files } => match (modal_decision(&files, button), exit) {
-                (Decision::Cancel, _) => {}
-                (Decision::Discard, true) => self.follow(AfterSave::Exit),
-                (Decision::Discard, false) => {
-                    let paths: Vec<PathBuf> = files.into_iter().map(|(path, _)| path).collect();
-                    self.drop_tabs(&paths);
-                }
-                (Decision::Save(on, _), true) => {
+            Kind::Unsaved {
+                files,
+                asker: Some(asker),
+                ..
+            } => {
+                let checks = files.iter().map(|(_, on)| *on).collect();
+                let pressed = PopupAnswer::Pressed { button, checks };
+                self.within(|parts| &mut parts.chrome, |_, fx| fx.answer(asker, pressed));
+            }
+            Kind::Unsaved { files, .. } => match modal_decision(&files, button) {
+                Decision::Cancel => {}
+                Decision::Discard => self.follow(AfterSave::Exit),
+                Decision::Save(on, _) => {
                     let next = self.parts.guard.quit(on);
-                    self.follow(next);
-                }
-                (Decision::Save(on, off), false) => {
-                    self.drop_tabs(&off);
-                    self.parts.guard.close_after_save(&on);
-                    let next = self.parts.guard.save(Some(on));
                     self.follow(next);
                 }
             },

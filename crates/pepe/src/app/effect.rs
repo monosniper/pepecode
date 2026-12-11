@@ -17,7 +17,8 @@ use super::ask::{self, Asker, By, Ticket};
 use super::component::{Component, Listed, Mark, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
-    chrome::settings::Settings, search::prompt::Hit, search::prompt::PromptKind, vcs::git::Blames,
+    chrome::settings::Settings, editor::texts::msg::Placement, search::prompt::Hit,
+    search::prompt::PromptKind, vcs::git::Blames,
 };
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
@@ -62,6 +63,13 @@ impl Drop for Outlet {
 /// Факт: отправитель сообщает о своём состоянии всем (plan.md 3.2, 3.11).
 #[derive(Debug)]
 pub(crate) enum Fact {
+    /// Текст `path` закрыт; `dir_still_open` - в его каталоге есть другой открытый текст,
+    /// `placement` - место в нём для следующего открытия.
+    Closed {
+        path: PathBuf,
+        dir_still_open: bool,
+        placement: Option<Placement>,
+    },
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
     Reset(Part),
@@ -135,13 +143,11 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Факт о своём состоянии - всем.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первый факт - Т1в"))]
     pub(crate) fn fact(&mut self, fact: Fact) {
         self.effect(Effect::Fact(fact, Audience::All));
     }
 
     /// Вопрос компоненту `A`: билет хранит спрашивающий, `Asker` уходит в сообщение `A`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "первый вопрос - Т1в"))]
     pub(crate) fn ask<A: Component>(&mut self) -> (Ticket, Asker<A>) {
         self.tickets += 1;
 
@@ -149,22 +155,16 @@ impl<C: Listed> Fx<C> {
     }
 
     /// Промежуточный ответ: вопрос остаётся открытым.
-    #[expect(dead_code, reason = "первый ответ - Т1в")]
+    #[expect(dead_code, reason = "промежуточный ответ - Т12а")]
     pub(crate) fn update(&mut self, asker: &Asker<C>, answer: C::Answer) {
         self.reply(asker, answer);
     }
 
     /// Последний ответ: `Asker` поглощается.
-    #[expect(dead_code, reason = "первый ответ - Т1в")]
     pub(crate) fn answer(&mut self, asker: Asker<C>, answer: C::Answer) {
         self.reply(&asker, answer);
     }
 
-    #[expect(
-        dead_code,
-        unreachable_code,
-        reason = "отвечающих ещё нет: `Answer` пуст до первого (Т1в)"
-    )]
     fn reply(&mut self, asker: &Asker<C>, answer: C::Answer) {
         let (part, ticket) = ask::address(asker);
         match Msg::answered(part, ticket, C::answer(answer)) {

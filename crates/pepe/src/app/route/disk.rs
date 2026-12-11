@@ -1,9 +1,6 @@
 //! Маршрутизация к переменам на диске, записи и кодировкам файлов.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Editor, Encoding};
 use pepe_ui::keys::Mods;
@@ -16,6 +13,7 @@ use crate::{
         modal::ModalAction,
         status::BackgroundWork,
     },
+    editor::texts::msg::TextsMsg,
     files::{
         disk::changes::{
             Action, DiskChange, DiskCheck, DiskEventBatch, OWN, Question, ReloadedText, Reply,
@@ -23,8 +21,8 @@ use crate::{
         },
         disk::save,
         disk::save::stamp,
-        save_and_close::{AfterSave, Scope},
     },
+    guard::{AfterSave, Scope},
     keymap::pressed::Pressed,
     paint,
     paint::Focus,
@@ -55,23 +53,6 @@ impl App {
         self.parts.review.stale(None);
         self.parts.lsp.stale(None);
         self.parts.search.mark_stale();
-    }
-
-    /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
-    /// открытых вкладок.
-    pub(crate) fn unwatch(&mut self, dirs: &[PathBuf]) {
-        let shown = |dir: &Path| {
-            dir == self.parts.files.tree().root()
-                || *dir == self.parts.files.tree().root().join(".git")
-                || (self.parts.files.tree().nodes().iter())
-                    .any(|node| node.open && node.path == dir)
-                || (self.parts.texts.iter())
-                    .any(|editor| editor.buffer().path().parent() == Some(dir))
-        };
-        let gone: Vec<&PathBuf> = dirs.iter().filter(|dir| !shown(dir)).collect();
-        for dir in gone {
-            self.parts.files.unwatch(dir);
-        }
     }
 
     /// Ядро сообщило об изменениях путей `changes`; `lost` - часть событий потеряна, и всё
@@ -281,7 +262,7 @@ impl App {
                 let next = self.parts.guard.save(Some(vec![path]));
                 self.follow(next);
             }
-            Reply::Close => self.drop_tabs(&[path]),
+            Reply::Close => self.send(TextsMsg::Drop(vec![path])),
         }
         self.redraw();
     }
@@ -302,7 +283,7 @@ impl App {
                 .filter(|editor| editor.is_dirty())
                 .map(|editor| editor.buffer().path().to_owned())
                 .collect();
-                self.ask_unsaved(true, dirty);
+                self.ask_unsaved(dirty);
             }
             AfterSave::Exit => {
                 self.keep(session::SaveTiming::Exit);

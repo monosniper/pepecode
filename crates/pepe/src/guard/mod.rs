@@ -1,9 +1,21 @@
-//! Порядок записи файлов и закрытия окна: правки не теряются молча.
+//! Порядок записи файлов и закрытия окна, вопрос о несохранённых правках при закрытии вкладок:
+//! правки не теряются молча.
 
-use crate::app::ask::Never;
+use crate::app::ask::{Never, Pending, Ticket};
 use std::path::PathBuf;
 
+use crate::app::{Answer, Fact, Fx};
+use crate::chrome::{
+    Chrome,
+    modal::{Decision, SAVE, modal_decision},
+    popup::msg::{ChromeMsg, PopupAnswer, Question},
+};
+use crate::editor::texts::msg::TextsMsg;
+use crate::paint::Focus;
 use crate::text::{Text, t};
+use msg::GuardMsg;
+
+pub(crate) mod msg;
 
 const CLOSING: &str = t(Text::WindowClosesAfterSave);
 
@@ -40,9 +52,11 @@ pub(crate) struct Guard {
     /// Окно закроется, как только завершится запись.
     quitting: Option<QuitWait>,
     /// Ошибка последней записи.
-    pub(super) failure: Option<String>,
+    failure: Option<String>,
     /// Вкладки, которые закроются после записи их файлов.
     closing: Vec<PathBuf>,
+    /// Вопросы о несохранённых правках: файлы каждого.
+    asked: Pending<Vec<PathBuf>>,
 }
 
 /// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
@@ -59,7 +73,7 @@ fn merge(before: Scope, after: Scope) -> Scope {
 
 impl Guard {
     /// Вкладки файлов `paths` закроются, когда их файлы запишутся.
-    pub(crate) fn close_after_save(&mut self, paths: &[PathBuf]) {
+    fn close_after_save(&mut self, paths: &[PathBuf]) {
         self.closing.extend(paths.iter().cloned());
     }
 
@@ -156,29 +170,76 @@ impl Guard {
     }
 }
 
-impl crate::app::Component for Guard {
-    const PART: crate::app::Part = crate::app::Part::Guard;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+impl Guard {
+    /// Вопрос о правках текстов `paths`; о тех же файлах уже спрошено - ничего.
+    fn ask_unsaved(&mut self, paths: Vec<PathBuf>, fx: &mut Fx<Self>) {
+        if self.asked.asks().any(|asked| *asked == paths) {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Chrome>();
+        self.asked.wait(ticket, paths.clone());
+        fx.to(ChromeMsg::Ask {
+            question: Question::Unsaved(paths),
+            focus: Focus::Button(SAVE),
+            asker,
+        });
     }
 
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
+    /// Ответ окошка о правках: "не сохранять" закрывает все тексты вопроса, "сохранить" -
+    /// снятые с флажка сразу, отмеченные - после их записи.
+    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let Some(files) = self.asked.take(ticket) else {
+            return;
+        };
+        let Answer::Chrome(PopupAnswer::Pressed { button, checks }) = answer else {
+            return;
+        };
+        let marked: Vec<(PathBuf, bool)> = files.into_iter().zip(checks).collect();
+        match modal_decision(&marked, button) {
+            Decision::Cancel => {}
+            Decision::Discard => {
+                let paths = marked.into_iter().map(|(path, _)| path).collect();
+                fx.to(TextsMsg::Drop(paths));
+            }
+            Decision::Save(on, off) => {
+                if !off.is_empty() {
+                    fx.to(TextsMsg::Drop(off));
+                }
+                self.close_after_save(&on);
+                let next = self.save(Some(on));
+                // мост: Т4а
+                fx.legacy("запись", move |app| app.follow(next));
+            }
+        }
+    }
+}
+
+impl crate::app::Component for Guard {
+    const PART: crate::app::Part = crate::app::Part::Guard;
+    type Msg = GuardMsg;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        match msg {
+            GuardMsg::Unsaved { paths } => self.ask_unsaved(paths, fx),
+            GuardMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+        }
+    }
+
+    /// Закрытый текст больше не ждёт записи; вопросы к сброшенному забыты.
+    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
+        match fact {
+            Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
+            Fact::Reset(part) => self.asked.forget(*part),
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {
         crate::app::Layers::default()
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -195,15 +256,37 @@ impl crate::app::Component for Guard {
     ) {
     }
 
-    /// Ожидание записи перед закрытием окна снимается: окно остаётся открытым.
+    /// Ожидание записи перед закрытием окна, вопросы и ждущие записи вкладки снимаются: окно
+    /// и вкладки остаются открытыми.
     fn reset_after_panic(&mut self) {
         self.quitting = None;
+        self.asked = Pending::default();
+        self.closing.clear();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_after_panic_on_unsaved_asks_nothing_and_keeps_the_texts() {
+        use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Guard, Step::Msg("Unsaved"));
+            h.key("Ctrl+W");
+        };
+        let h = scenario!(
+            Guard,
+            scene: |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt").edited("a.txt", "аа"),
+            steps: fall,
+        );
+        let guard: &Guard = h.view();
+        assert!(guard.asked.asks().next().is_none());
+        assert!(h.view::<Chrome>().modal().is_none());
+        assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 1);
+        h.copies_agree();
+    }
 
     fn failure() -> Option<String> {
         Some("отказ".into())

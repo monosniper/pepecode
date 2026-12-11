@@ -21,6 +21,13 @@ pub(crate) struct Asker<C> {
     to: PhantomData<fn() -> C>,
 }
 
+impl<C> Asker<C> {
+    /// Вопрос задал `part`.
+    pub(crate) fn is_from(&self, part: Part) -> bool {
+        self.part == part
+    }
+}
+
 /// Заказчик обязательства у службы; строит только `Fx::by`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct By {
@@ -45,7 +52,6 @@ pub(crate) trait Message: Debug + Send + Sized + 'static {
 }
 
 /// Билеты, ждущие ответа, и что спрашивающий помнит о каждом.
-#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1в"))]
 #[derive(Debug)]
 pub(crate) struct Pending<T>(HashMap<Ticket, T>);
 
@@ -55,13 +61,18 @@ impl<T> Default for Pending<T> {
     }
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "первый спрашивающий - Т1в"))]
 impl<T> Pending<T> {
     pub(crate) fn wait(&mut self, ticket: Ticket, ask: T) {
         self.0.insert(ticket, ask);
     }
 
+    /// Что помнится о ждущих билетах.
+    pub(crate) fn asks(&self) -> impl Iterator<Item = &T> {
+        self.0.values()
+    }
+
     /// Что помнится о билете ответа; `None` - билет неизвестен, ответ отбрасывается.
+    #[cfg_attr(not(test), expect(dead_code, reason = "промежуточный ответ - Т12а"))]
     pub(crate) fn get(&self, ticket: Ticket) -> Option<&T> {
         let known = self.0.get(&ticket);
         if known.is_none() {

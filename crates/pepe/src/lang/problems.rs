@@ -24,19 +24,31 @@ impl crate::lang::Lang {
     ) {
         let mut changed = false;
         for file in files {
-            changed |= self.merge(file, texts);
+            changed |= self.merge(file, texts.get(file));
         }
         if changed {
             self.problems.flagged = Arc::new(flagged(&self.problems.merged));
         }
     }
 
+    /// Текст `file` закрыт: замечания сервера о нём сняты, свои проверки остаются - они о
+    /// файле на диске; подсказка замечания снята.
+    pub(crate) fn problems_closed(&mut self, file: &Path) {
+        for served in self.problems.served.values_mut() {
+            served.remove(file);
+        }
+        if self.merge(file, None) {
+            self.problems.flagged = Arc::new(flagged(&self.problems.merged));
+        }
+        self.problems.tip = None;
+    }
+
     /// Сводит ошибки файла `file`: от языкового сервера и от своих проверок. Позиции сервера
     /// хранятся в единицах UTF-16 и у открытого файла переводятся в символы по его тексту;
     /// закрытому нужны только строки - для отметок в дереве. `true` - файл вошёл в список файлов
     /// с замечаниями, вышел или сменил худший уровень.
-    fn merge(&mut self, file: &Path, texts: &Texts) -> bool {
-        let buffer = texts.get(file).map(Editor::buffer);
+    fn merge(&mut self, file: &Path, editor: Option<&Editor>) -> bool {
+        let buffer = editor.map(Editor::buffer);
         let served = (self.problems.served.values())
             .filter_map(|files| files.get(file))
             .flatten()
@@ -57,15 +69,14 @@ impl crate::lang::Lang {
         } else {
             self.problems.merged.insert(file.to_owned(), all);
         }
-        self.underline(file, texts);
+        self.underline(file, editor);
 
         was != now
     }
 
     /// Подчёркивания ошибок файла `file` и отметки их начал: строятся только у открытой
     /// вкладки, по её тексту.
-    fn underline(&mut self, file: &Path, texts: &Texts) {
-        let editor = texts.get(file);
+    fn underline(&mut self, file: &Path, editor: Option<&Editor>) {
         let lines = (editor.zip(self.problems.merged.get(file))).map(|(editor, problems)| {
             let last = editor.buffer().line_count().saturating_sub(1);
 

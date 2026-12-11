@@ -135,12 +135,16 @@ impl crate::app::Component for Disk {
         msg.never()
     }
 
+    /// Отметка диска закрытого текста забыта.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        _fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Closed { path, .. } = fact {
+            self.forget(path);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

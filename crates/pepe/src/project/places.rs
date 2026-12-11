@@ -5,21 +5,11 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
 
+pub(crate) use crate::editor::texts::msg::Placement;
 use crate::project::session::{Session, entry};
 
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
-
-/// Место в файле: курсоры (второй край выделения и курсор, главный - последним), верх области
-/// местом текста и долей ряда, сдвиг вправо в ширинах символа, свёрнутые строки (первая и
-/// последняя скрытая).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Placement {
-    carets: Vec<(Cursor, Cursor)>,
-    top: (Cursor, f64),
-    left: f64,
-    folds: Vec<(usize, usize)>,
-}
 
 impl Placement {
     /// Место редактора `editor`; `None` - помнить нечего: начало файла или не текст.
@@ -295,11 +285,15 @@ mod tests {
             cursor: at(30, 4),
             select: false,
         });
-        app.remove_tab(0);
+        app.send(crate::editor::texts::msg::TextsMsg::Drop(vec![
+            path.clone(),
+        ]));
         app.show(Buffer::open(&path).unwrap());
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(30, 4));
         // Файл укоротили, пока вкладка была закрыта: курсор - в ближайшем месте.
-        app.remove_tab(0);
+        app.send(crate::editor::texts::msg::TextsMsg::Drop(vec![
+            path.clone(),
+        ]));
         fs::write(&path, "один\nдва").unwrap();
         app.show(Buffer::open(&path).unwrap());
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 3));
@@ -308,7 +302,9 @@ mod tests {
             cursor: at(0, 0),
             select: false,
         });
-        app.remove_tab(0);
+        app.send(crate::editor::texts::msg::TextsMsg::Drop(vec![
+            path.clone(),
+        ]));
         assert!(app.parts.session.places.is_empty());
     }
 

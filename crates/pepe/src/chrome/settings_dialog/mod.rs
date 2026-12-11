@@ -86,7 +86,7 @@ pub(crate) struct Setup {
     /// Значения настроек, ждущие конца идущей записи файла настроек или вкладок.
     pub(crate) pending: Vec<(String, Option<String>)>,
     /// Запись вкладок (всех либо выбранных), ждущая конца идущей записи файла настроек.
-    pub(crate) save_after: Option<crate::files::save_and_close::Scope>,
+    pub(crate) save_after: Option<crate::guard::Scope>,
     /// Итог проверки окружения: помнится до конца работы редактора.
     pub(crate) needs: Option<Vec<crate::platform::environment::Requirement>>,
     /// Строки последнего отчёта о подключениях.

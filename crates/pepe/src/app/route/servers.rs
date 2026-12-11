@@ -232,16 +232,6 @@ impl App {
         self.rest();
     }
 
-    /// Вкладка файла закрыта или файл переименован: серверы забывают свой текст файла
-    /// и читают его с диска, вопрос о нём отменяется.
-    pub(crate) fn forget_file(&mut self, file: &Path) {
-        self.parts.lsp.close_file(file);
-        self.parts.lang.unserve_file(file);
-        self.remap_problems(file);
-        self.parts.lang.hide_problem_tip();
-        self.rest();
-    }
-
     /// Подпись в строке статуса о серверах: идёт индексация проекта либо вопрос ждёт ответа.
     pub(crate) fn rest(&mut self) {
         let now = self.parts.lsp.activity();

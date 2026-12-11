@@ -157,13 +157,6 @@ impl Lang {
         self.problems.served.clear();
     }
 
-    /// Серверы забыли файл `file`: их замечания о нём снимаются.
-    pub(crate) fn unserve_file(&mut self, file: &Path) {
-        for served in self.problems.served.values_mut() {
-            served.remove(file);
-        }
-    }
-
     /// Подсказки в коде включены или выключены: известные забываются.
     pub(crate) fn forget_inlays(&mut self) {
         for known in self.text_facts.values_mut() {
@@ -220,12 +213,18 @@ impl crate::app::Component for Lang {
         msg.never()
     }
 
+    /// Закрытый текст: всё известное о нём забыто, замечания сервера о нём сняты.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Closed { path, .. } = fact {
+            self.problems_closed(path);
+            self.forget_file(path);
+            fx.redraw();
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

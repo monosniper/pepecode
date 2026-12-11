@@ -9,7 +9,6 @@ pub(crate) mod file_undo;
 pub(crate) mod files_panel;
 pub(crate) mod msg;
 pub(crate) mod panel_view;
-pub(crate) mod save_and_close;
 mod state;
 pub(crate) mod tree_keys;
 

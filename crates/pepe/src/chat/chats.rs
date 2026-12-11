@@ -58,6 +58,13 @@ impl crate::app::ask::Message for Claude {
 }
 
 impl Talk {
+    fn tab_closed(&mut self, script: &Path, fx: &mut Fx<Talk>) {
+        self.waiting.remove(script);
+        if self.chats.contains_key(script) {
+            self.stop_chat(script, fx);
+        }
+    }
+
     fn receive(&mut self, message: Claude, fx: &mut Fx<Talk>) {
         match message {
             Claude::Tell {
@@ -71,12 +78,7 @@ impl Talk {
                     self.launch_chat(script, &root, &text, &command, fx);
                 }
             }
-            Claude::TabClosed(script) => {
-                self.waiting.remove(&script);
-                if self.chats.contains_key(&script) {
-                    self.stop_chat(&script, fx);
-                }
-            }
+            Claude::TabClosed(script) => self.tab_closed(&script, fx),
             Claude::Launched {
                 script,
                 launch,
@@ -380,12 +382,16 @@ impl crate::app::Component for Talk {
         self.receive(msg, fx);
     }
 
+    /// Вкладка стенограммы закрыта: её чат останавливается, ждавший её не начнётся.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Closed { path, .. } = fact {
+            self.tab_closed(path, fx);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

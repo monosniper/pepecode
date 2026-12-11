@@ -6,6 +6,7 @@ use std::{
     time::Instant,
 };
 
+use pepe_core::Editor;
 use pepe_ui::keys::Mods;
 use winit::{
     event::{MouseScrollDelta, TouchPhase},
@@ -73,7 +74,12 @@ impl App {
                 if let Some(dir) = self.parts.files.fold(row) {
                     self.send(FilesMsg::List { dir, quiet: false });
                 }
-                self.unwatch(&folded);
+                for dir in folded {
+                    let open = |editor: &Editor| editor.buffer().path().parent() == Some(&dir);
+                    if !self.parts.texts.iter().any(open) {
+                        self.parts.files.unwatch(&dir);
+                    }
+                }
                 // Свёрнутый каталог мог оставить область просмотра ниже последней строки.
                 self.parts.files.stop_scroll();
                 let page = self.tree_page();

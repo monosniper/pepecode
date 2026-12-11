@@ -12,6 +12,7 @@ use pepe_core::{Buffer, Command, Editor};
 use crate::{
     app::{App, Event, FileEvent},
     chrome::settings,
+    editor::texts::msg::TextsMsg,
     files::{
         disk::save::Stamp,
         file_moves::{CollisionPolicy, Job, Transfer},
@@ -271,7 +272,7 @@ impl App {
         .map(|editor| editor.buffer().path().to_owned())
         .collect();
         if !doomed.is_empty() {
-            self.drop_tabs(&doomed);
+            self.send(TextsMsg::Drop(doomed));
         }
         self.reread_parent_dir(&path);
     }
@@ -293,7 +294,12 @@ impl App {
             // забывается и для нового считается заново.
             self.parts.viewers.moved(&path, moved.clone());
             self.parts.disk.move_stamp(&path, moved.clone());
-            self.forget_path(&path);
+            self.parts.lsp.close_file(&path);
+            self.parts.lang.problems_closed(&path);
+            self.rest();
+            self.parts.lang.forget_file(&path);
+            self.parts.viewers.forget(&path);
+            self.parts.disk.forget(&path);
             // Замечания проверок прежнего пути снимаются: новый путь проверяется
             // заново из `text_changed`.
             self.parts.lang.forget_checked_file(&path);
