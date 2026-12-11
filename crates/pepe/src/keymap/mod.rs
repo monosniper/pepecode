@@ -19,6 +19,7 @@ pub(crate) use defaults::{
 
 use crate::app::{Component, Cx, Fact, Fx, Layers, Part, ask::Never};
 use msg::{KeymapMsg, Press};
+use pepe_ui::keys::{Act, Context, Mods};
 
 /// Перевод нажатия в действие по слоям и действия в сообщение владельцу (C26). Своего состояния
 /// нет: раскладка - в `Cx.settings`.
@@ -68,6 +69,24 @@ impl Component for Keymap {
     fn reset_after_panic(&mut self) {}
 
     fn replay(&self, _: &mut Fx<Self>) {}
+}
+
+/// Действие сочетания `press` в контексте `context` (с предками, если `up`).
+fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
+    let stroke = press.stroke?;
+    let mut chain = vec![context];
+    while let Some(next) = parent(*chain.last()?, stroke).filter(|_| up) {
+        chain.push(next);
+    }
+
+    cx.settings.keymap.find(stroke, &chain)
+}
+
+/// У действия есть сочетание с Ctrl.
+fn chord(act: Act, cx: &Cx) -> bool {
+    let strokes = cx.settings.keymap.strokes(act);
+
+    strokes.iter().any(|stroke| stroke.mods.has(Mods::CTRL))
 }
 
 #[cfg(test)]

@@ -252,7 +252,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
         let names = ["a.rs", "b.rs"];
         let (_dir, mut app, _events) = project(1400, &names, &names, "x\n");
         if split {
-            app.move_tab_to_other_pane(1, Some(true));
+            crate::app::tests::carry(&mut app, 1, Some(true));
         }
         frame(&mut app);
         let parts = layout(&app.parts, screen(&app));
@@ -463,7 +463,7 @@ fn glyph_icon(text: &str) -> bool {
 fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     let names = ["a.php", "b.rs", "dir/c.ts"];
     let (_dir, mut app, _events) = project(1400, &names, &["a.php", "b.rs"], "x\n");
-    app.move_tab_to_other_pane(1, Some(true));
+    crate::app::tests::carry(&mut app, 1, Some(true));
     app.git(crate::vcs::Git::ToggleBlame);
     let (_, busy) = frame(&mut app);
     let (_dir, mut app, _events) = project(1400, &names, &[], "x\n");

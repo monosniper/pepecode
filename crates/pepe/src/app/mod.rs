@@ -291,7 +291,10 @@ impl App {
                 self.parts
                     .mouse
                     .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
-                self.cancel_tab_drag();
+                if self.parts.mouse.take_tab_press() {
+                    let cancel = crate::editor::panes::msg::TabDragStep::Cancel;
+                    self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
+                }
                 self.cancel_tree_drag();
                 self.left_release();
                 self.hover(false);
@@ -816,6 +819,12 @@ pub(crate) mod tests {
         let path = app.parts.panes[index].to_owned();
         let pick = crate::editor::panes::msg::Pick::Path(path);
         app.send(crate::editor::panes::msg::PanesMsg::Switch { pick, record: true });
+    }
+
+    /// Вкладка `index` - в другую панель (`to` - в правую или левую, `None` - в соседнюю).
+    pub(crate) fn carry(app: &mut App, index: usize, to: Option<bool>) {
+        let path = Some(tab(app, index).buffer().path().to_owned());
+        app.send(crate::editor::panes::msg::PanesMsg::MoveTab { path, to });
     }
 
     pub(crate) fn text(app: &App) -> String {

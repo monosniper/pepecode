@@ -1,9 +1,6 @@
 //! Протяжка вкладки: место броска в ряду или в новой панели, призрак и доезд соседей.
 
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, time::Instant};
 
 use crate::paint;
 
@@ -24,6 +21,8 @@ pub(crate) struct TabDrag {
     pub(crate) from: (f64, f64),
     /// Левый верх вкладки в окне при нажатии: призрак идёт от него за указателем.
     pub(crate) spot: (f32, f32),
+    /// Последнее место указателя.
+    pub(crate) at: (f64, f64),
     /// Указатель ушёл от точки нажатия дальше порога: идёт протяжка.
     pub(crate) moving: bool,
     pub(crate) target: Option<TabDrop>,
@@ -43,22 +42,6 @@ pub(crate) struct TabDragAnimation {
     pub(crate) ghost: Option<(usize, (f32, f32))>,
     /// Время прошлого шага.
     pub(crate) at: Option<Instant>,
-}
-
-/// Время, за которое сдвиг проходит примерно две трети пути до цели.
-const GLIDE: f32 = 0.06;
-/// Наибольший учитываемый шаг между кадрами.
-pub(crate) const GLIDE_STEP: Duration = Duration::from_millis(33);
-
-/// Шаг `value` к `target` за время `step`; `true` - дошёл.
-pub(crate) fn ease(value: &mut f32, target: f32, step: f32) -> bool {
-    *value += (target - *value) * (1.0 - (-step / GLIDE).exp());
-    let done = (target - *value).abs() < 0.5;
-    if done {
-        *value = target;
-    }
-
-    done
 }
 
 /// Путь указателя при масштабе 1, после которого нажатая вкладка начинает тянуться.

@@ -4,13 +4,13 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, msg::Press, parent};
+use super::{Dispatch, Keymap, chord, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::{MenuKey, PopupMsg},
     config::msg::ConfigMsg,
-    editor::panes::msg::{Closing, PanesMsg},
+    editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     files::msg::FilesMsg,
@@ -59,17 +59,6 @@ const EDITS: [Act; 6] = [
     Act::EditPaste,
     Act::EditDuplicate,
 ];
-
-/// Действие сочетания `press` в контексте `context` (с предками, если `up`).
-fn found(press: &Press, context: Context, up: bool, cx: &Cx) -> Option<Act> {
-    let stroke = press.stroke?;
-    let mut chain = vec![context];
-    while let Some(next) = parent(*chain.last()?, stroke).filter(|_| up) {
-        chain.push(next);
-    }
-
-    cx.settings.keymap.find(stroke, &chain)
-}
 
 /// Слои ниже слоя номер `at`.
 fn below(layers: Layers, at: usize) -> Layers {
@@ -264,6 +253,14 @@ fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Показать вкладку `pick`; уход с прежней - в историю, кроме шагов поисков (`layers`).
+fn switch(pick: Pick, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
+    let record = !layers.has(Layer::Search) && !layers.has(Layer::Peek);
+    fx.to(PanesMsg::Switch { pick, record });
+
+    true
+}
+
 fn blame(fx: &mut Fx<Keymap>) -> bool {
     fx.to(Git::ToggleBlame);
 
@@ -332,13 +329,6 @@ fn windowed(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool
     }
 }
 
-/// У действия есть сочетание с Ctrl.
-fn chord(act: Act, cx: &Cx) -> bool {
-    let strokes = cx.settings.keymap.strokes(act);
-
-    strokes.iter().any(|stroke| stroke.mods.has(Mods::CTRL))
-}
-
 fn welcome(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     if press.act.is_some() {
         old(Some(Layer::Welcome), press, below, fx);
@@ -361,7 +351,20 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
+        Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
+        Some(Act::PaneRight) => switch(Pick::Pane(Some(true)), layers, fx),
+        Some(Act::TabsNext) => switch(Pick::Cycle(1), layers, fx),
+        Some(Act::TabsPrev) => switch(Pick::Cycle(-1), layers, fx),
+        // Показанная с клавишами - в другую панель.
+        Some(act @ (Act::TabsToLeftPane | Act::TabsToRightPane)) => {
+            let to = Some(act == Act::TabsToRightPane);
+            fx.to(PanesMsg::MoveTab { path: None, to });
+            true
+        }
+        Some(Act::TabsCloseOthers) if !repeat => close(Closing::Shown(CloseAction::Others), fx),
+        Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
+        Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
@@ -370,14 +373,6 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::ReplaceProject
             | Act::ViewPreview
             | Act::PanelFiles
-            | Act::PaneLeft
-            | Act::PaneRight
-            | Act::TabsNext
-            | Act::TabsPrev
-            | Act::TabsCloseOthers
-            | Act::TabsCloseRight
-            | Act::TabsToLeftPane
-            | Act::TabsToRightPane
             | Act::PathCopy
             | Act::PathCopyFromRoot
             | Act::PathCopyName
