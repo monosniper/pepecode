@@ -349,11 +349,6 @@ impl<C: Listed> Fx<C> {
         self.steps.push(Step::Legacy(name, Box::new(bridge)));
     }
 
-    /// Эффект вне шести (`Effect` сверх 3.2): уходит с переводом своей цепочки.
-    pub(crate) fn push(&mut self, effect: Effect) {
-        self.effect(effect);
-    }
-
     /// Поток, который отвечает событием цикла, без `lost`: уходит с переводом своей цепочки.
     pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
         let job = Job {
@@ -412,8 +407,6 @@ pub(crate) enum Effect {
     Spawn(&'static str, Job, Keep),
     Window(WindowOp),
     Paint(PaintOp),
-    /// Проверить, не пора ли записать состояние окна и сеанса.
-    Keep,
 }
 
 impl App {
@@ -433,7 +426,7 @@ impl App {
             Effect::Window(WindowOp::Launch { root, base, label }) => {
                 let proxy = self.proxy.clone();
                 crate::infra::guard::spawn("запуск окна", move || {
-                    crate::project::launch(proxy, root, base, label)
+                    crate::session::launch(proxy, root, base, label)
                 });
             }
             Effect::Window(op) => window(&self.surface, op),
@@ -441,7 +434,6 @@ impl App {
                 paint(&mut self.painter, op);
                 self.redraw();
             }
-            Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
         }
     }
 }

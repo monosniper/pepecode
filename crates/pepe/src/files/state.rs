@@ -1,7 +1,7 @@
 //! Состояние панели файлов: дерево проекта, прокрутка, протяжка строк и каталоги, ждущие
 //! раскрытия.
 
-use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::ask::{PartAnswer, Pending, Ticket};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -97,11 +97,6 @@ impl Files {
             watcher.watch(&self.tree.root().join(".git"));
         }
         self.watcher = Some(watcher);
-    }
-
-    /// Каталоги прошлого сеанса раскроются, как только появятся в дереве.
-    pub(crate) fn unfold_later(&mut self, dirs: impl IntoIterator<Item = PathBuf>) {
-        self.unfold = dirs.into_iter().collect();
     }
 
     /// Шаг доезда прокрутки дерева в момент `now`; `true` - доезд ещё идёт.
@@ -279,16 +274,19 @@ impl Files {
         fx.fact(Fact::ProjectOpened(root));
     }
 
-    /// Каталог `dir` прочитан со строками `entries`, как ответ потока; на панель - `page` строк.
-    #[cfg(test)]
-    pub(crate) fn listed_now(
-        &mut self,
-        dir: &Path,
-        entries: Vec<Entry>,
-        page: f64,
-        fx: &mut Fx<Files>,
-    ) {
-        self.put(dir, entries, page, fx);
+    /// Прошлый сеанс: спрятанная в нём панель прячется, каталоги раскроются, как только
+    /// появятся в дереве.
+    fn resume(&mut self, dirs: Vec<PathBuf>, hidden: bool, fx: &mut Fx<Files>) {
+        if hidden {
+            // мост: Т17в
+            fx.legacy("спрятать панель", |app| {
+                if app.parts.layout.split().panel != 0.0 {
+                    app.flip_panel();
+                }
+            });
+        }
+        self.unfold = dirs.into_iter().collect();
+        self.unfold(fx);
     }
 
     /// Каталоги, ждущие раскрытия, которые уже есть в дереве, раскрываются и читаются молча.
@@ -312,7 +310,7 @@ impl Files {
 impl crate::app::Component for Files {
     const PART: crate::app::Part = crate::app::Part::Files;
     type Msg = FilesMsg;
-    type Answer = Never;
+    type Answer = PartAnswer;
 
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
@@ -327,6 +325,8 @@ impl crate::app::Component for Files {
                 self.listed(dir, (seq, loud), entries, page, fx);
             }
             FilesMsg::OpenProject(root) => self.open(root, fx),
+            FilesMsg::Keep { asker } => fx.answer(asker, PartAnswer::Part(self.session_part())),
+            FilesMsg::Resume { dirs, hidden } => self.resume(dirs, hidden, fx),
             FilesMsg::Menu { row, at } => self.row_menu(row, at, fx),
             FilesMsg::Head { spot, at } => self.head(spot, at, fx),
             FilesMsg::Step(act) => self.tree_act(act, cx, fx),
@@ -596,6 +596,20 @@ fn offer(at: (f64, f64), acts: Vec<Act>, fx: &mut Fx<Files>) {
         on: Vec::new(),
         context: Context::Tree,
     });
+}
+
+#[cfg(test)]
+impl Files {
+    /// Каталог `dir` прочитан со строками `entries`, как ответ потока; на панель - `page` строк.
+    pub(crate) fn listed_now(
+        &mut self,
+        dir: &Path,
+        entries: Vec<Entry>,
+        page: f64,
+        fx: &mut Fx<Files>,
+    ) {
+        self.put(dir, entries, page, fx);
+    }
 }
 
 #[cfg(test)]

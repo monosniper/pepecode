@@ -697,7 +697,7 @@ impl App {
         let dirty = (self.parts.texts).dirty_snapshots(|editor| editor.buffer().is_supported());
         for (snapshot, _) in dirty {
             let path = snapshot.path().display();
-            match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
+            match crate::session::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
                 Ok(()) => log!("правки сохранены для восстановления: {path}"),
                 Err(error) => log!("правки {path} не сохранены: {error}"),
             }
@@ -720,20 +720,13 @@ mod tests {
     use super::*;
     use crate::app::ask::{self, Pending};
     use crate::app::effect::{Keep, Reply};
-    use crate::app::harness::probe::ProbeMsg;
+    use crate::app::harness::probe::{Probe, ProbeMsg};
     use crate::app::tests::{text, with_tab};
     use crate::app::{Event, Fx};
     use crate::chrome::{busy::Busy, busy::msg::BackgroundWork, busy::msg::BusyMsg};
     use crate::editor::pointer::Mouse;
 
     /// Начало записи от имени `Disk`.
-    fn saving() -> BusyMsg {
-        BusyMsg::Begin {
-            work: BackgroundWork::Saving,
-            by: ask::by(Part::Disk),
-        }
-    }
-
     fn begin(app: &mut App, work: BackgroundWork) {
         let by = ask::by(Part::Disk);
         app.send(BusyMsg::Begin { work, by });
@@ -758,7 +751,7 @@ mod tests {
         // Запаниковавший компонент сброшен: картинку никто не тянет.
         assert!(!app.parts.mouse.panning());
         // Остальные не тронуты.
-        assert!(app.parts.busy.has(BackgroundWork::Saving));
+        assert!(Has::<Busy>::part(&app.parts).has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
         assert_eq!(
             crate::app::tests::notice(&app),
@@ -767,7 +760,7 @@ mod tests {
         assert!(!app.fuse.tripped());
         // Работа идёт дальше: следующее сообщение обрабатывается.
         begin(&mut app, BackgroundWork::Opening);
-        assert!(app.parts.busy.has(BackgroundWork::Opening));
+        assert!(Has::<Busy>::part(&app.parts).has(BackgroundWork::Opening));
     }
 
     #[test]
@@ -782,7 +775,7 @@ mod tests {
         });
         assert_eq!(done, None);
         assert!(!app.parts.mouse.panning());
-        assert!(app.parts.busy.has(BackgroundWork::Saving));
+        assert!(Has::<Busy>::part(&app.parts).has(BackgroundWork::Saving));
         assert_eq!(text(&app), "fn main() {}");
         // Команда без паники отдаёт свой итог.
         assert_eq!(command!(app.mouse, |mouse, _| mouse.panning()), Some(false));
@@ -869,15 +862,14 @@ mod tests {
     fn fallen_thread_answers_its_owner_once_with_lost() {
         let (mut app, events) = with_tab("a.rs", "");
         app.within(
-            |parts| &mut parts.busy,
-            |_, fx| {
-                let lost = saving();
-                fx.background("проба отказа", || panic!("поток упал"), lost);
-            },
+            |parts| &mut parts.probe,
+            |_, fx| fx.background("проба отказа", || panic!("поток упал"), ProbeMsg::Lost),
         );
         let reply = events.recv_timeout(Duration::from_secs(10));
-        let lost = saving();
-        assert!(matches!(reply, Ok(Event::Reply(Msg::Busy(work))) if work == lost));
+        assert!(matches!(
+            reply,
+            Ok(Event::Reply(Msg::Probe(ProbeMsg::Lost)))
+        ));
         assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
@@ -885,20 +877,16 @@ mod tests {
     fn answered_thread_sends_no_lost_and_is_joined_on_exit() {
         let (mut app, events) = with_tab("a.rs", "");
         app.within(
-            |parts| &mut parts.busy,
+            |parts| &mut parts.probe,
             |_, fx| {
-                let job = |reply: Reply<Busy>| reply.last(saving());
-                let lost = BusyMsg::End {
-                    work: BackgroundWork::Opening,
-                    by: ask::by(Part::Busy),
-                };
-                fx.stream("проба ответа", job, lost, Keep::JoinOnExit);
+                let job = |reply: Reply<Probe>| reply.last(ProbeMsg::Loaded(1));
+                fx.stream("проба ответа", job, ProbeMsg::Lost, Keep::JoinOnExit);
             },
         );
         app.fuse.join_threads();
         let replies: Vec<Event> = events.try_iter().collect();
-        let answer = saving();
-        assert!(matches!(&replies[..], [Event::Reply(Msg::Busy(work))] if *work == answer));
+        let loaded = |event: &Event| matches!(event, Event::Reply(Msg::Probe(ProbeMsg::Loaded(1))));
+        assert!(replies.len() == 1 && loaded(&replies[0]));
     }
 
     #[test]

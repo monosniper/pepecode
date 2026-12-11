@@ -112,7 +112,8 @@ impl App {
             _ => self.edit_shown(Command::Place { cursor, select }, ScrollAfter::Stay),
         }
         // Ctrl+щелчок: переход по тому, по чему щёлкнули; протяжки он не начинает.
-        if self.parts.mouse.modifiers().control_key() && !double && !self.parts.busy.opening() {
+        let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
+        if self.parts.mouse.modifiers().control_key() && !double && !busy.opening() {
             // Из предпросмотра поиска файл открывается насовсем, окошко закрывается.
             if self.parts.prompt.grepping() {
                 self.send(crate::search::msg::SearchMsg::Leave { at: cursor });
@@ -310,7 +311,7 @@ impl App {
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.parts.prompt.branch_popup() => WheelTarget::Hits,
-            _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
+            _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 WheelTarget::Nothing
             }
             Zone::Pane if picture => WheelTarget::Picture,

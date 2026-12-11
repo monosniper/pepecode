@@ -1,4 +1,4 @@
-# Session: сообщения (черновик `project/welcome` -> `session/msg.rs`, хозяин - Г1)
+# Session: сообщения (`session/msg.rs`, хозяин - Г1)
 
 Нынешний `Project` без полей, которые `Session` знает сам (`fit` - `Cx.geometry`, `current`/`open` - свой корень). Держит: корень (копия `ProjectOpened`/`ProjectClosing`), недавние, места закрытых файлов, множество открытых путей с `Doc.dirty` (копия `Opened`/`Edited`/`Saved`/`Closed`/`Moved`/`Resynced` - для восстановленного, стартового экрана и отказа сменить проект с правками, C19), сохранённое после сбоя, вопросы частей сеанса (`parts`), билеты окошка и меню.
 
@@ -11,9 +11,11 @@
 | `Forget` | `root: PathBuf` (крестик строки стартового экрана; крестик меню проекта - внутри `Session` по ответу `Forget`) | Mouse | C38 |
 | `Choose` | - (выбор папки) | Keymap, Mouse (пункт "открыть папку") | C38 |
 | `Chosen` | `Option<PathBuf>` | поток диалога (свой) | C38 |
-| `ProjectMenu` / `RecentMenu` | `{ at }`, `{ index, at }` -> `PopupMsg::Show { items, asker: Asker<Popup> }` (до Т14б вход сеанса - перечисление `Project`, вариант `Project::Menu`, issues И76) | Mouse | C24, C19, C38 |
+| `ProjectMenu` / `RecentMenu` | `{ at }`, `{ index, at }` -> `PopupMsg::Show { items, asker: Asker<Popup> }` (вход сеанса - `SessionMsg`, issues И76) | Mouse | C24, C19, C38 |
 | `Switch` | `PathBuf` | сам `Session` (ответ своего меню проекта `Chosen`, стартовый экран, `Chosen`) | C19 |
-| `Read` | `Resume` (нынешний) | поток чтения сеанса (свой) | C20 |
+| `Read` | `Box<Resume>` (нынешний, с корнем `root` прочитанного) | поток чтения сеанса (свой) | C20 |
+| `Kept` | - (поток записи окна и сеанса кончил: ждущая запись - следом) | поток записи (свой) | C20 |
+| `RecentKept` | - (поток записи недавних кончил: ждущие правки - следом) | поток записи недавних (свой) | C20, C19, C38 |
 | `Rescue` | `Rescue` (нынешний `Found`; `Take`/`Saved` заменяют `Opened`/`Saved`) | поток поиска спасённого (свой) | C20 |
 | `Exit` | - | Guard | C5 |
 | `Answered` | `Ticket, Answer` (часть сеанса `Part(Vec<u8>)` от `Texts`, `Panes`, `Files`, `Layout` - чья часть, видно по билету; ответы окошка найденного после сбоя - `Pressed`, `Dismissed`, меню проекта и недавних - `Chosen`, `Forget` (промежуточный); часть сеанса - `Part`) | Texts, Panes, Files, Layout, Popup | C19, C20, C38 |

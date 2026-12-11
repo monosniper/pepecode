@@ -1,5 +1,6 @@
 //! C5 "Закрыть окно с правками, вопрос о диске": `GuardMsg::Close` -> вопрос о правках окошком
-//! `Popup` (C25) -> запись (C4) -> выход старым путём сеанса; вопрос `Disk` о файле, изменённом
+//! `Popup` (C25) -> запись (C4) -> выход: части сеанса по вопросу `Session` (C20), поток записи,
+//! `WindowOp::Exit`; вопрос `Disk` о файле, изменённом
 //! на диске: клавиша -> `DiskMsg::QuestionKey` -> поток перечитывания -> `Read` -> `Hold`,
 //! `TextsMsg::Reload` -> `Fact::Edited` с разрывом. Нажатия мыши в обвязке нет до Т21а: кнопки
 //! окошка и вопроса выбирают клавиши.
@@ -17,18 +18,6 @@ mod tests {
     /// Поток перечитывания в трассе.
     const READ: &str = "перечитать файл";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("запись сеанса")
-    ///   - to(Session, Texts, "Keep")
-    ///     - to(Texts, Session, "Answered")
-    ///   - to(Session, Panes, "Keep")
-    ///     - to(Panes, Session, "Answered")
-    ///   - to(Session, Files, "Keep")
-    ///     - to(Files, Session, "Answered")
-    ///   - to(Session, Layout, "Keep")
-    ///     - to(Layout, Session, "Answered")
-    ///       - spawn(Session, "запись сеанса")
-    ///       - window(Session, "Exit")
     const TRACE_1: &str = r#"
 - to(Цикл, Guard, "Close")
   - to(Guard, Popup, "Ask")
@@ -48,7 +37,16 @@ mod tests {
       - spawn(Session, "восстановление")
   - to(Disk, Guard, "Written")
     - to(Guard, Session, "Exit")
-      - legacy("запись сеанса")
+      - to(Session, Texts, "Keep")
+        - to(Texts, Session, "Answered")
+      - to(Session, Panes, "Keep")
+        - to(Panes, Session, "Answered")
+      - to(Session, Files, "Keep")
+        - to(Files, Session, "Answered")
+      - to(Session, Layout, "Keep")
+        - to(Layout, Session, "Answered")
+          - spawn(Session, "запись сеанса")
+          - window(Session, "Exit")
 "#;
 
     const TRACE_2: &str = r#"
@@ -161,11 +159,14 @@ mod tests {
         h.copies_agree();
     }
 
-    /// `Guard` упал на закрытии: окно не закрылось, повторное закрытие спрашивает снова.
+    /// `Guard` упал на закрытии: окно не закрылось, правки - в аварийное сохранение каталога
+    /// состояния прогона, повторное закрытие спрашивает снова.
     #[test]
     fn reset_after_panic_on_close_keeps_the_window_and_asks_again() {
         let mut h = scenario!(C5, scene: edited, steps: fall_on_close);
         assert!(!h.ended() && h.view::<Popup>().modal().is_none());
+        let rescued = std::fs::read_dir(h.state("recovery")).expect("аварийное сохранение");
+        assert_eq!(rescued.count(), 1);
         h.close_window();
         assert!(h.view::<Popup>().modal().is_some());
         h.copies_agree();

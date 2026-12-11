@@ -12,7 +12,10 @@ use crate::chrome::popup::{
     Popup,
     msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign},
 };
-use crate::project::{rescue::Rescue, session::Session, welcome::Project};
+use crate::session::{
+    msg::{Rescue, SessionMsg},
+    state::Session,
+};
 use crate::text::{Text, t};
 
 /// Открытое меню или окошко сеанса: что за строки у него.
@@ -23,7 +26,7 @@ pub(crate) enum Asked {
     /// Меню недавнего проекта стартового экрана.
     Recent(PathBuf),
     /// Окошко правок, найденных после сбоя.
-    Rescued(Vec<crate::project::rescue_files::RescuedFile>),
+    Rescued(Vec<crate::session::msg::RescuedFile>),
 }
 
 impl Session {
@@ -78,7 +81,7 @@ impl Session {
             PopupAnswer::Chosen { item, .. } => match self.asked.take(ticket) {
                 Some(Asked::Projects { roots, .. }) => match roots.get(item) {
                     Some(root) => self.switch(root.clone(), cx, fx),
-                    None => self.receive(Project::Choose, cx, fx),
+                    None => self.receive(SessionMsg::Choose, cx, fx),
                 },
                 Some(Asked::Recent(root)) => self.forget(&root, &current, fx),
                 Some(Asked::Rescued(_)) | None => {}

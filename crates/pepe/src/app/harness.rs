@@ -21,7 +21,7 @@ mod bench {
     use crate::app::ask::Ticket;
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
-    use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
+    use crate::app::{App, Event, Fact, Msg, Parts, Proxy};
     use crate::chrome::need::msg::NeedMsg;
     use crate::config::settings::{self, Settings};
     use crate::editor::texts::msg::{How, TextsMsg};
@@ -29,7 +29,7 @@ mod bench {
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
     pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot};
-    use crate::project::{places::Placement, session};
+    use crate::session::{places::Placement, state as session};
     pub(crate) use pepe_ui::keys::Act;
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
@@ -195,6 +195,8 @@ mod bench {
     const PROJECT: &str = "<проект>";
     /// Каталог файла настроек обстановки в сводке.
     const CONFIG: &str = "<настройки>";
+    /// Каталог состояния прогона в сводке.
+    const STATE: &str = "<состояние>";
     /// Файл настроек обстановки в `Scene::open`/`Scene::edited`.
     pub(crate) const SETTINGS: &str = "<файл настроек>";
 
@@ -595,6 +597,8 @@ mod bench {
         clipboard: Option<String>,
         pressed: Vec<String>,
         recent: Vec<PathBuf>,
+        unopened: bool,
+        rescued: Vec<(String, String)>,
     }
 
     impl Scene {
@@ -616,6 +620,8 @@ mod bench {
                 clipboard: None,
                 pressed: Vec::new(),
                 recent: Vec::new(),
+                unopened: false,
+                rescued: Vec::new(),
             }
         }
 
@@ -692,6 +698,20 @@ mod bench {
             self
         }
 
+        /// Каталог проекта есть, но не открыт: его открывает сценарий; прошлый сеанс `session` -
+        /// файлом в каталоге состояния прогона.
+        pub fn unopened(mut self) -> Self {
+            self.unopened = true;
+            self
+        }
+
+        /// Сохранённый после сбоя текст `text` файла проекта `path` в каталоге состояния прогона;
+        /// поток поиска сохранённого ждёт сценария.
+        pub fn rescued(mut self, path: &str, text: &str) -> Self {
+            self.rescued.push((path.to_owned(), text.to_owned()));
+            self
+        }
+
         /// Недавние проекты у `Session` (каталоги могут не существовать).
         pub fn recent(mut self, roots: &[&str]) -> Self {
             self.recent = roots.iter().map(PathBuf::from).collect();
@@ -739,10 +759,12 @@ mod bench {
                 dir
             });
             let file = config.as_ref().map(|dir| dir.join("settings.conf"));
+            // Окно, сеансы, недавние и аварийное сохранение - свои у прогона, не у пользователя.
+            let state = TempDir::new("state");
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
-                app: App::new(settings, file, proxy, false),
+                app: App::new(settings, file, Some(state.to_path_buf()), proxy, false),
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
@@ -764,6 +786,7 @@ mod bench {
                 }),
                 project: None,
                 config,
+                state,
                 events,
                 ended: false,
                 git: self.git,
@@ -772,10 +795,13 @@ mod bench {
                 .map(|part| (format!("{:?}", part.part()), part.part()))
                 .collect();
             harness.rig.as_mut().expect("прогон").parts = parts;
-            harness.stage(self, &servers, &claude);
+            let waiting = harness.stage(self, &servers, &claude);
             harness.run_all();
             harness.replies();
             harness.run_all();
+            if let Some(job) = waiting {
+                harness.rig.as_mut().expect("прогон").jobs.push_back(job);
+            }
             if let Some(path) = tree {
                 let path = harness.path(&path);
                 harness.event(None, |app| {
@@ -800,6 +826,8 @@ mod bench {
         project: Option<TempDir>,
         /// Каталог файла настроек обстановки.
         config: Option<TempDir>,
+        /// Каталог состояния прогона.
+        state: TempDir,
         /// Очередь событий окна: сюда пишет только старый путь мимо потоков.
         events: mpsc::Receiver<Event>,
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
@@ -893,8 +921,14 @@ mod bench {
             self.event(Some(root), |app| app.send(msg));
         }
 
-        /// Обстановка: всё молча, в порядке, не зависящем от вызовов `Scene`.
-        fn stage(&mut self, scene: Scene, servers: &[crate::lsp::registry::Entry], claude: &str) {
+        /// Обстановка: всё молча, в порядке, не зависящем от вызовов `Scene`. Поток поиска
+        /// сохранённого после сбоя (`Scene::rescued`) - отложен для сценария.
+        fn stage(
+            &mut self,
+            scene: Scene,
+            servers: &[crate::lsp::registry::Entry],
+            claude: &str,
+        ) -> Option<(Job, effect::Job)> {
             if let Some(files) = &scene.files {
                 let dir = TempDir::new("scene");
                 for (path, text) in files {
@@ -921,22 +955,41 @@ mod bench {
                 Some(root) => scene.session.replace(PROJECT, &root.display().to_string()),
                 None => scene.session.clone(),
             };
-            let mut resume = session::resume(text.as_bytes());
+            let mut resume = session::resume(root.clone().unwrap_or_default(), text.as_bytes());
             for (path, placement) in scene.placements {
                 resume.places.push((at(&path), placement));
             }
             let recent: Vec<(PathBuf, String)> = (scene.recent.iter())
                 .map(|root| (root.clone(), root.display().to_string()))
                 .collect();
+            if let Some(root) = &root {
+                let dir = self
+                    .state
+                    .join("recovery")
+                    .join(session::session_name(root));
+                for (path, text) in &scene.rescued {
+                    let written = crate::session::rescue_files::write(&dir, &root.join(path), text);
+                    written.expect("сохранённое после сбоя обстановки");
+                }
+            }
+            // Проект не открыт: прошлый сеанс - файлом в каталоге состояния, его читает поток.
+            let opened = root.as_ref().filter(|_| !scene.unopened);
+            if let Some(root) = root.as_ref().filter(|_| scene.unopened) {
+                let file = self
+                    .state
+                    .join("sessions")
+                    .join(session::session_name(root));
+                fs::create_dir_all(file.parent().expect("каталог")).expect("каталог сеансов");
+                fs::write(file, &text).expect("файл сеанса обстановки");
+            }
             self.event(None, |app| {
                 if !recent.is_empty() {
-                    app.send(crate::project::welcome::Project::Recent(recent));
+                    app.send(crate::session::msg::SessionMsg::Recent(recent));
                 }
-                if let Some(root) = &root {
+                if let Some(root) = opened {
                     app.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
                     // Прошлый сеанс - по обстановке, а не потоком с диска машины.
-                    let read = Event::Project(ProjectEvent::SessionRead(resume));
-                    app.on_user_event(read);
+                    app.send(crate::session::msg::SessionMsg::Read(Box::new(resume)));
                 }
                 if scene.tools.is_some() {
                     app.send(NeedMsg::Survey);
@@ -949,6 +1002,7 @@ mod bench {
                 ![(Part::Need, SURVEY), (Part::Session, SESSION_READ)]
                     .contains(&(job.part, job.name))
             });
+            let waiting = (!scene.rescued.is_empty()).then(|| self.take(Part::Session, RESCUE));
             if let Some(present) = &scene.tools {
                 let needs = environment(claude, servers, present);
                 self.event(None, |app| app.send(NeedMsg::Surveyed(needs)));
@@ -991,6 +1045,28 @@ mod bench {
                     );
                 });
             }
+
+            waiting
+        }
+
+        /// Путь в каталоге состояния прогона (сеансы, окно, недавние, аварийное сохранение).
+        pub fn state(&self, relative: &str) -> PathBuf {
+            self.state.join(relative)
+        }
+
+        /// Действие (F9 - без последствий), срок записи сеанса и его поток: текст файла сеанса
+        /// проекта обстановки в каталоге состояния прогона.
+        pub fn kept(&mut self) -> String {
+            self.key("F9");
+            self.advance(Duration::from_secs(2));
+            self.run(Part::Session, "запись сеанса");
+            let root = self.project.as_ref().expect("обстановка без проекта");
+            let file = self
+                .state
+                .join("sessions")
+                .join(session::session_name(root));
+
+            String::from_utf8(fs::read(file).expect("файл сеанса")).expect("сеанс - текст")
         }
 
         /// Путь файла проекта обстановки.
@@ -1263,6 +1339,7 @@ mod bench {
             if let Some(dir) = &self.config {
                 text = text.replace(&dir.display().to_string(), CONFIG);
             }
+            text = text.replace(&self.state.display().to_string(), STATE);
 
             canonical(&text)
         }
@@ -1293,18 +1370,26 @@ mod bench {
             self.app.parts.part()
         }
 
-        /// Эффекты окна и отрисовки за каждое внешнее событие, как мультимножество.
+        /// Эффекты окна и отрисовки за каждое внешнее событие, как мультимножество; имя каталога
+        /// проекта обстановки (заголовок окна) - `<проект>`.
         fn ops(&self) -> Vec<Vec<String>> {
             let rig = self.rig();
             let roots: Vec<usize> = (0..rig.nodes.len())
                 .filter(|&at| rig.nodes[at].parent.is_none())
                 .collect();
+            let name = (self.project.as_ref())
+                .and_then(|dir| dir.file_name())
+                .map(|name| name.to_string_lossy().into_owned());
+            let named = |op: &String| match &name {
+                Some(name) => op.replace(name.as_str(), PROJECT),
+                None => op.clone(),
+            };
 
             (roots.iter())
                 .map(|root| {
                     let mut ops: Vec<String> = (rig.ops.iter())
                         .filter(|(at, _)| at == root)
-                        .map(|(_, op)| op.clone())
+                        .map(|(_, op)| named(op))
                         .collect();
                     ops.sort();
                     ops
@@ -1537,6 +1622,8 @@ mod bench {
     const SURVEY: &str = "проверка окружения";
     /// Поток чтения прошлого сеанса.
     const SESSION_READ: &str = "чтение сеанса";
+    /// Поток поиска сохранённого после сбоя.
+    const RESCUE: &str = "поиск спасённого";
 
     /// Проверка окружения с командой чата `claude`, где есть только программы `present` и
     /// грамматики; серверов, которые ставит редактор, нет.
@@ -2354,13 +2441,13 @@ mod bench {
                 .project(&[("a.txt", "один\nдва")])
                 .session(place)
                 .build(Order::Forward);
-            let session = h.view::<crate::project::session::Session>();
+            let session = h.view::<crate::session::state::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
         }
 
         #[test]
         fn scene_places_a_closed_file_and_checks_the_tools() {
-            let (_, placement) = crate::project::places::places(b"place 1.0-1.2;0.0;0;0; /a")
+            let (_, placement) = crate::session::places::places(b"place 1.0-1.2;0.0;0;0; /a")
                 .pop()
                 .expect("место");
             let h = Scene::new()
@@ -2369,7 +2456,7 @@ mod bench {
                 .project(&[("a.txt", "один\nдва")])
                 .placement("a.txt", placement)
                 .build(Order::Forward);
-            let session = h.view::<crate::project::session::Session>();
+            let session = h.view::<crate::session::state::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
             let needs = h
                 .view::<crate::chrome::need::Need>()
