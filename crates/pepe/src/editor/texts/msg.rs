@@ -101,6 +101,21 @@ pub(crate) enum TextsMsg {
         record: bool,
         row: Option<usize>,
     },
+    /// Ctrl+C, Ctrl+X, Ctrl+V показанного текста: обмен с буфером `Board`. Отказ: текста нет,
+    /// вырезание и вставка в текст, который не правится (с причиной в строке статуса).
+    Exchange(Exchange),
+    /// Перенос строк показанного текста - противоположный нынешнему. Отказ: текста нет.
+    Wrap,
+    /// Ответ `Board`: записано, прочитано или отказ.
+    Answered(Ticket, crate::app::Answer),
+}
+
+/// Обмен с буфером: копия, вырезание (выделения, без него - строк курсоров), вставка.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Exchange {
+    Copy,
+    Cut,
+    Paste,
 }
 
 impl TextsMsg {
@@ -302,8 +317,8 @@ impl TextsState {
 }
 
 impl Message for TextsMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(TextsMsg::Answered(ticket, answer))
     }
 }
 

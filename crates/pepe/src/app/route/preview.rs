@@ -78,7 +78,7 @@ impl App {
     /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
     pub(crate) fn preview_release(&mut self) {
         if let Some(url) = self.parts.viewers.preview_released() {
-            self.open_url(&url);
+            self.send(crate::infra::url::open(&url));
         }
     }
 
@@ -87,19 +87,5 @@ impl App {
         if self.parts.viewers.preview_leave() {
             self.redraw();
         }
-    }
-
-    /// Ctrl+C после нажатия в предпросмотре: выделенный в нём текст - в буфер обмена. `false` -
-    /// Ctrl+C не о предпросмотре.
-    pub(crate) fn preview_copy(&mut self) -> bool {
-        if !self.parts.viewers.preview_focused() {
-            return false;
-        }
-        let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.parts.board.copy(text);
-        }
-
-        true
     }
 }

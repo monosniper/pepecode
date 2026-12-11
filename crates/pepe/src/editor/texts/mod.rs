@@ -14,7 +14,7 @@ use pepe_core::{Change, Command, Cursor, Editor, Encoding, Inlay};
 use pepe_ui::keys::{Act, Context};
 use pepe_ui::paint::DocBlock;
 
-use crate::app::ask::By;
+use crate::app::ask::{By, Pending};
 use crate::app::{Cx, Fact, Fx};
 use crate::chrome::popup::msg::{Anchor, MenuView, PopupMsg};
 use crate::editor::scroll::Scroller;
@@ -24,6 +24,7 @@ use crate::lang::syntax::Language;
 use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter, Shape};
 use view::rendered;
 
+mod clip;
 mod edit;
 pub(crate) mod msg;
 mod open;
@@ -77,6 +78,11 @@ pub(crate) struct Texts {
     held: HashMap<PathBuf, By>,
     /// Тексты с докблоками (`Blocks`): показаны ли они исходным текстом - для меню текста.
     docs: HashMap<PathBuf, bool>,
+    /// Вопросы `Board`: что сделать с ответом.
+    asked: Pending<clip::Clip>,
+    /// Текст, открытый предпросмотром поиска по проекту последним: его строки переносятся по
+    /// ширине области предпросмотра.
+    peek: Option<PathBuf>,
 }
 
 /// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
@@ -110,6 +116,8 @@ impl Default for Texts {
             covered: false,
             held: HashMap::new(),
             docs: HashMap::new(),
+            asked: Pending::default(),
+            peek: None,
         }
     }
 }
@@ -206,7 +214,13 @@ impl Texts {
     /// Файл текста `from` переехал в `to`: текст, прокрутка, которая его листала, и показ идут
     /// за ним; `Edited` нового пути - разрывом (язык нового пути).
     pub(crate) fn retarget(&mut self, from: &Path, to: PathBuf, fx: &mut Fx<Self>) {
-        for path in [&mut self.scroll_target, &mut self.shown, &mut self.other] {
+        let paths = [
+            &mut self.scroll_target,
+            &mut self.shown,
+            &mut self.other,
+            &mut self.peek,
+        ];
+        for path in paths {
             if path.as_deref() == Some(from) {
                 *path = Some(to.clone());
             }
@@ -259,24 +273,6 @@ impl Texts {
 
     pub(crate) fn any_dirty(&self) -> bool {
         self.iter().any(Editor::is_dirty)
-    }
-
-    /// Строки кода мест `places` из открытых текстов; `None` - файл не открыт или строки в нём
-    /// нет.
-    pub(crate) fn known_lines(
-        &self,
-        places: &[(PathBuf, pepe_core::Cursor)],
-    ) -> Vec<Option<String>> {
-        (places.iter())
-            .map(|(file, place)| {
-                let buffer = self.get(file)?.buffer();
-                (place.line < buffer.line_count()).then(|| {
-                    buffer
-                        .line(place.line, 0..buffer.line_len(place.line))
-                        .into_owned()
-                })
-            })
-            .collect()
     }
 }
 
@@ -347,6 +343,9 @@ impl Texts {
         self.told.remove(path);
         self.held.remove(path);
         self.docs.remove(path);
+        if self.peek.as_deref() == Some(path) {
+            self.peek = None;
+        }
         let dir = path.parent();
         let dir_still_open = self
             .iter()

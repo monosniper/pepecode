@@ -1,13 +1,11 @@
 //! Маршрутизация к строке ввода: открытие, набор, выбор, поиск в файле и замена.
 
-use crate::chrome::notice::msg::NoticeMsg;
 use pepe_ui::keys::{Act, Context, Mods};
 
 use crate::search::msg::SearchMsg;
 use crate::search::prompt::msg::{PromptKind, PromptMsg};
 use crate::{
     app::{App, command},
-    editor::keys::{CLIPBOARD_BUSY, Exchange, exchange},
     keymap::msg::Press,
     search::prompt::{
         Line,
@@ -85,39 +83,11 @@ impl App {
             PromptStep::Dismiss => self.dismiss(),
             PromptStep::SelectFound => self.send(SearchMsg::SelectFound),
             PromptStep::Submit(shift) => self.submit(shift),
-            PromptStep::Jump(_) => {}
-            PromptStep::Copy(cut, text) => self.copy_typed(cut, text),
-            PromptStep::Paste(id) => self.paste_typed(id),
+            // Буфер обмена спрашивает сама строка.
+            PromptStep::Jump(_) | PromptStep::Copy(..) | PromptStep::Paste(_) => {}
         }
 
         true
-    }
-
-    /// Ctrl+C или Ctrl+X (`cut`) в поле строки ввода с выделенным `text`.
-    fn copy_typed(&mut self, cut: bool, text: Option<String>) {
-        let letter = if cut { 'x' } else { 'c' };
-        match exchange(letter, self.parts.board.busy(), text.is_some()) {
-            Exchange::Busy => return self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
-            Exchange::Copy { cut } if let (Some(text), true) = (text, self.parts.board.ready()) => {
-                self.parts.board.copy_selected(text);
-                if cut {
-                    self.parts.prompt.cut_typed();
-                    self.refresh();
-                }
-            }
-            _ => {}
-        }
-        self.redraw();
-    }
-
-    /// Ctrl+V в поле строки ввода `id`.
-    fn paste_typed(&mut self, id: u64) {
-        if self.parts.board.busy() {
-            return self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into()));
-        }
-        self.parts
-            .board
-            .ask_paste(crate::app::PasteTarget::Prompt(id));
     }
 
     /// Переключатель поиска сменился: поиск в файле - у `Search`, по проекту идёт заново.

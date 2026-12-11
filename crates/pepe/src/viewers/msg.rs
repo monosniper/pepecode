@@ -59,7 +59,9 @@ pub(crate) enum ViewersMsg {
         done: Result<PathBuf, String>,
         next: String,
     },
-    /// Ответ `Need` о недостающей программе.
+    /// Ctrl+C у предпросмотра Markdown с клавишами: выделенное в нём - в буфер обмена.
+    Copy,
+    /// Ответ `Need` о недостающей программе или `Board` о копии.
     Answered(Ticket, crate::app::Answer),
 }
 

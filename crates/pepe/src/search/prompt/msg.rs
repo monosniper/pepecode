@@ -40,11 +40,13 @@ pub(crate) enum PromptMsg {
     KeysTo { field: bool },
     /// Поле замены строки поиска открыто или закрыто; спросившему - `Typing` с `with`.
     ToggleReplace,
+    /// Ответ `Board`: копия или вставка в поле строки.
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for PromptMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(PromptMsg::Answered(ticket, answer))
     }
 }
 

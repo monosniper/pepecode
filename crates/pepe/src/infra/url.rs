@@ -1,4 +1,16 @@
-//! Ссылки в тексте: адреса `http://`, `https://`, `file://` в строке.
+//! Ссылки в тексте: адреса `http://`, `https://`, `file://` в строке; открытие ссылки.
+
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::text::Phrase;
+
+/// Ссылка `url` - программе по умолчанию, не дожидаясь её: строка статуса - "открывается" или
+/// ошибка.
+pub(crate) fn open(url: &str) -> NoticeMsg {
+    match crate::platform::open(std::ffi::OsStr::new(url)) {
+        Ok(()) => NoticeMsg::Show(Phrase::Opening(&url).to_string()),
+        Err(error) => NoticeMsg::Fail(error),
+    }
+}
 
 /// Начала ссылок.
 const SCHEMES: [&str; 3] = ["https://", "http://", "file://"];

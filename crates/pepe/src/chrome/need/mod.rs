@@ -111,6 +111,8 @@ pub(crate) struct Need {
     installing: HashMap<Ticket, (Lack, Wait)>,
     /// Языки открытых текстов - копия `Opened`/`Closed`/`Moved`/`Resynced`.
     languages: HashMap<PathBuf, Language>,
+    /// Копии в буфер обмена, ждущие ответа `Board`: что написать, когда скопировано.
+    copying: Pending<Option<String>>,
 }
 
 impl Default for Need {
@@ -125,6 +127,7 @@ impl Default for Need {
             asking: Pending::default(),
             installing: HashMap::new(),
             languages: HashMap::new(),
+            copying: Pending::default(),
         }
     }
 }

@@ -6,7 +6,7 @@ use crate::paint::{self, Target, drawn};
 use crate::text::{Text, t};
 
 /// Меню действий текста: клавиша пункта - из раскладки (после переопределения - новая), пункт,
-/// который сейчас не сработает (буфера обмена нет), серый.
+/// который сейчас не сработает (буфер обмена занят чтением), серый.
 #[test]
 fn action_menu_rows_take_keys_from_the_keymap_and_grey_what_would_not_work() {
     let (_dir, mut app, _events) = project(1400, &["a.txt"], &["a.txt"], "one two\n");
@@ -20,6 +20,7 @@ fn action_menu_rows_take_keys_from_the_keymap_and_grey_what_would_not_work() {
         scroll: ScrollAfter::Stay,
     };
     app.send(all);
+    crate::app::tests::press(&mut app, "Ctrl+V");
     crate::app::tests::right_click(&mut app, paint::Zone::Pane, Target::Text);
     let (_, list) = frame(&mut app);
     assert!(

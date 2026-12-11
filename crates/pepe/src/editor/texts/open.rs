@@ -38,6 +38,7 @@ impl Texts {
         if !how.peek {
             fx.to(PanesMsg::Focus(Keys::Editor));
         }
+        self.peek = how.peek.then(|| path.clone());
         for (other, opening) in &mut self.opening {
             if *other != path {
                 (opening.at, opening.how.aside) = (None, false);
@@ -457,6 +458,9 @@ impl crate::app::Component for Texts {
                 }
                 self.drop_peek(&under, fx);
             }
+            TextsMsg::Exchange(exchange) => self.exchange(exchange, cx, fx),
+            TextsMsg::Wrap => self.flip_wrap(cx, fx),
+            TextsMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
         }
     }
 
@@ -471,7 +475,11 @@ impl crate::app::Component for Texts {
                 self.covered = *covered;
                 self.shown_changed(path, other, cx, fx);
             }
-            Fact::Reset(part) => self.held.retain(|_, by| !by.is(*part)),
+            Fact::Frame => self.lay(cx, fx),
+            Fact::Reset(part) => {
+                self.held.retain(|_, by| !by.is(*part));
+                self.asked.forget(*part);
+            }
             _ => {}
         }
     }
@@ -494,8 +502,8 @@ impl crate::app::Component for Texts {
             .fold(Layers::default(), |all, (_, layer)| all.with(layer))
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.asked.waits_on(part)
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -512,9 +520,11 @@ impl crate::app::Component for Texts {
         fx.redraw();
     }
 
-    /// Доезды прокрутки останавливаются, открытия забываются; тексты с отменой остаются.
+    /// Доезды прокрутки останавливаются, открытия и вопросы `Board` забываются; тексты с
+    /// отменой остаются.
     fn reset_after_panic(&mut self) {
         (self.scroll_target, self.fade_due) = (None, None);
+        (self.asked, self.peek) = (Default::default(), None);
         self.opening.clear();
         self.rescued.clear();
         (self.fresh, self.reveal) = (None, None);

@@ -230,7 +230,7 @@ impl App {
         };
         let cursor = editor.cursor();
         if let Some((_, address)) = link_at(&editor.buffer().snapshot(), cursor) {
-            return self.open_url(&address);
+            return self.send(crate::infra::url::open(&address));
         }
         let (buffer, file) = (editor.buffer(), editor.buffer().path());
         let namespace = (Language::of(file) == Some(Language::Php))
@@ -250,7 +250,7 @@ impl App {
     /// переходом; блок остаётся оформленным.
     pub(crate) fn open_link(&mut self, index: usize) {
         match self.link_goal(index) {
-            Some(LinkTarget::Page(url)) => self.open_url(&url),
+            Some(LinkTarget::Page(url)) => self.send(crate::infra::url::open(&url)),
             Some(LinkTarget::Code(from)) => {
                 let scale = derive::sheet(
                     &self.parts,
@@ -292,14 +292,6 @@ impl App {
         });
 
         Some(from.map_or(LinkTarget::Lost, LinkTarget::Code))
-    }
-
-    /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
-    pub(crate) fn open_url(&mut self, url: &str) {
-        match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.send(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
-            Err(error) => self.send(NoticeMsg::Fail(error)),
-        }
     }
 }
 

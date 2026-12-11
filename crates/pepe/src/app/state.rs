@@ -2,7 +2,6 @@
 
 use std::{error::Error, path::PathBuf};
 
-use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
@@ -22,19 +21,6 @@ pub(crate) const EMPTY: paint::Input = paint::Input {
     selection: None,
 };
 pub(crate) type Outcome = Result<(), Box<dyn Error>>;
-/// Файл, состояние текста, курсор и выделение: место, в которое просили вставить текст.
-pub(crate) type Place = (PathBuf, u64, Cursor, Option<(Cursor, Cursor)>);
-
-/// Кто просил вставку из буфера обмена.
-#[derive(Debug, PartialEq)]
-pub(crate) enum PasteTarget {
-    /// Редактор: место, куда легла бы вставка.
-    Editor(Place),
-    /// Строка ввода с этим номером.
-    Prompt(u64),
-    /// Поле поиска вкладки "Клавиши".
-    Keys,
-}
 
 pub(crate) struct App {
     /// Компоненты. Стоят раньше окна: поток буфера обмена останавливается до закрытия дисплея и

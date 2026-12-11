@@ -5,7 +5,14 @@ use pepe_ui::keys::{Act, Mods};
 
 use super::msg::PromptKind;
 use super::{Prompt, asked};
-use crate::app::Fx;
+use crate::app::ask::Ticket;
+use crate::app::{Answer, Fx};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
+};
+use crate::text::{Text, t};
 use crate::{editor::input_field::KeyOutcome, paint::SearchToggle};
 
 /// Что делать после клавиши в строке ввода.
@@ -27,8 +34,17 @@ pub(crate) enum PromptStep {
     Submit(bool),
     /// Шаг по вхождениям поиска в файле.
     Jump(isize),
-    /// Ctrl+C или Ctrl+X (`true`) в поле: выделенное поля.
+    /// Ctrl+C или Ctrl+X (`true`) в поле: выделенное поля - в буфер (`Board` спрашивает сама
+    /// строка, наружу шаг не выходит).
     Copy(bool, Option<String>),
+    /// Ctrl+V в поле строки с номером: чтение буфера (так же).
+    Paste(u64),
+}
+
+/// Вопрос `Board` о поле строки ввода с номером `id`.
+#[derive(Debug)]
+pub(super) enum Clip {
+    Copy { id: u64, cut: bool },
     Paste(u64),
 }
 
@@ -48,9 +64,71 @@ impl Prompt {
     /// Клавиша при открытой строке ввода; у строки по вопросу набор, Enter, поле замены и
     /// закрытие - ответом спросившему.
     pub(crate) fn prompt_key(&mut self, pressed: PromptKey, fx: &mut Fx<Self>) -> PromptStep {
-        let step = self.step(pressed);
+        let step = match self.step(pressed) {
+            PromptStep::Copy(cut, Some(text)) => self.copy_field(cut, text, fx),
+            PromptStep::Copy(_, None) => PromptStep::Redraw,
+            PromptStep::Paste(id) => self.paste_field(id, fx),
+            step => step,
+        };
 
         self.answer_step(step, fx)
+    }
+
+    /// Выделенное `text` поля открытой строки - в буфер (`cut` - стирается после записи).
+    fn copy_field(&mut self, cut: bool, text: String, fx: &mut Fx<Self>) -> PromptStep {
+        let Some(id) = self.line.as_ref().map(|line| line.id) else {
+            return PromptStep::Nothing;
+        };
+        let (ticket, asker) = fx.ask::<Board>();
+        self.clips.wait(ticket, Clip::Copy { id, cut });
+        let lines = false;
+        fx.to(BoardMsg::Copy { text, lines, asker });
+
+        PromptStep::Redraw
+    }
+
+    /// Ctrl+V в поле строки `id`: чтение буфера.
+    fn paste_field(&mut self, id: u64, fx: &mut Fx<Self>) -> PromptStep {
+        let (ticket, asker) = fx.ask::<Board>();
+        self.clips.wait(ticket, Clip::Paste(id));
+        fx.to(BoardMsg::Paste { asker });
+
+        PromptStep::Redraw
+    }
+
+    /// Ответ `Board`: отказ - "буфер занят"; вырезанное стирается после `Copied`, прочитанное
+    /// встаёт в поле, если строка та же; набор сменился - как от клавиши.
+    pub(super) fn clipped(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let (Answer::Board(answer), Some(clip)) = (answer, self.clips.take(ticket)) else {
+            return;
+        };
+        let same = |prompt: &Prompt, id| prompt.line.as_ref().is_some_and(|line| line.id == id);
+        let typed = match (*answer, clip) {
+            (BoardAnswer::Refused, _) => {
+                return fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into()));
+            }
+            (BoardAnswer::Copied, Clip::Copy { id, cut: true }) if same(self, id) => {
+                self.cut_typed();
+                true
+            }
+            (
+                BoardAnswer::Pasted {
+                    text: Some(text), ..
+                },
+                Clip::Paste(id),
+            ) => self.paste_typed(id, &text),
+            _ => false,
+        };
+        if !typed {
+            return;
+        }
+        if self.answer_step(PromptStep::Refresh, fx) == PromptStep::Refresh {
+            // мост: Т12а
+            fx.legacy("набор строки старого пути", |app| {
+                app.refresh()
+            });
+        }
+        fx.redraw();
     }
 
     /// Шаг клавиши при открытой строке ввода.

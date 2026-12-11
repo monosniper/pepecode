@@ -10,8 +10,8 @@ use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::{MenuKey, PopupMsg},
     config::msg::ConfigMsg,
-    editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
-    editor::texts::msg::{On, ScrollAfter, TextsMsg},
+    editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
+    editor::texts::msg::{Exchange, On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
@@ -22,6 +22,7 @@ use crate::{
     search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
+    viewers::msg::ViewersMsg,
 };
 
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
@@ -394,11 +395,11 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::FindProject
             | Act::ReplaceProject
             | Act::ViewPreview
-            | Act::PanelFiles
-            | Act::PathCopy
-            | Act::PathCopyFromRoot
-            | Act::PathCopyName,
+            | Act::PanelFiles,
         ) => old(None, press, layers, fx),
+        Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
+        Some(Act::PathCopyFromRoot) => copy_path(PathForm::FromRoot, fx),
+        Some(Act::PathCopyName) => copy_path(PathForm::Name, fx),
         _ => false,
     }
 }
@@ -449,9 +450,11 @@ fn opening(press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 /// Дерево: действия с файлами - `Files` (не при списке найденного), остальное - старый путь.
 fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
+    use Act::{PathCopy, PathCopyFromRoot, PathCopyName};
     match press.act {
         Some(
-            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo),
+            act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo
+            | PathCopy | PathCopyFromRoot | PathCopyName),
         ) if !layers.has(Layer::PromptList) => {
             // Удержание Delete не считается вторым нажатием.
             if !(press.repeat && act == TreeDelete) {
@@ -467,6 +470,11 @@ fn tree(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keyma
 fn viewer(press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     match press.act {
         None | Some(Act::CommonCancel) => false,
+        Some(Act::EditCopy) if press.held(Mods::SHIFT) => false,
+        Some(Act::EditCopy) => {
+            fx.to(ViewersMsg::Copy);
+            true
+        }
         Some(_) => old(Some(Layer::Viewer), press, below, fx),
     }
 }
@@ -479,6 +487,13 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     let (ctrl, shift) = (press.held(Mods::CTRL), press.held(Mods::SHIFT));
     let command = match press.act {
         Some(Act::ViewWrap) if ctrl || shift => return true,
+        Some(Act::ViewWrap) => {
+            fx.to(TextsMsg::Wrap);
+            return true;
+        }
+        Some(Act::EditCopy) => return exchange(Exchange::Copy, fx),
+        Some(Act::EditCut) => return exchange(Exchange::Cut, fx),
+        Some(Act::EditPaste) => return exchange(Exchange::Paste, fx),
         Some(Act::FindNext) => return jump(1, fx),
         Some(Act::FindPrev) => return jump(-1, fx),
         Some(Act::CodeNextChange) => return change(1, fx),
@@ -527,11 +542,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 8] = [
-    Act::EditCopy,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::ViewWrap,
+const EDITOR_OLD: [Act; 4] = [
     Act::CodeDefinition,
     Act::CodeImplementation,
     Act::CodeUsages,
@@ -544,6 +555,18 @@ const REPEATLESS: [Act; 3] = [
     Act::CodeImplementation,
     Act::CodeUsages,
 ];
+
+fn exchange(exchange: Exchange, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(TextsMsg::Exchange(exchange));
+
+    true
+}
+
+fn copy_path(form: PathForm, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PanesMsg::CopyPath(form));
+
+    true
+}
 
 /// Шаг по истории переходов назад (`backward`) или вперёд.
 fn walk(backward: bool, fx: &mut Fx<Keymap>) -> bool {

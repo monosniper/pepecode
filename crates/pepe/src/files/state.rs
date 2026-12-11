@@ -13,6 +13,11 @@ use pepe_core::{Entry, Tree};
 use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply};
 use crate::chrome::popup::msg::{MenuView, PopupMsg};
 use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
+};
+use crate::editor::panes::msg::PathForm;
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
 use crate::files::file_ops::{
@@ -25,6 +30,7 @@ use crate::infra::guard::NOTICE;
 use crate::layout::msg::LayoutMsg;
 use crate::paint::HeadSpot;
 use crate::platform::Watcher;
+use crate::text::{Phrase, Text, t};
 use pepe_ui::keys::{Act, Context};
 
 #[derive(Debug)]
@@ -49,6 +55,8 @@ pub(crate) struct Files {
     reads: u64,
     /// Меню строк, ждущие ответа, есть ли что вставить: файл ли строка и точка меню.
     pub(super) asked: Pending<(bool, (f64, f64))>,
+    /// Пути отмеченных строк, ждущие записи в буфер обмена: строкой статуса, когда записаны.
+    copying: Pending<String>,
 }
 
 impl Default for Files {
@@ -64,20 +72,12 @@ impl Default for Files {
             listing: HashMap::new(),
             reads: 0,
             asked: Pending::default(),
+            copying: Pending::default(),
         }
     }
 }
 
 impl Files {
-    pub(crate) fn tree(&self) -> &Tree {
-        &self.tree
-    }
-
-    /// Путь, показанный в дереве по просьбе: его строка видна выбранной без фокуса панели.
-    pub(crate) fn found(&self) -> Option<&Path> {
-        self.found.as_deref()
-    }
-
     /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за
     /// корнем и его `.git` (коммит, переключение ветки, индекс).
     pub(crate) fn open_project(&mut self, root: PathBuf) {
@@ -110,12 +110,6 @@ impl Files {
         self.scroller.animate(now, |lines| tree.scroll(lines, page))
     }
 
-    /// Ждущие раскрытия каталоги и путь, к которому прокрутится дерево.
-    #[cfg(test)]
-    pub(crate) fn pending(&self) -> (&HashSet<PathBuf>, Option<&Path>) {
-        (&self.unfold, self.seek.as_deref())
-    }
-
     /// Ctrl+A в панели: выделены все строки.
     pub(crate) fn mark_all(&mut self) {
         self.tree.mark_all();
@@ -125,17 +119,6 @@ impl Files {
     fn select_for_action(&mut self, row: usize) {
         if !self.tree.is_marked(row) {
             self.tree.select(row);
-        }
-    }
-
-    pub(crate) fn has_project(&self) -> bool {
-        !self.tree().root().as_os_str().is_empty()
-    }
-    /// Заголовок окна: имя каталога проекта.
-    pub(crate) fn title(&self) -> String {
-        match self.tree().root().file_name() {
-            Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
-            None => "PepeCode".into(),
         }
     }
 }
@@ -347,6 +330,7 @@ impl crate::app::Component for Files {
                 self.tree.choose_all(paths);
                 fx.redraw();
             }
+            FilesMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
             FilesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
@@ -356,7 +340,10 @@ impl crate::app::Component for Files {
     /// дерево перечитывается.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+                self.copying.forget(*part);
+            }
             // Всё на диске могло смениться (ветка): корень и раскрытые каталоги - заново.
             Fact::Resync if self.has_project() => {
                 let open = (self.tree.nodes().iter()).filter(|node| node.open);
@@ -397,7 +384,7 @@ impl crate::app::Component for Files {
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.asked.waits_on(part)
+        self.asked.waits_on(part) || self.copying.waits_on(part)
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -428,7 +415,7 @@ impl crate::app::Component for Files {
     fn reset_after_panic(&mut self) {
         (self.drag, self.seek) = (None, None);
         self.listing.clear();
-        self.asked = Pending::default();
+        (self.asked, self.copying) = (Pending::default(), Pending::default());
     }
 }
 
@@ -504,8 +491,41 @@ impl Files {
             Act::EditUndo | Act::EditRedo => fx.to(FileOpsMsg::Undo {
                 back: act == Act::EditUndo,
             }),
-            _ => {}
+            act => {
+                if let Some(form) = PathForm::of_act(act) {
+                    self.copy_marked(form, fx);
+                }
+            }
         }
+    }
+
+    /// Ответ `Board` о копии путей: записано - "скопировано", отказ - "буфер занят".
+    fn copied(&mut self, ticket: Ticket, answer: BoardAnswer, fx: &mut Fx<Self>) {
+        let Some(copied) = self.copying.take(ticket) else {
+            return;
+        };
+        match answer {
+            BoardAnswer::Copied => {
+                fx.to(NoticeMsg::Done(Phrase::CopiedText(&copied).to_string()));
+            }
+            BoardAnswer::Refused => fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into())),
+            BoardAnswer::Pasted { .. } => {}
+        }
+    }
+
+    /// Пути отмеченных строк в виде `form` - в буфер обмена, по строке на путь.
+    fn copy_marked(&mut self, form: PathForm, fx: &mut Fx<Self>) {
+        let root = self.tree.root();
+        let lines: Vec<String> = (self.tree.marked().iter())
+            .map(|node| form.of(&node.path, root))
+            .collect();
+        if lines.is_empty() {
+            return;
+        }
+        let (ticket, asker) = fx.ask::<Board>();
+        self.copying.wait(ticket, lines.join(", "));
+        let (text, lines) = (lines.join("\n"), false);
+        fx.to(BoardMsg::Copy { text, lines, asker });
     }
 
     /// Новый файл или папка (`folder`) под выбранным каталогом (каталогом выбранного файла,

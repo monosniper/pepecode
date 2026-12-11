@@ -1,6 +1,4 @@
-//! Маршрутизация команд редактору: правка, прокрутка, переходы, перенос строк, раскладка, поле ввода.
-
-use std::path::Path;
+//! Маршрутизация команд редактору: правка, прокрутка, переходы, раскладка, поле ввода.
 
 use pepe_core::{Command, Editor};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -78,42 +76,6 @@ impl App {
         self.acted();
         let record = self.records();
         self.send(PanesMsg::Switch { pick, record });
-    }
-}
-
-impl App {
-    /// Перед кадром: строки вкладки `index` переносятся по ширине области `width`, если перенос
-    /// у неё включён, иначе не переносятся.
-    pub(crate) fn lay_wrap(&mut self, index: usize, width: usize, scale: f32) {
-        let Some(editor) = self.parts.texts.at(self.parts.panes.get(index)) else {
-            return;
-        };
-        let on =
-            (self.parts.texts).wraps(editor.buffer().path(), self.parts.config.settings().wrap);
-        // Ячейка справа остаётся курсору в конце ряда.
-        let columns = match on {
-            true => (self.painter.text_columns(width, scale, editor) as usize - 1).max(1),
-            false => 0,
-        };
-        if editor.wrap_width() != columns {
-            self.parts
-                .texts
-                .apply(self.parts.panes.get(index), Command::Wrap(columns));
-        }
-    }
-
-    /// Перенос строк показанной вкладки включается или выключается; помнится в сеансе.
-    pub(crate) fn toggle_wrap(&mut self) {
-        let Some(path) = self.parts.panes.shown().map(Path::to_owned) else {
-            return;
-        };
-        let on = self
-            .parts
-            .texts
-            .wraps(&path, self.parts.config.settings().wrap);
-        self.parts.texts.set_wrap(path, !on);
-        self.parts.session.touch();
-        self.redraw();
     }
 }
 
