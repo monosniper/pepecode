@@ -48,11 +48,11 @@ impl App {
         let writing = self.parts.disk.own_writes(now, OWN);
         let mut sorted = sort_out(changes, |path| writing.contains(path));
         sorted.scope |= lost;
-        let declared: Vec<PathBuf> = match lost {
-            true => self.parts.nav.declared_files(),
-            false => sorted.tabs.clone(),
-        };
-        self.forget_hierarchy(declared.iter().map(PathBuf::as_path));
+        let changed = &sorted.tabs;
+        self.within(
+            |parts| &mut parts.nav,
+            |nav, fx| nav.disk_changed(changed, lost, fx),
+        );
         self.invalidate(&sorted, lost);
         self.send(crate::vcs::msg::VcsMsg::Stale { heads: false });
         if !lost {

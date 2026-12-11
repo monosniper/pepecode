@@ -27,6 +27,26 @@ use crate::{
 };
 
 impl App {
+    /// Спрашивает у языкового сервера варианты дополнения в месте курсора; ответ приходит
+    /// событием `Reply`. Прежний вопрос о дополнении забывается. `false` - сервер не готов
+    /// ответить: не запущен или не начал работу. Индексация вопросу не мешает: PHPantom
+    /// отвечает и во время полной индексации проекта, а она идёт минутами.
+    pub(crate) fn ask_completion(&mut self) -> bool {
+        let Some(editor) = self.parts.texts.shown() else {
+            return false;
+        };
+        let Some(language) = crate::frame::derive::language(&self.parts, self.parts.panes.active())
+        else {
+            return false;
+        };
+        let kind = crate::lsp::msg::Kind::Complete;
+        let question = crate::lsp::msg::Question::at(editor, language, kind, editor.cursor());
+
+        self.parts.lsp.put(question, editor.buffer(), false)
+    }
+}
+
+impl App {
     /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
     /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
     /// Скрытые вкладки ждут показа.

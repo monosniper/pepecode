@@ -7,8 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::Cursor;
-
 use crate::lsp::language_servers::Places;
 use crate::text::{Text, t};
 
@@ -16,7 +14,7 @@ pub(crate) mod hierarchy;
 pub(crate) mod links;
 pub(crate) mod marks;
 
-pub(crate) use hierarchy::{Step, types};
+pub(crate) use hierarchy::Step;
 
 /// Ответ перехода, которому некуда вести.
 pub(crate) const NOTHING: &str = t(Text::NothingFound);
@@ -24,15 +22,6 @@ pub(crate) const NOTHING: &str = t(Text::NothingFound);
 pub(crate) const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
 pub(crate) const JITTER: f64 = 4.0;
-
-/// Куда ведёт ссылка кадра: страница браузера, место имени кода в тексте докблока или
-/// никуда (имени в тексте блока нет).
-#[derive(Debug, PartialEq)]
-pub(crate) enum LinkTarget {
-    Page(String),
-    Code(Cursor),
-    Lost,
-}
 
 /// Ответ на вопрос об определении называет только строку `line` файла `file` под курсором:
 /// слово - само определение, переходить некуда, и спрашиваются его использования. Пустой
@@ -67,13 +56,9 @@ pub(crate) fn own_places(
     (own, hidden)
 }
 
-/// Стоит ли курсор на имени класса после `new`, возможно с пространством имён перед именем.
-pub(crate) fn constructs(editor: &pepe_core::Editor, cursor: Cursor) -> bool {
-    after_new(&editor.buffer().line(cursor.line, 0..cursor.column))
-}
-
-/// Кончается ли `before` словом `new` и именем класса после него.
-fn after_new(before: &str) -> bool {
+/// Кончается ли `before` (текст строки перед курсором) словом `new` и именем класса после
+/// него, возможно с пространством имён перед именем.
+pub(super) fn after_new(before: &str) -> bool {
     let name = |sign: char| pepe_core::is_word(sign) || sign == '\\';
     let head = before.trim_end_matches(name).trim_end().strip_suffix("new");
 
@@ -196,11 +181,6 @@ impl crate::lang::nav::Nav {
         self.defs.link = (found && pointed).then_some(place);
     }
 
-    /// Ответ на вопрос о местах `question`; `true` - на этот вопрос уже отвечали.
-    pub(crate) fn places_answered(&mut self, question: u64) -> bool {
-        std::mem::replace(&mut self.defs.answered, question) == question
-    }
-
     /// Под указателем с Ctrl ссылка `address` в тексте на месте `place`; `true` - ссылка сменилась.
     pub(crate) fn point_url(&mut self, place: LinkPlace, address: String) -> bool {
         self.defs.hovering = None;
@@ -247,14 +227,15 @@ pub(crate) struct Definitions {
     /// Адрес ссылки под указателем при зажатом Ctrl: `link` - её место.
     pub(crate) url: Option<String>,
     pub(crate) nav_hint: Option<NavHint>,
-    /// Последний вопрос о местах, ответ на который показан.
-    pub(crate) answered: u64,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::app::App;
+    use crate::editor::texts::msg::{On, ScrollAfter, TextsMsg};
+    use crate::lang::nav::msg::NavMsg;
+    use pepe_core::Cursor;
 
     #[test]
     fn only_a_definition_naming_its_own_line_turns_to_references() {
@@ -338,10 +319,16 @@ mod tests {
             .unwrap()
             .to_owned();
         app.parts.files.open_project(root);
+        crate::app::tests::opened(&mut app, 0);
         let cursor = Cursor { line: 1, column };
-        crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Place {
+        let command = pepe_core::Command::Place {
             cursor,
             select: false,
+        };
+        app.send(TextsMsg::Apply {
+            on: On::Shown,
+            command,
+            scroll: ScrollAfter::Stay,
         });
 
         app
@@ -350,7 +337,7 @@ mod tests {
     #[test]
     fn missing_namespace_dir_leaves_tree_and_tells_at_cursor() {
         let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
-        app.follow_link();
+        app.send(NavMsg::FollowLink);
         assert!(
             app.parts.files.tree().nodes().is_empty()
                 && app.parts.files.tree().selected().is_none()
@@ -377,7 +364,7 @@ mod tests {
     #[test]
     fn tip_goes_out_on_pointer_move_beyond_jitter() {
         let mut app = php_tab("<?php\nnamespace Nope;\n", 11);
-        app.follow_link();
+        app.send(NavMsg::FollowLink);
         let pointer = |x: f64| {
             let (at, pointed, held) = ((x, 10.0), None, false);
 
@@ -397,7 +384,7 @@ mod tests {
         let root = app.parts.files.tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
         assert_eq!(app.parts.layout.split().panel, 0.0);
-        app.follow_link();
+        app.send(NavMsg::FollowLink);
         let bots = root.join("Crm/Bots");
         let panel = app.parts.layout.split().panel;
         assert!(panel > 0.0 && app.parts.nav.defs.nav_hint.is_none());

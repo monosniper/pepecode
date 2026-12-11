@@ -19,6 +19,7 @@ use crate::{
     },
     frame::derive,
     lang::diag::msg::DiagMsg,
+    lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
     paint,
     paint::Zone,
@@ -118,7 +119,7 @@ impl App {
                 let how = How::jump(true, false);
                 self.send(TextsMsg::Open { path, at, how });
             }
-            self.follow_link();
+            self.send(NavMsg::FollowLink);
 
             return false;
         }
@@ -154,19 +155,8 @@ impl App {
 
     /// Знак у метода строки `line`: список методов родителя или наследников.
     fn method_sign_click(&mut self, line: usize) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let marks = self.parts.nav.marks(editor.buffer().path());
-        let mark = marks.and_then(|parsed| {
-            (parsed.method_marks.iter())
-                .find(|mark| mark.line == line)
-                .cloned()
-        });
-        if let Some(mark) = mark {
-            let at = self.below_pointer();
-            self.go_to_marked(mark, Some(at));
-        }
+        let at = Some(self.below_pointer());
+        self.send(NavMsg::MarkClick { line, at });
     }
 
     /// Знак у интерфейса или его метода на строке `line`: реализации; `false` - знака нет.
@@ -186,8 +176,12 @@ impl App {
             },
             ScrollAfter::Stay,
         );
-        let at = self.below_pointer();
-        self.define(Places::Implementation, Some(at));
+        let (method, at) = (Places::Implementation, Some(self.below_pointer()));
+        self.send(NavMsg::Define {
+            method,
+            at,
+            from: Some(cursor),
+        });
 
         true
     }

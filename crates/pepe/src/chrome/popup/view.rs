@@ -12,11 +12,6 @@ impl Popup {
         self.menu.as_ref()
     }
 
-    /// Скрытые виды мест в списке мест.
-    pub(crate) fn usages_hidden(&self) -> u8 {
-        self.usages_hidden
-    }
-
     /// Вид открытого окошка.
     pub(crate) fn modal(&self) -> Option<&Question> {
         self.modal.as_ref().map(|modal| &modal.question)

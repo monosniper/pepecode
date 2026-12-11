@@ -8,11 +8,11 @@ use std::{
     sync::Arc,
 };
 
-use lsp_types::SymbolKind;
 use pepe_core::Cursor;
 
-use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
+use super::hierarchy::{DEPTH, Hierarchy, Step, TypeKey};
 use crate::editor::texts::msg::Held;
+use crate::lang::nav::msg::Type;
 use crate::lang::syntax::follow::{self, moved_line};
 use crate::text::Phrase;
 
@@ -209,7 +209,7 @@ impl crate::lang::nav::Nav {
             Some(Some(types)) => types.as_slice(),
             _ => &[],
         };
-        for class in types.iter().filter(|class| class.kind == SymbolKind::CLASS) {
+        for class in types.iter().filter(|class| class.class) {
             for (line, name, meaning) in known.meanings((path, class), root, &mut steps) {
                 let (_, meanings) = lines.entry(line).or_insert_with(|| (name, Vec::new()));
                 meanings.push(meaning);
