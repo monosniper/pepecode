@@ -14,6 +14,12 @@ mod tests {
     /// Поток чтения файла настроек после сброса.
     const READ: &str = "чтение настроек";
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    /// - legacy("клавиша")
+    ///   - fact(Цикл, "Acted")
+    ///   - to(Цикл, Mouse, "Wheel")
+    ///     - to(Mouse, Setup, "Wheel")
     const TRACE_1: &str = r#"
 - legacy("клавиша")
   - to(Цикл, Panes, "Cover")
@@ -21,6 +27,18 @@ mod tests {
 - legacy("клавиша")
 "#;
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    /// - legacy("клавиша")
+    ///   - to(Keymap, Setup, "Key")
+    ///     - ..
+    /// - legacy("запись вкладок")
+    ///   - to(Config, Disk, "WriteSettings")
+    ///     - to(Disk, Busy, "Begin")
+    ///     - spawn(Disk, "запись настроек")
+    /// - legacy("применить настройки")
+    /// - legacy("сверка вкладки настроек")
+    /// - legacy("вкладки после настроек")
     const TRACE_2: &str = r#"
 - legacy("клавиша")
   - to(Цикл, Panes, "Cover")
@@ -40,11 +58,31 @@ mod tests {
   - legacy("вкладки после настроек")
 "#;
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    ///   - to(Keymap, Guard, "Save")
+    ///     - to(Guard, Texts, "Write")
+    ///       - to(Texts, Disk, "Write")
+    ///         - to(Disk, Busy, "Begin")
+    ///         - spawn(Disk, "запись файлов")
+    ///   - reply(Disk, "Stamp")
+    ///   - reply(Disk, "Written")
+    ///     - to(Disk, Busy, "End")
+    ///     - to(Disk, Texts, "Saved")
+    ///       - fact(Texts, "Saved")
+    ///         - spawn(Session, "восстановление")
+    ///         - paint(Config, "Settings")
+    ///         - fact(Config, "Configured")
+    ///     - to(Disk, Guard, "Written")
     const TRACE_3: &str = r#"
 - legacy("клавиша")
   - to(Цикл, Busy, "Start")
 "#;
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    ///   - to(Keymap, Setup, "Toggle")
+    ///     - ..
     const TRACE_4: &str = r#"
 - legacy("клавиша")
   - to(Цикл, Panes, "Cover")

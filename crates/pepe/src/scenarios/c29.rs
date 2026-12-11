@@ -8,6 +8,16 @@ mod tests {
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    ///   - fact(Цикл, "Acted")
+    /// - legacy("клавиша")
+    ///   - to(Цикл, Mouse, "Press")
+    ///     - to(Mouse, Panes, "Focus")
+    ///     - to(Mouse, Files, "Press")
+    /// - legacy("клавиша")
+    ///   - to(Цикл, Mouse, "Release")
+    ///     - ..
     const TRACE_1: &str = r#"
 - legacy("клавиша")
 - legacy("клавиша")
@@ -19,6 +29,19 @@ mod tests {
   - to(Files, Busy, "End")
 "#;
 
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("клавиша")
+    ///   - fact(Цикл, "Acted")
+    /// - legacy("клавиша")
+    ///   - to(Цикл, Mouse, "Press")
+    ///     - to(Mouse, Panes, "Focus")
+    ///     - to(Mouse, Files, "Press")
+    /// - legacy("клавиша")
+    /// - legacy("клавиша")
+    ///   - to(Цикл, Mouse, "Release")
+    ///     - to(Mouse, Files, "Release")
+    ///       - ..
+    /// - legacy("мигание")
     const TRACE_2: &str = r#"
 - legacy("клавиша")
 - legacy("клавиша")

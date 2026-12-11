@@ -246,7 +246,8 @@ impl Walker<'_> {
     }
 }
 
-/// К13: от `enum <X>Msg` в `*/msg.rs`, `type Answer` компонентов и `Fact` - замыкание типов.
+/// К13: от входа компонентов (`enum <X>Msg` в `*/msg.rs`, `type Msg`), `type Answer` компонентов и
+/// `Fact` - замыкание типов.
 pub fn check(ctx: &Ctx, found: &mut Found) {
     let mut w = Walker {
         ctx,
@@ -255,8 +256,28 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
     };
     let before = found.findings.len();
     let mut roots = 0;
+    // Вход компонента: `enum <X>Msg` в `*/msg.rs` и `type Msg` у `impl Component`, где бы ни лежал.
+    for (owner, index, e) in crate::leaves::msg_roots(ctx) {
+        let file = &ctx.model.files[index];
+        roots += 1;
+        let key = (Krate::Pepe, file.module.clone(), e.ident.to_string());
+        w.closure.insert(key.clone());
+        w.seen.insert(key);
+        let site = Site {
+            rel: &file.rel,
+            module: &file.module,
+            krate: Krate::Pepe,
+            generics: Vec::new(),
+            opaque: false,
+            asker: Some(owner.clone()),
+        };
+        for v in &e.variants {
+            for f in &v.fields {
+                w.ty(&f.ty, &site, found);
+            }
+        }
+    }
     for (_, file) in ctx.model.pepe() {
-        let msg = file.local.ends_with("msg.rs");
         walk(&file.ast.items, file.test, &mut |item, test| {
             if test {
                 return;
@@ -270,26 +291,6 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
                 asker: None,
             };
             match item {
-                Item::Enum(e) if msg && e.ident.to_string().ends_with("Msg") => {
-                    roots += 1;
-                    let owner = e.ident.to_string().trim_end_matches("Msg").to_string();
-                    w.closure
-                        .insert((Krate::Pepe, file.module.clone(), e.ident.to_string()));
-                    w.seen
-                        .insert((Krate::Pepe, file.module.clone(), e.ident.to_string()));
-                    for v in &e.variants {
-                        for f in &v.fields {
-                            w.ty(
-                                &f.ty,
-                                &Site {
-                                    asker: Some(owner.clone()),
-                                    ..site.clone()
-                                },
-                                found,
-                            );
-                        }
-                    }
-                }
                 Item::Enum(e)
                     if e.ident == "Fact"
                         && ctx
