@@ -23,9 +23,9 @@
 | `Append` | `path, text: String` (стенограмма) | Talk | C31 |
 | `Exchange` | `Exchange` | Keymap (клавиша; пункт меню текста - `KeymapMsg::Act` от `Popup`) | C33 |
 | `Write` | `Scope` (снимки текстов с правками из `scope` - `Editor::snapshot` и номер состояния -> `DiskMsg::Write`) | Guard | C4 |
-| `Saved` | `done: Vec<(PathBuf, u64)>, failed: Vec<PathBuf>` (записанные - `Command::Saved(state)`, `Fact::Saved`; отказы - ничего: вопрос о диске и знак вне кодировки - у `Disk`) | Disk | C4 |
+| `Saved` | `Vec<(PathBuf, u64)>` (записанные - `Command::Saved(state)`, `Fact::Saved`; отказы сюда не идут: вопрос о диске и знак вне кодировки - у `Disk`) | Disk | C4 |
 | `Reload` | `path, revision: u64, buffer: Buffer, force: bool` (прочитанное с диска заменяет текст: `!force` и ревизия другая - отброшено; `Command::Reload`, `Fact::Edited` с пустым `changes`) | Disk | C5, C6 |
-| `Hold` | `path, hold: bool` (путь под вопросом о диске: правка отклоняется, как `editable()`; снимает `Disk` ответом на вопрос, `Reload`, записью) | Disk | C4, C5, C6 |
+| `Hold` | `path, hold: bool, by: By` (путь под вопросом о диске: правка отклоняется, как `editable()`; снимает `Disk` ответом на вопрос, `Reload`, записью; `by` - обязательство перед `Disk`, снимается на его `Reset`) | Disk | C4, C5, C6 |
 | `Keep` | `asker: Asker<Texts>` -> ответ `PartAnswer::Part(Vec<u8>)` | Session | C20 |
 | `Resume` | `TextsResume { tabs, sides, shown, other, share, encodings, wraps }` (окно пустое - раскладку панелей `PanesMsg::Resume`) | Session | C20 |
 | `Slide` | `path, columns: f64` (сдвиг текста вбок) | Mouse | C28 |
@@ -53,4 +53,4 @@
 
 `History` (`Left`), `Disk` (`Write`, `Stamp`), `Guard` (`Save`, `Unsaved`), `Panes` (`Put`, `Focus`) - 4; службы: `Busy`, `Notice`, `Popup` (`Offer` - меню действий), `Board`. Ответы по `Asker<Texts>`: `Session`.
 Держит копию `Shown` от `Panes` (показанный путь, другая панель, `covered`) и пути под вопросом `Disk` (`Hold`) - правка отклоняется (вместе с `covered`, видом файла и стенограммой - нынешний `editable()`, 3.9).
-Слушает: `Shown` (копия; смена пути - доезд стоп, `Caret` нового), `Moved` (путь текста, затем правка с разрывом - новый `Doc`), `ProjectClosing` (все тексты закрываются, факт о каждом), `Configured` (перенос по умолчанию, кодировки), `Frame` (перенос, доезд прокрутки), `Reset(p)` (билеты, выданные `p`: вставка `Board`; `Reset(Search)` - тексты с меткой `peek` без правок закрываются, как `DropClean`, и открытие с `how.peek` отменяется; `Reset(Disk)` - все `Hold` сняты).
+Слушает: `Shown` (копия; смена пути - доезд стоп, `Caret` нового), `Moved` (путь текста, затем правка с разрывом - новый `Doc`), `ProjectClosing` (все тексты закрываются, факт о каждом), `Configured` (перенос по умолчанию, кодировки), `Frame` (перенос, доезд прокрутки), `Reset(p)` (билеты, выданные `p`: вставка `Board`; `Reset(Search)` - тексты с меткой `peek` без правок закрываются, как `DropClean`, и открытие с `how.peek` отменяется; `Reset(Disk)` - все `Hold` с `by` от `Disk` сняты).

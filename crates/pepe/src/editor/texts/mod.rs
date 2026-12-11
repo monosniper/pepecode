@@ -3,7 +3,7 @@
 //! тексты - копия его факта `Shown`.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     ops::{Index, IndexMut},
     path::{Path, PathBuf},
     sync::Arc,
@@ -13,10 +13,12 @@ use std::{
 use pepe_core::{Change, Command, Cursor, Editor, Encoding};
 use pepe_ui::keys::{Act, Context};
 
+use crate::app::ask::By;
 use crate::app::{Cx, Fact, Fx};
 use crate::chrome::popup::msg::{Anchor, MenuView, PopupMsg};
 use crate::editor::scroll::Scroller;
-use crate::guard::msg::GuardMsg;
+use crate::files::disk::msg::DiskMsg;
+use crate::guard::msg::{GuardMsg, Scope};
 use crate::lang::syntax::Language;
 use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter};
 
@@ -70,7 +72,7 @@ pub(crate) struct Texts {
     /// Основная область закрыта экраном настроек - копия `Shown.covered`.
     covered: bool,
     /// Пути под вопросом `Disk` о диске (`Hold`).
-    held: HashSet<PathBuf>,
+    held: HashMap<PathBuf, By>,
 }
 
 /// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
@@ -102,7 +104,7 @@ impl Default for Texts {
             languages: [true; Language::MODULES.len()],
             told: HashMap::new(),
             covered: false,
-            held: HashSet::new(),
+            held: HashMap::new(),
         }
     }
 }
@@ -286,6 +288,31 @@ impl Texts {
         }
     }
 
+    /// Снимки текстов с правками из `scope` (`None` - всех) - заданием записи `Disk`; пустой
+    /// список - тоже: итог придёт пустым.
+    fn write(&mut self, scope: Scope, fx: &mut Fx<Self>) {
+        let chosen = |editor: &Editor| {
+            (scope.as_ref())
+                .is_none_or(|paths| paths.iter().any(|path| editor.buffer().path() == path))
+        };
+        let jobs = self.dirty_snapshots(chosen);
+        fx.to(DiskMsg::Write { jobs });
+    }
+
+    /// Записаны состояния `done`: отметка записанного и `Saved` (`clean` - правок после снимка
+    /// нет); текст, закрытый за время записи, пропускается.
+    fn saved(&mut self, done: Vec<(PathBuf, u64)>, fx: &mut Fx<Self>) {
+        for (path, state) in done {
+            let Some(editor) = self.get_mut(&path) else {
+                continue;
+            };
+            editor.apply(Command::Saved(state));
+            let clean = !editor.is_dirty();
+            fx.fact(Fact::Saved { path, state, clean });
+        }
+        fx.redraw();
+    }
+
     /// Текст `path` закрыт, если открыт: факт `Closed`.
     fn close(&mut self, path: &Path, fx: &mut Fx<Self>) {
         let Some(closed) = self.remove(path) else {
@@ -358,7 +385,7 @@ impl Texts {
     /// вопросом о диске.
     fn edits(&self, path: &Path) -> bool {
         self.get(path).is_some()
-            && !self.held.contains(path)
+            && !self.held.contains_key(path)
             && !crate::chat::chats::is_script(path)
             && crate::viewers::ViewKind::of(path).edits_text()
     }
@@ -386,7 +413,7 @@ impl Texts {
         let text = self
             .get(&path)
             .is_some_and(|editor| editor.buffer().is_supported());
-        if !text || self.held.contains(&path) {
+        if !text || self.held.contains_key(&path) {
             return;
         }
         let lone = (self.get(&path)).is_some_and(|e| !e.has_selection() && e.caret_count() == 1);
@@ -449,6 +476,7 @@ mod tests {
             let hold = TextsMsg::Hold {
                 path: path.clone(),
                 hold: true,
+                by: h.by(Part::Disk),
             };
             h.send(Part::Disk, hold);
             let revision = h.view::<Texts>()[path.as_path()].buffer().revision();

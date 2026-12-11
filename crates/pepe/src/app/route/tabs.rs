@@ -64,25 +64,6 @@ impl App {
         });
     }
 
-    /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
-    /// записи вкладки остаются.
-    pub(crate) fn close_saved(&mut self, failed: bool) {
-        let closing = self.parts.guard.take_closing();
-        if failed {
-            return;
-        }
-        let (clean, dirty): (Vec<PathBuf>, Vec<PathBuf>) = closing.into_iter().partition(|path| {
-            self.parts
-                .panes
-                .index_of(path)
-                .is_some_and(|index| !self.parts.texts[&self.parts.panes[index]].is_dirty())
-        });
-        self.parts.guard.close_after(dirty);
-        if !clean.is_empty() {
-            self.send(TextsMsg::Drop(clean));
-        }
-    }
-
     /// Раскладывает вкладки по рядам под ширину окна и прокручивает ряды своей панели на `shift`;
     /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
     /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.

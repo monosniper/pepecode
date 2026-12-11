@@ -74,7 +74,11 @@ impl Lang {
             match self.docs.get(&doc.path) {
                 None => self.taken(doc, cx, fx),
                 Some(held) if held.doc.revision != doc.revision => self.edited(doc, &[], cx, fx),
-                Some(_) => {}
+                Some(_) => {
+                    self.docs
+                        .entry(doc.path.clone())
+                        .and_modify(|held| held.mark(doc.dirty));
+                }
             }
         }
     }

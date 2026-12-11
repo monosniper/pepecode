@@ -1,10 +1,17 @@
-//! Настройки: владелец действующих `Settings` (с раскладкой), запись значений в файл настроек и
-//! применение его текста. Все узнают о смене фактом `Configured`.
+//! Настройки: владелец действующих `Settings` (с раскладкой), значения - в файл настроек
+//! заданием очереди записей `Disk`, применение его текста. Все узнают о смене фактом
+//! `Configured`.
 
-use std::{fs, io, path::Path, path::PathBuf, sync::Arc, time::Instant};
+use std::{io, path::Path, path::PathBuf, sync::Arc, time::Instant};
 
-use crate::app::{Component, Cx, Fact, Fx, Keep, Layers, PaintOp, Part, ask::Never};
-use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
+use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::{Answer, Component, Cx, Fact, Fx, Layers, PaintOp, Part};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::editor::texts::msg::Doc;
+use crate::files::disk::{
+    Disk,
+    msg::{DiskAnswer, DiskMsg},
+};
 use crate::text::{Phrase, Text, t};
 use msg::{ConfigMsg, SettingsDiff};
 use settings::Settings;
@@ -13,13 +20,8 @@ pub(crate) mod msg;
 pub(crate) mod settings;
 mod view;
 
-/// Поток записи файла настроек.
-const WRITE_THREAD: &str = "запись настроек";
 /// Поток чтения файла настроек после сброса.
 const READ_THREAD: &str = "чтение настроек";
-
-/// Значение для записи: `None` удаляет строки ключа.
-type Value = (String, Option<String>);
 
 #[derive(Debug)]
 pub(crate) struct Config {
@@ -31,12 +33,13 @@ pub(crate) struct Config {
     applied: String,
     /// Сколько раз настройки сменились: чтение после сброса, которое обогнала смена, устарело.
     applies: u64,
-    /// Значения, ждущие записи: идёт своя запись или запись вкладок.
-    pending: Vec<Value>,
-    /// Номер последней записи своим потоком: ответ другой записи устарел.
-    writes: u64,
-    /// Свой поток пишет файл.
-    writing: bool,
+    /// Записи значений, ждущие ответа очереди `Disk`.
+    writes: Pending<()>,
+    /// Открытый текст файла настроек - копия `Doc`.
+    tab: Option<Doc>,
+    /// Значения, отданные в запись.
+    #[cfg(test)]
+    stored: Vec<(String, Option<String>)>,
 }
 
 impl Config {
@@ -46,67 +49,38 @@ impl Config {
             file,
             applied: String::new(),
             applies: 0,
-            pending: Vec::new(),
-            writes: 0,
-            writing: false,
+            writes: Pending::default(),
+            tab: None,
+            #[cfg(test)]
+            stored: Vec::new(),
         }
     }
 
-    fn store(&mut self, values: Vec<Value>, fx: &mut Fx<Self>) {
-        if self.file.is_none() {
-            return fx.to(NoticeMsg::Fail(t(Text::NoSettingsDir).into()));
-        }
-        self.pending.extend(values);
-        self.ready(fx);
-    }
-
-    /// Отложенные значения пишутся, если не идёт запись: своя или вкладок (обе пишут файл
-    /// настроек, когда он открыт вкладкой).
-    fn ready(&self, fx: &mut Fx<Self>) {
-        if self.writing || self.pending.is_empty() {
-            return;
-        }
-        // мост: Т4а
-        fx.legacy("запись вкладок", |app| {
-            if !app.parts.busy.has(BackgroundWork::Saving) {
-                app.send(ConfigMsg::Write);
-            }
-        });
-    }
-
-    fn write(&mut self, fx: &mut Fx<Self>) {
+    /// Значения - в файл настроек заданием очереди записей.
+    fn store(&mut self, values: Vec<(String, Option<String>)>, fx: &mut Fx<Self>) {
         let Some(file) = self.file.clone() else {
-            return;
+            return fx.to(NoticeMsg::Fail(t(Text::NoSettingsDir).into()));
         };
-        if self.writing || self.pending.is_empty() {
-            return;
-        }
-        self.writing = true;
-        self.writes += 1;
-        let (values, serial) = (std::mem::take(&mut self.pending), self.writes);
-        let by = fx.by();
-        fx.to(BusyMsg::Begin {
-            work: BackgroundWork::SavingSettings,
-            by,
+        #[cfg(test)]
+        self.stored.extend(values.iter().cloned());
+        let (ticket, asker) = fx.ask::<Disk>();
+        self.writes.wait(ticket, ());
+        fx.to(DiskMsg::WriteSettings {
+            file,
+            values,
+            asker,
         });
-        let job = move |reply: crate::app::Reply<Config>| {
-            reply.last(ConfigMsg::Written(serial, write(&file, &values)));
-        };
-        let lost = ConfigMsg::Written(serial, Err(crate::infra::guard::NOTICE.into()));
-        fx.stream(WRITE_THREAD, job, lost, Keep::JoinOnExit);
     }
 
-    fn written(&mut self, serial: u64, written: Result<String, String>, fx: &mut Fx<Self>) {
-        if !self.writing || serial != self.writes {
-            return log!("ответ записи настроек {serial} после сброса отброшен");
+    /// Ответ очереди записей: новый текст файла применяется, открытая вкладка файла сверяется
+    /// с диском; ошибка - в строке статуса.
+    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        if self.writes.take(ticket).is_none() {
+            return;
         }
-        self.writing = false;
-        let by = fx.by();
-        fx.to(BusyMsg::End {
-            work: BackgroundWork::SavingSettings,
-            by,
-        });
-        self.ready(fx);
+        let Answer::Disk(DiskAnswer::SettingsWritten(written)) = answer else {
+            return;
+        };
         match written {
             Ok(text) => {
                 self.apply(text, fx);
@@ -121,12 +95,6 @@ impl Config {
             }
             Err(error) => fx.to(NoticeMsg::Fail(error)),
         }
-        // мост: Т4а
-        fx.legacy("вкладки после настроек", |app| {
-            if let Some(only) = app.parts.chrome.take_save_after() {
-                app.follow(crate::guard::AfterSave::Save(only));
-            }
-        });
     }
 
     /// Текст файла настроек `text` применяется, если он не тот же, что применён последним.
@@ -191,13 +159,29 @@ impl Config {
         fx.background(READ_THREAD, job, ConfigMsg::Reread(applies, None));
     }
 
-    /// Окно закрывается: отложенные значения пишутся сразу.
-    fn flush(&mut self) {
-        let values = std::mem::take(&mut self.pending);
-        if let (false, Some(file)) = (values.is_empty(), &self.file)
-            && let Err(error) = write(file, &values)
-        {
-            log!("{error}");
+    /// Копия открытого текста файла настроек; записанный без правок после снимка - применить.
+    fn tab(&mut self, fact: &Fact, fx: &mut Fx<Self>) {
+        let own = |path: &Path| self.file.as_deref() == Some(path);
+        match fact {
+            Fact::Opened(doc) | Fact::Edited { doc, .. } if own(&doc.path) => {
+                self.tab = Some(doc.clone());
+            }
+            Fact::Closed { path, .. } if own(path) => self.tab = None,
+            Fact::Resynced(state) => {
+                self.tab = state.docs.iter().find(|doc| own(&doc.path)).cloned();
+            }
+            Fact::Saved { path, clean, .. } if own(path) => {
+                if let Some(tab) = &mut self.tab {
+                    tab.dirty = !clean;
+                }
+                if let Some(text) = (self.tab.as_ref())
+                    .filter(|_| *clean)
+                    .map(|tab| tab.snapshot.text())
+                {
+                    self.on_disk(text, fx);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -209,14 +193,9 @@ impl Config {
         change(Arc::make_mut(&mut self.settings));
     }
 
-    /// Своя запись идёт: новые значения ждут её конца.
-    pub(crate) fn hold_writes(&mut self) {
-        self.writing = true;
-    }
-
-    /// Значения, ждущие записи.
-    pub(crate) fn pending(&self) -> &[Value] {
-        &self.pending
+    /// Значения, отданные в запись файла настроек.
+    pub(crate) fn pending(&self) -> &[(String, Option<String>)] {
+        &self.stored
     }
 }
 
@@ -233,28 +212,6 @@ fn diff(before: &Settings, after: &Settings) -> SettingsDiff {
         zoom: before.zoom != after.zoom,
         code_zoom: before.code_zoom() != after.code_zoom(),
     }
-}
-
-/// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
-/// новый текст файла.
-fn write(path: &Path, values: &[Value]) -> Result<String, String> {
-    let read = crate::infra::util::read_regular(path, crate::infra::util::STATE);
-    let text = match read.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
-        read => read,
-    };
-    let written = text.and_then(|text| {
-        let text = values.iter().fold(text, |text, (key, value)| match value {
-            Some(value) => settings::set(&text, key, value),
-            None => settings::unset(&text, key),
-        });
-        path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        crate::files::disk::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
-
-        Ok(text)
-    });
-
-    written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
 }
 
 /// Текст файла настроек; файла нет - пустой, не читается - `None`.
@@ -275,17 +232,21 @@ impl Component for Config {
             ConfigMsg::Store(values) => self.store(values, fx),
             ConfigMsg::CodeSize { step } => self.code_size(step, fx),
             ConfigMsg::OnDisk(text) => self.on_disk(text, fx),
-            ConfigMsg::Write => self.write(fx),
-            ConfigMsg::Written(serial, written) => self.written(serial, written, fx),
             ConfigMsg::Reread(applies, Some(text)) if applies == self.applies => {
                 self.on_disk(text, fx);
             }
             ConfigMsg::Reread(..) => {}
-            ConfigMsg::Flush => self.flush(),
+            ConfigMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
 
-    fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
+    /// Копия вкладки файла настроек; вопросы к сброшенному забыты.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+        self.tab(fact, fx);
+        if let Fact::Reset(part) = fact {
+            self.writes.forget(*part);
+        }
+    }
 
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         None
@@ -297,15 +258,15 @@ impl Component for Config {
         Layers::default()
     }
 
-    fn waits_on(&self, _: Part) -> bool {
-        false
+    fn waits_on(&self, part: Part) -> bool {
+        self.writes.waits_on(part)
     }
 
-    /// Настройки и отложенные значения остаются; применённый текст и идущая запись забыты:
-    /// перечитанный файл применяется заново, ответ прежней записи устарел.
+    /// Настройки остаются; применённый текст и ждущие записи забыты: перечитанный файл
+    /// применяется заново, `Disk` на `Reset(Config)` записи допишет без ответа.
     fn reset_after_panic(&mut self) {
         self.applied.clear();
-        self.writing = false;
+        self.writes = Pending::default();
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -321,10 +282,9 @@ impl Component for Config {
         };
         fx.fact(Fact::Configured(Arc::clone(&self.settings), all));
         // Работа повтора: исполнитель исполняет её только после своего сброса (3.10) -
-        // отрисовка с действующими настройками, файл перечитывается, отложенные значения пишутся.
+        // отрисовка с действующими настройками, файл перечитывается.
         fx.paint(PaintOp::Settings(Arc::clone(&self.settings)));
         self.reread(fx);
-        self.ready(fx);
     }
 }
 
@@ -333,26 +293,8 @@ mod tests {
     use super::*;
     use crate::app::harness::{Harness, Part, Scene, Source, Step, scenario};
     use crate::chrome::notice::Notice;
+    use crate::chrome::status::BackgroundWork;
     use crate::lang::syntax::Language;
-
-    #[test]
-    fn settings_are_written_over_the_template() {
-        let dir = crate::infra::util::TempDir::new("tune");
-        let path = dir.join("settings.conf");
-        let values = [
-            ("theme".to_owned(), Some("forest".to_owned())),
-            ("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned())),
-        ];
-        let written = write(&path, &values).unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), written);
-        let (read, problems) = settings::parse(&written);
-        assert_eq!((read.theme_name.as_str(), problems), ("forest", Vec::new()));
-        assert!(read.keymap.changed(pepe_ui::keys::Act::EditDuplicate));
-        let reset = [("key.edit.duplicate".to_owned(), None)];
-        let written = write(&path, &reset).unwrap();
-        assert!(!written.contains("key.edit.duplicate ="));
-        assert_eq!(settings::parse(&written).0.theme_name, "forest");
-    }
 
     #[test]
     fn changed_server_command_keeps_other_languages() {
@@ -393,7 +335,6 @@ mod tests {
     #[test]
     fn code_size_changes_at_once_and_is_stored() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.config.hold_writes();
         let before = app.parts.config.settings().code_size();
         app.send(ConfigMsg::CodeSize { step: Some(2) });
         let config = &app.parts.config;
@@ -429,7 +370,7 @@ mod tests {
                 Source::Loop,
                 ConfigMsg::Store(vec![("wrap".into(), Some("on".into()))]),
             );
-            h.lose(Part::Config, WRITE_THREAD);
+            h.lose(Part::Disk, "запись настроек");
         };
         let h = scenario!(Config, scene: scene, steps: store);
         let busy = h.view::<crate::chrome::busy::Busy>();

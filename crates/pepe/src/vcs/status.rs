@@ -133,12 +133,28 @@ impl crate::app::Component for super::Vcs {
         self.receive(msg, fx);
     }
 
+    /// Записанный файл: ответы git о нём устарели, состояния файлов - спросить скоро; авторы
+    /// строк записанного без правок - заново.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        let crate::app::Fact::Saved { path, clean, .. } = fact else {
+            return;
+        };
+        self.stale(Some(std::slice::from_ref(path)));
+        self.status_soon();
+        if *clean && self.repo {
+            let path = path.clone();
+            // мост: Т13
+            fx.legacy("авторы записанного", move |app| {
+                if let Some(index) = app.parts.panes.index_of(&path) {
+                    app.ask_blame(index);
+                }
+            });
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

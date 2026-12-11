@@ -282,6 +282,13 @@ impl crate::app::Component for Lang {
                 fx.redraw();
             }
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
+            // Записанный файл проверяется, когда набор затихнет.
+            Fact::Saved { path, clean, .. } => {
+                if let Some(held) = self.docs.get_mut(path) {
+                    held.mark(!clean);
+                }
+                self.check_soon(&cx.settings.checks, path, cx.now);
+            }
             Fact::Caret(caret) => self.caret_moved(caret, fx),
             // Клавиша гасит подсказки у слова, о замечании и о переходе.
             Fact::Acted {
