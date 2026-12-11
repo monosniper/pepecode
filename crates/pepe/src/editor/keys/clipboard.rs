@@ -86,7 +86,7 @@ mod tests {
         app.edit_shown(Command::Type("x".into()), ScrollAfter::Reveal);
         app.pasted(Ok(Some("Q".into())));
         assert_eq!(text(&app), "Pxabc");
-        assert_eq!(app.parts.notice.text(), Some(PASTE_DROPPED));
+        assert_eq!(crate::app::tests::notice(&app), Some(PASTE_DROPPED));
     }
 
     #[test]

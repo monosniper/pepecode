@@ -183,6 +183,9 @@ mod tests {
         // Строка среди выделенных - пути всех выделенных.
         app.parts.files.mark_all();
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "src\nb.rs");
-        assert_eq!(app.parts.notice.text(), Some("скопировано: src, b.rs"));
+        assert_eq!(
+            crate::app::tests::notice(&app),
+            Some("скопировано: src, b.rs")
+        );
     }
 }

@@ -1,5 +1,6 @@
 //! Маршрутизация к разбору текста: подсветка, известное о тексте, дополнение.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::PathBuf;
 
 use crate::keymap::msg::Press;
@@ -230,7 +231,7 @@ impl App {
             return;
         };
         let Ok(Insertion { all, word, text }) = insertion else {
-            return self.show_notice(t(Text::CompletionClash).into());
+            return self.send(NoticeMsg::Show(t(Text::CompletionClash).into()));
         };
         // Отвергнутая правка (вопрос о файле, экран настроек) курсор не двигает.
         if !self.edit_at(Command::Replace(all), ScrollAfter::Stay) {

@@ -1,5 +1,7 @@
 //! Маршрутизация к поиску по проекту: поиск, предпросмотр, замена.
 
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -479,7 +481,11 @@ impl App {
             .map(|buffer| (buffer.path().to_owned(), buffer.snapshot()))
             .collect();
         let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Replacing);
+        let by = crate::app::ask::by(crate::app::Part::Search);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Replacing,
+            by,
+        });
         crate::infra::guard::spawn("замена по проекту", move || {
             let files = scan::project_files(&root, &|| false);
             let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
@@ -527,15 +533,15 @@ impl App {
         self.grep();
         let done = Phrase::Replaced { count, files }.to_string();
         if failed.is_empty() {
-            return self.done(done);
+            return self.send(NoticeMsg::Done(done));
         }
         let failed = failed.join(", ");
-        self.fail(
+        self.send(NoticeMsg::Fail(
             Phrase::NotReplaced {
                 done: &done,
                 failed: &failed,
             }
             .to_string(),
-        );
+        ));
     }
 }

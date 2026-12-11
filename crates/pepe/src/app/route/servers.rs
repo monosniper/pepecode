@@ -1,5 +1,8 @@
 //! Маршрутизация к языковым серверам: текст вкладок, запуск и остановка, ответы.
 
+use crate::app::Part;
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -47,7 +50,11 @@ impl App {
         }
         self.parts.lsp.providing(module);
         let proxy = self.proxy.clone();
-        self.begin(BackgroundWork::Providing);
+        let by = crate::app::ask::by(Part::Servers);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Providing,
+            by,
+        });
         proxy.spawn(move || {
             let command = entry
                 .map(|entry| lsp::registry::provide(&entry))
@@ -69,7 +76,15 @@ impl App {
             .lsp
             .provided(module, command.as_ref().map_err(|_| ()))
         {
-            self.parts.busy.set(BackgroundWork::Providing, false);
+            let (work, by) = (
+                BackgroundWork::Providing,
+                crate::app::ask::by(Part::Servers),
+            );
+            self.send(BusyMsg::Set {
+                work,
+                on: false,
+                by,
+            });
         }
         match command {
             Ok(command) => {
@@ -91,7 +106,7 @@ impl App {
                 self.redraw();
             }
             Err(error) => {
-                self.fail(error);
+                self.send(NoticeMsg::Fail(error));
             }
         }
     }
@@ -134,7 +149,7 @@ impl App {
                 };
                 self.parts.lsp.started(command.to_vec(), service);
             }
-            Err(error) => self.fail(error),
+            Err(error) => self.send(NoticeMsg::Fail(error)),
         }
     }
 
@@ -150,7 +165,7 @@ impl App {
         match lived {
             true => {
                 self.start_servers_for_open_tabs();
-                self.show_notice(t(Text::ServerRestarted).into());
+                self.send(NoticeMsg::Show(t(Text::ServerRestarted).into()));
             }
             false => {
                 self.parts.lsp.defer_start(&command);
@@ -159,7 +174,7 @@ impl App {
                     failure: &t(Text::ServerStopped),
                     key: &key,
                 };
-                self.fail(failure.to_string());
+                self.send(NoticeMsg::Fail(failure.to_string()));
             }
         }
     }
@@ -211,7 +226,11 @@ impl App {
             BackgroundWork::Indexing,
             BackgroundWork::Referencing,
         ] {
-            self.parts.busy.set(work, now == Some(work));
+            let on = now == Some(work);
+            if self.parts.busy.has(work) != on {
+                let by = crate::app::ask::by(Part::Servers);
+                self.send(BusyMsg::Set { work, on, by });
+            }
         }
         self.redraw();
     }
@@ -257,7 +276,7 @@ impl App {
                     failure: &failure,
                     key: &key,
                 };
-                self.fail(failure.to_string());
+                self.send(NoticeMsg::Fail(failure.to_string()));
             }
             // Ответ на вопрос по билету ушёл спросившему; здесь - лишь свежий после ответа из
             // кэша, о котором спросивший не просил второго ответа.

@@ -1,5 +1,6 @@
 //! Маршрутизация к переходам по коду: определения, ссылки, места, иерархия типов.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
@@ -45,12 +46,14 @@ impl App {
         let Some(language) = language else {
             let why = t(Text::NoLanguageForFile);
 
-            return self.show_notice(Phrase::ServerNotAsked(&why).to_string());
+            return self.send(NoticeMsg::Show(Phrase::ServerNotAsked(&why).to_string()));
         };
         self.parts.lsp.allow_start(language.module());
         let command = match self.parts.lsp.server_command(language.module()) {
             Some(command) if command.is_empty() => {
-                return self.show_notice(Phrase::NoServerFor(&language.id()).to_string());
+                return self.send(NoticeMsg::Show(
+                    Phrase::NoServerFor(&language.id()).to_string(),
+                ));
             }
             Some(command) => command.clone(),
             None => {
@@ -112,7 +115,7 @@ impl App {
         let again = self.parts.nav.places_answered(question);
         let mut places = match answer {
             Ok(places) => places,
-            Err(failure) => return self.fail(failure),
+            Err(failure) => return self.send(NoticeMsg::Fail(failure)),
         };
         // Для имени после `new` сервер называет и класс, и его конструктор: редактор идёт
         // к классу, он в ответе первый.
@@ -294,8 +297,8 @@ impl App {
     /// Ctrl+щелчок по ссылке: она открывается браузером, редактор её не ждёт.
     pub(crate) fn open_url(&mut self, url: &str) {
         match crate::platform::open(std::ffi::OsStr::new(url)) {
-            Ok(()) => self.show_notice(Phrase::Opening(&url).to_string()),
-            Err(error) => self.fail(error),
+            Ok(()) => self.send(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
+            Err(error) => self.send(NoticeMsg::Fail(error)),
         }
     }
 }
