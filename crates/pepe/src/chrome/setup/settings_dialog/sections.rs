@@ -2,29 +2,26 @@
 
 use pepe_ui::keys::Act;
 
-use super::{
-    CHECKS, CONNECTIONS, ENVIRONMENT, LANGUAGES, RowAction, THEMES, VIEW, at_ends, rows::script,
-};
+use super::{CHECKS, CONNECTIONS, LANGUAGES, RowAction, THEMES, VIEW, at_ends, rows::script};
 use crate::{
     config::settings::Settings,
     lang::syntax::{Class, Language},
     lsp::language_servers::Servers,
-    paint::{self, Control, Field, Painter},
+    paint::{self, Control, Field},
     text::{Phrase, Text, t},
     theme::{self, Theme},
 };
 
-/// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab,
-/// итог проверки окружения.
+/// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab.
+/// Действия строк от него не зависят: `Setup` берёт их без чужого.
 pub(crate) struct Around<'a> {
-    pub(crate) keys: &'a Painter,
-    pub(crate) lsp: &'a Servers,
+    pub(crate) keys: &'a dyn Fn(Act) -> String,
+    pub(crate) lsp: Option<&'a Servers>,
     pub(crate) typed_gitlab: Option<&'a str>,
-    pub(crate) needs: Option<&'a [crate::platform::environment::Requirement]>,
 }
 
 impl crate::chrome::setup::Setup {
-    /// Строки раздела `section` с нынешними значениями.
+    /// Строки раздела `section` с нынешними значениями; строки раздела "Окружение" - у `Need`.
     pub(crate) fn setup_rows(
         &self,
         section: usize,
@@ -36,7 +33,6 @@ impl crate::chrome::setup::Setup {
             LANGUAGES => languages(now, around.lsp, around.keys),
             CONNECTIONS => connections(now, around.typed_gitlab, &self.dialog.report),
             CHECKS => checks(now),
-            ENVIRONMENT => super::environment::environment_rows(around.needs),
             _ => Vec::new(),
         }
     }
@@ -62,7 +58,7 @@ fn note(text: &str) -> Field<RowAction> {
 fn view(
     now: &Settings,
     style_cards: Option<&(String, Vec<paint::Card>)>,
-    keys: &Painter,
+    keys: &dyn Fn(Act) -> String,
 ) -> Vec<Field<RowAction>> {
     let cards = theme_cards();
     let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
@@ -97,7 +93,7 @@ fn view(
             t(Text::CodeSize),
             &Phrase::CodeSizeNote {
                 wheel: &crate::keymap::pressed::Gesture::CodeSize.mods(),
-                reset: &keys.key(Act::CodeSizeReset),
+                reset: &keys(Act::CodeSizeReset),
             }
             .to_string(),
             Control::Stepper(now.code_size().to_string(), at_ends(now.code_size())),
@@ -112,7 +108,7 @@ fn view(
         group(t(Text::EditorGroup), ""),
         row(
             t(Text::WrapLines),
-            &Phrase::WrapNote(&keys.key(Act::ViewWrap)).to_string(),
+            &Phrase::WrapNote(&keys(Act::ViewWrap)).to_string(),
             Control::Toggle(now.wrap),
             RowAction::Wrap,
         ),
@@ -172,11 +168,15 @@ fn theme_cards() -> Vec<paint::Card> {
         .collect()
 }
 
-fn languages(now: &Settings, lsp: &Servers, keys: &Painter) -> Vec<Field<RowAction>> {
+fn languages(
+    now: &Settings,
+    lsp: Option<&Servers>,
+    keys: &dyn Fn(Act) -> String,
+) -> Vec<Field<RowAction>> {
     let switch = |module: usize| {
         let on = now.languages[module];
         let served = crate::lsp::registry::has_server(module, &now.servers);
-        let state = lsp.language_state(module, on, served);
+        let state = lsp.map_or("", |lsp| lsp.language_state(module, on, served));
         let name = Language::MODULES[module];
 
         row(name, state, Control::Tile(on), RowAction::Language(module))
@@ -188,9 +188,9 @@ fn languages(now: &Settings, lsp: &Servers, keys: &Painter) -> Vec<Field<RowActi
     rows.push(group(t(Text::HighlightOnly), ""));
     rows.extend(plain.into_iter().map(switch));
     let gives = Phrase::ServerGives {
-        definition: &keys.key(Act::CodeDefinition),
-        implementation: &keys.key(Act::CodeImplementation),
-        usages: &keys.key(Act::CodeUsages),
+        definition: &keys(Act::CodeDefinition),
+        implementation: &keys(Act::CodeImplementation),
+        usages: &keys(Act::CodeUsages),
     };
     rows.push(note(&gives.to_string()));
     rows.push(note(t(Text::ServerInstalled)));
