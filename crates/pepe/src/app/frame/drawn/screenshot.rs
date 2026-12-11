@@ -101,7 +101,7 @@ fn screenshot() {
         let last = app.parts.panes.len() - 1;
         crate::app::tests::opened(&mut app, last);
     }
-    app.move_tab_to_other_pane(TABS.len() - 1, Some(true));
+    crate::app::tests::carry(&mut app, TABS.len() - 1, Some(true));
     let shown = app.parts.panes.index_of(&root.join(TABS[0])).unwrap();
     crate::app::tests::switch(&mut app, shown);
     let buffer = app.parts.texts[&app.parts.panes[shown]].buffer();

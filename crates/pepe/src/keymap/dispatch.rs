@@ -10,7 +10,7 @@ use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::{MenuKey, PopupMsg},
     config::msg::ConfigMsg,
-    editor::panes::msg::{Closing, PanesMsg},
+    editor::panes::msg::{CloseAction, Closing, PanesMsg, Pick},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     guard::msg::GuardMsg,
@@ -263,6 +263,14 @@ fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Показать вкладку `pick`; уход с прежней - в историю, кроме шагов поисков (`layers`).
+fn switch(pick: Pick, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
+    let record = !layers.has(Layer::Search) && !layers.has(Layer::Peek);
+    fx.to(PanesMsg::Switch { pick, record });
+
+    true
+}
+
 fn blame(fx: &mut Fx<Keymap>) -> bool {
     fx.to(Git::ToggleBlame);
 
@@ -360,7 +368,20 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(false, fx),
         Some(Act::ReplaceInFile) => find(true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
+        Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
+        Some(Act::PaneRight) => switch(Pick::Pane(Some(true)), layers, fx),
+        Some(Act::TabsNext) => switch(Pick::Cycle(1), layers, fx),
+        Some(Act::TabsPrev) => switch(Pick::Cycle(-1), layers, fx),
+        // Показанная с клавишами - в другую панель.
+        Some(act @ (Act::TabsToLeftPane | Act::TabsToRightPane)) => {
+            let to = Some(act == Act::TabsToRightPane);
+            fx.to(PanesMsg::MoveTab { path: None, to });
+            true
+        }
+        Some(Act::TabsCloseOthers) if !repeat => close(Closing::Shown(CloseAction::Others), fx),
+        Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
         Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
+        Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
@@ -369,14 +390,6 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
             | Act::ReplaceProject
             | Act::ViewPreview
             | Act::PanelFiles
-            | Act::PaneLeft
-            | Act::PaneRight
-            | Act::TabsNext
-            | Act::TabsPrev
-            | Act::TabsCloseOthers
-            | Act::TabsCloseRight
-            | Act::TabsToLeftPane
-            | Act::TabsToRightPane
             | Act::PathCopy
             | Act::PathCopyFromRoot
             | Act::PathCopyName

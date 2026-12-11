@@ -9,12 +9,13 @@ use crate::{
     app::App,
     app::screen,
     editor::{
+        panes::msg::PanesMsg,
         pointer::{
             text_click,
             wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
-        texts::msg::ScrollAfter,
+        texts::msg::{ScrollAfter, TextsMsg},
     },
     frame::derive,
     lsp::language_servers::Places,
@@ -322,7 +323,10 @@ impl App {
                 }
             }
             WheelTarget::Panel => self.scroll_tree(delta, phase),
-            WheelTarget::Tabs => self.scroll_tabs(delta, phase),
+            WheelTarget::Tabs => {
+                let wheel = self.wheel(delta, phase);
+                self.send(PanesMsg::ScrollTabs(wheel));
+            }
             WheelTarget::Picture => self.wheel_viewer(Pane::Own, delta, phase),
             WheelTarget::Archive | WheelTarget::Pdf => {
                 let pane = match self.pane_under() == self.parts.panes.active() {
@@ -390,9 +394,9 @@ impl App {
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
                 self.parts.texts.stop_glide_across();
-                if self.slide(tab, -pixels.x * TOUCHPAD_SPEED / cell) {
-                    self.redraw();
-                }
+                let path = self.parts.panes[tab].to_owned();
+                let columns = -pixels.x * TOUCHPAD_SPEED / cell;
+                self.send(TextsMsg::Slide { path, columns });
             }
             MouseScrollDelta::PixelDelta(_) => {
                 let Some((_, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab)

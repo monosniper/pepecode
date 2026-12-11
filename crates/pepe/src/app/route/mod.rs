@@ -12,7 +12,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod menu_places;
-mod panes;
 mod pointer;
 mod preview;
 mod problems;

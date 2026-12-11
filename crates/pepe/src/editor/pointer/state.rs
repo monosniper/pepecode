@@ -40,6 +40,8 @@ pub(crate) struct Mouse {
     pub(super) blame_sizing: bool,
     /// Тянут границу между панелями редактора.
     pub(super) pane_sizing: bool,
+    /// Нажатая вкладка, которую можно протянуть: место нажатия и левый верх вкладки в окне.
+    pub(super) tab: Option<((f64, f64), (f32, f32))>,
     /// Путь колеса с Ctrl и щипка, ещё не набравший на пункт кегля.
     pub(super) zoom_drag: f64,
     pub(super) pinch: f64,
@@ -79,6 +81,7 @@ impl Default for Mouse {
             sizing: false,
             blame_sizing: false,
             pane_sizing: false,
+            tab: None,
             zoom_drag: 0.0,
             pinch: 0.0,
             panning: None,
@@ -285,8 +288,9 @@ impl crate::app::Component for Mouse {
         }
     }
 
+    /// Нажатую вкладку тянут: Esc отменяет протяжку.
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        crate::app::Layers::default().when(self.tab.is_some(), crate::app::Layer::Drag)
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

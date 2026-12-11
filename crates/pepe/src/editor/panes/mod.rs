@@ -1,8 +1,8 @@
 //! Раскладка основной области: вкладки в общем ряду (вкладки левой панели - первыми), какая
 //! показана и принимает клавиши, панели и их доля, ряды полос вкладок и их прокрутка, протяжка
 //! вкладки, раскладка вкладок прошлого сеанса, куда идут клавиши - редактору или дереву.
-//! Смена показанного - факт `Shown`. Тексты вкладок - у `Texts`: раскладке полос они приходят
-//! аргументом.
+//! Смена показанного - факт `Shown`. Тексты вкладок - у `Texts`: ряды полос раскладываются по
+//! именам файлов вкладок (`Cx.measure`).
 
 use std::{
     path::{Path, PathBuf},
@@ -64,6 +64,8 @@ pub(crate) struct Panes {
     caret: Option<(PathBuf, pepe_core::Cursor)>,
     /// Показ сменился: ряды полосы на ближайшем кадре прокручиваются к показанной вкладке.
     reveal: bool,
+    /// Сдвиги вкладок или призрак ещё едут после прошлого кадра.
+    gliding: bool,
     /// Открытые меню вкладок: путь вкладки по билету.
     asked: Pending<PathBuf>,
 }
@@ -88,6 +90,7 @@ impl Default for Panes {
             covered: false,
             caret: None,
             reveal: false,
+            gliding: false,
             asked: Pending::default(),
         }
     }
@@ -258,37 +261,6 @@ impl Panes {
         (self.active, self.sides.cut) = (0, None);
     }
 
-    /// Верхний ряд полосы своей панели - `top`, рядов на экране - `rows`; `true` - верхний ряд
-    /// сдвинулся.
-    pub(crate) fn set_top(&mut self, top: usize, rows: usize) -> bool {
-        self.rows.0 = rows;
-        std::mem::replace(&mut self.top, top) != top
-    }
-
-    /// Протяжка вкладки.
-    pub(crate) fn set_tab_drag(&mut self, drag: Option<TabDrag>) {
-        self.drag = drag;
-    }
-
-    /// Протяжка вкладки кончилась: какой она была.
-    pub(crate) fn take_tab_drag(&mut self) -> Option<TabDrag> {
-        self.drag.take()
-    }
-
-    /// Путь пальцев по полосе `lines`; столько целых рядов набралось.
-    pub(crate) fn swipe(&mut self, lines: f64) -> f64 {
-        self.pending_swipe += lines;
-        let rows = self.pending_swipe.trunc();
-        self.pending_swipe -= rows;
-
-        rows
-    }
-
-    /// Пальцы отпущены: путь по полосе забыт.
-    pub(crate) fn swipe_end(&mut self) {
-        self.pending_swipe = 0.0;
-    }
-
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
     /// свою панель, показанные остаются показанными.
     fn regroup(&mut self, fx: &mut Fx<Self>) {
@@ -327,17 +299,19 @@ impl Panes {
             self.order.clear();
         }
     }
-
-    /// Ряды полосы прокрутить к показанной вкладке: показ сменился с прошлого кадра.
-    pub(crate) fn take_reveal(&mut self) -> bool {
-        std::mem::take(&mut self.reveal)
-    }
 }
 
 impl Panes {
     /// Файлы закрываемых вкладок по порядку, показанные - последними.
     fn closing(&self, closing: Closing) -> Vec<PathBuf> {
         let len = self.tabs.len();
+        let closing = match (closing, self.shown()) {
+            (Closing::Shown(action), Some(path)) => Closing::Menu {
+                path: path.to_owned(),
+                action,
+            },
+            (closing, _) => closing,
+        };
         let picked: Vec<usize> = match closing {
             Closing::Active => (self.active < len)
                 .then_some(self.active)
@@ -345,6 +319,7 @@ impl Panes {
                 .collect(),
             Closing::Tab(path) => self.index_of(&path).into_iter().collect(),
             Closing::Pane => self.sides.own(self.active, len).collect(),
+            Closing::Shown(_) => Vec::new(),
             Closing::Menu { path, action } => match self.index_of(&path) {
                 Some(index) => (self.sides.own(index, len))
                     .filter(|&other| action.closes(index, other))
@@ -469,12 +444,7 @@ impl Panes {
             }
         };
         if aside && self.sides.right(index) == self.sides.right(self.active) {
-            let carried = |sides: &mut Sides, tabs: &mut Vec<PathBuf>, active: &mut usize| {
-                sides.move_to_other_pane(tabs, active, index, None)
-            };
-            if self.rearrange(carried, fx) {
-                self.focus(Keys::Editor, fx);
-            }
+            self.carry(index, None, fx);
         }
         if show && let Some(index) = self.index_of(path) {
             self.show(index, record, fx);
@@ -519,6 +489,10 @@ impl crate::app::Component for Panes {
                 self.covered = covered;
                 self.announce(fx);
             }
+            msg @ (PanesMsg::MoveTab { .. }
+            | PanesMsg::PullPanes { .. }
+            | PanesMsg::DragTab(_)
+            | PanesMsg::ScrollTabs(_)) => self.arrange(msg, cx, fx),
             PanesMsg::Close(closing) => {
                 let paths = self.closing(closing);
                 if !paths.is_empty() {
@@ -528,8 +502,9 @@ impl crate::app::Component for Panes {
         }
     }
 
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
+            Fact::Frame => self.lay(cx),
             Fact::Closed { path, .. } => self.closed(path, fx),
             Fact::Resynced(state) => {
                 self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
@@ -575,15 +550,21 @@ impl crate::app::Component for Panes {
         });
     }
 
+    /// Шаг доезда вкладок: кадр.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
+        self.glide_due()
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
+    /// Нужен кадр: шаг доезда - на его `Fact::Frame`.
+    fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
+        self.gliding = false;
+        fx.redraw();
+    }
 
     /// Протяжка вкладки снята; вкладки и панели остаются, показ - тот, что повторит `replay`.
     fn reset_after_panic(&mut self) {
         self.drag = None;
+        self.gliding = false;
         self.asked = Pending::default();
         self.tab_animation = TabDragAnimation::default();
         let (path, other) = self.showing();
@@ -653,7 +634,7 @@ mod tests {
             (Some(2), 0, 2)
         );
         // Показанная вкладка уходит в правую панель, слева показана соседка.
-        app.move_tab_to_other_pane(0, None);
+        crate::app::tests::carry(&mut app, 0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(
             (
@@ -703,15 +684,16 @@ mod tests {
             index: 1,
             from: (0.0, 0.0),
             spot: (0.0, 0.0),
+            at: (0.0, 0.0),
             moving: true,
             target: Some(TabDrop::Split),
         });
         dropped.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
-        dropped.drop_dragged_tab();
+        dropped.send(PanesMsg::DragTab(msg::TabDragStep::Drop));
         let mut carried = with_tabs(&["a", "b", "c"]);
         crate::app::tests::switch(&mut carried, 1);
         carried.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
-        carried.move_tab_to_other_pane(1, Some(true));
+        crate::app::tests::carry(&mut carried, 1, Some(true));
         assert_eq!(state(&dropped), state(&carried));
         assert_eq!(names(&carried), ["a", "c", "b"]);
         assert_eq!(
@@ -725,7 +707,7 @@ mod tests {
         let mut app = with_tabs(&["a", "b", "c"]);
         app.parts.panes.tab_animation.ghost = Some((1, (0.0, 0.0)));
         app.parts.panes.tab_animation.shifts = vec![(4.0, 0.0); 3];
-        app.move_tab_to_other_pane(0, None);
+        crate::app::tests::carry(&mut app, 0, None);
         assert_eq!(names(&app), ["b", "c", "a"]);
         assert_eq!(state(&app).3, Some(0));
         assert!(!state(&app).4);

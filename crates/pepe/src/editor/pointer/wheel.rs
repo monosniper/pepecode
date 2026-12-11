@@ -47,7 +47,7 @@ mod tests {
             let buffer = pepe_core::Buffer::open(&path).unwrap();
             crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
         }
-        app.move_tab_to_other_pane(1, Some(true));
+        crate::app::tests::carry(&mut app, 1, Some(true));
         let (active, other) = (app.parts.panes.active, app.parts.panes.sides.other);
         assert_ne!(active, other);
         let cursor = app.parts.texts[&app.parts.panes[active]].cursor();

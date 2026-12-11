@@ -11,10 +11,9 @@ use crate::{
         places::{PLACE_LISTS, place_rows, read_lines},
     },
     editor::texts::msg::{Aim, How, TextsMsg},
-    frame::derive::scale,
+    frame::derive::spot,
     lsp::language_servers::Places,
     lsp::msg::Spot,
-    paint,
 };
 
 impl App {
@@ -30,7 +29,8 @@ impl App {
         let Some(cursor) = self.parts.texts.shown().map(pepe_core::Editor::cursor) else {
             return;
         };
-        let Some((x, y)) = self.spot(cursor) else {
+        let screen = crate::app::screen(&self.surface);
+        let Some((x, y)) = spot(&self.parts, screen, &mut self.painter, cursor) else {
             return;
         };
         let rows = place_rows(&places, self.parts.files.tree().root());
@@ -99,22 +99,6 @@ impl App {
                 read_lines(&places, known, name),
             ))
         });
-    }
-
-    /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
-    pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
-        let (screen, editor) = (
-            crate::app::screen(&self.surface)?,
-            self.parts.texts.shown()?,
-        );
-        let scale = scale(&self.parts, screen);
-        let column = editor.row_column(cursor) as f64 - editor.left();
-        let cell = f64::from(self.painter.cell_width(scale));
-        let x = f64::from(self.painter.gutter(editor, scale)) + column * cell;
-        let y =
-            (editor.row_at(cursor) as f64 - editor.top() + 1.0) * paint::line_height(scale) as f64;
-
-        Some((x, y))
     }
 
     /// Место `place` файла `path`, выбранное в списке мест, открывается; `aside` - в соседней

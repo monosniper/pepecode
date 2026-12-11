@@ -44,7 +44,7 @@ pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
-pub use editor::tabs::{TAB_ROWS, tab_row_top};
+pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, cursor_column};
 use editor::text::{Row, rows_from};
 pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};

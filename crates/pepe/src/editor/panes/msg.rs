@@ -1,8 +1,10 @@
-//! Сообщения `Panes`: показ, клавиши, закрытие вкладок.
+//! Сообщения `Panes`: показ, клавиши, закрытие вкладок, перенос и протяжка вкладок, доля
+//! панелей, прокрутка рядов.
 
 use std::path::PathBuf;
 
 use crate::app::ask::{Message, Ticket};
+use crate::editor::pointer::msg::WheelInput;
 
 /// Сообщение раскладке вкладок и панелей.
 #[derive(Debug)]
@@ -28,6 +30,18 @@ pub(crate) enum PanesMsg {
     Cover(bool),
     /// Закрыть вкладки: какие - решает `Panes`, тексты закрывает `Texts`.
     Close(Closing),
+    /// Вкладку `path` (`None` - показанную с клавишами) - в другую панель: `to` - в правую
+    /// (`Some(true)`) или левую, `None` - в соседнюю; клавиши - редактору.
+    MoveTab {
+        path: Option<PathBuf>,
+        to: Option<bool>,
+    },
+    /// Граница между панелями ведёт к точке `x` окна.
+    PullPanes { x: f64 },
+    /// Шаг протяжки нажатой вкладки.
+    DragTab(TabDragStep),
+    /// Колесо или тачпад над вкладками: ряды своей панели листаются.
+    ScrollTabs(WheelInput),
     /// Правая кнопка на вкладке `index` у точки окна `at`: меню вкладки.
     TabMenu { index: usize, at: (f64, f64) },
     /// Ответ меню вкладки.
@@ -43,6 +57,21 @@ pub(crate) enum Pick {
     Cycle(isize),
     /// Показанную другой панели; `Some(right)` - только если она справа (слева).
     Pane(Option<bool>),
+}
+
+/// Шаг протяжки вкладки.
+#[derive(Debug)]
+pub(crate) enum TabDragStep {
+    /// Указатель в точке окна `at`; вкладку нажали в `from`, её левый верх был в `spot`.
+    Pull {
+        at: (f64, f64),
+        from: (f64, f64),
+        spot: (f32, f32),
+    },
+    /// Отпущена: бросок в цель.
+    Drop,
+    /// Отменена: вкладка на месте.
+    Cancel,
 }
 
 /// Кому клавиши.
@@ -63,6 +92,8 @@ pub(crate) enum Closing {
     Pane,
     /// Пункт меню вкладки `path`: вкладки её панели.
     Menu { path: PathBuf, action: CloseAction },
+    /// Тот же пункт о показанной с клавишами.
+    Shown(CloseAction),
 }
 
 /// Какие вкладки панели закрывает пункт меню вкладки.

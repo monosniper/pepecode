@@ -10,6 +10,11 @@ pub(crate) struct Measure<'a>(pub(super) &'a mut Painter);
 
 #[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
 impl Measure<'_> {
+    /// Ширина подписи основным шрифтом интерфейса.
+    pub(crate) fn width(&mut self, text: &str, scale: f32) -> f32 {
+        self.0.text_width(text, scale)
+    }
+
     pub(crate) fn line_height(&self, scale: f32) -> usize {
         paint::line_height(scale)
     }

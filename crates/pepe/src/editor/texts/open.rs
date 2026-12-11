@@ -437,6 +437,7 @@ impl crate::app::Component for Texts {
             TextsMsg::Write(scope) => self.write(scope, fx),
             TextsMsg::Saved(done) => self.saved(done, fx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx, fx),
+            TextsMsg::Slide { path, columns } => self.slide(&path, columns, cx, fx),
             select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
             TextsMsg::Drop(paths) => {

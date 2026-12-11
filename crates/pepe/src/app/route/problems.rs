@@ -202,7 +202,12 @@ impl App {
             return self.send(NavMsg::Tip(t(Text::NothingToFix).into()));
         }
         // Даже одно исправление - пунктом списка: применяет его Enter, а не само нажатие.
-        let Some(spot) = self.spot(at) else {
+        let Some(spot) = crate::frame::derive::spot(
+            &self.parts,
+            crate::app::screen(&self.surface),
+            &mut self.painter,
+            at,
+        ) else {
             return;
         };
         let rows = (list.iter())
