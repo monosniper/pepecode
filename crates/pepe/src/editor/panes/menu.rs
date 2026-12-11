@@ -33,7 +33,7 @@ impl Panes {
     }
 
     /// Ответ меню вкладки: выбранный пункт - о вкладке, если она ещё открыта.
-    pub(super) fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+    pub(super) fn answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
         let Answer::Popup(answer) = answer else {
             return;
         };
@@ -56,12 +56,7 @@ impl Panes {
         };
         match action {
             TabAction::Carry => self.carry(index, None, fx),
-            TabAction::Path(form) => {
-                // мост: Т18б
-                fx.legacy("копия пути вкладки", move |app| {
-                    app.copy_paths(&[path], form)
-                });
-            }
+            TabAction::Path(form) => self.copy_path(Some(path), form, cx, fx),
             // Вкладки закрываются в панели той, что под меню.
             action => {
                 let Some(action) = action.close() else {

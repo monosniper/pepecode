@@ -21,6 +21,10 @@ use crate::chrome::popup::{
     Popup,
     msg::{PopupAnswer, PopupMsg},
 };
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
+};
 use crate::lang::{parse::msg::ParseMsg, syntax::Language};
 use crate::lsp::registry::{self, Install};
 use crate::paint::Focus;
@@ -231,7 +235,7 @@ impl Need {
                 answer_dropped(wait.asker, fx);
             }
             Installed::Terminal(command) => {
-                self.copy(command.clone(), fx);
+                self.copy(command.clone(), None, fx);
                 let ask = Ask::Terminal(lack, command);
                 self.pending.push_front(Wait {
                     ask,
@@ -325,21 +329,28 @@ impl Need {
             None => need.install.clone(),
         };
         let done = Phrase::CopiedText(&text).to_string();
-        self.copy(text, fx);
-        fx.to(NoticeMsg::Done(done));
+        self.copy(text, Some(done), fx);
     }
 
-    /// Текст в буфер обмена.
-    fn copy(&self, text: String, fx: &mut Fx<Self>) {
-        // мост: Т18б
-        fx.legacy("буфер обмена", move |app| {
-            app.parts.board.copy(text)
-        });
+    /// Текст в буфер обмена; `done` - строка статуса, когда скопировано.
+    fn copy(&mut self, text: String, done: Option<String>, fx: &mut Fx<Self>) {
+        let (ticket, asker) = fx.ask::<Board>();
+        self.copying.wait(ticket, done);
+        let lines = false;
+        fx.to(BoardMsg::Copy { text, lines, asker });
+    }
+
+    /// Ответ `Board`: скопировано - строка статуса, если она задана; отказ - молча.
+    fn copied(&mut self, ticket: Ticket, said: BoardAnswer, fx: &mut Fx<Self>) {
+        if let (BoardAnswer::Copied, Some(Some(done))) = (said, self.copying.take(ticket)) {
+            fx.to(NoticeMsg::Done(done));
+        }
     }
 
     /// Сброшен `part`: его вопросы забыты (его окошко снимается), окошко сброшенного `Popup`
     /// - вопрос снова ждёт; установки идут, их ответ некому.
     fn forget(&mut self, part: Part, fx: &mut Fx<Self>) {
+        self.copying.forget(part);
         self.pending.retain(|wait| !wait.from(part));
         for (_, wait) in self.installing.values_mut() {
             if wait.from(part) {
@@ -380,6 +391,7 @@ impl Component for Need {
             NeedMsg::Surveyed(needs) => self.survey_done(needs, cx, fx),
             NeedMsg::Row { row } => self.copy_row(row, fx),
             NeedMsg::Installed { ticket, installed } => self.finished(ticket, installed, cx, fx),
+            NeedMsg::Answered(ticket, Answer::Board(said)) => self.copied(ticket, *said, fx),
             NeedMsg::Answered(ticket, said) => self.answered(ticket, said, cx, fx),
         }
     }
@@ -423,7 +435,7 @@ impl Component for Need {
     }
 
     fn waits_on(&self, part: Part) -> bool {
-        self.asking.waits_on(part)
+        self.asking.waits_on(part) || self.copying.waits_on(part)
     }
 
     fn replay(&self, _: &mut Fx<Self>) {}
@@ -442,5 +454,6 @@ impl Component for Need {
         self.installing.clear();
         self.surveying = false;
         self.languages.clear();
+        self.copying = Pending::default();
     }
 }

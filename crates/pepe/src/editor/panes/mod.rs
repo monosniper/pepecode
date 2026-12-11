@@ -19,12 +19,18 @@ mod view;
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-use crate::app::ask::{Never, Pending};
-use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::app::ask::{Never, Pending, Ticket};
+use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers};
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::editor::board::{
+    Board,
+    msg::{BoardAnswer, BoardMsg},
+};
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
-use msg::{Closing, Keys, PanesMsg, Pick};
+use crate::text::{Phrase, Text, t};
+use msg::{Closing, Keys, PanesMsg, PathForm, Pick};
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
 #[derive(Debug)]
@@ -68,6 +74,8 @@ pub(crate) struct Panes {
     gliding: bool,
     /// Открытые меню вкладок: путь вкладки по билету.
     asked: Pending<PathBuf>,
+    /// Пути, ждущие записи в буфер обмена: строкой статуса, когда записаны.
+    copying: Pending<String>,
 }
 
 impl Default for Panes {
@@ -92,6 +100,7 @@ impl Default for Panes {
             reveal: false,
             gliding: false,
             asked: Pending::default(),
+            copying: Pending::default(),
         }
     }
 }
@@ -109,67 +118,6 @@ pub(crate) struct SavedTabLayout {
 }
 
 impl Panes {
-    /// Файлы вкладок по порядку.
-    pub(crate) fn tabs(&self) -> &[PathBuf] {
-        &self.tabs
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.tabs.len()
-    }
-
-    pub(crate) fn is_empty(&self) -> bool {
-        self.tabs.is_empty()
-    }
-
-    /// Файл вкладки `index`.
-    pub(crate) fn get(&self, index: usize) -> Option<&Path> {
-        self.tabs.get(index).map(PathBuf::as_path)
-    }
-
-    pub(crate) fn index_of(&self, path: &Path) -> Option<usize> {
-        self.tabs.iter().position(|tab| tab == path)
-    }
-
-    /// Номер показанной вкладки, которая принимает клавиши.
-    pub(crate) fn active(&self) -> usize {
-        self.active
-    }
-
-    /// Файл показанной вкладки, которая принимает клавиши.
-    pub(crate) fn shown(&self) -> Option<&Path> {
-        self.get(self.active)
-    }
-
-    /// Файл показанной вкладки другой панели.
-    pub(crate) fn shown_other(&self) -> Option<&Path> {
-        self.get(self.sides.shown_other()?)
-    }
-
-    pub(crate) fn sides(&self) -> &Sides {
-        &self.sides
-    }
-
-    /// Верхний видимый ряд вкладок своей панели.
-    pub(crate) fn top(&self) -> usize {
-        self.top
-    }
-
-    /// Вкладки во время протяжки и после неё.
-    pub(crate) fn tab_animation(&self) -> &TabDragAnimation {
-        &self.tab_animation
-    }
-
-    /// Нажатая мышью вкладка.
-    pub(crate) fn tab_drag(&self) -> Option<&TabDrag> {
-        self.drag.as_ref()
-    }
-
-    /// Клавиши у панели файлов.
-    pub(crate) fn browsing(&self) -> bool {
-        self.browsing
-    }
-
     /// Клавиши переходят к панели файлов (`browsing`) или к редактору; `true` - сменилось.
     pub(crate) fn set_browsing(&mut self, browsing: bool) -> bool {
         std::mem::replace(&mut self.browsing, browsing) != browsing
@@ -360,8 +308,6 @@ impl Panes {
             app.parts.mouse.hover_bar(over);
             app.update_cursor_icon();
         });
-        // мост: Т16в
-        fx.legacy("предпросмотр", |app| app.ask_preview());
         fx.redraw();
     }
 
@@ -445,6 +391,35 @@ impl Panes {
     }
 }
 
+impl Panes {
+    /// Путь вкладки `path` в виде `form` - в буфер обмена.
+    fn copy_path(&mut self, path: Option<PathBuf>, form: PathForm, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some(path) = path else {
+            return;
+        };
+        let root = cx.root.as_deref().unwrap_or(Path::new(""));
+        let text = form.of(&path, root);
+        let (ticket, asker) = fx.ask::<Board>();
+        self.copying.wait(ticket, text.clone());
+        let lines = false;
+        fx.to(BoardMsg::Copy { text, lines, asker });
+    }
+
+    /// Ответ `Board` о копии пути: записано - "скопировано", отказ - "буфер занят".
+    fn copied(&mut self, ticket: Ticket, answer: BoardAnswer, fx: &mut Fx<Self>) {
+        let Some(copied) = self.copying.take(ticket) else {
+            return;
+        };
+        match answer {
+            BoardAnswer::Copied => {
+                fx.to(NoticeMsg::Done(Phrase::CopiedText(&copied).to_string()));
+            }
+            BoardAnswer::Refused => fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into())),
+            BoardAnswer::Pasted { .. } => {}
+        }
+    }
+}
+
 impl crate::app::Component for Panes {
     const PART: crate::app::Part = crate::app::Part::Panes;
     type Msg = PanesMsg;
@@ -453,7 +428,12 @@ impl crate::app::Component for Panes {
     fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             PanesMsg::TabMenu { index, at } => self.tab_menu(index, at, cx, fx),
-            PanesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            PanesMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
+            PanesMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
+            PanesMsg::CopyPath(form) => {
+                let shown = self.shown().map(Path::to_owned);
+                self.copy_path(shown, form, cx, fx);
+            }
             PanesMsg::Switch { pick, record } => {
                 if let Some(index) = self.picked(pick) {
                     self.focus(Keys::Editor, fx);
@@ -519,7 +499,10 @@ impl crate::app::Component for Panes {
                 }
             }
             Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+                self.copying.forget(*part);
+            }
             _ => {}
         }
     }
@@ -531,7 +514,7 @@ impl crate::app::Component for Panes {
     }
 
     fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.asked.waits_on(part)
+        self.asked.waits_on(part) || self.copying.waits_on(part)
     }
 
     fn replay(&self, fx: &mut Fx<Self>) {
@@ -558,7 +541,7 @@ impl crate::app::Component for Panes {
     fn reset_after_panic(&mut self) {
         self.drag = None;
         self.gliding = false;
-        self.asked = Pending::default();
+        (self.asked, self.copying) = (Pending::default(), Pending::default());
         self.tab_animation = TabDragAnimation::default();
         let (path, other) = self.showing();
         self.announced = (path, other, self.covered);

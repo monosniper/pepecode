@@ -1,11 +1,8 @@
-//! Клавиатура: шаг списков по действию раскладки, буфер обмена по Ctrl+C/X/V.
+//! Клавиатура: шаг списков по действию раскладки.
 
 use pepe_ui::keys::Act;
 
 pub(crate) mod carets;
-pub(crate) mod clipboard;
-
-pub(crate) use clipboard::{CLIPBOARD_BUSY, Exchange, exchange};
 
 /// Сдвиг в строках, который заведомо доводит список до края.
 const TO_EDGE: f64 = 1e9;
@@ -101,11 +98,9 @@ mod tests {
     fn keys_go_to_the_text_under_an_open_search_and_ctrl_f_returns_them() {
         let (mut app, events) = with_tab("find.txt", "foo\nbar\nfoo\n");
         crate::app::tests::opened(&mut app, 0);
-        let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
-        app.parts.board.attach(clipboard);
         press(&mut app, "Ctrl+F");
         app.parts.prompt.type_in("foo");
-        app.refresh();
+        crate::app::tests::retyped(&mut app);
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
         let place = |app: &mut App, cursor| {
@@ -117,10 +112,7 @@ mod tests {
         place(&mut app, at(1, 0));
         press(&mut app, "Ctrl+X");
         assert_eq!(text(&app), "foo\nfoo\n");
-        assert!(matches!(
-            copied.try_recv(),
-            Ok(crate::infra::clipboard::Request::Copy(_))
-        ));
+        assert_eq!(crate::app::tests::clipboard(&app), Some("bar\n"));
         // Подсветка идёт за правкой, курсор остаётся на месте.
         found(&mut app, &events);
         assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 0, 3)]);

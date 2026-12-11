@@ -2,8 +2,7 @@
 //! потоком; переход на ветку - `VcsMsg::Prompt(Checkout)` -> строка у `Prompt` по вопросу и список
 //! веток (`PromptMsg::Offer`) по ответам потоков веток и текущей ветки; Enter - ответ `Typed` ->
 //! поток `git checkout` -> `Fact::Resync` (дерево перечитывается, `Disk` сверяет открытые с
-//! диском, ответы серверов устаревают у `Servers`). Клавиши строки - старый путь `Prompt` (`legacy("клавиша")`,
-//! Т12а).
+//! диском, ответы серверов устаревают у `Servers`).
 
 #[cfg(test)]
 mod tests {
@@ -22,7 +21,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("предпросмотр")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
@@ -39,15 +37,11 @@ mod tests {
       - fact(Texts, "Caret")
       - spawn(Vcs, "авторы строк")
     - legacy("указатель")
-    - legacy("предпросмотр")
   - legacy("предпросмотр поиска")
 - reply(Vcs, "Done")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Prompt, "Key")
-    ///     - ..
     const TRACE_2: &str = r#"
 - to(Keymap, Vcs, "Prompt")
   - to(Vcs, Prompt, "Ask")
@@ -63,7 +57,7 @@ mod tests {
   - to(Vcs, Busy, "End")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, Vcs, "Answered")
       - to(Vcs, Busy, "Begin")
       - spawn(Vcs, "переход на ветку")

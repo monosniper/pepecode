@@ -8,6 +8,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     app::App,
     app::screen,
+    config::msg::ConfigMsg,
     editor::{
         panes::msg::PanesMsg,
         pointer::{
@@ -24,7 +25,10 @@ use crate::{
     paint,
     paint::Zone,
     search::msg::SearchMsg,
-    viewers::msg::{Pane, ViewersMsg},
+    viewers::{
+        msg::{Pane, ViewersMsg},
+        view::markdown_shown,
+    },
 };
 
 impl App {
@@ -114,7 +118,7 @@ impl App {
                 && let Some(path) = self.parts.panes.shown().map(Path::to_owned)
             {
                 self.end_peek(true);
-                self.dismiss();
+                self.send(crate::search::prompt::msg::PromptMsg::Dismiss);
                 let at = Some(Aim::center(cursor, false));
                 let how = How::jump(true, false);
                 self.send(TextsMsg::Open { path, at, how });
@@ -253,6 +257,26 @@ impl App {
 }
 
 impl App {
+    /// Нажатие над предпросмотром Markdown - ему (`true`); нажатие мимо снимает его выделение.
+    pub(crate) fn aside_press(&mut self) -> bool {
+        let viewers = &self.parts.viewers;
+        let markdown = (self.parts.panes.shown()).is_some_and(|path| markdown_shown(viewers, path));
+        if self.parts.mouse.zone() == Zone::Aside && markdown {
+            let link = match self.parts.mouse.hovered_target() {
+                paint::Target::Link(index) => Some(index),
+                _ => None,
+            };
+            let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+            self.send(ViewersMsg::PreviewPress { at, link });
+            return true;
+        }
+        if self.parts.viewers.preview_selected() {
+            self.send(ViewersMsg::PreviewLeave);
+        }
+
+        false
+    }
+
     /// Кому достаётся колесо. Над предпросмотром окошка поиска по проекту оно листает
     /// редактор, как обычно: показанная вкладка - это и есть предпросмотр.
     pub(crate) fn wheel_target(&mut self) -> WheelTarget {
@@ -381,7 +405,9 @@ impl App {
         let steps = self.parts.mouse.zoom_swipe(lines, ZOOM_LINES);
         if steps != 0.0 {
             // Колесо от себя (вверх) - крупнее.
-            self.zoom_code(Some(-steps as i32));
+            self.send(ConfigMsg::CodeSize {
+                step: Some(-steps as i32),
+            });
         }
     }
 
@@ -444,7 +470,9 @@ impl App {
         }
         let steps = self.parts.mouse.pinch_by(delta, PINCH_STEP);
         if steps != 0.0 {
-            self.zoom_code(Some(steps as i32));
+            self.send(ConfigMsg::CodeSize {
+                step: Some(steps as i32),
+            });
         }
     }
 }

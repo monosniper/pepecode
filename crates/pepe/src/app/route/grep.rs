@@ -34,7 +34,7 @@ impl App {
                 self.send(PromptMsg::KeysTo { field: true });
             }
             _ => {
-                self.dismiss();
+                self.send(PromptMsg::Dismiss);
                 return false;
             }
         }

@@ -1,6 +1,7 @@
 //! Картинки предпросмотра Markdown: путь из разметки - от папки файла или абсолютный,
 //! декодирование общим путём картинок вкладки в потоке предпросмотра, кэш по пути и времени
-//! изменения. По сети не ходим: адрес с протоколом остаётся заглушкой.
+//! изменения. По сети не ходим: адрес с протоколом остаётся заглушкой. Нейтральный модуль: кэш
+//! живёт в потоке разбора и возвращается `Viewers` с ответом (`ViewersMsg::Previewed`).
 
 use std::{
     collections::HashMap,
@@ -15,7 +16,7 @@ use crate::markdown::ImageRaster;
 const CACHED: usize = 32_000_000;
 
 /// Прочитанные картинки по пути: время изменения файла и растр (`None` - не декодируется).
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Images {
     known: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
     pixels: usize,

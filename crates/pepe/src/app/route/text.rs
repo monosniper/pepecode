@@ -23,7 +23,6 @@ use crate::{
         syntax::Language,
     },
     text::{Text, t},
-    viewers::{ViewKind, preview::PreviewAsk},
 };
 
 impl App {
@@ -43,40 +42,6 @@ impl App {
         let question = crate::lsp::msg::Question::at(editor, language, kind, editor.cursor());
 
         self.parts.lsp.put(question, editor.buffer(), false)
-    }
-}
-
-impl App {
-    /// Предпросмотр справа (Markdown, таблица, SVG) показанной вкладки разбирается в фоне, если он
-    /// включён и для нынешнего текста ещё не спрошен; у файла крупнее порога - надпись.
-    /// Скрытые вкладки ждут показа.
-    pub(crate) fn ask_preview(&mut self) {
-        let Some(buffer) = self.parts.texts.shown().map(pepe_core::Editor::buffer) else {
-            return;
-        };
-        let path = buffer.path();
-        if !self.parts.viewers.preview_shown()
-            || !crate::viewers::preview::has(path)
-            || !ViewKind::of(path).edits_text()
-        {
-            return;
-        }
-        match self.parts.viewers.ask_preview(buffer) {
-            PreviewAsk::Asked => {}
-            PreviewAsk::TooLarge => self.redraw(),
-            PreviewAsk::Parse => self
-                .parts
-                .viewers
-                .parse_preview(&self.proxy, buffer.snapshot()),
-        }
-    }
-
-    /// Предпросмотр файла `path` разобран.
-    pub(crate) fn previewed(&mut self, path: PathBuf, ready: crate::viewers::preview::Preview) {
-        if self.parts.panes.index_of(&path).is_some() {
-            self.parts.viewers.previewed(path, ready);
-        }
-        self.redraw();
     }
 }
 

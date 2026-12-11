@@ -1,6 +1,6 @@
 //! Вход просмотрщиков: масштаб и протяжка картинки, проигрыватель видео, листание и доезд PDF
-//! и архива в обеих панелях, переход по миниатюре, распаковка, ответы потоков чтения вида. Место
-//! вида - `Cx.geometry`, ширина знака - `Cx.measure`.
+//! и архива в обеих панелях, переход по миниатюре, распаковка, ответы потоков чтения вида; вход
+//! предпросмотра справа. Место вида - `Cx.geometry`, ширина знака - `Cx.measure`.
 
 use std::{
     path::{Path, PathBuf},
@@ -18,7 +18,7 @@ use crate::{
         status::BackgroundWork,
     },
     editor::{keys::scroll_lines, scroll::WheelInput},
-    paint::{self, Area, Rect, ZoomButton},
+    paint::{self, Area, ZoomButton},
     text::Phrase,
     viewers::{
         View, ViewKind, archive,
@@ -32,30 +32,10 @@ use crate::{
     },
 };
 
-use super::{Retry, Viewers};
+use super::{Retry, Viewers, sheet};
 
 /// Шаг доезда прокрутки: кадр за кадром.
 const GLIDE_EVERY: Duration = Duration::from_millis(16);
-
-/// Область вида панели `pane` и масштаб; без окна или без другой панели - `None`.
-fn sheet(pane: Pane, cx: &Cx) -> Option<(Area, f32)> {
-    let rect = match pane {
-        _ if cx.screen.width == 0 => return None,
-        Pane::Own => cx.geometry.pane.0,
-        Pane::Other => cx.geometry.pane.1?,
-    };
-
-    Some((area(rect), cx.geometry.scale as f32))
-}
-
-fn area(rect: Rect) -> Area {
-    Area {
-        left: rect.left.max(0.0) as usize,
-        top: rect.top.max(0) as usize,
-        width: (rect.right() - rect.left).max(0.0) as usize,
-        height: rect.height,
-    }
-}
 
 /// Строк списка архива в области `area`.
 fn archive_page(area: Area, scale: f32) -> usize {
@@ -93,7 +73,20 @@ impl Viewers {
                 target,
             } => self.listed(path, listing, target, fx),
             ViewersMsg::Unpacked { path, done, next } => self.unpacked(path, done, next, cx, fx),
+            ViewersMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
             ViewersMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            ViewersMsg::PreviewPress { at, link } => self.select(at, link, cx, fx),
+            ViewersMsg::PreviewDrag { at } => self.drag_to(at, cx, fx),
+            ViewersMsg::Release => self.release(fx),
+            ViewersMsg::PreviewLeave => self.leave(fx),
+            ViewersMsg::Copy => self.copy_chosen(cx, fx),
+            ViewersMsg::TogglePreview => self.toggle(fx),
+            ViewersMsg::Previewed {
+                path,
+                revision,
+                preview,
+                images,
+            } => self.parsed((path, revision), preview, images, fx),
         }
     }
 
@@ -236,22 +229,6 @@ impl Viewers {
         match self.pdf_opened(path, opened) {
             Some(failure) => fx.to(NoticeMsg::Fail(failure)),
             None => fx.redraw(),
-        }
-    }
-
-    /// Действие `act` слоя `Viewer` - о показанном виде: масштаб картинки, распаковка архива,
-    /// листание архива и документа.
-    pub(crate) fn takes(&self, act: Act) -> bool {
-        let Some(path) = self.shown.as_deref() else {
-            return false;
-        };
-        let scrolls = scroll_lines(Some(act), 1.0, 1.0).is_some();
-
-        match self.views.get(path) {
-            Some(View::Picture(_)) => zoom_key(act).is_some(),
-            Some(View::Archive(_)) => scrolls || act == Act::ArchiveUnpack,
-            Some(View::Pdf(_)) => scrolls,
-            _ => false,
         }
     }
 
@@ -570,10 +547,7 @@ impl Viewers {
                 }
             }
             Some(_) => {}
-            // мост: Т16в
-            None => fx.legacy("масштаб предпросмотра", move |app| {
-                app.zoom_preview(op)
-            }),
+            None => self.zoom_preview(&path, op, cx, fx),
         }
     }
 

@@ -1,9 +1,11 @@
 //! Команды вкладки "Клавиши" экрана настроек: нажатия (запись, поиск по нажатию, поверхность,
-//! список и поле поиска), щелчки по её местам, поле поиска мышью и вставкой, вид. Чужое (запись
-//! файла настроек, окошко, буфер обмена, прокрутка к строке) - шагом `KeysStep` маршрутизатору.
+//! список и поле поиска), щелчки по её местам, поле поиска мышью и вставкой, вид. Буфер обмена -
+//! вопросом `Board`; остальное чужое (запись файла настроек, окошко, прокрутка к строке) - шагом
+//! `KeysStep` маршрутизатору.
 
 use pepe_ui::keys::{KeyName, Mods, Stroke};
 
+use crate::app::Fx;
 use crate::{
     chrome::{
         Chrome,
@@ -14,6 +16,7 @@ use crate::{
         },
     },
     config::settings::Settings,
+    editor::board::{Board, msg::BoardMsg},
     editor::{input_field::Field, input_field::KeyOutcome},
     keymap::{Bindings, msg::Press},
     paint::{KeySpot, KeysView},
@@ -36,9 +39,6 @@ pub(crate) enum KeysStep {
     /// Раздел с этим номером.
     Section(usize),
     Close,
-    /// Ctrl+C или Ctrl+X (`true`) в поле поиска: выделенное поля.
-    Copy(bool, Option<String>),
-    Paste,
 }
 
 impl Chrome {
@@ -73,7 +73,13 @@ impl Chrome {
 
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
     /// поиск по нажатию, раскладка не работает: вкладка берёт всё. Не взятое идёт обычным путём (сочетания окна).
-    pub(crate) fn keys_press(&mut self, pressed: &Press, page: usize, now: &Settings) -> KeysStep {
+    pub(crate) fn keys_press(
+        &mut self,
+        pressed: &Press,
+        page: usize,
+        now: &Settings,
+        fx: &mut Fx<Chrome>,
+    ) -> KeysStep {
         if !self.keys_shown() {
             return KeysStep::Passed;
         }
@@ -108,7 +114,7 @@ impl Chrome {
         if self.setup.keys.popup().is_some() {
             return self.keys_popup_key(stroke, &now.keymap);
         }
-        self.keys_list_key(pressed, stroke, page, now)
+        self.keys_list_key(pressed, (stroke, page), now, fx)
     }
 
     /// Нажатие во время записи сочетания.
@@ -167,9 +173,9 @@ impl Chrome {
     fn keys_list_key(
         &mut self,
         pressed: &Press,
-        stroke: Option<Stroke>,
-        page: usize,
+        (stroke, page): (Option<Stroke>, usize),
         now: &Settings,
+        fx: &mut Fx<Chrome>,
     ) -> KeysStep {
         let lines = self.key_lines(now);
         let picked = self.setup.keys.picked(&lines).unwrap_or(0);
@@ -202,9 +208,29 @@ impl Chrome {
             KeyOutcome::Passed => KeysStep::Passed,
             KeyOutcome::Moved => KeysStep::Redraw,
             KeyOutcome::Edited => self.keys_searched(),
-            KeyOutcome::Copy(cut) => KeysStep::Copy(cut, field.selected_text()),
-            KeyOutcome::Paste => KeysStep::Paste,
+            KeyOutcome::Copy(cut) => match field.selected_text() {
+                Some(text) => self.keys_ask(Some(cut), text, fx),
+                None => KeysStep::Redraw,
+            },
+            KeyOutcome::Paste => self.keys_ask(None, String::new(), fx),
         }
+    }
+
+    /// Вопрос `Board` о поле поиска: выделенное `text` - в буфер (`Some(cut)`, вырезанное
+    /// стирается после записи) или чтение буфера (`None`).
+    fn keys_ask(&mut self, cut: Option<bool>, text: String, fx: &mut Fx<Chrome>) -> KeysStep {
+        let (ticket, asker) = fx.ask::<Board>();
+        self.clips.wait(ticket, cut);
+        match cut {
+            Some(_) => fx.to(BoardMsg::Copy {
+                text,
+                lines: false,
+                asker,
+            }),
+            None => fx.to(BoardMsg::Paste { asker }),
+        }
+
+        KeysStep::Redraw
     }
 
     /// Поиск изменился: выбрано первое найденное, список - сверху.
@@ -221,8 +247,8 @@ impl Chrome {
         self.keys_searched();
     }
 
-    /// Ответ буфера обмена на вставку в поле поиска: первая строка текста; `false` - вкладка
-    /// не показана.
+    /// Прочитанное из буфера - в поле поиска: первая строка текста; `false` - вкладка не
+    /// показана.
     pub(crate) fn keys_paste(&mut self, text: &str) -> bool {
         if !self.keys_shown() {
             return false;

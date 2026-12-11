@@ -93,7 +93,7 @@ impl Image {
 }
 
 /// Растр картинки и её натуральный размер в точках; равны, только если растр тот же.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ImageRaster {
     pub picture: Arc<Picture>,
     pub natural: (usize, usize),
@@ -102,12 +102,6 @@ pub struct ImageRaster {
 impl PartialEq for ImageRaster {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.picture, &other.picture) && self.natural == other.natural
-    }
-}
-
-impl std::fmt::Debug for ImageRaster {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(formatter, "Shown{:?}", self.natural)
     }
 }
 

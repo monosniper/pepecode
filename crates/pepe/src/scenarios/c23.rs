@@ -21,7 +21,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("предпросмотр")
     /// - legacy("предпросмотр поиска")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
@@ -43,7 +42,6 @@ mod tests {
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-    - legacy("предпросмотр")
   - legacy("предпросмотр поиска")
 - to(Mouse, Popup, "ModalPress")
   - to(Popup, Need, "Answered")

@@ -1,121 +1,43 @@
-//! Выделение в предпросмотре Markdown мышью и его копирование: протяжка, двойной щелчок -
-//! слово, тройной - абзац; щелчок по ссылке без протяжки открывает её.
-
-use std::{path::PathBuf, time::Instant};
-
-use crate::editor::pointer::Clicks;
-use crate::paint::MarkdownSpot;
-use crate::viewers::Viewers;
-
-/// Выделение предпросмотра справа.
-#[derive(Debug, Default)]
-pub(crate) struct Selection {
-    /// Файл, в предпросмотре которого выделено, начало и конец выделения.
-    range: Option<(PathBuf, MarkdownSpot, MarkdownSpot)>,
-    /// Ctrl+C копирует выделенное в предпросмотре: последнее нажатие было в нём.
-    focused: bool,
-    dragging: bool,
-    /// Адрес ссылки под нажатием: отпускание без протяжки открывает её.
-    link: Option<String>,
-    clicks: Clicks<MarkdownSpot>,
-}
-
-impl Viewers {
-    /// Выделение в предпросмотре: файл, начало и конец.
-    pub(crate) fn preview_range(&self) -> Option<&(PathBuf, MarkdownSpot, MarkdownSpot)> {
-        self.selection.range.as_ref()
-    }
-
-    /// Нажатие в предпросмотре на месте `spot`: которое подряд.
-    pub(crate) fn preview_clicks(&mut self, spot: MarkdownSpot, now: Instant) -> usize {
-        self.selection.clicks.press(now, spot)
-    }
-
-    /// Выделено от `from` до `to` в предпросмотре файла `path` нажатием номер `clicks` подряд;
-    /// `link` - адрес ссылки под нажатием.
-    pub(crate) fn preview_select(
-        &mut self,
-        (path, from, to): (PathBuf, MarkdownSpot, MarkdownSpot),
-        clicks: usize,
-        link: Option<String>,
-    ) {
-        let selection = &mut self.selection;
-        selection.range = Some((path, from, to));
-        selection.focused = true;
-        selection.dragging = clicks == 1;
-        selection.link = link.filter(|_| clicks == 1);
-    }
-
-    /// Идёт протяжка в предпросмотре.
-    pub(crate) fn preview_dragging(&self) -> bool {
-        self.selection.dragging
-    }
-
-    /// Конец выделения - к `spot`, ссылка под нажатием уже не откроется; `true` - сдвинулся.
-    pub(crate) fn preview_drag_to(&mut self, spot: MarkdownSpot) -> bool {
-        let selection = &mut self.selection;
-        let Some((_, from, to)) = &mut selection.range else {
-            return false;
-        };
-        if *to == spot {
-            return false;
-        }
-        *to = spot;
-        if *from != spot {
-            selection.link = None;
-        }
-
-        true
-    }
-
-    /// Нажатие мимо предпросмотра: выделение снимается; `true` - оно было.
-    pub(crate) fn preview_leave(&mut self) -> bool {
-        self.selection.focused = false;
-
-        self.selection.range.take().is_some()
-    }
-
-    /// Последнее нажатие было в предпросмотре: Ctrl+C - его.
-    pub(crate) fn preview_focused(&self) -> bool {
-        self.selection.focused
-    }
-
-    /// Протяжка кончилась: адрес ссылки, нажатой без протяжки.
-    pub(crate) fn preview_released(&mut self) -> Option<String> {
-        let selection = &mut self.selection;
-
-        std::mem::take(&mut selection.dragging)
-            .then(|| selection.link.take())
-            .flatten()
-    }
-}
+//! Выделение в предпросмотре Markdown мышью и его копия - вход `Viewers` по раскладке прошлого
+//! кадра: протяжка, второе нажатие подряд - слово, третье - абзац; ссылка под нажатием без
+//! протяжки запоминается для открытия.
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::time::Duration;
 
     use winit::dpi::PhysicalPosition;
 
-    use crate::app::{App, tests::with_tab};
-    use crate::infra::clipboard::{Clipboard, Request};
+    use crate::app::{
+        App, Event, Msg,
+        tests::{opened, with_tab},
+    };
     use crate::paint::drawn::{self, Drawn, Kind, Place};
-    use crate::viewers::preview::Preview;
+    use crate::viewers::msg::ViewersMsg;
 
     const TEXT: &str = "# Заголовок\n\nАбзац со [ссылкой](https://example.org) и словом.\n\n\
                         - пункт\n\n```\nfn main() {}\n```\n";
 
-    /// Вкладка `TEXT` с разобранным предпросмотром, кадр нарисован.
+    /// Вкладка `TEXT` с разобранным потоком `Viewers` предпросмотром, кадр нарисован.
     fn shown() -> App {
-        let (mut app, _events) = with_tab("select.md", TEXT);
+        let (mut app, events) = with_tab("select.md", TEXT);
         crate::app::harness::window(crate::app::component::Screen {
             width: 1600,
             height: 900,
             factor: 1.0,
             maximized: false,
         });
-        let path = app.parts.panes[0].to_owned();
-        let blocks = Arc::new(crate::markdown::blocks(TEXT));
-        app.previewed(path, Preview::Markdown(blocks));
+        opened(&mut app, 0);
+        // Ответ потока разбора предпросмотра - `Viewers`.
+        loop {
+            let event = events.recv_timeout(Duration::from_secs(20));
+            if let Event::Reply(msg @ Msg::Viewers(ViewersMsg::Previewed { .. })) =
+                event.expect("разбор предпросмотра")
+            {
+                app.send(msg);
+                break;
+            }
+        }
         frame(&mut app);
 
         app
@@ -131,27 +53,26 @@ mod tests {
         drawn::list()
     }
 
-    /// Место нарисованной строки `text`.
-    fn place(app: &mut App, text: &str) -> Place {
+    /// Точка окна в строке `text` (доля `x` её ширины) посередине по высоте.
+    fn at(app: &mut App, text: &str, x: f32) -> (f64, f64) {
         let list = frame(app);
+        let place: Place = (drawn::text(&list, text).unwrap_or_else(|| panic!("{text}"))).place;
 
-        drawn::text(&list, text)
-            .unwrap_or_else(|| panic!("{text}"))
-            .place
-    }
-
-    /// Указатель встаёт в точку `x` строки `text` (доля её ширины) посередине по высоте.
-    fn point(app: &mut App, text: &str, x: f32) {
-        let place = place(app, text);
-        let at = PhysicalPosition::new(
+        (
             f64::from(place.left + place.width() * x),
             f64::from(place.top + place.bottom) / 2.0,
-        );
-        app.cursor_moved(at);
+        )
+    }
+
+    /// Нажатие в точке `x` строки `text`; `link` - ссылка кадра под ним.
+    fn press(app: &mut App, text: &str, x: f32, link: Option<usize>) {
+        let at = at(app, text, x);
+        app.cursor_moved(PhysicalPosition::new(at.0, at.1));
+        app.send(ViewersMsg::PreviewPress { at, link });
     }
 
     fn chosen(app: &App) -> String {
-        let (from, to) = app.preview_chosen().unwrap();
+        let (from, to) = app.parts.viewers.preview_chosen().unwrap();
 
         app.painter.markdown_text(from, to)
     }
@@ -159,12 +80,10 @@ mod tests {
     #[test]
     fn drag_across_blocks_selects_and_ctrl_c_copies_the_visible_text() {
         let mut app = shown();
-        let (clipboard, copied) = Clipboard::headless();
-        app.parts.board.attach(clipboard);
-        point(&mut app, "Заголовок", 0.01);
-        assert!(app.preview_press());
-        point(&mut app, "fn main() {}", 0.99);
-        app.preview_release();
+        press(&mut app, "Заголовок", 0.01, None);
+        let at = at(&mut app, "fn main() {}", 0.99);
+        app.send(ViewersMsg::PreviewDrag { at });
+        app.send(ViewersMsg::Release);
         let text = "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт\n\nfn main() {}";
         assert_eq!(chosen(&app), text);
         // Выделенное - на подложке выделения, невыделенное заглавие окна - нет.
@@ -179,46 +98,40 @@ mod tests {
         };
         assert!(under("Заголовок") && under(" и словом.") && under("fn main() {}"));
         assert!(!under("•"));
-        assert!(app.preview_copy());
-        app.parts.board.stop();
-        let texts: Vec<String> = (copied.try_iter())
-            .filter_map(|request| match request {
-                Request::Copy(text) => Some(text),
-                Request::Paste => None,
-            })
-            .collect();
-        assert_eq!(texts, [text]);
-        // Нажатие мимо предпросмотра снимает выделение, и Ctrl+C снова о редакторе.
-        app.preview_leave();
-        assert!(app.preview_chosen().is_none() && !app.preview_copy());
+        // Фокус у предпросмотра: Ctrl+C - его выделенное.
+        crate::app::tests::press(&mut app, "Ctrl+C");
+        assert_eq!(crate::app::tests::clipboard(&app), Some(text));
+        // Нажатие мимо предпросмотра снимает выделение и фокус: Ctrl+C снова о тексте.
+        app.send(ViewersMsg::PreviewLeave);
+        assert!(app.parts.viewers.preview_chosen().is_none());
+        crate::app::tests::press(&mut app, "Ctrl+C");
+        assert_eq!(crate::app::tests::clipboard(&app), Some("# Заголовок\n"));
     }
 
     #[test]
     fn double_press_selects_a_word_and_triple_the_paragraph() {
         let mut app = shown();
-        point(&mut app, " и словом.", 0.6);
-        app.preview_press();
-        app.preview_release();
+        press(&mut app, " и словом.", 0.6, None);
+        app.send(ViewersMsg::Release);
         assert_eq!(chosen(&app), "");
-        app.preview_press();
+        press(&mut app, " и словом.", 0.6, None);
         assert_eq!(chosen(&app), "словом");
-        app.preview_press();
+        press(&mut app, " и словом.", 0.6, None);
         assert_eq!(chosen(&app), "Абзац со ссылкой и словом.");
     }
 
     #[test]
-    fn press_on_a_link_opens_it_only_without_a_drag() {
+    fn press_on_a_link_keeps_it_only_without_a_drag() {
         let mut app = shown();
-        point(&mut app, "ссылкой", 0.5);
-        app.preview_press();
-        let url = Some("https://example.org".to_owned());
-        assert_eq!(app.parts.viewers.preview_released(), url);
-        // Протяжка, начатая на ссылке, - выделение.
-        app.parts.viewers.selection.clicks.reset();
-        point(&mut app, "ссылкой", 0.5);
-        app.preview_press();
-        point(&mut app, " и словом.", 0.5);
-        assert_eq!(app.parts.viewers.preview_released(), None);
+        let link = r#"link: Some("https://example.org")"#;
+        let kept = |app: &App| format!("{:?}", app.parts.viewers).contains(link);
+        press(&mut app, "ссылкой", 0.5, Some(0));
+        assert!(kept(&app), "ссылка под нажатием не запомнена");
+        // Протяжка, начатая на ссылке, - выделение, ссылка уже не откроется.
+        let at = at(&mut app, " и словом.", 0.5);
+        app.send(ViewersMsg::PreviewDrag { at });
+        assert!(!kept(&app));
+        app.send(ViewersMsg::Release);
         assert!(chosen(&app).contains("кой и "), "{}", chosen(&app));
     }
 }
