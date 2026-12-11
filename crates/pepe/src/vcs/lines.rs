@@ -108,11 +108,23 @@ impl Vcs {
         self.lines.remove(path);
     }
 
-    /// Копии открытых текстов: сведения git едут за правками; закрытый текст забыт.
+    /// Копии открытых текстов: сведения git едут за правками; текст без правок сменился разрывом
+    /// (перечитан с диска) - авторы строк заново; закрытый текст забыт.
     pub(super) fn texts_fact(&mut self, fact: &Fact, fx: &mut Fx<Self>) {
         match fact {
             Fact::Opened(doc) => self.text_changed(doc, &[]),
-            Fact::Edited { doc, changes } => self.text_changed(doc, changes),
+            Fact::Edited { doc, changes } => {
+                self.text_changed(doc, changes);
+                if changes.is_empty() && !doc.dirty && self.repo {
+                    let path = doc.path.clone();
+                    // мост: Т13
+                    fx.legacy("авторы перечитанного", move |app| {
+                        if let Some(index) = app.parts.panes.index_of(&path) {
+                            app.ask_blame(index);
+                        }
+                    });
+                }
+            }
             Fact::Resynced(state) => {
                 let (gone, fresh) = follow::resync(&mut self.docs, state);
                 for path in gone {

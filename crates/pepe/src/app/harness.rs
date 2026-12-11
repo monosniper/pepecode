@@ -473,6 +473,7 @@ mod bench {
         settings: Option<String>,
         open: Vec<String>,
         edited: Vec<(String, String)>,
+        changed: Vec<(String, String)>,
         placements: Vec<(String, Placement)>,
         session: String,
     }
@@ -487,6 +488,7 @@ mod bench {
                 settings: None,
                 open: Vec::new(),
                 edited: Vec::new(),
+                changed: Vec::new(),
                 placements: Vec::new(),
                 session: String::new(),
             }
@@ -528,6 +530,13 @@ mod bench {
         /// Открытый файл правлен до текста `text`, не записан.
         pub fn edited(mut self, path: &str, text: &str) -> Self {
             self.edited.push((path.to_owned(), text.to_owned()));
+            self
+        }
+
+        /// Открытый файл изменён на диске вне редактора до текста `text`, вопрос `Disk` о нём
+        /// задан.
+        pub fn changed(mut self, path: &str, text: &str) -> Self {
+            self.changed.push((path.to_owned(), text.to_owned()));
             self
         }
 
@@ -770,6 +779,17 @@ mod bench {
                 let path = at(&path);
                 self.event(None, |app| app.send(TextsMsg::Rescued { path, text }));
             }
+            for (path, text) in scene.changed {
+                let path = at(&path);
+                fs::write(&path, text).expect("файл обстановки");
+                let changed = crate::files::disk::changes::DiskChange::Changed;
+                self.event(None, |app| {
+                    app.within(
+                        |parts| &mut parts.disk,
+                        |disk, fx| disk.disk_changed(path, changed, fx),
+                    );
+                });
+            }
         }
 
         /// Путь файла проекта обстановки.
@@ -791,6 +811,16 @@ mod bench {
         pub fn key(&mut self, stroke: &str) {
             let pressed = crate::keymap::pressed::press::pressed(stroke);
             self.event(None, |app| app.key(&pressed));
+        }
+
+        /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.
+        pub fn close_window(&mut self) {
+            self.event(None, App::close_window);
+        }
+
+        /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
+        pub fn ended(&self) -> bool {
+            self.ended
         }
 
         /// Подложенное сообщение от имени `from` (компонент или `Source::Loop`): корень
@@ -967,6 +997,9 @@ mod bench {
             let mut text = format!("{:#?}", self.app.parts);
             if let Some(dir) = &self.project {
                 text = text.replace(&dir.display().to_string(), PROJECT);
+                // Файл сеанса проекта (записанный при выходе) назван по корню.
+                let name = session::session_name(dir);
+                text = text.replace(&*name.to_string_lossy(), PROJECT);
             }
             if let Some(dir) = &self.config {
                 text = text.replace(&dir.display().to_string(), CONFIG);

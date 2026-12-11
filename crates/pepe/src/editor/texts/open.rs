@@ -424,6 +424,12 @@ impl crate::app::Component for Texts {
             TextsMsg::ContextMenu { at, pointed, docs } => {
                 self.context_menu(at, (pointed, docs), cx, fx)
             }
+            TextsMsg::Reload {
+                path,
+                revision,
+                buffer,
+                force,
+            } => self.reload(&path, revision, buffer, force, fx),
             TextsMsg::Hold { path, hold, by } => match hold {
                 true => _ = self.held.insert(path, by),
                 false => _ = self.held.remove(&path),

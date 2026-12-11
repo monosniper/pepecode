@@ -246,11 +246,7 @@ impl App {
             self.acted_by(input);
         }
         match event {
-            WindowEvent::CloseRequested => {
-                let next = self.parts.guard.close(self.parts.texts.any_dirty());
-                self.follow(next);
-                self.redraw();
-            }
+            WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
                 let rolling = self.tree_drag_scroll(Instant::now());
@@ -636,7 +632,7 @@ pub(crate) mod tests {
                 let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
             });
-            let question = self.question().map(|question| {
+            let question = self.parts.disk.question().map(|question| {
                 let focus = question.focus(self.parts.disk.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
@@ -700,6 +696,14 @@ pub(crate) mod tests {
                 ("выход", self.fuse.leaving().to_string()),
             ]
         }
+    }
+
+    /// Текст файла настроек на диске, как перечитанный вкладкой: `Config` применяет его.
+    pub(crate) fn settings_on_disk(app: &mut App, text: &str) {
+        app.within(
+            |parts| &mut parts.config,
+            |config, fx| config.took_from_disk(text, fx),
+        );
     }
 
     /// Текст вкладки `index`.

@@ -344,17 +344,25 @@ impl App {
         ]);
     }
 
+    /// Закрыть окно (`CloseRequested`, кнопка заголовка): решает `Guard`.
+    pub(crate) fn close_window(&mut self) {
+        let close = crate::guard::msg::GuardMsg::Close;
+        self.run_looped(Step::Effect(Effect::To(close.into())));
+    }
+
     /// Нажатие кнопки мыши или колесо: факт `Acted` и всё, что он вызвал.
     pub(crate) fn acted_by(&mut self, input: super::InputKind) {
+        let acted = Fact::Acted { input };
+        self.run_looped(Step::Effect(Effect::Fact(acted, Audience::All)));
+    }
+
+    /// Шаг `step` от цикла событий и всё, что он вызвал.
+    fn run_looped(&mut self, step: Step) {
         #[cfg(not(test))]
         let mark = Mark;
         #[cfg(test)]
         let mark = super::harness::opened(None);
-        let acted = Fact::Acted { input };
-        self.run(vec![(
-            Step::Effect(Effect::Fact(acted, Audience::All)),
-            mark,
-        )]);
+        self.run(vec![(step, mark)]);
     }
 
     /// Сообщение адресату и всё, что оно вызвало, по цепочке.

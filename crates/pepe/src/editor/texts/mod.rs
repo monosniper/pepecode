@@ -281,10 +281,7 @@ impl Texts {
             self.close(path, fx);
         }
         if !dirty.is_empty() {
-            fx.to(GuardMsg::Unsaved {
-                paths: dirty,
-                exit: false,
-            });
+            fx.to(GuardMsg::Unsaved { paths: dirty });
         }
     }
 
@@ -310,6 +307,27 @@ impl Texts {
             let clean = !editor.is_dirty();
             fx.fact(Fact::Saved { path, state, clean });
         }
+        fx.redraw();
+    }
+
+    /// Перечитанный `buffer` вместо текста `path` (без `force` - если номер всё ещё `revision`):
+    /// новый номер, `Edited` с разрывом.
+    fn reload(
+        &mut self,
+        path: &Path,
+        revision: u64,
+        buffer: pepe_core::Buffer,
+        force: bool,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(editor) = self.get_mut(path) else {
+            return;
+        };
+        if !force && editor.buffer().revision() != revision {
+            return;
+        }
+        editor.apply(Command::Reload(buffer));
+        self.announce(&[path.to_owned()], fx);
         fx.redraw();
     }
 

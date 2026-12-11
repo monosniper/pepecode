@@ -1,0 +1,173 @@
+//! C5 "Закрыть окно с правками, вопрос о диске": `GuardMsg::Close` -> вопрос о правках окошком
+//! `Popup` (C25) -> запись (C4) -> выход старым путём сеанса; вопрос `Disk` о файле, изменённом
+//! на диске: клавиша -> `DiskMsg::QuestionKey` -> поток перечитывания -> `Read` -> `Hold`,
+//! `TextsMsg::Reload` -> `Fact::Edited` с разрывом. Нажатия мыши в обвязке нет до Т21а: кнопки
+//! окошка и вопроса выбирают клавиши.
+
+#[cfg(test)]
+mod tests {
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+
+    type Popup = crate::chrome::popup::Popup;
+    type Texts = crate::editor::Texts;
+    type Disk = crate::files::disk::Disk;
+
+    /// Поток записи текстов в трассе.
+    const WRITE: &str = "запись файлов";
+    /// Поток перечитывания в трассе.
+    const READ: &str = "перечитать файл";
+
+    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
+    /// - legacy("выход")
+    ///   - to(Guard, Session, "Exit")
+    ///     - to(Session, Texts, "Keep")
+    ///       - to(Texts, Session, "Answered")
+    ///     - to(Session, Panes, "Keep")
+    ///       - to(Panes, Session, "Answered")
+    ///     - to(Session, Files, "Keep")
+    ///       - to(Files, Session, "Answered")
+    ///     - to(Session, Layout, "Keep")
+    ///       - to(Layout, Session, "Answered")
+    ///         - spawn(Session, "запись сеанса")
+    ///         - window(Session, "Exit")
+    const TRACE_1: &str = r#"
+- to(Цикл, Guard, "Close")
+  - to(Guard, Popup, "Ask")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Popup, "ModalKey")
+    - to(Popup, Guard, "Answered")
+      - to(Guard, Texts, "Write")
+        - to(Texts, Disk, "Write")
+          - to(Disk, Busy, "Begin")
+          - spawn(Disk, "запись файлов")
+- reply(Disk, "Stamp")
+- reply(Disk, "Written")
+  - to(Disk, Busy, "End")
+  - to(Disk, Texts, "Saved")
+    - fact(Texts, "Saved")
+      - spawn(Session, "восстановление")
+  - to(Disk, Guard, "Written")
+    - legacy("выход")
+"#;
+
+    const TRACE_2: &str = r#"
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - to(Keymap, Disk, "QuestionKey")
+    - spawn(Disk, "перечитать файл")
+- reply(Disk, "Read")
+  - to(Disk, Texts, "Hold")
+  - to(Disk, Texts, "Reload")
+    - fact(Texts, "Edited")
+"#;
+
+    /// Один `.txt` с правками; проект открыт; без git и проверок.
+    fn edited(s: Scene) -> Scene {
+        s.project(&[("a.txt", "а")])
+            .open("a.txt")
+            .edited("a.txt", "аа")
+    }
+
+    /// Показанный `.txt` без правок изменён на диске, вопрос о нём задан; без серверов, git,
+    /// строки поиска.
+    fn changed(s: Scene) -> Scene {
+        s.project(&[("a.txt", "а")])
+            .open("a.txt")
+            .changed("a.txt", "б")
+    }
+
+    /// Закрыть окно, в окошке - "сохранить" (выбрана), запись удалась.
+    fn close_and_save(h: &mut Harness) {
+        h.close_window();
+        h.key("Enter");
+        h.run(Part::Disk, WRITE);
+    }
+
+    /// "Взять с диска" (основная кнопка вопроса).
+    fn take(h: &mut Harness) {
+        h.key("Enter");
+        h.run(Part::Disk, READ);
+    }
+
+    /// Перечитывание идёт, вкладку закрыли: ответ потока без текста отброшен.
+    fn closed_while_reading(h: &mut Harness) {
+        h.key("Enter");
+        let read = h.hold(Part::Disk, READ);
+        h.key("Ctrl+W");
+        h.late_reply(read);
+    }
+
+    fn fall_on_question(h: &mut Harness) {
+        h.panic_in(Part::Disk, Step::Msg("QuestionKey"));
+        h.key("Enter");
+    }
+
+    fn fall_on_close(h: &mut Harness) {
+        h.panic_in(Part::Guard, Step::Msg("Close"));
+        h.close_window();
+    }
+
+    #[test]
+    fn trace_1() {
+        let h = scenario!(C5, scene: edited, steps: close_and_save);
+        h.expect_trace(TRACE_1);
+        assert!(h.ended());
+    }
+
+    #[test]
+    fn trace_2() {
+        let h = scenario!(C5, scene: changed, steps: take);
+        h.expect_trace(TRACE_2);
+        let text = h
+            .view::<Texts>()
+            .iter()
+            .next()
+            .map(|e| e.buffer().snapshot().text());
+        assert_eq!(text.as_deref(), Some("б"));
+        assert!(h.view::<Disk>().question().is_none());
+        h.copies_agree();
+    }
+
+    #[test]
+    fn close_without_edits_exits_at_once() {
+        let close = |h: &mut Harness| h.close_window();
+        let h = scenario!(C5, scene: |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt"), steps: close);
+        assert!(h.ended());
+    }
+
+    /// Закрыть окно во время записи: окно ждёт её, потом правок нет - выход.
+    #[test]
+    fn close_during_a_save_exits_after_it() {
+        let steps = |h: &mut Harness| {
+            h.key("Ctrl+S");
+            h.close_window();
+            assert!(h.view::<Popup>().modal().is_none());
+            h.run(Part::Disk, WRITE);
+        };
+        assert!(scenario!(C5, scene: edited, steps: steps).ended());
+    }
+
+    #[test]
+    fn read_after_the_tab_closed_is_dropped() {
+        scenario!(C5, scene: changed, steps: closed_while_reading);
+    }
+
+    /// `Disk` упал на клавише вопроса: вопрос остаётся, текст под ним правится (`Hold` снят).
+    #[test]
+    fn reset_after_panic_on_question_key_keeps_the_question() {
+        let h = scenario!(C5, scene: changed, steps: fall_on_question);
+        assert!(h.view::<Disk>().question().is_some());
+        h.copies_agree();
+    }
+
+    /// `Guard` упал на закрытии: окно не закрылось, повторное закрытие спрашивает снова.
+    #[test]
+    fn reset_after_panic_on_close_keeps_the_window_and_asks_again() {
+        let mut h = scenario!(C5, scene: edited, steps: fall_on_close);
+        assert!(!h.ended() && h.view::<Popup>().modal().is_none());
+        h.close_window();
+        assert!(h.view::<Popup>().modal().is_some());
+        h.copies_agree();
+    }
+}
