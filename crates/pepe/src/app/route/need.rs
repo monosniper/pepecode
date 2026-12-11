@@ -118,7 +118,7 @@ impl App {
     /// сервера или установки редактором); пока окружение не проверено, сервер ждёт проверки.
     pub(crate) fn server_ready(&mut self, language: Language) -> bool {
         let module = language.module();
-        let entry = registry::entry(module, &self.parts.chrome.settings().servers);
+        let entry = registry::entry(module, &self.parts.config.settings().servers);
         let Some(entry) = entry.filter(|entry| entry.install != Install::Nothing) else {
             return true;
         };
@@ -188,7 +188,7 @@ impl App {
 
     /// Ctrl+L: строка сообщения Claude; без Claude Code - окошко со ссылкой на установку.
     pub(crate) fn ask_chat(&mut self) {
-        let command = self.parts.chrome.settings().claude.clone();
+        let command = self.parts.config.settings().claude.clone();
         let program = command.split_whitespace().next().unwrap_or("claude");
         if self.parts.chrome.lacks(program) == Some(true) {
             let lack = Lack {

@@ -6,7 +6,7 @@ use super::{
     CHECKS, CONNECTIONS, ENVIRONMENT, LANGUAGES, RowAction, THEMES, VIEW, at_ends, rows::script,
 };
 use crate::{
-    chrome::settings::Settings,
+    config::settings::Settings,
     lang::syntax::{Class, Language},
     lsp::language_servers::Servers,
     paint::{self, Control, Field, Painter},
@@ -23,8 +23,12 @@ pub(crate) struct Around<'a> {
 
 impl crate::chrome::Chrome {
     /// Строки раздела `section` с нынешними значениями.
-    pub(crate) fn setup_rows(&self, section: usize, around: &Around) -> Vec<Field<RowAction>> {
-        let now = self.settings();
+    pub(crate) fn setup_rows(
+        &self,
+        section: usize,
+        now: &Settings,
+        around: &Around,
+    ) -> Vec<Field<RowAction>> {
         match section {
             VIEW => view(now, self.setup.style_cards.as_ref(), around.keys),
             LANGUAGES => languages(now, around.lsp, around.keys),

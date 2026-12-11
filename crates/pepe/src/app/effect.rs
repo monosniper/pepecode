@@ -17,8 +17,11 @@ use super::ask::{self, Asker, By, Ticket};
 use super::component::{Component, Listed, Mark, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
-    chrome::settings::Settings, editor::texts::msg::Placement, search::prompt::Hit,
-    search::prompt::PromptKind, vcs::git::Blames,
+    config::{msg::SettingsDiff, settings::Settings},
+    editor::texts::msg::Placement,
+    search::prompt::Hit,
+    search::prompt::PromptKind,
+    vcs::git::Blames,
 };
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
@@ -70,6 +73,12 @@ pub(crate) enum Fact {
         dir_still_open: bool,
         placement: Option<Placement>,
     },
+    /// Действуют настройки: что в них сменилось против прежних.
+    #[expect(
+        dead_code,
+        reason = "настройки и разницу читают получатели Configured (Т15б)"
+    )]
+    Configured(Arc<Settings>, SettingsDiff),
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
     Reset(Part),
@@ -108,7 +117,7 @@ pub(crate) enum WindowOp {
 }
 
 /// Просьба к отрисовке.
-#[expect(dead_code, reason = "отрисовка - Т15а, Т25а, Т21в")]
+#[expect(dead_code, reason = "отрисовка - Т25а, Т21в")]
 #[derive(Debug)]
 pub(crate) enum PaintOp {
     Settings(Arc<Settings>),
@@ -215,7 +224,6 @@ impl<C: Listed> Fx<C> {
         self.effect(Effect::Window(op));
     }
 
-    #[expect(dead_code, reason = "отрисовку - Т15а")]
     pub(crate) fn paint(&mut self, op: PaintOp) {
         self.effect(Effect::Paint(op));
     }

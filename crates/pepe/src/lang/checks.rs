@@ -22,7 +22,7 @@ use crate::{
     lang::problems::Problem,
 };
 use crate::{
-    chrome::settings::Check,
+    config::settings::Check,
     infra::process::{self, LOCAL},
 };
 

@@ -8,6 +8,7 @@ use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
     chat::chats::Talk,
     chrome::{Chrome, busy::Busy, notice::Notice},
+    config::Config,
     editor::{Panes, Texts, blink::Blink, board::Board, jump::History, pointer::Mouse},
     files::{Files, disk::Disk, file_ops::FileOps},
     guard::Guard,
@@ -124,6 +125,7 @@ components!(
     pub(crate) lang: Lang,
     pub(crate) lsp: Servers,
     pub(crate) review: Vcs,
+    pub(crate) config: Config,
     pub(crate) chrome: Chrome,
     pub(crate) files: Files,
     pub(crate) file_ops: FileOps,

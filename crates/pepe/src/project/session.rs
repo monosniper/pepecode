@@ -452,7 +452,7 @@ mod tests {
         assert!(app.shown_wraps());
         // Выключенный у вкладки перенос не включает и настройка.
         app.toggle_wrap();
-        app.parts.chrome.tune(|settings| settings.wrap = true);
+        app.parts.config.tune(|settings| settings.wrap = true);
         assert!(!app.shown_wraps());
         let (_, kept) = app.session_state().expect("сеанс проекта");
         assert_eq!(wraps(&kept), [(path, false)]);

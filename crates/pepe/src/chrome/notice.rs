@@ -40,6 +40,7 @@ impl crate::app::Component for Notice {
 
     fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
         match msg {
+            NoticeMsg::Show(text) => self.show(text, Tone::Plain),
             NoticeMsg::Fail(text) => self.show(text, Tone::Error),
         }
         fx.redraw();

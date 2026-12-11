@@ -7,6 +7,7 @@ use std::{
     fmt::{self, Debug},
     marker::PhantomData,
     ops::{Deref, DerefMut},
+    sync::Arc,
     time::Instant,
 };
 
@@ -18,6 +19,7 @@ use super::ask::{Message, Ticket};
 pub(crate) use super::effect::Fx;
 use super::effect::{Audience, Effect, Fact};
 use super::{App, Msg, Part, Parts, measure::Measure};
+use crate::config::settings::Settings;
 
 /// Подсистема со своим состоянием. Чужого состояния не видит: другим пишет эффектами `Fx`,
 /// кадр читает её узкие методы.
@@ -105,6 +107,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
     #[expect(dead_code, reason = "окно читают Layout (Т17а) и Mouse")]
     pub(crate) screen: Screen,
+    #[expect(dead_code, reason = "настройки читают получатели Configured (Т15б)")]
+    pub(crate) settings: Arc<Settings>,
     #[expect(dead_code, reason = "мерку читают Panes, Mouse, Viewers")]
     pub(crate) measure: Measure<'a>,
 }
@@ -280,6 +284,7 @@ impl<C: Listed> AnyPart for Slot<C> {
 fn cx<'a>(
     surface: &Option<Surface<OwnedDisplayHandle, Window>>,
     painter: &'a mut Painter,
+    settings: &Arc<Settings>,
 ) -> Cx<'a> {
     let screen = surface.as_ref().map_or_else(Screen::default, |surface| {
         let window = surface.window();
@@ -300,6 +305,7 @@ fn cx<'a>(
         #[cfg(test)]
         now: super::harness::now().unwrap_or_else(Instant::now),
         screen,
+        settings: Arc::clone(settings),
         measure: Measure(painter),
     }
 }
@@ -365,7 +371,11 @@ impl App {
                 Step::Effect(Effect::To(msg)) => {
                     #[cfg(test)]
                     let mark = super::harness::to(mark, &msg);
-                    let mut cx = cx(&self.surface, &mut self.painter);
+                    let mut cx = cx(
+                        &self.surface,
+                        &mut self.painter,
+                        self.parts.config.settings(),
+                    );
                     match self.parts.deliver(msg, &mut cx) {
                         Ok(steps) => marked(steps, mark),
                         Err(fallen) => self.fell(vec![fallen], mark),
@@ -392,7 +402,11 @@ impl App {
     /// Атомарная рассылка: все получатели видят факт с одним снимком `Cx`, их шаги копятся
     /// отдельно; упавшие сбрасываются до следствий остальных.
     fn broadcast(&mut self, fact: &Fact, audience: Audience, mark: Mark) -> Vec<(Step, Mark)> {
-        let mut cx = cx(&self.surface, &mut self.painter);
+        let mut cx = cx(
+            &self.surface,
+            &mut self.painter,
+            self.parts.config.settings(),
+        );
         let (mut steps, mut fallen) = (Vec::new(), Vec::new());
         let parts = self.parts.all();
         #[cfg(test)]
@@ -498,7 +512,11 @@ impl App {
             let mark = Mark;
             #[cfg(test)]
             let mark = super::harness::deadline(part, _name);
-            let mut cx = cx(&self.surface, &mut self.painter);
+            let mut cx = cx(
+                &self.surface,
+                &mut self.painter,
+                self.parts.config.settings(),
+            );
             cx.now = now;
             let steps = match self.parts.get(part).on_deadline(&mut cx) {
                 Ok(steps) => marked(steps, mark),

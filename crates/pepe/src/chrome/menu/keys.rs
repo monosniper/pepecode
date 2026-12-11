@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn typing_filters_rows_delete_forgets_a_project_and_escape_closes() {
-        let mut chrome = Chrome::new(Default::default());
+        let mut chrome = Chrome::new();
         let rows = ["alpha", "beta"].map(|name| Item::plain(name, "")).to_vec();
         let projects = vec!["/a".into(), "/b".into()];
         chrome.show_menu(Menu::new((0.0, 0.0), rows, Kind::Projects(projects)));

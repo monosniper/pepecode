@@ -1,24 +1,20 @@
-//! Команды экрана настроек и действующих настроек: показ раздела и строки, прокрутка колонки,
-//! очередь записи файла настроек, применённый текст, итоги проверок.
+//! Команды экрана настроек: показ раздела и строки, прокрутка колонки, итоги проверок.
 
-use std::{thread::JoinHandle, time::Instant};
+use std::time::Instant;
 
 use crate::{
-    chrome::{Chrome, settings::Settings},
-    editor::scroll::WheelInput,
+    chrome::Chrome, config::settings::Settings, editor::scroll::WheelInput,
     platform::environment::Requirement,
 };
 
-/// Значение настройки для записи: `None` удаляет строки ключа.
-pub(crate) type Value = (String, Option<String>);
-
 impl Chrome {
-    /// Экран настроек открывается на разделе `section` со строкой `row`.
-    pub(crate) fn open_setup(&mut self, section: usize, row: usize) {
+    /// Экран настроек открывается на разделе `section` со строкой `row`; `now` - действующие
+    /// настройки.
+    pub(crate) fn open_setup(&mut self, section: usize, row: usize, now: &Settings) {
         self.setup.shown = Some((section, row));
         self.setup.scroll.reset();
         self.setup.keys.leave();
-        self.card_styles();
+        self.card_styles(now);
     }
 
     /// Выбрана строка `row` раздела `section`.
@@ -55,40 +51,5 @@ impl Chrome {
     /// Пришёл итог проверки окружения.
     pub(crate) fn environment_checked(&mut self, needs: Vec<Requirement>) {
         self.setup.needs = Some(needs);
-    }
-
-    /// Текст файла настроек `text` применён.
-    pub(crate) fn applied(&mut self, text: String) {
-        self.setup.applied = text;
-    }
-
-    /// Значения, ждавшие конца записи файла настроек или вкладок.
-    pub(crate) fn take_pending(&mut self) -> Vec<Value> {
-        std::mem::take(&mut self.setup.pending)
-    }
-
-    /// Значения `values` ждут конца идущей записи.
-    pub(crate) fn defer(&mut self, values: Vec<Value>) {
-        self.setup.pending.extend(values);
-    }
-
-    /// Файл настроек пишет поток `writer`.
-    pub(crate) fn writing_settings(&mut self, writer: JoinHandle<()>) {
-        self.setup.settings_writer = Some(writer);
-    }
-
-    /// Действующие настройки - `settings`; возвращает прежние.
-    pub(crate) fn replace_settings(&mut self, settings: Settings) -> Settings {
-        std::mem::replace(&mut self.settings, settings)
-    }
-
-    /// Размер кода в пунктах до следующего чтения файла настроек.
-    pub(crate) fn set_code_size(&mut self, size: f32) {
-        self.settings.code_size = Some(size);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn tune(&mut self, change: impl FnOnce(&mut Settings)) {
-        change(&mut self.settings);
     }
 }

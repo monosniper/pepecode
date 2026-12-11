@@ -88,7 +88,7 @@ mod tests {
             (!language).then(|| PathBuf::from("/bin").join(name))
         };
         let servers =
-            crate::lsp::registry::entries(&crate::chrome::settings::Settings::default().servers);
+            crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
         environment::check_environment("claude", &servers, look, |_| false, Path::new("/d"))
     }

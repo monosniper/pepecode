@@ -31,8 +31,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         ctrl_p.file_name(),
         ctrl_b.file_name()
     );
-    let (settings, _) = crate::chrome::settings::parse(&text);
-    app.apply_settings(settings, Vec::new());
+    app.send(crate::config::msg::ConfigMsg::OnDisk(text));
     app.open_setup(KEYS);
     let (_, list) = frame(&mut app);
     let general = pepe_ui::keys::Group::General.name();

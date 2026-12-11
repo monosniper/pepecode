@@ -306,7 +306,7 @@ mod tests {
             started: std::time::Instant::now(),
         };
         app.parts.lsp.add_service(command, service);
-        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.chrome.settings().theme);
+        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.config.settings().theme);
         app.show_menu(menu);
 
         app
@@ -379,7 +379,7 @@ mod tests {
         app.parts.mouse.set_hot(Target::Tab(0, false));
         app.right_press();
         assert!(app.parts.chrome.opener() == Some((Source::Tab(0), OpenOverlay::Menu)));
-        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.chrome.settings().theme);
+        let menu = Menu::completion((0.0, 0.0), every(), &app.parts.config.settings().theme);
         app.show_menu(menu);
         assert!(app.parts.chrome.opener().is_none());
         app.right_press();

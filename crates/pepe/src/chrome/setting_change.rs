@@ -2,9 +2,10 @@
 
 use crate::{
     chrome::{
-        Chrome, settings,
+        Chrome,
         settings_dialog::{RowAction, rows::script},
     },
+    config::settings,
     lang::syntax::Language,
     paint,
     search::prompt::PromptKind,
@@ -31,13 +32,14 @@ pub(crate) enum Change {
 impl Chrome {
     /// Строка с действием `act`: значение на шаг `step` (или карточка `card`) дальше
     /// нынешнего либо действие строки.
+    /// `now` - действующие настройки.
     pub(crate) fn setting_change(
         &self,
         act: RowAction,
         step: isize,
         card: Option<usize>,
+        now: &settings::Settings,
     ) -> Change {
-        let now = self.settings();
         let switch = |on: bool| if on { "off" } else { "on" }.to_owned();
         // Следующее (или выбранное карточкой) имя из списка `names` после нынешнего `now`.
         let next = |names: &[&str], now: &str| {
@@ -106,13 +108,13 @@ mod tests {
 
     #[test]
     fn switches_flip_and_themes_step_round() {
-        let chrome = Chrome::new(Default::default());
-        let wrap = chrome.setting_change(RowAction::Wrap, 1, None);
-        let on = if chrome.settings().wrap { "off" } else { "on" };
+        let (chrome, now) = (Chrome::new(), settings::Settings::default());
+        let wrap = chrome.setting_change(RowAction::Wrap, 1, None, &now);
+        let on = if now.wrap { "off" } else { "on" };
         assert!(wrap == Change::Store("wrap".into(), on.into()));
         let last = theme::NAMES.len() - 1;
-        let card = chrome.setting_change(RowAction::Theme, 1, Some(last));
+        let card = chrome.setting_change(RowAction::Theme, 1, Some(last), &now);
         assert!(card == Change::Store("theme".into(), theme::NAMES[last].into()));
-        assert!(chrome.setting_change(RowAction::Nothing, 1, None) == Change::Nothing);
+        assert!(chrome.setting_change(RowAction::Nothing, 1, None, &now) == Change::Nothing);
     }
 }

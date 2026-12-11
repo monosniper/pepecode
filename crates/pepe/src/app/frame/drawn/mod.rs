@@ -102,7 +102,7 @@ fn project(
 
 /// Цвет темы по имени.
 fn color(app: &App, name: &str) -> u32 {
-    let mut theme = app.parts.chrome.settings().theme;
+    let mut theme = app.parts.config.settings().theme;
 
     *theme.color(name).unwrap()
 }

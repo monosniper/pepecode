@@ -201,7 +201,7 @@ impl App {
     /// о них для нынешнего текста ещё не спрошено. Текст, которого сервер ещё не знает,
     /// спрашивается, когда он уйдёт серверу после паузы набора.
     pub(crate) fn ask_inlays(&mut self, index: usize) {
-        if !self.parts.chrome.settings().inlays || index >= self.parts.panes.len() {
+        if !self.parts.config.settings().inlays || index >= self.parts.panes.len() {
             return;
         }
         let Some(language) = self.language(index) else {
@@ -241,7 +241,7 @@ impl App {
             .buffer()
             .revision()
             != revision
-            || !self.parts.chrome.settings().inlays
+            || !self.parts.config.settings().inlays
         {
             return;
         }
@@ -262,7 +262,7 @@ impl App {
     pub(crate) fn show_inlays(&mut self, index: usize) -> bool {
         let path = self.parts.texts[&self.parts.panes[index]].buffer().path();
         let known =
-            (self.parts.lang.text_facts(path)).filter(|_| self.parts.chrome.settings().inlays);
+            (self.parts.lang.text_facts(path)).filter(|_| self.parts.config.settings().inlays);
         let list = known.map(|known| known.inlays.list.clone());
 
         self.parts.texts.apply(
@@ -306,7 +306,7 @@ impl App {
         if index >= self.parts.panes.len() || !self.documented(index) {
             return;
         }
-        let zoom = self.parts.chrome.settings().code_zoom().to_bits();
+        let zoom = self.parts.config.settings().code_zoom().to_bits();
         let editor = &self.parts.texts[&self.parts.panes[index]];
         let Some((start, blocks)) = self
             .parts

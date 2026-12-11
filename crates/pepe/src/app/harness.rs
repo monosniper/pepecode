@@ -21,7 +21,7 @@ mod bench {
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, FileEvent, Msg, Parts, ProjectEvent, Proxy};
-    use crate::chrome::settings::{self, Settings};
+    use crate::config::settings::{self, Settings};
     use crate::editor::layout;
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     use crate::project::{places::Placement, session};
@@ -171,6 +171,8 @@ mod bench {
 
     /// Корень проекта обстановки в тексте сеанса и в сводке.
     const PROJECT: &str = "<проект>";
+    /// Каталог файла настроек обстановки в сводке.
+    const CONFIG: &str = "<настройки>";
 
     /// Номера текстов прогона: с этого, свои в каждом проходе.
     const REVISIONS: u64 = 1 << 40;
@@ -450,7 +452,7 @@ mod bench {
             self
         }
 
-        /// Текст файла настроек.
+        /// Текст файла настроек; без него каталога настроек нет.
         pub fn settings(mut self, text: &str) -> Self {
             self.settings = Some(text.to_owned());
             self
@@ -494,10 +496,16 @@ mod bench {
                     settings
                 });
             let servers = crate::lsp::registry::entries(&settings.servers);
+            let config = self.settings.as_deref().map(|text| {
+                let dir = TempDir::new("config");
+                fs::write(dir.join("settings.conf"), text).expect("файл настроек обстановки");
+                dir
+            });
+            let file = config.as_ref().map(|dir| dir.join("settings.conf"));
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
-                app: App::new(settings, proxy),
+                app: App::new(settings, file, proxy),
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
@@ -511,6 +519,7 @@ mod bench {
                     parts: Vec::new(),
                 }),
                 project: None,
+                config,
                 events,
                 ended: false,
             };
@@ -532,6 +541,8 @@ mod bench {
         app: App,
         rig: Option<Rig>,
         project: Option<TempDir>,
+        /// Каталог файла настроек обстановки.
+        config: Option<TempDir>,
         /// Очередь событий окна: сюда пишет только старый путь мимо потоков.
         events: mpsc::Receiver<Event>,
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
@@ -864,6 +875,9 @@ mod bench {
             let mut text = format!("{:#?}", self.app.parts);
             if let Some(dir) = &self.project {
                 text = text.replace(&dir.display().to_string(), PROJECT);
+            }
+            if let Some(dir) = &self.config {
+                text = text.replace(&dir.display().to_string(), CONFIG);
             }
 
             canonical(&text)
@@ -1603,6 +1617,7 @@ mod bench {
                   - to(Probe, Echo, "Note")
                     - panic(Echo)
                       - fact(Исполнитель, "Reset")
+                      - fact(Config, "Configured")
                   - to(Probe, Echo, "Note")
                   - to(Probe, Tally, "Heard")
                 "#,
@@ -1627,6 +1642,7 @@ mod bench {
                     - to(Echo, Tally, "Heard")
                     - panic(Tally)
                       - fact(Исполнитель, "Reset")
+                      - fact(Config, "Configured")
                 "#,
             );
         }
@@ -1645,6 +1661,7 @@ mod bench {
                     - fact(Исполнитель, "Reset")
                       - to(Echo, Tally, "Heard")
                       - to(Tally, Tally, "Heard")
+                    - fact(Config, "Configured")
                 "#,
             );
         }
@@ -1760,7 +1777,7 @@ mod bench {
                 .pop()
                 .expect("место");
             let h = Scene::new()
-                .settings(crate::chrome::settings::TEMPLATE)
+                .settings(crate::config::settings::TEMPLATE)
                 .tools(&["git"])
                 .project(&[("a.txt", "один\nдва")])
                 .placement("a.txt", placement)

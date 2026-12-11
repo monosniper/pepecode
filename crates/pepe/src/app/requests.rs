@@ -101,7 +101,7 @@ impl App {
             (buffer.path().to_owned(), first)
         });
         let root = self.parts.files.tree().root().to_owned();
-        let command = self.parts.chrome.settings().claude.clone();
+        let command = self.parts.config.settings().claude.clone();
         self.claude(Claude::Tell {
             text,
             shown,
@@ -259,7 +259,7 @@ impl App {
         files: impl IntoIterator<Item = PathBuf>,
         from_tabs: bool,
     ) {
-        let enabled = self.parts.chrome.settings().languages;
+        let enabled = self.parts.config.settings().languages;
         let mut seen = std::collections::HashSet::new();
         for file in files.into_iter().filter(|file| seen.insert(file.clone())) {
             let Some(language) = Language::of(&file).filter(|language| enabled[language.module()])

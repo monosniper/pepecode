@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(chosen(&app), text);
         // Выделенное - на подложке выделения, невыделенное заглавие окна - нет.
         let list = frame(&mut app);
-        let mut theme = app.parts.chrome.settings().theme;
+        let mut theme = app.parts.config.settings().theme;
         let selection = *theme.color("selection").unwrap();
         let under = |text: &str| {
             let place = drawn::text(&list, text).unwrap().place;
