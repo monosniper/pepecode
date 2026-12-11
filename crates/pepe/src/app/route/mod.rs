@@ -10,7 +10,6 @@ mod keys;
 mod keys_tab;
 mod menu;
 mod pointer;
-mod preview;
 mod project;
 mod prompt_lists;
 mod servers;
@@ -21,9 +20,8 @@ mod tabs;
 mod text;
 mod text_click;
 mod tree;
-mod viewers;
 
-use super::{App, ChromeEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use super::{App, ChromeEvent, LspEvent, ProjectEvent, SearchEvent};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
@@ -48,13 +46,6 @@ impl App {
         match event {
             SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
             SearchEvent::Files(root, files, cut) => self.files(&root, files, cut),
-        }
-    }
-
-    /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
-    pub(crate) fn on_lang(&mut self, event: LangEvent) {
-        match event {
-            LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }
     }
 

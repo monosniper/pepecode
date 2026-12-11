@@ -14,7 +14,6 @@ use crate::{
     keymap::msg::{KeymapMsg, Press},
     search::prompt::msg::PromptMsg,
     text::{Text, t},
-    viewers::msg::ViewersMsg,
 };
 
 impl App {
@@ -45,9 +44,6 @@ impl App {
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
-            // мост: Т16в
-            Some(Layer::Viewer) => self.viewer_key(&press),
-            // мост: Т11в
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -66,12 +62,6 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // Предпросмотр Markdown справа от текста. мост: Т16в
-            Some(Act::ViewPreview) => {
-                self.parts.viewers.toggle_preview();
-                self.ask_preview();
-                self.redraw();
-            }
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
             _ => {}
@@ -147,21 +137,5 @@ impl App {
         }
 
         true
-    }
-
-    /// Показанный вид (масштаб картинки, архив, PDF); `false` - нажатие не его.
-    fn viewer_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            // `)` на месте нуля - не масштаб.
-            Some(Act::ViewZoomToggle) if press.held(Mods::SHIFT) => false,
-            Some(act) if self.parts.viewers.takes(act) => {
-                // Удержание Enter не распаковывает снова.
-                if !(press.repeat && act == Act::ArchiveUnpack) {
-                    self.send(ViewersMsg::Act(act));
-                }
-                true
-            }
-            _ => false,
-        }
     }
 }

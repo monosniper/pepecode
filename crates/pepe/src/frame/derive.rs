@@ -13,7 +13,7 @@ use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
-use crate::viewers::{picture_viewer::Spot, preview};
+use crate::viewers::{msg::Preview, picture_viewer::Spot, preview};
 use crate::{chrome::busy::msg::BackgroundWork, frame::status::PanelHead};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -159,7 +159,7 @@ pub(crate) fn zoom_spot(parts: &Parts, screen: impl Into<Screen>) -> Option<Spot
         ));
     }
     let known = parts.viewers.previewed_of(path)?;
-    let Some(preview::Preview::Svg(svg)) = &known.preview else {
+    let Some(Preview::Svg(svg)) = &known.preview else {
         return None;
     };
     let picture = svg.picture.as_ref().filter(|_| area.width > 0)?;
