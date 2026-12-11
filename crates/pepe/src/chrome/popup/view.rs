@@ -3,8 +3,8 @@
 use std::path::Path;
 
 use super::{Modal, Popup, msg::Question};
-use crate::chrome::menu::Menu;
-use crate::chrome::modal::{View, save_label};
+use crate::chrome::popup::menu::Menu;
+use crate::chrome::popup::modal::{View, save_label};
 use crate::infra::util::{folder, name};
 
 impl Popup {

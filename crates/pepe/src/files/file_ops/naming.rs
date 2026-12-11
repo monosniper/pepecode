@@ -126,7 +126,7 @@ mod tests {
         assert!(
             app.parts
                 .prompt
-                .status_prompt(app.parts.chrome.setup_shown())
+                .status_prompt(app.parts.setup.setup_shown())
                 .is_none()
         );
         // Занятое имя - отказ потока под полем, поле остаётся.

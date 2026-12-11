@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
     app::{App, Event, SearchEvent, screen},
-    chrome::status::BackgroundWork,
+    chrome::busy::msg::BackgroundWork,
     frame::derive,
     paint,
     search::{
@@ -212,7 +212,9 @@ impl App {
     /// его, забывается.
     pub(crate) fn hide_listing(&mut self) {
         self.parts.prompt.hide_listing();
-        (self.parts.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Listing);
+        self.parts
+            .setup
+            .forget_opener(crate::chrome::setup::toggle_buttons::OpenOverlay::Listing);
     }
 
     /// Убрать список найденного из панели (Esc в панели и в редакторе, сегмент шапки, повторное

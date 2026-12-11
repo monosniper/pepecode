@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     app::frame::paint_views,
-    chrome::{menu, popup::Popup},
+    chrome::{popup::Popup, popup::menu},
     lang::hints::hover,
     paint::{self, Painter},
     search::finders::paint_finders,

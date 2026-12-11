@@ -35,6 +35,8 @@ pub(crate) enum PromptMsg {
     HitPress { row: usize, shift: bool },
     /// Строка вопроса `Ticket` закрыта спросившим без ответа.
     Close(Ticket),
+    /// Набранное строки вопроса `Ticket` - спросившему, как по Enter.
+    Submit(Ticket),
     /// Открытая строка закрыта: спросившему - `Dismissed`.
     Dismiss,
     /// Нажатие у поля открытой строки (слой `Prompt`).

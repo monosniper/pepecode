@@ -56,7 +56,7 @@ impl App {
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
                 need: Default::default(),
-                chrome: crate::chrome::Chrome::new(),
+                setup: crate::chrome::setup::Setup::new(),
                 popup: Default::default(),
                 files: Default::default(),
                 file_ops: Default::default(),
@@ -96,7 +96,7 @@ impl App {
             && !self.parts.prompt.listing_modal()
             && self.parts.popup.menu().is_none()
             && self.parts.disk.question().is_none()
-            && !self.parts.chrome.setup_shown()
+            && !self.parts.setup.setup_shown()
     }
 
     pub(crate) fn redraw(&self) {

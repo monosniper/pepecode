@@ -98,23 +98,23 @@ mod tests {
         app.right_press();
         assert!(app.parts.popup.menu().is_some());
         app.right_press();
-        assert!(app.parts.popup.menu().is_none() && app.parts.chrome.opener.is_none());
+        assert!(app.parts.popup.menu().is_none() && app.parts.setup.opener.is_none());
     }
 
     #[test]
     fn opener_is_remembered_and_forgotten_with_what_it_opened() {
         let (mut app, _events) = crate::app::tests::headless();
         app.parts.mouse.set_hot(Target::Footer);
-        app.toggling(|app| app.parts.chrome.setup.shown = Some((0, 0)));
-        assert!(app.parts.chrome.opener == Some((Source::Footer, OpenOverlay::Setup)));
+        app.toggling(|app| app.parts.setup.dialog.shown = Some((0, 0)));
+        assert!(app.parts.setup.opener == Some((Source::Footer, OpenOverlay::Setup)));
         // Повторное нажатие на ту же кнопку закрывает экран настроек.
         app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(app.parts.chrome.setup.shown.is_none() && app.parts.chrome.opener.is_none());
+        assert!(app.parts.setup.dialog.shown.is_none() && app.parts.setup.opener.is_none());
         // Открытое клавишами другим местом не закрывается.
-        app.parts.chrome.setup.shown = Some((0, 0));
+        app.parts.setup.dialog.shown = Some((0, 0));
         app.parts.mouse.set_hot(Target::Row(3));
         let mut acted = false;
         app.toggling(|_| acted = true);
-        assert!(acted && app.parts.chrome.setup.shown.is_some());
+        assert!(acted && app.parts.setup.dialog.shown.is_some());
     }
 }

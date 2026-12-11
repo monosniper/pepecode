@@ -2,8 +2,8 @@
 
 use std::path::PathBuf;
 
-use crate::{chrome::status, project::session, viewers::picture::Picture};
-use status::BackgroundWork;
+use crate::chrome::busy::msg::BackgroundWork;
+use crate::{project::session, viewers::picture::Picture};
 
 /// Отправка событий фоновых потоков в цикл событий окна.
 pub type Proxy = crate::infra::proxy::Proxy<Event>;
@@ -53,10 +53,8 @@ pub enum LspEvent {
     Stopped(u64),
 }
 
-/// Обвязка окна: настройки, значок, шрифты, ошибки потоков.
+/// Обвязка окна: значок, шрифты, ошибки потоков.
 pub enum ChromeEvent {
-    /// Текст отчёта о подключениях.
-    ConnectionsReport(String),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Собрана база шрифтов системы: запасные шрифты отрисовки.
@@ -72,8 +70,6 @@ pub enum ChromeEvent {
 /// каждый начатый получает ровно один ответ: число идущих поисков сходится.
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
-        // мост: Т15б
-        Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
         // мост: Т12в
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
         _ => None,

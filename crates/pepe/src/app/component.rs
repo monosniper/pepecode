@@ -715,7 +715,7 @@ mod tests {
     use crate::app::harness::probe::ProbeMsg;
     use crate::app::tests::{text, with_tab};
     use crate::app::{Event, Fx};
-    use crate::chrome::{busy::Busy, busy::msg::BusyMsg, status::BackgroundWork};
+    use crate::chrome::{busy::Busy, busy::msg::BackgroundWork, busy::msg::BusyMsg};
     use crate::editor::pointer::Mouse;
 
     /// Начало записи от имени `Disk`.

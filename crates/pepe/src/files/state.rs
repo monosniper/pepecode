@@ -12,7 +12,7 @@ use pepe_core::{Entry, Tree};
 
 use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply};
 use crate::chrome::popup::msg::{MenuView, PopupMsg};
-use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
+use crate::chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg, notice::msg::NoticeMsg};
 use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
@@ -593,7 +593,7 @@ fn offer(at: (f64, f64), acts: Vec<Act>, fx: &mut Fx<Files>) {
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-    use crate::chrome::{busy::Busy, notice::Notice, status::BackgroundWork};
+    use crate::chrome::{busy::Busy, busy::msg::BackgroundWork, notice::Notice};
     use crate::files::Files;
 
     /// Проект со свёрнутым каталогом; клавиши у дерева, каталог раскрыт, его чтение ждёт.

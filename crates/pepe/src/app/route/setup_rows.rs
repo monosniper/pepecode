@@ -2,7 +2,7 @@
 
 use crate::{
     app::App,
-    chrome::settings_dialog::{RowAction, sections::Around},
+    chrome::setup::settings_dialog::{RowAction, sections::Around},
     config::settings::Settings,
     paint::Field,
     search::prompt::msg::PromptKind,
@@ -19,7 +19,9 @@ impl App {
             needs: self.parts.need.surveyed(),
         };
 
-        (self.parts.chrome).setup_rows(section, self.parts.config.settings(), &around)
+        self.parts
+            .setup
+            .setup_rows(section, self.parts.config.settings(), &around)
     }
 }
 
@@ -27,8 +29,8 @@ impl App {
     /// Настройки сменились с `before` на `after`: экран настроек, масштаб, языки и серверы
     /// следуют за ними.
     pub(crate) fn apply_settings(&mut self, before: &Settings, after: &Settings) {
-        if self.parts.chrome.setup().shown.is_some() {
-            self.parts.chrome.card_styles(after);
+        if self.parts.setup.dialog().shown.is_some() {
+            self.parts.setup.card_styles(after);
         }
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = before.servers != after.servers;
