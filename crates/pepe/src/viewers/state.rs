@@ -1,5 +1,6 @@
 //! Состояние просмотрщиков: виды вкладок без текста по пути файла, чтения видов, показанное в
-//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора.
+//! панелях, кадр анимации и доезд вида, предпросмотр справа и очередь его разбора; вопрос `Need` о
+//! недостающей программе.
 
 use crate::app::LangEvent;
 use crate::app::ask::Never;
@@ -11,6 +12,7 @@ use std::{
 };
 
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::chrome::need::{Again, Purpose};
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
 use crate::viewers::{
@@ -40,6 +42,10 @@ pub(crate) struct Viewers {
     reads: u64,
     /// Следующий шаг доезда прокрутки PDF и архива.
     glide: Option<Instant>,
+    /// Идущие чтения кадра видео по пути: на каждое начата работа `ReadingVideoFrame`.
+    frames: HashMap<PathBuf, usize>,
+    /// Прошлая точка окна протяжки картинки.
+    pan: Option<(f64, f64)>,
 }
 
 impl Default for Viewers {
@@ -55,6 +61,8 @@ impl Default for Viewers {
             pdfs: HashMap::new(),
             reads: 0,
             glide: None,
+            frames: HashMap::new(),
+            pan: None,
         }
     }
 }
@@ -88,14 +96,15 @@ impl crate::app::Component for Viewers {
                 self.views.retain(|path, _| state.has(path));
                 self.pdfs.retain(|path, _| state.has(path));
                 for doc in state.docs.iter() {
-                    let read =
-                        self.views.contains_key(&doc.path) || self.pdfs.contains_key(&doc.path);
-                    if !read {
+                    if !self.reads(&doc.path) {
                         self.read(doc.path.clone(), fx);
                     }
                 }
             }
-            Fact::Closed { path, .. } => self.forget(path),
+            Fact::Closed { path, .. } => {
+                self.forget(path);
+                self.framed(path, fx);
+            }
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone());
             }
@@ -138,11 +147,14 @@ impl crate::app::Component for Viewers {
         fx.redraw();
     }
 
-    /// Виды, чтения, сроки и выделение в предпросмотре забыты: виды открытых читаются заново
-    /// по повтору `Resynced`, показанное - по повтору `Shown`.
+    /// Виды, чтения, сроки, протяжка и выделение в предпросмотре забыты (работы кадра гаснут у
+    /// `Busy`): виды открытых читаются заново по повтору `Resynced`, показанное - по повтору
+    /// `Shown`.
     fn reset_after_panic(&mut self) {
         self.views.clear();
         self.pdfs.clear();
+        self.frames.clear();
+        self.pan = None;
         self.selection = Default::default();
         (self.shown_frame, self.glide) = (None, None);
         (self.shown, self.other) = (None, None);
@@ -164,6 +176,11 @@ impl Viewers {
 
     pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
         self.views.get(path)?.as_archive()
+    }
+
+    /// Вид файла `path` есть или читается: вкладка открыта.
+    fn reads(&self, path: &Path) -> bool {
+        self.views.contains_key(path) || self.pdfs.contains_key(path)
     }
 
     /// Вкладка файла `path` закрылась: её вид забывается.
@@ -255,4 +272,21 @@ impl Viewers {
         (self.picture(path)).is_some_and(|view| view.video.is_some())
             || ViewKind::of(path) == ViewKind::Video
     }
+}
+
+/// Вопрос `Need` о первой недостающей из программ `programs` для `purpose`; есть все - распаковка
+/// начинается сразу, вид не перечитывается.
+fn lacking(programs: &[&'static str], purpose: Purpose, again: Again, fx: &mut Fx<Viewers>) {
+    let programs = programs.to_vec();
+    // мост: Т7б
+    fx.legacy("нехватка", move |app| {
+        let lacks =
+            (programs.into_iter()).any(|program| app.lacking(program, purpose, again.clone()));
+        if !lacks && matches!(again, Again::Unpack(_)) {
+            app.within(
+                |parts| &mut parts.viewers,
+                |viewers, fx| viewers.again(again, fx),
+            );
+        }
+    });
 }

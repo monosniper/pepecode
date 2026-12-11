@@ -109,20 +109,21 @@ impl App {
     /// Делает снова действие, которому не хватало установленного.
     pub(crate) fn again(&mut self, again: Again) {
         match again {
-            Again::Reread(path) if self.parts.panes.index_of(&path).is_some() => {
-                self.reread_view(path)
+            again @ (Again::Reread(_) | Again::Unpack(_)) => {
+                self.within(
+                    |parts| &mut parts.viewers,
+                    |viewers, fx| {
+                        viewers.again(again, fx);
+                    },
+                );
             }
-            Again::Unpack(path) => self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| viewers.start_unpacking(path, fx),
-            ),
             Again::Git => {
                 self.outdate_all();
                 self.git(crate::vcs::Git::Heads);
             }
             Again::Serve(language) => self.prepare_server(language),
             Again::Highlight => self.restart_highlighting(),
-            Again::Reread(_) | Again::Nothing => {}
+            Again::Nothing => {}
         }
     }
 

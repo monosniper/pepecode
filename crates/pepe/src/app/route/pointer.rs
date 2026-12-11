@@ -67,25 +67,38 @@ impl App {
         }
     }
 
+    /// Нажатие на цель вида показанной вкладки; проигрыватель под меню и вопросом о файле не
+    /// запускается - нажатие достаётся им. `true` - нажатие взято.
+    pub(crate) fn view_press(&mut self) -> bool {
+        let covered = self.parts.popup.menu().is_some() || self.question().is_some();
+        let target = match self.parts.mouse.hovered_target() {
+            paint::Target::Unpack => ViewTarget::Unpack,
+            paint::Target::Thumb(page) => ViewTarget::Thumb(page),
+            paint::Target::Bar(paint::BarButton::Player) if !covered => ViewTarget::Player,
+            paint::Target::Play if !covered => ViewTarget::Play,
+            paint::Target::Zoom(button) => ViewTarget::Zoom(button),
+            paint::Target::Picture => {
+                self.parts.mouse.start_panning();
+                self.update_cursor_icon();
+                ViewTarget::Picture
+            }
+            _ => return false,
+        };
+        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+        self.send(ViewersMsg::Press { target, at });
+
+        true
+    }
+
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        let view = match self.parts.mouse.hovered_target() {
-            paint::Target::Unpack => Some(ViewTarget::Unpack),
-            paint::Target::Thumb(page) => Some(ViewTarget::Thumb(page)),
-            _ => None,
-        };
         if self.input_click()
             || self.branch_click()
             || self.find_press()
             || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
-            || self.bar_click()
-            || view.is_some_and(|target| {
-                self.send(ViewersMsg::Press { target });
-                true
-            })
-            || self.picture_press()
+            || self.view_press()
         {
             return true;
         }
@@ -343,7 +356,10 @@ impl App {
         self.peek_drag();
         self.preview_drag();
         self.input_pull();
-        self.picture_pull();
+        if self.parts.mouse.panning() {
+            let at = (position.x, position.y);
+            self.send(ViewersMsg::Pan { at });
+        }
         self.drag();
         // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
         if self.drag_speed() != (0.0, 0.0) {

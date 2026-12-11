@@ -23,6 +23,11 @@ pub fn is_picture(path: &Path) -> bool {
     })
 }
 
+/// SVG ли файл: по расширению.
+pub fn is_svg(path: &Path) -> bool {
+    (path.extension()).is_some_and(|extension| extension.eq_ignore_ascii_case("svg"))
+}
+
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
@@ -60,7 +65,7 @@ pub fn svg(text: &str) -> Result<Picture, String> {
 /// Картинка из файла и её натуральный размер: PNG, JPEG, первый кадр GIF или SVG (растр крупнее
 /// натурального). Вызывать не из UI-потока.
 pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
-    if crate::viewers::preview::is_svg(path) {
+    if is_svg(path) {
         let text = crate::infra::util::read_text(path).map_err(|error| error.to_string())?;
 
         return crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(&text));
