@@ -37,12 +37,8 @@ use winit::{
 
 use crate::text::{Text, t};
 use crate::{
-    config::settings,
-    files::disk::msg::DiskMsg,
-    infra::proxy::EventLoopClosed,
-    keymap::pressed::Pressed,
-    paint::Zone,
-    project::{self, session},
+    config::settings, files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed,
+    keymap::pressed::Pressed, paint::Zone, session,
 };
 
 impl App {
@@ -53,7 +49,7 @@ impl App {
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
-        let attributes = session::kept_window(attributes);
+        let attributes = session::state::kept_window(attributes);
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
         // Файлы меняют и другие программы: ядро сообщает `Disk` об изменениях каталогов проекта.
@@ -339,7 +335,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             }
         }
         // Запуск без пути открывает проект, с которым работали последним.
-        None => (project::last(), None),
+        None => (session::last(), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
     let (settings, problems) = settings::load();
@@ -367,7 +363,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.proxy
             .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
-    app.project(crate::project::msg::SessionMsg::Recall);
+    app.project(crate::session::msg::SessionMsg::Recall);
     if let Some(path) = file {
         let how = crate::editor::texts::msg::How::default();
         app.send(crate::editor::texts::msg::TextsMsg::Open {

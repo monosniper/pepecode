@@ -18,8 +18,8 @@ mod tests {
         keymap::pressed::press::{of, pressed},
         lang::hints::completion::{Completing, Item},
         paint,
-        project::msg::SessionMsg,
         search::{msg::SearchMsg, prompt::msg::Hit},
+        session::msg::SessionMsg,
         viewers::{
             ViewKind,
             msg::{Listing, ViewersMsg},

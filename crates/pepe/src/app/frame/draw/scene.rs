@@ -27,7 +27,7 @@ impl App {
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
         let branch_view = self.parts.prompt.branch_popup().then(|| {
-            let (project, branch) = crate::project::heading(&self.parts.files, &self.parts.review);
+            let (project, branch) = crate::session::heading(&self.parts.files, &self.parts.review);
             let heading = paint::Heading {
                 project: &project,
                 branch: &branch,
@@ -48,7 +48,7 @@ impl App {
         let (grip, grip_tip) = self.grip();
         let (status, welcome) = (
             self.status_line(),
-            crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes),
+            crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes),
         );
         let status_input = self
             .parts
@@ -74,7 +74,7 @@ impl App {
 
             Some((path.to_owned(), frame, std::time::Instant::now() + left))
         });
-        let heading = crate::project::heading(&self.parts.files, &self.parts.review);
+        let heading = crate::session::heading(&self.parts.files, &self.parts.review);
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word =
             crate::app::component::Has::<crate::lang::hints::Hints>::part(&self.parts).hint_word();

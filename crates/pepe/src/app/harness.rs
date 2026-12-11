@@ -29,7 +29,7 @@ mod bench {
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
     pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot};
-    use crate::project::{places::Placement, session};
+    use crate::session::{places::Placement, state as session};
     pub(crate) use pepe_ui::keys::Act;
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
@@ -955,7 +955,7 @@ mod bench {
                     .join("recovery")
                     .join(session::session_name(root));
                 for (path, text) in &scene.rescued {
-                    let written = crate::project::rescue_files::write(&dir, &root.join(path), text);
+                    let written = crate::session::rescue_files::write(&dir, &root.join(path), text);
                     written.expect("сохранённое после сбоя обстановки");
                 }
             }
@@ -971,12 +971,12 @@ mod bench {
             }
             self.event(None, |app| {
                 if !recent.is_empty() {
-                    app.send(crate::project::msg::SessionMsg::Recent(recent));
+                    app.send(crate::session::msg::SessionMsg::Recent(recent));
                 }
                 if let Some(root) = opened {
                     app.send(crate::files::msg::FilesMsg::OpenProject(root.clone()));
                     // Прошлый сеанс - по обстановке, а не потоком с диска машины.
-                    app.send(crate::project::msg::SessionMsg::Read(Box::new(resume)));
+                    app.send(crate::session::msg::SessionMsg::Read(Box::new(resume)));
                 }
                 if scene.tools.is_some() {
                     app.send(NeedMsg::Survey);
@@ -2428,13 +2428,13 @@ mod bench {
                 .project(&[("a.txt", "один\nдва")])
                 .session(place)
                 .build(Order::Forward);
-            let session = h.view::<crate::project::session::Session>();
+            let session = h.view::<crate::session::state::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
         }
 
         #[test]
         fn scene_places_a_closed_file_and_checks_the_tools() {
-            let (_, placement) = crate::project::places::places(b"place 1.0-1.2;0.0;0;0; /a")
+            let (_, placement) = crate::session::places::places(b"place 1.0-1.2;0.0;0;0; /a")
                 .pop()
                 .expect("место");
             let h = Scene::new()
@@ -2443,7 +2443,7 @@ mod bench {
                 .project(&[("a.txt", "один\nдва")])
                 .placement("a.txt", placement)
                 .build(Order::Forward);
-            let session = h.view::<crate::project::session::Session>();
+            let session = h.view::<crate::session::state::Session>();
             assert!(session.placement(&h.path("a.txt")).is_some());
             let needs = h
                 .view::<crate::chrome::need::Need>()

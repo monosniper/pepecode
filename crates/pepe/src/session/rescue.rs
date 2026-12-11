@@ -10,11 +10,11 @@ use crate::chrome::{
 };
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::paint::Focus;
-use crate::project::{
+use crate::session::{
     menu::Asked,
     msg::{Rescue, RescuedFile, SessionMsg},
     rescue_files,
-    session::Session,
+    state::Session,
 };
 
 /// Поток поиска сохранённого после сбоя.
@@ -26,14 +26,14 @@ impl Session {
     /// Каталог восстановления открытого проекта.
     pub(crate) fn rescue_dir(&self) -> Option<PathBuf> {
         let state = (self.state.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
-        let name = crate::project::session::session_name(&self.root);
+        let name = crate::session::state::session_name(&self.root);
 
         Some(state.join("recovery").join(name))
     }
 
     /// Ищет своим потоком сохранённое после сбоя для открытого проекта; поток упал - ничего не
     /// найдено.
-    pub(super) fn recall_rescued(&self, fx: &mut Fx<super::session::Session>) {
+    pub(super) fn recall_rescued(&self, fx: &mut Fx<super::state::Session>) {
         let Some(dir) = self.rescue_dir() else {
             return;
         };
@@ -47,7 +47,7 @@ impl Session {
     /// отбросить; выбранное восстановить - текстом каждому файлу раньше его чтения, не открытые
     /// открываются без истории (файлы восстановления остаются до записи файла); отброшенное и
     /// записанное - забыть.
-    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::session::Session>) {
+    pub(super) fn rescued(&mut self, message: Rescue, fx: &mut Fx<super::state::Session>) {
         match message {
             Rescue::Found(root, found) => {
                 if root == self.root && !found.is_empty() {
@@ -144,7 +144,7 @@ mod tests {
         let fresh = pepe_core::Editor::new(pepe_core::Buffer::open(&path).unwrap());
         let path = app.parts.panes[0].to_owned();
         app.parts.texts.put(&path, fresh);
-        app.project(crate::project::msg::SessionMsg::Rescue(Rescue::Restore(
+        app.project(crate::session::msg::SessionMsg::Rescue(Rescue::Restore(
             found,
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");

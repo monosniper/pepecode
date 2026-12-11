@@ -7,7 +7,7 @@ use std::{collections::HashSet, path::PathBuf};
 use pepe_core::Tree;
 
 use super::Files;
-use crate::project::msg::entry;
+use crate::session::msg::entry;
 
 impl Files {
     pub(crate) fn tree(&self) -> &Tree {

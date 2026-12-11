@@ -29,7 +29,7 @@ use crate::editor::board::{
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
-use crate::project::msg::entry;
+use crate::session::msg::entry;
 use crate::text::{Phrase, Text, t};
 use msg::{Closing, Keys, PanesMsg, PanesResume, PathForm, Pick};
 

@@ -17,8 +17,8 @@ use crate::{
     lang::{diag::Diag, hints::Hints, nav::Nav, parse::Parse},
     layout::Layout,
     lsp::language_servers::Servers,
-    project::session::Session,
     search::{Search, prompt::Prompt},
+    session::state::Session,
     vcs::Vcs,
     viewers::Viewers,
 };

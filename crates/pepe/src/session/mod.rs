@@ -6,7 +6,7 @@ pub(crate) mod msg;
 pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
-pub(crate) mod session;
+pub(crate) mod state;
 pub(crate) mod welcome;
 
 use crate::app::ChromeEvent;
@@ -18,7 +18,7 @@ use std::{
 
 use crate::app::{Event, Fx, Keep, Proxy, Reply};
 use crate::infra::util::{STATE, read_regular};
-use crate::project::msg::SessionMsg;
+use crate::session::msg::SessionMsg;
 use crate::text::Phrase;
 
 /// Сколько недавних проектов помнит редактор.
@@ -157,7 +157,7 @@ impl Recent {
     }
 }
 
-impl crate::project::session::Session {
+impl crate::session::state::Session {
     /// Правка файла недавних: потоком, правки идут друг за другом - две подряд не читают один
     /// и тот же прежний список. Ошибка записи работе не мешает.
     fn rewrite_recent(&mut self, change: Recent, fx: &mut Fx<Self>) {
@@ -324,13 +324,13 @@ mod tests {
         let mut app = welcome();
         app.parts.files.open_project(PathBuf::from("/b"));
         let (root, current) = (Path::new(("/b", "/b").0), Path::new(("/b", "/b").1));
-        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);
         app.within(|parts| &mut parts.session, forget);
         assert_eq!(listed(&app).len(), 3);
         app.parts.files.open_project(PathBuf::new());
         app.parts.session.picked = 3;
         let (root, current) = (Path::new(("/c", "").0), Path::new(("/c", "").1));
-        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);
         app.within(|parts| &mut parts.session, forget);
         assert_eq!(app.parts.session.picked, 2);
         forget_picked(&mut app);

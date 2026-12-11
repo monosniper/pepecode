@@ -9,7 +9,7 @@
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
     use crate::files::msg::FilesMsg;
-    use crate::project::msg::SessionMsg;
+    use crate::session::msg::SessionMsg;
 
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";

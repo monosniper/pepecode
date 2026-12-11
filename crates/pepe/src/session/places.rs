@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Command, Cursor, Editor};
 
 pub(crate) use crate::editor::texts::msg::Placement;
-use crate::project::session::Session;
+use crate::session::state::Session;
 
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
@@ -161,7 +161,7 @@ mod tests {
 
     use super::*;
     use crate::app::App;
-    use crate::project::msg::{SessionMsg, entry};
+    use crate::session::msg::{SessionMsg, entry};
 
     fn at(line: usize, column: usize) -> Cursor {
         Cursor { line, column }
@@ -216,7 +216,7 @@ mod tests {
         // Новый запуск: вкладка сеанса дочитывается после его прочтения и встаёт на место.
         session.extend(entry("tab", &path));
         let (mut next, _events) = crate::app::tests::headless();
-        let read = crate::project::session::resume(PathBuf::new(), &session);
+        let read = crate::session::state::resume(PathBuf::new(), &session);
         next.send(SessionMsg::Read(Box::new(read)));
         crate::app::tests::loaded(&mut next, Buffer::open(&path).unwrap());
         let editor = &next.parts.texts[&next.parts.panes[0]];
@@ -262,7 +262,7 @@ mod tests {
     fn places_of_closed_files_are_limited_and_the_session_ones_are_older() {
         let mut session = Session::new(None, false);
         let placement = Placement::parse("0.0-1.2;0.0;0;0;").expect("место");
-        let line = crate::project::msg::place_entry(Path::new("/a"), &placement);
+        let line = crate::session::msg::place_entry(Path::new("/a"), &placement);
         assert_eq!(line, b"place 0.0-1.2;0.0;0;0; /a\n");
         for index in 0..PLACES + 2 {
             session.remember(Path::new(&format!("/p/{index}")), Some(placement.clone()));

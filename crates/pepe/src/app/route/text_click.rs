@@ -312,7 +312,7 @@ impl App {
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.parts.prompt.branch_popup() => WheelTarget::Hits,
-            _ if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
+            _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 WheelTarget::Nothing
             }
             Zone::Pane if picture => WheelTarget::Picture,

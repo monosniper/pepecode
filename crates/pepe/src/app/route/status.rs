@@ -7,7 +7,7 @@ use crate::{
     files::msg::FilesMsg,
     paint::WelcomeSpot,
     paint::{Target, Zone},
-    project::msg::SessionMsg,
+    session::msg::SessionMsg,
 };
 
 impl App {
@@ -58,7 +58,7 @@ impl App {
                 }
             }),
             Zone::Pane
-                if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
+                if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
             {
                 if let Target::Welcome(WelcomeSpot::Recent(index) | WelcomeSpot::Forget(index)) =
                     hovered

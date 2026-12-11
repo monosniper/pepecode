@@ -16,7 +16,7 @@ use crate::chrome::{
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};
 use crate::paint::Focus;
-use crate::project::msg::SessionMsg;
+use crate::session::msg::SessionMsg;
 use crate::text::{Text, t};
 use msg::{GuardMsg, Scope};
 

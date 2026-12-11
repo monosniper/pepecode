@@ -2,7 +2,7 @@
 //! каталоге проекта. Сам файл вкладки не трогается. Файл восстановления: исходный путь, время
 //! сбоя (секунды UTC) и текст, по строке на путь и время.
 
-use crate::project::msg::RescuedFile;
+use crate::session::msg::RescuedFile;
 use crate::text::{Text, t};
 use std::{
     fs, io,

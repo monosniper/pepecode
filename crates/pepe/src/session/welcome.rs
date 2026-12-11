@@ -12,11 +12,11 @@ use crate::{
     files::Files,
     infra::util::{STATE, read_regular},
     paint,
-    project::{
+    session::{
         Recent,
         msg::SessionMsg,
         recent,
-        session::{Session, resume, session_name},
+        state::{Session, resume, session_name},
     },
 };
 

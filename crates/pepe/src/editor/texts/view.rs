@@ -4,7 +4,7 @@ use pepe_core::Editor;
 use pepe_ui::paint::DocBlock;
 
 use super::{Texts, msg::Placement};
-use crate::project::msg::{entry, place_entry};
+use crate::session::msg::{entry, place_entry};
 
 impl Texts {
     /// Правится ли показанный текст: область не закрыта экраном настроек, текст правится.

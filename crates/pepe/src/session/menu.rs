@@ -12,9 +12,9 @@ use crate::chrome::popup::{
     Popup,
     msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign},
 };
-use crate::project::{
+use crate::session::{
     msg::{Rescue, SessionMsg},
-    session::Session,
+    state::Session,
 };
 use crate::text::{Text, t};
 
@@ -26,7 +26,7 @@ pub(crate) enum Asked {
     /// Меню недавнего проекта стартового экрана.
     Recent(PathBuf),
     /// Окошко правок, найденных после сбоя.
-    Rescued(Vec<crate::project::msg::RescuedFile>),
+    Rescued(Vec<crate::session::msg::RescuedFile>),
 }
 
 impl Session {

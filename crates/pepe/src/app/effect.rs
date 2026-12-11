@@ -426,7 +426,7 @@ impl App {
             Effect::Window(WindowOp::Launch { root, base, label }) => {
                 let proxy = self.proxy.clone();
                 crate::infra::guard::spawn("запуск окна", move || {
-                    crate::project::launch(proxy, root, base, label)
+                    crate::session::launch(proxy, root, base, label)
                 });
             }
             Effect::Window(op) => window(&self.surface, op),

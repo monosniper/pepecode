@@ -24,7 +24,7 @@ use crate::editor::{Panes, Texts};
 use crate::files::{Files, msg::FilesMsg};
 use crate::infra::util::{STATE, read_regular};
 use crate::layout::{Layout, msg::LayoutMsg};
-use crate::project::msg::{Resume, SessionMsg, place_entry};
+use crate::session::msg::{Resume, SessionMsg, place_entry};
 use crate::text::Phrase;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
@@ -96,7 +96,7 @@ pub(crate) fn resume(root: PathBuf, text: &[u8]) -> Resume {
         .any(|line| line == b"hidden");
     let encodings = encodings(text);
     let wraps = wraps(text);
-    let places = crate::project::places::places(text);
+    let places = crate::session::places::places(text);
 
     Resume {
         root,
@@ -156,7 +156,7 @@ pub(crate) struct Session {
     /// Показан диалог выбора папки: второй не открывается.
     pub(super) choosing: bool,
     /// Правки списка недавних, ждущие потока, и идёт ли он.
-    pub(super) recent_queue: Vec<crate::project::Recent>,
+    pub(super) recent_queue: Vec<crate::session::Recent>,
     pub(super) recent_writing: bool,
     /// Каталог состояния: окно, сеансы, недавние проекты, аварийное сохранение.
     pub(super) state: Option<PathBuf>,
@@ -169,7 +169,7 @@ pub(crate) struct Session {
     /// Открытые тексты и есть ли в них правки (копия фактов `Texts`).
     pub(super) dirty: HashMap<PathBuf, bool>,
     /// Открытые меню проекта и недавнего по билету.
-    pub(super) asked: Pending<crate::project::menu::Asked>,
+    pub(super) asked: Pending<crate::session::menu::Asked>,
 }
 
 impl Session {
@@ -547,7 +547,7 @@ impl crate::app::Component for Session {
             Fact::Saved {
                 path, clean: true, ..
             } => {
-                let saved = crate::project::msg::Rescue::Saved(vec![path.clone()]);
+                let saved = crate::session::msg::Rescue::Saved(vec![path.clone()]);
                 self.rescued(saved, fx);
             }
             _ => {}

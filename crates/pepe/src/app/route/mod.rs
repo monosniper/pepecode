@@ -19,7 +19,7 @@ mod tree;
 
 use super::{App, ChromeEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::project::msg::SessionMsg;
+use crate::session::msg::SessionMsg;
 
 impl App {
     /// Событие проекта: выбор папки.

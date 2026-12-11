@@ -697,7 +697,7 @@ impl App {
         let dirty = (self.parts.texts).dirty_snapshots(|editor| editor.buffer().is_supported());
         for (snapshot, _) in dirty {
             let path = snapshot.path().display();
-            match crate::project::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
+            match crate::session::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
                 Ok(()) => log!("правки сохранены для восстановления: {path}"),
                 Err(error) => log!("правки {path} не сохранены: {error}"),
             }
