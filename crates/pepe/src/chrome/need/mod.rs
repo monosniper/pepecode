@@ -375,7 +375,7 @@ mod tests {
         assert!(title(&app).is_some());
         crate::app::tests::modal_press(&mut app, ModalSpot::Button(GO));
         reply(&mut app, &events);
-        let rows = app.setup_rows(crate::chrome::settings_dialog::ENVIRONMENT);
+        let rows = app.setup_rows(crate::chrome::setup::settings_dialog::ENVIRONMENT);
         let seven = rows
             .iter()
             .find(|row| row.label == "7z")

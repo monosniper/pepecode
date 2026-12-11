@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use crate::app::ask::{Pending, Ticket};
 use crate::app::{Fact, Part};
-use crate::chrome::status::BackgroundWork;
+use crate::chrome::busy::msg::BackgroundWork;
 
 pub(crate) mod msg;
 pub(crate) mod naming;

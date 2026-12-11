@@ -8,7 +8,7 @@ use lsp_types::{
 };
 
 use super::{PendingRequest, SHORT_LIFE, Service};
-use crate::chrome::status::BackgroundWork;
+use crate::chrome::busy::msg::BackgroundWork;
 use crate::lsp::{self};
 
 impl crate::lsp::language_servers::Servers {

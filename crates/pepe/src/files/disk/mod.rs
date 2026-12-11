@@ -14,8 +14,8 @@ use pepe_ui::keys::Act;
 use crate::app::Fx;
 use crate::app::ask::{Asker, Pending};
 use crate::chrome::{
-    modal::{self, GO, ModalAction},
     notice::msg::NoticeMsg,
+    popup::modal::{self, GO, ModalAction},
     popup::{Popup, msg::PopupMsg},
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};

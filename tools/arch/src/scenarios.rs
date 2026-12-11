@@ -387,32 +387,15 @@ pub fn expand(nodes: &[Node], table: &[Bridge]) -> (Vec<Node>, Vec<(usize, Strin
     (out, e.errors)
 }
 
-/// Имена до деления (`Lang` -> `Parse`, ...): `SYNONYMS` в `frozen.rs`.
-fn same_name(have: &str, want: &str, synonyms: &[(String, String)]) -> bool {
-    have == want || synonyms.iter().any(|(a, b)| a == have && b == want)
-}
-
 /// Первая запись, где трассы расходятся: (номер, нынешняя, протокола).
-fn differ(
-    have: &[Node],
-    want: &[Node],
-    synonyms: &[(String, String)],
-) -> Option<(usize, String, String)> {
+fn differ(have: &[Node], want: &[Node]) -> Option<(usize, String, String)> {
     let show = |n: Option<&Node>| {
         n.map_or("-".to_string(), |n| {
             let args: Vec<String> = n.args.iter().map(|a| a.to_string()).collect();
             format!("{}{}({})", "  ".repeat(n.depth), n.kind, args.join(", "))
         })
     };
-    let eq = |a: &Node, b: &Node| {
-        a.depth == b.depth
-            && a.kind == b.kind
-            && a.args.len() == b.args.len()
-            && a.args
-                .iter()
-                .zip(&b.args)
-                .all(|(x, y)| same_name(x, y, synonyms))
-    };
+    let eq = |a: &Node, b: &Node| a.depth == b.depth && a.kind == b.kind && a.args == b.args;
     (0..have.len().max(want.len()))
         .find(|&i| !matches!((have.get(i), want.get(i)), (Some(a), Some(b)) if eq(a, b)))
         .map(|i| (i, show(have.get(i)), show(want.get(i))))
@@ -561,7 +544,6 @@ fn scenario(ctx: &Ctx, file: &File, chain: &str, protocol: &str, found: &mut Fou
         found.push(Finding::new("К11", rel, 1, text));
     }
     let mut legacy = 0;
-    let synonyms = &ctx.frozen.synonyms;
     for (k, (name, text, at, (doc, doc_at))) in consts.iter().enumerate() {
         let (nodes, errors) = parse(text);
         for (i, e) in errors {
@@ -593,7 +575,7 @@ fn scenario(ctx: &Ctx, file: &File, chain: &str, protocol: &str, found: &mut Fou
             found.push(Finding::new("К11", rel, line_of(i), format!("{name}: {e}")));
         }
         if let Some((_, _, body)) = traces.get(k)
-            && let Some((i, have, want)) = differ(&target, &parse(body).0, synonyms)
+            && let Some((i, have, want)) = differ(&target, &parse(body).0)
         {
             let text = format!(
                 "{name} (мосты заменены строками таблицы) не равна трассе {} протокола {chain}: запись {} `{}` вместо `{}`",

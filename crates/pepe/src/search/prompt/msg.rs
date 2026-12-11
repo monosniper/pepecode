@@ -51,6 +51,8 @@ pub(crate) enum PromptMsg {
     WheelHits(WheelInput),
     /// Строка вопроса `Ticket` закрыта спросившим без ответа.
     Close(Ticket),
+    /// Набранное строки вопроса `Ticket` - спросившему, как по Enter.
+    Submit(Ticket),
     /// Открытая строка закрыта: спросившему - `Dismissed`.
     Dismiss,
     /// Нажатие у поля открытой строки (слой `Prompt`).

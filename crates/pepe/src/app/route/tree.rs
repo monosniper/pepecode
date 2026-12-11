@@ -13,7 +13,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, command, screen},
-    chrome::toggle_buttons::OpenOverlay,
+    chrome::setup::toggle_buttons::OpenOverlay,
     editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
@@ -46,7 +46,7 @@ impl App {
             }
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => {
-                (self.parts.chrome).forget_opener(OpenOverlay::Listing);
+                self.parts.setup.forget_opener(OpenOverlay::Listing);
                 self.send(PromptMsg::CloseListing);
             }
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
@@ -190,7 +190,7 @@ impl App {
             return;
         }
         if self.parts.prompt.listing() {
-            (self.parts.chrome).forget_opener(OpenOverlay::Listing);
+            self.parts.setup.forget_opener(OpenOverlay::Listing);
             self.send(PromptMsg::CloseListing);
         }
         self.show_panel();

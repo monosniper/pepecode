@@ -277,13 +277,6 @@ impl Prompt {
         (self.hits, self.hit) = (hits, 0);
         self.hits_scroll.reset();
     }
-
-    /// Закрывает строку ввода значения настройки и отдаёт набранное в ней.
-    pub(crate) fn take_setting(&mut self) -> Option<String> {
-        let line = self.line.take_if(|line| line.ask == PromptKind::Gitlab)?;
-
-        Some(line.field.text)
-    }
 }
 
 /// Строка ввода по вопросу: ответы спросившему - набранное, Enter, закрытие.

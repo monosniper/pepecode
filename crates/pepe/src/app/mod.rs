@@ -20,7 +20,6 @@ pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, R
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
-pub(crate) use event::finished;
 pub use event::{ChromeEvent, Event, LspEvent, ProjectEvent, Proxy};
 pub(crate) use state::{App, EMPTY, Outcome};
 
@@ -186,10 +185,6 @@ impl App {
 
     fn on_user_event(&mut self, event: Event) {
         self.parts.session.touch();
-        let done = finished(&event);
-        if done.is_some_and(|done| self.parts.busy.finish(done)) {
-            self.redraw();
-        }
         match event {
             Event::Project(event) => self.on_project(event),
             Event::Lsp(event) => self.on_lsp(event),
@@ -487,7 +482,7 @@ pub(crate) mod tests {
     }
 
     /// Открытое окошко для отрисовки, пути - от пустого корня.
-    pub(crate) fn modal(app: &App) -> Option<crate::chrome::modal::View> {
+    pub(crate) fn modal(app: &App) -> Option<crate::chrome::popup::modal::View> {
         app.parts.popup.modal_view(std::path::Path::new(""))
     }
 
@@ -502,7 +497,7 @@ pub(crate) mod tests {
     }
 
     /// Список старого пути `menu` (дополнение, места, кодировки, исправления) вместо открытого.
-    pub(crate) fn open_list(app: &mut App, menu: crate::chrome::menu::Menu) {
+    pub(crate) fn open_list(app: &mut App, menu: crate::chrome::popup::menu::Menu) {
         app.within(|parts| &mut parts.popup, |popup, fx| popup.open(menu, fx));
     }
 
@@ -734,7 +729,7 @@ pub(crate) mod tests {
                 ("вопрос", some(question)),
                 (
                     "настройки",
-                    format!("{:?}", self.parts.chrome.setup().shown),
+                    format!("{:?}", self.parts.setup.dialog().shown),
                 ),
                 ("дерево", tree),
                 (

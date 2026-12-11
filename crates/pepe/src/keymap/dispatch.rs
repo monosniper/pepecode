@@ -86,7 +86,7 @@ fn take(
         Layer::KeysRecording | Layer::Keys | Layer::Completion => {
             old(Some(layer), press, below, fx)
         }
-        Layer::Prompt => prompt(press, below, layers, cx, fx),
+        Layer::Prompt => prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek if cancel => old(Some(layer), press, below, fx),
@@ -293,13 +293,12 @@ fn dismiss(fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Клавиша строки ввода (C17): строка слоя - `prompt_layer`.
-fn prompt(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+fn prompt(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
     match prompt_layer(press, layers, cx) {
         PromptLayer::Dismiss => dismiss(fx),
         PromptLayer::ToggleReplace => toggle_replace(fx),
         PromptLayer::Switch(switch) => search_switch(switch, fx),
         PromptLayer::Jump(step) => jump(step, fx),
-        PromptLayer::Old => old(Some(Layer::Prompt), press, below, fx),
         PromptLayer::Pass => false,
         PromptLayer::Key => prompt_key(press, fx),
     }

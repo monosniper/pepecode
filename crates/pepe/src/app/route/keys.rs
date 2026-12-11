@@ -12,7 +12,7 @@ use crate::{
         texts::msg::{Exchange, ScrollAfter, TextsMsg},
     },
     keymap::msg::{KeymapMsg, Press},
-    search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
+    search::prompt::msg::PromptMsg,
     text::{Text, t},
 };
 
@@ -33,8 +33,6 @@ impl App {
                 self.send(PromptMsg::Dismiss);
                 true
             }
-            // мост: Т24б
-            Some(Layer::Prompt) => self.prompt_old(&press),
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
@@ -62,29 +60,6 @@ impl App {
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
             _ => {}
-        }
-
-        true
-    }
-
-    /// Enter и Esc в поле значения настройки записывают набранное (удержание Enter - не
-    /// снова); копия и вставка поля и клавиши другой строки - `Prompt`.
-    fn prompt_old(&mut self, press: &Press) -> bool {
-        let clip = matches!(
-            press.act,
-            Some(Act::EditCopy | Act::EditCut | Act::EditPaste)
-        );
-        if clip || !self.parts.prompt.asking(&[PromptKind::Gitlab]) {
-            self.send(PromptMsg::Key(PromptKey {
-                act: press.act,
-                text: press.text.clone(),
-                repeat: press.repeat,
-                mods: press.mods(),
-            }));
-        } else if (!press.repeat || press.act == Some(Act::CommonCancel))
-            && let Some(text) = self.parts.prompt.take_setting()
-        {
-            self.typed_setting(text);
         }
 
         true

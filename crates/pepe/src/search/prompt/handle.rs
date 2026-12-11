@@ -7,7 +7,7 @@ use pepe_ui::keys::Act;
 
 use super::msg::{Entered, Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
 use super::{Line, Prompt};
-use crate::app::ask::Asker;
+use crate::app::ask::{Asker, Ticket};
 use crate::app::{Cx, Fx, Part};
 use crate::editor::input_field::Field;
 use crate::editor::panes::msg::{Keys, PanesMsg};
@@ -101,11 +101,15 @@ impl Prompt {
                 }
             }
             PromptMsg::Close(ticket) => {
-                if (self.line.as_ref())
-                    .is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
-                {
+                if self.asked(ticket) {
                     self.line = None;
                 }
+            }
+            PromptMsg::Submit(ticket) => {
+                if !self.asked(ticket) {
+                    return;
+                }
+                self.typed(false, Entered::Field, fx);
             }
             PromptMsg::Dismiss => self.dismiss(fx),
             PromptMsg::Key(key) => return self.key(key, cx, fx),
@@ -155,6 +159,11 @@ impl Prompt {
         if let Some(old) = self.replace_line(line) {
             dropped(old, fx);
         }
+    }
+
+    /// Открыта строка вопроса `ticket`.
+    fn asked(&self, ticket: Ticket) -> bool {
+        (self.line.as_ref()).is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
     }
 
     /// Сброшен `part`: его строка и список в панели закрываются без ответа.

@@ -59,7 +59,7 @@ impl TabAction {
 mod tests {
     use super::*;
     use crate::app::App;
-    use crate::chrome::menu::Kind;
+    use crate::chrome::popup::menu::Kind;
     use crate::paint;
 
     #[test]
