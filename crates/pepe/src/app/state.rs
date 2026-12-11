@@ -1,9 +1,6 @@
 //! Состояние приложения: поля `App`, его создание и общие вопросы к нему.
 
-use std::{
-    error::Error,
-    path::{Path, PathBuf},
-};
+use std::{error::Error, path::PathBuf};
 
 use pepe_core::Cursor;
 use softbuffer::Surface;
@@ -14,11 +11,11 @@ use crate::{
     chat::chats,
     chrome::settings,
     editor::layout,
-    files::save_and_close,
+    guard,
     paint::{self, Painter, Zone},
 };
+use guard::Guard;
 use layout::Split;
-use save_and_close::Guard;
 
 /// Пустое поле ввода.
 pub(crate) const EMPTY: paint::Input = paint::Input {
@@ -136,18 +133,6 @@ impl App {
             && self.parts.chrome.menu().is_none()
             && self.question().is_none()
             && !self.parts.chrome.setup_shown()
-    }
-
-    /// Закрывает вкладку файла `path`, если она без правок.
-    pub(crate) fn drop_if_clean(&mut self, path: &Path) {
-        if let Some(index) = self
-            .parts
-            .panes
-            .index_of(path)
-            .filter(|&index| !self.parts.texts[&self.parts.panes[index]].is_dirty())
-        {
-            self.remove_tab(index);
-        }
     }
 
     /// Высота строки кода в пикселях при нынешнем масштабе; окна ещё нет - 20.

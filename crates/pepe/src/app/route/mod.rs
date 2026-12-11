@@ -38,7 +38,7 @@ use super::{
 };
 use crate::{
     chat::chats::Claude,
-    files::save_and_close::AfterSave,
+    guard::AfterSave,
     project::{rescue::Rescue, welcome::Project},
 };
 

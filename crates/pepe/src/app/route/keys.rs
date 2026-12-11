@@ -13,6 +13,7 @@ use crate::{
             clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
             route, shortcut,
         },
+        panes::msg::{Closing, PanesMsg},
     },
     keymap::pressed::Pressed,
     lsp::language_servers::Places,
@@ -308,15 +309,8 @@ impl App {
             'm' if shift => self.ask(PromptKind::Review),
             // Удержание клавиши не закрывает вкладку за вкладкой и не подтверждает
             // предупреждение.
-            'w' if shift && !repeat => {
-                let own = self
-                    .parts
-                    .panes
-                    .sides()
-                    .own(self.parts.panes.active(), self.parts.panes.len());
-                self.close_tabs(|index| own.contains(&index));
-            }
-            'w' if !repeat => self.close(self.parts.panes.active()),
+            'w' if shift && !repeat => self.send(PanesMsg::Close(Closing::Pane)),
+            'w' if !repeat => self.send(PanesMsg::Close(Closing::Active)),
             _ => {}
         }
     }

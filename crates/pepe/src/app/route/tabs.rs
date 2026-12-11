@@ -11,7 +11,9 @@ use crate::{
     chrome::{settings, status::BackgroundWork},
     editor::{
         layout::{layout, other_layout, scale},
+        panes::msg::{Closing, PanesMsg},
         tabs::{Answer, create, read_frame, read_view, tab_row, tab_top},
+        texts::msg::TextsMsg,
     },
     files::disk::save::stamp,
     paint,
@@ -114,7 +116,12 @@ impl App {
         let peeked = peeked == Some(path);
         if self.parts.search.loaded(path) && !peeked && self.parts.panes.index_of(path).is_none() {
             let path = path.to_owned();
-            self.forget_path(&path);
+            self.parts.lsp.close_file(&path);
+            self.parts.lang.problems_closed(&path);
+            self.rest();
+            self.parts.lang.forget_file(&path);
+            self.parts.viewers.forget(&path);
+            self.parts.disk.forget(&path);
             return;
         }
         log!(
@@ -225,44 +232,6 @@ impl App {
         }
     }
 
-    /// Закрывает вкладку; о файле с несохранёнными правками спрашивает окошко.
-    pub(crate) fn close(&mut self, index: usize) {
-        if index < self.parts.panes.len() {
-            self.close_tabs(|other| other == index);
-        }
-    }
-
-    /// Закрывает вкладки, номера которых подходят под `closes`. О вкладках с несохранёнными
-    /// правками спрашивает окошко.
-    pub(crate) fn close_tabs(&mut self, closes: impl Fn(usize) -> bool) {
-        let doomed: Vec<usize> = (0..self.parts.panes.len())
-            .filter(|&index| closes(index))
-            .collect();
-        let mut dirty = Vec::new();
-        for &index in doomed.iter().rev() {
-            match self.parts.texts[&self.parts.panes[index]].is_dirty() {
-                true => dirty.push(self.parts.panes[index].to_owned()),
-                false => self.remove_tab(index),
-            }
-        }
-        self.reset_for_shown_file();
-        if !dirty.is_empty() {
-            dirty.reverse();
-            self.ask_unsaved(false, dirty);
-        }
-    }
-
-    /// Убрать вкладки файлов `paths` без вопроса о правках - единственная точка: файл убран в
-    /// корзину, ответ "Закрыть вкладку", записанные перед закрытием, смена проекта.
-    pub(crate) fn drop_tabs(&mut self, paths: &[PathBuf]) {
-        for path in paths {
-            if let Some(index) = self.parts.panes.index_of(path) {
-                self.remove_tab(index);
-            }
-        }
-        self.reset_for_shown_file();
-    }
-
     /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа
     /// записи вкладки остаются.
     pub(crate) fn close_saved(&mut self, failed: bool) {
@@ -278,38 +247,8 @@ impl App {
         });
         self.parts.guard.close_after(dirty);
         if !clean.is_empty() {
-            self.drop_tabs(&clean);
+            self.send(TextsMsg::Drop(clean));
         }
-    }
-
-    /// Убирает вкладку `index` и всё, что помнилось о её файле, без вопроса о правках:
-    /// вызывающий проверил. Номер показанной вкладки пересчитывается.
-    pub(crate) fn remove_tab(&mut self, index: usize) {
-        let path = self.parts.panes.remove_tab(index);
-        let closed = self
-            .parts
-            .texts
-            .remove(&path)
-            .expect("текст вкладки открыт");
-        let placement = crate::project::places::Placement::of(&closed);
-        let path = closed.buffer().path().to_owned();
-        self.project(crate::project::welcome::Project::Remember(path, placement));
-        let path = closed.buffer().path();
-        self.claude(Claude::TabClosed(path.to_owned()));
-        self.forget_path(path);
-        if let Some(dir) = path.parent() {
-            self.unwatch(&[dir.to_owned()]);
-        }
-    }
-
-    /// Забывает всё, что помнилось о тексте файла `path`, которого больше нет во вкладке под
-    /// этим путём (закрыта или переехала). Замечания своих проверок остаются: они о файле на
-    /// диске и показываются в дереве.
-    pub(crate) fn forget_path(&mut self, path: &Path) {
-        self.forget_file(path);
-        self.parts.lang.forget_file(path);
-        self.parts.viewers.forget(path);
-        self.parts.disk.forget(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -383,7 +322,9 @@ impl App {
         match self.parts.mouse.tab_hit() {
             Some((index, true)) => {
                 self.focus(false);
-                self.close(index);
+                if let Some(path) = self.parts.panes.get(index).map(Path::to_owned) {
+                    self.send(PanesMsg::Close(Closing::Tab(path)));
+                }
             }
             Some((index, false)) => {
                 let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);

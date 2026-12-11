@@ -13,7 +13,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::commands::ScrollAfter,
+    editor::{commands::ScrollAfter, texts::msg::TextsMsg},
     infra::answers,
     keymap::pressed::Pressed,
     paint::{Target, Zone},
@@ -256,8 +256,8 @@ impl App {
         let Some(peek) = self.parts.search.end_peek(keep) else {
             return;
         };
-        if let Some(path) = peek.temporary.as_ref().filter(|_| !keep) {
-            self.drop_if_clean(path);
+        if let Some(under) = peek.temporary.filter(|_| !keep) {
+            self.send(TextsMsg::DropClean { under });
         }
         match peek
             .from
@@ -278,8 +278,8 @@ impl App {
         let Some(stale) = self.parts.search.peek_at(&path, start, end) else {
             return;
         };
-        if let Some(stale) = stale {
-            self.drop_if_clean(&stale);
+        if let Some(under) = stale {
+            self.send(TextsMsg::DropClean { under });
         }
         match self.parts.panes.index_of(&path) {
             Some(index) => {

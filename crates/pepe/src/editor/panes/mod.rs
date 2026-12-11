@@ -11,13 +11,17 @@ use std::{
 };
 
 mod glide;
+pub(crate) mod msg;
 mod sides;
 pub(crate) mod tab_drag;
 
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
+use crate::app::{Fact, Fx};
 use crate::editor::tabs::slot;
+use crate::editor::texts::msg::TextsMsg;
+use msg::{Closing, PanesMsg};
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
 #[derive(Debug)]
@@ -317,21 +321,72 @@ impl Panes {
     }
 }
 
-impl crate::app::Component for Panes {
-    const PART: crate::app::Part = crate::app::Part::Panes;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
+impl Panes {
+    /// Файлы закрываемых вкладок по порядку, показанные - последними.
+    fn closing(&self, closing: Closing) -> Vec<PathBuf> {
+        let len = self.tabs.len();
+        let picked: Vec<usize> = match closing {
+            Closing::Active => (self.active < len)
+                .then_some(self.active)
+                .into_iter()
+                .collect(),
+            Closing::Tab(path) => self.index_of(&path).into_iter().collect(),
+            Closing::Pane => self.sides.own(self.active, len).collect(),
+            Closing::Menu { path, action } => match self.index_of(&path) {
+                Some(index) => (self.sides.own(index, len))
+                    .filter(|&other| action.closes(index, other))
+                    .collect(),
+                None => Vec::new(),
+            },
+        };
+        let shown = [Some(self.active), self.sides.shown_other()];
+        let (last, first): (Vec<usize>, Vec<usize>) =
+            (picked.into_iter()).partition(|index| shown.contains(&Some(*index)));
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+        (first.into_iter().chain(last))
+            .map(|index| self.tabs[index].clone())
+            .collect()
     }
 
-    fn on_fact(
-        &mut self,
-        _: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
+    /// Текст `path` закрыт: его вкладка убрана; была показана - показана соседняя.
+    fn closed(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let Some(index) = self.index_of(path) else {
+            return;
+        };
+        let shown = |panes: &Panes| {
+            let path = |path: Option<&Path>| path.map(Path::to_owned);
+            (path(panes.shown()), path(panes.shown_other()))
+        };
+        let before = shown(self);
+        self.remove_tab(index);
+        if shown(self) != before {
+            // мост: Т2а
+            fx.legacy("показ", |app| app.reset_for_shown_file());
+        }
+        fx.redraw();
+    }
+}
+
+impl crate::app::Component for Panes {
+    const PART: crate::app::Part = crate::app::Part::Panes;
+    type Msg = PanesMsg;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        match msg {
+            PanesMsg::Close(closing) => {
+                let paths = self.closing(closing);
+                if !paths.is_empty() {
+                    fx.to(TextsMsg::Close { paths });
+                }
+            }
+        }
+    }
+
+    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        if let Fact::Closed { path, .. } = fact {
+            self.closed(path, fx);
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {
@@ -362,6 +417,23 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::paint;
+
+    #[test]
+    fn reset_after_panic_on_close_keeps_the_tabs_and_their_texts() {
+        use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Panes, Step::Msg("Close"));
+            h.key("Ctrl+W");
+        };
+        let h = scenario!(
+            Panes,
+            scene: |s: Scene| s.project(&[("a.txt", "а"), ("b.txt", "б")]).open("a.txt").open("b.txt"),
+            steps: fall,
+        );
+        assert_eq!(h.view::<Panes>().len(), 2);
+        assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 2);
+        h.copies_agree();
+    }
 
     /// Окно без дисплея с вкладками файлов `names` по порядку.
     fn with_tabs(names: &[&str]) -> App {
@@ -416,7 +488,7 @@ mod tests {
         app.cycle(1);
         assert_eq!(app.parts.panes.active, 1);
         // Закрыта последняя вкладка левой панели: панель одна.
-        app.remove_tab(0);
+        app.send(TextsMsg::Drop(vec![path(&app, 0)]));
         assert_eq!(
             (app.parts.panes.sides.cut, names(&app)),
             (None, vec!["c".into(), "a".into()])
@@ -525,7 +597,7 @@ mod tests {
         app.parts.texts[&edited].apply(pepe_core::Command::Insert("x".into()));
         app.parts.panes.active = 2;
         let doomed = [edited.clone(), PathBuf::from("/nowhere")];
-        app.drop_tabs(&doomed);
+        app.send(TextsMsg::Drop(doomed.to_vec()));
         assert_eq!(names(&app), ["a", "c"]);
         assert_eq!(app.parts.panes.active, 1);
     }

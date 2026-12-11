@@ -306,12 +306,19 @@ impl crate::app::Component for Session {
         self.receive(msg, fx);
     }
 
+    /// Место закрытого текста помнится до его следующего открытия.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         _: &mut crate::app::Fx<Self>,
     ) {
+        if let crate::app::Fact::Closed {
+            path, placement, ..
+        } = fact
+        {
+            self.remember(path, placement.clone());
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

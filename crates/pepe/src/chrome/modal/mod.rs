@@ -26,6 +26,8 @@ pub(crate) enum Kind {
     Unsaved {
         exit: bool,
         files: Vec<(PathBuf, bool)>,
+        /// Кто спросил о закрытии вкладок; закрытие окна - старый путь, без вопроса.
+        asker: Option<crate::app::ask::Asker<super::Chrome>>,
     },
     /// Убрать путь в корзину; `dir` - каталог.
     Trash(PathBuf, bool),
@@ -267,7 +269,7 @@ impl Modal {
                 ],
                 focus: self.focus,
             },
-            Kind::Unsaved { exit, files } => View {
+            Kind::Unsaved { exit, files, .. } => View {
                 width: 560.0,
                 warning: false,
                 title: match exit {

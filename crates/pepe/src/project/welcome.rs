@@ -12,7 +12,6 @@ use crate::{
     files::Files,
     paint,
     project::{
-        places::Placement,
         session::Session,
         {promote, recent, without},
     },
@@ -39,8 +38,6 @@ pub(crate) enum Project {
     Opened(PathBuf),
     /// Сохранённое после сбоя.
     Rescue(crate::project::rescue::Rescue),
-    /// Вкладка закрылась: её место помнится.
-    Remember(PathBuf, Option<Placement>),
 }
 
 impl crate::app::ask::Message for Project {
@@ -96,7 +93,6 @@ impl Session {
                 self.rewrite_recent(move |listed| promote(&root, listed));
             }
             Project::Rescue(message) => self.rescued(message, fx),
-            Project::Remember(path, placement) => self.remember(&path, placement),
         }
     }
 }

@@ -9,6 +9,7 @@ mod chat;
 mod chrome;
 mod editor;
 mod files;
+mod guard;
 mod keymap;
 mod lang;
 mod lsp;

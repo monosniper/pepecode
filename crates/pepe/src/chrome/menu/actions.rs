@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use pepe_ui::keys::Act;
 
 use super::{FEW, Item};
+use crate::editor::panes::msg::CloseAction;
 use crate::infra::util;
 use crate::paint;
 use crate::text::{Text, t};
@@ -104,14 +105,14 @@ impl TabAction {
         }
     }
 
-    /// Закрывает ли действие над вкладкой `index` вкладку `other`.
-    pub(crate) fn closes(self, index: usize, other: usize) -> bool {
+    /// Какие вкладки закрывает действие; не закрывает - `None`.
+    pub(crate) fn close(self) -> Option<CloseAction> {
         match self {
-            Self::Close => other == index,
-            Self::Others => other != index,
-            Self::Right => other > index,
-            Self::All => true,
-            Self::Carry | Self::Path(_) => false,
+            Self::Close => Some(CloseAction::This),
+            Self::Others => Some(CloseAction::Others),
+            Self::Right => Some(CloseAction::Right),
+            Self::All => Some(CloseAction::All),
+            Self::Carry | Self::Path(_) => None,
         }
     }
 }
@@ -227,12 +228,16 @@ mod tests {
     #[test]
     fn tab_menu_closes_the_right_tabs() {
         let closed = |action: TabAction| -> Vec<usize> {
-            (0..4).filter(|&other| action.closes(1, other)).collect()
+            let close = action.close();
+            (0..4)
+                .filter(|&other| close.is_some_and(|close| close.closes(1, other)))
+                .collect()
         };
         assert_eq!(closed(TabAction::Close), [1]);
         assert_eq!(closed(TabAction::Others), [0, 2, 3]);
         assert_eq!(closed(TabAction::Right), [2, 3]);
         assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
+        assert!(closed(TabAction::Carry).is_empty());
     }
 
     /// Строка буфера обмена после пункта `action` меню, открытого `open`.

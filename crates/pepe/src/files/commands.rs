@@ -121,8 +121,16 @@ impl Files {
         (self.scroller).feed(wheel, now, |lines| tree.scroll(lines, page))
     }
 
-    /// Каталог `dir` больше не отслеживается.
+    /// Каталог `dir` без открытых текстов больше не отслеживается, если он не корень, не
+    /// `.git` корня и не раскрыт в дереве.
     pub(crate) fn unwatch(&mut self, dir: &Path) {
+        let root = self.tree.root();
+        let shown = dir == root
+            || dir == root.join(".git")
+            || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir);
+        if shown {
+            return;
+        }
         if let Some(watcher) = &mut self.watcher {
             watcher.unwatch(dir);
         }

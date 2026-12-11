@@ -1,12 +1,12 @@
 //! Состояние обвязки окна: действующие настройки и их экран, всплывающий список, модальное
 //! окошко и его сдвиг, место, открывшее открытое, скрытые виды мест.
 
-use crate::app::ask::Never;
 use winit::dpi::PhysicalPosition;
 
 use crate::chrome::{
     menu::Menu,
-    modal::{Modal, ModalDrag},
+    modal::{Kind, Modal, ModalDrag},
+    popup::msg::{ChromeMsg, PopupAnswer, Question},
     settings::Settings,
     settings_dialog::Setup,
     toggle_buttons::{OpenOverlay, Source},
@@ -88,12 +88,12 @@ impl Chrome {
     }
 
     /// Запись вкладок ждёт конца записи настроек: обе пишут файл настроек.
-    pub(crate) fn save_after_settings_write(&mut self, only: crate::files::save_and_close::Scope) {
+    pub(crate) fn save_after_settings_write(&mut self, only: crate::guard::Scope) {
         self.setup.save_after = Some(only);
     }
 
     /// Запись вкладок, ждавшая конца записи настроек.
-    pub(crate) fn take_save_after(&mut self) -> Option<crate::files::save_and_close::Scope> {
+    pub(crate) fn take_save_after(&mut self) -> Option<crate::guard::Scope> {
         self.setup.save_after.take()
     }
 
@@ -147,19 +147,64 @@ impl Chrome {
 
 impl crate::app::Component for Chrome {
     const PART: crate::app::Part = crate::app::Part::Chrome;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
+    type Msg = ChromeMsg;
+    type Answer = PopupAnswer;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        match msg {
+            ChromeMsg::Ask {
+                question: Question::Unsaved(paths),
+                focus,
+                asker,
+            } => {
+                if self.menu.is_some() {
+                    // мост: Т19а
+                    fx.legacy("меню", |app| app.close_menu());
+                }
+                if let Some(Modal {
+                    kind:
+                        Kind::Unsaved {
+                            asker: Some(asked), ..
+                        },
+                    ..
+                }) = self.modal.take()
+                {
+                    fx.answer(asked, PopupAnswer::Dismissed);
+                }
+                let files = paths.into_iter().map(|path| (path, true)).collect();
+                let asker = Some(asker);
+                let kind = Kind::Unsaved {
+                    exit: false,
+                    files,
+                    asker,
+                };
+                self.modal = Some(Modal { kind, focus });
+                fx.redraw();
+            }
+        }
     }
 
+    /// Окошко сброшенного спросившего снимается без ответа.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        let crate::app::Fact::Reset(part) = fact else {
+            return;
+        };
+        if let Some(Modal {
+            kind: Kind::Unsaved {
+                asker: Some(asker), ..
+            },
+            ..
+        }) = &self.modal
+            && asker.is_from(*part)
+        {
+            self.modal = None;
+            fx.redraw();
+        }
     }
 
     fn layers(&self) -> crate::app::Layers {

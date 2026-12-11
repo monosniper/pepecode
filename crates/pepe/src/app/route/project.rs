@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::{
     app::{App, Event, ProjectEvent},
+    editor::texts::msg::TextsMsg,
     project::{
         session::{Resume, SaveTiming, resume, session_name},
         welcome,
@@ -22,7 +23,7 @@ impl App {
         }
         self.keep(crate::project::session::SaveTiming::Now);
         let all = self.parts.panes.tabs().to_vec();
-        self.drop_tabs(&all);
+        self.send(TextsMsg::Drop(all));
         self.parts.panes.reset_panes();
         self.hide_listing();
         self.close_setup();

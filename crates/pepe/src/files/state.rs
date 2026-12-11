@@ -319,7 +319,18 @@ impl crate::app::Component for Files {
         }
     }
 
-    fn on_fact(&mut self, _: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {}
+    /// Каталог закрытого текста без других открытых больше не отслеживается.
+    fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
+        if let crate::app::Fact::Closed {
+            path,
+            dir_still_open: false,
+            ..
+        } = fact
+            && let Some(dir) = path.parent()
+        {
+            self.unwatch(dir);
+        }
+    }
 
     fn layers(&self) -> crate::app::Layers {
         crate::app::Layers::default()

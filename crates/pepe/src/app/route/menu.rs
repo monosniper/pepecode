@@ -1,6 +1,6 @@
 //! Маршрутизация к всплывающим меню: открытие, выбор, пункты действий, места.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
@@ -12,6 +12,7 @@ use crate::{
         actions::{Action, FORGET, PATH_FORMS, PathForm, TabAction, TreeAction, project_rows},
         keys::{MenuKey, MenuStep},
     },
+    editor::panes::msg::{Closing, PanesMsg},
     editor::{commands::ScrollAfter, layout::layout},
     keymap::pressed::Pressed,
     paint,
@@ -407,8 +408,10 @@ impl App {
             }
             // Вкладки закрываются в панели той, что под меню.
             Some(action) => {
-                let pane = self.parts.panes.sides().own(index, self.parts.panes.len());
-                self.close_tabs(|other| pane.contains(&other) && action.closes(index, other));
+                let path = self.parts.panes.get(index).map(Path::to_owned);
+                if let Some((path, action)) = path.zip(action.close()) {
+                    self.send(PanesMsg::Close(Closing::Menu { path, action }));
+                }
             }
             None => {}
         }

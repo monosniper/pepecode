@@ -14,6 +14,7 @@ use pepe_core::{Cursor, Snapshot};
 
 use crate::text::{Text, t};
 use crate::{
+    chrome::busy::msg::{BackgroundWork, BusyMsg},
     lang::syntax::Language,
     lsp::{self, Server},
 };
@@ -576,12 +577,31 @@ impl crate::app::Component for Servers {
         msg.never()
     }
 
+    /// Закрытый текст: серверы забывают его и читают файл с диска, вопрос о нём снят;
+    /// сменилось, чем заняты серверы, - подпись в строке статуса.
     fn on_fact(
         &mut self,
-        _: &crate::app::Fact,
+        fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
+        let crate::app::Fact::Closed { path, .. } = fact else {
+            return;
+        };
+        let was = self.activity();
+        self.close_file(path);
+        let now = self.activity();
+        if now == was {
+            return;
+        }
+        for work in [
+            BackgroundWork::Defining,
+            BackgroundWork::Indexing,
+            BackgroundWork::Referencing,
+        ] {
+            fx.to(BusyMsg::Set(work, now == Some(work)));
+        }
+        fx.redraw();
     }
 
     fn layers(&self) -> crate::app::Layers {

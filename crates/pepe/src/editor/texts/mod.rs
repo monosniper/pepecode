@@ -12,9 +12,13 @@ use std::{
 
 use pepe_core::{Command, Editor};
 
+use crate::app::{Fact, Fx};
 use crate::editor::scroll::Scroller;
+use crate::guard::msg::GuardMsg;
+use msg::{Placement, TextsMsg};
 
 mod edit;
+pub(crate) mod msg;
 mod scroll;
 mod wrap;
 
@@ -182,16 +186,63 @@ impl Texts {
     }
 }
 
+impl Texts {
+    /// Закрыть тексты `paths`: без правок - сразу, о текстах с правками - вопрос `Guard`.
+    fn close_asking(&mut self, paths: Vec<PathBuf>, fx: &mut Fx<Self>) {
+        let dirty = |path: &PathBuf| self.get(path).is_some_and(Editor::is_dirty);
+        let (dirty, clean): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(dirty);
+        for path in &clean {
+            self.close(path, fx);
+        }
+        if !dirty.is_empty() {
+            fx.to(GuardMsg::Unsaved { paths: dirty });
+        }
+    }
+
+    /// Текст `path` закрыт, если открыт: факт `Closed`.
+    fn close(&mut self, path: &Path, fx: &mut Fx<Self>) {
+        let Some(closed) = self.remove(path) else {
+            return;
+        };
+        let dir = path.parent();
+        let dir_still_open = self
+            .iter()
+            .any(|editor| editor.buffer().path().parent() == dir);
+        fx.fact(Fact::Closed {
+            path: path.to_owned(),
+            dir_still_open,
+            placement: Placement::of(&closed),
+        });
+    }
+}
+
 /// Имя срока в трассе.
 const FADE_DEADLINE: &str = "угасание полосы прокрутки";
 
 impl crate::app::Component for Texts {
     const PART: crate::app::Part = crate::app::Part::Texts;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = TextsMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+        match msg {
+            TextsMsg::Close { paths } => self.close_asking(paths, fx),
+            TextsMsg::Drop(paths) => {
+                for path in &paths {
+                    self.close(path, fx);
+                }
+            }
+            TextsMsg::DropClean { under } => {
+                let clean: Vec<PathBuf> = (self.iter())
+                    .filter(|editor| !editor.is_dirty())
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .filter(|path| path.starts_with(&under))
+                    .collect();
+                for path in &clean {
+                    self.close(path, fx);
+                }
+            }
+        }
     }
 
     fn on_fact(
@@ -227,5 +278,27 @@ impl crate::app::Component for Texts {
         (self.scroll_target, self.fade_due) = (None, None);
         self.scroller.stop();
         self.horizontal_scroller.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::editor::{Panes, Texts};
+
+    #[test]
+    fn reset_after_panic_on_close_keeps_the_texts_and_their_tabs() {
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Texts, Step::Msg("Close"));
+            h.key("Ctrl+W");
+        };
+        let h = scenario!(
+            Texts,
+            scene: |s: Scene| s.project(&[("a.txt", "а"), ("b.txt", "б")]).open("a.txt").open("b.txt"),
+            steps: fall,
+        );
+        assert_eq!(h.view::<Texts>().iter().count(), 2);
+        assert_eq!(h.view::<Panes>().len(), 2);
+        h.copies_agree();
     }
 }
