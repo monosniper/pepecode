@@ -79,10 +79,13 @@ impl TextsMsg {
     }
 }
 
-/// Кому команда `Apply`: показанному тексту (ввод) или тексту `path` номера `revision`.
+/// Кому команда `Apply`: показанному тексту (ввод), показанному в области предпросмотра поиска
+/// по проекту (строк на страницу и ширина области - их знает старый путь окошка поиска) или
+/// тексту `path` номера `revision`.
 #[derive(Debug)]
 pub(crate) enum On {
     Shown,
+    Peek { page: usize, width: usize },
     At { path: PathBuf, revision: u64 },
 }
 
@@ -290,6 +293,10 @@ impl Caret {
 pub(crate) enum CaretCause {
     Typed(Option<Arc<str>>),
     Command,
+    #[expect(
+        dead_code,
+        reason = "протяжка выделения указателем - Т21б (TextsMsg::DragTo)"
+    )]
     Pointer,
     Scroll,
 }

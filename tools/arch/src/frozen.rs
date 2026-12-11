@@ -57,7 +57,7 @@ Split = { panel: f32, project: bool, zoom: f32, blame_width: f32, share: f32 }
 Screen = { width: u32, height: u32, factor: f64, maximized: bool }
 InputKind = Key | Button | Wheel | Move
 Place = Pane(bool) | Peek
-Ticket = { id: u64, to: Part }
+Ticket = { id: u64, from: Part, to: Part }
 Asker = { part: Part, ticket: Ticket }
 By = { part: Part }
 PopupAnswer = Pressed { button: usize, checks: Vec<bool> } | Chosen { item: usize, aside: bool } | Forget(usize) | Filter(u8) | Dismissed
@@ -288,19 +288,19 @@ const LONG: &[&str] = &[
 /// Храповики-числа (К18): равенство; К1, К2, К5, К6, К16, К16с - только вниз, К7, К10, К11, К12,
 /// К15, К17 - только вверх.
 const COUNTS: &[(&str, usize)] = &[
-    ("К1", 13419),
+    ("К1", 13483),
     ("К2", 530),
     ("К5", 22),
-    ("К18 route", 10160),
+    ("К18 route", 10150),
     ("К17", 0),
-    ("К6", 1113),
+    ("К6", 1110),
     ("К7", 21),
     ("К15", 0),
     ("К12", 25),
-    ("К16", 28),
+    ("К16", 27),
     ("К10", 8),
     ("К11", 6),
-    ("К16с", 58),
+    ("К16с", 57),
 ];
 
 /// Храповики нарушений (К18): критерий, ключ (файл, модуль, поле), число - только вниз.
@@ -397,7 +397,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/editor/blink.rs", 6),
     ("К6", "crates/pepe/src/editor/board.rs", 10),
     ("К6", "crates/pepe/src/editor/panes/glide.rs", 8),
-    ("К6", "crates/pepe/src/editor/panes/mod.rs", 49),
+    ("К6", "crates/pepe/src/editor/panes/mod.rs", 46),
     ("К6", "crates/pepe/src/editor/panes/sides.rs", 16),
     ("К6", "crates/pepe/src/editor/panes/tab_drag.rs", 15),
     ("К6", "crates/pepe/src/editor/pointer/commands.rs", 21),

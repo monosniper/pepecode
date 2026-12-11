@@ -209,22 +209,10 @@ impl Panes {
         at
     }
 
-    /// Вкладка, которая была показана в прошлом сеансе, если она уже открыта.
-    pub(crate) fn resumed_index(&self) -> Option<usize> {
-        self.resumed.as_ref().and_then(|shown| self.index_of(shown))
-    }
-
     /// Файл вкладки `index` переехал в `to`.
     pub(crate) fn retarget(&mut self, index: usize, to: PathBuf, fx: &mut Fx<Self>) {
         self.tabs[index] = to;
         self.announce(fx);
-    }
-
-    /// Вкладки прошлого сеанса открыты: его порядок больше не нужен.
-    pub(crate) fn forget_resume(&mut self) {
-        self.resumed = None;
-        self.order.clear();
-        (self.order_cut, self.order_other) = (None, None);
     }
 
     /// Показывает вкладку `index`; `true` - клавиши перешли в другую панель (ряды полос
@@ -309,7 +297,7 @@ impl Panes {
 
     /// Вкладки прошлого сеанса читаются в произвольном порядке: каждая прочитанная встаёт в
     /// свою панель, показанные остаются показанными.
-    pub(crate) fn regroup(&mut self, fx: &mut Fx<Self>) {
+    fn regroup(&mut self, fx: &mut Fx<Self>) {
         let Some(cut) = self.order_cut else {
             return;
         };
@@ -332,6 +320,18 @@ impl Panes {
             .filter(|index| span.contains(index))
             .unwrap_or(span.start);
         self.announce(fx);
+    }
+
+    /// Встала новая вкладка: вкладки прошлого сеанса - по панелям, показанная сеанса - показана.
+    fn resumed(&mut self, settled: bool, fx: &mut Fx<Self>) {
+        if let Some(path) = (self.resumed.clone()).filter(|path| self.index_of(path).is_some()) {
+            self.put(&path, (false, true, false), fx);
+        }
+        self.regroup(fx);
+        if settled {
+            (self.resumed, self.order_cut, self.order_other) = (None, None, None);
+            self.order.clear();
+        }
     }
 
     /// Ряды полосы прокрутить к показанной вкладке: показ сменился с прошлого кадра.
@@ -512,8 +512,15 @@ impl crate::app::Component for Panes {
                 aside,
                 show,
                 record,
+                settled,
                 ..
-            } => self.put(&path, (aside, show, record), fx),
+            } => {
+                let fresh = self.index_of(&path).is_none();
+                self.put(&path, (aside, show, record), fx);
+                if fresh {
+                    self.resumed(settled, fx);
+                }
+            }
             PanesMsg::Focus(keys) => self.focus(keys, fx),
             PanesMsg::Cover(covered) => {
                 if covered {
@@ -542,6 +549,15 @@ impl crate::app::Component for Panes {
                     .collect();
                 for path in gone {
                     self.closed(&path, fx);
+                }
+                let new: Vec<PathBuf> = (state.docs.iter())
+                    .map(|doc| doc.path.clone())
+                    .filter(|path| self.index_of(path).is_none())
+                    .collect();
+                for path in new {
+                    self.open_tab(path, false);
+                    self.announce(fx);
+                    fx.redraw();
                 }
             }
             Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),

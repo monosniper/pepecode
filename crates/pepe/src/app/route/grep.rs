@@ -272,6 +272,7 @@ impl App {
                 peek: false,
                 show: true,
                 record: false,
+                settled: false,
             });
         }
     }
@@ -296,6 +297,7 @@ impl App {
                     peek: true,
                     show: true,
                     record: false,
+                    settled: false,
                 });
                 self.place_peek();
             }

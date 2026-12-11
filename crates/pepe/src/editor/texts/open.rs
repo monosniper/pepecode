@@ -63,6 +63,7 @@ impl Texts {
             peek: how.peek,
             show: true,
             record: false,
+            settled: self.opening.is_empty(),
         });
     }
 
@@ -118,6 +119,7 @@ impl Texts {
                 peek: how.peek,
                 show: true,
                 record: !how.skip_history,
+                settled: self.opening.is_empty(),
             });
         }
         log!(
@@ -147,12 +149,13 @@ impl Texts {
             peek: how.peek,
             show: true,
             record: !how.skip_history,
+            settled: self.opening.is_empty(),
         });
         self.opened(path, cx, fx);
     }
 
     /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
-    /// грамматике и серверу языка, предпросмотру поиска, чату стенограммы; вкладки сеанса.
+    /// грамматике и серверу языка, предпросмотру поиска, чату стенограммы.
     fn opened(&mut self, path: PathBuf, cx: &Cx, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
         let language =
@@ -191,25 +194,6 @@ impl Texts {
         // мост: Т12б
         fx.legacy("чат стенограммы", move |app| {
             app.claude(Claude::ScriptShown(path, command));
-        });
-        let done = self.opening.is_empty();
-        // мост: Т14б
-        fx.legacy("вкладки сеанса", move |app| {
-            if let Some(shown) = app.parts.panes.resumed_index() {
-                let path = app.parts.panes[shown].to_owned();
-                let (aside, peek, show, record) = (false, false, true, false);
-                app.send(PanesMsg::Put {
-                    path,
-                    aside,
-                    peek,
-                    show,
-                    record,
-                });
-            }
-            app.within(|parts| &mut parts.panes, |panes, fx| panes.regroup(fx));
-            if done {
-                app.parts.panes.forget_resume();
-            }
         });
     }
 
@@ -454,7 +438,7 @@ impl crate::app::Component for Texts {
                 on,
                 command,
                 scroll,
-            } => self.edit(on, command, scroll, None, cx, fx),
+            } => self.edit(on, command, scroll, cx, fx),
             TextsMsg::Hold { path, hold } => match hold {
                 true => _ = self.held.insert(path),
                 false => _ = self.held.remove(&path),

@@ -179,12 +179,15 @@ impl App {
             self.parts.files.tree().root().display(),
             file.map_or("нет".into(), |file| file.display().to_string())
         );
-        // Паника внутри спасения не мешает остальному.
-        crate::infra::guard::catch(|| self.rescue());
-        if self.fuse.panicked(Instant::now()) {
+        #[cfg(not(test))]
+        let mark = component::Mark;
+        #[cfg(test)]
+        let mark = harness::opened(None);
+        let replay = self.fell(vec![component::Fallen::OUTSIDE], mark);
+        if replay.is_empty() {
             return false;
         }
-        self.fail(crate::infra::guard::NOTICE.into());
+        crate::infra::guard::catch(|| self.run(replay));
 
         true
     }

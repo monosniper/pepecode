@@ -44,6 +44,7 @@ pub(crate) trait Component: Debug + Sized + 'static {
     /// сроки) сбрасывается. Эффектов нет.
     fn reset_after_panic(&mut self);
     /// Факты своего состояния для повтора после сброса; не владелец таких фактов - ничего.
+    /// Прочие эффекты повтора исполнитель исполняет только после сброса самого компонента.
     fn replay(&self, fx: &mut Fx<Self>);
 }
 
@@ -165,8 +166,10 @@ pub(crate) enum Step {
     Effect(Effect),
     /// Мост: временный `&mut App` к участнику, чья задача позже (К16).
     Legacy(&'static str, Box<dyn FnOnce(&mut App)>),
-    /// Повтор фактов состояния после `Reset` упавшего.
-    Replay(Part),
+    /// Сброс упавшего: рассылка `Fact::Reset`, повтор, затем следствия рассылки (3.10).
+    Reset(Part),
+    /// Повтор фактов состояния после `Reset` упавшего; `None` - паника вне компонентов.
+    Replay(Option<Part>),
 }
 
 /// Место шага в трассе сценария (plan.md 3.12): ведёт только обвязка, в работе пусто.
@@ -206,10 +209,17 @@ impl<C> DerefMut for Slot<C> {
     }
 }
 
-/// Упавший в обработчике; `reset` - сброс прошёл без паники.
+/// Упавший в обработчике (`None` - паника вне компонентов); `reset` - сброс прошёл без паники.
 pub(crate) struct Fallen {
-    part: Part,
+    part: Option<Part>,
     reset: bool,
+}
+
+impl Fallen {
+    pub(super) const OUTSIDE: Fallen = Fallen {
+        part: None,
+        reset: true,
+    };
 }
 
 impl<C: Listed> Slot<C> {
@@ -241,7 +251,7 @@ impl<C: Listed> Slot<C> {
         match done {
             Some(done) => Ok((done, fx.steps)),
             None => Err(Fallen {
-                part: C::PART,
+                part: Some(C::PART),
                 reset: crate::infra::guard::catch(|| self.component.reset_after_panic()).is_some(),
             }),
         }
@@ -306,23 +316,19 @@ impl<C: Listed> AnyPart for Slot<C> {
     }
 }
 
-/// Окружение доставки: снимок окна, настроек, раскладки и её производного, мерка прошлого
-/// кадра; в сценарии - часы и окно обвязки.
-fn cx<'a>(
-    screen: Screen,
-    painter: &'a mut Painter,
-    (settings, split, geometry): (Arc<Settings>, Split, Geometry),
-) -> Cx<'a> {
+/// Снимок окружения доставки: время, окно, настройки, раскладка и её производное.
+type Around = (Instant, Screen, Arc<Settings>, Split, Geometry);
+
+/// Окружение доставки: снимок и мерка прошлого кадра.
+fn cx((now, screen, settings, split, geometry): Around, painter: &mut Painter) -> Cx<'_> {
+    let measure = Measure(painter);
     Cx {
-        #[cfg(not(test))]
-        now: Instant::now(),
-        #[cfg(test)]
-        now: super::harness::now().unwrap_or_else(Instant::now),
+        now,
         screen,
         settings,
         split,
         geometry,
-        measure: Measure(painter),
+        measure,
     }
 }
 /// Работа маршрутизатора над компонентом `app.field` под его границей паник: замыкание `work`
@@ -372,8 +378,7 @@ impl App {
         let mark = Mark;
         #[cfg(test)]
         let mark = super::harness::opened(Some(C::PART));
-        let (screen, around) = self.around();
-        let mut cx = cx(screen, &mut self.painter, around);
+        let mut cx = cx(self.around(), &mut self.painter);
         let done = pick(&mut self.parts).attempt(|component, fx| work(component, &mut cx, fx));
         let (result, steps) = match done {
             Ok((result, steps)) => (Some(result), marked(steps, mark)),
@@ -385,11 +390,16 @@ impl App {
     }
 
     /// Исполняет шаги стеком в глубину: шаги обработчика - в порядке записи, следствия шага -
-    /// до следующего. Сверх предела `Fuse::spend` - паника события.
+    /// до следующего. Сверх предела `Fuse::spend` стек события обрывается (паника вне компонентов).
     pub(crate) fn run(&mut self, steps: Vec<(Step, Mark)>) {
         let mut stack: Vec<(Step, Mark)> = steps.into_iter().rev().collect();
         while let Some((step, mark)) = stack.pop() {
-            assert!(self.fuse.spend(), "цикл эффектов за событие");
+            if !self.fuse.spend() {
+                log!("цикл эффектов за событие: стек события оборван");
+                stack.clear();
+                stack.extend(self.fell(vec![Fallen::OUTSIDE], mark).into_iter().rev());
+                continue;
+            }
             #[cfg(test)]
             let Some(step) = super::harness::pass(step, mark) else {
                 continue;
@@ -398,24 +408,35 @@ impl App {
                 Step::Effect(Effect::To(msg)) => {
                     #[cfg(test)]
                     let mark = super::harness::to(mark, &msg);
-                    let (screen, around) = self.around();
-                    let mut cx = cx(screen, &mut self.painter, around);
+                    let mut cx = cx(self.around(), &mut self.painter);
                     match self.parts.deliver(msg, &mut cx) {
                         Ok(steps) => marked(steps, mark),
                         Err(fallen) => self.fell(vec![fallen], mark),
                     }
                 }
                 Step::Effect(Effect::Fact(fact, audience)) => {
-                    #[cfg(test)]
-                    let mark = super::harness::fact(mark, &fact);
-                    self.broadcast(&fact, audience, mark)
+                    self.broadcast(fact, audience, None, mark)
                 }
-                Step::Effect(effect) => self.execute(effect, mark),
+                // Следствия `Reset` видят копии, уже сведённые повтором (3.10, 4).
+                Step::Reset(part) => {
+                    let replay = (Step::Replay(Some(part)), mark);
+                    self.broadcast(Fact::Reset(part), Audience::All, Some(replay), mark)
+                }
+                Step::Effect(effect) => {
+                    let done = crate::infra::guard::catch(|| self.execute(effect, mark));
+                    done.unwrap_or_else(|| self.fell(vec![Fallen::OUTSIDE], mark))
+                }
                 Step::Legacy(_name, bridge) => {
                     #[cfg(test)]
                     let _open = super::harness::enter(mark, _name);
-                    bridge(self);
-                    Vec::new()
+                    match crate::infra::guard::catch(|| bridge(self)) {
+                        Some(()) => Vec::new(),
+                        None => {
+                            #[cfg(test)]
+                            let mark = super::harness::opened(None);
+                            self.fell(vec![Fallen::OUTSIDE], mark)
+                        }
+                    }
                 }
                 Step::Replay(part) => self.replay(part, mark),
             };
@@ -423,23 +444,31 @@ impl App {
         }
     }
 
-    /// Окно и снимок окружения доставки: настройки, раскладка, производное до доставки.
-    fn around(&self) -> (Screen, (Arc<Settings>, Split, Geometry)) {
+    /// Снимок окружения доставки: время, окно, настройки, раскладка, производное до доставки.
+    fn around(&self) -> Around {
         let screen = screen(&self.surface).unwrap_or_default();
+        #[cfg(not(test))]
+        let now = Instant::now();
+        #[cfg(test)]
+        let now = super::harness::now().unwrap_or_else(Instant::now);
+        let settings = Arc::clone(self.parts.config.settings());
         let geometry = derive::geometry(&self.parts, screen);
-        let split = self.parts.layout.split();
 
-        (
-            screen,
-            (Arc::clone(self.parts.config.settings()), split, geometry),
-        )
+        (now, screen, settings, self.parts.layout.split(), geometry)
     }
 
-    /// Атомарная рассылка: все получатели видят факт с одним снимком `Cx`, их шаги копятся
-    /// отдельно; упавшие сбрасываются до следствий остальных.
-    fn broadcast(&mut self, fact: &Fact, audience: Audience, mark: Mark) -> Vec<(Step, Mark)> {
-        let (screen, around) = self.around();
-        let mut cx = cx(screen, &mut self.painter, around);
+    /// Атомарная рассылка: все получатели видят факт с одним снимком (у каждого своя копия `Cx`),
+    /// их шаги копятся отдельно; упавшие сбрасываются, затем шаг `then`, затем следствия.
+    fn broadcast(
+        &mut self,
+        fact: Fact,
+        audience: Audience,
+        then: Option<(Step, Mark)>,
+        mark: Mark,
+    ) -> Vec<(Step, Mark)> {
+        #[cfg(test)]
+        let mark = super::harness::fact(mark, &fact);
+        let around = self.around();
         let (mut steps, mut fallen) = (Vec::new(), Vec::new());
         let parts = self.parts.all();
         #[cfg(test)]
@@ -450,32 +479,39 @@ impl App {
             }
             #[cfg(test)]
             let mark = super::harness::member(mark, part.part());
-            match part.on_fact(fact, &mut cx) {
+            let mut cx = cx(around.clone(), &mut self.painter);
+            match part.on_fact(&fact, &mut cx) {
                 Ok(own) => steps.extend(marked(own, mark)),
                 Err(down) => fallen.push(down),
             }
             if let Fact::Reset(reset) = fact
-                && part.waits_on(*reset)
+                && part.waits_on(reset)
             {
                 log!("{:?} ждёт ответа от сброшенного {reset:?}", part.part());
-                debug_assert!(false, "билет к сброшенному не забыт");
+                #[cfg(test)]
+                super::harness::broken(format!("{:?}: билет к {reset:?} не забыт", part.part()));
             }
         }
         let mut out = self.fell(fallen, mark);
+        out.extend(then);
         out.extend(steps);
 
         out
     }
 
-    /// Упавшие уже сброшены: рассылка `Reset` и повтор состояния - в порядке `Part`, до
-    /// остатка стека. Сброс с паникой - выход с аварийным сохранением.
+    /// Упавшие уже сброшены: `Reset` (повтор - после его рассылки) в порядке `Part`, до остатка
+    /// стека; паника вне компонентов - повтор всем (3.10). Сброс с паникой - выход со спасением.
     pub(super) fn fell(&mut self, mut fallen: Vec<Fallen>, mark: Mark) -> Vec<(Step, Mark)> {
         fallen.sort_by_key(|down| down.part);
         let mut steps = Vec::new();
         for down in fallen {
-            log!("компонент {:?} запаниковал и сброшен", down.part);
+            log!(
+                "сброшен запаниковавший {:?} (None - вне компонентов)",
+                down.part
+            );
             #[cfg(test)]
-            let mark = super::harness::panic(mark, down.part);
+            let mark =
+                super::harness::panic(mark, down.part.map_or_else(Default::default, Into::into));
             if !down.reset {
                 log!("сброс компонента запаниковал: выход");
                 crate::infra::guard::catch(|| self.rescue());
@@ -488,17 +524,19 @@ impl App {
                 return Vec::new();
             }
             self.fail(crate::infra::guard::NOTICE.into());
-            let reset = Effect::Fact(Fact::Reset(down.part), Audience::All);
-            steps.push((Step::Effect(reset), mark));
-            steps.push((Step::Replay(down.part), mark));
+            steps.push((down.part.map_or(Step::Replay(None), Step::Reset), mark));
         }
 
         steps
     }
 
-    /// Повтор после сброса `fallen`: упал владелец - его факты состояния всем, упал держатель
-    /// - факты всех владельцев только ему.
-    fn replay(&mut self, fallen: Part, mark: Mark) -> Vec<(Step, Mark)> {
+    /// Повтор после сброса `fallen`: упал владелец - его повтор всем (и работа - `Config`), упал
+    /// держатель - факты всех владельцев только ему; `None` - факты всех владельцев всем.
+    fn replay(&mut self, fallen: Option<Part>, mark: Mark) -> Vec<(Step, Mark)> {
+        #[cfg(test)]
+        if let Some(fallen) = fallen {
+            super::harness::reset_done(&self.parts, fallen);
+        }
         let mut steps = Vec::new();
         let mut gave_up = false;
         for part in self.parts.all() {
@@ -507,10 +545,10 @@ impl App {
                 gave_up = true;
                 break;
             };
-            let audience = if owner == fallen {
-                Audience::All
-            } else {
-                Audience::Only(fallen)
+            let (audience, itself) = match fallen {
+                Some(fallen) if fallen != owner => (Audience::Only(fallen), false),
+                Some(_) => (Audience::All, true),
+                None => (Audience::All, false),
             };
             #[cfg(test)]
             let mark = super::harness::member(mark, owner);
@@ -518,7 +556,7 @@ impl App {
                 Step::Effect(Effect::Fact(fact, _)) => {
                     Some((Step::Effect(Effect::Fact(fact, audience)), mark))
                 }
-                _ => None,
+                step => itself.then_some((step, mark)),
             }));
         }
         if gave_up {
@@ -541,12 +579,16 @@ impl App {
             .collect();
         due.sort();
         for (_, part, _name) in due {
+            // Следствия прежнего срока могли снять этот.
+            let due = self.parts.get(part).next_deadline();
+            if due.is_none_or(|(at, _)| at > now) {
+                continue;
+            }
             #[cfg(not(test))]
             let mark = Mark;
             #[cfg(test)]
             let mark = super::harness::deadline(part, _name);
-            let (screen, around) = self.around();
-            let mut cx = cx(screen, &mut self.painter, around);
+            let mut cx = cx(self.around(), &mut self.painter);
             cx.now = now;
             let steps = match self.parts.get(part).on_deadline(&mut cx) {
                 Ok(steps) => marked(steps, mark),
@@ -592,6 +634,7 @@ mod tests {
     use super::*;
     use crate::app::ask::{self, Pending};
     use crate::app::effect::{Keep, Reply};
+    use crate::app::harness::probe::ProbeMsg;
     use crate::app::tests::{text, with_tab};
     use crate::app::{Event, Fx};
     use crate::chrome::{busy::Busy, busy::msg::BusyMsg, status::BackgroundWork};
@@ -671,16 +714,12 @@ mod tests {
             }));
             assert!(done);
         }
-        // Бесконечная цепочка обрывается паникой события; третья за 10 с - выход.
+        // Бесконечная цепочка обрывается как паника события; третья за 10 с - выход.
         for _ in 0..2 {
-            assert!(app.boundary(|app| loop {
-                app.run(redraws(1));
-            }));
+            assert!(app.boundary(|app| app.send(ProbeMsg::Again)));
         }
         assert!(!app.fuse.tripped());
-        assert!(!app.boundary(|app| loop {
-            app.run(redraws(1));
-        }));
+        app.boundary(|app| app.send(ProbeMsg::Again));
         assert!(app.fuse.tripped());
     }
 
@@ -767,6 +806,9 @@ mod tests {
         let mut pending = Pending::default();
         let (to_mouse, _) = ask::ask::<Mouse>(Part::Busy, 1);
         let (to_busy, _) = ask::ask::<Busy>(Part::Mouse, 2);
+        // Номер свой у каждого спрашивающего: билет другого с тем же номером - другой.
+        let (other, _) = ask::ask::<Mouse>(Part::Texts, 1);
+        assert_ne!(other, to_mouse);
         pending.wait(to_mouse, "мышь");
         pending.wait(to_busy, "работа");
         assert!(pending.waits_on(Part::Mouse) && pending.get(to_mouse) == Some(&"мышь"));

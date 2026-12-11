@@ -285,15 +285,7 @@ impl Component for Config {
         }
     }
 
-    /// Свой сброс: отрисовка - с действующими настройками, файл перечитывается, отложенные
-    /// значения пишутся.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
-        if let Fact::Reset(Part::Config) = fact {
-            fx.paint(PaintOp::Settings(Arc::clone(&self.settings)));
-            self.reread(fx);
-            self.ready(fx);
-        }
-    }
+    fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
 
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
         None
@@ -328,6 +320,11 @@ impl Component for Config {
             code_zoom: true,
         };
         fx.fact(Fact::Configured(Arc::clone(&self.settings), all));
+        // Работа повтора: исполнитель исполняет её только после своего сброса (3.10) -
+        // отрисовка с действующими настройками, файл перечитывается, отложенные значения пишутся.
+        fx.paint(PaintOp::Settings(Arc::clone(&self.settings)));
+        self.reread(fx);
+        self.ready(fx);
     }
 }
 
