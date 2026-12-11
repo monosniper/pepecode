@@ -250,7 +250,7 @@ impl App {
             (
                 section,
                 row,
-                self.setup_rows(section),
+                crate::frame::derive::setup_rows(&self.parts, &self.painter, section),
                 settings_dialog::settings_file(),
                 (self.parts.setup).keys_view(self.parts.config.settings()),
             )

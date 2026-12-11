@@ -11,7 +11,6 @@ mod menu;
 mod pointer;
 mod project;
 mod setup;
-mod setup_rows;
 mod status;
 mod tabs;
 mod text;

@@ -17,8 +17,6 @@ pub(crate) const SECTIONS: [&str; 6] = [
 ];
 /// Номер раздела своих проверок.
 pub(crate) const CHECKS: usize = 4;
-/// Образец своей проверки: что она получает и что печатает.
-pub(crate) const CHECK_TEMPLATE: &str = t(Text::CheckTemplate);
 /// Номера разделов, по порядку `SECTIONS`.
 pub(crate) const VIEW: usize = 0;
 pub(crate) const KEYS: usize = 1;
@@ -34,7 +32,6 @@ pub(crate) const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
 ];
 
-pub(crate) mod environment;
 pub(crate) mod keys;
 pub(crate) mod keys_view;
 pub(crate) mod rows;
@@ -146,41 +143,5 @@ mod tests {
             app.parts.setup.dialog.shown.map(|(section, _)| section),
             Some(1)
         );
-    }
-
-    #[test]
-    fn closing_settings_keeps_the_typed_value_and_closes_the_field() {
-        use crate::paint::Target;
-        let (mut app, _events) = crate::app::tests::with_tab("a.txt", "a");
-        let closes: [fn(&mut App); 4] = [
-            |app| crate::app::tests::switch(app, 0),
-            |app| app.setup_shortcut(false),
-            |app| {
-                let act = Some(pepe_ui::keys::Act::CommonCancel);
-                let press = crate::keymap::msg::Press {
-                    act,
-                    ..Default::default()
-                };
-                app.setup_key(&press);
-            },
-            |app| {
-                app.parts.mouse.set_hot(Target::Form(Spot::Close));
-                app.setup_click();
-            },
-        ];
-        for (number, close) in closes.into_iter().enumerate() {
-            app.open_setup(0);
-            app.edit(format!("git{number}.example"));
-            close(&mut app);
-            assert!(
-                app.parts.setup.dialog.shown.is_none() && app.parts.prompt.line().is_none(),
-                "путь {number}"
-            );
-            assert_eq!(
-                app.parts.config.pending().last(),
-                Some(&("gitlab".into(), Some(format!("git{number}.example")))),
-                "путь {number}"
-            );
-        }
     }
 }

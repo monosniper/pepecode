@@ -1,7 +1,7 @@
 //! C23 "Нехватка и окружение": спросивший шлёт `NeedMsg::Lacking`/`Server` со своим `Asker`,
 //! `Need` по итогу проверки окружения отвечает сразу или открывает окошко нехватки
-//! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - `NeedMsg::Survey`, свой
-//! поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
+//! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - строка раздела
+//! "Окружение" `NeedMsg::Row` от `Setup`, свой поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
 //! ответа - свой поток "сервер языка". Экран настроек - старый путь клавиш (Т15в): щелчка мыши в обвязке нет до
 //! Т21а, "Проверить снова" нажимает Enter.
 
@@ -84,9 +84,10 @@ mod tests {
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
-    - to(Цикл, Need, "Survey")
-      - to(Need, Busy, "Begin")
-      - spawn(Need, "проверка окружения")
+    - to(Цикл, Setup, "Key")
+      - to(Setup, Need, "Row")
+        - to(Need, Busy, "Begin")
+        - spawn(Need, "проверка окружения")
 - reply(Need, "Surveyed")
   - to(Need, Busy, "End")
 "#;
@@ -147,7 +148,7 @@ mod tests {
             }
             h.key("Enter");
             let held = h.hold(Part::Need, SURVEY);
-            h.panic_in(Part::Need, Step::Msg("Survey"));
+            h.panic_in(Part::Need, Step::Msg("Row"));
             h.key("Enter");
             h.late_reply(held);
         };

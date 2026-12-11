@@ -1,5 +1,9 @@
-//! Строка экрана настроек выбрана: новое значение настройки или действие строки.
+//! Строка экрана настроек выбрана (C21 шаг 10): новое значение настройки или действие строки.
 
+use crate::app::{Cx, Fx};
+use crate::chrome::need::msg::NeedMsg;
+use crate::chrome::setup::settings_dialog::{ENVIRONMENT, sections::Around};
+use crate::config::msg::ConfigMsg;
 use crate::{
     chrome::{
         setup::Setup,
@@ -12,7 +16,7 @@ use crate::{
 
 /// Что делать по строке настроек.
 #[derive(PartialEq)]
-pub(crate) enum Change {
+enum Change {
     /// Записать значение ключа.
     Store(String, String),
     OpenSettings,
@@ -22,16 +26,55 @@ pub(crate) enum Change {
     /// Открыть код проверки: путь сценария, `None` - команда без сценария.
     CheckCode(Option<String>),
     AddCheck,
-    Survey,
-    Copy(usize),
     Nothing,
 }
 
 impl Setup {
+    /// Строка `row` раздела `section`: значение на шаг `step` (или карточка `card`) дальше
+    /// нынешнего либо действие строки. Строку раздела "Окружение" решает `Need`.
+    pub(super) fn change(
+        &mut self,
+        (section, row): (usize, usize),
+        (step, card): (isize, Option<usize>),
+        cx: &Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        if section == ENVIRONMENT {
+            return fx.to(NeedMsg::Row { row });
+        }
+        let bare = Around {
+            keys: &|_| String::new(),
+            lsp: None,
+            typed_gitlab: None,
+        };
+        let rows = self.setup_rows(section, &cx.settings, &bare);
+        let Some(act) = rows.get(row).map(|field| field.act) else {
+            return;
+        };
+        match self.setting_change(act, step, card, &cx.settings) {
+            Change::Store(key, value) => fx.to(ConfigMsg::Store(vec![(key, Some(value))])),
+            Change::OpenSettings | Change::CheckCode(None) => fx.to(ConfigMsg::OpenFile),
+            Change::Edit(text) => {
+                self.edit_gitlab(text, fx);
+                fx.redraw();
+            }
+            Change::Connectors => self.connect(cx, fx),
+            Change::CheckCode(Some(path)) => {
+                self.close(fx);
+                fx.to(ConfigMsg::OpenCheck(path));
+            }
+            Change::AddCheck => {
+                fx.to(ConfigMsg::AddCheck);
+                self.close(fx);
+            }
+            Change::Nothing => {}
+        }
+    }
+
     /// Строка с действием `act`: значение на шаг `step` (или карточка `card`) дальше
     /// нынешнего либо действие строки.
     /// `now` - действующие настройки.
-    pub(crate) fn setting_change(
+    fn setting_change(
         &self,
         act: RowAction,
         step: isize,
@@ -91,9 +134,7 @@ impl Setup {
                 return Change::CheckCode(script(&now.checks[number].command));
             }
             RowAction::AddCheck => return Change::AddCheck,
-            RowAction::Survey => return Change::Survey,
-            RowAction::Copy(index) => return Change::Copy(index),
-            RowAction::Nothing => return Change::Nothing,
+            RowAction::Survey | RowAction::Copy(_) | RowAction::Nothing => return Change::Nothing,
         };
 
         Change::Store(key, value)
