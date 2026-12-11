@@ -1,14 +1,121 @@
-//! Поиск в файле: искомое с переключателями, номер поиска, найденное; файлы проекта и номер
-//! их ранжирования.
+//! Поиск в файле (C15): строка поиска у `Prompt` по вопросу, вхождения набранного своим потоком
+//! в копии показанного текста, шаг по ним, замена и курсоры на всё найденное правкой `Texts`;
+//! искомое с переключателями, файлы проекта и номер их ранжирования; вход компонента `Search`.
 
-use std::sync::Arc;
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::Query;
+use pepe_core::{Cursor, Query, Snapshot};
 
+use crate::app::ask::{Pending, Ticket};
+use crate::app::{Answer, Fx};
+use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
+use crate::editor::texts::msg::{Caret, Doc, TextsMsg};
 use crate::infra::work_queue::Latest;
 use crate::search::Search;
+use crate::search::msg::{SearchKind, SearchMsg};
+use crate::search::prompt::Prompt;
+use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
+
+mod input;
+
+/// Поток поиска в файле в трассе.
+const FIND_THREAD: &str = "поиск в файле";
+
+/// Поиск в показанном файле: строка у `Prompt`, найденное, своя замена, копии текстов.
+#[derive(Debug, Default)]
+pub(super) struct Find {
+    /// Вхождения поиска в показанном файле; их же подсвечивает отрисовка.
+    found: Arc<Vec<(usize, usize, usize)>>,
+    /// Номер текста, в котором найдены вхождения `found`.
+    found_in: u64,
+    /// Ответ на последний поиск выделяет ближайшее вхождение (`Some(true)`) или оставляет
+    /// выделение.
+    select: Option<bool>,
+    /// Номер последнего поиска: ответы на прежние отбрасываются, поток бросает устаревший.
+    searched: Latest,
+    /// Вопросы строк у `Prompt`: строка поиска в файле.
+    asked: Pending<SearchKind>,
+    /// Искомое и замена (`None` - поле замены закрыто) последнего набора строки.
+    typed: (String, Option<String>),
+    /// Уход в историю записан первым переходом строки.
+    traced: bool,
+    /// Своя замена ждёт `Edited`: номер текста до неё; у замены всех - число замен.
+    replacing: Option<(u64, Option<usize>)>,
+    /// Подпись поиска стоит у `Busy`: идёт последний поиск.
+    searching: bool,
+    /// Копии открытых текстов.
+    docs: HashMap<PathBuf, Held>,
+    /// Показанный путь (`Shown`) и курсор показанного (`Caret`).
+    shown: Option<PathBuf>,
+    caret: Option<Caret>,
+    /// Текст, в котором ищет открытая строка.
+    path: Option<PathBuf>,
+}
+
+/// Копия открытого текста: номер, снимок, текст ли.
+#[derive(Debug)]
+struct Held {
+    revision: u64,
+    snapshot: Snapshot,
+    supported: bool,
+}
+
+/// Показанный текст по копии.
+struct Shown {
+    path: PathBuf,
+    revision: u64,
+    snapshot: Snapshot,
+    supported: bool,
+}
 
 impl Search {
+    /// Найденное в показанном файле: строка, начало и конец.
+    pub(crate) fn found(&self) -> Arc<Vec<(usize, usize, usize)>> {
+        Arc::clone(&self.find.found)
+    }
+
+    /// Поиск в файле `id` - последний.
+    #[cfg(test)]
+    pub(crate) fn searching(&self, id: u64) -> bool {
+        self.find.searched.is_current(id)
+    }
+
+    /// Текст `path` по копии.
+    fn text(&self, path: Option<&PathBuf>) -> Option<Shown> {
+        let path = path?.clone();
+        let held = self.find.docs.get(&path)?;
+
+        Some(Shown {
+            revision: held.revision,
+            snapshot: held.snapshot.clone(),
+            supported: held.supported,
+            path,
+        })
+    }
+
+    /// Текст, в котором ищет строка, по копии.
+    fn shown_text(&self) -> Option<Shown> {
+        self.text(self.find.path.as_ref())
+    }
+
+    /// Курсор текста, в котором ищет строка, по копии.
+    fn shown_caret(&self) -> Option<&Caret> {
+        let path = self.find.path.as_ref();
+
+        (self.find.caret.as_ref()).filter(|caret| Some(&caret.path) == path)
+    }
+
+    /// Копия текста `doc`; прежний номер - в ответе.
+    fn took(&mut self, doc: &Doc) -> Option<u64> {
+        let held = Held {
+            revision: doc.revision,
+            snapshot: doc.snapshot.clone(),
+            supported: doc.supported,
+        };
+
+        (self.find.docs.insert(doc.path.clone(), held)).map(|held| held.revision)
+    }
+
     /// Искомое `text` строки ввода с переключателями. Ошибка в выражении запоминается для
     /// показа, и искать нечего; пустую строку искать незачем.
     pub(crate) fn query(&mut self, text: Option<&str>) -> Option<Query> {
@@ -22,46 +129,241 @@ impl Search {
             .ok()
     }
 
-    /// Ответ поиска в файле выделит ближайшее вхождение (`select`) или оставит выделение.
-    pub(crate) fn select_found(&mut self, select: bool) {
-        self.select = Some(select);
-    }
-
-    /// Новый поиск в файле: его номер и общий номер последнего, по которому поток бросает
-    /// устаревший.
-    pub(crate) fn next_search(&mut self) -> (u64, Latest) {
-        (self.searched.next(), self.searched.clone())
-    }
-
-    /// Найденное в файле гаснет.
-    pub(crate) fn clear_found(&mut self) {
-        self.found = Arc::default();
-        self.select = None;
-    }
-
-    /// Вхождения поиска `id` в тексте номер `revision`: ответ на устаревший запрос
-    /// отбрасывается. `Some(select)` - вхождения приняты, выделить ли ближайшее.
-    pub(crate) fn found_arrived(
-        &mut self,
-        id: u64,
-        revision: u64,
-        found: Vec<(usize, usize, usize)>,
-    ) -> Option<bool> {
-        if !self.searched.is_current(id) {
-            return None;
+    /// Ctrl+F, Ctrl+R: строка поиска в файле с выделенным в одну строку (без него - прежнее
+    /// искомое открытой строки), поле замены - при `replace` или если было открыто; открытая
+    /// строка закрывается и открывается заново. Поиск идёт сразу. Окошко поиска по проекту
+    /// сначала закрывается: строка ищет в тексте, который покажется под ним (выделенное в нём
+    /// не берётся); показан не текст - ничего.
+    fn open(&mut self, kind: SearchKind, replace: bool, fx: &mut Fx<Self>) {
+        if kind != SearchKind::Find {
+            return;
         }
-        (self.found, self.found_in) = (Arc::new(found), revision);
-
-        Some(self.select == Some(true))
+        let path = match &self.grep.peek {
+            Some(peek) => {
+                // мост: Т11б
+                fx.legacy("окошко поиска по проекту", |app| {
+                    app.dismiss();
+                    app.end_peek(false);
+                });
+                peek.from.clone().or_else(|| self.find.shown.clone())
+            }
+            None => self.find.shown.clone(),
+        };
+        let Some(shown) = self.text(path.as_ref()).filter(|shown| shown.supported) else {
+            return;
+        };
+        self.find.path = path;
+        let selected = self.selected_line(&shown.snapshot);
+        let open = self.finding();
+        let text =
+            (selected.or_else(|| open.then(|| self.find.typed.0.clone()))).unwrap_or_default();
+        let with = match (replace, open, &self.find.typed.1) {
+            (_, true, Some(with)) => Some(with.clone()),
+            (true, ..) => Some(String::new()),
+            _ => None,
+        };
+        match self.prompt() {
+            Some(ticket) => {
+                self.find.asked.take(ticket);
+                fx.to(PromptMsg::Close(ticket));
+            }
+            None => self.find.traced = false,
+        }
+        let (ticket, asker) = fx.ask::<Prompt>();
+        fx.to(PromptMsg::Ask {
+            kind: PromptKind::Find,
+            text: text.clone(),
+            select: None,
+            replace: with.clone(),
+            close_on_submit: false,
+            asker,
+        });
+        self.find.asked.wait(ticket, SearchKind::Find);
+        self.find.typed = (text, with);
+        self.seek(true, fx);
     }
 
-    /// Номер текста, в котором найдено показанное.
-    pub(crate) fn found_in(&self) -> u64 {
-        self.found_in
+    /// Выделенный в показанном тексте `snapshot` текст, если он в одну строку.
+    fn selected_line(&self, snapshot: &Snapshot) -> Option<String> {
+        let (start, end) = self.shown_caret()?.selection?;
+        let line = snapshot.line(start.line);
+
+        (start.line == end.line)
+            .then(|| {
+                line.chars()
+                    .skip(start.column)
+                    .take(end.column - start.column)
+            })
+            .map(Iterator::collect)
+    }
+
+    /// Билет открытой строки поиска в файле.
+    fn prompt(&self) -> Option<Ticket> {
+        self.find.asked.find(|kind| *kind == SearchKind::Find)
+    }
+
+    /// Строка поиска в файле открыта.
+    fn finding(&self) -> bool {
+        self.prompt().is_some()
+    }
+
+    /// Ищет набранное в показанном тексте своим потоком; ответ `Found` выделит ближайшее
+    /// вхождение (`select`) или оставит выделение. Искать нечего - найденное гаснет. Подпись
+    /// поиска стоит, пока идёт последний поиск.
+    fn seek(&mut self, select: bool, fx: &mut Fx<Self>) {
+        let id = self.find.searched.next();
+        let typed = self.find.typed.0.clone();
+        let (Some(query), Some(shown)) = (self.query(Some(&typed)), self.shown_text()) else {
+            self.clear_found(fx);
+            fx.redraw();
+            return;
+        };
+        self.find.select = Some(select);
+        if !self.find.searching {
+            self.find.searching = true;
+            let by = fx.by();
+            fx.to(BusyMsg::Begin {
+                work: BackgroundWork::Searching,
+                by,
+            });
+        }
+        let (snapshot, revision) = (shown.snapshot, shown.revision);
+        let searched = self.find.searched.clone();
+        // Поток на каждую букву; поиск, сменённый следующей буквой, бросается.
+        let job = move || {
+            let wanted = || searched.is_current(id);
+            let found = snapshot.find(&query, wanted).unwrap_or_default();
+            SearchMsg::Found {
+                id,
+                revision,
+                found,
+            }
+        };
+        let lost = SearchMsg::Found {
+            id,
+            revision,
+            found: Vec::new(),
+        };
+        fx.background(FIND_THREAD, job, lost);
+    }
+
+    /// Вхождения поиска `id` в тексте номер `revision`: ответ на устаревший поиск или после
+    /// закрытия строки отбрасывается; иначе подпись поиска гаснет, поиск с выбором выделяет
+    /// ближайшее вхождение.
+    fn arrived(
+        &mut self,
+        (id, revision): (u64, u64),
+        found: Vec<(usize, usize, usize)>,
+        fx: &mut Fx<Self>,
+    ) {
+        if !self.finding() || !self.find.searched.is_current(id) {
+            return;
+        }
+        self.idle(fx);
+        (self.find.found, self.find.found_in) = (Arc::new(found), revision);
+        if self.find.select == Some(true) {
+            self.jump(0, fx);
+        }
+        fx.redraw();
+    }
+
+    /// Поиск не идёт: подпись поиска гаснет.
+    fn idle(&mut self, fx: &mut Fx<Self>) {
+        if std::mem::take(&mut self.find.searching) {
+            let by = fx.by();
+            fx.to(BusyMsg::End {
+                work: BackgroundWork::Searching,
+                by,
+            });
+        }
+    }
+
+    /// Выделяет вхождение: ближайшее от курсора (`step` 0), следующее (1) или предыдущее (-1),
+    /// по кругу. Первый переход строки пишет уход в историю.
+    fn jump(&mut self, step: isize, fx: &mut Fx<Self>) {
+        let Some(shown) = self.shown_text().filter(|_| !self.find.found.is_empty()) else {
+            return;
+        };
+        let index = next(&self.find.found, self.at(), step);
+        let (line, start, end) = self.find.found[index];
+        let at = |column| Cursor { line, column };
+        fx.to(TextsMsg::Select {
+            path: shown.path,
+            revision: shown.revision,
+            from: at(start),
+            to: Some(at(end)),
+            center: false,
+            record: !self.find.traced,
+            row: None,
+        });
+        self.find.traced = true;
+    }
+
+    /// Место курсора показанного текста: начало выделения или курсор.
+    fn at(&self) -> (usize, usize) {
+        let at = (self.shown_caret()).map_or(Cursor { line: 0, column: 0 }, |caret| {
+            caret.selection.map_or(caret.caret, |(start, _)| start)
+        });
+
+        (at.line, at.column)
+    }
+
+    /// Строка поиска в файле закрывается без ответа, найденное гаснет.
+    fn close_find(&mut self, fx: &mut Fx<Self>) {
+        if let Some(ticket) = self.prompt() {
+            self.find.asked.take(ticket);
+            fx.to(PromptMsg::Close(ticket));
+        }
+        self.forget_find(fx);
+    }
+
+    /// Найденное и набранное строки поиска забываются, идущий поиск больше не ждут.
+    fn forget_find(&mut self, fx: &mut Fx<Self>) {
+        self.clear_found(fx);
+        self.find.searched.next();
+        (self.find.typed, self.find.replacing, self.find.path) = Default::default();
+        fx.redraw();
+    }
+
+    /// Ответ строки поиска в файле: набранное - поиск заново, если искомое сменилось; Enter -
+    /// к следующему (с Shift - к предыдущему); закрыта - найденное гаснет.
+    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
+        let Answer::Prompt(answer) = answer else {
+            return;
+        };
+        match answer {
+            PromptAnswer::Typing { text, with, .. } => {
+                if self.find.asked.get(ticket).is_none() {
+                    return;
+                }
+                let changed = text != self.find.typed.0;
+                self.find.typed = (text, with);
+                if changed {
+                    self.seek(true, fx);
+                }
+            }
+            PromptAnswer::Typed { back, .. } => {
+                if self.find.asked.get(ticket).is_some() {
+                    self.jump(if back { -1 } else { 1 }, fx);
+                }
+            }
+            PromptAnswer::Dismissed => {
+                if self.find.asked.take(ticket).is_some() {
+                    self.forget_find(fx);
+                }
+            }
+        }
+    }
+
+    /// Найденное в файле гаснет, подпись поиска - тоже.
+    fn clear_found(&mut self, fx: &mut Fx<Self>) {
+        self.find.found = Arc::default();
+        self.find.select = None;
+        self.idle(fx);
     }
 
     /// Переключатель поиска `switch` меняет своё состояние.
-    pub(crate) fn switch(&mut self, switch: crate::paint::SearchToggle) {
+    fn switch(&mut self, switch: crate::paint::SearchToggle) {
         let flags = &mut self.flags;
         let flag = match switch {
             crate::paint::SearchToggle::Case => &mut flags.case,
@@ -92,18 +394,162 @@ impl Search {
     }
 }
 
+/// Номер вхождения для курсора в месте `at` (строка, столбец): ближайшее не раньше него
+/// (`step` 0), следующее за ним (1) или предыдущее (-1), по кругу. `found` не пуст.
+fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usize {
+    let count = found.len();
+    let ahead = found.partition_point(|&(line, start, _)| (line, start) < at);
+    let on = found
+        .get(ahead)
+        .is_some_and(|&(line, start, _)| (line, start) == at);
+    match step {
+        1 if on => (ahead + 1) % count,
+        -1 => (ahead + count - 1) % count,
+        _ => ahead % count,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::App;
+    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::app::tests::{found, opened, press, text, with_tab};
+    use crate::editor::texts::msg::ScrollAfter;
+    use crate::paint::SearchToggle;
+    use pepe_core::Command;
+    use std::sync::mpsc::Receiver;
+
+    /// Вкладка с текстом `text`, строка поиска (`replace` - с полем замены `with`) с набранным
+    /// `find` и найденное в нынешнем тексте.
+    fn finding(text: &str, find: &str, with: Option<&str>) -> (App, Receiver<crate::app::Event>) {
+        let (mut app, events) = with_tab("find.txt", text);
+        opened(&mut app, 0);
+        let replace = with.is_some();
+        app.send(SearchMsg::Open {
+            kind: SearchKind::Find,
+            replace,
+        });
+        app.parts.prompt.type_in(find);
+        if let Some(with) = with {
+            app.parts.prompt.type_replacement(with);
+        }
+        app.refresh();
+        found(&mut app, &events);
+
+        (app, events)
+    }
+
+    fn cursor(app: &App) -> Cursor {
+        crate::app::tests::tab(app, 0).cursor()
+    }
 
     #[test]
-    fn answer_of_a_replaced_search_is_dropped() {
-        let mut find = Search::default();
-        let (first, _) = find.next_search();
-        let (second, _) = find.next_search();
-        assert!(find.found_arrived(first, 1, vec![(0, 0, 1)]).is_none());
-        assert!(find.found().is_empty());
-        assert_eq!(find.found_arrived(second, 1, vec![(0, 0, 1)]), Some(false));
-        assert_eq!((find.found().len(), find.found_in()), (1, 1));
+    fn search_in_file_returns_back_to_where_it_started() {
+        let (mut app, _events) = finding("a\nb\nfoo\nfoo\n", "foo", None);
+        assert_eq!(cursor(&app).line, 2);
+        app.send(SearchMsg::Jump(1));
+        press(&mut app, "Esc");
+        assert!(app.parts.search.found().is_empty());
+        assert_eq!(cursor(&app).line, 3);
+        app.go_back_or_forward(true);
+        assert_eq!(cursor(&app).line, 0);
+    }
+
+    #[test]
+    fn alt_enter_puts_a_caret_on_every_match_and_closes_the_search() {
+        let (mut app, events) = with_tab("every.txt", "foo\nx foo\nfoo");
+        opened(&mut app, 0);
+        let place = Command::Place {
+            cursor: Cursor { line: 1, column: 0 },
+            select: false,
+        };
+        app.edit_shown(place, ScrollAfter::Stay);
+        for key in ["Ctrl+F", "F", "O", "O"] {
+            press(&mut app, key);
+        }
+        found(&mut app, &events);
+        app.send(SearchMsg::SelectFound);
+        assert!(!app.parts.search.finding());
+        let editor = &app.parts.texts[&app.parts.panes[0]];
+        assert_eq!(editor.caret_count(), 3);
+        assert_eq!(editor.selected_text().as_deref(), Some("foo\nfoo\nfoo"));
+        assert_eq!(editor.cursor(), Cursor { line: 1, column: 5 });
+    }
+
+    #[test]
+    fn replace_all_in_a_file_is_one_undo_step_and_uses_groups() {
+        let (mut app, events) = finding("a1 a2\nb\na3\n", r"a(\d)", Some("<$1>"));
+        app.send(SearchMsg::Switch(SearchToggle::Regex));
+        assert!(app.parts.search.flags.regex);
+        found(&mut app, &events);
+        app.send(SearchMsg::ReplaceAll);
+        assert_eq!(text(&app), "<1> <2>\nb\n<3>\n");
+        assert!(app.edit_at(Command::Undo, ScrollAfter::Stay));
+        assert_eq!(text(&app), "a1 a2\nb\na3\n");
+    }
+
+    #[test]
+    fn replace_one_swaps_only_the_selected_match() {
+        let (mut app, events) = finding("foo foo\nfoo\n", "foo", Some("bar"));
+        app.send(SearchMsg::Jump(1));
+        app.send(SearchMsg::ReplaceOne);
+        assert_eq!(text(&app), "foo bar\nfoo\n");
+        // Найденное устарело с правкой: пока не найдено заново, замены нет.
+        app.send(SearchMsg::Jump(1));
+        app.send(SearchMsg::ReplaceOne);
+        assert_eq!(text(&app), "foo bar\nfoo\n");
+        // Найдено заново: выделено следующее.
+        found(&mut app, &events);
+        app.send(SearchMsg::ReplaceOne);
+        assert_eq!(text(&app), "foo bar\nbar\n");
+    }
+
+    #[test]
+    fn regex_switch_with_a_bad_pattern_stops_the_search() {
+        let (mut app, _events) = with_tab("bad.txt", "a(b\n");
+        opened(&mut app, 0);
+        press(&mut app, "Ctrl+F");
+        app.send(SearchMsg::Switch(SearchToggle::Regex));
+        app.parts.prompt.type_in("a(b");
+        app.refresh();
+        assert_eq!(
+            app.parts.search.bad().as_deref(),
+            Some("знак 2: не закрыта (")
+        );
+        app.send(SearchMsg::Switch(SearchToggle::Regex));
+        assert!(app.parts.search.bad().is_none());
+    }
+
+    #[test]
+    fn reset_after_panic_search_on_open_asks_nothing_and_the_next_opens() {
+        let fall = |h: &mut Harness| {
+            h.panic_in(Part::Search, Step::Msg("Open"));
+            h.key("Ctrl+F");
+            h.key("Ctrl+F");
+        };
+        let scene = |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt");
+        let h = scenario!(Search, scene: scene, steps: fall);
+        assert!(h.view::<Search>().finding());
+        h.copies_agree();
+    }
+
+    #[test]
+    fn search_steps_over_matches_in_a_circle() {
+        let found = [(1, 4, 6), (1, 9, 11), (5, 0, 2)];
+
+        // Ближайшее не раньше курсора; с конца файла - первое.
+        assert_eq!(next(&found, (0, 0), 0), 0);
+        assert_eq!(next(&found, (1, 4), 0), 0);
+        assert_eq!(next(&found, (1, 5), 0), 1);
+        assert_eq!(next(&found, (9, 0), 0), 0);
+        // Следующее и предыдущее от выделенного вхождения.
+        assert_eq!(next(&found, (1, 4), 1), 1);
+        assert_eq!(next(&found, (5, 0), 1), 0);
+        assert_eq!(next(&found, (1, 4), -1), 2);
+        assert_eq!(next(&found, (5, 0), -1), 1);
+        // Курсор между вхождениями.
+        assert_eq!(next(&found, (3, 0), 1), 2);
+        assert_eq!(next(&found, (3, 0), -1), 1);
     }
 }

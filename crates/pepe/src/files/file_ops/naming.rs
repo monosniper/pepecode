@@ -7,7 +7,7 @@ use std::{
 };
 
 use crate::files::file_ops::FileOps;
-use crate::search::prompt::{Line, PromptKind};
+use crate::search::prompt::{Line, msg::PromptKind};
 use crate::text::{Phrase, Text, t};
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце

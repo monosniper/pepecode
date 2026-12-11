@@ -7,7 +7,7 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Ask` | `kind: PromptKind, text: String, select: Option<(usize, usize)>, replace: bool, close_on_submit: bool, asker: Asker<Prompt>` (прежняя строка или список - их спрашивающему `Answer::Dismissed`) | Search, FileOps, Vcs, Talk, Setup | C15, C16, C17, C7, C18, C31, C21 |
+| `Ask` | `kind: PromptKind, text: String, select: Option<(usize, usize)>, replace: Option<String>, close_on_submit: bool, asker: Asker<Prompt>` (прежняя строка или список - их спрашивающему `Answer::Dismissed`; `replace` - поле замены с этим текстом, клавиши - ему, если оно пустое) | Search, FileOps, Vcs, Talk, Setup | C15, C16, C17, C7, C18, C31, C21 |
 | `List` | `hits: Vec<Hit>, asker: Asker<Prompt>` (список в панели без строки; выбор - `Typed { picked }`, закрытие - `Dismissed`; при открытой строке - сразу `Dismissed`) | Talk | C31 |
 | `Offer` | `to: Ticket, seq: u64, hits: Vec<Hit>` (список строки с билетом `to`; `seq` - номер набора из `Typing`; не нынешняя строка или старый `seq` - отброшен) | Search, Vcs | C17, C18 |
 | `Close` | `Ticket` (спрашивающий снимает свою строку без ответа) | Search, FileOps, Vcs, Talk | C17, C7, C16 |

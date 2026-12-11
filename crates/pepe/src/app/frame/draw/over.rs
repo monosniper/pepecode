@@ -9,7 +9,7 @@ use crate::{
     editor::pointer::Mouse,
     files::file_moves,
     paint::{self, Painter},
-    search::{finders::paint_branches, prompt::PromptKind},
+    search::{finders::paint_branches, prompt::msg::PromptKind},
 };
 
 /// Затемнение под окошком поиска по проекту, граница под указателем и подсказка кнопки;

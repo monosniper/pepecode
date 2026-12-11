@@ -2656,130 +2656,130 @@
 дополнение | Ctrl+Shift+Super+NumDecimal | меню: 
 дополнение | Alt+Shift+Super+NumDecimal | меню: 
 дополнение | Ctrl+Alt+Shift+Super+NumDecimal | меню: 
-поиск в файле | A | строка: Найти "fooa" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+A | строка: Найти "fooA" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | B | строка: Найти "foob" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+B | строка: Найти "fooB" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | C | строка: Найти "fooc" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Alt+C | строка: Найти "foo" [true, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+C | строка: Найти "fooC" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Alt+Shift+C | строка: Найти "foo" [true, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Alt+Super+C | строка: Найти "foo" [true, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Alt+Shift+Super+C | строка: Найти "foo" [true, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | D | строка: Найти "food" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+D | строка: Найти "fooD" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | E | строка: Найти "fooe" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+E | строка: Найти "fooE" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | F | строка: Найти "foof" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | A | строка: Найти "fooa" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+A | строка: Найти "fooA" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | B | строка: Найти "foob" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+B | строка: Найти "fooB" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | C | строка: Найти "fooc" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Alt+C | строка: Найти "foo" [true, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+C | строка: Найти "fooC" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Alt+Shift+C | строка: Найти "foo" [true, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Alt+Super+C | строка: Найти "foo" [true, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Alt+Shift+Super+C | строка: Найти "foo" [true, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | D | строка: Найти "food" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+D | строка: Найти "fooD" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | E | строка: Найти "fooe" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+E | строка: Найти "fooE" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | F | строка: Найти "foof" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+F | строка: 
 поиск в файле | Ctrl+Alt+F | строка: 
-поиск в файле | Shift+F | строка: Найти "fooF" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+F | строка: Найти "fooF" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Super+F | строка: 
 поиск в файле | Ctrl+Alt+Super+F | строка: 
-поиск в файле | G | строка: Найти "foog" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+G | строка: Найти "fooG" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | H | строка: Найти "fooh" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+H | строка: Найти "fooH" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | I | строка: Найти "fooi" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+I | строка: Найти "fooI" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | J | строка: Найти "fooj" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+J | строка: Найти "fooJ" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | K | строка: Найти "fook" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+K | строка: Найти "fooK" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | L | строка: Найти "fool" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+L | строка: Найти "fooL" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | M | строка: Найти "foom" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+M | строка: Найти "fooM" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | N | строка: Найти "foon" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+N | строка: Найти "fooN" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | O | строка: Найти "fooo" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+O | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+O | потоки: фоновая работа
-поиск в файле | Shift+O | строка: Найти "fooO" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+Shift+O | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+O | потоки: фоновая работа
-поиск в файле | Ctrl+Super+O | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Super+O | потоки: фоновая работа
-поиск в файле | Ctrl+Shift+Super+O | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Super+O | потоки: фоновая работа
-поиск в файле | P | строка: Найти "foop" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+P | строка: Найти "fooP" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Q | строка: Найти "fooq" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Q | строка: Найти "fooQ" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | R | строка: Найти "foor" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | G | строка: Найти "foog" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+G | строка: Найти "fooG" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | H | строка: Найти "fooh" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+H | строка: Найти "fooH" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | I | строка: Найти "fooi" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+I | строка: Найти "fooI" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | J | строка: Найти "fooj" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+J | строка: Найти "fooJ" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | K | строка: Найти "fook" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+K | строка: Найти "fooK" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | L | строка: Найти "fool" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+L | строка: Найти "fooL" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | M | строка: Найти "foom" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+M | строка: Найти "fooM" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | N | строка: Найти "foon" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+N | строка: Найти "fooN" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | O | строка: Найти "fooo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Shift+O | строка: Найти "fooO" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+Shift+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+Shift+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Super+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+Super+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Shift+Super+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+Shift+Super+O | работа: Choosing; потоки: фоновая работа
+поиск в файле | P | строка: Найти "foop" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+P | строка: Найти "fooP" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Q | строка: Найти "fooq" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Q | строка: Найти "fooQ" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | R | строка: Найти "foor" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-поиск в файле | Alt+R | строка: Найти "foo" [false, false, true] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+R | строка: Найти "foo" [false, false, true] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-поиск в файле | Shift+R | строка: Найти "fooR" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Alt+Shift+R | строка: Найти "foo" [false, false, true] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+R | строка: Найти "fooR" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Alt+Shift+R | строка: Найти "foo" [false, false, true] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Super+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-поиск в файле | Alt+Super+R | строка: Найти "foo" [false, false, true] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Super+R | строка: Найти "foo" [false, false, true] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Super+R | строка: Найти "foo" -> "" [false, false, false] замена в фокусе true
-поиск в файле | Alt+Shift+Super+R | строка: Найти "foo" [false, false, true] замена в фокусе false; потоки: фоновая работа
-поиск в файле | S | строка: Найти "foos" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+S | потоки: запись файлов
-поиск в файле | Ctrl+Alt+S | потоки: запись файлов
-поиск в файле | Shift+S | строка: Найти "fooS" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+Shift+S | потоки: запись файлов
-поиск в файле | Ctrl+Alt+Shift+S | потоки: запись файлов
-поиск в файле | Ctrl+Super+S | потоки: запись файлов
-поиск в файле | Ctrl+Alt+Super+S | потоки: запись файлов
-поиск в файле | Ctrl+Shift+Super+S | потоки: запись файлов
-поиск в файле | Ctrl+Alt+Shift+Super+S | потоки: запись файлов
-поиск в файле | T | строка: Найти "foot" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+T | строка: Найти "fooT" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | U | строка: Найти "foou" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+U | строка: Найти "fooU" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | V | строка: Найти "foov" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+V | строка: Найти "fooV" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | W | строка: Найти "foow" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Shift+Super+R | строка: Найти "foo" [false, false, true] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | S | строка: Найти "foos" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Alt+S | работа: Saving; потоки: запись файлов
+поиск в файле | Shift+S | строка: Найти "fooS" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+Shift+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Alt+Shift+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Super+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Alt+Super+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Shift+Super+S | работа: Saving; потоки: запись файлов
+поиск в файле | Ctrl+Alt+Shift+Super+S | работа: Saving; потоки: запись файлов
+поиск в файле | T | строка: Найти "foot" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+T | строка: Найти "fooT" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | U | строка: Найти "foou" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+U | строка: Найти "fooU" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | V | строка: Найти "foov" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+V | строка: Найти "fooV" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | W | строка: Найти "foow" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | Alt+W | строка: Найти "foo" [false, true, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+W | строка: Найти "foo" [false, true, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | Shift+W | строка: Найти "fooW" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+W | строка: Найти "fooW" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Shift+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | Alt+Shift+W | строка: Найти "foo" [false, true, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Shift+W | строка: Найти "foo" [false, true, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Shift+W | вкладки: ; текст: ; курсоры: ; строка: 
 поиск в файле | Ctrl+Super+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | Alt+Super+W | строка: Найти "foo" [false, true, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Super+W | строка: Найти "foo" [false, true, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Super+W | вкладки: ; текст: ; курсоры: ; строка: 
 поиск в файле | Ctrl+Shift+Super+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | Alt+Shift+Super+W | строка: Найти "foo" [false, true, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Shift+Super+W | строка: Найти "foo" [false, true, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Shift+Super+W | вкладки: ; текст: ; курсоры: ; строка: 
-поиск в файле | X | строка: Найти "foox" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+X | строка: Найти "fooX" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Y | строка: Найти "fooy" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Y | строка: Найти "fooY" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Z | строка: Найти "fooz" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | X | строка: Найти "foox" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+X | строка: Найти "fooX" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Y | строка: Найти "fooy" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Y | строка: Найти "fooY" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Z | строка: Найти "fooz" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Z | строка: Найти "" [false, false, false] замена в фокусе false
 поиск в файле | Ctrl+Alt+Z | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Shift+Z | строка: Найти "fooZ" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+Z | строка: Найти "fooZ" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Super+Z | строка: Найти "" [false, false, false] замена в фокусе false
 поиск в файле | Ctrl+Alt+Super+Z | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | 0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+0 | статус: размер шрифта кода: 13; потоки: запись настроек
-поиск в файле | Ctrl+Alt+0 | статус: размер шрифта кода: 13; потоки: запись настроек
-поиск в файле | Shift+0 | строка: Найти "foo)" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+Super+0 | статус: размер шрифта кода: 13; потоки: запись настроек
-поиск в файле | Ctrl+Alt+Super+0 | статус: размер шрифта кода: 13; потоки: запись настроек
-поиск в файле | 1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+1 | строка: Найти "foo!" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+2 | строка: Найти "foo@" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+3 | строка: Найти "foo#" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+4 | строка: Найти "foo$" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+5 | строка: Найти "foo%" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+6 | строка: Найти "foo^" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+7 | строка: Найти "foo&" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+8 | строка: Найти "foo*" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | 9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+9 | строка: Найти "foo(" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | 0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+0 | статус: размер шрифта кода: 13; работа: SavingSettings; потоки: запись настроек
+поиск в файле | Ctrl+Alt+0 | статус: размер шрифта кода: 13; работа: SavingSettings; потоки: запись настроек
+поиск в файле | Shift+0 | строка: Найти "foo)" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+Super+0 | статус: размер шрифта кода: 13; работа: SavingSettings; потоки: запись настроек
+поиск в файле | Ctrl+Alt+Super+0 | статус: размер шрифта кода: 13; работа: SavingSettings; потоки: запись настроек
+поиск в файле | 1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+1 | строка: Найти "foo!" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+2 | строка: Найти "foo@" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+3 | строка: Найти "foo#" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+4 | строка: Найти "foo$" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+5 | строка: Найти "foo%" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+6 | строка: Найти "foo^" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+7 | строка: Найти "foo&" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+8 | строка: Найти "foo*" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | 9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+9 | строка: Найти "foo(" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | F3 | курсоры: 1:3-1:0
 поиск в файле | Ctrl+F3 | курсоры: 1:3-1:0
 поиск в файле | Alt+F3 | курсоры: 1:3-1:0
@@ -2796,26 +2796,26 @@
 поиск в файле | Ctrl+Shift+Super+F3 | курсоры: 1:3-1:0
 поиск в файле | Alt+Shift+Super+F3 | курсоры: 1:3-1:0
 поиск в файле | Ctrl+Alt+Shift+Super+F3 | курсоры: 1:3-1:0
-поиск в файле | Num0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Num9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Num9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Num0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num0 | строка: Найти "foo0" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num1 | строка: Найти "foo1" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num2 | строка: Найти "foo2" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num3 | строка: Найти "foo3" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num4 | строка: Найти "foo4" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num5 | строка: Найти "foo5" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num6 | строка: Найти "foo6" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num7 | строка: Найти "foo7" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num8 | строка: Найти "foo8" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Num9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Num9 | строка: Найти "foo9" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Enter | курсоры: 1:3-1:0
 поиск в файле | Ctrl+Enter | курсоры: 1:3-1:0
 поиск в файле | Alt+Enter | курсоры: 1:3-1:0 1:11-1:8; строка: 
@@ -2848,38 +2848,22 @@
 поиск в файле | Ctrl+Shift+Super+Esc | строка: 
 поиск в файле | Alt+Shift+Super+Esc | строка: 
 поиск в файле | Ctrl+Alt+Shift+Super+Esc | строка: 
-поиск в файле | Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Alt+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Shift+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Shift+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Alt+Shift+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Shift+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Shift+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Alt+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Shift+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Shift+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Shift+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Alt+Shift+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Alt+Shift+Super+Backspace | строка: Найти "fo" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Alt+Shift+Super+Backspace | строка: Найти "" [false, false, false] замена в фокусе false
-поиск в файле | Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Delete | потоки: фоновая работа
-поиск в файле | Alt+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Delete | потоки: фоновая работа
-поиск в файле | Shift+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Shift+Delete | потоки: фоновая работа
-поиск в файле | Alt+Shift+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Delete | потоки: фоновая работа
-поиск в файле | Super+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Super+Delete | потоки: фоновая работа
-поиск в файле | Alt+Super+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Super+Delete | потоки: фоновая работа
-поиск в файле | Shift+Super+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Shift+Super+Delete | потоки: фоновая работа
-поиск в файле | Alt+Shift+Super+Delete | потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Super+Delete | потоки: фоновая работа
 поиск в файле | Up | курсоры: 1:3-1:0
 поиск в файле | Ctrl+Up | курсоры: 1:3-1:0
 поиск в файле | Alt+Up | курсоры: 1:3-1:0
@@ -2912,48 +2896,48 @@
 поиск в файле | Ctrl+Shift+Super+Down | курсоры: 1:3-1:0
 поиск в файле | Alt+Shift+Super+Down | курсоры: 1:3-1:0
 поиск в файле | Ctrl+Alt+Shift+Super+Down | курсоры: 1:3-1:0
-поиск в файле | Space | строка: Найти "foo " [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Space | строка: Найти "foo " [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Comma | строка: Найти "foo," [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Space | строка: Найти "foo " [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Space | строка: Найти "foo " [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Comma | строка: Найти "foo," [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск в файле | Ctrl+Comma | настройки: Some((0, 1))
 поиск в файле | Ctrl+Alt+Comma | настройки: Some((0, 1))
-поиск в файле | Shift+Comma | строка: Найти "foo<" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); потоки: фоновая работа
+поиск в файле | Shift+Comma | строка: Найти "foo<" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Ctrl+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
 поиск в файле | Ctrl+Super+Comma | настройки: Some((0, 1))
 поиск в файле | Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
-поиск в файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-поиск в файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); потоки: фоновая работа
-поиск в файле | Period | строка: Найти "foo." [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Period | строка: Найти "foo>" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Slash | строка: Найти "foo/" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Slash | строка: Найти "foo?" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Semicolon | строка: Найти "foo;" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Semicolon | строка: Найти "foo:" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Quote | строка: Найти "foo'" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Quote | строка: Найти "foo\"" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | BracketLeft | строка: Найти "foo[" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+BracketLeft | строка: Найти "foo{" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | BracketRight | строка: Найти "foo]" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+BracketRight | строка: Найти "foo}" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Backslash | строка: Найти "foo\\" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Backslash | строка: Найти "foo|" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Minus | строка: Найти "foo-" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Minus | строка: Найти "foo_" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Equal | строка: Найти "foo=" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Equal | строка: Найти "foo+" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Backquote | строка: Найти "foo`" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+Backquote | строка: Найти "foo~" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | NumAdd | строка: Найти "foo+" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+NumAdd | строка: Найти "foo+" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | NumSubtract | строка: Найти "foo-" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+NumSubtract | строка: Найти "foo-" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | NumMultiply | строка: Найти "foo*" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+NumMultiply | строка: Найти "foo*" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | NumDivide | строка: Найти "foo/" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+NumDivide | строка: Найти "foo/" [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | NumDecimal | строка: Найти "foo." [false, false, false] замена в фокусе false; потоки: фоновая работа
-поиск в файле | Shift+NumDecimal | строка: Найти "foo." [false, false, false] замена в фокусе false; потоки: фоновая работа
+поиск в файле | Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+поиск в файле | Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); работа: Connecting; потоки: фоновая работа
+поиск в файле | Period | строка: Найти "foo." [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Period | строка: Найти "foo>" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Slash | строка: Найти "foo/" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Slash | строка: Найти "foo?" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Semicolon | строка: Найти "foo;" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Semicolon | строка: Найти "foo:" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Quote | строка: Найти "foo'" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Quote | строка: Найти "foo\"" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | BracketLeft | строка: Найти "foo[" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+BracketLeft | строка: Найти "foo{" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | BracketRight | строка: Найти "foo]" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+BracketRight | строка: Найти "foo}" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Backslash | строка: Найти "foo\\" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Backslash | строка: Найти "foo|" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Minus | строка: Найти "foo-" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Minus | строка: Найти "foo_" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Equal | строка: Найти "foo=" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Equal | строка: Найти "foo+" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Backquote | строка: Найти "foo`" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+Backquote | строка: Найти "foo~" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | NumAdd | строка: Найти "foo+" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+NumAdd | строка: Найти "foo+" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | NumSubtract | строка: Найти "foo-" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+NumSubtract | строка: Найти "foo-" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | NumMultiply | строка: Найти "foo*" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+NumMultiply | строка: Найти "foo*" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | NumDivide | строка: Найти "foo/" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+NumDivide | строка: Найти "foo/" [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | NumDecimal | строка: Найти "foo." [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
+поиск в файле | Shift+NumDecimal | строка: Найти "foo." [false, false, false] замена в фокусе false; работа: Searching; потоки: поиск в файле
 поиск по проекту | A | строка: Найти в проекте "fooa" [false, false, false] замена в фокусе false
 поиск по проекту | Shift+A | строка: Найти в проекте "fooA" [false, false, false] замена в фокусе false
 поиск по проекту | B | строка: Найти в проекте "foob" [false, false, false] замена в фокусе false

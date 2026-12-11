@@ -6,7 +6,6 @@ mod disk;
 mod edit;
 mod file_moves;
 mod file_ops;
-mod find;
 mod grep;
 mod hints;
 mod keys;
@@ -93,7 +92,6 @@ impl App {
     /// Событие поиска: найденное в файле, файлы проекта, найденное по проекту, итог замены.
     pub(crate) fn on_search(&mut self, event: SearchEvent) {
         match event {
-            SearchEvent::Found(id, revision, found) => self.found(id, revision, found),
             SearchEvent::FilesRanked(id, files) => self.ranked(id, files),
             SearchEvent::ProjectSearchDone(id, found) => self.search_done(id, found),
             SearchEvent::Replaced(replaced) => self.replaced(replaced),

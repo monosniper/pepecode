@@ -85,6 +85,13 @@ impl<T> Pending<T> {
         self.0.values()
     }
 
+    /// Ждущий билет, о котором помнится подходящее под `wanted`.
+    pub(crate) fn find(&self, wanted: impl Fn(&T) -> bool) -> Option<Ticket> {
+        (self.0.iter())
+            .find(|(_, ask)| wanted(ask))
+            .map(|(ticket, _)| *ticket)
+    }
+
     /// Ждущие билеты и что помнится о каждом.
     pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (&Ticket, &mut T)> {
         self.0.iter_mut()

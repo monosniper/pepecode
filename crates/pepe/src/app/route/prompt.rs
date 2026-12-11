@@ -2,13 +2,14 @@
 
 use pepe_ui::keys::{Act, Context, Mods};
 
-use crate::history::msg::HistoryMsg;
+use crate::search::msg::SearchMsg;
+use crate::search::prompt::msg::{PromptKind, PromptMsg, RowTarget};
 use crate::{
     app::{App, command},
     editor::keys::{CLIPBOARD_BUSY, Exchange, exchange},
     keymap::msg::Press,
     search::prompt::{
-        Line, PromptKind, RowTarget,
+        Line,
         keys::{PromptKey, PromptStep},
     },
     text::{Text, t},
@@ -16,45 +17,25 @@ use crate::{
 };
 
 impl App {
-    /// Открывает строку ввода. Поиск в файле требует показанного текста, остальное - проекта.
+    /// Открывает строку ввода старым путём; поиск в файле - `SearchMsg::Open`. Нужен проект.
     pub(crate) fn ask(&mut self, ask: PromptKind) {
         // Другая строка ввода из предпросмотра поиска по проекту закрывает его окошко.
         if self.parts.prompt.grepping() && ask != PromptKind::Grep {
             self.dismiss();
         }
-        let text = self
-            .parts
-            .texts
-            .shown()
-            .is_some_and(|editor| editor.buffer().is_supported());
-        if (ask == PromptKind::Find && !text)
-            || (ask != PromptKind::Find && !self.parts.files.has_project())
-        {
+        if !self.parts.files.has_project() {
             return;
         }
-        // Поиск начинается с выделенного текста, если он в одну строку.
+        // Поиск по проекту начинается с выделенного текста, если он в одну строку, иначе - с
+        // прежнего искомого и его списка.
         let selected = (self.parts.texts.shown())
-            .filter(|_| matches!(ask, PromptKind::Find | PromptKind::Grep))
+            .filter(|_| ask == PromptKind::Grep)
             .and_then(one_line_selection);
-        // Открытая строка поиска в файле забирает клавиши у текста в поле поиска: выделенное
-        // подставляется в него, без выделения искомое прежнее.
-        if ask == PromptKind::Find && self.parts.prompt.refind(selected.clone()) {
-            self.find_keys(false);
-            return self.refresh();
-        }
-        // Поиск по проекту без выделения открывается с прежним искомым и его списком.
         let selected = match (selected, ask) {
             (Some(text), _) => text,
             (None, PromptKind::Grep) => self.parts.search.grep().query.clone(),
             (None, _) => String::new(),
         };
-        if ask == PromptKind::Find
-            && self.records()
-            && let Some(editor) = self.parts.texts.shown()
-        {
-            let left = HistoryMsg::Left(editor.buffer().path().to_owned(), editor.cursor());
-            self.send(left);
-        }
         self.open_prompt(Line::new(ask, selected));
         match ask {
             PromptKind::File => self.index(),
@@ -96,7 +77,7 @@ impl App {
             mods: press.mods(),
             listed,
         };
-        let step = command!(self.prompt, |prompt, _| prompt.prompt_key(pressed));
+        let step = command!(self.prompt, |prompt, fx| prompt.prompt_key(pressed, fx));
         match step.unwrap_or(PromptStep::Nothing) {
             PromptStep::Nothing => {
                 let window = press.held(Mods::CTRL) || global == Some(Act::PanelFiles);
@@ -104,14 +85,14 @@ impl App {
             }
             PromptStep::Redraw => self.redraw(),
             PromptStep::Refresh => self.refresh(),
-            PromptStep::Switch(switch) => self.switch(switch),
-            PromptStep::ToggleReplace => self.toggle_replace(),
-            PromptStep::ReplaceOne => self.replace_one(),
+            PromptStep::Switch(switch) => self.switch_search(switch),
+            PromptStep::ToggleReplace => self.send(PromptMsg::ToggleReplace),
+            PromptStep::ReplaceOne => self.send(SearchMsg::ReplaceOne),
             PromptStep::TypedSetting => self.typed_setting(),
             PromptStep::Dismiss => self.dismiss(),
-            PromptStep::SelectFound => self.select_found(),
+            PromptStep::SelectFound => self.send(SearchMsg::SelectFound),
             PromptStep::Submit(shift) => self.submit(shift),
-            PromptStep::Jump(step) => self.jump(step),
+            PromptStep::Jump(_) => {}
             PromptStep::Copy(cut, text) => self.copy_typed(cut, text),
             PromptStep::Paste(id) => self.paste_typed(id),
         }
@@ -146,10 +127,20 @@ impl App {
             .ask_paste(crate::app::PasteTarget::Prompt(id));
     }
 
-    /// Текст в строке ввода изменился: поиск в файле и список файлов идут за ним.
+    /// Переключатель поиска сменился: поиск в файле - у `Search`, по проекту идёт заново.
+    pub(crate) fn switch_search(&mut self, switch: crate::paint::SearchToggle) {
+        self.send(SearchMsg::Switch(switch));
+        if self.parts.prompt.grepping() {
+            self.grep();
+        }
+    }
+
+    /// Текст в строке ввода изменился: поиск в файле, по проекту и список файлов идут за ним.
     pub(crate) fn refresh(&mut self) {
         match self.parts.prompt.line().map(|prompt| prompt.ask) {
-            Some(PromptKind::Find) => self.seek(),
+            Some(PromptKind::Find) => {
+                self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
+            }
             Some(PromptKind::File | PromptKind::Branch | PromptKind::Checkout) => self.filter(),
             Some(PromptKind::Grep) => self.grep(),
             Some(PromptKind::Create | PromptKind::Rename) => self.parts.file_ops.clear_error(),
@@ -161,7 +152,6 @@ impl App {
     /// Enter в строке ввода; `back` - с Shift.
     pub(crate) fn submit(&mut self, back: bool) {
         match self.parts.prompt.line().map(|prompt| prompt.ask) {
-            Some(PromptKind::Find) => self.jump(if back { -1 } else { 1 }),
             Some(PromptKind::Grep) => self.open_line(self.parts.search.grep().picked, back),
             // С Shift файл открывается в соседней панели.
             Some(PromptKind::File) => self.open_hit(self.parts.prompt.hit(), back),
@@ -172,7 +162,7 @@ impl App {
             Some(PromptKind::Gitlab) => self.typed_setting(),
             Some(PromptKind::Create) => self.create(),
             Some(PromptKind::Rename) => self.rename(),
-            None => {}
+            Some(PromptKind::Find) | None => {}
         }
     }
 
@@ -224,15 +214,14 @@ impl App {
         }
     }
 
-    /// Закрывает строку ввода: подсветка найденного гаснет, список файлов уступает дереву,
-    /// идущий поиск по проекту остаётся без получателя.
+    /// Закрывает строку ввода: список файлов уступает дереву, идущий поиск по проекту остаётся
+    /// без получателя; строку по вопросу закрывает `Prompt`.
     pub(crate) fn dismiss(&mut self) {
         if let Some(prompt) = self.take_prompt() {
             self.parts.search.reset_grep();
             if prompt.ask == PromptKind::Grep {
                 self.end_peek(false);
             }
-            self.parts.search.clear_found();
             if matches!(
                 prompt.ask,
                 PromptKind::File | PromptKind::Branch | PromptKind::Checkout
@@ -246,6 +235,7 @@ impl App {
     /// Открывает строку ввода `prompt` вместо открытой; место, открывшее прежнюю другого вида,
     /// забывается.
     pub(crate) fn open_prompt(&mut self, prompt: Line) {
+        self.dismiss_asked();
         let ask = prompt.ask;
         if let Some(old) = self.parts.prompt.replace_line(prompt)
             && old.ask != ask
@@ -255,14 +245,22 @@ impl App {
         }
     }
 
-    /// Закрывает строку ввода и отдаёт её; место, открывшее её, забывается.
+    /// Закрывает строку ввода старого пути и отдаёт её; место, открывшее её, забывается.
     pub(crate) fn take_prompt(&mut self) -> Option<Line> {
+        self.dismiss_asked();
         let prompt = self.parts.prompt.take_line()?;
         (self.parts.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Prompt(
             prompt.ask,
         ));
 
         Some(prompt)
+    }
+
+    /// Строку по вопросу закрывает `Prompt`: спросившему - `Dismissed`.
+    fn dismiss_asked(&mut self) {
+        if self.parts.prompt.by_question() {
+            self.send(PromptMsg::Dismiss);
+        }
     }
 }
 

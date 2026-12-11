@@ -15,7 +15,7 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::{Effect, Event, Fx, VcsEvent, WindowOp},
     chrome::{busy::msg::BusyMsg, status::BackgroundWork},
-    search::prompt::{Hit, PromptKind},
+    search::prompt::msg::{Hit, PromptKind},
 };
 use crate::{
     infra::answers::{Key, Shared},
@@ -249,12 +249,12 @@ impl Vcs {
             }
             hits.push(Hit {
                 label: title,
-                aim: crate::search::prompt::RowTarget::Title,
+                aim: crate::search::prompt::msg::RowTarget::Title,
                 letters: Vec::new(),
             });
             hits.extend(names.into_iter().map(|name| Hit {
                 label: name.clone(),
-                aim: crate::search::prompt::RowTarget::Branch {
+                aim: crate::search::prompt::msg::RowTarget::Branch {
                     name: name.clone(),
                     remote: far,
                 },
@@ -262,7 +262,7 @@ impl Vcs {
             }));
         }
         let first = (hits.iter())
-            .position(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title));
+            .position(|hit| !matches!(hit.aim, crate::search::prompt::msg::RowTarget::Title));
 
         (hits, first.unwrap_or(0))
     }
@@ -549,7 +549,7 @@ mod tests {
         ]))));
         assert!(matches!(
             app.parts.prompt.hits()[0].aim,
-            crate::search::prompt::RowTarget::Title
+            crate::search::prompt::msg::RowTarget::Title
         ));
         assert_eq!(app.parts.prompt.hit(), 1);
     }
@@ -566,7 +566,7 @@ mod tests {
             "main".into(),
         ]))));
         let names: Vec<_> = (app.parts.prompt.hits().iter())
-            .filter(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title))
+            .filter(|hit| !matches!(hit.aim, crate::search::prompt::msg::RowTarget::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();
         assert_eq!(names, [("feature/DP-5820", vec![12])]);

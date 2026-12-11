@@ -239,7 +239,7 @@ pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::prompt::PromptKind;
+    use crate::search::prompt::msg::PromptKind;
     use crate::{app::tests::with_tab, search::prompt::Line};
 
     #[test]

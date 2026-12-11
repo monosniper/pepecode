@@ -3,7 +3,9 @@
 
 use pepe_ui::keys::{Act, Mods};
 
-use super::{Prompt, PromptKind, asked};
+use super::msg::PromptKind;
+use super::{Prompt, asked};
+use crate::app::Fx;
 use crate::{editor::input_field::KeyOutcome, paint::SearchToggle};
 
 /// Что делать после клавиши в строке ввода.
@@ -43,8 +45,16 @@ pub(crate) struct PromptKey<'a> {
 }
 
 impl Prompt {
-    /// Клавиша при открытой строке ввода.
-    pub(crate) fn prompt_key(&mut self, pressed: PromptKey) -> PromptStep {
+    /// Клавиша при открытой строке ввода; у строки по вопросу набор, Enter, поле замены и
+    /// закрытие - ответом спросившему.
+    pub(crate) fn prompt_key(&mut self, pressed: PromptKey, fx: &mut Fx<Self>) -> PromptStep {
+        let step = self.step(pressed);
+
+        self.answer_step(step, fx)
+    }
+
+    /// Шаг клавиши при открытой строке ввода.
+    fn step(&mut self, pressed: PromptKey) -> PromptStep {
         let PromptKey {
             act,
             global,
@@ -124,20 +134,6 @@ impl Prompt {
         }
     }
 
-    /// Открытая строка поиска в файле снова берёт клавиши: искомое - `selected`, если есть, и
-    /// поле поиска, а не замены. `false` - строка поиска в файле не открыта.
-    pub(crate) fn refind(&mut self, selected: Option<String>) -> bool {
-        let Some(prompt) = (self.line_mut()).filter(|prompt| prompt.ask == PromptKind::Find) else {
-            return false;
-        };
-        if let Some(text) = selected {
-            prompt.field.set(text);
-        }
-        prompt.on_replace = false;
-
-        true
-    }
-
     /// Нажатие в поле `id` строки ввода в символе `at`: `count` - какое нажатие подряд,
     /// `extend` - с Shift. Клавиши - у этого поля.
     pub(crate) fn press_field(&mut self, id: usize, at: usize, count: usize, extend: bool) {
@@ -171,7 +167,7 @@ impl Prompt {
     }
 
     /// Клавиши строки поиска в файле - у текста (`text`) или у её поля; `true` - сменились.
-    pub(crate) fn keys_in_text(&mut self, text: bool) -> bool {
+    pub(super) fn keys_in_text(&mut self, text: bool) -> bool {
         let Some(prompt) = (self.line_mut()).filter(|prompt| prompt.ask == PromptKind::Find) else {
             return false;
         };
@@ -181,7 +177,7 @@ impl Prompt {
 
     /// Строка замены поиска открывается (клавиши - ей) или закрывается; `false` - открыта не
     /// строка поиска.
-    pub(crate) fn toggle_replace(&mut self) -> bool {
+    pub(super) fn toggle_replace(&mut self) -> bool {
         let Some(prompt) = (self.line_mut())
             .filter(|prompt| matches!(prompt.ask, PromptKind::Find | PromptKind::Grep))
         else {
@@ -225,7 +221,7 @@ mod tests {
     use crate::search::prompt::Line;
 
     fn press(finder: &mut Prompt, act: Act, mods: Mods) -> PromptStep {
-        finder.prompt_key(PromptKey {
+        finder.step(PromptKey {
             act: Some(act),
             global: None,
             text: None,
@@ -236,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn find_prompt_keys_walk_found_close_and_reopen_on_the_search_field() {
+    fn find_prompt_keys_walk_found_and_close() {
         let mut finder = Prompt::default();
         let none = Mods::NONE;
         assert_eq!(
@@ -259,7 +255,5 @@ mod tests {
             press(&mut finder, Act::CommonCancel, none),
             PromptStep::Dismiss
         );
-        assert!(finder.refind(Some("b".into())));
-        assert_eq!(finder.line().unwrap().field.text, "b");
     }
 }

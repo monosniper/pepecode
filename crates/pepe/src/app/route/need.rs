@@ -201,6 +201,6 @@ impl App {
             };
             return self.need(lack, Again::Nothing);
         }
-        self.ask(crate::search::prompt::PromptKind::Chat);
+        self.ask(crate::search::prompt::msg::PromptKind::Chat);
     }
 }

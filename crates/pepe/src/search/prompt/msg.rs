@@ -1,0 +1,156 @@
+//! Сообщения `Prompt` (строка ввода и списки), его ответы спросившему и данные строк списка.
+
+use std::path::{Path, PathBuf};
+
+use pepe_core::Cursor;
+
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::search::prompt::Prompt;
+use crate::text::{Text, t};
+
+/// Сообщение строке ввода.
+#[derive(Debug)]
+pub(crate) enum PromptMsg {
+    /// Строка вопроса `kind` с текстом `text` (выделено в поле - `select`) вместо открытой:
+    /// прежней - её спросившему `Dismissed`. `replace` - поле замены с этим текстом; клавиши -
+    /// ему, если оно пустое. `close_on_submit` - Enter закрывает строку (`Typed` - последний).
+    Ask {
+        kind: PromptKind,
+        text: String,
+        select: Option<(usize, usize)>,
+        replace: Option<String>,
+        close_on_submit: bool,
+        asker: Asker<Prompt>,
+    },
+    /// Строка вопроса `Ticket` закрыта спросившим без ответа.
+    Close(Ticket),
+    /// Открытая строка закрыта: спросившему - `Dismissed`.
+    Dismiss,
+    /// Клавиши - полю открытой строки поиска в файле (`field`) или тексту под ней.
+    KeysTo { field: bool },
+    /// Поле замены строки поиска открыто или закрыто; спросившему - `Typing` с `with`.
+    ToggleReplace,
+}
+
+impl Message for PromptMsg {
+    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
+        None
+    }
+}
+
+/// Ответ строки ввода спросившему по `Asker<Prompt>`.
+#[derive(Debug)]
+pub(crate) enum PromptAnswer {
+    /// Enter (`back` - с Shift); `picked` - выбранная строка списка.
+    Typed {
+        #[expect(
+            dead_code,
+            reason = "набранное при Enter читают строки File, Grep - Т11б, Т12а"
+        )]
+        text: String,
+        #[expect(dead_code, reason = "выбор строки списка - Т12а")]
+        picked: Option<Hit>,
+        back: bool,
+    },
+    /// Набранное: поле и поле замены (`None` - закрыто); `seq` - номер набора строки.
+    Typing {
+        text: String,
+        with: Option<String>,
+        #[expect(dead_code, reason = "номер набора читают списки - Т12а")]
+        seq: u64,
+    },
+    /// Строка закрыта без ответа.
+    Dismissed,
+}
+
+/// О чём спрашивает строка ввода.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum PromptKind {
+    /// Поиск в показанном файле.
+    Find,
+    /// Поиск по файлам проекта.
+    Grep,
+    /// Открытие файла проекта по части имени.
+    File,
+    /// Имя нового файла или каталога.
+    Create,
+    /// Новое имя файла или каталога.
+    Rename,
+    /// Ветка из origin для быстрого просмотра.
+    Branch,
+    /// Ветка, на которую переключается проект: локальная либо из origin.
+    Checkout,
+    /// Ссылка на merge request или pull request.
+    Review,
+    /// Сообщение Claude.
+    Chat,
+    /// Узел GitLab: значение настройки с экрана настроек.
+    Gitlab,
+}
+
+impl PromptKind {
+    /// Подпись строки ввода в строке статуса или заголовок её окошка.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            PromptKind::Find => t(Text::AskFind),
+            PromptKind::Grep => t(Text::AskGrep),
+            PromptKind::File => t(Text::AskFile),
+            PromptKind::Branch => t(Text::AskBranch),
+            PromptKind::Checkout => t(Text::AskCheckout),
+            PromptKind::Review => t(Text::AskReview),
+            PromptKind::Chat => "Claude",
+            PromptKind::Gitlab => t(Text::AskGitlab),
+            PromptKind::Create | PromptKind::Rename => t(Text::Name),
+        }
+    }
+}
+
+/// Строка списка: подпись и то, к чему она ведёт.
+#[derive(Debug)]
+pub struct Hit {
+    pub(crate) label: String,
+    pub(crate) aim: RowTarget,
+    /// Номера символов набранного в имени: считаются, когда список предложен.
+    pub(crate) letters: Vec<usize>,
+}
+
+/// К чему ведёт строка списка.
+#[derive(Debug)]
+pub enum RowTarget {
+    /// Файл и место в нём, на которое встаёт курсор.
+    File {
+        path: PathBuf,
+        place: Option<Cursor>,
+    },
+    /// Ветка; `remote` - есть только в origin.
+    Branch { name: String, remote: bool },
+    /// Заголовок группы: не выбирается.
+    Title,
+}
+
+impl Hit {
+    /// Строка о файле `path`, с местом `place` в нём.
+    pub(crate) fn file(label: String, path: PathBuf, place: Option<Cursor>) -> Self {
+        Self {
+            label,
+            aim: RowTarget::File { path, place },
+            letters: Vec::new(),
+        }
+    }
+
+    /// Имя файла строки в окошке поиска файла и каталог, где он лежит (у файла в корне -
+    /// `root_name`).
+    pub(crate) fn parts<'a>(&'a self, root_name: &'a str) -> (&'a str, &'a str) {
+        let (dir, name) = (self.label.rsplit_once('/')).unwrap_or(("", &self.label));
+
+        (name, if dir.is_empty() { root_name } else { dir })
+    }
+
+    /// Файл, к которому ведёт строка, если она о файле.
+    pub(crate) fn path(&self) -> Option<&Path> {
+        match &self.aim {
+            RowTarget::File { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+}
