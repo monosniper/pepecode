@@ -14,7 +14,6 @@ mod menu;
 mod menu_places;
 mod pointer;
 mod preview;
-mod problems;
 mod project;
 mod prompt;
 mod prompt_lists;
@@ -65,10 +64,9 @@ impl App {
         }
     }
 
-    /// Событие языка текста: проверки, подсветка, родители и наследники, предпросмотр.
+    /// Событие языка текста: подсветка, родители и наследники, предпросмотр.
     pub(crate) fn on_lang(&mut self, event: LangEvent) {
         match event {
-            LangEvent::Checked(checked) => self.checked(checked),
             LangEvent::FileColored(path, colors) => self.file_colored(&path, &colors),
             LangEvent::Preview(path, ready) => self.previewed(path, ready),
         }

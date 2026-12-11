@@ -1,5 +1,5 @@
-//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте, подсказки в коде,
-//! достройка исправления. Текст вкладки приносит маршрутизатор аргументом.
+//! Команды серверов о тексте вкладки: текст - серверу, вопрос о месте, подсказки в коде.
+//! Текст вкладки приносит маршрутизатор аргументом.
 
 use std::{
     ops::Range,
@@ -7,13 +7,12 @@ use std::{
 };
 
 use lsp_types::{
-    CodeAction, DocumentSymbolParams, InlayHintParams, PartialResultParams, Position,
-    TextDocumentIdentifier, TextDocumentPositionParams, TypeHierarchyItem,
-    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
-    WorkDoneProgressParams,
+    DocumentSymbolParams, InlayHintParams, PartialResultParams, Position, TextDocumentIdentifier,
+    TextDocumentPositionParams, TypeHierarchyItem, TypeHierarchyPrepareParams,
+    TypeHierarchySubtypesParams, TypeHierarchySupertypesParams, WorkDoneProgressParams,
     request::{
-        CodeActionResolveRequest, DocumentSymbolRequest, InlayHintRequest, TypeHierarchyPrepare,
-        TypeHierarchySubtypes, TypeHierarchySupertypes,
+        DocumentSymbolRequest, InlayHintRequest, TypeHierarchyPrepare, TypeHierarchySubtypes,
+        TypeHierarchySupertypes,
     },
 };
 use pepe_core::Buffer;
@@ -63,26 +62,6 @@ impl Servers {
         });
 
         true
-    }
-
-    /// Сервер отдаёт действия у места.
-    pub(crate) fn fixes_offered(&mut self, language: Language) -> bool {
-        (self.ready(language, false)).is_some_and(|service| service.abilities.actions)
-    }
-
-    /// Сервер языка `language` достраивает исправление `action` файла `file` с номером
-    /// текста `revision`.
-    pub(crate) fn resolve_fix(
-        &mut self,
-        language: Language,
-        action: CodeAction,
-        (file, revision): (std::path::PathBuf, u64),
-    ) {
-        let Some(service) = self.ready(language, false) else {
-            return;
-        };
-        let id = (service.server).request::<CodeActionResolveRequest>(action);
-        (service.asked).insert(id, PendingRequest::Resolved(file, revision));
     }
 
     /// Сервер языка `language` отдаёт подсказки в коде и знает текст `revision` файла `file`.

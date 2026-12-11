@@ -11,6 +11,7 @@ use crate::{
         },
         msg::DiskMsg,
     },
+    lang::diag::msg::DiagMsg,
     platform::Change,
     text::Phrase,
     viewers::ViewKind,
@@ -66,7 +67,10 @@ impl App {
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
         self.parts.search.mark_stale();
-        self.check_changed(&sorted);
+        self.send(DiagMsg::DiskChanged {
+            foreign: sorted.foreign.clone(),
+            scope: sorted.scope,
+        });
         if lost {
             return self.sync();
         }
@@ -76,28 +80,6 @@ impl App {
             |parts| &mut parts.files,
             |files, fx| files.list_all(dirs, fx),
         );
-    }
-
-    /// Свои проверки после перемен на диске `sorted`: изменившиеся файлы, а при появлении,
-    /// пропаже файла или смене индекса git в области изменённых файлов - вся область.
-    fn check_changed(&mut self, sorted: &DiskEventBatch) {
-        if self.parts.config.settings().checks.is_empty() {
-            return;
-        }
-        if sorted.scope && !self.parts.config.settings().whole_project {
-            return self.check_scope();
-        }
-        // Удалённые файлы отсеет рабочий поток проверок: диск - не в UI-потоке.
-        let targets: Vec<_> = (sorted.foreign.iter())
-            .filter(|path| self.parts.panes.index_of(path).is_none())
-            .map(|path| crate::lang::diag::checks::Target {
-                path: path.clone(),
-                text: None,
-            })
-            .collect();
-        if !targets.is_empty() {
-            self.run_checks(targets, false);
-        }
     }
 
     /// Сверяет файл вкладки `index` с диском в фоновом потоке; итог приходит событием

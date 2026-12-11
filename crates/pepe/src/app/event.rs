@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use crate::{
     chrome::{menu, status},
     files::disk::changes as disk_changes,
-    lang::{diag::checks, syntax},
+    lang::syntax,
     project::session,
     search::project_search,
     viewers::picture::Picture,
@@ -69,8 +69,6 @@ pub enum SearchEvent {
 
 /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
 pub enum LangEvent {
-    /// Замечания своих проверок по файлам; `true` - проверена вся область из настроек.
-    Checked(checks::CheckResults),
     /// Цвета строк файла без вкладки для кусков его кода.
     FileColored(PathBuf, std::sync::Arc<syntax::Colors>),
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что

@@ -14,14 +14,17 @@
 
 | Вариант | Поля | Кто шлёт | Зачем |
 |---|---|---|---|
-| `Diagnosed` | `server: u64, params: PublishDiagnosticsParams` | Servers | замечания сервера о файле |
+| `Diagnosed` | `server: u64, file: PathBuf, problems: Vec<Problem>` | Servers | замечания сервера о файле (уведомление разбирает `Servers`: путь из `uri`, ошибки и предупреждения - `Problem`, issues И93) |
 | `ServerGone` | `id: u64` | Servers | сервер остановлен: его замечания забыть и свести заново |
 | `Checked` | `CheckResults` | поток проверок (свой; `lost` - пустой итог) | итог своих проверок |
 | `OfferFixes` | - | Keymap (Alt+Enter) | быстрые исправления у курсора |
 | `MarkClick` | `line: usize` | Mouse (`Target::Mark(line)`) | курсор к первому замечанию строки |
 | `Pointer` | `pointed: Option<Cursor>, over_text: bool, marked: Option<(String, bool)>, at: (f64, f64)` | Mouse | указатель двинулся: подсказка замечания (`pointed` - место текста по `Cx.measure`, `marked` - подсказка отметки строки из карты попаданий) |
+| `Moved` | `PathBuf` | старый путь до `Fact::Moved` (Т6б) | файл ушёл с пути: замечания сервера, своих проверок и копия забыты (issues И93) |
+| `DiskChanged` | `foreign: Vec<PathBuf>, scope: bool` | старый путь до `Fact::DiskChanged` (Т5) | шаг 5а C13 (issues И93) |
 | `Answered` | `Ticket, Answer` | Servers (`Fixes`, `Resolved`, `Refused`), Popup (`Chosen`, `Dismissed`) | ответы об исправлениях и выбор исправления |
 
-Срок: затихший набор -> проверка (`check_due`, C8).
+Срок: затихший набор -> проверка (`check_due`, C8). Поток "проверки" - одно задание за раз, накопившиеся сливаются; итог задания до смены проекта или проверок отбрасывается.
+`Problem { start, end, error, message, code: Option<Code> }` (места сервера - UTF-16, своей проверки - знаки; `Code = Number(i32) | Text(String)`), `CheckResults { found, checked, whole, generation }` - в `diag/msg.rs`.
 Пишет: `ServersMsg::Ask` (`Fixes`, `Resolve`), `TextsMsg::{Apply, Select}`, `PopupMsg::Show` (исправления; служба), `NavMsg::Tip`. Фактов не пишет. Адресаты (К14): Servers, Texts, Nav - 3.
 Слушает: `Opened`, `Edited`, `Saved`, `Closed`, `Moved`, `Resynced` (копии текстов, 3.10), `Shown`, `Caret` (показанный и курсор: исправления, подсказка замечания), `Acted` (клавиша гасит подсказку замечания), `Configured` (`checks`), `ProjectOpened`, `ProjectClosing`, `DiskChanged`, `Reset`.

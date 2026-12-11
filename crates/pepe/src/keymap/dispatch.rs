@@ -15,6 +15,7 @@ use crate::{
     files::disk::msg::DiskMsg,
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
+    lang::diag::msg::DiagMsg,
     lang::hints::msg::{Call, HintsMsg},
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
@@ -225,6 +226,12 @@ fn peek(command: Command, scroll: ScrollAfter, fx: &mut Fx<Keymap>) -> bool {
 
 fn signature(fx: &mut Fx<Keymap>) -> bool {
     fx.to(HintsMsg::Signature(Call::Invoked));
+
+    true
+}
+
+fn fixes(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(DiagMsg::OfferFixes);
 
     true
 }
@@ -477,6 +484,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::CodeNextChange) => return change(1, fx),
         Some(Act::CodePrevChange) => return change(-1, fx),
         Some(Act::CodeSignature) => return signature(fx),
+        Some(Act::CodeFixes) => return fixes(fx),
         Some(
             Act::CaretPageUp
             | Act::CaretPageDown
@@ -516,7 +524,7 @@ fn editor(press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
 }
 
 /// Действия показанного текста старым путём.
-const EDITOR_OLD: [Act; 12] = [
+const EDITOR_OLD: [Act; 11] = [
     Act::EditCopy,
     Act::EditCut,
     Act::EditPaste,
@@ -524,7 +532,6 @@ const EDITOR_OLD: [Act; 12] = [
     Act::CodeDefinition,
     Act::CodeImplementation,
     Act::CodeUsages,
-    Act::CodeFixes,
     Act::DocsRaw,
     Act::DocsRendered,
     Act::NavBack,

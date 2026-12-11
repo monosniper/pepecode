@@ -438,7 +438,7 @@ fn pressed_old(ask: Ask, button: usize, fx: &mut Fx<Popup>) {
     }
 }
 
-/// Выбрана строка `item` списка старого пути: место, исправление.
+/// Выбрана строка `item` списка старого пути: место.
 fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
     match kind {
         Kind::Places { mut places, .. } if item < places.len() => {
@@ -448,16 +448,7 @@ fn old_list(kind: Kind, item: usize, aside: bool, fx: &mut Fx<Popup>) {
                 app.open_place(path, place, aside)
             });
         }
-        Kind::Fixes(asking, mut list) if item < list.len() => {
-            let fix = list.swap_remove(item);
-            // мост: Т10
-            fx.legacy("исправление", move |app| app.fix(asking, fix));
-        }
-        Kind::Places { .. }
-        | Kind::Fixes(..)
-        | Kind::Acts { .. }
-        | Kind::Asked(_)
-        | Kind::Completion(_) => {}
+        Kind::Places { .. } | Kind::Acts { .. } | Kind::Asked(_) | Kind::Completion(_) => {}
     }
 }
 

@@ -87,7 +87,7 @@ pub(super) fn editor(
             painter,
             &mut pane,
             (scale, sheet.line),
-            (menu, &scene.menu_off),
+            (menu, &scene.menu_off, scene.menu_at),
         );
     }
     let shown = editor.map(|editor| editor.buffer().path());
