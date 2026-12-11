@@ -20,8 +20,9 @@ mod bench {
     pub(crate) use crate::app::Part;
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
     use crate::app::effect::{self, Effect};
-    use crate::app::{App, Event, Fact, FileEvent, Msg, Parts, ProjectEvent, Proxy};
+    use crate::app::{App, Event, Fact, Msg, Parts, ProjectEvent, Proxy};
     use crate::config::settings::{self, Settings};
+    use crate::editor::texts::msg::{How, TextsMsg};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     use crate::project::{places::Placement, session};
 
@@ -665,18 +666,18 @@ mod bench {
             for path in &scene.open {
                 let path = at(path);
                 self.event(None, |app| {
-                    app.open_file(path.clone());
-                    // Поток открытия старого пути: отметка диска и прочитанный текст.
-                    let stamp = crate::files::disk::save::stamp(&path);
-                    app.on_user_event(Event::File(FileEvent::StampRead(path.clone(), stamp)));
-                    let buffer = pepe_core::Buffer::open(&path)
-                        .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
-                    app.on_user_event(Event::File(FileEvent::Loaded(buffer)));
+                    let how = How::default();
+                    app.send(TextsMsg::Open {
+                        path,
+                        at: None,
+                        how,
+                    });
                 });
+                self.run_all();
             }
             for (path, text) in scene.edited {
                 let path = at(&path);
-                self.event(None, |app| app.put_rescued(&path, text));
+                self.event(None, |app| app.send(TextsMsg::Rescued { path, text }));
             }
         }
 
@@ -1614,6 +1615,7 @@ mod bench {
                   - to(Probe, Echo, "Note")
                     - panic(Echo)
                       - fact(Исполнитель, "Reset")
+                      - fact(Texts, "Resynced")
                       - fact(Panes, "Shown")
                       - fact(Layout, "Laid")
                       - fact(Config, "Configured")
@@ -1641,6 +1643,7 @@ mod bench {
                     - to(Echo, Tally, "Heard")
                     - panic(Tally)
                       - fact(Исполнитель, "Reset")
+                      - fact(Texts, "Resynced")
                       - fact(Panes, "Shown")
                       - fact(Layout, "Laid")
                       - fact(Config, "Configured")
@@ -1662,6 +1665,7 @@ mod bench {
                     - fact(Исполнитель, "Reset")
                       - to(Echo, Tally, "Heard")
                       - to(Tally, Tally, "Heard")
+                    - fact(Texts, "Resynced")
                     - fact(Panes, "Shown")
                     - fact(Layout, "Laid")
                     - fact(Config, "Configured")

@@ -1,9 +1,7 @@
-//! История переходов: места, к которым можно вернуться, и место, на которое встанет курсор
-//! открываемого файла.
+//! История переходов: места, к которым можно вернуться.
 
 use crate::app::ask::Never;
 use std::{
-    collections::HashSet,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -18,25 +16,12 @@ pub(crate) mod msg;
 /// Сколько мест помнит история переходов.
 const HISTORY: usize = 100;
 
-/// История переходов и место, на которое встанет курсор открываемого файла.
+/// История переходов.
 #[derive(Debug, Default)]
 pub(crate) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     back: Vec<(PathBuf, Cursor)>,
     forward: Vec<(PathBuf, Cursor)>,
-    /// Файлы, которые открываются переходом по истории или из сеанса: их показ в историю
-    /// не записывается.
-    skip_history: HashSet<PathBuf>,
-    /// Место, на которое курсор встанет после открытия файла.
-    jump_target: Option<JumpTarget>,
-}
-
-/// Файл и место в нём; позиция в строке от языкового сервера - в единицах UTF-16.
-#[derive(Debug)]
-struct JumpTarget {
-    path: PathBuf,
-    cursor: Cursor,
-    utf16: bool,
 }
 
 /// Место в файле.
@@ -85,42 +70,9 @@ impl History {
         }
     }
 
-    /// Место, на которое встанет курсор открываемого файла, забыто.
-    pub(crate) fn forget_target(&mut self) {
-        self.jump_target = None;
-    }
-
-    /// Курсор открываемого файла `path` встанет на `cursor` (`utf16` - позиция в строке от
-    /// языкового сервера).
-    pub(crate) fn aim(&mut self, path: PathBuf, cursor: Cursor, utf16: bool) {
-        self.jump_target = Some(JumpTarget {
-            path,
-            cursor,
-            utf16,
-        });
-    }
-
-    /// Место для показанного файла `shown` и `utf16`, если ради него файл и открывали.
-    pub(crate) fn take_target(&mut self, shown: &Path) -> Option<(Cursor, bool)> {
-        (self.jump_target)
-            .take_if(|landing| landing.path == shown)
-            .map(|landing| (landing.cursor, landing.utf16))
-    }
-
-    /// Открытие файла `path` не пишется в историю.
-    pub(crate) fn skip(&mut self, path: PathBuf) {
-        self.skip_history.insert(path);
-    }
-
-    /// Открытие файла `path` снова пишется в историю; `true` - его пропускали.
-    pub(crate) fn unskip(&mut self, path: &Path) -> bool {
-        self.skip_history.remove(path)
-    }
-
     pub(crate) fn clear(&mut self) {
         self.back.clear();
         self.forward.clear();
-        self.skip_history.clear();
     }
 
     #[cfg(test)]
@@ -131,11 +83,6 @@ impl History {
     #[cfg(test)]
     pub(crate) fn forward(&self) -> &[Place] {
         &self.forward
-    }
-
-    #[cfg(test)]
-    pub(crate) fn aiming(&self) -> bool {
-        self.jump_target.is_some()
     }
 }
 
@@ -168,10 +115,8 @@ impl crate::app::Component for History {
 
     fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
 
-    /// Ждущий открытия файла переход забывается; история остаётся.
-    fn reset_after_panic(&mut self) {
-        self.jump_target = None;
-    }
+    /// История остаётся: переходного состояния нет.
+    fn reset_after_panic(&mut self) {}
 }
 
 #[cfg(test)]

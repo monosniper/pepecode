@@ -6,6 +6,7 @@ use pepe_core::{Command, Cursor, Query};
 use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
@@ -115,7 +116,9 @@ impl App {
         let index = next(&found, (at.line, at.column), step);
         let (line, start, end) = found[index];
         let at = |column| Cursor { line, column };
-        self.reach(at(start), Some(at(end)), false);
+        let select = TextsMsg::select(editor, at(start), Some(at(end)), self.records());
+        self.acted();
+        self.send(select);
     }
 
     /// Alt+Enter в строке поиска: курсоры с выделением на все найденные, главный - на

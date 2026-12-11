@@ -172,14 +172,15 @@ impl App {
             share: share.filter(|_| fresh),
         };
         self.parts.panes.resume(tabs.clone(), layout);
-        self.parts.disk.resume_encodings(encodings);
+        self.parts.texts.resume_encodings(encodings);
         self.parts.texts.resume_wraps(wraps);
-        let how = crate::editor::jump::JumpOptions {
-            skip_history: true,
-            ..Default::default()
-        };
         for path in tabs {
-            self.go_to(path, None, how);
+            let how = crate::editor::texts::msg::How::quiet();
+            self.send(crate::editor::texts::msg::TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
         }
     }
 }

@@ -1,16 +1,15 @@
 //! Вкладки: открытие файла и чтение его в фоне, переключение и закрытие, раскладка вкладок по
 //! рядам и их прокрутка.
 
-use crate::app::{FileEvent, ViewEvent};
+use crate::app::ViewEvent;
 use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Buffer, Editor};
+use pepe_core::Editor;
 
-use crate::text::Phrase;
 use crate::{app::Event, editor::commands::reveal, viewers::ViewKind};
 use crate::{paint, viewers::picture};
 
@@ -43,29 +42,6 @@ pub(crate) fn read_view(path: &Path, proxy: &crate::app::Proxy) {
             let _ = proxy.send_event(Event::View(ViewEvent::PdfOpened(path.to_owned(), opened)));
         }
         ViewKind::Video | ViewKind::Text => {}
-    }
-}
-
-/// Ответ `Loaded` о файле, который читает поток открытия: уходит ровно один раз, а поток,
-/// упавший до ответа, отвечает ошибкой при раскрутке. Без ответа работа `Opening` висела бы,
-/// и клавиши правки ждали бы файла вечно.
-pub(crate) struct Answer(pub(crate) Option<(PathBuf, crate::app::Proxy)>);
-
-impl Answer {
-    pub(crate) fn send(&mut self, loaded: Result<Buffer, (PathBuf, String)>) {
-        if let Some((_, proxy)) = self.0.take() {
-            // Ошибка отправки означает, что цикл событий уже завершён.
-            let _ = proxy.send_event(Event::File(FileEvent::Loaded(loaded)));
-        }
-    }
-}
-
-impl Drop for Answer {
-    fn drop(&mut self) {
-        if let Some((path, _)) = &self.0 {
-            let failure = Phrase::ReadFailed(&path.display()).to_string();
-            self.send(Err((path.clone(), failure)));
-        }
     }
 }
 
@@ -146,33 +122,6 @@ pub(crate) fn create(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chrome::status::BackgroundWork;
-
-    #[test]
-    fn opening_ends_even_when_the_reading_thread_falls() {
-        let (mut app, events) = crate::app::tests::headless();
-        app.begin(BackgroundWork::Opening);
-        let path = PathBuf::from("/p/broken.png");
-        let proxy = app.proxy.clone();
-        let fallen = crate::infra::guard::spawn("тест", move || {
-            let _answer = Answer(Some((path, proxy)));
-            panic!("разборщик упал");
-        });
-        assert!(fallen.join().is_err());
-        let event = events.recv().unwrap();
-        assert!(
-            matches!(&event, Event::File(FileEvent::Loaded(Err((path, _)))) if path.ends_with("broken.png"))
-        );
-        assert_eq!(crate::app::finished(&event), Some(BackgroundWork::Opening));
-        assert!(app.parts.busy.finish(BackgroundWork::Opening));
-        assert!(!app.parts.busy.opening());
-        // Ответ уже ушёл: второго при раскрутке нет.
-        let mut answer = Answer(Some((PathBuf::from("/p/a.txt"), app.proxy.clone())));
-        answer.send(Err((PathBuf::from("/p/a.txt"), String::new())));
-        drop(answer);
-        assert!(events.recv().is_ok());
-        assert!(events.try_recv().is_err());
-    }
 
     #[test]
     fn session_tabs_take_their_places_whatever_order_they_are_read_in() {

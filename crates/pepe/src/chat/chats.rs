@@ -2,6 +2,7 @@
 
 use crate::app::ask::Never;
 use crate::app::{ClaudeEvent, Effect, Fx};
+use crate::editor::texts::msg::{How, TextsMsg};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     fs,
@@ -121,7 +122,15 @@ impl Talk {
                 let title = format!("{}{}\n", chat::TITLE, root.display());
                 self.waiting.insert(script.clone(), (root, text));
 
-                return fx.push(Effect::Load(script, Some(title)));
+                let how = How {
+                    template: Some(title),
+                    ..How::default()
+                };
+                return fx.to(TextsMsg::Open {
+                    path: script,
+                    at: None,
+                    how,
+                });
             }
         };
         self.launch_chat(script, &root, &text, command, fx);
@@ -389,8 +398,18 @@ impl crate::app::Component for Talk {
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Closed { path, .. } = fact {
-            self.tab_closed(path, fx);
+        match fact {
+            crate::app::Fact::Closed { path, .. } => self.tab_closed(path, fx),
+            crate::app::Fact::Resynced(state) => {
+                let gone: Vec<PathBuf> = (self.chats.keys())
+                    .filter(|script| !state.has(script))
+                    .cloned()
+                    .collect();
+                for script in gone {
+                    self.tab_closed(&script, fx);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -449,7 +468,7 @@ mod tests {
         fs::write(&script, "# чат\n").unwrap();
         let buffer = Buffer::open(&script).unwrap();
         (app.parts.talk.waiting).insert(script.clone(), ("/".into(), "привет".into()));
-        app.show(buffer);
+        crate::app::tests::open_read(&mut app, buffer);
         assert!(app.parts.talk.waiting.is_empty());
         // Второе сообщение до готовности запуска ждёт его.
         let command = app.parts.config.settings().claude.clone();

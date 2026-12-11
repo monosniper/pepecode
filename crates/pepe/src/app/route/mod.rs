@@ -45,8 +45,6 @@ impl App {
     /// Событие файлов: чтение, запись, перемены на диске.
     pub(crate) fn on_file(&mut self, event: FileEvent) {
         match event {
-            FileEvent::Loaded(Ok(buffer)) => self.show(buffer),
-            FileEvent::Loaded(Err((path, message))) => return self.not_loaded(&path, message),
             FileEvent::Disk(paths, lost) => return self.disk_changed(paths, lost),
             FileEvent::Rechecked(path, state, outcome) => {
                 return self.rechecked(path, state, outcome);

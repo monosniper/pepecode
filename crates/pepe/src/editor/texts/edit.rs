@@ -87,13 +87,6 @@ impl Texts {
         }
     }
 
-    /// Текст `path` встаёт на место прошлого открытия `placement`.
-    pub(crate) fn place(&mut self, path: &Path, placement: &crate::project::places::Placement) {
-        if let Some(editor) = self.get_mut(path) {
-            placement.put(editor);
-        }
-    }
-
     /// Текст `path` целиком заменяется на `text`, курсор - в начало; `false` - файл не текста.
     pub(crate) fn replace_text(&mut self, path: &Path, text: String) -> bool {
         let Some(editor) = (self.get_mut(path)).filter(|editor| editor.buffer().is_supported())

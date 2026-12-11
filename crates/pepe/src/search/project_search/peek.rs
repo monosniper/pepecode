@@ -56,8 +56,8 @@ mod tests {
         app.peek_line();
         app.parts.search.grep.picked = 1;
         app.peek_line();
-        app.show(pepe_core::Buffer::open(&b).unwrap());
-        app.show(pepe_core::Buffer::open(&a).unwrap());
+        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&b).unwrap());
+        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&a).unwrap());
         assert_eq!(app.parts.panes.len(), 1);
         assert_eq!(
             crate::app::tests::tab(&app, app.parts.panes.active())
@@ -69,7 +69,7 @@ mod tests {
         app.peek_line();
         assert!(app.parts.panes.is_empty());
         app.end_peek(false);
-        app.show(pepe_core::Buffer::open(&a).unwrap());
+        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&a).unwrap());
         assert!(app.parts.panes.is_empty());
     }
 }

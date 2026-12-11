@@ -8,6 +8,7 @@ use std::{
 use lsp_types::{CodeAction, CodeActionOrCommand, PublishDiagnosticsParams, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
 
+use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::App,
     chrome::menu::{Item, Kind as MenuKind, Menu},
@@ -81,7 +82,9 @@ impl App {
         else {
             return false;
         };
-        self.reach(start, None, true);
+        let select = TextsMsg::select(editor, start, None, self.records());
+        self.acted();
+        self.send(select);
 
         true
     }

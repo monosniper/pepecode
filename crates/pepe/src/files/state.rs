@@ -332,16 +332,30 @@ impl crate::app::Component for Files {
         }
     }
 
-    /// Каталог закрытого текста без других открытых больше не отслеживается.
+    /// Каталог открытого текста отслеживается: изменения файла на диске сразу доходят до
+    /// вкладки; каталог закрытого текста без других открытых - больше нет.
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
-        if let Fact::Closed {
-            path,
-            dir_still_open: false,
-            ..
-        } = fact
-            && let Some(dir) = path.parent()
-        {
-            self.unwatch(dir);
+        match fact {
+            Fact::Opened(doc) => {
+                if let Some(dir) = doc.path.parent() {
+                    self.watch(dir);
+                }
+            }
+            Fact::Resynced(state) => {
+                for dir in state.docs.iter().filter_map(|doc| doc.path.parent()) {
+                    self.watch(dir);
+                }
+            }
+            Fact::Closed {
+                path,
+                dir_still_open: false,
+                ..
+            } => {
+                if let Some(dir) = path.parent() {
+                    self.unwatch(dir);
+                }
+            }
+            _ => {}
         }
     }
 

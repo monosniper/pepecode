@@ -4,10 +4,10 @@ use std::path::Path;
 
 use winit::keyboard::Key;
 
+use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
-    editor::jump::JumpOptions,
     frame::derive,
     paint,
     search::{
@@ -267,10 +267,11 @@ impl App {
         if self.parts.prompt.asking(&[PromptKind::File]) {
             self.dismiss();
         }
-        match file {
-            Some((path, place)) if aside => self.go_to(path, place, JumpOptions::aside(false)),
-            Some((path, place)) => self.go(path, place),
-            None => {}
+        if let Some((path, place)) = file {
+            self.acted();
+            let how = How::jump(self.records(), aside);
+            let at = place.map(|place| Aim::center(place, false));
+            self.send(TextsMsg::Open { path, at, how });
         }
     }
 }

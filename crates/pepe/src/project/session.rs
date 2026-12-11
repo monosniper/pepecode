@@ -12,6 +12,7 @@ use std::{
 
 use winit::{dpi::PhysicalSize, window::WindowAttributes};
 
+use crate::editor::texts::msg::TextsMsg;
 use crate::infra::util::{STATE, read_regular};
 use crate::project::places::Placement;
 
@@ -170,8 +171,6 @@ pub(crate) struct Session {
     pub(super) writer: Option<thread::JoinHandle<()>>,
     /// Каталог восстановления всех проектов: аварийное сохранение.
     pub(super) rescue_home: Option<PathBuf>,
-    /// Восстановленный текст файлов, ждущих своей вкладки.
-    pub(super) rescued: HashMap<PathBuf, String>,
     /// Места закрытых файлов проекта, давние - первыми.
     pub(super) places: Vec<(PathBuf, Placement)>,
     /// Корень открытого проекта; пустой - проекта нет.
@@ -191,7 +190,6 @@ impl Default for Session {
             choosing: false,
             writer: None,
             rescue_home: crate::platform::state().map(|state| state.join("recovery")),
-            rescued: HashMap::new(),
             places: Vec::new(),
             root: PathBuf::new(),
         }
@@ -306,18 +304,27 @@ impl crate::app::Component for Session {
         self.receive(msg, fx);
     }
 
-    /// Место закрытого текста помнится до его следующего открытия.
+    /// Место закрытого текста помнится и встаёт при его следующем открытии.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Closed {
-            path, placement, ..
-        } = fact
-        {
-            self.remember(path, placement.clone());
+        match fact {
+            crate::app::Fact::Opened(doc) => {
+                if let Some(placement) = self.placement(&doc.path) {
+                    fx.to(TextsMsg::Place {
+                        path: doc.path.clone(),
+                        revision: doc.revision,
+                        placement: placement.clone(),
+                    });
+                }
+            }
+            crate::app::Fact::Closed {
+                path, placement, ..
+            } => self.remember(path, placement.clone()),
+            _ => {}
         }
     }
 

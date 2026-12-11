@@ -415,6 +415,18 @@ fn longest<'a>(lines: impl Iterator<Item = RopeSlice<'a>>) -> usize {
     lines.map(|line| line.len_chars()).max().unwrap_or(0)
 }
 
+/// Сводка: файл, номер текста, кодировка, текст ли; сам текст не печатается.
+impl std::fmt::Debug for Buffer {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Buffer")
+            .field("path", &self.path)
+            .field("revision", &self.revision)
+            .field("encoding", &self.encoding)
+            .field("supported", &self.supported)
+            .finish_non_exhaustive()
+    }
+}
+
 /// Снимок текста: читается вне UI-потока, пока редактор правит свой текст дальше.
 pub struct Snapshot {
     pub(crate) path: PathBuf,

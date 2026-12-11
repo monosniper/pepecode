@@ -2,18 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Buffer, Editor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     app::{App, Event, FileEvent, screen},
-    chat::chats::Claude,
     chrome::status::BackgroundWork,
     config::settings,
     editor::{
         panes::msg::{Closing, PanesMsg, Pick},
-        tabs::{Answer, create, read_frame, read_view, tab_row, tab_top},
-        texts::msg::TextsMsg,
+        tabs::{read_frame, read_view, tab_row, tab_top},
+        texts::msg::{How, TextsMsg},
     },
     files::disk::save::stamp,
     frame::derive::{layout, other_layout, scale},
@@ -23,59 +21,19 @@ use crate::{
 };
 
 impl App {
-    /// Показывает файл во вкладке: открытый - сразу, иначе читает его в фоновом потоке,
-    /// текст приходит событием `Loaded`.
-    pub(crate) fn open_file(&mut self, path: PathBuf) {
-        self.go(path, None);
-    }
-
     /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
     pub(crate) fn open_settings(&mut self) {
-        match settings::path() {
-            Some(path) => self.load(path, Some(settings::TEMPLATE.into())),
-            None => self.fail(t(Text::NoSettingsDir).into()),
-        }
-    }
-
-    /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
-    /// создаётся с текстом `template`.
-    pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
-        self.parts.search.loaded(&path);
-        if self.parts.panes.index_of(&path).is_some() {
-            let record = self.records();
-            return self.send(PanesMsg::Put {
-                path,
-                aside: false,
-                peek: false,
-                show: true,
-                record,
-            });
-        }
-        self.begin(BackgroundWork::Opening);
-        let video = ViewKind::of(&path) == ViewKind::Video;
-        if video {
-            self.begin(BackgroundWork::ReadingVideoFrame);
-        }
-        let proxy = self.proxy.clone();
-        let encoding = self.parts.disk.resumed_encoding(&path);
-        crate::infra::guard::spawn("открытие файла", move || {
-            let mut answer = Answer(Some((path.clone(), proxy.clone())));
-            let created = template.map_or(Ok(()), |template| create(&path, &template));
-            let known = stamp(&path);
-            let loaded = created
-                .and_then(|()| ViewKind::read(&path, encoding))
-                .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
-            // Отметка диска снята до чтения: изменение за время чтения будет замечено позже.
-            let _ = proxy.send_event(Event::File(FileEvent::StampRead(path.clone(), known)));
-            let read = loaded.is_ok();
-            if read {
-                read_view(&path, &proxy);
-            }
-            answer.send(loaded);
-            // Кадр приходит после вкладки: она ждёт его с `View::Frame`.
-            if video {
-                read_frame(path, read, &proxy);
-            }
+        let Some(path) = settings::path() else {
+            return self.fail(t(Text::NoSettingsDir).into());
+        };
+        let how = How {
+            template: Some(settings::TEMPLATE.into()),
+            ..How::jump(self.records(), false)
+        };
+        self.send(TextsMsg::Open {
+            path,
+            at: None,
+            how,
         });
     }
 
@@ -97,121 +55,6 @@ impl App {
                 read_frame(path, true, &proxy);
             }
         });
-    }
-
-    /// Файл `path` не открылся: место, ради которого его открывали, забыто, а чат, стенограмма
-    /// которого это была, без вкладки не работает.
-    pub(crate) fn not_loaded(&mut self, path: &Path, message: String) {
-        self.parts.history.forget_target();
-        self.parts.panes.forget_aside(path);
-        self.parts.history.unskip(path);
-        self.claude(Claude::TabClosed(path.to_owned()));
-        self.fail(message);
-    }
-
-    /// Прочитанный файл встаёт новой вкладкой; файл, уже открытый за время чтения, не дублируется.
-    /// Файл, с которого предпросмотр поиска ушёл за время чтения, отбрасывается.
-    pub(crate) fn show(&mut self, buffer: Buffer) {
-        let path = buffer.path();
-        let peeked = self
-            .parts
-            .search
-            .grep()
-            .peek
-            .as_ref()
-            .and_then(|peek| peek.temporary.as_deref());
-        let peeked = peeked == Some(path);
-        if self.parts.search.loaded(path) && !peeked && self.parts.panes.index_of(path).is_none() {
-            let path = path.to_owned();
-            self.parts.lsp.close_file(&path);
-            self.parts.lang.problems_closed(&path);
-            self.rest();
-            self.parts.lang.forget_file(&path);
-            self.parts.viewers.forget(&path);
-            self.parts.disk.forget(&path);
-            return;
-        }
-        log!(
-            "открыт {}{}",
-            buffer.path().display(),
-            if buffer.is_supported() {
-                ""
-            } else {
-                " (не текст)"
-            }
-        );
-        // Каталог файла отслеживается: изменения файла на диске сразу доходят до вкладки.
-        if let Some(dir) = buffer.path().parent().map(Path::to_owned) {
-            self.parts.files.watch(&dir);
-        }
-        let index = match self.parts.panes.index_of(buffer.path()) {
-            Some(index) => index,
-            None => self.open_tab(buffer),
-        };
-        self.shown_loaded(index);
-    }
-
-    /// Прочитанный файл `buffer` встаёт новой вкладкой: место прошлого открытия, разбор,
-    /// авторы строк, изменённые строки, замечания, кадр видео. Номер вкладки.
-    fn open_tab(&mut self, buffer: Buffer) -> usize {
-        let at = self.parts.panes.open_tab(buffer.path().to_owned());
-        self.parts.texts.add(Editor::new(buffer));
-        self.recall_placement(at);
-        self.text_changed(at);
-        self.ask_blame(at);
-        self.ask_diff(at);
-        let path = self.parts.panes[at].to_owned();
-        self.remap_problems(&path);
-        if ViewKind::of(&path) == ViewKind::Video {
-            self.parts.viewers.await_frame(path);
-        }
-
-        at
-    }
-
-    /// Файл вкладки `index` прочитан: сохранённое после сбоя, грамматика и сервер языка,
-    /// показ, курсор на месте перехода, чат стенограммы, вкладка прошлого сеанса.
-    fn shown_loaded(&mut self, index: usize) {
-        let path = self.parts.panes[index].to_owned();
-        self.project(crate::project::welcome::Project::Rescue(
-            crate::project::rescue::Rescue::Take(path),
-        ));
-        // Первый открытый файл языка: нет грамматики - окошко нехватки; сервер запускается.
-        if let Some(language) = self.language(index) {
-            self.need_grammar(language);
-            self.prepare_server(language);
-        }
-        // Переход по истории и вкладки сеанса в историю не пишутся.
-        let path = self.parts.panes[index].to_owned();
-        let record = !self.parts.history.unskip(&path) && self.records();
-        self.send(PanesMsg::Put {
-            path,
-            aside: false,
-            peek: false,
-            show: true,
-            record,
-        });
-        self.place_caret_at_target();
-        // Файл открыт ради предпросмотра поиска: встаёт на найденное.
-        self.place_peek();
-        let path = self.parts.panes[index].to_owned();
-        let command = self.parts.config.settings().claude.clone();
-        self.claude(Claude::ScriptShown(path, command));
-        // Вкладки прошлого сеанса читаются в произвольном порядке: показанной остаётся та, что
-        // была показана.
-        if let Some(shown) = self.parts.panes.resumed_index() {
-            self.send(PanesMsg::Put {
-                path: self.parts.panes[shown].to_owned(),
-                aside: false,
-                peek: false,
-                show: true,
-                record: false,
-            });
-        }
-        self.within(|parts| &mut parts.panes, |panes, fx| panes.regroup(fx));
-        if !self.parts.busy.opening() {
-            self.parts.panes.forget_resume();
-        }
     }
 
     /// Запись завершена: закрываются ждавшие её вкладки, файлы которых записаны; после отказа

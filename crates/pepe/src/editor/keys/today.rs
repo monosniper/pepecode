@@ -84,7 +84,7 @@ mod tests {
     }
 
     fn opened(mut app: App, fixture: &Fixture, name: &str) -> App {
-        app.show(ViewKind::read(&fixture.path(name), None).unwrap());
+        crate::app::tests::open_read(&mut app, ViewKind::read(&fixture.path(name), None).unwrap());
 
         app
     }

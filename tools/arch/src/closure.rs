@@ -377,8 +377,10 @@ fn debug_impls(ctx: &Ctx, closure: &BTreeSet<(Krate, String, String)>, found: &m
             let Type::Path(p) = &*i.self_ty else {
                 return;
             };
+            // Непрозрачный тип - не канал: его сводка `Debug` - дело его крейта.
             if let Res::Local(k, m, n) = ctx.model.resolve(file.krate, &file.module, &segs(&p.path))
                 && closure.contains(&(k, m, n.clone()))
+                && !ctx.frozen.opaque.contains_key(&n)
             {
                 found.push(Finding::new(
                     "К13",

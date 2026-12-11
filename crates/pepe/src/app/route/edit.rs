@@ -1,8 +1,8 @@
 //! Маршрутизация команд редактору: правка, прокрутка, переходы, перенос строк, раскладка, поле ввода.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use pepe_core::{Command, Cursor};
+use pepe_core::Command;
 use pepe_ui::keys::Mods;
 use softbuffer::Surface;
 use winit::{
@@ -15,13 +15,11 @@ use crate::{
     app::{App, screen},
     editor::{
         commands::{ScrollAfter, slide},
-        jump::{JumpOptions, landing_top},
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
         texts::msg::{Aim, How, TextsMsg},
     },
     frame::derive::{self, layout, pane, rows, scale},
-    history::msg::HistoryMsg,
     keymap::pressed::Pressed,
     layout::msg::{LayoutMsg, Sizing},
     paint::Target,
@@ -118,130 +116,11 @@ impl App {
 }
 
 impl App {
-    /// Показывает файл `path`, а в нём ставит курсор на место `place`.
-    pub(crate) fn go(&mut self, path: PathBuf, place: Option<Cursor>) {
-        self.go_to(path, place, JumpOptions::default());
-    }
-
-    /// Показывает файл `path` с курсором на месте `place` из ответа языкового сервера.
-    pub(crate) fn go_served(&mut self, path: PathBuf, place: Cursor) {
-        let how = JumpOptions {
-            utf16: true,
-            ..JumpOptions::default()
-        };
-        self.go_to(path, Some(place), how);
-    }
-
-    /// Открыть файл и перейти к месту - единственная точка: история, место курсора, соседняя
-    /// панель, клавиши редактору, отложенное закрытие окна отменяется. Недоделанный прежний
-    /// переход (файл ещё читается) забывается.
-    pub(crate) fn go_to(&mut self, path: PathBuf, place: Option<Cursor>, how: JumpOptions) {
+    /// Действие пользователя старого пути ввода (переход, выбор вкладки): отложенное закрытие
+    /// окна отменяется.
+    pub(crate) fn acted(&mut self) {
         if self.parts.guard.acted() {
             self.redraw();
-        }
-        self.parts.history.forget_target();
-        self.parts.panes.ask_aside(None);
-        let at = place.map(|start| Aim {
-            start,
-            end: None,
-            utf16: how.utf16,
-            center: true,
-        });
-        let how = How {
-            aside: how.aside,
-            record: !how.skip_history && self.records(),
-            skip_history: how.skip_history,
-            peek: false,
-            template: None,
-        };
-        self.send(TextsMsg::Open { path, at, how });
-    }
-
-    /// Файл `path` не открыт: он читается, курсор встанет на `at`, когда он прочитается.
-    pub(crate) fn load_aimed(&mut self, path: PathBuf, at: Option<Aim>, how: How) {
-        if let Some(aim) = at {
-            self.parts.history.aim(path.clone(), aim.start, aim.utf16);
-        }
-        self.parts.panes.ask_aside(how.aside.then(|| path.clone()));
-        if how.skip_history {
-            self.parts.history.skip(path.clone());
-        }
-        self.load(path, how.template);
-    }
-
-    /// Курсор показанного текста `path` встаёт на `aim`.
-    pub(crate) fn put_aimed(&mut self, path: &Path, aim: Aim) {
-        let Some(buffer) = (self.parts.texts.shown().map(pepe_core::Editor::buffer))
-            .filter(|buffer| buffer.path() == path)
-        else {
-            return;
-        };
-        let at = |cursor: Cursor| match aim.utf16 {
-            true => crate::lsp::cursor(buffer, cursor.line, cursor.column),
-            false => cursor,
-        };
-        let (start, end) = (at(aim.start), aim.end.map(at));
-        self.put(start, end, aim.center);
-    }
-
-    /// Ставит курсор на место, ради которого открывали показанный файл.
-    pub(crate) fn place_caret_at_target(&mut self) {
-        let Some(editor) = self.parts.texts.shown() else {
-            return;
-        };
-        let shown = editor.buffer().path();
-        let Some((cursor, utf16)) = self.parts.history.take_target(shown) else {
-            return;
-        };
-        let cursor = match utf16 {
-            true => crate::lsp::cursor(editor.buffer(), cursor.line, cursor.column),
-            false => cursor,
-        };
-        self.put(cursor, None, true);
-    }
-
-    /// Переход к месту показанного файла (отметка ошибки, F7, крошки, поиск в файле): уход
-    /// записывается в историю, курсор встаёт на `start`, а с `end` - выделяет до него. С
-    /// `center` строка места встаёт в середину экрана, без него - только если её не видно.
-    pub(crate) fn reach(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
-        self.trace();
-        self.put(start, end, center);
-    }
-
-    pub(crate) fn put(&mut self, start: Cursor, end: Option<Cursor>, center: bool) {
-        let place = |cursor, select| Command::Place { cursor, select };
-        match end {
-            Some(end) => {
-                self.apply_silently(place(start, false), ScrollAfter::Stay);
-                self.apply_silently(place(end, true), ScrollAfter::Reveal);
-            }
-            None => self.apply_silently(place(start, false), ScrollAfter::Reveal),
-        }
-        let active = self.parts.panes.active();
-        if let (Some(surface), Some(editor)) = (
-            &self.surface,
-            self.parts.texts.at(self.parts.panes.get(active)),
-        ) {
-            let page = derive::rows(&self.parts, surface.window());
-            let row = editor.row_at(editor.cursor());
-            if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
-                let shift = top - editor.top();
-                self.parts
-                    .texts
-                    .apply(self.parts.panes.get(active), Command::Scroll(shift));
-                self.redraw();
-            }
-        }
-    }
-
-    /// Запоминает показанное место, чтобы к нему можно было вернуться.
-    pub(crate) fn trace(&mut self) {
-        if !self.records() {
-            return;
-        }
-        if let Some(editor) = self.parts.texts.shown() {
-            let left = HistoryMsg::Left(editor.buffer().path().to_owned(), editor.cursor());
-            self.send(left);
         }
     }
 
@@ -255,9 +134,7 @@ impl App {
     /// Пользователь выбрал вкладку `pick` (Ctrl+Tab, Ctrl+1/2, щелчок): отложенное закрытие
     /// окна отменяется.
     pub(crate) fn pick_tab(&mut self, pick: Pick) {
-        if self.parts.guard.acted() {
-            self.redraw();
-        }
+        self.acted();
         let record = self.records();
         self.send(PanesMsg::Switch { pick, record });
     }
@@ -273,11 +150,13 @@ impl App {
         let Some((path, cursor)) = self.parts.history.step(backward, here) else {
             return;
         };
-        let how = JumpOptions {
-            skip_history: true,
-            ..JumpOptions::default()
-        };
-        self.go_to(path, Some(cursor), how);
+        self.acted();
+        let at = Some(Aim::center(cursor, false));
+        self.send(TextsMsg::Open {
+            path,
+            at,
+            how: How::quiet(),
+        });
     }
 }
 

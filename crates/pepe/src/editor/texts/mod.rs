@@ -2,7 +2,6 @@
 //! прокрутки, перенос строк. Какая вкладка где стоит и какая показана - `Panes`: показанные
 //! тексты - копия его факта `Shown`.
 
-use crate::app::ask::Never;
 use std::{
     collections::HashMap,
     ops::{Index, IndexMut},
@@ -10,17 +9,17 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Command, Editor};
+use pepe_core::{Command, Editor, Encoding};
 
 use crate::app::{Cx, Fact, Fx};
-use crate::editor::panes::msg::{Keys, PanesMsg};
 use crate::editor::scroll::Scroller;
 use crate::guard::msg::GuardMsg;
-use crate::history::msg::HistoryMsg;
-use msg::{Aim, Caret, CaretCause, How, Placement, TextsMsg};
+use crate::lang::syntax::Language;
+use msg::{Aim, Caret, CaretCause, How, Placement};
 
 mod edit;
 pub(crate) mod msg;
+mod open;
 mod scroll;
 mod wrap;
 
@@ -48,6 +47,27 @@ pub(crate) struct Texts {
     /// Показанный текст с клавишами и в другой панели - копия `Shown`.
     shown: Option<PathBuf>,
     other: Option<PathBuf>,
+    /// Открытия, которые ждут поток чтения.
+    opening: HashMap<PathBuf, Opening>,
+    /// Восстановленные после сбоя тексты, которые встанут вместо прочитанного.
+    rescued: HashMap<PathBuf, String>,
+    /// Кодировки вкладок прошлого сеанса: файл читается в ней.
+    encodings: HashMap<PathBuf, Encoding>,
+    /// Только что открытый текст, номер и цель перехода: ему встаёт место прошлого закрытия.
+    fresh: Option<(PathBuf, u64, Option<Aim>)>,
+    /// Текст, область которого встанет к курсору цели, когда его покажут; `true` - в середину.
+    reveal: Option<(PathBuf, bool)>,
+    /// Последний факт `Caret`: его повторяет `Resynced`.
+    last_caret: Option<Caret>,
+    /// Какие языки включены в настройках - копия `Cx.settings` для языка `Doc`.
+    languages: [bool; Language::MODULES.len()],
+}
+
+/// Открытие, которое ждёт поток чтения: куда встанет курсор и как показать.
+#[derive(Debug)]
+struct Opening {
+    at: Option<Aim>,
+    how: How,
 }
 
 impl Default for Texts {
@@ -63,6 +83,13 @@ impl Default for Texts {
             wrapped: HashMap::new(),
             shown: None,
             other: None,
+            opening: HashMap::new(),
+            rescued: HashMap::new(),
+            encodings: HashMap::new(),
+            fresh: None,
+            reveal: None,
+            last_caret: None,
+            languages: [true; Language::MODULES.len()],
         }
     }
 }
@@ -118,7 +145,7 @@ impl Texts {
     }
 
     /// Новый открытый текст.
-    pub(crate) fn add(&mut self, editor: Editor) {
+    fn add(&mut self, editor: Editor) {
         self.list.push(editor);
     }
 
@@ -231,59 +258,9 @@ impl Texts {
 }
 
 impl Texts {
-    /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору;
-    /// открытый показывается вкладкой, курсор встаёт на `at`.
-    fn open(&mut self, path: PathBuf, at: Option<Aim>, how: How, fx: &mut Fx<Self>) {
-        if how.record
-            && let Some(editor) = self.shown()
-        {
-            let from = editor.buffer().path().to_owned();
-            fx.to(HistoryMsg::Left(from, editor.cursor()));
-        }
-        fx.to(PanesMsg::Focus(Keys::Editor));
-        if self.get(&path).is_none() {
-            // мост: Т2б
-            fx.legacy("открытие", move |app| app.load_aimed(path, at, how));
-            return;
-        }
-        fx.to(PanesMsg::Put {
-            path: path.clone(),
-            aside: how.aside,
-            peek: how.peek,
-            show: true,
-            record: false,
-        });
-        if let Some(aim) = at {
-            // мост: Т2б
-            fx.legacy("курсор на цель", move |app| {
-                app.put_aimed(&path, aim)
-            });
-        }
-    }
-
-    /// Показ сменился (`Shown`): копия; другой показанный текст - доезды стоят, прокрутка полосы
-    /// считается от него, его курсор - факт `Caret`.
-    fn shown_changed(
-        &mut self,
-        shown: &Option<PathBuf>,
-        other: &Option<PathBuf>,
-        cx: &Cx,
-        fx: &mut Fx<Self>,
-    ) {
-        if (&self.shown, &self.other) == (shown, other) {
-            return;
-        }
-        let moved = self.shown != *shown;
-        (self.shown, self.other) = (shown.clone(), other.clone());
-        self.stop_scrolling();
-        if !moved {
-            return;
-        }
-        self.seen_top = self.shown().map_or(0.0, Editor::top);
-        self.scrolled = None;
-        if let Some(caret) = self.caret(cx, CaretCause::Command) {
-            fx.fact(Fact::Caret(caret));
-        }
+    /// Кодировки вкладок прошлого сеанса.
+    pub(crate) fn resume_encodings(&mut self, encodings: HashMap<PathBuf, Encoding>) {
+        self.encodings = encodings;
     }
 
     /// Курсор показанного текста и видимые строки обеих панелей.
@@ -313,70 +290,6 @@ impl Texts {
             cause,
             peek: false,
         })
-    }
-}
-
-/// Имя срока в трассе.
-const FADE_DEADLINE: &str = "угасание полосы прокрутки";
-
-impl crate::app::Component for Texts {
-    const PART: crate::app::Part = crate::app::Part::Texts;
-    type Msg = TextsMsg;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
-        match msg {
-            TextsMsg::Open { path, at, how } => self.open(path, at, how, fx),
-            TextsMsg::Close { paths } => self.close_asking(paths, fx),
-            TextsMsg::Drop(paths) => {
-                for path in &paths {
-                    self.close(path, fx);
-                }
-            }
-            TextsMsg::DropClean { under } => {
-                let clean: Vec<PathBuf> = (self.iter())
-                    .filter(|editor| !editor.is_dirty())
-                    .map(|editor| editor.buffer().path().to_owned())
-                    .filter(|path| path.starts_with(&under))
-                    .collect();
-                for path in &clean {
-                    self.close(path, fx);
-                }
-            }
-        }
-    }
-
-    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
-        if let Fact::Shown { path, other, .. } = fact {
-            self.shown_changed(path, other, cx, fx);
-        }
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    /// Начало угасания полосы прокрутки.
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.fade_due.map(|at| (at, FADE_DEADLINE))
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.fade_due = None;
-        fx.redraw();
-    }
-
-    /// Доезды прокрутки останавливаются; тексты с отменой остаются.
-    fn reset_after_panic(&mut self) {
-        (self.scroll_target, self.fade_due) = (None, None);
-        self.scroller.stop();
-        self.horizontal_scroller.stop();
     }
 }
 

@@ -15,7 +15,9 @@ use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
     editor::{
-        commands::ScrollAfter, jump::JumpOptions, panes::msg::PanesMsg, texts::msg::TextsMsg,
+        commands::ScrollAfter,
+        panes::msg::PanesMsg,
+        texts::msg::{Aim, How, TextsMsg},
     },
     frame::derive,
     infra::answers,
@@ -238,10 +240,10 @@ impl App {
     pub(crate) fn leave_grep(&mut self, path: PathBuf, place: Cursor, aside: bool) {
         self.end_peek(true);
         self.dismiss();
-        match aside {
-            true => self.go_to(path, Some(place), JumpOptions::aside(false)),
-            false => self.go(path, Some(place)),
-        }
+        self.acted();
+        let how = How::jump(self.records(), aside);
+        let at = Some(Aim::center(place, false));
+        self.send(TextsMsg::Open { path, at, how });
     }
 }
 
@@ -299,8 +301,15 @@ impl App {
             }
             None => {
                 // Предпросмотр только читает файл: не переход, клавиши остаются у окошка.
-                // Отметка чтения ставится после `load`: тот снимает её у пути.
-                self.load(path.clone(), None);
+                let how = How {
+                    peek: true,
+                    ..How::quiet()
+                };
+                self.send(TextsMsg::Open {
+                    path: path.clone(),
+                    at: None,
+                    how,
+                });
                 self.parts.search.peek_load(path);
             }
         }

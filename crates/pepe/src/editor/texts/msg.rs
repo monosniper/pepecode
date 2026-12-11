@@ -2,9 +2,11 @@
 
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::Cursor;
+use pepe_core::{Buffer, Cursor, Editor, Encoding, Snapshot};
 
 use crate::app::ask::{Message, Ticket};
+use crate::files::disk::msg::Stamp;
+use crate::lang::syntax::Language;
 
 /// Сообщение открытым текстам.
 #[derive(Debug)]
@@ -20,13 +22,56 @@ pub(crate) enum TextsMsg {
     Close { paths: Vec<PathBuf> },
     /// Закрыть открытые из `paths` без вопроса о правках.
     Drop(Vec<PathBuf>),
-    /// Закрыть тексты без правок с путём `under` или под ним.
+    /// Закрыть тексты без правок с путём `under` или под ним; открытие предпросмотра этого
+    /// пути, ещё не прочитанное, отменяется.
     DropClean { under: PathBuf },
+    /// Поток чтения ответил: текст и отметка диска до чтения либо текст ошибки.
+    Loaded {
+        path: PathBuf,
+        read: Result<(Buffer, Option<Stamp>), String>,
+    },
+    /// Место прошлого закрытия только что открытого текста `path` номера `revision`.
+    Place {
+        path: PathBuf,
+        revision: u64,
+        placement: Placement,
+    },
+    /// Восстановленный после сбоя текст файла `path`: открытый - заменяется, читаемый или
+    /// открываемый следом - встаёт вместо прочитанного.
+    Rescued { path: PathBuf, text: String },
+    /// Курсор показанного текста `path` номера `revision` - на `from`, с `to` - выделение до
+    /// него; `center` - строка места встаёт в середину; `record` - уход с прежнего места - в
+    /// историю; `row` - строка выделения встаёт на эту строку области, сдвиг влево 0.
+    Select {
+        path: PathBuf,
+        revision: u64,
+        from: Cursor,
+        to: Option<Cursor>,
+        center: bool,
+        record: bool,
+        row: Option<usize>,
+    },
+}
+
+impl TextsMsg {
+    /// `Select` показанного текста `editor`: строка места - в середину.
+    pub(crate) fn select(editor: &Editor, from: Cursor, to: Option<Cursor>, record: bool) -> Self {
+        let buffer = editor.buffer();
+        TextsMsg::Select {
+            path: buffer.path().to_owned(),
+            revision: buffer.revision(),
+            from,
+            to,
+            center: to.is_none(),
+            record,
+            row: None,
+        }
+    }
 }
 
 /// Куда встаёт курсор: начало, конец выделения; `utf16` - позиция в строке от языкового
 /// сервера; `center` - строка места встаёт в середину экрана.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Aim {
     pub(crate) start: Cursor,
     pub(crate) end: Option<Cursor>,
@@ -44,6 +89,83 @@ pub(crate) struct How {
     pub(crate) skip_history: bool,
     pub(crate) peek: bool,
     pub(crate) template: Option<String>,
+}
+
+impl Aim {
+    /// Курсор на `start` из ответа языкового сервера (`utf16`) или нет, строка - в середину.
+    pub(crate) fn center(start: Cursor, utf16: bool) -> Self {
+        Aim {
+            start,
+            end: None,
+            utf16,
+            center: true,
+        }
+    }
+}
+
+impl Default for How {
+    /// Переход в своей панели: уход пишется в историю.
+    fn default() -> Self {
+        How {
+            aside: false,
+            record: true,
+            skip_history: false,
+            peek: false,
+            template: None,
+        }
+    }
+}
+
+impl How {
+    /// Переход пользователя: `record` - уход пишется в историю, `aside` - в соседнюю панель.
+    pub(crate) fn jump(record: bool, aside: bool) -> Self {
+        How {
+            aside,
+            record,
+            ..How::default()
+        }
+    }
+
+    /// Переход по истории или вкладка сеанса: ни уход, ни показ в историю не пишутся.
+    pub(crate) fn quiet() -> Self {
+        How {
+            record: false,
+            skip_history: true,
+            ..How::default()
+        }
+    }
+}
+
+/// Открытый текст: путь, номер, снимок, язык (`lang::detect`), текст ли, есть ли правки,
+/// кодировка.
+#[expect(
+    dead_code,
+    reason = "снимок, язык и правки читают Parse, Diag, Servers, Vcs, Disk (Т3а, Т4а)"
+)]
+#[derive(Debug)]
+pub(crate) struct Doc {
+    pub(crate) path: PathBuf,
+    pub(crate) revision: u64,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) language: Option<Language>,
+    pub(crate) supported: bool,
+    pub(crate) dirty: bool,
+    pub(crate) encoding: Encoding,
+}
+
+/// Все открытые тексты и курсор показанного: повтор после сброса.
+#[expect(dead_code, reason = "курсор читают держатели Caret (Т3б)")]
+#[derive(Debug)]
+pub(crate) struct TextsState {
+    pub(crate) docs: Arc<[Doc]>,
+    pub(crate) caret: Option<Caret>,
+}
+
+impl TextsState {
+    /// Открыт ли текст `path`.
+    pub(crate) fn has(&self, path: &std::path::Path) -> bool {
+        self.docs.iter().any(|doc| doc.path == path)
+    }
 }
 
 impl Message for TextsMsg {

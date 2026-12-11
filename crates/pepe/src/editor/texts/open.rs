@@ -1,0 +1,544 @@
+//! Вход `Texts`: обработчик сообщений и фактов, повтор и сброс; открытие текста - цель перехода,
+//! поток чтения, восстановленный после сбоя текст, место прошлого закрытия, курсор на цели;
+//! переход к месту показанного, копия показа.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::{Buffer, Command, Cursor, Editor};
+
+use crate::app::ask::Never;
+use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::chat::chats::Claude;
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
+use crate::chrome::status::BackgroundWork;
+use crate::editor::commands::{follow_cursor, reveal};
+use crate::editor::jump::landing_top;
+use crate::editor::panes::msg::{Keys, PanesMsg};
+use crate::editor::texts::{Opening, Texts, msg};
+use crate::files::disk::msg::{DiskMsg, Stamp, stamp};
+use crate::history::msg::HistoryMsg;
+use crate::lang::syntax::Language;
+use crate::text::Phrase;
+use crate::viewers::ViewKind;
+use msg::{Aim, CaretCause, Doc, How, Placement, TextsMsg, TextsState};
+
+impl Texts {
+    /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору
+    /// (кроме предпросмотра поиска); открытый показывается вкладкой с курсором на `at`, иначе
+    /// читается потоком. Цель перехода одна: прежнее недочитанное открытие её теряет.
+    fn open(&mut self, path: PathBuf, at: Option<Aim>, how: How, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if how.record
+            && let Some(editor) = self.shown()
+        {
+            let from = editor.buffer().path().to_owned();
+            fx.to(HistoryMsg::Left(from, editor.cursor()));
+        }
+        if !how.peek {
+            fx.to(PanesMsg::Focus(Keys::Editor));
+        }
+        for (other, opening) in &mut self.opening {
+            if *other != path {
+                (opening.at, opening.how.aside) = (None, false);
+            }
+        }
+        if self.get(&path).is_none() {
+            return self.read(path, at, how, fx);
+        }
+        if let Some(aim) = at {
+            self.aim(&path, aim);
+            match self.shown.as_ref() == Some(&path) && !how.aside {
+                true => self.show_caret(&path, aim.center, cx),
+                false => self.reveal = Some((path.clone(), aim.center)),
+            }
+        }
+        fx.to(PanesMsg::Put {
+            path,
+            aside: how.aside,
+            peek: how.peek,
+            show: true,
+            record: false,
+        });
+    }
+
+    /// Файл `path` читается потоком; тот же путь уже читается - запоминается новое `how`.
+    fn read(&mut self, path: PathBuf, at: Option<Aim>, how: How, fx: &mut Fx<Self>) {
+        let (template, encoding) = (how.template.clone(), self.encodings.remove(&path));
+        if (self.opening.insert(path.clone(), Opening { at, how })).is_some() {
+            return;
+        }
+        fx.to(BusyMsg::Begin {
+            work: BackgroundWork::Opening,
+            by: fx.by(),
+        });
+        let lost = TextsMsg::Loaded {
+            path: path.clone(),
+            read: Err(Phrase::ReadFailed(&path.display()).to_string()),
+        };
+        fx.background(
+            "открытие файла",
+            move || read(path, template, encoding),
+            lost,
+        );
+    }
+
+    /// Поток чтения ответил: нет открытия - ответ устарел; есть - текст встаёт (восстановленный
+    /// после сбоя - вместо прочитанного), курсор - на цель, `Opened`, вкладка показывается.
+    fn loaded(
+        &mut self,
+        path: PathBuf,
+        read: Result<(Buffer, Option<Stamp>), String>,
+        cx: &Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        let Some(Opening { at, how }) = self.opening.remove(&path) else {
+            return;
+        };
+        fx.to(BusyMsg::End {
+            work: BackgroundWork::Opening,
+            by: fx.by(),
+        });
+        let (buffer, stamp) = match read {
+            Ok(read) => read,
+            Err(message) => return self.not_loaded(path, message, fx),
+        };
+        fx.to(DiskMsg::Stamp {
+            path: path.clone(),
+            stamp,
+        });
+        if self.get(&path).is_some() {
+            return fx.to(PanesMsg::Put {
+                path,
+                aside: how.aside,
+                peek: how.peek,
+                show: true,
+                record: !how.skip_history,
+            });
+        }
+        log!(
+            "открыт {}{}",
+            path.display(),
+            if buffer.is_supported() {
+                ""
+            } else {
+                " (не текст)"
+            }
+        );
+        self.add(Editor::new(buffer));
+        if let Some(text) = self.rescued.remove(&path) {
+            self.replace_text(&path, text);
+        }
+        if let Some(aim) = at {
+            self.aim(&path, aim);
+            self.reveal = Some((path.clone(), aim.center));
+        }
+        let doc = self.doc(&self[path.as_path()]);
+        self.fresh = Some((path.clone(), doc.revision, at));
+        fx.fact(Fact::Opened(doc));
+        fx.to(PanesMsg::Put {
+            path: path.clone(),
+            aside: how.aside,
+            peek: how.peek,
+            show: true,
+            record: !how.skip_history,
+        });
+        self.opened(path, cx, fx);
+    }
+
+    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - разбору, git, замечаниям,
+    /// грамматике и серверу языка, предпросмотру поиска, чату стенограммы; вкладки сеанса.
+    fn opened(&mut self, path: PathBuf, cx: &Cx, fx: &mut Fx<Self>) {
+        let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
+        let (one, two) = (path.clone(), path.clone());
+        // мост: Т3а
+        fx.legacy("разбор", move |app| {
+            if let Some(index) = at(app, &one) {
+                app.text_changed(index);
+            }
+        });
+        // мост: Т13
+        fx.legacy("авторы и изменения", move |app| {
+            if let Some(index) = at(app, &two) {
+                app.ask_blame(index);
+                app.ask_diff(index);
+            }
+        });
+        let one = path.clone();
+        // мост: Т10
+        fx.legacy("замечания", move |app| app.remap_problems(&one));
+        let (one, two) = (path.clone(), path.clone());
+        // мост: Т7б
+        fx.legacy("грамматика", move |app| {
+            if let Some(language) = at(app, &one).and_then(|index| app.language(index)) {
+                app.need_grammar(language);
+            }
+        });
+        // мост: Т7а
+        fx.legacy("сервер языка", move |app| {
+            if let Some(language) = at(app, &two).and_then(|index| app.language(index)) {
+                app.prepare_server(language);
+            }
+        });
+        let one = path.clone();
+        // мост: Т11в
+        fx.legacy("предпросмотр поиска", move |app| {
+            app.parts.search.loaded(&one);
+            app.place_peek();
+        });
+        let command = cx.settings.claude.clone();
+        // мост: Т12б
+        fx.legacy("чат стенограммы", move |app| {
+            app.claude(Claude::ScriptShown(path, command));
+        });
+        let done = self.opening.is_empty();
+        // мост: Т14б
+        fx.legacy("вкладки сеанса", move |app| {
+            if let Some(shown) = app.parts.panes.resumed_index() {
+                let path = app.parts.panes[shown].to_owned();
+                let (aside, peek, show, record) = (false, false, true, false);
+                app.send(PanesMsg::Put {
+                    path,
+                    aside,
+                    peek,
+                    show,
+                    record,
+                });
+            }
+            app.within(|parts| &mut parts.panes, |panes, fx| panes.regroup(fx));
+            if done {
+                app.parts.panes.forget_resume();
+            }
+        });
+    }
+
+    /// Файл `path` не открылся: `OpenFailed`, ошибка - в строку статуса.
+    fn not_loaded(&mut self, path: PathBuf, message: String, fx: &mut Fx<Self>) {
+        self.rescued.remove(&path);
+        fx.fact(Fact::OpenFailed(path.clone()));
+        fx.to(NoticeMsg::Fail(message));
+        // мост: Т12б
+        fx.legacy("чат стенограммы", move |app| {
+            app.claude(Claude::TabClosed(path));
+        });
+    }
+
+    /// Восстановленный после сбоя текст `text` файла `path`: открытый - заменяется, иначе ждёт
+    /// чтения.
+    fn rescue(&mut self, path: PathBuf, text: String, fx: &mut Fx<Self>) {
+        if self.get(&path).is_none() {
+            self.rescued.insert(path, text);
+            return;
+        }
+        if self.replace_text(&path, text) {
+            // мост: Т3а
+            fx.legacy("разбор", move |app| {
+                if let Some(index) = app.parts.panes.index_of(&path) {
+                    app.text_changed(index);
+                }
+            });
+            fx.redraw();
+        }
+    }
+
+    /// Место прошлого закрытия только что открытого текста; цель перехода важнее его курсора.
+    fn place(&mut self, path: &Path, revision: u64, placement: &Placement) {
+        let Some((_, _, at)) =
+            (self.fresh).take_if(|(fresh, known, _)| fresh == path && *known == revision)
+        else {
+            return;
+        };
+        let Some(editor) = self
+            .get_mut(path)
+            .filter(|editor| editor.buffer().revision() == revision)
+        else {
+            return;
+        };
+        placement.put(editor);
+        if let Some(aim) = at {
+            self.aim(path, aim);
+        }
+    }
+
+    /// Открытие предпросмотра поиска с путём `under` или под ним отменено.
+    fn drop_peek(&mut self, under: &Path, fx: &mut Fx<Self>) {
+        let before = self.opening.len();
+        (self.opening).retain(|path, opening| !(opening.how.peek && path.starts_with(under)));
+        for _ in self.opening.len()..before {
+            fx.to(BusyMsg::End {
+                work: BackgroundWork::Opening,
+                by: fx.by(),
+            });
+        }
+    }
+
+    /// Переход к месту показанного текста `path` номера `revision`.
+    fn select(&mut self, select: TextsMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let TextsMsg::Select {
+            path,
+            revision,
+            from,
+            to,
+            center,
+            record,
+            row,
+        } = select
+        else {
+            return;
+        };
+        let Some(editor) = (self.shown()).filter(|editor| {
+            editor.buffer().path() == path && editor.buffer().revision() == revision
+        }) else {
+            return;
+        };
+        if record {
+            fx.to(HistoryMsg::Left(path.clone(), editor.cursor()));
+        }
+        self.stop_scrolling();
+        let editor = &mut self[path.as_path()];
+        editor.apply(Command::Place {
+            cursor: from,
+            select: false,
+        });
+        if let Some(to) = to {
+            editor.apply(Command::Place {
+                cursor: to,
+                select: true,
+            });
+        }
+        match row {
+            Some(row) => {
+                let start = editor.row_at(from) as f64;
+                editor.apply(Command::Scroll(start - row as f64 - editor.top()));
+                editor.apply(Command::Shift(-editor.left()));
+            }
+            None => self.show_caret(&path, center, cx),
+        }
+        if let Some(caret) = self.caret(cx, CaretCause::Command) {
+            self.last_caret = Some(caret.clone());
+            fx.fact(Fact::Caret(caret));
+        }
+        fx.redraw();
+    }
+
+    /// Курсор текста `path` - на цель `aim` (`utf16` - позиция от языкового сервера).
+    fn aim(&mut self, path: &Path, aim: Aim) {
+        let Some(editor) = self.get_mut(path) else {
+            return;
+        };
+        let at = |cursor: Cursor| match aim.utf16 {
+            true => crate::lsp::cursor(editor.buffer(), cursor.line, cursor.column),
+            false => cursor,
+        };
+        let (start, end) = (at(aim.start), aim.end.map(at));
+        editor.apply(Command::Place {
+            cursor: start,
+            select: false,
+        });
+        if let Some(end) = end {
+            editor.apply(Command::Place {
+                cursor: end,
+                select: true,
+            });
+        }
+    }
+
+    /// Область показанного текста `path` - к курсору: строка - в середину при `center`, иначе
+    /// только если её не видно; по горизонтали - к курсору.
+    fn show_caret(&mut self, path: &Path, center: bool, cx: &mut Cx) {
+        let (scale, pane) = (cx.geometry.scale as f32, cx.geometry.pane.0);
+        let cell = cx.measure.cell_width(scale);
+        let page = crate::paint::page(pane.height, scale);
+        let Some(editor) = self.get_mut(path) else {
+            return;
+        };
+        let last = editor.rows().saturating_sub(1) as f64;
+        let row = editor.row_at(editor.cursor());
+        let follow = follow_cursor(row as f64, editor.top(), last, page as f64, 0.0);
+        editor.apply(Command::Scroll(follow));
+        if let Some(top) = landing_top(row, editor.rows(), page, editor.top(), center) {
+            editor.apply(Command::Scroll(top - editor.top()));
+        }
+        let width = (pane.right() - pane.left) as usize;
+        let columns = crate::paint::text_columns(width, scale, cell, editor);
+        let column = crate::paint::cursor_column(editor);
+        editor.apply(Command::Shift(reveal(
+            column,
+            column + 1.0,
+            editor.left(),
+            columns,
+        )));
+    }
+
+    /// Открытый текст: язык - включённый в настройках язык файла.
+    fn doc(&self, editor: &Editor) -> Doc {
+        let buffer = editor.buffer();
+        let language = Language::of(buffer.path())
+            .filter(|language| self.languages.get(language.module()).copied() == Some(true));
+
+        Doc {
+            path: buffer.path().to_owned(),
+            revision: buffer.revision(),
+            snapshot: buffer.snapshot(),
+            language,
+            supported: buffer.is_supported(),
+            dirty: editor.is_dirty(),
+            encoding: buffer.encoding(),
+        }
+    }
+}
+
+impl Texts {
+    /// Показ сменился (`Shown`): копия; другой показанный текст - доезды стоят, прокрутка полосы
+    /// считается от него, его курсор - факт `Caret`.
+    fn shown_changed(
+        &mut self,
+        shown: &Option<PathBuf>,
+        other: &Option<PathBuf>,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
+        if (&self.shown, &self.other) == (shown, other) {
+            return;
+        }
+        let moved = self.shown != *shown;
+        (self.shown, self.other) = (shown.clone(), other.clone());
+        self.stop_scrolling();
+        if !moved {
+            return;
+        }
+        if let Some((path, center)) = self.reveal.take()
+            && Some(&path) == shown.as_ref()
+        {
+            self.show_caret(&path, center, cx);
+        }
+        self.seen_top = self.shown().map_or(0.0, Editor::top);
+        self.scrolled = None;
+        self.last_caret = self.caret(cx, CaretCause::Command);
+        if let Some(caret) = self.last_caret.clone() {
+            fx.fact(Fact::Caret(caret));
+        }
+    }
+
+    /// Все открытые тексты и курсор показанного.
+    fn state(&self) -> TextsState {
+        let caret =
+            (self.last_caret.clone()).filter(|caret| Some(&caret.path) == self.shown.as_ref());
+
+        TextsState {
+            docs: self.iter().map(|editor| self.doc(editor)).collect(),
+            caret,
+        }
+    }
+}
+
+/// Имя срока в трассе.
+const FADE_DEADLINE: &str = "угасание полосы прокрутки";
+
+impl crate::app::Component for Texts {
+    const PART: crate::app::Part = crate::app::Part::Texts;
+    type Msg = TextsMsg;
+    type Answer = Never;
+
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.languages = cx.settings.languages;
+        match msg {
+            TextsMsg::Open { path, at, how } => self.open(path, at, how, cx, fx),
+            TextsMsg::Loaded { path, read } => self.loaded(path, read, cx, fx),
+            TextsMsg::Place {
+                path,
+                revision,
+                placement,
+            } => self.place(&path, revision, &placement),
+            TextsMsg::Rescued { path, text } => self.rescue(path, text, fx),
+            select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
+            TextsMsg::Close { paths } => self.close_asking(paths, fx),
+            TextsMsg::Drop(paths) => {
+                for path in &paths {
+                    self.close(path, fx);
+                }
+            }
+            TextsMsg::DropClean { under } => {
+                let clean: Vec<PathBuf> = (self.iter())
+                    .filter(|editor| !editor.is_dirty())
+                    .map(|editor| editor.buffer().path().to_owned())
+                    .filter(|path| path.starts_with(&under))
+                    .collect();
+                for path in &clean {
+                    self.close(path, fx);
+                }
+                self.drop_peek(&under, fx);
+            }
+        }
+    }
+
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
+        self.languages = cx.settings.languages;
+        if let Fact::Shown { path, other, .. } = fact {
+            self.shown_changed(path, other, cx, fx);
+        }
+    }
+
+    /// Файл читается - клавиши правки ждут; показан текст - редактор.
+    fn layers(&self) -> Layers {
+        let layers = Layers::default();
+        let layers = match self.opening.is_empty() {
+            true => layers,
+            false => layers.with(Layer::Opening),
+        };
+
+        match self.shown.is_some() {
+            true => layers.with(Layer::Editor),
+            false => layers,
+        }
+    }
+
+    fn waits_on(&self, _: crate::app::Part) -> bool {
+        false
+    }
+
+    fn replay(&self, fx: &mut Fx<Self>) {
+        fx.fact(Fact::Resynced(self.state()));
+    }
+
+    /// Начало угасания полосы прокрутки.
+    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+        self.fade_due.map(|at| (at, FADE_DEADLINE))
+    }
+
+    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.fade_due = None;
+        fx.redraw();
+    }
+
+    /// Доезды прокрутки останавливаются, открытия забываются; тексты с отменой остаются.
+    fn reset_after_panic(&mut self) {
+        (self.scroll_target, self.fade_due) = (None, None);
+        self.opening.clear();
+        self.rescued.clear();
+        (self.fresh, self.reveal) = (None, None);
+        self.scroller.stop();
+        self.horizontal_scroller.stop();
+    }
+}
+
+/// Тело потока чтения: несуществующий файл создаётся с `template`; отметка диска - до чтения:
+/// изменение за время чтения будет замечено позже.
+fn read(
+    path: PathBuf,
+    template: Option<String>,
+    encoding: Option<pepe_core::Encoding>,
+) -> TextsMsg {
+    let created = template.map_or(Ok(()), |template| {
+        crate::editor::tabs::create(&path, &template)
+    });
+    let known = stamp(&path);
+    let read = created
+        .and_then(|()| ViewKind::read(&path, encoding))
+        .map(|buffer| (buffer, known))
+        .map_err(|error| format!("{}: {error}", path.display()));
+
+    TextsMsg::Loaded { path, read }
+}

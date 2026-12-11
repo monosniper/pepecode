@@ -278,7 +278,7 @@ mod tests {
         let path = dir.join("frame.mp4");
         std::fs::write(&path, "").unwrap();
         let buffer = ViewKind::read(&path, None).unwrap();
-        app.show(buffer);
+        crate::app::tests::open_read(&mut app, buffer);
         let title = |app: &App| app.parts.viewers.note(&path).map(|notice| notice.title);
         assert_eq!(title(&app).as_deref(), Some("достаю кадр…"));
         app.video(

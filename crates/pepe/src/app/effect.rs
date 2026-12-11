@@ -18,7 +18,7 @@ use super::component::{Component, Listed, Mark, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     config::{msg::SettingsDiff, settings::Settings},
-    editor::texts::msg::{Caret, Placement},
+    editor::texts::msg::{Caret, Doc, Placement, TextsState},
     layout::msg::Split,
     search::prompt::Hit,
     search::prompt::PromptKind,
@@ -67,6 +67,8 @@ impl Drop for Outlet {
 /// Факт: отправитель сообщает о своём состоянии всем (plan.md 3.2, 3.11).
 #[derive(Debug)]
 pub(crate) enum Fact {
+    /// Текст открыт.
+    Opened(Doc),
     /// Курсор, выделение и видимые строки показанного текста.
     #[expect(
         dead_code,
@@ -80,6 +82,10 @@ pub(crate) enum Fact {
         dir_still_open: bool,
         placement: Option<Placement>,
     },
+    /// Файл `path` не открылся.
+    OpenFailed(#[expect(dead_code, reason = "путь читают Talk (Т12б), Search (Т11в)")] PathBuf),
+    /// Повтор после сброса: все открытые тексты и курсор показанного.
+    Resynced(TextsState),
     /// Показан текст `path` с клавишами, `other` - в другой панели; `covered` - основная
     /// область закрыта экраном настроек.
     Shown {
@@ -343,8 +349,6 @@ pub(crate) enum Effect {
     /// Всё на диске могло смениться (переключена ветка): ответы устарели, дерево и вкладки
     /// сверяются.
     Resync,
-    /// Открыть вкладкой файл; нет файла - создать его с этим текстом.
-    Load(PathBuf, Option<String>),
     /// Дописать текст во вкладку стенограммы.
     Transcribe(PathBuf, String),
     /// Сверить вкладку файла с диском.
@@ -355,10 +359,6 @@ pub(crate) enum Effect {
     ReloadProjectMenu,
     /// Найдено сохранённое после сбоя: вопрос, восстановить ли.
     AskRescued(Vec<crate::project::rescue_files::RescuedFile>),
-    /// Открыть восстановленные файлы: открытые вкладки получают свой текст сразу.
-    OpenRescued(Vec<PathBuf>),
-    /// Восстановленный текст файла - во вкладку вместо прочитанного.
-    PutRescued(PathBuf, String),
     /// Список в панель файлов с фокусом клавиш.
     Listed(Vec<Hit>),
     /// Авторов строк файла спросили: вопрос, номер текста, показана ли вкладка.
@@ -427,20 +427,7 @@ impl App {
             }
             Effect::SwitchProject(root) => self.switch_project(root),
             Effect::AskRescued(found) => self.ask_rescued(found),
-            Effect::OpenRescued(paths) => {
-                for path in paths {
-                    match self.parts.panes.index_of(&path) {
-                        Some(_) => {
-                            let take = crate::project::rescue::Rescue::Take(path);
-                            self.project(crate::project::welcome::Project::Rescue(take));
-                        }
-                        None => self.open_file(path),
-                    }
-                }
-            }
-            Effect::PutRescued(path, text) => self.put_rescued(&path, text),
             Effect::ReloadProjectMenu => self.reload_project_menu(),
-            Effect::Load(path, template) => self.load(path, template),
             Effect::Transcribe(script, text) => self.transcribe(&script, text),
             Effect::Recheck(path) => {
                 if let Some(index) = self.parts.panes.index_of(&path) {
