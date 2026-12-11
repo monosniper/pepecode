@@ -7,7 +7,7 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Changes` | `changes: Vec<Change>, lost: bool` | поток слежки (свой, `fx.stream`) | C6 |
+| `Changes` | `changes: Vec<Change>, lost: bool` | поток слежки (ответ потока; поток запускает цикл и держит `Files`, issues И95) | C6 |
 | `Stamp` | `path: PathBuf, stamp: Option<Stamp>` (отметка до чтения - из `TextsMsg::Loaded`; отметка записанного - от своего потока записи) | Texts, поток записи (свой) | C1, C4 |
 | `Recheck` | `PathBuf` (сверить один путь) | Talk, Config | C31, C21 |
 | `Live` | `path: PathBuf, live: bool` (файл пишет чат: сверка его не трогает, issues И24) | Talk | C6, C31 |
@@ -16,7 +16,7 @@
 | `WriteSettings` | `file: PathBuf, values, asker: Asker<Disk>` (`file` - файл настроек `Config`; ответ `DiskAnswer::SettingsWritten(Result<String, String>)`) | Config | C21 |
 | `SettingsDone` | `Result<String, String>` (`lost` - `Err`) | поток записи настроек (свой) | C21, C22 |
 | `Checked` | `path, revision: u64, outcome: DiskCheck` (`lost` - не приходит, сверка ничего не ждёт) | поток сверки (свой) | C6 |
-| `Read` | `path, revision: u64, read: Result<(Buffer, Option<Stamp>), String>, force: bool` (`lost` - `Err(ReadFailed)`) | поток перечитывания (свой); сверка старым путём (`rechecked`, `force: false`, до Т5) | C5, C6 |
+| `Read` | `path, revision: u64, read: Result<(Buffer, Option<Stamp>), String>, force: bool` (`lost` - `Err(ReadFailed)`) | поток перечитывания (свой); итог сверки `Checked` - свой обработчик с прочитанным сверкой текстом, `force: false` (C6 шаг 4) | C5, C6 |
 | `QuestionKey` | `Act` | Keymap (слой `Question`) | C5 |
 | `Answer` | `usize` (кнопка вопроса о файле) | Mouse (`Target::Modal` без слоя `Modal`; до Т21а - `route/pointer.rs`) | C5 |
 | `Flush` | - (окно закрывается, потоки `JoinOnExit` дождались: задания очереди, которые не начались, пишутся сразу, без ответов) | цикл | C4, C5 |

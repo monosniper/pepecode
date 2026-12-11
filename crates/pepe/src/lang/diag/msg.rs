@@ -35,9 +35,6 @@ pub(crate) enum DiagMsg {
     },
     /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
     Moved(PathBuf),
-    /// Старый путь до `Fact::DiskChanged` (Т5): чужие перемены файлов `foreign`; `scope` - могла
-    /// смениться область проверок (появился или пропал файл, индекс git, потеря событий).
-    DiskChanged { foreign: Vec<PathBuf>, scope: bool },
     /// Ответы серверов и меню исправлений.
     Answered(Ticket, crate::app::Answer),
 }

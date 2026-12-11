@@ -717,7 +717,6 @@ mod bench {
 
         fn legacy_event(&mut self, event: Event) {
             let kind = match &event {
-                Event::File(_) => "File",
                 Event::Project(_) => "Project",
                 Event::Search(_) => "Search",
                 Event::Lang(_) => "Lang",
@@ -843,6 +842,28 @@ mod bench {
         pub fn key(&mut self, stroke: &str) {
             let pressed = crate::keymap::pressed::press::pressed(stroke);
             self.event(None, |app| app.key(&pressed));
+        }
+
+        /// Слежка за диском сообщила о переменах файлов проекта `changed` (путь и появился ли он
+        /// или пропал; `lost` - часть событий потеряна): корень `reply(Disk, "Changes")`, как
+        /// ответ потока.
+        pub fn disk(&mut self, changed: &[(&str, bool)], lost: bool) {
+            let changes = (changed.iter())
+                .map(|&(path, presence)| crate::platform::Change {
+                    path: self.path(path),
+                    presence,
+                })
+                .collect();
+            let msg = Msg::from(crate::files::disk::msg::DiskMsg::Changes { changes, lost });
+            if let Some(rig) = &mut self.rig {
+                rig.reply = Some(format!("{msg:?}"));
+            }
+            self.event(Some("reply(Disk, \"Changes\")".into()), |app| app.send(msg));
+        }
+
+        /// Окно получило фокус: корень `fact(Цикл, "Focused")`.
+        pub fn focus(&mut self) {
+            self.event(None, |app| app.focused(true));
         }
 
         /// Закрыть окно (`CloseRequested`): корень `to(Цикл, Guard, "Close")`.

@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use crate::{
     chrome::{menu, status},
-    files::disk::changes as disk_changes,
     project::session,
     viewers::picture::Picture,
 };
@@ -15,8 +14,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 
 /// Результат работы фонового потока.
 pub enum Event {
-    /// Файлы: чтение, запись, диск.
-    File(FileEvent),
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
     /// Поиск: файлы проекта.
@@ -29,14 +26,6 @@ pub enum Event {
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
     Reply(crate::app::Msg),
-}
-
-/// Файлы: чтение, запись, диск.
-pub enum FileEvent {
-    /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
-    Disk(Vec<crate::platform::Change>, bool),
-    /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
-    Rechecked(PathBuf, u64, disk_changes::DiskCheck),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.

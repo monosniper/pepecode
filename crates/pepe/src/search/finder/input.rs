@@ -137,8 +137,11 @@ impl crate::app::Component for Search {
                 self.find.asked.forget(*part);
                 self.forget_find(fx);
             }
-            // Ветка сменилась: найденное по проекту устарело.
+            // Ветка сменилась, файлы изменили вне редактора: найденное по проекту устарело.
             Fact::Resync => self.mark_stale(),
+            Fact::DiskChanged(batch, lost) if *lost || !batch.foreign.is_empty() => {
+                self.mark_stale();
+            }
             _ => {}
         }
     }
