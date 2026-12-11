@@ -84,6 +84,12 @@ impl App {
                 talk: Slot::new(chats::Talk::new(proxy.clone())),
                 board: Slot::new(Default::default()),
                 mouse: Slot::new(Default::default()),
+                #[cfg(test)]
+                probe: Slot::new(Default::default()),
+                #[cfg(test)]
+                echo: Slot::new(Default::default()),
+                #[cfg(test)]
+                tally: Slot::new(Default::default()),
             },
             painter: Painter::new(),
             surface: None,

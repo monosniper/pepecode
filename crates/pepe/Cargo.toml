@@ -35,6 +35,7 @@ inotify = { version = "0.11", default-features = false }
 
 # Грамматики вкомпилированы только в тесты: редактор грузит их `.so` (tools/grammars.py).
 [dev-dependencies]
+pepe-core = { path = "../core", features = ["local-revisions"] }
 pepe-ui = { path = "../ui", features = ["drawn"] }
 tree-sitter-bash = "0.25"
 tree-sitter-c = "0.24"

@@ -3,6 +3,8 @@
 
 use super::ask::{Message, Ticket};
 use super::component::{AnyPart, Component, Cx, Fallen, Listed, Slot, Step};
+#[cfg(test)]
+use super::harness::probe::{Echo, Probe, Tally};
 use crate::{
     chat::chats::Talk,
     chrome::{Chrome, busy::Busy, notice::Notice},
@@ -17,39 +19,40 @@ use crate::{
 };
 
 macro_rules! components {
-    ($($vis:vis $field:ident: $C:ident),* $(,)?) => {
+    ($($(#[$on:meta])* $vis:vis $field:ident: $C:ident),* $(,)?) => {
         /// Все компоненты.
+        #[cfg_attr(test, derive(Debug))]
         pub(crate) struct Parts {
-            $($vis $field: Slot<$C>,)*
+            $($(#[$on])* $vis $field: Slot<$C>,)*
         }
 
         /// Имена компонентов в порядке списка: в нём идут сбросы и сроки.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
         pub(crate) enum Part {
-            $($C,)*
+            $($(#[$on])* $C,)*
         }
 
         /// Сообщение компоненту.
         #[derive(Debug)]
         pub(crate) enum Msg {
-            $($C(<$C as Component>::Msg),)*
+            $($(#[$on])* $C(<$C as Component>::Msg),)*
         }
 
         /// Ответ отвечающего спросившему.
         #[derive(Debug)]
         pub(crate) enum Answer {
-            $($C(<$C as Component>::Answer),)*
+            $($(#[$on])* $C(<$C as Component>::Answer),)*
         }
 
-        const COUNT: usize = [$(stringify!($C)),*].len();
-
         $(
+            $(#[$on])*
             impl From<<$C as Component>::Msg> for Msg {
                 fn from(msg: <$C as Component>::Msg) -> Msg {
                     Msg::$C(msg)
                 }
             }
 
+            $(#[$on])*
             impl Listed for $C {
                 fn msg(msg: Self::Msg) -> Msg {
                     Msg::$C(msg)
@@ -59,34 +62,49 @@ macro_rules! components {
                     Answer::$C(answer)
                 }
             }
+
+            /// Компонент для чтения обвязкой сценариев (`Harness::view`).
+            #[cfg(test)]
+            $(#[$on])*
+            impl super::harness::Has<$C> for Parts {
+                fn part(&self) -> &$C {
+                    &self.$field
+                }
+            }
         )*
 
         impl Msg {
             /// Ответ по билету - сообщением спросившему `part`; `None` - он не спрашивает.
             pub(super) fn answered(part: Part, ticket: Ticket, answer: Answer) -> Option<Msg> {
                 match part {
-                    $(Part::$C => Message::answered(ticket, answer).map(Msg::$C),)*
+                    $($(#[$on])* Part::$C => Message::answered(ticket, answer).map(Msg::$C),)*
                 }
             }
         }
 
         impl Parts {
-            pub(super) fn all(&mut self) -> [&mut dyn AnyPart; COUNT] {
-                [$(&mut self.$field as &mut dyn AnyPart),*]
+            pub(super) fn all(&mut self) -> Vec<&mut dyn AnyPart> {
+                let mut all: Vec<&mut dyn AnyPart> = Vec::new();
+                $($(#[$on])* all.push(&mut self.$field);)*
+                all
             }
 
             pub(super) fn get(&mut self, part: Part) -> &mut dyn AnyPart {
                 match part {
-                    $(Part::$C => &mut self.$field,)*
+                    $($(#[$on])* Part::$C => &mut self.$field,)*
                 }
             }
 
             /// Сообщение адресату под его границей паник.
             pub(super) fn deliver(&mut self, msg: Msg, cx: &mut Cx) -> Result<Vec<Step>, Fallen> {
                 match msg {
-                    $(Msg::$C(msg) => (self.$field)
-                        .attempt(|part, fx| part.handle(msg, cx, fx))
-                        .map(|((), steps)| steps),)*
+                    $($(#[$on])* Msg::$C(msg) => {
+                        #[cfg(test)]
+                        (self.$field).arrive(super::harness::Kind::Msg, || format!("{msg:?}"));
+                        (self.$field)
+                            .attempt(|part, fx| part.handle(msg, cx, fx))
+                            .map(|((), steps)| steps)
+                    })*
                 }
             }
         }
@@ -112,4 +130,10 @@ components!(
     pub(crate) talk: Talk,
     pub(crate) board: Board,
     pub(crate) mouse: Mouse,
+    #[cfg(test)]
+    pub(crate) probe: Probe,
+    #[cfg(test)]
+    pub(crate) echo: Echo,
+    #[cfg(test)]
+    pub(crate) tally: Tally,
 );

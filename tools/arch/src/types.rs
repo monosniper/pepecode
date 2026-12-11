@@ -306,19 +306,23 @@ pub fn parts_entries(file: &File) -> Option<(usize, Vec<(String, bool)>)> {
         if m.ident.is_some() || !m.mac.path.is_ident("components") {
             continue;
         }
-        let (mut out, mut open, mut last) = (Vec::new(), false, None);
+        // Запись под `#[cfg(test)]` - подложенный компонент обвязки, не из списка.
+        let (mut out, mut open, mut last, mut test) = (Vec::new(), false, None, false);
         for token in m.mac.tokens.clone() {
             match token {
+                TokenTree::Group(g) if g.stream().to_string().replace(' ', "") == "cfg(test)" => {
+                    test = true;
+                }
                 TokenTree::Ident(i) if i == "pub" => open = true,
                 TokenTree::Ident(i) => last = Some(i.to_string()),
                 TokenTree::Punct(p) if p.as_char() == ',' => {
-                    out.extend(last.take().map(|n| (n, open)));
-                    open = false;
+                    out.extend(last.take().filter(|_| !test).map(|n| (n, open)));
+                    (open, test) = (false, false);
                 }
                 _ => {}
             }
         }
-        out.extend(last.map(|n| (n, open)));
+        out.extend(last.filter(|_| !test).map(|n| (n, open)));
         return Some((line(m.span()), out));
     }
     None

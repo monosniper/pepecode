@@ -14,14 +14,50 @@ use winit::{
 };
 
 use super::ask::{self, Asker, By, Ticket};
-use super::component::{Component, Listed, Step};
+use super::component::{Component, Listed, Mark, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     chrome::settings::Settings, search::prompt::Hit, search::prompt::PromptKind, vcs::git::Blames,
 };
 
-/// Фоновая работа: получает очередь событий окна.
-pub(crate) type Job = Box<dyn FnOnce(Proxy) + Send>;
+/// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
+pub(crate) struct Job {
+    work: Box<dyn FnOnce(Outlet) + Send>,
+    lost: Option<Msg>,
+}
+
+impl Job {
+    /// Тело потока; события - в очередь окна `proxy`.
+    pub(super) fn start(self, proxy: Proxy) {
+        (self.work)(Outlet {
+            proxy,
+            lost: self.lost,
+        });
+    }
+
+    /// Отказ потока, упавшего до начала: работа не исполняется.
+    #[cfg(test)]
+    pub(super) fn lost(self) -> Option<Msg> {
+        self.lost
+    }
+}
+
+/// Выход потока: очередь событий окна и отказ, который уходит, если поток кончился без
+/// последнего ответа (упал), ровно один раз.
+pub(crate) struct Outlet {
+    proxy: Proxy,
+    lost: Option<Msg>,
+}
+
+impl Drop for Outlet {
+    fn drop(&mut self) {
+        if let Some(lost) = self.lost.take() {
+            log!("поток кончился без ответа: отказ {lost:?}");
+            // Ошибка отправки означает, что цикл событий уже завершён.
+            let _ = self.proxy.send_event(Event::Reply(lost));
+        }
+    }
+}
 
 /// Факт: отправитель сообщает о своём состоянии всем (plan.md 3.2, 3.11).
 #[derive(Debug)]
@@ -166,13 +202,16 @@ impl<C: Listed> Fx<C> {
         lost: C::Msg,
         keep: Keep,
     ) {
-        let job = move |proxy| {
-            job(Reply {
-                proxy,
-                lost: Some(lost),
-            })
+        let job = Job {
+            work: Box::new(move |outlet| {
+                job(Reply {
+                    outlet,
+                    of: PhantomData,
+                })
+            }),
+            lost: Some(C::msg(lost)),
         };
-        self.effect(Effect::Spawn(name, Box::new(job), keep));
+        self.effect(Effect::Spawn(name, job, keep));
     }
 
     pub(crate) fn window(&mut self, op: WindowOp) {
@@ -206,7 +245,11 @@ impl<C: Listed> Fx<C> {
 
     /// Поток, который отвечает событием цикла, без `lost`: уходит с переводом своей цепочки.
     pub(crate) fn spawn(&mut self, name: &'static str, job: impl FnOnce(Proxy) + Send + 'static) {
-        self.effect(Effect::Spawn(name, Box::new(job), Keep::Detach));
+        let job = Job {
+            work: Box::new(move |outlet: Outlet| job(outlet.proxy.clone())),
+            lost: None,
+        };
+        self.effect(Effect::Spawn(name, job, Keep::Detach));
     }
 
     /// То же, итог потока - одно событие.
@@ -218,31 +261,22 @@ impl<C: Listed> Fx<C> {
     }
 }
 
-/// Ответы потока породившему его `C`. Упал до `last` - уходит `lost`, ровно один раз.
+/// Ответы потока породившему его `C`. Упал до `last` - уходит отказ, ровно один раз.
 pub(crate) struct Reply<C: Listed> {
-    proxy: Proxy,
-    lost: Option<C::Msg>,
+    outlet: Outlet,
+    of: PhantomData<fn() -> C>,
 }
 
 impl<C: Listed> Reply<C> {
     pub(crate) fn send(&self, msg: C::Msg) {
         // Ошибка отправки означает, что цикл событий уже завершён.
-        let _ = self.proxy.send_event(Event::Reply(C::msg(msg)));
+        let _ = self.outlet.proxy.send_event(Event::Reply(C::msg(msg)));
     }
 
     /// Последний ответ: отказ больше не нужен.
     pub(crate) fn last(mut self, msg: C::Msg) {
-        self.lost = None;
+        self.outlet.lost = None;
         self.send(msg);
-    }
-}
-
-impl<C: Listed> Drop for Reply<C> {
-    fn drop(&mut self) {
-        if let Some(lost) = self.lost.take() {
-            log!("поток {:?} кончился без ответа: отказ", C::PART);
-            self.send(lost);
-        }
     }
 }
 
@@ -319,13 +353,13 @@ pub(crate) enum Effect {
 impl App {
     /// Исполняет один эффект, кроме сообщений и фактов (их доставляет исполнитель); возвращает
     /// шаги, которые вызвал он сам.
-    pub(super) fn execute(&mut self, effect: Effect) -> Vec<Step> {
+    pub(super) fn execute(&mut self, effect: Effect, mark: Mark) -> Vec<(Step, Mark)> {
         match effect {
             Effect::To(_) | Effect::Fact(..) => unreachable!("доставляет исполнитель"),
             Effect::Redraw => self.redraw(),
             Effect::Spawn(name, job, keep) => {
                 let proxy = self.proxy.clone();
-                let thread = crate::infra::guard::spawn(name, move || job(proxy));
+                let thread = crate::infra::guard::spawn(name, move || job.start(proxy));
                 if keep == Keep::JoinOnExit {
                     self.fuse.join_on_exit(thread);
                 }
@@ -345,7 +379,7 @@ impl App {
             Effect::Notice(notice) => self.show_notice(notice),
             Effect::Fail(notice) => self.fail(notice),
             Effect::Done(notice) => self.done(notice),
-            Effect::Busy(work) => return vec![Step::Effect(Effect::To(work.into()))],
+            Effect::Busy(work) => return vec![(Step::Effect(Effect::To(work.into())), mark)],
             Effect::AskHover(word) => self.ask_info(word),
             Effect::CheckFiles(paths) => self.check_due(paths),
             Effect::Grep => self.grep_due(),
@@ -411,9 +445,11 @@ impl App {
                         fx.redraw();
                     }
                 });
+                #[cfg(test)]
+                let mark = super::harness::member(mark, Part::Lang);
                 return match done {
-                    Ok(((), steps)) => steps,
-                    Err(fallen) => self.fell(vec![fallen]),
+                    Ok(((), steps)) => steps.into_iter().map(|step| (step, mark)).collect(),
+                    Err(fallen) => self.fell(vec![fallen], mark),
                 };
             }
             Effect::BlameShown => self.blame_shown(),

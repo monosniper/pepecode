@@ -6,6 +6,8 @@ pub(crate) mod component;
 mod effect;
 mod event;
 pub(crate) mod frame;
+#[cfg(test)]
+pub(crate) mod harness;
 mod measure;
 mod parts;
 mod requests;

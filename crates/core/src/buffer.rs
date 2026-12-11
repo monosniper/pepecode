@@ -17,6 +17,29 @@ use crate::{encoding::Encoding, word::is_word};
 
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(feature = "local-revisions")]
+thread_local! {
+    static LOCAL: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Номера текстов этого потока - свои, с `from` по порядку: прогон сценария повторяет их в
+/// каждом проходе, сколько бы текстов ни открыли другие потоки.
+#[cfg(feature = "local-revisions")]
+pub fn local_revisions(from: u64) {
+    LOCAL.set(Some(from));
+}
+
+/// Новый номер текста.
+fn next_revision() -> u64 {
+    #[cfg(feature = "local-revisions")]
+    if let Some(next) = LOCAL.get() {
+        LOCAL.set(Some(next + 1));
+        return next;
+    }
+
+    REVISIONS.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Сколько последних правок помнит буфер для `changes_since`.
 const CHANGES: usize = 4096;
 
@@ -97,7 +120,7 @@ impl Buffer {
         Ok(Self {
             path: path.to_owned(),
             longest: longest(text.lines()),
-            revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
+            revision: next_revision(),
             text,
             line_break,
             supported,
@@ -115,7 +138,7 @@ impl Buffer {
             supported: false,
             encoding: Encoding::UTF8,
             longest: 0,
-            revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
+            revision: next_revision(),
             changes: VecDeque::new(),
         }
     }
@@ -276,10 +299,7 @@ impl Buffer {
         let touched = self.text.lines_at(first).take(last - first + 1);
         self.longest = self.longest.max(longest(touched));
         let new_end = self.spot(end);
-        let from = std::mem::replace(
-            &mut self.revision,
-            REVISIONS.fetch_add(1, Ordering::Relaxed),
-        );
+        let from = std::mem::replace(&mut self.revision, next_revision());
         if self.changes.len() == CHANGES {
             self.changes.pop_front();
         }

@@ -1,0 +1,1804 @@
+//! Обвязка сценариев (plan.md 3.12, 3.13): обстановка `Scene`, прогон `Harness` без потоков,
+//! часов и окна, трасса исполнителя деревом и сравнение двух порядков получателей фактов.
+//! Сценарии цепочек и тесты сброса компонентов ходят только через неё.
+
+#[cfg(test)]
+pub(crate) use bench::*;
+
+#[cfg(test)]
+mod bench {
+    use std::{
+        cell::RefCell,
+        collections::VecDeque,
+        fmt::{self, Debug},
+        fs,
+        path::{Path, PathBuf},
+        sync::{OnceLock, mpsc},
+        time::{Duration, Instant},
+    };
+
+    use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
+    use crate::app::effect::{self, Effect};
+    use crate::app::{App, Event, Fact, FileEvent, Msg, Part, Parts, ProjectEvent, Proxy};
+    use crate::chrome::settings::{self, Settings};
+    use crate::editor::layout;
+    use crate::infra::{proxy::EventLoopClosed, util::TempDir};
+    use crate::project::{places::Placement, session};
+
+    /// Порядок получателей факта и исполнения их следствий (3.6).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum Order {
+        Forward,
+        Reverse,
+    }
+
+    /// Доставка, на которой компонент упадёт: вариант его сообщения, факт, имя срока.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) enum Step {
+        Msg(&'static str),
+        Fact(&'static str),
+        Deadline(&'static str),
+    }
+
+    /// Вид доставки компоненту.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Kind {
+        Msg,
+        Fact,
+        Deadline,
+    }
+
+    impl Step {
+        /// Доставка `kind` с записью `debug` (`Debug` сообщения или факта, имя срока) - эта.
+        pub(crate) fn matches(&self, kind: Kind, debug: &str) -> bool {
+            match (self, kind) {
+                (Step::Msg(name), Kind::Msg) | (Step::Fact(name), Kind::Fact) => {
+                    variant(debug) == *name
+                }
+                (Step::Deadline(name), Kind::Deadline) => debug == *name,
+                _ => false,
+            }
+        }
+    }
+
+    /// Запущенный, не исполненный поток: владелец и имя.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct Job {
+        pub part: Part,
+        pub name: &'static str,
+    }
+
+    /// Исполненный поток с отложенными ответами (`hold`).
+    pub(crate) struct Held {
+        job: Job,
+        events: Vec<Event>,
+    }
+
+    /// Кто пишет запись трассы: компонент, цикл (вход окна, маршрутизатор) или исполнитель.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+    pub(crate) enum Source {
+        Part(Part),
+        #[default]
+        Loop,
+        Executor,
+    }
+
+    impl From<Part> for Source {
+        fn from(part: Part) -> Source {
+            Source::Part(part)
+        }
+    }
+
+    impl fmt::Display for Source {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            match self {
+                Source::Part(part) => write!(f, "{part:?}"),
+                Source::Loop => f.write_str("Цикл"),
+                Source::Executor => f.write_str("Исполнитель"),
+            }
+        }
+    }
+
+    /// Место шага в трассе: узел-родитель (`None` - корень) и кто записал шаг.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub(crate) struct Mark {
+        under: Option<usize>,
+        by: Source,
+    }
+
+    /// Запись трассы.
+    struct Node {
+        parent: Option<usize>,
+        by: Source,
+        text: String,
+    }
+
+    /// Состояние прогона, которое видит исполнитель: часы, окно, порядок, трасса, задания.
+    struct Rig {
+        order: Order,
+        now: Instant,
+        recording: bool,
+        nodes: Vec<Node>,
+        /// Открытые узлы внешних событий старого пути и мостов: шаги вне обработчиков - под ними.
+        open: Vec<Mark>,
+        /// Ответ потока, который сейчас доставляет цикл: его сообщение - сам корень `reply`.
+        reply: Option<String>,
+        jobs: VecDeque<(Job, effect::Job)>,
+        /// Эффекты окна и отрисовки: корень и запись `Debug`.
+        ops: Vec<(usize, String)>,
+        /// Впрыски паники, которые ещё не сработали.
+        armed: Vec<(Part, Step)>,
+        /// Компоненты по именам.
+        parts: Vec<(String, Part)>,
+    }
+
+    impl Rig {
+        /// Адресат сообщения по записи `Debug`: `Texts(Open { .. })` -> `Texts`.
+        fn part(&self, msg: &str) -> Part {
+            let name = variant(msg);
+            let found = self.parts.iter().find(|(known, _)| known == name);
+
+            found.map(|(_, part)| *part).expect("адресат из списка")
+        }
+    }
+
+    thread_local! {
+        static RIG: RefCell<Option<Rig>> = const { RefCell::new(None) };
+    }
+
+    fn with<R>(work: impl FnOnce(&mut Rig) -> R) -> Option<R> {
+        RIG.with_borrow_mut(|rig| rig.as_mut().map(work))
+    }
+
+    /// Начало часов обвязки: одно на процесс, оба прохода сценария идут от него.
+    fn start() -> Instant {
+        static T0: OnceLock<Instant> = OnceLock::new();
+
+        *T0.get_or_init(Instant::now)
+    }
+
+    /// Окно обвязки.
+    const SCREEN: Screen = Screen {
+        width: 1280,
+        height: 800,
+        factor: 1.0,
+        maximized: false,
+    };
+
+    /// Предел шагов `run_all` и `advance`: больше - задания или сроки не кончаются.
+    const LIMIT: usize = 10_000;
+
+    /// Корень проекта обстановки в тексте сеанса и в сводке.
+    const PROJECT: &str = "<проект>";
+
+    /// Номера текстов прогона: с этого, свои в каждом проходе.
+    const REVISIONS: u64 = 1 << 40;
+
+    // Точки исполнителя (`component.rs`): без прогона - ничего.
+
+    pub(crate) fn now() -> Option<Instant> {
+        with(|rig| rig.now)
+    }
+
+    pub(crate) fn screen() -> Option<Screen> {
+        with(|_| SCREEN)
+    }
+
+    /// Окно кадра старого пути (`App::screen`).
+    pub(crate) fn layout_screen() -> Option<layout::Screen> {
+        with(|_| layout::Screen {
+            width: SCREEN.width,
+            height: SCREEN.height,
+            factor: SCREEN.factor,
+            maximized: SCREEN.maximized,
+        })
+    }
+
+    /// Впрыск в `part` сработал.
+    pub(crate) fn sprung(part: Part) {
+        with(|rig| rig.armed.retain(|(armed, _)| *armed != part));
+    }
+
+    /// Получатели факта в порядке прогона.
+    pub(crate) fn ordered<T>(mut parts: Vec<T>) -> Vec<T> {
+        if with(|rig| rig.order == Order::Reverse) == Some(true) {
+            parts.reverse();
+        }
+
+        parts
+    }
+
+    fn node(mark: Mark, by: Source, text: String) -> Option<usize> {
+        with(|rig| {
+            rig.recording.then(|| {
+                rig.nodes.push(Node {
+                    parent: mark.under,
+                    by,
+                    text,
+                });
+                rig.nodes.len() - 1
+            })
+        })
+        .flatten()
+    }
+
+    /// Шаги вне обработчика: маршрутизатор над компонентом `part` или цикл.
+    pub(crate) fn opened(part: Option<Part>) -> Mark {
+        let by = part.map_or(Source::Loop, Source::Part);
+        let under = with(|rig| rig.open.last().and_then(|top| top.under)).flatten();
+
+        Mark { under, by }
+    }
+
+    pub(crate) fn member(mark: Mark, part: Part) -> Mark {
+        Mark {
+            by: Source::Part(part),
+            ..mark
+        }
+    }
+
+    pub(crate) fn to(mark: Mark, msg: &Msg) -> Mark {
+        let debug = format!("{msg:?}");
+        let Some(by) = with(|rig| Source::Part(rig.part(&debug))) else {
+            return mark;
+        };
+        let reply = with(|rig| rig.reply.take_if(|reply| *reply == debug).is_some());
+        if reply == Some(true) {
+            return Mark { by, ..mark };
+        }
+        let text = format!("to({}, {by}, \"{}\")", mark.by, variant(inner(&debug)));
+
+        Mark {
+            under: node(mark, mark.by, text).or(mark.under),
+            by,
+        }
+    }
+
+    pub(crate) fn fact(mark: Mark, fact: &Fact) -> Mark {
+        let text = format!("fact({}, \"{}\")", mark.by, variant(&format!("{fact:?}")));
+
+        Mark {
+            under: node(mark, mark.by, text).or(mark.under),
+            ..mark
+        }
+    }
+
+    pub(crate) fn panic(mark: Mark, part: Part) -> Mark {
+        let by = Source::Part(part);
+        let under = node(mark, by, format!("panic({by})")).or(mark.under);
+
+        Mark {
+            under,
+            by: Source::Executor,
+        }
+    }
+
+    pub(crate) fn deadline(part: Part, name: &str) -> Mark {
+        let by = Source::Part(part);
+        let root = Mark { under: None, by };
+        let text = format!("deadline({by}, \"{name}\")");
+
+        Mark {
+            under: node(root, by, text),
+            by,
+        }
+    }
+
+    /// Открытый узел моста: закрывается, когда мост кончился.
+    pub(crate) struct Open(bool);
+
+    impl Drop for Open {
+        fn drop(&mut self) {
+            if self.0 {
+                with(|rig| rig.open.pop());
+            }
+        }
+    }
+
+    pub(crate) fn enter(mark: Mark, name: &str) -> Open {
+        let under = node(mark, mark.by, format!("legacy(\"{name}\")"));
+        let open = Mark {
+            under: under.or(mark.under),
+            by: Source::Loop,
+        };
+
+        Open(with(|rig| rig.open.push(open)).is_some())
+    }
+
+    /// Шаг до исполнения: поток - в очередь обвязки, эффекты окна и отрисовки - в трассу;
+    /// `None` - шаг взят обвязкой.
+    pub(crate) fn pass(step: Stacked, mark: Mark) -> Option<Stacked> {
+        RIG.with_borrow_mut(|rig| {
+            let Some(rig) = rig.as_mut() else {
+                return Some(step);
+            };
+            let (kind, debug) = match &step {
+                Stacked::Effect(Effect::Spawn(name, ..)) => ("spawn", (*name).to_owned()),
+                Stacked::Effect(Effect::Window(op)) => ("window", format!("{op:?}")),
+                Stacked::Effect(Effect::Paint(op)) => ("paint", format!("{op:?}")),
+                _ => return Some(step),
+            };
+            let name = match kind {
+                "spawn" => debug.clone(),
+                _ => variant(&debug).to_owned(),
+            };
+            let at = rig.recording.then(|| {
+                rig.nodes.push(Node {
+                    parent: mark.under,
+                    by: mark.by,
+                    text: format!("{kind}({}, \"{name}\")", mark.by),
+                });
+                rig.nodes.len() - 1
+            });
+            match step {
+                Stacked::Effect(Effect::Spawn(name, job, _)) => {
+                    let Source::Part(part) = mark.by else {
+                        panic!("поток {name} без владельца");
+                    };
+                    rig.jobs.push_back((Job { part, name }, job));
+                    None
+                }
+                step => {
+                    if let Some(at) = at {
+                        let root = root(&rig.nodes, at);
+                        rig.ops.push((root, debug));
+                    }
+                    // Новое окно обвязка не открывает: запись в трассе - весь его след.
+                    let launch = matches!(
+                        step,
+                        Stacked::Effect(Effect::Window(effect::WindowOp::Launch { .. }))
+                    );
+                    (!launch).then_some(step)
+                }
+            }
+        })
+    }
+
+    fn root(nodes: &[Node], mut at: usize) -> usize {
+        while let Some(parent) = nodes[at].parent {
+            at = parent;
+        }
+
+        at
+    }
+
+    /// Имя варианта из записи `Debug`: `Open { .. }` -> `Open`.
+    fn variant(debug: &str) -> &str {
+        let end = debug
+            .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .unwrap_or(debug.len());
+
+        &debug[..end]
+    }
+
+    /// Запись `Debug` внутри внешнего варианта: `Texts(Open { .. })` -> `Open { .. }`.
+    fn inner(debug: &str) -> &str {
+        debug
+            .split_once('(')
+            .map_or(debug, |(_, rest)| rest.strip_suffix(')').unwrap_or(rest))
+    }
+
+    impl<C: Debug> Debug for Slot<C> {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            (**self).fmt(f)
+        }
+    }
+
+    impl<C: Listed> Slot<C> {
+        /// Доставка `kind` с записью `debug` пришла: взведённый на неё впрыск сработает в
+        /// следующем `attempt`.
+        pub(crate) fn arrive(&mut self, kind: Kind, debug: impl FnOnce() -> String) {
+            if (self.trap.as_ref()).is_some_and(|trap| trap.matches(kind, &debug())) {
+                self.trap = None;
+                self.sprung = true;
+                sprung(C::PART);
+            }
+        }
+    }
+
+    /// Компонент `C` в списке `Parts`: чтение для обвязки (`Harness::view`).
+    pub(crate) trait Has<C> {
+        fn part(&self) -> &C;
+    }
+
+    /// Обстановка сценария: строится до первого события, записей в трассе не даёт.
+    pub(crate) struct Scene {
+        files: Option<Vec<(String, String)>>,
+        git: bool,
+        tools: Option<Vec<String>>,
+        settings: Option<String>,
+        open: Vec<String>,
+        edited: Vec<(String, String)>,
+        placements: Vec<(String, Placement)>,
+        session: String,
+    }
+
+    impl Scene {
+        /// Окно 1280x800, масштаб 1, часы в начале, без проекта.
+        pub fn new() -> Self {
+            Scene {
+                files: None,
+                git: false,
+                tools: None,
+                settings: None,
+                open: Vec::new(),
+                edited: Vec::new(),
+                placements: Vec::new(),
+                session: String::new(),
+            }
+        }
+
+        /// Временный каталог с файлами (путь от корня, текст); корень открыт проектом.
+        pub fn project(mut self, files: &[(&str, &str)]) -> Self {
+            let files = files
+                .iter()
+                .map(|(path, text)| (path.to_string(), text.to_string()));
+            self.files = Some(files.collect());
+            self
+        }
+
+        /// `git init` и один коммит в корне.
+        pub fn git(mut self) -> Self {
+            self.git = true;
+            self
+        }
+
+        /// Программы, которые есть (git, claude, распаковщики); остальных нет.
+        pub fn tools(mut self, present: &[&str]) -> Self {
+            self.tools = Some(present.iter().map(|name| name.to_string()).collect());
+            self
+        }
+
+        /// Текст файла настроек.
+        pub fn settings(mut self, text: &str) -> Self {
+            self.settings = Some(text.to_owned());
+            self
+        }
+
+        /// Файл проекта открыт и показан.
+        pub fn open(mut self, path: &str) -> Self {
+            self.open.push(path.to_owned());
+            self
+        }
+
+        /// Открытый файл правлен до текста `text`, не записан.
+        pub fn edited(mut self, path: &str, text: &str) -> Self {
+            self.edited.push((path.to_owned(), text.to_owned()));
+            self
+        }
+
+        /// Место прошлого закрытия файла у `Session`.
+        pub fn placement(mut self, path: &str, placement: Placement) -> Self {
+            self.placements.push((path.to_owned(), placement));
+            self
+        }
+
+        /// Прошлый сеанс проекта: текст его файла (`tab <проект>/a.txt`, `place ..`); `<проект>` -
+        /// корень.
+        pub fn session(mut self, text: &str) -> Self {
+            self.session = text.to_owned();
+            self
+        }
+
+        pub fn build(self, order: Order) -> Harness {
+            // Потоки старого пути (`guard::spawn` мимо `Fx`) в прогоне не идут.
+            crate::infra::guard::dry::start();
+            pepe_core::local_revisions(REVISIONS);
+            let settings = self
+                .settings
+                .as_deref()
+                .map_or_else(Settings::default, |text| {
+                    let (settings, problems) = settings::parse(text);
+                    assert!(problems.is_empty(), "настройки обстановки: {problems:?}");
+                    settings
+                });
+            let servers = crate::lsp::registry::entries(&settings.servers);
+            let (sender, events) = mpsc::channel();
+            let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
+            let mut harness = Harness {
+                app: App::new(settings, proxy),
+                rig: Some(Rig {
+                    order: Order::Forward,
+                    now: start(),
+                    recording: false,
+                    nodes: Vec::new(),
+                    open: Vec::new(),
+                    reply: None,
+                    jobs: VecDeque::new(),
+                    ops: Vec::new(),
+                    armed: Vec::new(),
+                    parts: Vec::new(),
+                }),
+                project: None,
+                events,
+                ended: false,
+            };
+            let parts = (harness.app.parts.all().into_iter())
+                .map(|part| (format!("{:?}", part.part()), part.part()))
+                .collect();
+            harness.rig.as_mut().expect("прогон").parts = parts;
+            harness.stage(self, &servers);
+            harness.run_all();
+            let rig = harness.rig.as_mut().expect("прогон");
+            (rig.order, rig.recording) = (order, true);
+
+            harness
+        }
+    }
+
+    /// Прогон сценария: внешние события - корни трассы.
+    pub(crate) struct Harness {
+        app: App,
+        rig: Option<Rig>,
+        project: Option<TempDir>,
+        /// Очередь событий окна: сюда пишет только старый путь мимо потоков.
+        events: mpsc::Receiver<Event>,
+        /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
+        ended: bool,
+    }
+
+    impl Harness {
+        /// Работа над окном с прогоном, видимым исполнителю.
+        fn active<R>(&mut self, work: impl FnOnce(&mut App) -> R) -> R {
+            let rig = self.rig.take();
+            RIG.with_borrow_mut(|active| *active = rig);
+            let done = work(&mut self.app);
+            self.rig = RIG.with_borrow_mut(Option::take);
+
+            done
+        }
+
+        fn rig(&self) -> &Rig {
+            self.rig.as_ref().expect("прогон")
+        }
+
+        /// Внешнее событие: корень `root` (`None` - корень даёт первый шаг), под ним - всё,
+        /// что вызвала работа `work` под границей паник цикла.
+        fn event(&mut self, root: Option<String>, work: impl FnOnce(&mut App)) {
+            assert!(!self.ended, "прогон кончился: окно закрыто");
+            self.active(|app| {
+                let under = root.and_then(|text| node(Mark::default(), Source::Loop, text));
+                let by = Source::Loop;
+                with(|rig| rig.open.push(Mark { under, by }));
+                app.boundary(work);
+                with(|rig| rig.open.pop());
+            });
+            self.ended = self.app.fuse.leaving();
+            if !self.ended {
+                self.pump();
+            }
+        }
+
+        /// События, которые старый путь послал в очередь окна сам: каждое - корень.
+        fn pump(&mut self) {
+            for _ in 0..LIMIT {
+                let Ok(event) = self.events.try_recv() else {
+                    return;
+                };
+                self.legacy_event(event);
+            }
+            panic!("очередь окна не пустеет");
+        }
+
+        fn legacy_event(&mut self, event: Event) {
+            let kind = match &event {
+                Event::File(_) => "File",
+                Event::Project(_) => "Project",
+                Event::Search(_) => "Search",
+                Event::Lang(_) => "Lang",
+                Event::Vcs(_) => "Vcs",
+                Event::View(_) => "View",
+                Event::Lsp(_) => "Lsp",
+                Event::Claude(_) => "Claude",
+                Event::Chrome(_) => "Chrome",
+                Event::Reply(_) => "Reply",
+            };
+            let root = format!("legacy(\"{kind}\")");
+            self.event(Some(root), |app| app.on_user_event(event));
+        }
+
+        /// Событие потока `job`: ответ породившему - корень `reply`, событие старого пути -
+        /// корень `legacy`.
+        fn reply(&mut self, job: &Job, event: Event) {
+            let Event::Reply(msg) = event else {
+                return self.legacy_event(event);
+            };
+            let debug = format!("{msg:?}");
+            let owner = self.rig().part(&debug);
+            assert_eq!(owner, job.part, "поток {} ответил не владельцу", job.name);
+            let root = format!("reply({:?}, \"{}\")", job.part, variant(inner(&debug)));
+            if let Some(rig) = &mut self.rig {
+                rig.reply = Some(debug);
+            }
+            // Ответ потока - сообщение владельцу (1.1), не событие ввода цикла.
+            self.event(Some(root), |app| app.send(msg));
+        }
+
+        /// Обстановка: всё молча, в порядке, не зависящем от вызовов `Scene`.
+        fn stage(&mut self, scene: Scene, servers: &[crate::lsp::registry::Entry]) {
+            if let Some(files) = &scene.files {
+                let dir = TempDir::new("scene");
+                for (path, text) in files {
+                    let path = dir.join(path);
+                    fs::create_dir_all(path.parent().expect("каталог")).expect("каталог");
+                    fs::write(&path, text).expect("файл обстановки");
+                }
+                if scene.git {
+                    init_git(&dir);
+                }
+                self.project = Some(dir);
+            }
+            let root = self.project.as_ref().map(|dir| dir.to_path_buf());
+            let at = |path: &str| {
+                root.as_ref()
+                    .expect("файл обстановки - в проекте")
+                    .join(path)
+            };
+            let text = match &root {
+                Some(root) => scene.session.replace(PROJECT, &root.display().to_string()),
+                None => scene.session.clone(),
+            };
+            let mut resume = session::resume(text.as_bytes());
+            for (path, placement) in scene.placements {
+                resume.places.push((at(&path), placement));
+            }
+            self.event(None, |app| {
+                if let Some(root) = &root {
+                    // Поток чтения корня и поток прошлого сеанса старого пути - их ответы.
+                    app.switch_project(root.clone());
+                    let entries = crate::files::files_panel::read(root).expect("корень");
+                    app.dir_listed(root.clone(), entries);
+                    let read = Event::Project(ProjectEvent::SessionRead(resume));
+                    app.on_user_event(read);
+                }
+                if let Some(present) = &scene.tools {
+                    app.environment_checked(environment(servers, present));
+                }
+            });
+            for path in &scene.open {
+                let path = at(path);
+                self.event(None, |app| {
+                    app.open_file(path.clone());
+                    // Поток открытия старого пути: отметка диска и прочитанный текст.
+                    let stamp = crate::files::save::stamp(&path);
+                    app.on_user_event(Event::File(FileEvent::StampRead(path.clone(), stamp)));
+                    let buffer = pepe_core::Buffer::open(&path)
+                        .map_err(|error| (path.clone(), format!("{}: {error}", path.display())));
+                    app.on_user_event(Event::File(FileEvent::Loaded(buffer)));
+                });
+            }
+            for (path, text) in scene.edited {
+                let path = at(&path);
+                self.event(None, |app| app.put_rescued(&path, text));
+            }
+        }
+
+        /// Путь файла проекта обстановки.
+        pub fn path(&self, relative: &str) -> PathBuf {
+            let dir = self.project.as_ref().expect("обстановка без проекта");
+
+            dir.join(relative)
+        }
+
+        // Внешние события.
+
+        /// Нажатие сочетания на раскладке US (`"Ctrl+S"`): старый путь клавиш.
+        pub fn key(&mut self, stroke: &str) {
+            let pressed = crate::keymap::pressed::press::pressed(stroke);
+            self.event(Some("legacy(\"клавиша\")".into()), |app| {
+                app.hide_nav_hint();
+                app.key(&pressed);
+            });
+        }
+
+        /// Подложенное сообщение от имени `from` (компонент или `Source::Loop`): корень
+        /// `to(from, X, "V")`.
+        pub fn send(&mut self, from: impl Into<Source>, msg: impl Into<Msg>) {
+            let (by, msg) = (from.into(), msg.into());
+            self.event(None, |app| {
+                let mark = Mark { under: None, by };
+                app.run(vec![(Stacked::Effect(Effect::To(msg)), mark)]);
+            });
+        }
+
+        /// Кадр в память: раскладка, отрисовка, указатель по новой карте - старый путь.
+        pub fn frame(&mut self) {
+            self.event(Some("legacy(\"кадр\")".into()), |app| {
+                let mut pixels = Vec::new();
+                app.arrange();
+                app.draw_to(&mut pixels).expect("кадр");
+                app.point();
+                app.update_cursor_icon();
+            });
+        }
+
+        // Потоки.
+
+        /// Запущенные и не исполненные потоки в порядке запуска.
+        pub fn jobs(&self) -> Vec<Job> {
+            self.rig().jobs.iter().map(|(job, _)| job.clone()).collect()
+        }
+
+        fn take(&mut self, part: Part, name: &str) -> (Job, effect::Job) {
+            let jobs = self.jobs();
+            let rig = self.rig.as_mut().expect("прогон");
+            let at = (rig.jobs.iter())
+                .position(|(job, _)| job.part == part && job.name == name)
+                .unwrap_or_else(|| panic!("нет потока {part:?} {name:?}: {jobs:?}"));
+
+            rig.jobs.remove(at).expect("поток")
+        }
+
+        /// Поток исполняется под границей паник потока; его события - по порядку отправки.
+        fn execute(job: effect::Job) -> Vec<Event> {
+            let (sender, events) = mpsc::channel();
+            let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
+            // Упавший поток отдаёт отказ сам, как в работе.
+            crate::infra::guard::catch(|| job.start(proxy));
+
+            events.try_iter().collect()
+        }
+
+        /// Исполнить поток сейчас: каждый его ответ - корень `reply(part, "V")`.
+        pub fn run(&mut self, part: Part, name: &str) {
+            let (job, work) = self.take(part, name);
+            for event in Self::execute(work) {
+                self.reply(&job, event);
+            }
+        }
+
+        /// Все потоки по порядку запуска, пока очередь не опустеет.
+        pub fn run_all(&mut self) {
+            for _ in 0..LIMIT {
+                let Some((job, _)) = self.rig().jobs.front() else {
+                    return;
+                };
+                let (part, name) = (job.part, job.name);
+                self.run(part, name);
+            }
+            panic!("потоки не кончаются");
+        }
+
+        /// Поток упал: корень `reply(part, "<вариант отказа>")`.
+        pub fn lose(&mut self, part: Part, name: &str) {
+            let (job, work) = self.take(part, name);
+            let lost = work
+                .lost()
+                .unwrap_or_else(|| panic!("у потока {name} нет отказа"));
+            self.reply(&job, Event::Reply(lost));
+        }
+
+        /// Исполнить поток, ответы отложить.
+        pub fn hold(&mut self, part: Part, name: &str) -> Held {
+            let (job, work) = self.take(part, name);
+
+            Held {
+                job,
+                events: Self::execute(work),
+            }
+        }
+
+        /// Доставить отложенные ответы: корни `reply(..)`.
+        pub fn deliver(&mut self, held: Held) {
+            for event in held.events {
+                self.reply(&held.job, event);
+            }
+        }
+
+        /// Ответ после ухода цели: доставлен и отброшен - сводка всех компонентов та же.
+        pub fn late_reply(&mut self, held: Held) {
+            let before = self.summary();
+            self.deliver(held);
+            let after = self.summary();
+            let changed = difference(&before, &after);
+            assert!(
+                after == before,
+                "поздний ответ изменил состояние: {changed}"
+            );
+        }
+
+        // Часы.
+
+        /// `Cx.now += by`; сработавшие сроки - корни `deadline(A, "имя")` по (время, `Part`).
+        pub fn advance(&mut self, by: Duration) {
+            let end = self.rig().now + by;
+            for _ in 0..LIMIT {
+                let next = self.active(|app| {
+                    (app.parts.all().into_iter())
+                        .filter_map(|part| part.next_deadline().map(|(at, _)| at))
+                        .filter(|at| *at <= end)
+                        .min()
+                });
+                let Some(at) = next else {
+                    self.rig.as_mut().expect("прогон").now = end;
+                    return;
+                };
+                let rig = self.rig.as_mut().expect("прогон");
+                rig.now = rig.now.max(at);
+                let now = rig.now;
+                self.active(|app| {
+                    app.boundary(|app| {
+                        app.deadlines(now);
+                    })
+                });
+                self.pump();
+            }
+            panic!("сроки не кончаются");
+        }
+
+        // Паника.
+
+        /// Следующая доставка `at` компоненту `part` падает внутри его границы паник; один раз.
+        pub fn panic_in(&mut self, part: Part, at: Step) {
+            let rig = self.rig.as_mut().expect("прогон");
+            rig.armed.retain(|(armed, _)| *armed != part);
+            rig.armed.push((part, at.clone()));
+            self.app.parts.get(part).arm(at);
+        }
+
+        // Проверка.
+
+        /// Трасса целиком и точно (3.12); дети факта - в порядке `Part`.
+        pub fn expect_trace(&self, trace: &str) {
+            self.fired();
+            let (have, want) = (self.trace(), indented(trace));
+            assert!(
+                have == want,
+                "трасса другая: ожидалась {want:?}, записана {have:?}"
+            );
+        }
+
+        /// Впрыски сработали.
+        fn fired(&self) {
+            let armed = &self.rig().armed;
+            assert!(armed.is_empty(), "впрыск не сработал: {armed:?}");
+        }
+
+        /// Трасса текстом: вложенный список, отступ 2 пробела, каноническая запись.
+        pub fn trace(&self) -> String {
+            render(&self.rig().nodes)
+        }
+
+        /// `Debug` всех компонентов; пути проекта, моменты времени и порядок множеств и
+        /// словарей приведены к одному виду.
+        pub fn summary(&self) -> String {
+            let mut text = format!("{:#?}", self.app.parts);
+            if let Some(dir) = &self.project {
+                text = text.replace(&dir.display().to_string(), PROJECT);
+            }
+
+            canonical(&text)
+        }
+
+        /// Копии `(path, revision, dirty)` у держателей совпадают с текстами владельца.
+        pub fn copies_agree(&self) {
+            let summary = self.summary();
+            let parts = fields(&summary);
+            let truth = (parts.iter())
+                .filter(|(name, _)| *name == OWNER.0)
+                .flat_map(|(_, text)| copies(text, OWNER.1))
+                .collect::<Vec<_>>();
+            for (name, text) in parts.iter().filter(|(name, _)| *name != OWNER.0) {
+                for copy in copies(text, "Doc") {
+                    assert!(
+                        truth.contains(&copy),
+                        "копия {copy:?} у {name} не совпала с текстами {truth:?}"
+                    );
+                }
+            }
+        }
+
+        /// Компонент - только методы его `view.rs` (К6).
+        pub fn view<C>(&self) -> &C
+        where
+            Parts: Has<C>,
+        {
+            self.app.parts.part()
+        }
+
+        /// Эффекты окна и отрисовки за каждое внешнее событие, как мультимножество.
+        fn ops(&self) -> Vec<Vec<String>> {
+            let rig = self.rig();
+            let roots: Vec<usize> = (0..rig.nodes.len())
+                .filter(|&at| rig.nodes[at].parent.is_none())
+                .collect();
+
+            (roots.iter())
+                .map(|root| {
+                    let mut ops: Vec<String> = (rig.ops.iter())
+                        .filter(|(at, _)| at == root)
+                        .map(|(_, op)| op.clone())
+                        .collect();
+                    ops.sort();
+                    ops
+                })
+                .collect()
+        }
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            if !std::thread::panicking() && self.rig.is_some() {
+                self.fired();
+            }
+        }
+    }
+
+    /// Владелец текстов и вид его записи текста в сводке.
+    const OWNER: (&str, &str) = ("tabs", "Editor");
+
+    /// Сводка по компонентам: имя поля `Parts` и его запись.
+    fn fields(summary: &str) -> Vec<(&str, String)> {
+        let mut out: Vec<(&str, String)> = Vec::new();
+        for line in summary.lines() {
+            let field = line
+                .strip_prefix("    ")
+                .filter(|rest| !rest.starts_with(' '))
+                .and_then(|rest| rest.split_once(": "));
+            match (field, out.last_mut()) {
+                (Some((name, _)), _) => out.push((name, format!("{line}\n"))),
+                (None, Some((_, text))) => text.push_str(&format!("{line}\n")),
+                (None, None) => {}
+            }
+        }
+
+        out
+    }
+
+    /// Копии текстов в записи компонента: `(path, revision, dirty)` каждой записи `kind {`.
+    fn copies(text: &str, kind: &str) -> Vec<(String, String, String)> {
+        let lines: Vec<&str> = text.lines().collect();
+        let mut out = Vec::new();
+        for (at, line) in lines.iter().enumerate() {
+            let head = line.trim_start();
+            if !(head == format!("{kind} {{") || head.ends_with(&format!(": {kind} {{"))) {
+                continue;
+            }
+            let depth = line.len() - head.len() + 4;
+            let field = |name: &str| {
+                (lines[at + 1..].iter())
+                    .take_while(|line| line.len() - line.trim_start().len() >= depth)
+                    .filter(|line| line.len() - line.trim_start().len() == depth)
+                    .find_map(|line| line.trim().strip_prefix(&format!("{name}: ")))
+                    .map(|value| value.trim_end_matches(',').to_owned())
+                    .unwrap_or_default()
+            };
+            out.push((field("path"), field("revision"), field("dirty")));
+        }
+
+        out
+    }
+
+    /// Трасса деревом: корни по порядку, дети факта сгруппированы по получателю в порядке
+    /// `Part`; срок без записей - не корень.
+    fn render(nodes: &[Node]) -> String {
+        let mut children: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+        let mut roots = Vec::new();
+        for (at, node) in nodes.iter().enumerate() {
+            match node.parent {
+                Some(parent) => children[parent].push(at),
+                None => roots.push(at),
+            }
+        }
+        for (at, node) in nodes.iter().enumerate() {
+            if node.text.starts_with("fact(") {
+                children[at].sort_by_key(|&child| nodes[child].by);
+            }
+        }
+        let mut out = String::new();
+        let mut stack: Vec<(usize, usize)> = roots
+            .into_iter()
+            .rev()
+            .filter(|&at| !(nodes[at].text.starts_with("deadline(") && children[at].is_empty()))
+            .map(|at| (at, 0))
+            .collect();
+        while let Some((at, depth)) = stack.pop() {
+            out.push_str(&format!("{}- {}\n", "  ".repeat(depth), nodes[at].text));
+            stack.extend(children[at].iter().rev().map(|&child| (child, depth + 1)));
+        }
+
+        out
+    }
+
+    /// Трасса протокола: строки списка без общего отступа и пустых строк.
+    fn indented(trace: &str) -> String {
+        let lines: Vec<&str> = trace
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let common = (lines.iter())
+            .map(|line| line.len() - line.trim_start().len())
+            .min()
+            .unwrap_or(0);
+
+        lines
+            .iter()
+            .map(|line| format!("{}\n", line[common..].trim_end()))
+            .collect()
+    }
+
+    /// Запись `{:#?}` одного вида при любом порядке словарей и множеств и любых моментах
+    /// времени: записи словаря и множества упорядочены, секунды и наносекунды скрыты.
+    fn canonical(text: &str) -> String {
+        let lines: Vec<String> = (text.lines())
+            .map(|line| match line.trim_start().split_once(": ") {
+                Some(("tv_sec" | "tv_nsec", _)) => {
+                    let (head, _) = line.split_once(": ").expect("поле");
+                    format!("{head}: _,")
+                }
+                _ => line.to_owned(),
+            })
+            .collect();
+        let (entries, _) = entries(&lines, 0, 0);
+
+        entries.concat()
+    }
+
+    /// Записи с отступом `indent` от строки `at`: каждая - строка и её вложенные строки до
+    /// закрывающей; конец - строка с меньшим отступом.
+    fn entries(lines: &[String], mut at: usize, indent: usize) -> (Vec<String>, usize) {
+        let mut out = Vec::new();
+        while at < lines.len() {
+            let line = &lines[at];
+            let own = line.len() - line.trim_start().len();
+            if own < indent {
+                break;
+            }
+            let head = line.trim();
+            at += 1;
+            let mut entry = format!("{line}\n");
+            if head.ends_with('{') || head.ends_with('[') || head.ends_with('(') {
+                let (mut inner, next) = entries(lines, at, own + 4);
+                let unordered = head == "{" || head.ends_with(": {");
+                if unordered {
+                    inner.sort();
+                }
+                entry.extend(inner);
+                at = next;
+                if let Some(close) = lines.get(at) {
+                    entry.push_str(&format!("{close}\n"));
+                    at += 1;
+                }
+            }
+            out.push(entry);
+        }
+
+        (out, at)
+    }
+
+    /// Первая разная строка двух сводок с её местом.
+    fn difference(one: &str, other: &str) -> String {
+        let (one, other): (Vec<&str>, Vec<&str>) = (one.lines().collect(), other.lines().collect());
+        let at = (0..one.len().max(other.len()))
+            .find(|&at| one.get(at) != other.get(at))
+            .unwrap_or(0);
+        let path: Vec<&str> = (one[..at.min(one.len())].iter())
+            .filter(|line| line.trim_end().ends_with('{') || line.trim_end().ends_with('['))
+            .map(|line| line.trim())
+            .collect();
+
+        format!(
+            "строка {at} ({}): прямой {:?}, обратный {:?}",
+            path.join(" "),
+            one.get(at),
+            other.get(at)
+        )
+    }
+
+    /// `git init` и коммит всех файлов каталога.
+    fn init_git(dir: &Path) {
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .expect("git");
+            assert!(done.status.success(), "git {args:?}: {done:?}");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "обстановка"]);
+    }
+
+    /// Проверка окружения, где есть только программы `present`.
+    fn environment(
+        servers: &[crate::lsp::registry::Entry],
+        present: &[String],
+    ) -> Vec<crate::platform::environment::Requirement> {
+        let look = |name: &str| {
+            (present.iter().any(|program| program == name))
+                .then(|| PathBuf::from("/usr/bin").join(name))
+        };
+        let grammar = |_: &Path| true;
+
+        crate::platform::environment::check_environment(
+            "claude",
+            servers,
+            look,
+            grammar,
+            Path::new("/pepe-scene"),
+        )
+    }
+
+    /// Два прохода сценария - прямой и обратный порядок получателей фактов - совпали (3.12):
+    /// трасса, сводка, эффекты окна по событиям. Итог - прямой проход.
+    pub(crate) fn both(
+        chain: &str,
+        scene: impl Fn(Scene) -> Scene,
+        steps: impl Fn(&mut Harness),
+    ) -> Harness {
+        let pass = |order| {
+            let mut harness = scene(Scene::new()).build(order);
+            steps(&mut harness);
+            harness
+        };
+        let (forward, reverse) = (pass(Order::Forward), pass(Order::Reverse));
+        let (trace, other) = (forward.trace(), reverse.trace());
+        assert!(
+            trace == other,
+            "{chain}: трассы порядков разошлись: прямой {trace:?}, обратный {other:?}"
+        );
+        let (summary, other) = (forward.summary(), reverse.summary());
+        assert!(
+            summary == other,
+            "{chain}: сводки порядков разошлись: {}",
+            difference(&summary, &other)
+        );
+        assert_eq!(
+            forward.ops(),
+            reverse.ops(),
+            "{chain}: эффекты окна порядков разошлись"
+        );
+
+        forward
+    }
+
+    /// `scenario!(C1, scene: |s| .., steps: |h| ..)`: сценарий цепочки в обоих порядках,
+    /// сравнение 3.12; итог - прямой проход для `expect_trace`.
+    macro_rules! scenario {
+        ($chain:ident, scene: $scene:expr, steps: $steps:expr $(,)?) => {
+            $crate::app::harness::both(stringify!($chain), $scene, $steps)
+        };
+    }
+    pub(crate) use scenario;
+
+    /// Подложенные компоненты: сама обвязка проверяется на их сообщениях, фактах и сроках.
+    pub(crate) mod probe {
+        use std::{
+            collections::BTreeSet,
+            path::PathBuf,
+            time::{Duration, Instant},
+        };
+
+        use crate::app::ask::{Message, Never, Ticket};
+        use crate::app::{Answer, Component, Cx, Fact, Fx, Layers, Part, WindowOp};
+
+        /// Пишет эффекты по командам сценария.
+        #[derive(Debug, Default)]
+        pub(crate) struct Probe {
+            pub(crate) loaded: Vec<u32>,
+            waiting: bool,
+            due: Option<(Instant, &'static str)>,
+            /// Копии текстов, как у держателя.
+            copies: Vec<Doc>,
+        }
+
+        /// Копия текста держателя.
+        #[derive(Debug)]
+        #[expect(dead_code, reason = "копию читает сводка")]
+        struct Doc {
+            path: PathBuf,
+            revision: u64,
+            dirty: bool,
+        }
+
+        #[derive(Debug)]
+        pub(crate) enum ProbeMsg {
+            /// Записи `Echo` по порядку, затем `Tally`.
+            Fan(Vec<&'static str>),
+            /// Факт о себе всем.
+            Shout,
+            /// Поток "чтение пробы" с ответом `Loaded(n)`, отказ - `Lost`.
+            Load(u32),
+            Loaded(u32),
+            Lost,
+            /// Ответ потока больше не нужен.
+            Forget,
+            /// Срок `name` через `ms`; срок "мигание" даёт только кадр.
+            Wait(u64, &'static str),
+            Title(&'static str),
+            /// Закрыть окно.
+            Exit,
+            /// Мост, который пишет `Echo` старым путём.
+            Bridge,
+            /// Копия текста.
+            Copy(PathBuf, u64, bool),
+        }
+
+        impl Message for ProbeMsg {
+            fn answered(_: Ticket, _: Answer) -> Option<Self> {
+                None
+            }
+        }
+
+        impl Component for Probe {
+            const PART: Part = Part::Probe;
+            type Msg = ProbeMsg;
+            type Answer = Never;
+
+            fn handle(&mut self, msg: ProbeMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+                match msg {
+                    ProbeMsg::Fan(notes) => {
+                        for note in notes {
+                            fx.to(EchoMsg::Note(note));
+                        }
+                        fx.to(TallyMsg::Heard("fan"));
+                    }
+                    ProbeMsg::Shout => fx.fact(Fact::Reset(Part::Probe)),
+                    ProbeMsg::Load(n) => {
+                        self.waiting = true;
+                        let job = move || ProbeMsg::Loaded(n);
+                        fx.background("чтение пробы", job, ProbeMsg::Lost);
+                    }
+                    ProbeMsg::Loaded(n) if self.waiting => {
+                        self.loaded.push(n);
+                        fx.to(EchoMsg::Note("прочитано"));
+                    }
+                    ProbeMsg::Loaded(_) => {}
+                    ProbeMsg::Lost => fx.to(EchoMsg::Note("отказ")),
+                    ProbeMsg::Forget => self.waiting = false,
+                    ProbeMsg::Wait(ms, name) => {
+                        self.due = Some((cx.now + Duration::from_millis(ms), name));
+                    }
+                    ProbeMsg::Title(title) => fx.window(WindowOp::Title(title.into())),
+                    ProbeMsg::Exit => fx.window(WindowOp::Exit),
+                    ProbeMsg::Bridge => {
+                        // мост: Т23
+                        fx.legacy("проба моста", |app| {
+                            app.send(EchoMsg::Note("мост"))
+                        });
+                    }
+                    ProbeMsg::Copy(path, revision, dirty) => self.copies.push(Doc {
+                        path,
+                        revision,
+                        dirty,
+                    }),
+                }
+            }
+
+            fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
+
+            fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+                self.due
+            }
+
+            fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
+                match self.due.take() {
+                    Some((_, "мигание")) => fx.redraw(),
+                    Some((_, name)) => fx.to(EchoMsg::Note(name)),
+                    None => {}
+                }
+            }
+
+            fn layers(&self) -> Layers {
+                Layers::default()
+            }
+
+            fn waits_on(&self, _: Part) -> bool {
+                false
+            }
+
+            fn reset_after_panic(&mut self) {
+                self.due = None;
+            }
+
+            fn replay(&self, _: &mut Fx<Self>) {}
+        }
+
+        /// Записи по порядку; на факт о `Probe` пишет `Tally`.
+        #[derive(Debug, Default)]
+        pub(crate) struct Echo {
+            pub(crate) notes: Vec<&'static str>,
+            due: Option<Instant>,
+        }
+
+        #[derive(Debug)]
+        pub(crate) enum EchoMsg {
+            Note(&'static str),
+            /// Срок "эхо" через `ms`.
+            Wait(u64),
+        }
+
+        impl Message for EchoMsg {
+            fn answered(_: Ticket, _: Answer) -> Option<Self> {
+                None
+            }
+        }
+
+        impl Component for Echo {
+            const PART: Part = Part::Echo;
+            type Msg = EchoMsg;
+            type Answer = Never;
+
+            fn handle(&mut self, msg: EchoMsg, cx: &mut Cx, _: &mut Fx<Self>) {
+                match msg {
+                    EchoMsg::Note(note) => self.notes.push(note),
+                    EchoMsg::Wait(ms) => self.due = Some(cx.now + Duration::from_millis(ms)),
+                }
+            }
+
+            fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+                if let Fact::Reset(Part::Probe) = fact {
+                    fx.to(TallyMsg::Heard("echo"));
+                }
+            }
+
+            fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+                self.due.map(|at| (at, "эхо"))
+            }
+
+            fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
+                self.due = None;
+                fx.to(TallyMsg::Heard("эхо"));
+            }
+
+            fn layers(&self) -> Layers {
+                Layers::default()
+            }
+
+            fn waits_on(&self, _: Part) -> bool {
+                false
+            }
+
+            fn reset_after_panic(&mut self) {
+                self.due = None;
+            }
+
+            fn replay(&self, _: &mut Fx<Self>) {}
+        }
+
+        /// Кто что слышал: множеством или, после `Ordered`, по порядку прихода.
+        #[derive(Debug, Default)]
+        pub(crate) struct Tally {
+            heard: BTreeSet<&'static str>,
+            ordered: Option<Vec<&'static str>>,
+        }
+
+        #[derive(Debug)]
+        pub(crate) enum TallyMsg {
+            Heard(&'static str),
+            Ordered,
+        }
+
+        impl Message for TallyMsg {
+            fn answered(_: Ticket, _: Answer) -> Option<Self> {
+                None
+            }
+        }
+
+        impl Component for Tally {
+            const PART: Part = Part::Tally;
+            type Msg = TallyMsg;
+            type Answer = Never;
+
+            fn handle(&mut self, msg: TallyMsg, _: &mut Cx, _: &mut Fx<Self>) {
+                match msg {
+                    TallyMsg::Heard(name) => {
+                        self.heard.insert(name);
+                        if let Some(ordered) = &mut self.ordered {
+                            ordered.push(name);
+                        }
+                    }
+                    TallyMsg::Ordered => self.ordered = Some(Vec::new()),
+                }
+            }
+
+            fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+                if let Fact::Reset(Part::Probe) = fact {
+                    fx.to(TallyMsg::Heard("tally"));
+                }
+            }
+
+            fn next_deadline(&self) -> Option<(Instant, &'static str)> {
+                None
+            }
+
+            fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
+
+            fn layers(&self) -> Layers {
+                Layers::default()
+            }
+
+            fn waits_on(&self, _: Part) -> bool {
+                false
+            }
+
+            fn reset_after_panic(&mut self) {}
+
+            fn replay(&self, _: &mut Fx<Self>) {}
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::time::Duration;
+
+        use super::probe::{Echo, EchoMsg, Probe, ProbeMsg, TallyMsg};
+        use super::{Order, Scene, Source, Step, canonical, copies};
+        use crate::app::Part;
+        use crate::editor::Tabs;
+
+        fn bare() -> super::Harness {
+            Scene::new().build(Order::Forward)
+        }
+
+        const FAN: &str = r#"
+            - to(Цикл, Probe, "Fan")
+              - to(Probe, Echo, "Note")
+              - to(Probe, Echo, "Note")
+              - to(Probe, Tally, "Heard")
+        "#;
+
+        #[test]
+        fn message_from_the_loop_is_a_root_and_its_effects_are_children_in_order() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a", "b"]));
+            h.expect_trace(FAN);
+            assert_eq!(h.view::<Echo>().notes, ["a", "b"]);
+        }
+
+        #[test]
+        #[should_panic(expected = "трасса другая")]
+        fn trace_with_an_extra_entry_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a"]));
+            h.expect_trace(FAN);
+        }
+
+        #[test]
+        #[should_panic(expected = "трасса другая")]
+        fn trace_with_a_missing_entry_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a", "b", "c"]));
+            h.expect_trace(FAN);
+        }
+
+        #[test]
+        #[should_panic(expected = "трасса другая")]
+        fn trace_with_another_order_within_a_handler_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a", "b"]));
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Fan")
+                  - to(Probe, Echo, "Note")
+                  - to(Probe, Tally, "Heard")
+                  - to(Probe, Echo, "Note")
+                "#,
+            );
+        }
+
+        /// Сообщение от имени компонента и факт: дети факта - по получателю в порядке `Part`.
+        const SHOUT: &str = r#"
+            - to(Echo, Probe, "Shout")
+              - fact(Probe, "Reset")
+                - to(Echo, Tally, "Heard")
+                - to(Tally, Tally, "Heard")
+        "#;
+
+        #[test]
+        fn fact_children_are_grouped_by_recipient_and_both_orders_agree() {
+            let h = super::scenario!(
+                C0,
+                scene: |s| s,
+                steps: |h| h.send(Part::Echo, ProbeMsg::Shout),
+            );
+            h.expect_trace(SHOUT);
+        }
+
+        #[test]
+        #[should_panic(expected = "сводки порядков разошлись")]
+        fn two_orders_with_different_summaries_fail() {
+            super::scenario!(
+                C0,
+                scene: |s| s,
+                steps: |h| {
+                    h.send(Source::Loop, TallyMsg::Ordered);
+                    h.send(Part::Echo, ProbeMsg::Shout);
+                },
+            );
+        }
+
+        #[test]
+        fn thread_waits_in_the_queue_and_its_reply_is_a_root() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Load(7));
+            let job = super::Job {
+                part: Part::Probe,
+                name: "чтение пробы",
+            };
+            assert_eq!(h.jobs(), [job]);
+            assert!(h.view::<Probe>().loaded.is_empty());
+            h.run(Part::Probe, "чтение пробы");
+            assert!(h.jobs().is_empty());
+            assert_eq!(h.view::<Probe>().loaded, [7]);
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Load")
+                  - spawn(Probe, "чтение пробы")
+                - reply(Probe, "Loaded")
+                  - to(Probe, Echo, "Note")
+                "#,
+            );
+        }
+
+        #[test]
+        fn lost_thread_answers_with_its_lost_message() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Load(7));
+            h.lose(Part::Probe, "чтение пробы");
+            assert!(h.view::<Probe>().loaded.is_empty());
+            assert_eq!(h.view::<Echo>().notes, ["отказ"]);
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Load")
+                  - spawn(Probe, "чтение пробы")
+                - reply(Probe, "Lost")
+                  - to(Probe, Echo, "Note")
+                "#,
+            );
+        }
+
+        #[test]
+        fn late_reply_after_the_wait_is_dropped() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Load(7));
+            let held = h.hold(Part::Probe, "чтение пробы");
+            h.send(Source::Loop, ProbeMsg::Forget);
+            h.late_reply(held);
+            assert!(h.view::<Probe>().loaded.is_empty());
+        }
+
+        #[test]
+        #[should_panic(expected = "поздний ответ изменил состояние")]
+        fn late_reply_that_changes_state_fails() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Load(7));
+            let held = h.hold(Part::Probe, "чтение пробы");
+            h.late_reply(held);
+        }
+
+        #[test]
+        fn deadlines_fire_by_time_then_part_and_redraw_only_ones_leave_no_root() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Wait(300, "проба"));
+            h.send(Source::Loop, EchoMsg::Wait(100));
+            h.advance(Duration::from_millis(50));
+            h.send(Source::Loop, ProbeMsg::Wait(10, "мигание"));
+            h.advance(Duration::from_secs(1));
+            h.send(Source::Loop, ProbeMsg::Wait(500, "проба"));
+            h.advance(Duration::from_millis(499));
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Wait")
+                - to(Цикл, Echo, "Wait")
+                - to(Цикл, Probe, "Wait")
+                - deadline(Echo, "эхо")
+                  - to(Echo, Tally, "Heard")
+                - to(Цикл, Probe, "Wait")
+                "#,
+            );
+            h.advance(Duration::from_millis(1));
+            assert_eq!(h.view::<Echo>().notes, ["проба"]);
+        }
+
+        #[test]
+        fn panic_in_a_message_resets_the_part_and_the_rest_of_the_stack_goes_on() {
+            let mut h = bare();
+            h.panic_in(Part::Echo, Step::Msg("Note"));
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a", "b"]));
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Fan")
+                  - to(Probe, Echo, "Note")
+                    - panic(Echo)
+                      - fact(Исполнитель, "Reset")
+                  - to(Probe, Echo, "Note")
+                  - to(Probe, Tally, "Heard")
+                "#,
+            );
+            assert_eq!(h.view::<Echo>().notes, ["b"]);
+        }
+
+        #[test]
+        fn panic_in_a_fact_resets_the_part_before_the_consequences() {
+            let h = super::scenario!(
+                C0,
+                scene: |s| s,
+                steps: |h| {
+                    h.panic_in(Part::Tally, Step::Fact("Reset"));
+                    h.send(Source::Loop, ProbeMsg::Shout);
+                },
+            );
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Shout")
+                  - fact(Probe, "Reset")
+                    - to(Echo, Tally, "Heard")
+                    - panic(Tally)
+                      - fact(Исполнитель, "Reset")
+                "#,
+            );
+        }
+
+        #[test]
+        fn panic_in_a_deadline_is_under_its_root() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Wait(10, "проба"));
+            h.panic_in(Part::Probe, Step::Deadline("проба"));
+            h.advance(Duration::from_millis(10));
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Wait")
+                - deadline(Probe, "проба")
+                  - panic(Probe)
+                    - fact(Исполнитель, "Reset")
+                      - to(Echo, Tally, "Heard")
+                      - to(Tally, Tally, "Heard")
+                "#,
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "впрыск не сработал")]
+        fn panic_in_a_variant_never_delivered_fails() {
+            let mut h = bare();
+            h.panic_in(Part::Echo, Step::Msg("Wait"));
+            h.send(Source::Loop, ProbeMsg::Fan(vec!["a"]));
+            h.trace();
+            h.summary();
+        }
+
+        #[test]
+        fn bridge_is_a_legacy_entry_with_what_it_did_under_it() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Bridge);
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Bridge")
+                  - legacy("проба моста")
+                    - to(Цикл, Echo, "Note")
+                "#,
+            );
+        }
+
+        #[test]
+        fn window_effects_are_entries_and_agree_in_both_orders() {
+            let h = super::scenario!(
+                C0,
+                scene: |s| s,
+                steps: |h| h.send(Source::Loop, ProbeMsg::Title("заголовок")),
+            );
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Title")
+                  - window(Probe, "Title")
+                "#,
+            );
+        }
+
+        #[test]
+        #[should_panic(expected = "прогон кончился")]
+        fn exit_is_an_entry_and_ends_the_run() {
+            let mut h = bare();
+            h.send(Source::Loop, ProbeMsg::Exit);
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Exit")
+                  - window(Probe, "Exit")
+                "#,
+            );
+            h.send(Source::Loop, ProbeMsg::Forget);
+        }
+
+        #[test]
+        fn scene_opens_and_edits_files_without_entries_and_copies_are_checked() {
+            let h = super::scenario!(
+                C0,
+                scene: |s| s
+                    .project(&[("a.txt", "один"), ("src/b.rs", "fn b() {}")])
+                    .git()
+                    .open("a.txt")
+                    .edited("a.txt", "два"),
+                steps: |h| h.send(Source::Loop, ProbeMsg::Fan(vec![])),
+            );
+            h.expect_trace(
+                r#"
+                - to(Цикл, Probe, "Fan")
+                  - to(Probe, Tally, "Heard")
+                "#,
+            );
+            let tabs = h.view::<Tabs>();
+            let shown = tabs.shown().expect("показан");
+            assert!(shown.is_dirty());
+            assert_eq!(shown.buffer().path(), h.path("a.txt"));
+            let revision = shown.buffer().revision();
+            let mut h = h;
+            h.send(
+                Source::Loop,
+                ProbeMsg::Copy(h.path("a.txt"), revision, true),
+            );
+            h.copies_agree();
+        }
+
+        #[test]
+        #[should_panic(expected = "копия")]
+        fn stale_copy_fails() {
+            let mut h = Scene::new()
+                .project(&[("a.txt", "один")])
+                .open("a.txt")
+                .build(Order::Forward);
+            let path = h.path("a.txt");
+            h.send(Source::Loop, ProbeMsg::Copy(path, 1, false));
+            h.copies_agree();
+        }
+
+        #[test]
+        fn scene_reads_the_session_with_places() {
+            let place = "place 0.0-1.2;0.0;0;0; <проект>/a.txt";
+            let h = Scene::new()
+                .project(&[("a.txt", "один\nдва")])
+                .session(place)
+                .build(Order::Forward);
+            let session = h.view::<crate::project::session::Session>();
+            assert!(session.placement(&h.path("a.txt")).is_some());
+        }
+
+        #[test]
+        fn scene_places_a_closed_file_and_checks_the_tools() {
+            let (_, placement) = crate::project::places::places(b"place 1.0-1.2;0.0;0;0; /a")
+                .pop()
+                .expect("место");
+            let h = Scene::new()
+                .settings(crate::chrome::settings::TEMPLATE)
+                .tools(&["git"])
+                .project(&[("a.txt", "один\nдва")])
+                .placement("a.txt", placement)
+                .build(Order::Forward);
+            let session = h.view::<crate::project::session::Session>();
+            assert!(session.placement(&h.path("a.txt")).is_some());
+            let chrome = h.view::<crate::chrome::Chrome>();
+            assert_eq!(chrome.lacks("git"), Some(false));
+            assert_eq!(chrome.lacks("claude"), Some(true));
+        }
+
+        #[test]
+        fn key_and_frame_go_the_old_way_under_their_roots() {
+            let mut h = Scene::new()
+                .project(&[("a.txt", "один")])
+                .open("a.txt")
+                .build(Order::Forward);
+            h.frame();
+            h.key("Ctrl+Shift+F12");
+            let trace = h.trace();
+            assert!(trace.starts_with("- legacy(\"кадр\")\n"), "{trace}");
+            assert!(trace.contains("- legacy(\"клавиша\")\n"), "{trace}");
+        }
+
+        #[test]
+        fn summary_orders_maps_and_sets_and_hides_moments() {
+            let text = "Parts {\n    a: {\n        \"b\": 1,\n        \"a\": [\n            2,\n            1,\n        ],\n    },\n    at: Instant {\n        tv_sec: 5,\n        tv_nsec: 7,\n    },\n    s: S {\n        y: 1,\n        x: 2,\n    },\n}";
+            let want = "Parts {\n    a: {\n        \"a\": [\n            2,\n            1,\n        ],\n        \"b\": 1,\n    },\n    at: Instant {\n        tv_sec: _,\n        tv_nsec: _,\n    },\n    s: S {\n        y: 1,\n        x: 2,\n    },\n}\n";
+            assert_eq!(canonical(text), want);
+        }
+
+        #[test]
+        fn copies_are_read_from_records_of_their_kind() {
+            let text = "    probe: Probe {\n        copies: [\n            Doc {\n                path: \"<проект>/a.txt\",\n                revision: 3,\n                dirty: true,\n            },\n        ],\n    },\n";
+            let found = copies(text, "Doc");
+            let want = ("\"<проект>/a.txt\"".into(), "3".into(), "true".into());
+            assert_eq!(found, [want]);
+        }
+    }
+}
