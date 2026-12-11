@@ -372,7 +372,7 @@ impl App {
             self.tell_problem();
             self.tell_pointer(true);
         }
-        self.peek_drag();
+        self.pull_peek();
         if self.parts.viewers.preview_dragging() {
             let at = (position.x, position.y);
             self.send(ViewersMsg::PreviewDrag { at });

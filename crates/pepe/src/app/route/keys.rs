@@ -2,17 +2,15 @@
 //! сообщений.
 
 use crate::chrome::notice::msg::NoticeMsg;
-use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
 
 use crate::{
     app::{App, Layer, Layers},
     editor::{
         panes::msg::{PanesMsg, TabDragStep},
-        texts::msg::{Exchange, ScrollAfter, TextsMsg},
+        texts::msg::{Exchange, TextsMsg},
     },
     keymap::msg::{KeymapMsg, Press},
-    search::prompt::msg::PromptMsg,
     text::{Text, t},
 };
 
@@ -28,18 +26,12 @@ impl App {
             Some(Layer::Drag) => self.cancel_drag(),
             // мост: Т9б
             Some(Layer::Completion) => self.completion_key(&press),
-            // мост: Т11в
-            Some(Layer::Peek) => {
-                self.send(PromptMsg::Dismiss);
-                true
-            }
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в, Т6б
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
-            Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
         if !taken {
@@ -61,35 +53,6 @@ impl App {
             Some(Act::PanelFiles) => self.toggle_panel(),
             _ => {}
         }
-
-        true
-    }
-
-    /// Страница в предпросмотре поиска по проекту - его высота.
-    fn editor_key(&mut self, press: &Press) -> bool {
-        let page = [
-            Act::CaretPageUp,
-            Act::CaretPageDown,
-            Act::CaretPageUpSelect,
-            Act::CaretPageDownSelect,
-        ];
-        let Some(act) = press.act.filter(|act| page.contains(act)) else {
-            return true;
-        };
-        let Some((rows, _)) = self.peek_view() else {
-            return true;
-        };
-        let sign = match act {
-            Act::CaretPageUp | Act::CaretPageUpSelect => -1,
-            _ => 1,
-        };
-        let lines = sign * rows as isize;
-        let select = matches!(act, Act::CaretPageUpSelect | Act::CaretPageDownSelect);
-        let motion = pepe_core::Motion::Lines(lines);
-        self.edit_shown(
-            Command::Move { motion, select },
-            ScrollAfter::Glide(lines as f64),
-        );
 
         true
     }

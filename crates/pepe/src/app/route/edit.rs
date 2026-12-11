@@ -17,14 +17,13 @@ use crate::{
 };
 
 impl App {
-    /// Команда показанному тексту от ввода старого пути: отложенное закрытие окна отменяется. В
-    /// предпросмотре поиска по проекту курсор ведёт область предпросмотра: её знает только старый
-    /// путь окошка, и она идёт в сообщении (`On::Peek`, до `Measure::peek_rows` - Т11в).
+    /// Команда показанному тексту от ввода старого пути: отложенное закрытие окна отменяется. При
+    /// окошке поиска по проекту - тексту в области предпросмотра (`On::Peek`).
     pub(crate) fn edit_shown(&mut self, command: Command, scroll: ScrollAfter) {
         self.acted();
-        let on = match self.peek_view() {
-            Some((page, width)) => On::Peek { page, width },
-            None => On::Shown,
+        let on = match self.parts.prompt.grepping() {
+            true => On::Peek,
+            false => On::Shown,
         };
         self.send(TextsMsg::Apply {
             on,

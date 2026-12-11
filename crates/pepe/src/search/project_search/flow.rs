@@ -1,11 +1,7 @@
 //! Ход поиска по проекту в компоненте поиска: набор, ответы, выбор строки, предпросмотр,
 //! флажки замены.
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_core::{Cursor, Flags, Query};
 
@@ -139,17 +135,6 @@ impl crate::search::Search {
         });
     }
 
-    /// Окошко закрывается: предпросмотр отдаётся; `keep` - временная вкладка остаётся
-    /// обычной.
-    pub(crate) fn end_peek(&mut self, keep: bool) -> Option<PreviewTab> {
-        let peek = self.grep.peek.take()?;
-        if keep && let Some(path) = &peek.temporary {
-            self.grep.loading.remove(path);
-        }
-
-        Some(peek)
-    }
-
     /// Файл, место и конец найденного у выбранной строки.
     pub(crate) fn picked_line(&self) -> Option<(PathBuf, Cursor, Cursor)> {
         let line = self.grep.lines.get(self.grep.picked)?;
@@ -163,37 +148,6 @@ impl crate::search::Search {
         };
 
         Some((line.path.clone(), start, end))
-    }
-
-    /// Предпросмотр показывает найденное от `start` до `end` файла `path`: клавиши - строке
-    /// ввода. `None` - предпросмотра нет, иначе прежняя временная вкладка другого файла.
-    pub(crate) fn peek_at(
-        &mut self,
-        path: &Path,
-        start: Cursor,
-        end: Cursor,
-    ) -> Option<Option<PathBuf>> {
-        let peek = self.grep.peek.as_mut()?;
-        let stale = peek.temporary.take_if(|temporary| *temporary != path);
-        self.peek_at = Some((path.to_owned(), start, end));
-
-        Some(stale)
-    }
-
-    /// Файл `path` открывается временной вкладкой предпросмотра.
-    pub(crate) fn peek_load(&mut self, path: PathBuf) {
-        if let Some(peek) = &mut self.grep.peek {
-            peek.temporary = Some(path.clone());
-        }
-        self.grep.loading.insert(path);
-    }
-
-    /// Место найденного, которое ждёт показа во вкладке `shown`.
-    pub(crate) fn take_peek_at(
-        &mut self,
-        shown: Option<&Path>,
-    ) -> Option<(PathBuf, Cursor, Cursor)> {
-        (self.peek_at).take_if(|(path, ..)| Some(path.as_path()) == shown)
     }
 
     /// Нажатие в предпросмотре на `cursor` к `now`: которое подряд.

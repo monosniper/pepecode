@@ -1,7 +1,7 @@
 //! Вход `Search`: сообщения, факты (копии текстов, показа, курсора), сроки и сброс; поиск по
 //! проекту (C16) - строка у `Prompt` по вопросу, поиск своим потоком после паузы набора, выбор
 //! строки списка, флажки и колесо окошка, цвета кусков у `Parse`, замена по файлам проекта своим
-//! потоком и правкой открытых текстов у `Texts`. Предпросмотр найденного - старым путём (Т11в).
+//! потоком и правкой открытых текстов у `Texts`; предпросмотр найденного - `peek.rs`.
 
 use std::{
     collections::HashMap,
@@ -76,11 +76,12 @@ impl crate::app::Component for Search {
             SearchMsg::ReplaceOne => self.replace_one(fx),
             SearchMsg::ReplaceAll if self.grepping() => self.replace_project(cx, fx),
             SearchMsg::ReplaceAll => self.replace_all(fx),
-            SearchMsg::GrepDone { id, found } => self.grep_arrived(id, found, fx),
+            SearchMsg::GrepDone { id, found } => self.grep_arrived(id, found, cx, fx),
             SearchMsg::Replaced(replaced) => self.replaced(replaced, cx, fx),
             SearchMsg::Line(act) => self.line_key(act, cx, fx),
             SearchMsg::LinePress { row, shift } => self.line_press(row, shift, cx, fx),
             SearchMsg::Check(row) => self.check(row, fx),
+            SearchMsg::Leave { at } => self.leave(at, fx),
             SearchMsg::Colored { path, colors } => self.colored(&path, &colors, fx),
             SearchMsg::WheelGrep(wheel) => self.wheel(wheel, cx, fx),
             SearchMsg::Answered(ticket, Answer::Prompt(answer))
@@ -130,6 +131,9 @@ impl crate::app::Component for Search {
             }
             Fact::Shown { path, .. } => {
                 self.find.shown = path.clone();
+                if let Some(path) = path {
+                    self.place_peek(path, cx, fx);
+                }
                 self.find.replacing = None;
                 if self.finding() && *path != self.find.path {
                     self.close_find(fx);
@@ -208,7 +212,7 @@ impl crate::app::Component for Search {
 
 impl Search {
     /// Переключатель поиска сменился: поиск в файле и по проекту - заново.
-    fn switched(&mut self, switch: crate::paint::SearchToggle, cx: &Cx, fx: &mut Fx<Self>) {
+    fn switched(&mut self, switch: crate::paint::SearchToggle, cx: &mut Cx, fx: &mut Fx<Self>) {
         self.switch(switch);
         if self.finding() {
             self.seek(true, fx);
@@ -232,7 +236,7 @@ impl Search {
     /// Ctrl+Shift+F, Ctrl+Shift+R (`replace` - с полем замены): окошко поиска по проекту с
     /// выделенным в одну строку показанного текста, без него - с прежним искомым и его списком;
     /// строка поиска в файле закрывается. Без проекта - ничего.
-    fn open_grep(&mut self, replace: bool, cx: &Cx, fx: &mut Fx<Self>) {
+    fn open_grep(&mut self, replace: bool, cx: &mut Cx, fx: &mut Fx<Self>) {
         if cx.root.is_none() {
             return;
         }
@@ -270,19 +274,25 @@ impl Search {
 
     /// Набрано искомое `text`: то же с найденным - предпросмотр выбранной строки, новое -
     /// поиск после паузы набора.
-    fn retype(&mut self, text: String, cx: &Cx, fx: &mut Fx<Self>) {
+    fn retype(&mut self, text: String, cx: &mut Cx, fx: &mut Fx<Self>) {
         self.grep.typed.0 = text.clone();
         if let Typed::Same = self.grep_typed(text, cx.now)
             && !self.grep.lines.is_empty()
         {
-            peek(fx);
+            self.peek(cx, fx);
         }
         fx.redraw();
     }
 
     /// Ответ строки окошка: набранное - поиск заново, если искомое сменилось; Enter - открыть
     /// выбранную строку (с Shift - в соседней панели); закрыта - предпросмотр уходит.
-    fn grep_answered(&mut self, ticket: Ticket, answer: PromptAnswer, cx: &Cx, fx: &mut Fx<Self>) {
+    fn grep_answered(
+        &mut self,
+        ticket: Ticket,
+        answer: PromptAnswer,
+        cx: &mut Cx,
+        fx: &mut Fx<Self>,
+    ) {
         match answer {
             PromptAnswer::Typing { text, with, .. } => {
                 self.grep.typed.1 = with;
@@ -294,7 +304,7 @@ impl Search {
             PromptAnswer::Typed { back, .. } => self.accept(back, cx, fx),
             PromptAnswer::Dismissed => {
                 self.find.asked.take(ticket);
-                leave_peek(false, fx);
+                self.end_peek(false, fx);
                 self.grep.reset();
                 fx.redraw();
             }
@@ -304,7 +314,7 @@ impl Search {
     /// Строка поиска в файле открывается вместо окошка: оно закрыто без ответа, предпросмотр
     /// уходит.
     fn dismiss_grep(&mut self, fx: &mut Fx<Self>) {
-        leave_peek(false, fx);
+        self.end_peek(false, fx);
         self.close_grep(fx);
     }
 
@@ -372,11 +382,11 @@ impl Search {
 
     /// Ответ поиска `id`: устаревший отброшен; иначе список, предпросмотр выбранной строки и
     /// цвета кусков кода найденного - поиск читал файлы с диска.
-    fn grep_arrived(&mut self, id: u64, found: SearchResults, fx: &mut Fx<Self>) {
+    fn grep_arrived(&mut self, id: u64, found: SearchResults, cx: &mut Cx, fx: &mut Fx<Self>) {
         let Some(files) = self.grep_done(id, found) else {
             return;
         };
-        peek(fx);
+        self.peek(cx, fx);
         fx.redraw();
         if !files.is_empty() {
             fx.to(ParseMsg::Color {
@@ -386,16 +396,27 @@ impl Search {
         }
     }
 
-    /// Клавиша списка окошка: стрелки и страницы выбирают строку, Enter открывает её.
-    fn line_key(&mut self, act: Act, cx: &Cx, fx: &mut Fx<Self>) {
+    /// Клавиша окошка: стрелки и страницы списка выбирают строку, Enter открывает её; страница
+    /// предпросмотра листает его.
+    fn line_key(&mut self, act: Act, cx: &mut Cx, fx: &mut Fx<Self>) {
         let page = finder_page(&cx.geometry);
         let (count, picked) = (self.grep.lines.len(), self.grep.picked);
         match crate::editor::keys::pick(Some(act), picked, (count, page), false, |_| false) {
-            Some(index) => self.pick(index, page, fx),
+            Some(index) => self.pick(index, page, cx, fx),
             None if matches!(act, Act::ListAccept | Act::FindSelectFound) => {
                 self.accept(false, cx, fx);
             }
             None if act == Act::ListOpenAside => self.accept(true, cx, fx),
+            None if matches!(
+                act,
+                Act::CaretPageUp
+                    | Act::CaretPageDown
+                    | Act::CaretPageUpSelect
+                    | Act::CaretPageDownSelect
+            ) =>
+            {
+                self.page_peek(act, cx, fx);
+            }
             None => {}
         }
     }
@@ -403,7 +424,7 @@ impl Search {
     /// Нажатие на строку `row` списка: строка файла - его первая найденная; второе нажатие
     /// подряд открывает её (`shift` - в соседней панели). В пустом списке стоит подсказка о
     /// близком имени: нажатие ищет его.
-    fn line_press(&mut self, row: usize, shift: bool, cx: &Cx, fx: &mut Fx<Self>) {
+    fn line_press(&mut self, row: usize, shift: bool, cx: &mut Cx, fx: &mut Fx<Self>) {
         if self.grep.lines.is_empty() && self.grep.guess.is_some() {
             return self.guess(cx, fx);
         }
@@ -413,19 +434,19 @@ impl Search {
         };
         match self.grep_press(index, cx.now) {
             true => self.open_line(index, shift, fx),
-            false => self.pick(index, finder_page(&cx.geometry), fx),
+            false => self.pick(index, finder_page(&cx.geometry), cx, fx),
         }
     }
 
     /// Выбрана строка `index`; список прокручен, чтобы она была видна среди `page` видимых.
-    fn pick(&mut self, index: usize, page: usize, fx: &mut Fx<Self>) {
+    fn pick(&mut self, index: usize, page: usize, cx: &mut Cx, fx: &mut Fx<Self>) {
         self.pick_line(index, page);
-        peek(fx);
+        self.peek(cx, fx);
         fx.redraw();
     }
 
     /// Enter: в пустом списке с подсказкой - искать её, иначе открыть выбранную строку.
-    fn accept(&mut self, aside: bool, cx: &Cx, fx: &mut Fx<Self>) {
+    fn accept(&mut self, aside: bool, cx: &mut Cx, fx: &mut Fx<Self>) {
         match self.grep.lines.is_empty() && self.grep.guess.is_some() {
             true => self.guess(cx, fx),
             false => self.open_line(self.grep.picked, aside, fx),
@@ -433,7 +454,7 @@ impl Search {
     }
 
     /// Подсказанное близкое имя встаёт в строку вместо набранного и ищется.
-    fn guess(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
+    fn guess(&mut self, cx: &mut Cx, fx: &mut Fx<Self>) {
         let Some(guess) = self.take_guess() else {
             return;
         };
@@ -454,12 +475,27 @@ impl Search {
                 column: line.column,
             },
         );
-        leave_peek(true, fx);
+        self.end_peek(true, fx);
         self.close_grep(fx);
         fx.to(TextsMsg::Open {
             path,
             at: Some(Aim::center(start, false)),
             how: How::jump(true, aside),
+        });
+    }
+
+    /// Ctrl+нажатие в предпросмотре: показанный файл открывается насовсем на месте `at`,
+    /// окошко закрывается.
+    fn leave(&mut self, at: Cursor, fx: &mut Fx<Self>) {
+        let Some(path) = self.find.shown.clone().filter(|_| self.grepping()) else {
+            return;
+        };
+        self.end_peek(true, fx);
+        self.close_grep(fx);
+        fx.to(TextsMsg::Open {
+            path,
+            at: Some(Aim::center(at, false)),
+            how: How::jump(true, false),
         });
     }
 
@@ -519,7 +555,7 @@ impl Search {
 
     /// Итог замены по проекту: правки открытых текстов - `Texts`, если их текст с тех пор не
     /// менялся (иначе - в отказы); найденное устарело и ищется заново; итог - в строке статуса.
-    fn replaced(&mut self, replaced: ReplaceResult, cx: &Cx, fx: &mut Fx<Self>) {
+    fn replaced(&mut self, replaced: ReplaceResult, cx: &mut Cx, fx: &mut Fx<Self>) {
         let by = fx.by();
         fx.to(BusyMsg::End {
             work: BackgroundWork::Replacing,
@@ -561,19 +597,4 @@ impl Search {
         };
         fx.to(NoticeMsg::Fail(failed.to_string()));
     }
-}
-
-/// Предпросмотр - на выбранной строке списка.
-fn peek(fx: &mut Fx<Search>) {
-    // мост: Т11в
-    fx.legacy("предпросмотр найденного", |app| {
-        app.peek_line()
-    });
-}
-
-/// Окошко закрывается: показывается вкладка, бывшая до него; `keep` - временная вкладка
-/// предпросмотра остаётся обычной, иначе закрывается, если в ней нет правок.
-fn leave_peek(keep: bool, fx: &mut Fx<Search>) {
-    // мост: Т11в
-    fx.legacy("уход из окошка", move |app| app.end_peek(keep));
 }
