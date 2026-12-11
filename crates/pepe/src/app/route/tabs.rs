@@ -13,7 +13,7 @@ use crate::{
         layout::{layout, other_layout, scale},
         tabs::{Answer, create, read_frame, read_view, tab_row, tab_top},
     },
-    files::save::stamp,
+    files::disk::save::stamp,
     paint,
     search::prompt::PromptKind,
     text::{Text, t},
@@ -38,7 +38,7 @@ impl App {
     /// Показывает файл во вкладке, читая его в фоновом потоке; несуществующий файл сначала
     /// создаётся с текстом `template`.
     pub(crate) fn load(&mut self, path: PathBuf, template: Option<String>) {
-        self.parts.find.loaded(&path);
+        self.parts.search.loaded(&path);
         if let Some(index) = self.parts.panes.index_of(&path) {
             return self.activate(index);
         }
@@ -48,7 +48,7 @@ impl App {
             self.begin(BackgroundWork::ReadingVideoFrame);
         }
         let proxy = self.proxy.clone();
-        let encoding = self.parts.file_ops.resumed_encoding(&path);
+        let encoding = self.parts.disk.resumed_encoding(&path);
         crate::infra::guard::spawn("открытие файла", move || {
             let mut answer = Answer(Some((path.clone(), proxy.clone())));
             let created = template.map_or(Ok(()), |template| create(&path, &template));
@@ -106,13 +106,13 @@ impl App {
         let path = buffer.path();
         let peeked = self
             .parts
-            .find
+            .search
             .grep()
             .peek
             .as_ref()
             .and_then(|peek| peek.temporary.as_deref());
         let peeked = peeked == Some(path);
-        if self.parts.find.loaded(path) && !peeked && self.parts.panes.index_of(path).is_none() {
+        if self.parts.search.loaded(path) && !peeked && self.parts.panes.index_of(path).is_none() {
             let path = path.to_owned();
             self.forget_path(&path);
             return;
@@ -309,7 +309,7 @@ impl App {
         self.forget_file(path);
         self.parts.lang.forget_file(path);
         self.parts.viewers.forget(path);
-        self.parts.file_ops.forget(path);
+        self.parts.disk.forget(path);
     }
 
     /// Показан другой файл: всё, что относилось к прежнему, сбрасывается.
@@ -317,7 +317,7 @@ impl App {
         self.parts.texts.stop_scrolling();
         self.parts.mouse.reset_for_shown_file();
         // Поиск в прежнем файле закрывается вместе с его подсветкой.
-        if self.parts.find.asking(&[PromptKind::Find]) {
+        if self.parts.prompt.asking(&[PromptKind::Find]) {
             self.dismiss();
         }
         self.parts.guard.acted();

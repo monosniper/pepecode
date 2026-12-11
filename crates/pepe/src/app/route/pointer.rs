@@ -40,7 +40,7 @@ impl App {
     /// Нажатие левой кнопки: срабатывает элемент под указателем по карте кадра.
     pub(crate) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
         // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
-        if self.parts.find.asking(&[
+        if self.parts.prompt.asking(&[
             crate::search::prompt::PromptKind::Create,
             crate::search::prompt::PromptKind::Rename,
         ]) && !matches!(self.parts.mouse.hovered_target(), paint::Target::Field(_))
@@ -69,7 +69,7 @@ impl App {
         if self.input_click()
             || self.branch_click()
             || self.findbar_click()
-            || (self.parts.find.grepping() && self.grep_click())
+            || (self.parts.prompt.grepping() && self.grep_click())
             || self.list_click()
             || self.bar_click()
             || self.archive_click()
@@ -184,7 +184,7 @@ impl App {
         if panned | self.parts.chrome.stop_moving() {
             self.update_cursor_icon();
         }
-        self.parts.find.peek_release();
+        self.parts.search.peek_release();
         self.preview_release();
         self.drop_dragged_tab();
         self.drop_tree();

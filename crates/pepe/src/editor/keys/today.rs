@@ -15,7 +15,7 @@ mod tests {
             settings::Settings,
         },
         editor::commands::ScrollAfter,
-        files::disk_changes::DiskCheck,
+        files::disk::changes::DiskCheck,
         infra::{guard, util::TempDir},
         keymap::pressed::press::{of, pressed},
         lang::completion::{Completing, Item},

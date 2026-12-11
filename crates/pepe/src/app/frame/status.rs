@@ -14,7 +14,7 @@ impl App {
     pub(crate) fn status_line(&self) -> StatusLine {
         if let Some(prompt) = self
             .parts
-            .find
+            .prompt
             .status_prompt(self.parts.chrome.setup_shown())
         {
             return StatusLine {
@@ -47,7 +47,7 @@ impl App {
             line.items.push(carets.to_string());
         } else if let Some((start, end)) = editor
             .selection()
-            .filter(|_| self.parts.find.prompt().is_none())
+            .filter(|_| self.parts.prompt.line().is_none())
         {
             let selected = Phrase::Selected {
                 chars: editor.selected_len(),

@@ -42,7 +42,7 @@ impl App {
             self.parts.mouse.hovered_target(),
             self.parts.mouse.zone(),
         )
-        .filter(|_| !self.parts.find.listing());
+        .filter(|_| !self.parts.prompt.listing());
         let over = match self.parts.mouse.hovered_target() {
             Target::Row(row) => Some(row),
             _ => None,

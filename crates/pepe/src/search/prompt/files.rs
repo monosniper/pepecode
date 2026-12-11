@@ -166,7 +166,7 @@ pub(crate) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dy
 
 #[cfg(test)]
 mod tests {
-    use super::super::Prompt;
+    use super::super::Line;
     use super::*;
     use crate::app::App;
     use crate::paint;
@@ -184,14 +184,14 @@ mod tests {
             &mut app,
             pepe_core::Editor::new(pepe_core::Buffer::open(&other).unwrap()),
         );
-        app.parts.find.prompt = Some(Prompt::new(PromptKind::File, String::new()));
-        app.parts.find.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
+        app.parts.prompt.line = Some(Line::new(PromptKind::File, String::new()));
+        app.parts.prompt.hits = vec![Hit::file("a.txt".into(), path.clone(), None)];
         app.parts
             .mouse
             .modifiers_changed(winit::keyboard::ModifiersState::SHIFT);
         app.parts.mouse.set_hot(paint::Target::Line(0));
         assert!(app.list_click());
-        assert!(app.parts.find.prompt.is_none());
+        assert!(app.parts.prompt.line.is_none());
         // Файл уехал в соседнюю панель, как по Shift+Enter.
         let index = app.parts.panes.index_of(&path).unwrap();
         assert!(app.parts.panes.sides().right(index) != app.parts.panes.sides().right(1 - index));
@@ -227,19 +227,19 @@ mod tests {
             .path()
             .to_string_lossy()
             .into_owned();
-        app.parts.find.prompt = Some(Prompt::new(PromptKind::File, typed.into()));
-        app.parts.find.ranked += 1;
-        app.ranked(app.parts.find.ranked, vec![path]);
+        app.parts.prompt.line = Some(Line::new(PromptKind::File, typed.into()));
+        app.parts.search.ranked += 1;
+        app.ranked(app.parts.search.ranked, vec![path]);
     }
 
     #[test]
     fn path_with_line_and_column_jumps_there_and_past_the_end_stops_at_the_edge() {
         let (mut app, _events) = crate::app::tests::with_tab("a.txt", "one\ntwo\nthree\n");
         quick_open(&mut app, "a.txt:2:3");
-        let row = app.parts.find.hit_row(0, "");
+        let row = app.parts.prompt.hit_row(0, "");
         assert_eq!(row.place, Some(Cursor { line: 1, column: 2 }));
         app.open_hit(0, false);
-        assert!(app.parts.find.prompt.is_none());
+        assert!(app.parts.prompt.line.is_none());
         assert_eq!(
             crate::app::tests::tab(&app, 0).cursor(),
             Cursor { line: 1, column: 2 }
@@ -268,10 +268,10 @@ mod tests {
         let dir = crate::infra::util::TempDir::new("prompt");
         let path = dir.join("b.txt");
         fs::write(&path, "a\nb\nc\n").unwrap();
-        app.parts.find.prompt = Some(Prompt::new(PromptKind::File, "b.txt(3)".into()));
-        app.parts.find.ranked += 1;
+        app.parts.prompt.line = Some(Line::new(PromptKind::File, "b.txt(3)".into()));
+        app.parts.search.ranked += 1;
         app.ranked(
-            app.parts.find.ranked,
+            app.parts.search.ranked,
             vec![path.to_string_lossy().into_owned()],
         );
         app.open_hit(0, false);
@@ -285,13 +285,13 @@ mod tests {
     #[test]
     fn any_listing_close_gives_the_keys_to_the_editor() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.find.listing = true;
+        app.parts.prompt.listing = true;
         app.focus(true);
         app.parts
             .mouse
             .set_hot(paint::Target::Head(paint::HeadSpot::Segment(0)));
         app.pick();
-        assert!(!app.parts.find.listing && !app.parts.panes.browsing());
+        assert!(!app.parts.prompt.listing && !app.parts.panes.browsing());
     }
 
     #[test]
@@ -326,9 +326,9 @@ mod tests {
         let name = path.rsplit('/').next().unwrap().to_owned();
         let found = by_tail(std::slice::from_ref(&path), &format!("/var/www/{name}"));
         assert_eq!(found, [&path]);
-        app.parts.find.prompt = Some(Prompt::new(PromptKind::File, format!("/var/www/{name}:2")));
-        app.parts.find.ranked += 1;
-        app.ranked(app.parts.find.ranked, vec![path]);
+        app.parts.prompt.line = Some(Line::new(PromptKind::File, format!("/var/www/{name}:2")));
+        app.parts.search.ranked += 1;
+        app.ranked(app.parts.search.ranked, vec![path]);
         app.open_hit(0, false);
         assert_eq!(
             crate::app::tests::tab(&app, 0).cursor(),

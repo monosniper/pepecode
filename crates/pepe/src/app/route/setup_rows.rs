@@ -15,7 +15,7 @@ use crate::{
 impl App {
     /// Строки раздела `section` экрана настроек.
     pub(crate) fn setup_rows(&self, section: usize) -> Vec<Field<RowAction>> {
-        let typed = (self.parts.find.prompt()).filter(|prompt| prompt.ask == PromptKind::Gitlab);
+        let typed = (self.parts.prompt.line()).filter(|prompt| prompt.ask == PromptKind::Gitlab);
         let around = Around {
             keys: &self.painter,
             lsp: &self.parts.lsp,

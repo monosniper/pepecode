@@ -23,12 +23,12 @@ impl App {
     /// окошке посреди редактора.
     pub(crate) fn offer(&mut self, mut hits: Vec<Hit>) {
         let (modal, popup) = (
-            self.parts.find.listing_modal(),
-            self.parts.find.branch_popup(),
+            self.parts.prompt.listing_modal(),
+            self.parts.prompt.branch_popup(),
         );
         // Окошки подсвечивают куски набранного - в имени файла, в имени ветки целиком: они
         // ищутся раз на список, а не в кадре.
-        if let Some(prompt) = self.parts.find.prompt().filter(|_| modal || popup) {
+        if let Some(prompt) = self.parts.prompt.line().filter(|_| modal || popup) {
             let typed = match popup {
                 true => prompt.field.text.as_str(),
                 false => split_place(&prompt.field.text, self.parts.files.tree().root()).0,
@@ -39,7 +39,7 @@ impl App {
                 hit.letters = query.find(text).map_or(Vec::new(), |found| found.letters());
             }
         }
-        self.parts.find.offer_hits(hits, !modal && !popup);
+        self.parts.prompt.offer_hits(hits, !modal && !popup);
         if !modal && !popup {
             self.show_panel();
         }
@@ -48,7 +48,7 @@ impl App {
     /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
     /// закрывает окошко. `true` - нажатие досталось окошку.
     pub(crate) fn list_click(&mut self) -> bool {
-        if !self.parts.find.listing_modal() {
+        if !self.parts.prompt.listing_modal() {
             return false;
         }
         match self.parts.mouse.hovered_target() {
@@ -92,7 +92,7 @@ impl App {
             self.show_notice(Phrase::WalkLimit(WALKED).to_string());
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
-        if self.parts.find.set_files(files) && self.parts.find.asking(&[PromptKind::File]) {
+        if self.parts.search.set_files(files) && self.parts.prompt.asking(&[PromptKind::File]) {
             self.filter();
             self.redraw();
         }
@@ -103,7 +103,7 @@ impl App {
     /// десятки миллисекунд (замер в `rank_time_on_a_project`); веток - сотни, они сразу.
     pub(crate) fn filter(&mut self) {
         let Some((ask, text)) =
-            (self.parts.find.prompt()).map(|prompt| (prompt.ask, prompt.field.text.clone()))
+            (self.parts.prompt.line()).map(|prompt| (prompt.ask, prompt.field.text.clone()))
         else {
             return;
         };
@@ -124,7 +124,7 @@ impl App {
                 self.offer(hits);
             }
             _ => {
-                let (id, files) = self.parts.find.next_rank();
+                let (id, files) = self.parts.search.next_rank();
                 let absolute = text.trim_start().starts_with('/');
                 let typed = split_place(&text, self.parts.files.tree().root()).0;
                 let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
@@ -148,15 +148,15 @@ impl App {
     /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
     /// закрытия строки ввода отбрасываются.
     pub(crate) fn ranked(&mut self, id: u64, files: Vec<String>) {
-        let asking = self.parts.find.asking(&[PromptKind::File]);
-        if !self.parts.find.rank_current(id) || !asking {
+        let asking = self.parts.prompt.asking(&[PromptKind::File]);
+        if !self.parts.search.rank_current(id) || !asking {
             return;
         }
         let root = self.parts.files.tree().root();
         let typed = self
             .parts
-            .find
-            .prompt()
+            .prompt
+            .line()
             .map_or("", |prompt| &prompt.field.text);
         let place = split_place(typed, root).1;
         let hits = (files.into_iter())
@@ -173,10 +173,11 @@ impl App {
     /// `edges` - Home и End тоже для списка, а не для строки ввода. `false` - клавиша не
     /// для списка.
     pub(crate) fn hit_key(&mut self, key: &Key, edges: bool) -> bool {
-        let shape = (self.parts.find.hits().len(), self.hits_page());
-        let hits = &self.parts.find.hits();
+        let shape = (self.parts.prompt.hits().len(), self.hits_page());
+        let hits = &self.parts.prompt.hits();
         let title = |row: usize| matches!(hits[row].aim, RowTarget::Title);
-        let Some(hit) = crate::editor::keys::pick(key, self.parts.find.hit(), shape, edges, title)
+        let Some(hit) =
+            crate::editor::keys::pick(key, self.parts.prompt.hit(), shape, edges, title)
         else {
             return false;
         };
@@ -187,8 +188,8 @@ impl App {
 
     /// Выбор встаёт на строку `hit` и прокручивает список за ней.
     pub(crate) fn hit_to(&mut self, hit: usize) {
-        if self.parts.find.hit() != hit {
-            self.parts.find.pick_hit(hit);
+        if self.parts.prompt.hit() != hit {
+            self.parts.prompt.pick_hit(hit);
             self.reveal_hit();
             self.redraw();
         }
@@ -196,12 +197,12 @@ impl App {
 
     /// Выбор сходит с заголовка группы на ближайшую строку под ним.
     pub(crate) fn skip_group_header(&mut self) {
-        let hits = &self.parts.find.hits();
+        let hits = &self.parts.prompt.hits();
         let last = hits.len().saturating_sub(1);
         let title =
             |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(RowTarget::Title));
         let hit = crate::editor::keys::nearest_selectable(
-            self.parts.find.hit().min(last),
+            self.parts.prompt.hit().min(last),
             1,
             last,
             title,
@@ -211,10 +212,10 @@ impl App {
 
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
-        if self.parts.find.listing_modal() {
+        if self.parts.prompt.listing_modal() {
             return self.finder_page();
         }
-        if self.parts.find.branch_popup() {
+        if self.parts.prompt.branch_popup() {
             return self.branches_page();
         }
 
@@ -224,13 +225,13 @@ impl App {
     /// Прокручивает список так, чтобы выбранная строка была видна.
     pub(crate) fn reveal_hit(&mut self) {
         let page = self.hits_page();
-        self.parts.find.reveal_hit(page);
+        self.parts.prompt.reveal_hit(page);
     }
 
     /// Список найденного прячется из панели, клавиши остаются, где были; место, открывшее
     /// его, забывается.
     pub(crate) fn hide_listing(&mut self) {
-        self.parts.find.hide_listing();
+        self.parts.prompt.hide_listing();
         (self.parts.chrome).forget_opener(crate::chrome::toggle_buttons::OpenOverlay::Listing);
     }
 
@@ -246,22 +247,22 @@ impl App {
     /// окошке веток и списке в панели: файл, а в нём найденное место (`aside` - в соседней
     /// панели), ветку переключает. Окошко быстрого открытия на этом закрывается.
     pub(crate) fn open_hit(&mut self, row: usize, aside: bool) {
-        let Some(hit) = self.parts.find.hits().get(row) else {
+        let Some(hit) = self.parts.prompt.hits().get(row) else {
             return;
         };
         let file = match &hit.aim {
             RowTarget::File { path, place } => Some((path.clone(), *place)),
             _ => None,
         };
-        self.parts.find.pick_hit(row);
+        self.parts.prompt.pick_hit(row);
         if self
             .parts
-            .find
+            .prompt
             .asking(&[PromptKind::Branch, PromptKind::Checkout])
         {
             return self.submit(false);
         }
-        if self.parts.find.asking(&[PromptKind::File]) {
+        if self.parts.prompt.asking(&[PromptKind::File]) {
             self.dismiss();
         }
         match file {
@@ -285,8 +286,8 @@ impl App {
             checkout: true,
         };
         let left = self.painter.branch_left(scale, heading);
-        let checkout = self.parts.find.asking(&[PromptKind::Checkout]);
-        let lines = (self.parts.find.hits().iter())
+        let checkout = self.parts.prompt.asking(&[PromptKind::Checkout]);
+        let lines = (self.parts.prompt.hits().iter())
             .map(|hit| match &hit.aim {
                 RowTarget::Branch { name, remote } => {
                     let current = checkout && !remote && *name == self.parts.review.head();
@@ -316,13 +317,13 @@ impl App {
         );
 
         self.painter
-            .branches_page(scale, area, self.parts.find.hits().len())
+            .branches_page(scale, area, self.parts.prompt.hits().len())
     }
 
     /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
     /// окошко. `true` - нажатие досталось окошку.
     pub(crate) fn branch_click(&mut self) -> bool {
-        if !self.parts.find.branch_popup() {
+        if !self.parts.prompt.branch_popup() {
             return false;
         }
         match self.parts.mouse.hovered_target() {

@@ -22,10 +22,10 @@ pub(crate) struct PreviewTab {
     pub(super) clicks: Clicks<Cursor>,
 }
 
-impl crate::search::Finder {
-    /// Клавиши у редактора предпросмотра.
-    pub(crate) fn peeking(&self) -> bool {
-        self.grepping() && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
+impl crate::search::Search {
+    /// Клавиши у редактора предпросмотра; `grepping` - окошко поиска по проекту открыто.
+    pub(crate) fn peeking(&self, grepping: bool) -> bool {
+        grepping && self.grep.peek.as_ref().is_some_and(|peek| peek.focused)
     }
     /// Кнопка мыши отпущена: протяжка в предпросмотре закончена.
     pub(crate) fn peek_release(&mut self) {
@@ -47,14 +47,14 @@ mod tests {
         fs::write(&a, "a\n").unwrap();
         fs::write(&b, "b\n").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.find.grep.lines = vec![
+        app.parts.search.grep.lines = vec![
             found(a.clone(), "a.txt".into(), 0, "a", 0, 1),
             found(b.clone(), "b.txt".into(), 0, "b", 0, 1),
         ]
         .into();
         app.start_peek();
         app.peek_line();
-        app.parts.find.grep.picked = 1;
+        app.parts.search.grep.picked = 1;
         app.peek_line();
         app.show(pepe_core::Buffer::open(&b).unwrap());
         app.show(pepe_core::Buffer::open(&a).unwrap());
@@ -65,7 +65,7 @@ mod tests {
                 .path(),
             b
         );
-        app.parts.find.grep.picked = 0;
+        app.parts.search.grep.picked = 0;
         app.peek_line();
         assert!(app.parts.panes.is_empty());
         app.end_peek(false);

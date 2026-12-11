@@ -388,7 +388,7 @@ impl App {
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
             Effect::NeedGit => self.need_git(),
             Effect::RefreshPrompt(asks) => {
-                if self.parts.find.asking(asks) {
+                if self.parts.prompt.asking(asks) {
                     self.refresh();
                 }
             }

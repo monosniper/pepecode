@@ -1,7 +1,6 @@
 //! Изменения на диске: дерево и вкладки следуют за ними, а вкладке, файл которой изменили
 //! или удалили при несохранённых правках, редактор задаёт вопрос окошком.
 
-use crate::files::Files;
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -12,7 +11,7 @@ use pepe_core::{Buffer, Encoding};
 use crate::text::{Text, t};
 use crate::viewers::ViewKind;
 use crate::{
-    files::save::{self, Stamp, stamp},
+    files::disk::save::{self, Stamp, stamp},
     paint::{Focus, Role},
     platform::Change,
 };
@@ -229,15 +228,6 @@ pub(crate) fn reply(disk: DiskChange, dirty: bool, button: usize) -> Reply {
         (DiskChange::Changed, _, 0) | (DiskChange::Deleted, true, 0) => Reply::Overwrite,
         (DiskChange::Changed, ..) => Reply::Reload,
         (DiskChange::Deleted, ..) => Reply::Close,
-    }
-}
-
-impl Files {
-    /// Подписывается на изменения каталога `dir`.
-    pub(crate) fn watch(&mut self, dir: &Path) {
-        if let Some(watcher) = &mut self.watcher {
-            watcher.watch(dir);
-        }
     }
 }
 

@@ -5,9 +5,9 @@ use std::path::Path;
 use pepe_core::{Editor, Tree};
 
 use crate::{
-    files::{FileOps, file_ops},
+    files::file_ops::{self, FileOps},
     paint::{self, Canvas, Painter},
-    search::Finder,
+    search::prompt::Prompt,
 };
 
 /// Рисует панель файлов в части окна `layout.panel` кадра `pixels` шириной `stride`.
@@ -15,7 +15,7 @@ pub(crate) fn paint_panel(
     painter: &mut Painter,
     (pixels, stride, layout): (&mut [u32], usize, &paint::Layout),
     scale: f32,
-    (find, tree, file_ops): (&Finder, &Tree, &FileOps),
+    (prompt, tree, file_ops): (&Prompt, &Tree, &FileOps),
     head: paint::Head,
     (editor, found, browsing, drop_row): (Option<&Editor>, Option<&Path>, bool, Option<usize>),
 ) {
@@ -32,14 +32,14 @@ pub(crate) fn paint_panel(
     };
     let mut panel = Canvas::new(pixels, stride, inner);
     let shown = editor.map(|editor| editor.buffer().path());
-    if find.listing() {
-        let rows = find
+    if prompt.listing() {
+        let rows = prompt
             .hits()
             .iter()
             .map(|hit| (hit.label.as_str(), hit.path().unwrap_or(Path::new(""))));
-        painter.list(&mut panel, scale, rows, find.hit(), find.hits_top());
+        painter.list(&mut panel, scale, rows, prompt.hit(), prompt.hits_top());
     } else {
-        let edit = file_ops::tree_edit(find.prompt(), file_ops, tree);
+        let edit = file_ops::tree_edit(prompt.line(), file_ops, tree);
         let marks = paint::TreeMarks {
             shown,
             found,

@@ -97,7 +97,7 @@ fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()
         fs::create_dir_all(directory)?;
     }
 
-    crate::files::save::replace(store, |writer| writer.write_all(&change(&listed)))
+    crate::files::disk::save::replace(store, |writer| writer.write_all(&change(&listed)))
 }
 
 /// Список недавних проектов без `root`.

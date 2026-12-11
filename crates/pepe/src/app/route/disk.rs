@@ -17,12 +17,12 @@ use crate::{
         status::BackgroundWork,
     },
     files::{
-        disk_changes::{
+        disk::changes::{
             Action, DiskChange, DiskCheck, DiskEventBatch, OWN, Question, ReloadedText, Reply,
             action, ask, check_against_disk, reply, sort_out,
         },
-        save,
-        save::stamp,
+        disk::save,
+        disk::save::stamp,
         save_and_close::{AfterSave, Scope},
     },
     keymap::pressed::Pressed,
@@ -54,7 +54,7 @@ impl App {
     pub(crate) fn outdate_all(&mut self) {
         self.parts.review.stale(None);
         self.parts.lsp.stale(None);
-        self.parts.find.mark_stale();
+        self.parts.search.mark_stale();
     }
 
     /// Снимает подписки на каталоги `dirs`, которые не показаны в дереве и не содержат файлов
@@ -78,7 +78,7 @@ impl App {
     /// сверяется заново.
     pub(crate) fn disk_changed(&mut self, changes: Vec<Change>, lost: bool) {
         let now = Instant::now();
-        let writing = self.parts.file_ops.own_writes(now, OWN);
+        let writing = self.parts.disk.own_writes(now, OWN);
         let mut sorted = sort_out(changes, |path| writing.contains(path));
         sorted.scope |= lost;
         let declared: Vec<PathBuf> = match lost {
@@ -100,7 +100,7 @@ impl App {
             return;
         }
         // Найденное поиском по проекту и его предпросмотр могли устареть.
-        self.parts.find.mark_stale();
+        self.parts.search.mark_stale();
         self.check_changed(&sorted);
         if lost {
             return self.sync();
@@ -154,7 +154,7 @@ impl App {
             })
             .map(|editor| {
                 let path = editor.buffer().path().to_owned();
-                let known = self.parts.file_ops.stamp(&path);
+                let known = self.parts.disk.stamp(&path);
 
                 let tab = (editor.is_dirty(), editor.buffer().encoding());
 
@@ -189,7 +189,7 @@ impl App {
         let dirty = self.parts.texts[&self.parts.panes[index]].is_dirty();
         let (read, stamp) = match outcome {
             DiskCheck::Gone => {
-                self.parts.file_ops.disk_changed(path, DiskChange::Deleted);
+                self.parts.disk.disk_changed(path, DiskChange::Deleted);
                 return self.redraw();
             }
             DiskCheck::Changed(..) if !ViewKind::of(&path).edits_text() => {
@@ -202,14 +202,14 @@ impl App {
                 self.reloaded(buffer, state, stamp, false)
             }
             (Action::Ask, _) => {
-                self.parts.file_ops.disk_changed(path, DiskChange::Changed);
+                self.parts.disk.disk_changed(path, DiskChange::Changed);
             }
             (Action::Recheck, _) => self.recheck(index),
             (Action::Fail, ReloadedText::Failed(error)) => {
                 // Отметка запомнена: следующая сверка не прочитает файл снова, пока он не
                 // изменится.
                 if let Some(stamp) = stamp {
-                    self.parts.file_ops.set_stamp(&path, Some(stamp));
+                    self.parts.disk.set_stamp(&path, Some(stamp));
                 }
                 self.fail(
                     Phrase::NotRead {
@@ -227,7 +227,7 @@ impl App {
     /// Вопрос о файле показанной вкладки, если на диске с ним что-то случилось.
     pub(crate) fn question(&self) -> Option<Question> {
         let editor = self.parts.texts.at(self.parts.panes.shown())?;
-        let disk = self.parts.file_ops.disk(editor.buffer().path())?;
+        let disk = self.parts.disk.disk(editor.buffer().path())?;
 
         let name = editor
             .buffer()
@@ -243,13 +243,11 @@ impl App {
         let Some(question) = self.question() else {
             return;
         };
-        let focus = Focus::Button(question.focus(self.parts.file_ops.answer_at()));
+        let focus = Focus::Button(question.focus(self.parts.disk.answer_at()));
         let shift = pressed.mods.has(Mods::SHIFT);
         let shape = (0, question.buttons.len(), None);
         match crate::chrome::modal::key(focus, &pressed.logical, shift, shape) {
-            ModalAction::Moved(Focus::Button(button)) => {
-                self.parts.file_ops.answer_on(Some(button))
-            }
+            ModalAction::Moved(Focus::Button(button)) => self.parts.disk.answer_on(Some(button)),
             ModalAction::Press(button) => return self.answer(button),
             _ => return,
         }
@@ -262,10 +260,10 @@ impl App {
             return;
         };
         let path = editor.buffer().path().to_owned();
-        let (Some(disk), dirty) = (self.parts.file_ops.disk(&path), editor.is_dirty()) else {
+        let (Some(disk), dirty) = (self.parts.disk.disk(&path), editor.is_dirty()) else {
             return;
         };
-        self.parts.file_ops.answer_on(None);
+        self.parts.disk.answer_on(None);
         match reply(disk, dirty, button) {
             Reply::Reload => {
                 let (state, proxy) = (editor.state(), self.proxy.clone());
@@ -277,9 +275,9 @@ impl App {
                 });
             }
             Reply::Overwrite => {
-                self.parts.file_ops.forget_disk(&path);
+                self.parts.disk.forget_disk(&path);
                 // Без отметки диска запись не сверяет файл с прочитанным: пишет поверх.
-                self.parts.file_ops.set_stamp(&path, None);
+                self.parts.disk.set_stamp(&path, None);
                 let next = self.parts.guard.save(Some(vec![path]));
                 self.follow(next);
             }
@@ -336,7 +334,7 @@ impl App {
         snapshots.sort_by_key(|(snapshot, _)| self.parts.panes.index_of(snapshot.path()));
         let jobs: Vec<save::Job> = (snapshots.into_iter())
             .map(|(snapshot, state)| save::Job {
-                known: self.parts.file_ops.stamp(snapshot.path()),
+                known: self.parts.disk.stamp(snapshot.path()),
                 snapshot,
                 state,
             })
@@ -344,13 +342,13 @@ impl App {
         let now = Instant::now();
         for job in &jobs {
             let path = job.snapshot.path().to_owned();
-            self.parts.file_ops.writing(path, now);
+            self.parts.disk.writing(path, now);
         }
         let proxy = self.proxy.map(|written| match written {
             save::SaveEvent::Stamped(path, stamp) => Event::File(FileEvent::StampRead(path, stamp)),
             save::SaveEvent::Saved(saved) => Event::File(FileEvent::Saved(saved)),
         });
-        self.parts.guard.writing(save::spawn(jobs, proxy));
+        self.parts.disk.writer(save::spawn(jobs, proxy));
     }
 }
 

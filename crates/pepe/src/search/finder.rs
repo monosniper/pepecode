@@ -1,17 +1,18 @@
-//! Строка ввода и поиск в файле: искомое с переключателями, номер поиска, найденное.
+//! Поиск в файле: искомое с переключателями, номер поиска, найденное; файлы проекта и номер
+//! их ранжирования.
 
 use std::sync::Arc;
 
 use pepe_core::Query;
 
 use crate::infra::work_queue::Latest;
-use crate::search::{Finder, prompt::Prompt};
+use crate::search::Search;
 
-impl Finder {
-    /// Искомое строки ввода с переключателями. Ошибка в выражении запоминается для показа,
-    /// и искать нечего; пустую строку искать незачем.
-    pub(crate) fn query(&mut self) -> Option<Query> {
-        let text = &self.prompt.as_ref()?.field.text;
+impl Search {
+    /// Искомое `text` строки ввода с переключателями. Ошибка в выражении запоминается для
+    /// показа, и искать нечего; пустую строку искать незачем.
+    pub(crate) fn query(&mut self, text: Option<&str>) -> Option<Query> {
+        let text = text?;
         self.bad = None;
         if text.is_empty() {
             return None;
@@ -69,17 +70,6 @@ impl Finder {
         *flag = !*flag;
     }
 
-    /// Открывает строку ввода `prompt` вместо открытой; прежняя - в ответе.
-    pub(crate) fn replace_prompt(&mut self, prompt: Prompt) -> Option<Prompt> {
-        self.prompt.replace(prompt)
-    }
-
-    /// Список найденного `hits` с выбором на первой строке; `listing` - в панели файлов.
-    pub(crate) fn offer_hits(&mut self, hits: Vec<crate::search::prompt::Hit>, listing: bool) {
-        (self.hits, self.hit, self.listing) = (hits, 0, listing);
-        self.hits_scroll.reset();
-    }
-
     /// Прочитан список файлов проекта; `true` - он не тот, что был.
     pub(crate) fn set_files(&mut self, files: Vec<String>) -> bool {
         let changed = *self.files != files;
@@ -99,16 +89,6 @@ impl Finder {
     pub(crate) fn rank_current(&self, id: u64) -> bool {
         id == self.ranked
     }
-
-    /// Список найденного прокручивается к выбранной строке среди `page` видимых.
-    pub(crate) fn reveal_hit(&mut self, page: usize) {
-        self.hits_scroll.show(self.hit, page);
-    }
-
-    /// Закрывает строку ввода и отдаёт её.
-    pub(crate) fn take_prompt(&mut self) -> Option<Prompt> {
-        self.prompt.take()
-    }
 }
 
 #[cfg(test)]
@@ -117,7 +97,7 @@ mod tests {
 
     #[test]
     fn answer_of_a_replaced_search_is_dropped() {
-        let mut find = Finder::default();
+        let mut find = Search::default();
         let (first, _) = find.next_search();
         let (second, _) = find.next_search();
         assert!(find.found_arrived(first, 1, vec![(0, 0, 1)]).is_none());

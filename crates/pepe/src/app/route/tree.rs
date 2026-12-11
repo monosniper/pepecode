@@ -38,7 +38,7 @@ impl App {
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
                 self.git(crate::vcs::Git::Review { list: true })
             }
-            paint::Target::Row(row) if self.parts.find.listing() => {
+            paint::Target::Row(row) if self.parts.prompt.listing() => {
                 self.open_hit(row, self.parts.mouse.modifiers().shift_key());
             }
             paint::Target::Row(row) => {
@@ -99,12 +99,12 @@ impl App {
         let (Key::Named(key), shift) = (&pressed.logical, pressed.mods.has(Mods::SHIFT)) else {
             return;
         };
-        if self.parts.find.listing() {
+        if self.parts.prompt.listing() {
             if self.hit_key(&Key::Named(*key), true) {
                 return;
             }
             return match key {
-                NamedKey::Enter => self.open_hit(self.parts.find.hit(), shift),
+                NamedKey::Enter => self.open_hit(self.parts.prompt.hit(), shift),
                 NamedKey::Escape => self.close_listing(),
                 _ => {}
             };
@@ -170,7 +170,7 @@ impl App {
         if !self.parts.files.has_project() || path == root || !path.starts_with(&root) {
             return;
         }
-        if self.parts.find.listing() {
+        if self.parts.prompt.listing() {
             self.close_listing();
         }
         self.show_panel();
@@ -237,10 +237,12 @@ impl App {
         // Путь пальцев переводится в строки дерева, а не кода.
         let wheel = wheel_of(delta, phase, paint::row_height(scale) as f64);
         let page = self.tree_page();
-        let moved = match self.parts.find.listing() {
-            true => {
-                (self.parts.find).wheel_hits(wheel, Instant::now(), page.floor().max(1.0) as usize)
-            }
+        let moved = match self.parts.prompt.listing() {
+            true => (self.parts.prompt).wheel_hits(
+                wheel,
+                Instant::now(),
+                page.floor().max(1.0) as usize,
+            ),
             false => self.parts.files.wheel(wheel, Instant::now(), page),
         };
         if moved {

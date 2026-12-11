@@ -41,7 +41,11 @@ impl App {
         let gliding = self.tick(now);
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
-        let branch_view = self.parts.find.branch_popup().then(|| self.branch_lines());
+        let branch_view = self
+            .parts
+            .prompt
+            .branch_popup()
+            .then(|| self.branch_lines());
         let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
         let (other_parts, other) = self.other_scene(screen);
         let len = self.parts.panes.len();
@@ -57,7 +61,7 @@ impl App {
         );
         let status_input = self
             .parts
-            .find
+            .prompt
             .status_prompt(self.parts.chrome.setup_shown())
             .is_some();
         let setup = self.setup_scene();
@@ -89,8 +93,11 @@ impl App {
         let told = self.told_at();
         let signature = self.signature_at();
         let (question, window_modal) = self.dialogs();
-        let (grepping, modal) = (self.parts.find.grepping(), self.parts.find.listing_modal());
-        let from = (self.parts.find.grep().peek.as_ref())
+        let (grepping, modal) = (
+            self.parts.prompt.grepping(),
+            self.parts.prompt.listing_modal(),
+        );
+        let from = (self.parts.search.grep().peek.as_ref())
             .filter(|_| grepping)
             .and_then(|peek| peek.from.as_ref())
             .and_then(|path| self.parts.panes.index_of(path));
@@ -207,7 +214,7 @@ impl App {
                     .other_crumbs
                     .then(|| self.crumbs(*index))
                     .flatten(),
-                bytes: self.parts.file_ops.bytes(&path),
+                bytes: self.parts.disk.bytes(&path),
                 frame,
             }
         });
@@ -252,8 +259,7 @@ impl App {
 
     /// Вопрос о файле и окошко окна; закрытое окошко забывает, куда его сдвигали.
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
-        let question =
-            (self.question()).map(|question| question.view(self.parts.file_ops.answer_at()));
+        let question = (self.question()).map(|question| question.view(self.parts.disk.answer_at()));
         let window_modal = self.modal_view();
         if window_modal.is_none() && question.is_none() {
             self.parts.chrome.dialog_drawn((0.0, 0.0));

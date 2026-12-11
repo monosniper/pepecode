@@ -193,7 +193,7 @@ impl App {
     /// а языковому серверу уходит вопрос о вариантах. `typed` - набранный текст.
     pub(crate) fn complete(&mut self, typed: Option<&str>) {
         // В предпросмотре поиска по проекту список встал бы у курсора основного редактора.
-        if self.parts.find.grepping() {
+        if self.parts.prompt.grepping() {
             return self.close_completion();
         }
         let open = self

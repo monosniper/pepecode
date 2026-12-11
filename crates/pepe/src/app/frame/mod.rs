@@ -76,7 +76,7 @@ impl App {
             .at(self.parts.panes.shown())
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
-            decor.marks = self.parts.find.found();
+            decor.marks = self.parts.search.found();
             decor.note = crate::lang::git_facts::note(
                 self.parts.texts.at(self.parts.panes.shown()),
                 &self.parts.lang,
@@ -101,7 +101,7 @@ impl App {
 
         text && !self.parts.panes.browsing()
             && !self.parts.chrome.setup_shown()
-            && (!self.parts.find.grepping() || self.parts.find.peeking())
+            && (!self.parts.prompt.grepping() || self.parts.search.peeking(true))
     }
 
     /// Шаги анимации и производное состояние перед кадром: мигание курсора, знак работы,
@@ -155,10 +155,10 @@ impl App {
             .at(self.parts.panes.shown())
             .is_some_and(|editor| crate::viewers::preview::has(editor.buffer().path()));
         self.split.preview =
-            self.parts.viewers.preview_shown() && previewed && !self.parts.find.grepping();
+            self.parts.viewers.preview_shown() && previewed && !self.parts.prompt.grepping();
         self.split.viewer = self.viewing();
         self.split.crumbs =
-            !self.parts.find.grepping() && self.has_crumbs(self.parts.panes.active());
+            !self.parts.prompt.grepping() && self.has_crumbs(self.parts.panes.active());
         self.split.island = self
             .parts
             .texts
@@ -190,7 +190,8 @@ impl App {
         let page = self.finder_page();
         let tree_page = self.tree_page();
         let hits_page = self.hits_page();
-        let mut gliding = self.parts.find.animate_list_scroll(now, hits_page, page);
+        let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
+        gliding |= self.parts.search.animate_grep(now, page);
         gliding |= self.parts.chrome.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
         gliding | self.parts.files.animate_scroll(now, tree_page)
@@ -275,7 +276,7 @@ pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 mod tests {
     use super::*;
     use crate::search::prompt::PromptKind;
-    use crate::{app::tests::with_tab, search::prompt::Prompt};
+    use crate::{app::tests::with_tab, search::prompt::Line};
 
     #[test]
     fn caret_blinks_only_where_it_is_drawn() {
@@ -284,8 +285,8 @@ mod tests {
         app.parts.chrome.set_setup(Some((0, 0)));
         assert!(!app.caret_drawn());
         app.parts.chrome.set_setup(None);
-        app.open_prompt(Prompt::new(PromptKind::Grep, String::new()));
-        assert!(app.parts.find.grepping() && !app.caret_drawn());
+        app.open_prompt(Line::new(PromptKind::Grep, String::new()));
+        assert!(app.parts.prompt.grepping() && !app.caret_drawn());
     }
 
     #[test]

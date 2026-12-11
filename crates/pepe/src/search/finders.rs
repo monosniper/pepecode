@@ -6,7 +6,7 @@ use crate::text::Phrase;
 use crate::{
     app::EMPTY,
     paint::{self, Canvas, Painter},
-    search::{Finder, project_search},
+    search::{Search, project_search, prompt::Prompt},
 };
 
 /// Рисует на холсте редактора `pane` окошко поиска файла (`modal`) или поиска по проекту
@@ -15,7 +15,7 @@ pub(crate) fn paint_finders(
     painter: &mut Painter,
     pane: &mut Canvas,
     scale: f32,
-    (find, tree): (&Finder, &Tree),
+    (prompt, search, tree): (&Prompt, &Search, &Tree),
     (modal, grepping): (bool, bool),
     (editor, decor, caret): (Option<&Editor>, &paint::TextDecorations, bool),
 ) {
@@ -23,35 +23,31 @@ pub(crate) fn paint_finders(
     if modal {
         let root_name = (tree.root().file_name())
             .map_or(String::new(), |name| name.to_string_lossy().into_owned());
-        let row = |index| find.hit_row(index, &root_name);
-        let (empty, total) = find.hit_heading();
-        let input = find
-            .prompt
-            .as_ref()
-            .map_or(EMPTY, |prompt| prompt.field.input());
+        let row = |index| prompt.hit_row(index, &root_name);
+        let (empty, total) = prompt.hit_heading(search.file_count());
+        let input = prompt.line().map_or(EMPTY, |line| line.field.input());
         let view = paint::FilesView {
             input,
-            count: find.hits.len(),
+            count: prompt.hits.len(),
             row_at: &row,
-            top: find.hits_scroll.top(),
-            picked: find.hit,
+            top: prompt.hits_scroll.top(),
+            picked: prompt.hit,
             empty,
             total: &total,
         };
         painter.files(pane, scale, view);
     }
     if grepping {
-        let entries = find.grep.entries();
-        let with = find.prompt.as_ref().and_then(|prompt| prompt.with());
-        let row = |index: usize| find.grep.row(entries[index], with);
-        let typed = (find.prompt.as_ref()).is_some_and(|prompt| !prompt.field.text.is_empty());
-        let bad = find.bad();
-        let status = bad.clone().unwrap_or_else(|| find.grep.status(typed));
-        let input = find
-            .prompt
-            .as_ref()
-            .map_or(EMPTY, |prompt| prompt.field.input());
-        let line = find.grep.lines.get(find.grep.picked);
+        let entries = search.grep.entries();
+        let with = prompt.line().and_then(|line| line.with());
+        let row = |index: usize| search.grep.row(entries[index], with);
+        let typed = prompt
+            .line()
+            .is_some_and(|line| !line.field.text.is_empty());
+        let bad = search.bad();
+        let status = bad.clone().unwrap_or_else(|| search.grep.status(typed));
+        let input = prompt.line().map_or(EMPTY, |line| line.field.input());
+        let line = search.grep.lines.get(search.grep.picked);
         let place = line.map(|line| {
             let (dir, name) = line
                 .name
@@ -66,37 +62,38 @@ pub(crate) fn paint_finders(
                 format!("{dir}/")
             }
         });
-        let more = match find.grep.more {
-            true => Phrase::ShownFirst(find.grep.lines.len()).to_string(),
+        let more = match search.grep.more {
+            true => Phrase::ShownFirst(search.grep.lines.len()).to_string(),
             false => String::new(),
         };
         let view = paint::GrepView {
             input,
-            replace: (find.prompt.as_ref())
-                .and_then(|prompt| prompt.replace.as_ref().map(|field| field.input())),
-            on_replace: find.prompt.as_ref().is_some_and(|prompt| prompt.on_replace),
-            switches: find.switches(),
+            replace: prompt
+                .line()
+                .and_then(|line| line.replace.as_ref().map(|field| field.input())),
+            on_replace: prompt.line().is_some_and(|line| line.on_replace),
+            switches: search.switches(),
             bad: bad.is_some(),
-            focus: !(find.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
+            focus: !(search.grep.peek.as_ref()).is_some_and(|peek| peek.focused),
             count: entries.len(),
             row_at: &row,
-            top: find.grep.scroll.top(),
-            picked: project_search::Grep::entry_of(&entries, find.grep.picked),
+            top: search.grep.scroll.top(),
+            picked: project_search::Grep::entry_of(&entries, search.grep.picked),
             status: &status,
-            empty: find.grep.empty(typed),
-            guess: find.grep.guess.as_deref().filter(|_| entries.is_empty()),
+            empty: search.grep.empty(typed),
+            guess: search.grep.guess.as_deref().filter(|_| entries.is_empty()),
             more: &more,
             place: place.map(|(_, name, line)| (dir.as_deref().unwrap_or(""), name, line)),
         };
         painter.grep(pane, scale, view);
         // Предпросмотр - редактор показанной вкладки, если это файл выбранной строки.
-        let picked = find
+        let picked = search
             .grep
             .lines
-            .get(find.grep.picked)
+            .get(search.grep.picked)
             .map(|line| line.path.as_path());
         if let Some(editor) = editor.filter(|editor| Some(editor.buffer().path()) == picked) {
-            let caret = caret && find.grep.peek.as_ref().is_some_and(|peek| peek.focused);
+            let caret = caret && search.grep.peek.as_ref().is_some_and(|peek| peek.focused);
             painter.peek(pane, scale, (editor, decor), caret);
         }
     }
@@ -108,10 +105,10 @@ pub(crate) fn paint_branches(
     painter: &mut Painter,
     below: &mut Canvas,
     scale: f32,
-    find: &Finder,
+    prompt: &Prompt,
     (left, lines): (f32, &[(String, Option<bool>)]),
 ) {
-    let lines: Vec<paint::BranchLine> = (lines.iter().zip(&find.hits))
+    let lines: Vec<paint::BranchLine> = (lines.iter().zip(&prompt.hits))
         .map(|((label, branch), hit)| match branch {
             Some(current) => paint::BranchLine::Branch(label, *current, &hit.letters),
             None => paint::BranchLine::Group(label),
@@ -122,13 +119,13 @@ pub(crate) fn paint_branches(
         .filter(|line| matches!(line, paint::BranchLine::Branch(..)))
         .count();
     let counter = Phrase::Branches(count).to_string();
-    let input = (find.prompt.as_ref()).map_or(EMPTY, |prompt| prompt.field.input());
+    let input = prompt.line().map_or(EMPTY, |line| line.field.input());
     let view = paint::BranchesView {
         left,
         input,
         lines: &lines,
-        top: find.hits_scroll.top(),
-        picked: find.hit,
+        top: prompt.hits_scroll.top(),
+        picked: prompt.hit,
         counter: &counter,
     };
     painter.branches(below, scale, view);

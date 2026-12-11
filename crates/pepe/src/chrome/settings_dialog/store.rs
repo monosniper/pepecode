@@ -22,7 +22,7 @@ pub(crate) fn write_settings(
             None => settings::unset(&text, key),
         });
         path.parent().map_or(Ok(()), fs::create_dir_all)?;
-        crate::files::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
+        crate::files::disk::save::replace(path, |writer| writer.write_all(text.as_bytes()))?;
 
         Ok(text)
     });

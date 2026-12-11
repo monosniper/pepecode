@@ -139,7 +139,7 @@ impl App {
             return self.browse(pressed);
         }
         // Escape из редактора тоже возвращает дерево на место списка в панели.
-        if self.parts.find.listing() && *key == Key::Named(NamedKey::Escape) {
+        if self.parts.prompt.listing() && *key == Key::Named(NamedKey::Escape) {
             return self.close_listing();
         }
         // Картинка: `+`, `-`, `0` - масштаб.
@@ -238,8 +238,9 @@ impl App {
                 && pressed.physical == PhysicalKey::Code(KeyCode::Digit1),
             key: &pressed.logical,
             permits: self.parts.talk.permit().is_some(),
-            peeking: self.parts.find.peeking(),
-            prompt: self.parts.find.typing(),
+            peeking: (self.parts.search).peeking(self.parts.prompt.grepping()),
+            prompt: self.parts.prompt.typing()
+                && !(self.parts.search).peeking(self.parts.prompt.grepping()),
         })
     }
 
@@ -255,17 +256,17 @@ impl App {
             }
             // Колонка авторов - вид, а не правка: переключается и из панели файлов.
             'a' if pressed.mods.has(Mods::ALT) => self.git(crate::vcs::Git::ToggleBlame),
-            'a' if self.parts.panes.browsing() && !self.parts.find.listing() => {
+            'a' if self.parts.panes.browsing() && !self.parts.prompt.listing() => {
                 self.parts.files.mark_all();
                 self.redraw();
             }
-            'c' | 'x' if self.parts.panes.browsing() && !shift && !self.parts.find.listing() => {
+            'c' | 'x' if self.parts.panes.browsing() && !shift && !self.parts.prompt.listing() => {
                 self.clip_files(letter == 'x');
             }
-            'v' if self.parts.panes.browsing() && !shift && !self.parts.find.listing() => {
+            'v' if self.parts.panes.browsing() && !shift && !self.parts.prompt.listing() => {
                 self.paste_files()
             }
-            'z' | 'y' if self.parts.panes.browsing() && !self.parts.find.listing() => {
+            'z' | 'y' if self.parts.panes.browsing() && !self.parts.prompt.listing() => {
                 self.undo_files(letter == 'z' && !shift);
             }
             'c' if !shift && self.preview_copy() => {}
@@ -398,7 +399,7 @@ impl App {
             // открыта.
             Some(PasteTarget::Prompt(id)) => {
                 if let Ok(Some(text)) = &pasted
-                    && self.parts.find.paste_typed(id, text)
+                    && self.parts.prompt.paste_typed(id, text)
                 {
                     self.refresh();
                 }
@@ -416,7 +417,8 @@ impl App {
             Ok(Some(text))
                 if Some(&asked) == now.as_ref()
                     && !self.parts.panes.browsing()
-                    && !self.parts.find.typing() =>
+                    && !(self.parts.prompt.typing()
+                        && !(self.parts.search).peeking(self.parts.prompt.grepping())) =>
             {
                 let command = match asked.3 {
                     None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
@@ -439,7 +441,7 @@ impl App {
             || crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes)
             || self.parts.busy.opening()
             || self.parts.panes.browsing()
-            || self.parts.find.listing();
+            || self.parts.prompt.listing();
         let Some(editor) = self
             .parts
             .texts

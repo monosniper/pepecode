@@ -537,27 +537,27 @@ mod tests {
     #[test]
     fn branches_arriving_later_select_the_first_branch_not_the_title() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.open_prompt(crate::search::prompt::Prompt::new(
+        app.open_prompt(crate::search::prompt::Line::new(
             PromptKind::Checkout,
             String::new(),
         ));
         app.refresh();
-        assert!(app.parts.find.hits().is_empty());
+        assert!(app.parts.prompt.hits().is_empty());
         app.git(Git::Done(VcsEvent::Branches(Some(vec![
             "main".into(),
             "dev".into(),
         ]))));
         assert!(matches!(
-            app.parts.find.hits()[0].aim,
+            app.parts.prompt.hits()[0].aim,
             crate::search::prompt::RowTarget::Title
         ));
-        assert_eq!(app.parts.find.hit(), 1);
+        assert_eq!(app.parts.prompt.hit(), 1);
     }
 
     #[test]
     fn typed_letters_are_marked_in_branch_names() {
         let (mut app, _events) = crate::app::tests::headless();
-        app.open_prompt(crate::search::prompt::Prompt::new(
+        app.open_prompt(crate::search::prompt::Line::new(
             PromptKind::Checkout,
             "8".into(),
         ));
@@ -565,7 +565,7 @@ mod tests {
             "feature/DP-5820".into(),
             "main".into(),
         ]))));
-        let names: Vec<_> = (app.parts.find.hits().iter())
+        let names: Vec<_> = (app.parts.prompt.hits().iter())
             .filter(|hit| !matches!(hit.aim, crate::search::prompt::RowTarget::Title))
             .map(|hit| (hit.label.as_str(), hit.letters.clone()))
             .collect();

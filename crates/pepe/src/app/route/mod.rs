@@ -58,8 +58,8 @@ impl App {
             FileEvent::Restored(Err(error), ..) => return self.fail(error),
             FileEvent::StampRead(path, stamp) => {
                 return self.within(
-                    |parts| &mut parts.file_ops,
-                    |file_ops, _| file_ops.stamp_read(path, stamp),
+                    |parts| &mut parts.disk,
+                    |disk, _| disk.set_stamp(&path, stamp),
                 );
             }
             FileEvent::FileOp(Ok(result)) => return self.file_op_done(result),

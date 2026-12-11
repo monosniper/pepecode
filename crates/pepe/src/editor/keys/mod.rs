@@ -158,7 +158,7 @@ pub(crate) struct Keys<'a> {
     pub(crate) permits: bool,
     /// Открыт предпросмотр поиска по проекту с редактором.
     pub(crate) peeking: bool,
-    /// Клавиши у открытой строки ввода (`Finder::typing`).
+    /// Клавиши у открытой строки ввода (`Prompt::typing`, без предпросмотра поиска по проекту).
     pub(crate) prompt: bool,
 }
 
@@ -231,7 +231,7 @@ mod tests {
         let (clipboard, copied) = crate::infra::clipboard::Clipboard::headless();
         app.parts.board.attach(clipboard);
         app.ask(PromptKind::Find);
-        app.parts.find.type_in("foo");
+        app.parts.prompt.type_in("foo");
         app.refresh();
         found(&mut app, &events);
         let at = |line, column| pepe_core::Cursor { line, column };
@@ -252,14 +252,14 @@ mod tests {
         ));
         // Подсветка идёт за правкой, курсор остаётся на месте.
         found(&mut app, &events);
-        assert_eq!(*app.parts.find.found(), [(0, 0, 3), (1, 0, 3)]);
+        assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 0, 3)]);
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 0));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Rest);
         app.apply_silently(Command::Type("z".into()), ScrollAfter::Reveal);
         assert_eq!(text(&app), "foo\nzfoo\n");
-        assert!(app.parts.find.asking(&[PromptKind::Find]));
+        assert!(app.parts.prompt.asking(&[PromptKind::Find]));
         found(&mut app, &events);
-        assert_eq!(*app.parts.find.found(), [(0, 0, 3), (1, 1, 4)]);
+        assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 1, 4)]);
         // F3 из текста - к следующему найденному.
         place(&mut app, at(0, 0));
         assert!(app.find_key(&pressed("F3")));
@@ -272,11 +272,11 @@ mod tests {
         app.apply_silently(Command::SelectWord(at(1, 0)), ScrollAfter::Stay);
         app.ctrl_letter('f', &pressed("Ctrl+F"));
         assert_eq!(app.route(&pressed("Z")), KeyOwner::Prompt);
-        assert_eq!(app.parts.find.prompt().unwrap().field.text, "zfoo");
+        assert_eq!(app.parts.prompt.line().unwrap().field.text, "zfoo");
         // Esc из текста закрывает строку поиска.
         app.find_keys(true);
         assert!(app.find_key(&pressed("Esc")));
-        assert!(app.parts.find.prompt().is_none());
+        assert!(app.parts.prompt.line().is_none());
     }
 
     #[test]

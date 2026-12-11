@@ -483,8 +483,12 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     let (dir, mut app, _events) = project(1400, &["a.txt"], &[], "x\n");
     let path = dir.join("a.txt");
     let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
-    let text = crate::files::encodings::tests::SAMPLE;
-    fs::write(&path, crate::files::encodings::tests::encoded(text, cp1251)).unwrap();
+    let text = crate::files::disk::encodings::tests::SAMPLE;
+    fs::write(
+        &path,
+        crate::files::disk::encodings::tests::encoded(text, cp1251),
+    )
+    .unwrap();
     crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
     let (_, list) = frame(&mut app);
     let status = Place::from(layout(screen(&app), app.split).status);

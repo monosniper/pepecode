@@ -60,7 +60,7 @@ pub(super) fn modals(
             picked: *row,
             scroll: chrome.setup_top() as f32,
             file,
-            editing: (parts.find.prompt())
+            editing: (parts.prompt.line())
                 .filter(|prompt| prompt.ask == PromptKind::Gitlab)
                 .map(|prompt| prompt.field.input()),
             shift: chrome.setup_shift(),
@@ -73,7 +73,7 @@ pub(super) fn modals(
         let height = window.height.saturating_sub(title);
         let mut below = whole.part(0, title, stride, height);
         let branches = (*left, lines.as_slice());
-        paint_branches(painter, &mut below, scale, parts.find, branches);
+        paint_branches(painter, &mut below, scale, parts.prompt, branches);
     }
     // Меню над панелью и вкладками.
     if let Some(menu) = chrome.menu().filter(|menu| menu.window) {
