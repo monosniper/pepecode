@@ -1,21 +1,21 @@
 //! Поиск в файле (C15): строка поиска у `Prompt` по вопросу, вхождения набранного своим потоком
 //! в копии показанного текста, шаг по ним, замена и курсоры на всё найденное правкой `Texts`;
-//! искомое с переключателями, файлы проекта и номер их ранжирования; вход компонента `Search`.
+//! искомое с переключателями; вход компонента `Search`.
 
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Cursor, Query, Snapshot};
 
 use crate::app::ask::{Pending, Ticket};
-use crate::app::{Answer, Cx, Fx};
+use crate::app::{Answer, Fx};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::editor::texts::msg::{Aim, Caret, Doc, How, On, ScrollAfter, TextsMsg};
+use crate::editor::texts::msg::{Caret, Doc, On, ScrollAfter, TextsMsg};
 use crate::infra::work_queue::Latest;
 use crate::search::Search;
 use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
-use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg, RowTarget};
+use crate::search::prompt::msg::{Entered, PromptAnswer, PromptKind, PromptMsg};
 use crate::text::Phrase;
 
 mod input;
@@ -35,8 +35,8 @@ pub(super) struct Find {
     select: Option<bool>,
     /// Номер последнего поиска: ответы на прежние отбрасываются, поток бросает устаревший.
     searched: Latest,
-    /// Вопросы строк у `Prompt`: строка поиска в файле.
-    asked: Pending<SearchKind>,
+    /// Вопросы строк у `Prompt`: строки поиска в файле, по проекту и файла по имени.
+    pub(in crate::search) asked: Pending<SearchKind>,
     /// Искомое и замена (`None` - поле замены закрыто) последнего набора строки.
     typed: (String, Option<String>),
     /// Уход в историю записан первым переходом строки.
@@ -325,9 +325,14 @@ impl Search {
                     self.seek(true, fx);
                 }
             }
-            PromptAnswer::Typed { back, .. } => {
-                if self.find.asked.get(ticket).is_some() {
-                    self.jump(if back { -1 } else { 1 }, fx);
+            PromptAnswer::Typed { back, entered, .. } => {
+                if self.find.asked.get(ticket).is_none() {
+                    return;
+                }
+                match entered {
+                    Entered::Replace => self.replace_one(fx),
+                    Entered::All => self.select_found(fx),
+                    Entered::Field => self.jump(if back { -1 } else { 1 }, fx),
                 }
             }
             PromptAnswer::Dismissed => {
@@ -354,26 +359,6 @@ impl Search {
             crate::paint::SearchToggle::Regex => &mut flags.regex,
         };
         *flag = !*flag;
-    }
-
-    /// Прочитан список файлов проекта; `true` - он не тот, что был.
-    pub(crate) fn set_files(&mut self, files: Vec<String>) -> bool {
-        let changed = *self.files != files;
-        self.files = Arc::new(files);
-
-        changed
-    }
-
-    /// Новое ранжирование файлов проекта: его номер и файлы.
-    pub(crate) fn next_rank(&mut self) -> (u64, Arc<Vec<String>>) {
-        self.ranked += 1;
-
-        (self.ranked, Arc::clone(&self.files))
-    }
-
-    /// Ранжирование `id` - последнее.
-    pub(crate) fn rank_current(&self, id: u64) -> bool {
-        id == self.ranked
     }
 }
 
@@ -539,61 +524,6 @@ fn swaps_in_line(
         .collect()
 }
 
-/// Строка поиска файла по имени (C17); список файлов и ранжирование - старым путём (Т12в).
-impl Search {
-    /// Ctrl+Shift+N: строка поиска файла; без проекта - ничего, открытая - закрывается.
-    fn open_file(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
-        if let Some(ticket) = self.find.asked.find(|kind| *kind == SearchKind::File) {
-            self.find.asked.take(ticket);
-            return fx.to(PromptMsg::Close(ticket));
-        }
-        if cx.root.is_none() {
-            return;
-        }
-        let (ticket, asker) = fx.ask::<Prompt>();
-        fx.to(PromptMsg::Ask {
-            kind: PromptKind::File,
-            text: String::new(),
-            select: None,
-            replace: None,
-            close_on_submit: true,
-            asker,
-        });
-        self.find.asked.wait(ticket, SearchKind::File);
-        listed(true, fx);
-    }
-
-    /// Набранное - список заново; Enter - выбранный файл (`back` - в соседней панели) открыт.
-    fn file_answered(&mut self, ticket: Ticket, answer: PromptAnswer, fx: &mut Fx<Self>) {
-        match answer {
-            PromptAnswer::Typing { .. } => listed(false, fx),
-            PromptAnswer::Typed { picked, back, .. } => {
-                self.find.asked.take(ticket);
-                let Some(RowTarget::File { path, place }) = picked.map(|hit| hit.aim) else {
-                    return;
-                };
-                fx.to(TextsMsg::Open {
-                    path,
-                    at: place.map(|place| Aim::center(place, false)),
-                    how: How::jump(true, back),
-                });
-            }
-            PromptAnswer::Dismissed => _ = self.find.asked.take(ticket),
-        }
-    }
-}
-
-/// Список файлов проекта (`index` - прочитать заново) и ранжирование по набранному.
-fn listed(index: bool, fx: &mut Fx<Search>) {
-    // мост: Т12в
-    fx.legacy("список файлов", move |app| {
-        if index {
-            app.index();
-        }
-        app.filter();
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,7 +584,7 @@ mod tests {
             press(&mut app, key);
         }
         found(&mut app, &events);
-        app.send(SearchMsg::SelectFound);
+        press(&mut app, "Alt+Enter");
         assert!(!app.parts.search.finding());
         let editor = &app.parts.texts[&app.parts.panes[0]];
         assert_eq!(editor.caret_count(), 3);
@@ -741,7 +671,7 @@ mod tests {
     #[test]
     fn quick_open_opens_the_picked_file_and_its_shortcut_closes_it() {
         use crate::app::tests::{headless, loaded, open_project, press, prompt, text};
-        use crate::app::{Event, SearchEvent};
+        use crate::app::{Event, Msg};
         let dir = crate::infra::util::TempDir::new("quick");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(dir.join("src/a.rs"), "x\ny\n").unwrap();
@@ -759,8 +689,9 @@ mod tests {
         let wait = std::time::Duration::from_secs(20);
         while prompt(&app).hits().is_empty() {
             match events.recv_timeout(wait).unwrap() {
-                Event::Search(SearchEvent::Files(root, files, cut)) => app.files(&root, files, cut),
-                Event::Search(SearchEvent::FilesRanked(id, found)) => app.ranked(id, found),
+                Event::Reply(Msg::Search(
+                    reply @ (SearchMsg::Files { .. } | SearchMsg::Ranked { .. }),
+                )) => app.send(reply),
                 _ => continue,
             }
         }

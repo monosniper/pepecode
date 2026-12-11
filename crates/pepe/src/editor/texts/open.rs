@@ -11,9 +11,9 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use crate::app::ask::Never;
 use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::chrome::busy::msg::BackgroundWork;
 use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::chrome::status::BackgroundWork;
 use crate::editor::commands::{follow_cursor, reveal};
 use crate::editor::jump::landing_top;
 use crate::editor::panes::msg::{Keys, PanesMsg};
@@ -153,19 +153,8 @@ impl Texts {
         self.opened(path, fx);
     }
 
-    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - серверу языка,
-    /// предпросмотру поиска.
+    /// Мост к получателю `Opened`, чья задача позже: открытый текст - предпросмотру поиска.
     fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
-        let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
-        let language =
-            |app: &crate::app::App, index| crate::frame::derive::language(&app.parts, index);
-        let two = path.clone();
-        // мост: Т7а
-        fx.legacy("сервер языка", move |app| {
-            if let Some(language) = at(app, &two).and_then(|index| language(app, index)) {
-                app.prepare_server(language);
-            }
-        });
         // мост: Т11в
         fx.legacy("предпросмотр поиска", move |app| {
             app.parts.search.loaded(&path);

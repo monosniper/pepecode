@@ -520,7 +520,7 @@ mod tests {
 
     #[test]
     fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
-        use crate::chrome::menu::Kind;
+        use crate::chrome::popup::menu::Kind;
         use pepe_ui::keys::Act;
         let (_dir, mut app, _events) = project();
         app.parts.files.tree.select(0);

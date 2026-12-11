@@ -1,5 +1,5 @@
 //! C6 "Перемены на диске": слежка -> `DiskMsg::Changes` -> `Fact::DiskChanged` всем (`Vcs`, `Diag`,
-//! `Search`, `Files`, `Viewers`, `Nav` слушают сами; серверы - мост Т7а), затем
+//! `Search`, `Files`, `Viewers`, `Nav`, `Servers` слушают сами), затем
 //! сверка открытых текстов потоком `Disk` -> `Checked` -> вопрос (`TextsMsg::Hold`) или новый
 //! текст. Фокус окна и смена ветки - полная сверка. Устаревшее - итог сверки закрытого текста;
 //! паника - `Disk` на `Changes`: полная сверка по сроку.
@@ -12,11 +12,9 @@ mod tests {
     const CHECK: &str = "сверка с диском";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("ответы серверов устарели")
     const TRACE: &str = r#"
 - reply(Disk, "Changes")
   - fact(Disk, "DiskChanged")
-  - legacy("ответы серверов устарели")
   - spawn(Disk, "сверка с диском")
 - reply(Disk, "Checked")
   - to(Disk, Texts, "Hold")

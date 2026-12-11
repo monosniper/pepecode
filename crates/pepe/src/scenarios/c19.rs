@@ -41,11 +41,14 @@ mod tests {
           - legacy("указатель")
         - to(Files, Layout, "ShowPanel")
         - to(Files, Files, "List")
+          - to(Files, Busy, "Begin")
           - spawn(Files, "чтение каталога")
         - window(Files, "Title")
         - fact(Files, "ProjectOpened")
           - spawn(Session, "поиск спасённого")
           - spawn(Session, "чтение сеанса")
+          - spawn(Vcs, "текущая ветка")
+          - spawn(Vcs, "состояния файлов")
 "#;
 
     /// Открыт один `.txt` без правок, сеанс прочитан, панель файлов видна; недавний проект в

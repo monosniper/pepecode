@@ -17,7 +17,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("сервер языка")
     /// - legacy("предпросмотр поиска")
     const TRACE: &str = r#"
 - to(Keymap, Talk, "Ask")
@@ -44,6 +43,8 @@ mod tests {
     - spawn(Parse, "подсветка")
     - to(Hints, Servers, "Ask")
       - to(Servers, Hints, "Answered")
+    - to(Servers, Busy, "Begin")
+    - spawn(Servers, "сервер языка")
     - to(Talk, Busy, "Begin")
     - to(Talk, Disk, "Live")
     - spawn(Talk, "чат")
@@ -54,8 +55,6 @@ mod tests {
       - fact(Texts, "Caret")
       - spawn(Viewers, "предпросмотр")
     - legacy("указатель")
-  - legacy("сервер языка")
-    - to(Цикл, Busy, "Begin")
   - legacy("предпросмотр поиска")
 - reply(Talk, "Launched")
 - reply(Talk, "Update")

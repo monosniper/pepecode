@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Layers, Part};
 use crate::chrome::{
-    modal::{Decision, SAVE, modal_decision, unsaved},
     notice::msg::NoticeMsg,
+    popup::modal::{Decision, SAVE, modal_decision, unsaved},
     popup::{
         Popup,
         msg::{PopupAnswer, PopupMsg},

@@ -17,7 +17,7 @@ impl App {
             && mouse.hovered_target() == paint::Target::Text
             && !dragging
             && !self.parts.prompt.grepping()
-            && !self.parts.chrome.setup_shown();
+            && !self.parts.setup.setup_shown();
         let at = (mouse.window().x, mouse.window().y);
         let pointed = self.pointed(mouse.at().y);
         self.send(NavMsg::Pointer { at, pointed, held });

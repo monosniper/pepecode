@@ -23,7 +23,6 @@ use crate::{
     editor::texts::msg::{Caret, Doc, Placement, TextsState},
     files::disk::msg::DiskEventBatch,
     layout::msg::Split,
-    search::prompt::msg::Hit,
 };
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
@@ -413,8 +412,6 @@ pub(crate) enum Effect {
     Paint(PaintOp),
     /// Проверить, не пора ли записать состояние окна и сеанса.
     Keep,
-    /// Список в панель файлов с фокусом клавиш.
-    Listed(Vec<Hit>),
 }
 
 impl App {
@@ -443,11 +440,6 @@ impl App {
                 self.redraw();
             }
             Effect::Keep => self.keep(crate::project::session::SaveTiming::Later),
-            Effect::Listed(hits) => {
-                self.offer(hits);
-                self.focus(true);
-                self.redraw();
-            }
         }
     }
 }

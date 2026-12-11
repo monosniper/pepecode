@@ -7,7 +7,7 @@ use pepe_ui::keys::Act;
 
 use crate::app::ask::Ticket;
 use crate::app::{Answer, Cx, Fx};
-use crate::chrome::modal::{DROP_RESCUED, RESTORE};
+use crate::chrome::popup::modal::{DROP_RESCUED, RESTORE};
 use crate::chrome::popup::{
     Popup,
     msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign},

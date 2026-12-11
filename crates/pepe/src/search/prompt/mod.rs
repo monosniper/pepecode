@@ -7,20 +7,18 @@ use std::{
     time::Instant,
 };
 
+use crate::app::Fx;
 use crate::app::ask::{Asker, Pending, Ticket};
-use crate::app::{Fx, Part};
 use crate::editor::input_field::Field;
-use crate::editor::scroll::{List, WheelInput};
+use crate::editor::scroll::List;
 use crate::paint;
 use crate::text::{Phrase, Text, t};
-use msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
+use msg::{Entered, Hit, PromptAnswer, PromptKind, RowTarget};
 
 pub(crate) mod branches;
-pub(crate) mod files;
+mod handle;
 pub(crate) mod keys;
 pub(crate) mod msg;
-
-pub(crate) use files::walk;
 
 /// Строка ввода на месте строки статуса.
 #[derive(Debug)]
@@ -105,6 +103,8 @@ pub(crate) struct Prompt {
     pub(super) hits_scroll: List,
     /// Панель файлов показывает список, а не дерево.
     pub(super) listing: bool,
+    /// Право ответа спросившему список в панели.
+    listed: Option<Asker<Prompt>>,
     /// Номер следующей открытой строки ввода.
     next: u64,
     /// Вопросы `Board`: копия из поля строки `id` (`cut` - вырезание) или вставка в него.
@@ -140,14 +140,6 @@ impl Prompt {
     /// проекту - у `Search::peeking`.
     pub(crate) fn typing(&self) -> bool {
         (self.line.as_ref()).is_some_and(|line| !line.in_text)
-    }
-
-    /// Проект сменился: список найденного прежнего проекта забывается.
-    pub(crate) fn forget_project(&mut self) {
-        self.hits.clear();
-        self.hit = 0;
-        self.hits_scroll.reset();
-        self.listing = false;
     }
 
     /// Строка `index` окна поиска файла: имя, каталог, куски набранного в имени, место перехода.
@@ -223,11 +215,6 @@ impl Prompt {
         self.hit
     }
 
-    /// Выбрана строка `hit` списка найденного.
-    pub(crate) fn pick_hit(&mut self, hit: usize) {
-        self.hit = hit;
-    }
-
     /// Верхняя строка прокрутки списка найденного.
     pub(crate) fn hits_top(&self) -> f64 {
         self.hits_scroll.top()
@@ -266,16 +253,6 @@ impl Prompt {
         self.hits_scroll.step(self.hits.len(), page, now)
     }
 
-    /// Колесо над списком найденного; `true` - список сдвинулся.
-    pub(crate) fn wheel_hits(&mut self, wheel: WheelInput, now: Instant, page: usize) -> bool {
-        self.hits_scroll.wheel(wheel, now, self.hits.len(), page)
-    }
-
-    /// Список найденного в панели прячется, клавиши остаются, где были.
-    pub(crate) fn hide_listing(&mut self) {
-        self.listing = false;
-    }
-
     /// Файлы переехали: строки найденного ведут к новым путям; `moved` - новый путь старого.
     pub(crate) fn hits_moved(&mut self, moved: impl Fn(&Path) -> Option<PathBuf>) {
         for hit in &mut self.hits {
@@ -293,156 +270,17 @@ impl Prompt {
         self.line.replace(line)
     }
 
-    /// Список найденного `hits` с выбором на первой строке; `listing` - в панели файлов.
-    pub(crate) fn offer_hits(&mut self, hits: Vec<Hit>, listing: bool) {
-        (self.hits, self.hit, self.listing) = (hits, 0, listing);
+    /// Список найденного `hits` с выбором на первой строке.
+    fn offer_hits(&mut self, hits: Vec<Hit>) {
+        (self.hits, self.hit) = (hits, 0);
         self.hits_scroll.reset();
     }
-
-    /// Список найденного прокручивается к выбранной строке среди `page` видимых.
-    pub(crate) fn reveal_hit(&mut self, page: usize) {
-        self.hits_scroll.show(self.hit, page);
-    }
-
-    /// Закрывает строку ввода значения настройки и отдаёт набранное в ней.
-    pub(crate) fn take_setting(&mut self) -> Option<String> {
-        let line = self.line.take_if(|line| line.ask == PromptKind::Gitlab)?;
-
-        Some(line.field.text)
-    }
 }
 
-impl crate::app::Component for Prompt {
-    const PART: crate::app::Part = crate::app::Part::Prompt;
-    type Msg = PromptMsg;
-    type Answer = PromptAnswer;
-
-    fn handle(&mut self, msg: PromptMsg, cx: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.handle_msg(msg, cx, fx);
-    }
-
-    /// Строка сброшенного спросившего закрывается без ответа.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        fx: &mut crate::app::Fx<Self>,
-    ) {
-        match fact {
-            crate::app::Fact::Reset(part) => {
-                self.clips.forget(*part);
-                self.forget_asker(*part, fx);
-            }
-            // Проект закрывается: строка и список закрыты.
-            crate::app::Fact::ProjectClosing => {
-                self.dismiss(fx);
-                self.forget_project();
-            }
-            _ => {}
-        }
-    }
-
-    fn layers(&self) -> crate::app::Layers {
-        use crate::app::{Layer, Layers};
-        let layers = [
-            (self.typing(), Layer::Prompt),
-            (self.listing, Layer::PromptList),
-        ];
-
-        (layers.into_iter())
-            .filter(|(on, _)| *on)
-            .fold(Layers::default(), |all, (_, layer)| all.with(layer))
-    }
-
-    fn waits_on(&self, part: crate::app::Part) -> bool {
-        self.clips.waits_on(part)
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
-
-    /// Строка ввода закрывается без ответа, вопросы `Board` забываются; список в панели
-    /// остаётся.
-    fn reset_after_panic(&mut self) {
-        self.line = None;
-        self.clips = Pending::default();
-    }
-}
-
-/// Строка ввода по вопросу (`PromptMsg`): открыть вместо прежней, закрыть, клавиши - полю или
-/// тексту, поле замены; ответы спросившему - набранное, Enter, закрытие.
+/// Строка ввода по вопросу: ответы спросившему - набранное, Enter, закрытие.
 impl Prompt {
-    fn handle_msg(&mut self, msg: PromptMsg, cx: &crate::app::Cx, fx: &mut Fx<Self>) {
-        match msg {
-            PromptMsg::Ask {
-                kind,
-                text,
-                select,
-                replace,
-                close_on_submit,
-                asker,
-            } => {
-                // Поле имени встаёт в строку дерева: список найденного уступает дереву.
-                if matches!(kind, PromptKind::Create | PromptKind::Rename) {
-                    self.listing = false;
-                }
-                let mut line = Line::new(kind, text);
-                if let Some((from, to)) = select {
-                    line.field.place(from, false);
-                    line.field.place(to, true);
-                }
-                if let Some(with) = replace {
-                    line.on_replace = with.is_empty();
-                    line.replace = Some(Field::new(with));
-                }
-                (line.asker, line.close_on_submit) = (Some(asker), close_on_submit);
-                if let Some(old) = self.replace_line(line) {
-                    dropped(old, fx);
-                }
-            }
-            PromptMsg::Offer { to, seq, hits } => {
-                if !self.offered(to, seq, hits) {
-                    return;
-                }
-            }
-            PromptMsg::HitPress { row, shift } => {
-                if !self.by_question() || row >= self.hits.len() {
-                    return;
-                }
-                self.hit = row;
-                self.typed(shift, fx);
-            }
-            PromptMsg::Close(ticket) => {
-                if (self.line.as_ref())
-                    .is_some_and(|line| line.asker.as_ref().is_some_and(|a| a.of(ticket)))
-                {
-                    self.line = None;
-                }
-            }
-            PromptMsg::Dismiss => self.dismiss(fx),
-            PromptMsg::Key(key) => return self.key(key, cx, fx),
-            PromptMsg::KeysTo { field } => {
-                if !self.keys_in_text(!field) {
-                    return;
-                }
-            }
-            PromptMsg::ToggleReplace => {
-                if !self.toggle_replace() {
-                    return;
-                }
-                self.retyped(fx);
-            }
-            PromptMsg::Answered(ticket, answer) => return self.clipped(ticket, answer, fx),
-        }
-        fx.redraw();
-    }
-
     /// Открыта строка по вопросу.
+    #[cfg(test)]
     pub(crate) fn by_question(&self) -> bool {
         (self.line.as_ref()).is_some_and(|line| line.asker.is_some())
     }
@@ -451,15 +289,6 @@ impl Prompt {
     fn dismiss(&mut self, fx: &mut Fx<Self>) {
         if let Some(asker) = self.line.take().and_then(|line| line.asker) {
             fx.answer(asker, PromptAnswer::Dismissed);
-        }
-    }
-
-    /// Сброшен `part`: его строка закрывается без ответа.
-    fn forget_asker(&mut self, part: Part, fx: &mut Fx<Self>) {
-        let asked = |line: &Line| line.asker.as_ref().is_some_and(|a| a.is_from(part));
-        if self.line.as_ref().is_some_and(asked) {
-            self.line = None;
-            fx.redraw();
         }
     }
 
@@ -486,7 +315,7 @@ impl Prompt {
         let title = |hit: &Hit| matches!(hit.aim, RowTarget::Title);
         let kept = kept.and_then(|label| hits.iter().position(|hit| hit.label == label));
         let first = hits.iter().position(|hit| !title(hit));
-        self.offer_hits(hits, false);
+        self.offer_hits(hits);
         self.hit = kept.or(first).unwrap_or(0);
 
         true
@@ -512,9 +341,9 @@ impl Prompt {
         );
     }
 
-    /// Enter в строке по вопросу (`back` - с Shift): спросившему - `Typed`; строка, которую
-    /// Enter закрывает, закрыта.
-    fn typed(&mut self, back: bool, fx: &mut Fx<Self>) {
+    /// Enter в строке по вопросу (`back` - с Shift) в поле `entered`: спросившему - `Typed`;
+    /// строка, которую Enter закрывает, закрыта.
+    fn typed(&mut self, back: bool, entered: Entered, fx: &mut Fx<Self>) {
         let Some(line) = self.line.as_ref() else {
             return;
         };
@@ -527,22 +356,31 @@ impl Prompt {
         match line.close_on_submit {
             true => {
                 if let Some(asker) = self.line.take().and_then(|line| line.asker) {
-                    fx.answer(asker, PromptAnswer::Typed { text, picked, back });
+                    fx.answer(
+                        asker,
+                        PromptAnswer::Typed {
+                            text,
+                            picked,
+                            back,
+                            entered,
+                        },
+                    );
                 }
             }
             false => {
                 if let Some(asker) = &line.asker {
-                    fx.update(asker, PromptAnswer::Typed { text, picked, back });
+                    fx.update(
+                        asker,
+                        PromptAnswer::Typed {
+                            text,
+                            picked,
+                            back,
+                            entered,
+                        },
+                    );
                 }
             }
         }
-    }
-}
-
-/// Строка закрыта строкой вместо неё: спросившему - `Dismissed`.
-fn dropped(old: Line, fx: &mut Fx<Prompt>) {
-    if let Some(asker) = old.asker {
-        fx.answer(asker, PromptAnswer::Dismissed);
     }
 }
 

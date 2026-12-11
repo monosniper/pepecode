@@ -10,7 +10,7 @@ use crate::text::{Phrase, Text, t};
 use crate::{
     app::frame::OtherPane,
     app::{App, component::Screen},
-    chrome::{modal, settings_dialog},
+    chrome::{popup::modal, setup::settings_dialog},
     editor::panes,
     frame::derive::{self, layout, other_layout, scale},
     layout::view::PANEL_WIDTH,
@@ -53,7 +53,7 @@ impl App {
         let status_input = self
             .parts
             .prompt
-            .status_prompt(self.parts.chrome.setup_shown())
+            .status_prompt(self.parts.setup.setup_shown())
             .is_some();
         let setup = self.setup_scene();
         let steps = (self.parts.review.viewing()).map(|step| (step, self.parts.busy.steps(step)));
@@ -246,7 +246,7 @@ impl App {
     }
 
     fn setup_scene(&self) -> Option<Setup> {
-        self.parts.chrome.setup_place().map(|(section, row)| {
+        self.parts.setup.setup_place().map(|(section, row)| {
             (
                 section,
                 row,

@@ -34,8 +34,14 @@ pub(crate) struct App {
 }
 
 impl App {
-    /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет).
-    pub(super) fn new(settings: settings::Settings, file: Option<PathBuf>, proxy: Proxy) -> Self {
+    /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет); `review` -
+    /// окно просмотра ветки.
+    pub(super) fn new(
+        settings: settings::Settings,
+        file: Option<PathBuf>,
+        proxy: Proxy,
+        review: bool,
+    ) -> Self {
         let zoom = settings.zoom;
         let mut app = App {
             parts: super::Parts::new(super::Kit {
@@ -52,11 +58,11 @@ impl App {
                 diag: Default::default(),
                 hints: Default::default(),
                 nav: Default::default(),
-                lsp: Default::default(),
+                lsp: crate::lsp::language_servers::Servers::new(review),
                 review: Default::default(),
                 config: crate::config::Config::new(settings, file),
                 need: Default::default(),
-                chrome: crate::chrome::Chrome::new(),
+                setup: crate::chrome::setup::Setup::new(),
                 popup: Default::default(),
                 files: Default::default(),
                 file_ops: Default::default(),
@@ -96,7 +102,7 @@ impl App {
             && !self.parts.prompt.listing_modal()
             && self.parts.popup.menu().is_none()
             && self.parts.disk.question().is_none()
-            && !self.parts.chrome.setup_shown()
+            && !self.parts.setup.setup_shown()
     }
 
     pub(crate) fn redraw(&self) {

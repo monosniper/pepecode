@@ -8,8 +8,9 @@ use crate::{
     app::component::Has,
     app::screen,
     app::{App, Outcome},
-    chrome::{modal, status},
+    chrome::popup::modal,
     frame::derive::{layout, scale},
+    frame::status,
     lang::{diag::Diag, hints::Hints},
     paint::{self, Canvas, Painter},
     viewers::pdf_viewer::Frame,
@@ -121,7 +122,7 @@ type GripTip = (String, String);
 type Setup = (
     usize,
     usize,
-    Vec<paint::Field<crate::chrome::settings_dialog::RowAction>>,
+    Vec<paint::Field<crate::chrome::setup::settings_dialog::RowAction>>,
     String,
     Option<paint::KeysView>,
 );
@@ -166,7 +167,7 @@ impl App {
                     file_ops,
                     disk,
                     session,
-                    chrome,
+                    setup,
                     popup,
                     config,
                     prompt,
@@ -235,12 +236,7 @@ impl App {
         bars::edges(painter, &mut sheet, &scene);
         let due = over::hints(painter, &mut sheet, &scene);
         mouse.tip_due_by(due);
-        over::modals(
-            painter,
-            &mut sheet,
-            (&scene, &parts),
-            (chrome, popup, mouse),
-        );
+        over::modals(painter, &mut sheet, (&scene, &parts), (setup, popup, mouse));
         if let Some(buffer) = buffer {
             buffer.present()?;
         }

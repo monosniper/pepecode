@@ -70,7 +70,7 @@ pub(crate) enum RowAction {
 
 /// Экран настроек.
 #[derive(Debug, Default)]
-pub(crate) struct Setup {
+pub(crate) struct Dialog {
     /// Выбранные раздел и строка экрана настроек, пока он показан.
     pub(crate) shown: Option<(usize, usize)>,
     /// Сдвиг модалки от места посреди окна: помнится между открытиями.
@@ -112,39 +112,38 @@ pub(crate) fn at_ends(size: f32) -> [bool; 2] {
 mod tests {
     use crate::app::App;
     use crate::paint::Spot;
-    use crate::search::prompt::msg::PromptKind;
 
     #[test]
     fn settings_modal_closes_every_way() {
         use crate::paint::Target;
         let (mut app, _events) = crate::app::tests::headless();
         app.setup_shortcut(false);
-        assert!(app.parts.chrome.setup.shown.is_some());
+        assert!(app.parts.setup.dialog.shown.is_some());
         app.setup_shortcut(false);
-        assert!(app.parts.chrome.setup.shown.is_none());
+        assert!(app.parts.setup.dialog.shown.is_none());
         app.open_setup(0);
         crate::app::tests::press(&mut app, "Esc");
-        assert!(app.parts.chrome.setup.shown.is_none());
+        assert!(app.parts.setup.dialog.shown.is_none());
         for spot in [Spot::Close, Spot::Outside] {
             app.open_setup(0);
             app.parts.mouse.set_hot(Target::Form(spot));
             app.setup_click();
-            assert!(app.parts.chrome.setup.shown.is_none());
+            assert!(app.parts.setup.dialog.shown.is_none());
         }
         // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
         // затемнение над ней и закрывает модалку вместе с запомненным местом.
         app.parts.mouse.set_hot(Target::Footer);
         app.toggling(App::pick);
-        assert!(app.parts.chrome.setup.shown.is_some() && app.parts.chrome.opener.is_some());
+        assert!(app.parts.setup.dialog.shown.is_some() && app.parts.setup.opener.is_some());
         app.parts.mouse.set_hot(Target::Form(Spot::Outside));
         app.toggling(App::setup_click);
-        assert!(app.parts.chrome.setup.shown.is_none() && app.parts.chrome.opener.is_none());
+        assert!(app.parts.setup.dialog.shown.is_none() && app.parts.setup.opener.is_none());
         // Нажатие в самой модалке её не закрывает.
         app.open_setup(0);
         app.parts.mouse.set_hot(Target::Form(Spot::Section(1)));
         app.setup_click();
         assert_eq!(
-            app.parts.chrome.setup.shown.map(|(section, _)| section),
+            app.parts.setup.dialog.shown.map(|(section, _)| section),
             Some(1)
         );
     }
@@ -171,10 +170,10 @@ mod tests {
         ];
         for (number, close) in closes.into_iter().enumerate() {
             app.open_setup(0);
-            app.edit(PromptKind::Gitlab, format!("git{number}.example"));
+            app.edit(format!("git{number}.example"));
             close(&mut app);
             assert!(
-                app.parts.chrome.setup.shown.is_none() && app.parts.prompt.line().is_none(),
+                app.parts.setup.dialog.shown.is_none() && app.parts.prompt.line().is_none(),
                 "путь {number}"
             );
             assert_eq!(

@@ -2,8 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::{chrome::status, project::session, viewers::picture::Picture};
-use status::BackgroundWork;
+use crate::{project::session, viewers::picture::Picture};
 
 /// Отправка событий фоновых потоков в цикл событий окна.
 pub type Proxy = crate::infra::proxy::Proxy<Event>;
@@ -12,10 +11,6 @@ pub type Proxy = crate::infra::proxy::Proxy<Event>;
 pub enum Event {
     /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
     Project(ProjectEvent),
-    /// Поиск: файлы проекта.
-    Search(SearchEvent),
-    /// Языковые серверы.
-    Lsp(LspEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
     Chrome(ChromeEvent),
     /// Ответ потока породившему компоненту.
@@ -32,29 +27,8 @@ pub enum ProjectEvent {
     RescueFound(PathBuf, Vec<crate::project::rescue_files::RescuedFile>),
 }
 
-/// Поиск: в файле, файлы проекта, по проекту.
-pub enum SearchEvent {
-    /// Файлы проекта, подходящие к набранному: номер запроса и пути от корня, лучшие первыми.
-    FilesRanked(u64, Vec<String>),
-    /// Файлы проекта с этим корнем, пути от корня: для быстрого открытия; обрезан ли список
-    /// обхода без git.
-    Files(PathBuf, Vec<String>, bool),
-}
-
-/// Языковые серверы.
-pub enum LspEvent {
-    /// Команда языкового сервера модуля языка с этим номером готова; `None` - сервера нет.
-    CommandReady(usize, Result<Option<crate::lsp::Program>, String>),
-    /// Ответ языкового сервера с этим номером запуска.
-    Reply(u64, serde_json::Value),
-    /// Языковой сервер с этим номером запуска завершился.
-    Stopped(u64),
-}
-
-/// Обвязка окна: настройки, значок, шрифты, ошибки потоков.
+/// Обвязка окна: значок, шрифты, ошибки потоков.
 pub enum ChromeEvent {
-    /// Текст отчёта о подключениях.
-    ConnectionsReport(String),
     /// Значок приложения для заголовка окна прочитан.
     Favicon(Picture),
     /// Собрана база шрифтов системы: запасные шрифты отрисовки.
@@ -63,17 +37,4 @@ pub enum ChromeEvent {
     Failed(String),
     /// Фоновый поток с этим именем запаниковал.
     ThreadPanicked(String),
-}
-
-/// Работа, которую закрывает событие потока старого пути `event`: снимает её цикл, пока
-/// владелец работы не пишет `BusyMsg::End` сам. У поиска одна подпись на три вида запросов, и
-/// каждый начатый получает ровно один ответ: число идущих поисков сходится.
-pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
-    match event {
-        // мост: Т15б
-        Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
-        // мост: Т12в
-        Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
-        _ => None,
-    }
 }

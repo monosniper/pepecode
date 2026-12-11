@@ -282,8 +282,8 @@ impl App {
     pub(crate) fn wheel_target(&mut self) -> WheelTarget {
         // Окошки посреди редактора листаются и над своей поверхностью, и над редактором вокруг.
         let pane = matches!(self.parts.mouse.zone(), Zone::Pane | Zone::Float);
-        let long_menu =
-            (self.parts.popup.menu()).is_some_and(|menu| menu.count() > crate::chrome::menu::FEW);
+        let long_menu = (self.parts.popup.menu())
+            .is_some_and(|menu| menu.count() > crate::chrome::popup::menu::FEW);
         let zone = self.parts.mouse.zone();
         let view = (self.parts.texts.at(self.parts.panes.get(self.pane_under())))
             .and_then(|editor| self.parts.viewers.view(editor.buffer().path()));
@@ -297,7 +297,7 @@ impl App {
             .is_some();
         match zone {
             // Модалка настроек листается и над затемнением.
-            _ if self.parts.chrome.setup_shown() => WheelTarget::Setup,
+            _ if self.parts.setup.setup_shown() => WheelTarget::Setup,
             _ if self.parts.prompt.grepping() && pane && !self.over_peek() => WheelTarget::Grep,
             _ if long_menu
                 && (matches!(self.parts.mouse.hovered_target(), paint::Target::Popup(_))
@@ -359,10 +359,7 @@ impl App {
             }
             WheelTarget::Hits => {
                 let wheel = self.wheel(delta, phase);
-                let page = self.hits_page();
-                if self.parts.prompt.wheel_hits(wheel, Instant::now(), page) {
-                    self.redraw();
-                }
+                self.send(crate::search::prompt::msg::PromptMsg::WheelHits(wheel));
             }
             WheelTarget::Panel => self.scroll_tree(delta, phase),
             WheelTarget::Tabs => {

@@ -126,8 +126,9 @@ mod tests {
         assert_eq!(key("textDocument/references", &at), Some(project));
     }
 
-    /// Вопрос об использованиях места `from` показанного файла; номер вопроса и номер сервера.
-    fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64) {
+    /// Вопрос об использованиях места `from` показанного файла; номер вопроса, номер сервера и
+    /// ответил ли кэш.
+    fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64, bool) {
         use crate::lsp::language_servers::{PendingRequest, Places};
         let from = Some(pepe_core::Cursor { line: 1, column: 9 });
         let (method, at) = (Places::References, None);
@@ -136,24 +137,15 @@ mod tests {
         let mut asked = service.asked.iter();
         let id = asked.find(|(_, asked)| matches!(asked, PendingRequest::Places(..)));
 
-        (*id.unwrap().0, service.server.id)
-    }
+        let id = *id.unwrap().0;
 
-    /// Ответ из кэша, ушедший событием: номер сервера и сообщение.
-    fn cached(events: &std::sync::mpsc::Receiver<crate::app::Event>) -> Option<(u64, Value)> {
-        use crate::app::{Event, LspEvent};
-        events.try_iter().find_map(|event| match event {
-            Event::Lsp(LspEvent::Reply(id, message)) if message.get(MARK).is_some() => {
-                Some((id, message))
-            }
-            _ => None,
-        })
+        (id, service.server.id, service.server.cached(id))
     }
 
     #[test]
     fn usages_asked_again_come_at_once_from_the_cache_and_fresh_ones_keep_the_pick() {
         let text = "<?php\nfunction f() {}\nf();\nf();\nf();\n";
-        let (mut app, events) = crate::app::tests::with_tab("a.php", text);
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
         crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,
@@ -174,15 +166,14 @@ mod tests {
                 .filter_map(|item| item.place.as_ref().map(|(_, line)| *line))
                 .collect::<Vec<_>>()
         };
-        let (id, server) = ask_usages(&mut app, &command);
-        assert!(cached(&events).is_none(), "первый вопрос ждёт сервер");
+        let (id, server, cached) = ask_usages(&mut app, &command);
+        assert!(!cached, "первый вопрос ждёт сервер");
         app.server_replied(server, json!({"id": id, "result": [at(2), at(3)]}));
         assert_eq!(lines(&app), [2, 3]);
         crate::app::tests::close_list(&mut app);
         // Тот же вопрос: список из кэша сразу, без ответа сервера.
-        let (id, _) = ask_usages(&mut app, &command);
-        let (server, message) = cached(&events).expect("ответ из кэша сразу");
-        app.server_replied(server, message);
+        let (id, _, cached) = ask_usages(&mut app, &command);
+        assert!(cached, "ответ из кэша сразу");
         assert_eq!(lines(&app), [2, 3]);
         app.parts.popup.pick_menu_row(1);
         // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
@@ -191,9 +182,8 @@ mod tests {
         assert_eq!(app.parts.popup.menu().unwrap().picked, 2);
         // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
         crate::app::tests::close_list(&mut app);
-        let (id, _) = ask_usages(&mut app, &command);
-        let (server, message) = cached(&events).unwrap();
-        app.server_replied(server, message);
+        let (id, _, cached) = ask_usages(&mut app, &command);
+        assert!(cached);
         crate::app::tests::close_list(&mut app);
         app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
         assert!(app.parts.popup.menu().is_none());
@@ -203,20 +193,20 @@ mod tests {
             command: pepe_core::Command::Type(" ".into()),
             scroll: crate::editor::texts::msg::ScrollAfter::Stay,
         });
-        ask_usages(&mut app, &command);
-        assert!(cached(&events).is_none(), "после правки - вопрос серверу");
+        let (_, _, cached) = ask_usages(&mut app, &command);
+        assert!(!cached, "после правки - вопрос серверу");
     }
 
     #[test]
     fn change_on_disk_drops_the_answers_about_the_project() {
-        let (mut app, events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
+        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
         let abilities = crate::lsp::language_servers::ServerCapabilities::default();
         let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
         crate::app::tests::opened(&mut app, 0);
-        let (id, server) = ask_usages(&mut app, &command);
+        let (id, server, _) = ask_usages(&mut app, &command);
         app.server_replied(server, json!({"id": id, "result": []}));
-        ask_usages(&mut app, &command);
-        assert!(cached(&events).is_some());
+        let (_, _, cached) = ask_usages(&mut app, &command);
+        assert!(cached);
         let other = app.parts.texts[&app.parts.panes[0]]
             .buffer()
             .path()
@@ -230,10 +220,7 @@ mod tests {
             changes,
             lost: false,
         });
-        ask_usages(&mut app, &command);
-        assert!(
-            cached(&events).is_none(),
-            "после изменения на диске - вопрос серверу"
-        );
+        let (_, _, cached) = ask_usages(&mut app, &command);
+        assert!(!cached, "после изменения на диске - вопрос серверу");
     }
 }

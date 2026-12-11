@@ -7,7 +7,7 @@ use pepe_ui::keys::Act;
 
 use crate::app::{Cx, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
-    chrome::{busy::msg::BusyMsg, status::BackgroundWork},
+    chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg},
     editor::Panes,
     files::Files,
     infra::util::{STATE, read_regular},
@@ -21,7 +21,7 @@ use crate::{
 /// Поток чтения прошлого сеанса в трассе.
 const SESSION_THREAD: &str = "чтение сеанса";
 /// Поток системного диалога выбора папки.
-const CHOOSE_THREAD: &str = "выбор папки";
+const CHOOSE_THREAD: &str = "фоновая работа";
 
 /// Сообщение компоненту сеанса.
 #[derive(Debug)]

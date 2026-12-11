@@ -96,7 +96,7 @@ impl App {
     pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
         let spot = self.painter.field_spot(id)?;
         let scale = scale(&self.parts, screen(&self.surface)?);
-        let field = (self.parts.chrome.keys_field())
+        let field = (self.parts.setup.keys_field())
             .or_else(|| Some(self.parts.prompt.line()?.field(id)))?;
         let input = field.input();
         let point = (self.parts.mouse.window().x, self.parts.mouse.window().y);
@@ -115,12 +115,34 @@ impl App {
         };
         let count = self.parts.mouse.input_press(id, at);
         let extend = self.parts.mouse.modifiers().shift_key();
-        if !self.parts.chrome.keys_field_press(at, count, extend) {
+        if !self.parts.setup.keys_field_press(at, count, extend) {
             self.parts.prompt.press_field(id, at, count, extend);
         }
         // Клавиши - у поля, а не у текста редактора или предпросмотра.
         self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: true });
         self.redraw();
+
+        true
+    }
+
+    /// Нажатие при окошке поиска файла или веток: строка - ему (выбор и Enter), нажатие мимо
+    /// закрывает строку и достаётся тому, что под указателем. `true` - нажатие взято.
+    pub(crate) fn line_press(&mut self) -> bool {
+        use crate::search::prompt::msg::PromptMsg;
+        if !self.parts.prompt.listing_modal() && !self.parts.prompt.branch_popup() {
+            return false;
+        }
+        match self.parts.mouse.hovered_target() {
+            Target::Line(row) => {
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::HitPress { row, shift });
+            }
+            _ if self.parts.mouse.zone() == crate::paint::Zone::Float => {}
+            _ => {
+                self.send(PromptMsg::Dismiss);
+                return false;
+            }
+        }
 
         true
     }
@@ -131,7 +153,7 @@ impl App {
             return;
         };
         if let Some(at) = self.field_point(id)
-            && (self.parts.chrome.keys_field_pull(at) || self.parts.prompt.pull_field(id, at))
+            && (self.parts.setup.keys_field_pull(at) || self.parts.prompt.pull_field(id, at))
         {
             self.redraw();
         }

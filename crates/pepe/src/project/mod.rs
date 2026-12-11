@@ -193,6 +193,7 @@ mod tests {
     fn chosen_folder_opens_through_the_project_switch() {
         let (mut app, _events) = crate::app::tests::with_tab("unsaved.txt", "a\n");
         crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("b".into()));
+        crate::app::tests::edited(&mut app, 0);
         let chosen = Some(PathBuf::from("/pepe-chosen"));
         app.project(welcome::Project::Chosen {
             chosen,

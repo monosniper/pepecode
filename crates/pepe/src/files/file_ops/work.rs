@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use crate::app::Answer;
 use crate::app::ask::{Pending, Ticket};
 use crate::app::{Component, Cx, Fact, Fx, Layers, Part};
+use crate::chrome::busy::msg::BackgroundWork;
 use crate::chrome::busy::msg::BusyMsg;
-use crate::chrome::modal::{self, BOTH, GO, REPLACE, SKIP};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::chrome::popup::Popup;
+use crate::chrome::popup::modal::{self, BOTH, GO, REPLACE, SKIP};
 use crate::chrome::popup::msg::{PopupAnswer, PopupMsg};
-use crate::chrome::status::BackgroundWork;
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::files::file_moves::{check, plan, transfer_one};
 use crate::files::file_ops::msg::{
@@ -356,10 +356,6 @@ impl FileOps {
             fx.legacy("перенос", move |app| {
                 for (old, new) in &moves {
                     app.follow_move(old, new);
-                }
-                // Открытый поиск файла по имени ищет уже среди новых путей.
-                if app.parts.prompt.asking(&[PromptKind::File]) {
-                    app.index();
                 }
             });
         }

@@ -2,7 +2,7 @@
 
 use crate::{
     app::App,
-    chrome::toggle_buttons::{OpenOverlay, Source, closes, source_under},
+    chrome::setup::toggle_buttons::{OpenOverlay, Source, closes, source_under},
     editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
     files::msg::FilesMsg,
     paint::WelcomeSpot,
@@ -25,7 +25,7 @@ impl App {
             _ if let Some(prompt) = self.parts.prompt.line() => {
                 Some(OpenOverlay::Prompt(prompt.ask))
             }
-            _ if self.parts.chrome.setup_shown() => Some(OpenOverlay::Setup),
+            _ if self.parts.setup.setup_shown() => Some(OpenOverlay::Setup),
             _ if self.parts.prompt.listing() => Some(OpenOverlay::Listing),
             _ => None,
         }
@@ -66,7 +66,7 @@ impl App {
                     self.send(Project::RecentMenu { index, at: window });
                 }
             }
-            Zone::Pane if !self.parts.chrome.setup_shown() => {
+            Zone::Pane if !self.parts.setup.setup_shown() => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
                 let source = (hovered == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, |app| {
@@ -84,26 +84,26 @@ impl App {
     /// `toggling` для нажатия на место `source`.
     pub(crate) fn toggling_from(&mut self, source: Option<Source>, act: impl FnOnce(&mut Self)) {
         let before = self.opened_now();
-        if closes(self.parts.chrome.opener(), source, before) {
-            self.parts.chrome.put_opener(None);
+        if closes(self.parts.setup.opener(), source, before) {
+            self.parts.setup.put_opener(None);
             if let Some(opened) = before {
                 self.close_opened(opened);
             }
             return;
         }
-        let opener = self.parts.chrome.opener();
+        let opener = self.parts.setup.opener();
         act(self);
         let after = self.opened_now();
         // Открытое заменили тем же видом (другое меню): прежнее место забыто при замене.
-        let replaced = self.parts.chrome.opener() != opener;
+        let replaced = self.parts.setup.opener() != opener;
         let opener = match (source, after) {
             (Some(source), Some(after)) if Some(after) != before || replaced => {
                 Some((source, after))
             }
-            (_, after) if after == before => self.parts.chrome.opener(),
+            (_, after) if after == before => self.parts.setup.opener(),
             _ => None,
         };
-        self.parts.chrome.put_opener(opener);
+        self.parts.setup.put_opener(opener);
     }
 
     /// Закрывает открытое `opened`.
@@ -114,7 +114,7 @@ impl App {
             }
             OpenOverlay::Prompt(_) => self.send(crate::search::prompt::msg::PromptMsg::Dismiss),
             OpenOverlay::Setup => self.close_setup(),
-            OpenOverlay::Listing => self.close_listing(),
+            OpenOverlay::Listing => self.send(crate::search::prompt::msg::PromptMsg::CloseListing),
         }
         self.redraw();
     }

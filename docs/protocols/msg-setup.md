@@ -1,6 +1,6 @@
 # msg.rs: Setup (экран настроек и вкладка "Клавиши"), Г2
 
-Компонент выделяется из `Chrome` в Т24б (часть "экран настроек"; issues И9 - чей он: в 5.3 не назван, его цепочки C21, C22 - Г2). Держит `settings_dialog::Setup` без `pending`/`save_after`/`settings_writer`/`applied` (ушли в `Config`/`FileOps`) и без `needs` (у `Need`; здесь - копия строк раздела "Окружение", issues И9), вкладку "Клавиши" (`KeysTab`), модификаторы из `Fact::Modifiers` (подпись зажатых при записи), сдвиг и протяжку своей шапки, свой признак "идёт отчёт о подключениях" (вместо `busy.has(Connecting)`), билеты: поле GitLab у `Finder`, окошко сброса сочетаний, вставка из буфера.
+Компонент выделен из `Chrome` в Т24б (`chrome/setup/`, часть "экран настроек"; issues И9 - чей он: в 5.3 не назван, его цепочки C21, C22 - Г2; И102). Держит `settings_dialog::Dialog` без `pending`/`save_after`/`settings_writer`/`applied` (ушли в `Config`/`FileOps`) и без `needs` (у `Need`; здесь - копия строк раздела "Окружение", issues И9), вкладку "Клавиши" (`KeysTab`), модификаторы из `Fact::Modifiers` (подпись зажатых при записи), сдвиг и протяжку своей шапки, свой признак "идёт отчёт о подключениях" (вместо `busy.has(Connecting)`), билеты: поле GitLab у `Prompt` (с набранным по последнему `Typing`), окошко сброса сочетаний, вставка из буфера. До Т21г держит и место, открывшее открытое (`opener`, кнопки-переключатели), - его переносит `Mouse`.
 
 `layers()`: `Setup` (экран показан), `Keys` (вкладка "Клавиши": её клавиши), `KeysRecording` (запись сочетания берёт все клавиши) - порядок слоёв - таблица C26.
 
@@ -16,7 +16,7 @@
 | `Head` | `HeadDrag` (`Press { at }`, `Pull { at }`, `Release`) | Mouse | протяжка шапки экрана (нынешний `head_press(ModalDrag::Setup)`, C25 - Г3) |
 | `Wheel` | `WheelInput` | Mouse | прокрутка колонки раздела |
 | `Connections` | `Vec<String>` | поток "подключения" (свой; `lost` - пустой отчёт) | отчёт о подключениях |
-| `Answered` | `Ticket, Answer` | Prompt (`Typed`, `Typing`, `Dismissed`), Popup (`Pressed`, `Dismissed`), Board (`Copied`, `Pasted { text, line }`, `Refused`) | поле GitLab, сброс сочетаний, копирование и вставка в поле поиска вкладки |
+| `Answered` | `Ticket, Answer` | Prompt (`Typed`, `Typing`, `Dismissed`), Popup (`Pressed`, `Dismissed`), Board (`Copied`, `Pasted { text, line }`, `Refused`) | поле GitLab (`Typing` - набранное помнится; `Typed` и `Dismissed` - набранное записывается, C21 шаг 15), сброс сочетаний, копирование и вставка в поле поиска вкладки |
 
 Срок: доезд колонки раздела (`animate_settings_scroll` - `next_deadline`/`on_deadline`, 3.8).
 
@@ -33,3 +33,5 @@
 - службы: `BusyMsg::{Begin, End}` (`Connecting`), `NoticeMsg::{Show, Done}`.
 
 Слушает: `Configured` (карточки стилей, строки), `Shown` (`covered: false` при открытом экране - показ вкладки закрыл область, `show_tab` -> `close_setup`), `ProjectClosing` (закрыть), `Focused(false)` (запись сочетания прерывается), `Modifiers` (подпись зажатых), `Frame` (раскладка колонки по `Cx.measure`), `Reset`.
+
+На Т24б (И102) переведены: `Answered` (поле GitLab, буфер обмена вкладки "Клавиши") и `Connections` (C21 шаг 16); `Toggle`, `Open`, `Close`, `Key`, `Click`, `Head`, `Wheel` - старым путём до Т15в, Т20б (поле GitLab спрашивает и отдаёт `PromptMsg::Submit` `Setup` под своей границей из старого пути `edit`, `close_setup`, `setup_click`), сброс сочетаний - вид `Ask::ResetKeys` старого пути `Popup` до Т20б.

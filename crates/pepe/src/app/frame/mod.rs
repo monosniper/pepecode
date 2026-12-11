@@ -165,7 +165,11 @@ impl App {
     /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
     pub(crate) fn animate_lists(&mut self, now: Instant) -> bool {
         let tree_page = self.tree_page();
-        let hits_page = self.hits_page();
+        let hits_page = screen(&self.surface).map_or(1, |at| {
+            let geometry = derive::geometry(&self.parts, at);
+            let project = self.parts.files.has_project();
+            derive::prompt_page(&geometry, at, &self.parts.prompt, project)
+        });
         let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
         gliding |= self.parts.popup.step_menu(now);
         gliding |= self.animate_settings_scroll(now);
@@ -257,9 +261,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(derive::caret_drawn(&app.parts));
-        app.parts.chrome.set_setup(Some((0, 0)));
+        app.parts.setup.set_setup(Some((0, 0)));
         assert!(!derive::caret_drawn(&app.parts));
-        app.parts.chrome.set_setup(None);
+        app.parts.setup.set_setup(None);
         app.within(
             |parts| &mut parts.prompt,
             |prompt, _| _ = prompt.replace_line(Line::new(PromptKind::Grep, String::new())),

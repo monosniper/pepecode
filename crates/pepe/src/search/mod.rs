@@ -1,6 +1,7 @@
 //! Поиск: в файле, по проекту, нечёткий поиск по имени (компонент `Search`); строка ввода -
 //! компонент `Prompt` (`prompt`).
 
+pub(crate) mod files;
 mod finder;
 pub(crate) mod finders;
 pub(crate) mod fuzzy;

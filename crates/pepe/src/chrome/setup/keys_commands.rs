@@ -8,8 +8,8 @@ use pepe_ui::keys::{KeyName, Mods, Stroke};
 use crate::app::Fx;
 use crate::{
     chrome::{
-        Chrome,
-        settings_dialog::{
+        setup::Setup,
+        setup::settings_dialog::{
             KEYS, SECTIONS,
             keys::{self, ENTER, ESC, Facts, Heard, Line, Values},
             keys_view::slot,
@@ -41,10 +41,12 @@ pub(crate) enum KeysStep {
     Close,
 }
 
-impl Chrome {
+impl Setup {
     /// Показана вкладка "Клавиши".
     pub(crate) fn keys_shown(&self) -> bool {
-        self.setup.shown.is_some_and(|(section, _)| section == KEYS)
+        self.dialog
+            .shown
+            .is_some_and(|(section, _)| section == KEYS)
     }
 
     fn key_facts(now: &Settings) -> Facts<'_> {
@@ -58,17 +60,17 @@ impl Chrome {
     pub(crate) fn keys_view(&self, held: Mods, now: &Settings) -> Option<KeysView> {
         let shown = self.keys_shown();
 
-        shown.then(|| self.setup.keys.view(Self::key_facts(now), held))
+        shown.then(|| self.dialog.keys.view(Self::key_facts(now), held))
     }
 
     /// Строки списка вкладки.
     pub(crate) fn key_lines(&self, now: &Settings) -> Vec<Line> {
-        self.setup.keys.lines(Self::key_facts(now))
+        self.dialog.keys.lines(Self::key_facts(now))
     }
 
     /// Поле поиска вкладки, если она показана.
     pub(crate) fn keys_field(&self) -> Option<&Field> {
-        self.keys_shown().then(|| self.setup.keys.field())
+        self.keys_shown().then(|| self.dialog.keys.field())
     }
 
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или
@@ -78,7 +80,7 @@ impl Chrome {
         pressed: &Press,
         page: usize,
         now: &Settings,
-        fx: &mut Fx<Chrome>,
+        fx: &mut Fx<Setup>,
     ) -> KeysStep {
         if !self.keys_shown() {
             return KeysStep::Passed;
@@ -97,21 +99,21 @@ impl Chrome {
 
             return KeysStep::Section((KEYS + step) % SECTIONS.len());
         }
-        if self.setup.keys.recording() {
+        if self.dialog.keys.recording() {
             return self.keys_record(pressed, stroke, &now.keymap);
         }
-        if self.setup.keys.by_press().is_some() {
-            let tab = &mut self.setup.keys;
+        if self.dialog.keys.by_press().is_some() {
+            let tab = &mut self.dialog.keys;
             match stroke {
                 _ if pressed.modifier => {}
                 Some(ESC) => tab.toggle_press(),
                 stroke => tab.press_heard(stroke),
             }
-            self.setup.scroll.reset();
+            self.dialog.scroll.reset();
 
             return KeysStep::Redraw;
         }
-        if self.setup.keys.popup().is_some() {
+        if self.dialog.keys.popup().is_some() {
             return self.keys_popup_key(stroke, &now.keymap);
         }
         self.keys_list_key(pressed, (stroke, page), now, fx)
@@ -127,7 +129,7 @@ impl Chrome {
         if pressed.modifier {
             return KeysStep::Redraw;
         }
-        let tab = &mut self.setup.keys;
+        let tab = &mut self.dialog.keys;
         match stroke {
             Some(ESC) => tab.stop_recording(),
             Some(ENTER) if tab.verdict(keymap).is_some_and(|verdict| verdict.decided()) => {
@@ -143,7 +145,7 @@ impl Chrome {
     /// Нажатие при открытой поверхности без записи: стрелки - плашки, Enter - запись на
     /// выбранной, Delete - снять её сочетание, Esc - закрыть.
     fn keys_popup_key(&mut self, stroke: Option<Stroke>, keymap: &Bindings) -> KeysStep {
-        let tab = &mut self.setup.keys;
+        let tab = &mut self.dialog.keys;
         let Some(popup) = tab.popup().copied() else {
             return KeysStep::Taken;
         };
@@ -175,14 +177,14 @@ impl Chrome {
         pressed: &Press,
         (stroke, page): (Option<Stroke>, usize),
         now: &Settings,
-        fx: &mut Fx<Chrome>,
+        fx: &mut Fx<Setup>,
     ) -> KeysStep {
         let lines = self.key_lines(now);
-        let picked = self.setup.keys.picked(&lines).unwrap_or(0);
+        let picked = self.dialog.keys.picked(&lines).unwrap_or(0);
         let skip = |at: usize| lines[at].act().is_none();
         let shape = (lines.len(), page);
         if let Some(line) = crate::editor::keys::pick(pressed.act, picked, shape, false, skip) {
-            self.setup.keys.pick(&lines, line);
+            self.dialog.keys.pick(&lines, line);
             return KeysStep::Reveal;
         }
         match stroke {
@@ -191,19 +193,19 @@ impl Chrome {
                     return KeysStep::Taken;
                 };
                 let empty = now.keymap.strokes(act).is_empty();
-                (self.setup.keys).open(act, (!empty).then_some(0), empty.then_some(0));
+                (self.dialog.keys).open(act, (!empty).then_some(0), empty.then_some(0));
 
                 return KeysStep::Reveal;
             }
-            Some(ESC) if self.setup.keys.field().text.is_empty() => return KeysStep::Close,
+            Some(ESC) if self.dialog.keys.field().text.is_empty() => return KeysStep::Close,
             Some(ESC) => {
-                self.setup.keys.field_mut().set(String::new());
+                self.dialog.keys.field_mut().set(String::new());
                 return self.keys_searched();
             }
             _ => {}
         }
         let text = pressed.text.as_deref();
-        let field = self.setup.keys.field_mut();
+        let field = self.dialog.keys.field_mut();
         match field.key(pressed.act, text, pressed.mods()) {
             KeyOutcome::Passed => KeysStep::Passed,
             KeyOutcome::Moved => KeysStep::Redraw,
@@ -218,7 +220,7 @@ impl Chrome {
 
     /// Вопрос `Board` о поле поиска: выделенное `text` - в буфер (`Some(cut)`, вырезанное
     /// стирается после записи) или чтение буфера (`None`).
-    fn keys_ask(&mut self, cut: Option<bool>, text: String, fx: &mut Fx<Chrome>) -> KeysStep {
+    fn keys_ask(&mut self, cut: Option<bool>, text: String, fx: &mut Fx<Setup>) -> KeysStep {
         let (ticket, asker) = fx.ask::<Board>();
         self.clips.wait(ticket, cut);
         match cut {
@@ -235,15 +237,15 @@ impl Chrome {
 
     /// Поиск изменился: выбрано первое найденное, список - сверху.
     fn keys_searched(&mut self) -> KeysStep {
-        self.setup.keys.searched();
-        self.setup.scroll.reset();
+        self.dialog.keys.searched();
+        self.dialog.scroll.reset();
 
         KeysStep::Redraw
     }
 
     /// Выделенное в поле поиска вырезано.
     pub(crate) fn keys_cut(&mut self) {
-        self.setup.keys.field_mut().erase(true, false);
+        self.dialog.keys.field_mut().erase(true, false);
         self.keys_searched();
     }
 
@@ -254,7 +256,7 @@ impl Chrome {
             return false;
         }
         let line = text.lines().next().unwrap_or_default().trim();
-        self.setup.keys.field_mut().insert(line);
+        self.dialog.keys.field_mut().insert(line);
         self.keys_searched();
 
         true
@@ -266,8 +268,8 @@ impl Chrome {
         if !self.keys_shown() {
             return false;
         }
-        self.setup.keys.close_popup();
-        self.setup.keys.field_mut().press(at, count, extend);
+        self.dialog.keys.close_popup();
+        self.dialog.keys.field_mut().press(at, count, extend);
 
         true
     }
@@ -275,7 +277,7 @@ impl Chrome {
     /// Выделение в поле поиска тянется к символу `at`; `false` - вкладка не показана.
     pub(crate) fn keys_field_pull(&mut self, at: usize) -> bool {
         if self.keys_shown() {
-            self.setup.keys.field_mut().place(at, true);
+            self.dialog.keys.field_mut().place(at, true);
         }
 
         self.keys_shown()
@@ -283,7 +285,7 @@ impl Chrome {
 
     /// Основная кнопка поверхности: записанное назначается (или запись начинается заново).
     fn keys_confirm(&mut self, keymap: &Bindings) -> KeysStep {
-        match self.setup.keys.confirm(keymap) {
+        match self.dialog.keys.confirm(keymap) {
             Some((values, notice)) => KeysStep::Store(values, notice),
             None => KeysStep::Redraw,
         }
@@ -302,13 +304,13 @@ impl Chrome {
                 | KeySpot::Add(_)
         );
         if !inside {
-            self.setup.keys.close_popup();
+            self.dialog.keys.close_popup();
         }
         match spot {
-            KeySpot::ByPress => self.setup.keys.toggle_press(),
+            KeySpot::ByPress => self.dialog.keys.toggle_press(),
             KeySpot::Segment(segment) => {
-                self.setup.keys.set_segment(segment);
-                self.setup.scroll.reset();
+                self.dialog.keys.set_segment(segment);
+                self.dialog.scroll.reset();
             }
             KeySpot::ResetAll => {
                 let count = keys::changed(&now.keymap);
@@ -319,7 +321,7 @@ impl Chrome {
             KeySpot::Confirm => return self.keys_confirm(&now.keymap),
             KeySpot::Row(line) | KeySpot::Problem(line) => {
                 let lines = self.key_lines(now);
-                self.setup.keys.pick(&lines, line);
+                self.dialog.keys.pick(&lines, line);
             }
             spot => return self.keys_chip_click(spot, now),
         }
@@ -332,7 +334,7 @@ impl Chrome {
         let lines = self.key_lines(now);
         let act = |line: usize| lines.get(line).and_then(Line::act);
         let keymap = &now.keymap;
-        let tab = &mut self.setup.keys;
+        let tab = &mut self.dialog.keys;
         let popup = tab.popup().copied();
         let values = match spot {
             KeySpot::Chip(line, chip) => {
@@ -386,7 +388,7 @@ impl Chrome {
     /// `false` - вкладка не показана.
     pub(crate) fn keys_miss(&mut self) -> bool {
         if self.keys_shown() {
-            self.setup.keys.close_popup();
+            self.dialog.keys.close_popup();
         }
 
         self.keys_shown()
@@ -394,16 +396,16 @@ impl Chrome {
 
     /// Ответ окошка "Сбросить все сочетания?": удаляемые строки `key.*`.
     pub(crate) fn keys_reset_all(&mut self, now: &Settings) -> Values {
-        self.setup.keys.close_popup();
+        self.dialog.keys.close_popup();
 
         keys::reset_all(Self::key_facts(now))
     }
 
     /// Окно потеряло фокус: запись прерывается, плашки без изменений; `true` - она шла.
     pub(crate) fn keys_unfocused(&mut self) -> bool {
-        let recording = self.setup.keys.recording();
+        let recording = self.dialog.keys.recording();
         if recording {
-            self.setup.keys.stop_recording();
+            self.dialog.keys.stop_recording();
         }
 
         recording
@@ -411,16 +413,16 @@ impl Chrome {
 
     /// Идёт запись или поиск по нажатию во вкладке: зажатые модификаторы на экране.
     pub(crate) fn keys_capturing(&self) -> bool {
-        self.keys_shown() && self.setup.keys.capturing()
+        self.keys_shown() && self.dialog.keys.capturing()
     }
 
     #[cfg(test)]
     pub(crate) fn keys_search(&mut self, text: String) {
-        self.setup.keys.field_mut().set(text);
+        self.dialog.keys.field_mut().set(text);
     }
 
     #[cfg(test)]
     pub(crate) fn tune_keys(&mut self, change: impl FnOnce(&mut keys::KeysTab)) {
-        change(&mut self.setup.keys);
+        change(&mut self.dialog.keys);
     }
 }

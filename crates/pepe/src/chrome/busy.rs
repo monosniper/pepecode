@@ -4,7 +4,8 @@ use crate::app::ask::{By, Never};
 use std::time::{Duration, Instant};
 
 use crate::app::{Fact, Fx, clock};
-use crate::chrome::status::BackgroundWork;
+use crate::text::Phrase;
+use msg::BackgroundWork;
 use msg::BusyMsg;
 
 pub(crate) mod msg;
@@ -64,16 +65,6 @@ impl Busy {
         self.mark_start();
 
         self.work.len() != before
-    }
-
-    /// Закончилась одна работа `work` любого заказчика (событие потока старого пути); `false` -
-    /// такой не шло.
-    pub(crate) fn finish(&mut self, work: BackgroundWork) -> bool {
-        let at = self.work.iter().position(|&(known, ..)| known == work);
-        let finished = at.map(|at| self.work.remove(at)).is_some();
-        self.mark_start();
-
-        finished
     }
 
     /// Работа `work` заказчика `by` идёт (`on`) или нет; идущая сохраняет время начала.
@@ -191,6 +182,30 @@ impl crate::app::Component for Busy {
     }
 }
 
+/// Кадры знака фоновой работы и время одного кадра.
+const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+
+impl Busy {
+    /// Строки окна с шагами подготовки просмотра: пройденные, идущий `step` и предстоящие.
+    pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
+        let spent = self.spent(BackgroundWork::Viewing);
+        let sign = SPINNER[self.spinner_frame().map_or(0, |(frame, _)| frame) % SPINNER.len()];
+        let rows = crate::vcs::branch_review::STEPS
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match index.cmp(&step) {
+                std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+                std::cmp::Ordering::Equal => (
+                    format!("{sign} {text}…"),
+                    Phrase::Seconds(&spent).to_string(),
+                ),
+                std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+            });
+
+        rows.collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,7 +233,7 @@ mod tests {
             );
             h.send(Part::Servers, set(false, servers));
             h.send(Part::Servers, set(true, servers));
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Servers,
                 BusyMsg::End {
@@ -226,7 +241,7 @@ mod tests {
                     by: servers,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((saving, 0)));
+            assert_eq!(h.view::<Busy>().shown().map(|(work, _)| work), Some(saving));
             h.send(
                 Part::Need,
                 BusyMsg::End {
@@ -234,7 +249,10 @@ mod tests {
                     by: need,
                 },
             );
-            assert_eq!(h.view::<Busy>().shown(), Some((indexing, 0)));
+            assert_eq!(
+                h.view::<Busy>().shown().map(|(work, _)| work),
+                Some(indexing)
+            );
             h.send(Part::Servers, set(false, servers));
         };
         let h = scenario!(Busy, scene: |s: Scene| s, steps: steps);

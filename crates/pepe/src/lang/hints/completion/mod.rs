@@ -7,7 +7,7 @@ use lsp_types::CompletionItemKind as K;
 use pepe_core::{Command, Cursor, Editor, is_word};
 use pepe_ui::keys::Act;
 
-use crate::chrome::menu::{Kind, Menu};
+use crate::chrome::popup::menu::{Kind, Menu};
 use crate::text::{CountNoun, Phrase};
 
 pub(crate) mod insert;
@@ -100,7 +100,7 @@ impl Menu {
         let rows = rows(&completing, theme);
         let marks = (completing.items.iter())
             .map(|item| {
-                let marks = crate::chrome::menu::letters(&item.label, &completing.typed);
+                let marks = crate::chrome::popup::menu::letters(&item.label, &completing.typed);
                 (marks.unwrap_or_default(), Vec::new())
             })
             .collect();
@@ -281,7 +281,6 @@ pub(crate) fn shifted(at: Cursor, text: &str) -> Cursor {
 mod tests {
     use super::*;
     use crate::app::App;
-    use crate::app::LspEvent;
 
     /// Окошко о несохранённых правках поверх.
     fn unsaved() -> crate::guard::msg::GuardMsg {
@@ -294,11 +293,8 @@ mod tests {
     fn completing() -> App {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php fo");
         let dir = crate::infra::util::TempDir::new("complete");
-        let proxy = app.proxy.map(|(id, _): (u64, Option<serde_json::Value>)| {
-            crate::app::Event::Lsp(LspEvent::Stopped(id))
-        });
         let command: Vec<std::ffi::OsString> = vec!["sleep".into(), "30".into()];
-        let server = crate::lsp::Server::start(&command, &dir, proxy).unwrap();
+        let (server, _listen) = crate::lsp::Server::start(&command, &dir, 1).unwrap();
         let file = app.parts.panes[0].to_owned();
         let service = crate::lsp::language_servers::Service {
             server,
@@ -337,7 +333,7 @@ mod tests {
 
     #[test]
     fn every_way_of_closing_completion_cancels_the_question() {
-        use crate::chrome::toggle_buttons::{OpenOverlay, Source};
+        use crate::chrome::setup::toggle_buttons::{OpenOverlay, Source};
         let mut app = completing();
         crate::app::tests::close_list(&mut app);
         assert!(app.parts.popup.menu().is_none() && !asking(&app));
@@ -345,7 +341,7 @@ mod tests {
         let mut app = completing();
         app.parts.mouse.set_hot(crate::paint::Target::Footer);
         let opened = OpenOverlay::Completion(app.parts.popup.opened().unwrap());
-        app.parts.chrome.set_opener(Source::Footer, opened);
+        app.parts.setup.set_opener(Source::Footer, opened);
         app.toggling(|_| panic!("нажатие не должно сработать"));
         assert!(app.parts.popup.menu().is_none() && !asking(&app));
         // Окошко поверх списка.
@@ -361,7 +357,7 @@ mod tests {
 
     #[test]
     fn closed_completion_leaves_buttons_toggling() {
-        use crate::chrome::toggle_buttons::{OpenOverlay, Source};
+        use crate::chrome::setup::toggle_buttons::{OpenOverlay, Source};
         use crate::paint::{Target, Zone};
         let ways: [fn(&mut App); 5] = [
             crate::app::tests::close_list,
@@ -375,7 +371,7 @@ mod tests {
         for close in ways {
             let mut app = completing();
             let opened = OpenOverlay::Completion(app.parts.popup.opened().unwrap());
-            app.parts.chrome.set_opener(Source::Footer, opened);
+            app.parts.setup.set_opener(Source::Footer, opened);
             close(&mut app);
             assert!(app.parts.popup.menu().is_none());
             // Кнопка, открывшая закрытый список, снова срабатывает.
@@ -390,7 +386,7 @@ mod tests {
         crate::app::tests::right_click(&mut app, Zone::Tabs, Target::Tab(0, false));
         let opened = app.parts.popup.opened();
         assert!(
-            app.parts.chrome.opener() == opened.map(|at| (Source::Tab(0), OpenOverlay::Menu(at)))
+            app.parts.setup.opener() == opened.map(|at| (Source::Tab(0), OpenOverlay::Menu(at)))
         );
         let menu = Menu::completion((0.0, 0.0), every(), &app.parts.config.settings().theme);
         crate::app::tests::open_list(&mut app, menu);
@@ -402,7 +398,7 @@ mod tests {
                 .is_some_and(|menu| !menu.completing())
         );
         app.right_press();
-        assert!(app.parts.popup.menu().is_none() && app.parts.chrome.opener().is_none());
+        assert!(app.parts.popup.menu().is_none() && app.parts.setup.opener().is_none());
     }
 
     #[test]

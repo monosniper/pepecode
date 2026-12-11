@@ -11,7 +11,7 @@
 
 | Вариант | Поля | Кто шлёт | Цепочка |
 |---|---|---|---|
-| `Open` | `path: PathBuf, at: Option<Aim>, how: How` | Files, Search, Nav, History, Session, Talk, Config, Mouse (журнал), FileOps (созданный) | C1, C2, C34 |
+| `Open` | `path: PathBuf, at: Option<Aim>, how: How` | Files, Search, Nav, History, Session, Talk, Config, Mouse (журнал), FileOps (созданный), Vcs (список изменённых файлов, C18) | C1, C2, C34, C18 |
 | `Loaded` | `path: PathBuf, read: Result<(Buffer, Option<Stamp>), String>` (отметка диска до чтения - здесь, дальше `DiskMsg::Stamp`; отказ потока - `Err(ReadFailed)`, Б3) | поток чтения (свой) | C1 |
 | `Place` | `path, revision: u64, placement: Placement` | Session | C1 |
 | `Rescued` | `path, text: String` (открыт - заменить; читается или будет открыт - держать до `Loaded`, 3.5) | Session | C20 |

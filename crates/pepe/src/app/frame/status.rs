@@ -5,7 +5,7 @@ use crate::{
     app::{App, component::Has, screen},
     chat::Talk,
     chrome::notice::Notice,
-    chrome::status::{StatusLine, server_name},
+    frame::status::{StatusLine, server_name},
     paint::Tone,
     text::{CountNoun, Phrase, Text, t},
 };
@@ -17,7 +17,7 @@ impl App {
         if let Some(prompt) = self
             .parts
             .prompt
-            .status_prompt(self.parts.chrome.setup_shown())
+            .status_prompt(self.parts.setup.setup_shown())
         {
             return StatusLine {
                 text: format!("{}: ", prompt.ask.label()),

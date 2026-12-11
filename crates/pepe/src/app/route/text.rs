@@ -9,7 +9,7 @@ use pepe_core::{Command, Cursor};
 
 use crate::{
     app::{App, command},
-    chrome::menu::{Kind, Menu},
+    chrome::popup::menu::{Kind, Menu},
     editor::texts::msg::ScrollAfter,
     frame::derive,
     lang::{

@@ -23,7 +23,7 @@ pub(crate) struct Around<'a> {
     pub(crate) needs: Option<&'a [crate::platform::environment::Requirement]>,
 }
 
-impl crate::chrome::Chrome {
+impl crate::chrome::setup::Setup {
     /// Строки раздела `section` с нынешними значениями.
     pub(crate) fn setup_rows(
         &self,
@@ -32,9 +32,9 @@ impl crate::chrome::Chrome {
         around: &Around,
     ) -> Vec<Field<RowAction>> {
         match section {
-            VIEW => view(now, self.setup.style_cards.as_ref(), around.keys),
+            VIEW => view(now, self.dialog.style_cards.as_ref(), around.keys),
             LANGUAGES => languages(now, around.lsp, around.keys),
-            CONNECTIONS => connections(now, around.typed_gitlab, &self.setup.report),
+            CONNECTIONS => connections(now, around.typed_gitlab, &self.dialog.report),
             CHECKS => checks(now),
             ENVIRONMENT => super::environment::environment_rows(around.needs),
             _ => Vec::new(),
