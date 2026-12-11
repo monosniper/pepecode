@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use winit::keyboard::Key;
+use pepe_ui::keys::Act;
 
 use crate::{
     app::App,
@@ -269,15 +269,15 @@ impl App {
 
     /// Клавиша над картинкой во вкладке: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или
     /// 100%. `true` - клавиша масштаба.
-    pub(crate) fn zoom_key(&mut self, text: &str) -> bool {
+    pub(crate) fn zoom_key(&mut self, act: Act) -> bool {
         if self.shown_picture().is_none() {
             return false;
         }
         let middle = self.middle();
-        match text {
-            "+" | "=" => self.zoom_by(STEP, middle),
-            "-" | "_" => self.zoom_by(1.0 / STEP, middle),
-            "0" => self.zoom_toggle(),
+        match act {
+            Act::ViewZoomIn => self.zoom_by(STEP, middle),
+            Act::ViewZoomOut => self.zoom_by(1.0 / STEP, middle),
+            Act::ViewZoomToggle => self.zoom_toggle(),
             _ => return false,
         }
 
@@ -389,11 +389,11 @@ impl App {
 
     /// Клавиша во вкладке PDF: стрелки, страница, начало и конец листают документ, где бы ни
     /// стоял указатель. `false` - клавиша не его.
-    pub(crate) fn pdf_key(&mut self, key: &Key) -> bool {
+    pub(crate) fn pdf_key(&mut self, act: Option<Act>) -> bool {
         if self.shown_pdf().is_none() {
             return false;
         }
-        let Some(lines) = scroll_lines(key, ARROW, self.pdf_page_lines()) else {
+        let Some(lines) = scroll_lines(act, ARROW, self.pdf_page_lines()) else {
             return false;
         };
         if self.pdf_scroll(

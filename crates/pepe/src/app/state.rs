@@ -6,7 +6,7 @@ use pepe_core::Cursor;
 use softbuffer::Surface;
 use winit::{event_loop::OwnedDisplayHandle, window::Window};
 
-use crate::app::{Proxy, component::Slot};
+use crate::app::Proxy;
 use crate::{
     chat::chats,
     config::settings,
@@ -52,39 +52,38 @@ impl App {
     pub(super) fn new(settings: settings::Settings, file: Option<PathBuf>, proxy: Proxy) -> Self {
         let zoom = settings.zoom;
         let mut app = App {
-            parts: super::Parts {
-                texts: Slot::new(Default::default()),
-                panes: Slot::new(Default::default()),
-                history: Slot::new(Default::default()),
-                session: Slot::new(Default::default()),
-                guard: Slot::new(Guard::default()),
-                layout: Slot::new(crate::layout::Layout::new(zoom)),
-                blink: Slot::new(Default::default()),
-                busy: Slot::new(Default::default()),
-                notice: Slot::new(Default::default()),
-                lang: Slot::new(crate::lang::Lang::new(
-                    crate::lang::text_analysis::piece_colorer(&proxy),
-                )),
-                lsp: Slot::new(Default::default()),
-                review: Slot::new(Default::default()),
-                config: Slot::new(crate::config::Config::new(settings, file)),
-                chrome: Slot::new(crate::chrome::Chrome::new()),
-                files: Slot::new(Default::default()),
-                file_ops: Slot::new(Default::default()),
-                disk: Slot::new(Default::default()),
-                prompt: Slot::new(Default::default()),
-                search: Slot::new(Default::default()),
-                viewers: Slot::new(Default::default()),
-                talk: Slot::new(chats::Talk::new(proxy.clone())),
-                board: Slot::new(Default::default()),
-                mouse: Slot::new(Default::default()),
+            parts: super::Parts::new(super::Kit {
+                texts: Default::default(),
+                panes: Default::default(),
+                history: Default::default(),
+                session: Default::default(),
+                guard: Guard::default(),
+                layout: crate::layout::Layout::new(zoom),
+                blink: Default::default(),
+                busy: Default::default(),
+                notice: Default::default(),
+                lang: crate::lang::Lang::new(crate::lang::text_analysis::piece_colorer(&proxy)),
+                lsp: Default::default(),
+                review: Default::default(),
+                config: crate::config::Config::new(settings, file),
+                chrome: crate::chrome::Chrome::new(),
+                files: Default::default(),
+                file_ops: Default::default(),
+                disk: Default::default(),
+                prompt: Default::default(),
+                search: Default::default(),
+                viewers: Default::default(),
+                talk: chats::Talk::new(proxy.clone()),
+                board: Default::default(),
+                mouse: Default::default(),
+                keymap: Default::default(),
                 #[cfg(test)]
-                probe: Slot::new(Default::default()),
+                probe: Default::default(),
                 #[cfg(test)]
-                echo: Slot::new(Default::default()),
+                echo: Default::default(),
                 #[cfg(test)]
-                tally: Slot::new(Default::default()),
-            },
+                tally: Default::default(),
+            }),
             painter: Painter::new(),
             surface: None,
             proxy,

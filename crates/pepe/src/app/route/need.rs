@@ -186,7 +186,11 @@ impl App {
         self.start_servers_for_open_tabs();
     }
 
-    /// Ctrl+L: строка сообщения Claude; без Claude Code - окошко со ссылкой на установку.
+    /// Строка сообщения Claude; без Claude Code - окошко со ссылкой на установку.
+    #[expect(
+        dead_code,
+        reason = "чаты спрятаны: их сочетания придут группой раскладки вместе с чатами"
+    )]
     pub(crate) fn ask_chat(&mut self) {
         let command = self.parts.config.settings().claude.clone();
         let program = command.split_whitespace().next().unwrap_or("claude");

@@ -35,6 +35,8 @@ pub(crate) struct Disk {
     answer_at: Option<usize>,
     /// Поток, пишущий файлы.
     writer: Option<JoinHandle<()>>,
+    /// Показанный текст - копия `Shown.path`: вопрос о нём держит клавиши.
+    shown: Option<PathBuf>,
 }
 
 impl Disk {
@@ -145,6 +147,7 @@ impl crate::app::Component for Disk {
     ) {
         match fact {
             crate::app::Fact::Closed { path, .. } => self.forget(path),
+            crate::app::Fact::Shown { path, .. } => self.shown = path.clone(),
             crate::app::Fact::Resynced(state) => {
                 self.stamps.retain(|path, _| state.has(path));
                 self.asked.retain(|path, _| state.has(path));
@@ -154,7 +157,11 @@ impl crate::app::Component for Disk {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        let asked = (self.shown.as_ref()).is_some_and(|path| self.asked.contains_key(path));
+        match asked {
+            true => crate::app::Layers::default().with(crate::app::Layer::Question),
+            false => crate::app::Layers::default(),
+        }
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

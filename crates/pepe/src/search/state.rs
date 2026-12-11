@@ -159,7 +159,11 @@ impl crate::app::Component for Search {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        let focused = (self.grep.peek.as_ref()).is_some_and(|peek| peek.focused);
+        match focused {
+            true => crate::app::Layers::default().with(crate::app::Layer::Peek),
+            false => crate::app::Layers::default(),
+        }
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

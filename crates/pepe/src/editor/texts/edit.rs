@@ -35,16 +35,16 @@ impl Texts {
         cx: &mut Cx,
         fx: &mut Fx<Self>,
     ) {
-        let (path, outside, room) = match on {
-            On::Shown => (self.shown.clone(), false, None),
+        let (path, room) = match on {
+            On::Shown => (self.shown.clone(), None),
             On::Peek { page, width } => {
                 let scale = cx.geometry.scale as f32;
                 let room = (scale, width, page, cx.measure.cell_width(scale));
-                (self.shown.clone(), false, Some(room))
+                (self.shown.clone(), Some(room))
             }
             On::At { path, revision } => {
                 let now = self.get(&path).map(|editor| editor.buffer().revision());
-                ((now == Some(revision)).then_some(path), true, None)
+                ((now == Some(revision)).then_some(path), None)
             }
         };
         let Some(path) = path.filter(|path| self.get(path).is_some()) else {
@@ -56,7 +56,7 @@ impl Texts {
             _ => None,
         };
         if let Some(refusal) = refusal {
-            if outside && command.changes_text() {
+            if command.changes_text() {
                 fx.to(NoticeMsg::Show(t(refusal).into()));
             }
             return;

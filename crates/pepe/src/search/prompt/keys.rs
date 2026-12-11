@@ -1,8 +1,7 @@
 //! Клавиши открытой строки ввода: переключатели поиска, строка замены, Enter и Esc, ход по
 //! вхождениям, набор в поле.
 
-use pepe_ui::keys::Mods;
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::{Act, Mods};
 
 use super::{Prompt, PromptKind, asked};
 use crate::{editor::input_field::KeyOutcome, paint::SearchToggle};
@@ -31,11 +30,12 @@ pub(crate) enum PromptStep {
     Paste(u64),
 }
 
-/// Клавиша строки ввода: нажатая `key`, её текст, буква по месту клавиши, автоповтор.
+/// Клавиша строки ввода: действие раскладки, набранный текст, автоповтор, модификаторы.
 pub(crate) struct PromptKey<'a> {
-    pub(crate) key: &'a Key,
+    pub(crate) act: Option<Act>,
+    /// Сочетание окна на это нажатие.
+    pub(crate) global: Option<Act>,
     pub(crate) text: Option<&'a str>,
-    pub(crate) letter: Option<char>,
     pub(crate) repeat: bool,
     pub(crate) mods: Mods,
     /// Под строкой список: быстрое открытие и выбор ветки.
@@ -46,9 +46,9 @@ impl Prompt {
     /// Клавиша при открытой строке ввода.
     pub(crate) fn prompt_key(&mut self, pressed: PromptKey) -> PromptStep {
         let PromptKey {
-            key,
+            act,
+            global,
             text,
-            letter,
             repeat,
             mods,
             listed,
@@ -57,69 +57,65 @@ impl Prompt {
             return PromptStep::Nothing;
         };
         let searching = matches!(prompt.ask, PromptKind::Find | PromptKind::Grep);
-        let (ctrl, alt, shift) = (
-            mods.has(Mods::CTRL),
-            mods.has(Mods::ALT),
-            mods.has(Mods::SHIFT),
-        );
-        // Переключатели поиска - Alt с буквой по месту клавиши.
-        let switch = match letter {
-            Some('c') => Some(SearchToggle::Case),
-            Some('w') => Some(SearchToggle::Word),
-            Some('r') => Some(SearchToggle::Regex),
+        let ctrl = mods.has(Mods::CTRL);
+        // Переключатели поиска - Alt с буквой.
+        let switch = match act {
+            Some(Act::FindCase) => Some(SearchToggle::Case),
+            Some(Act::FindWord) => Some(SearchToggle::Word),
+            Some(Act::FindRegex) => Some(SearchToggle::Regex),
             _ => None,
         };
-        if let Some(switch) = switch.filter(|_| searching && alt && !ctrl) {
+        if let Some(switch) = switch.filter(|_| searching && !ctrl) {
             return PromptStep::Switch(switch);
         }
         // Строку замены открывает и закрывает её сочетание: Ctrl+R в файле, Ctrl+Shift+R по
         // проекту.
-        let replacer = if shift {
-            PromptKind::Grep
-        } else {
-            PromptKind::Find
+        let replacer = match global {
+            Some(Act::ReplaceInFile) => Some(PromptKind::Find),
+            Some(Act::ReplaceProject) => Some(PromptKind::Grep),
+            _ => None,
         };
-        if ctrl && letter == Some('r') && prompt.ask == replacer {
+        if replacer == Some(prompt.ask) {
             return PromptStep::ToggleReplace;
         }
         let find = prompt.ask == PromptKind::Find;
-        match key {
-            Key::Named(NamedKey::Tab) if prompt.replace.is_some() => {
+        match act {
+            Some(Act::FocusNext | Act::FocusPrev) if prompt.replace.is_some() => {
                 prompt.on_replace = !prompt.on_replace;
                 return PromptStep::Redraw;
             }
-            Key::Named(NamedKey::Enter) if find && prompt.on_replace => {
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
+                if find && prompt.on_replace =>
+            {
                 return PromptStep::ReplaceOne;
             }
             // Набранное в поле настройки не теряется ни одним путём закрытия.
-            Key::Named(NamedKey::Escape) if prompt.ask == PromptKind::Gitlab => {
+            Some(Act::CommonCancel) if prompt.ask == PromptKind::Gitlab => {
                 return PromptStep::TypedSetting;
             }
-            Key::Named(NamedKey::Escape) => return PromptStep::Dismiss,
-            Key::Named(NamedKey::Enter) if find && alt => return PromptStep::SelectFound,
+            Some(Act::CommonCancel) => return PromptStep::Dismiss,
+            Some(Act::FindSelectFound) if find => return PromptStep::SelectFound,
             // Удержание Enter не запускает поиск по проекту раз за разом.
-            Key::Named(NamedKey::Enter) if listed || !repeat || find => {
-                return PromptStep::Submit(shift);
-            }
-            Key::Named(NamedKey::Enter) => return PromptStep::Nothing,
-            // По вхождениям поиска в файле ходят и стрелки, и F3.
-            Key::Named(NamedKey::ArrowDown) if find => return PromptStep::Jump(1),
-            Key::Named(NamedKey::ArrowUp) if find => return PromptStep::Jump(-1),
-            Key::Named(NamedKey::F3) if find => {
-                return PromptStep::Jump(if shift { -1 } else { 1 });
-            }
-            // Сочетание, открывшее эту строку ввода, закрывает её.
-            _ if ctrl
-                && letter
-                    .filter(|letter| !matches!(letter, 'a' | 'c' | 'x' | 'v'))
-                    .and_then(|letter| asked(letter, shift))
-                    == Some(prompt.ask) =>
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound)
+                if listed || !repeat || find =>
             {
-                return PromptStep::Dismiss;
+                return PromptStep::Submit(mods.has(Mods::SHIFT));
             }
+            Some(Act::ListAccept | Act::ListOpenAside | Act::FindSelectFound) => {
+                return PromptStep::Nothing;
+            }
+            // По вхождениям поиска в файле ходят и стрелки, и F3.
+            Some(Act::ListDown | Act::FindNext) if find => return PromptStep::Jump(1),
+            Some(Act::ListUp | Act::FindPrev) if find => return PromptStep::Jump(-1),
             _ => {}
         }
-        match prompt.typing().key(key, text, letter, mods) {
+        // Сочетание, открывшее эту строку ввода, закрывает её.
+        if global.and_then(asked) == Some(prompt.ask) {
+            return PromptStep::Dismiss;
+        }
+        // Переключатель с Ctrl полю не нужен.
+        let act = act.filter(|_| switch.is_none());
+        match prompt.typing().key(act, text, mods) {
             KeyOutcome::Passed => PromptStep::Nothing,
             KeyOutcome::Moved => PromptStep::Redraw,
             KeyOutcome::Edited => PromptStep::Refresh,
@@ -228,11 +224,11 @@ mod tests {
     use super::*;
     use crate::search::prompt::Line;
 
-    fn press(finder: &mut Prompt, key: Key, mods: Mods) -> PromptStep {
+    fn press(finder: &mut Prompt, act: Act, mods: Mods) -> PromptStep {
         finder.prompt_key(PromptKey {
-            key: &key,
+            act: Some(act),
+            global: None,
             text: None,
-            letter: None,
             repeat: false,
             mods,
             listed: false,
@@ -244,23 +240,23 @@ mod tests {
         let mut finder = Prompt::default();
         let none = Mods::NONE;
         assert_eq!(
-            press(&mut finder, Key::Named(NamedKey::Escape), none),
+            press(&mut finder, Act::CommonCancel, none),
             PromptStep::Nothing
         );
         finder.replace_line(Line::new(PromptKind::Find, "a".into()));
-        let down = press(&mut finder, Key::Named(NamedKey::ArrowDown), none);
+        let down = press(&mut finder, Act::ListDown, none);
         assert_eq!(down, PromptStep::Jump(1));
         let shift = Mods::SHIFT;
         assert_eq!(
-            press(&mut finder, Key::Named(NamedKey::F3), shift),
+            press(&mut finder, Act::FindPrev, shift),
             PromptStep::Jump(-1)
         );
         assert_eq!(
-            press(&mut finder, Key::Named(NamedKey::Enter), shift),
+            press(&mut finder, Act::ListOpenAside, shift),
             PromptStep::Submit(true)
         );
         assert_eq!(
-            press(&mut finder, Key::Named(NamedKey::Escape), none),
+            press(&mut finder, Act::CommonCancel, none),
             PromptStep::Dismiss
         );
         assert!(finder.refind(Some("b".into())));

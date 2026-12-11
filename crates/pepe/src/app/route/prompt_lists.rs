@@ -2,8 +2,6 @@
 
 use std::path::Path;
 
-use winit::keyboard::Key;
-
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
     app::{App, Event, SearchEvent},
@@ -174,12 +172,12 @@ impl App {
     /// Клавиша выбора в списке найденного (`keys::pick`): заголовок группы не выбирается.
     /// `edges` - Home и End тоже для списка, а не для строки ввода. `false` - клавиша не
     /// для списка.
-    pub(crate) fn hit_key(&mut self, key: &Key, edges: bool) -> bool {
+    pub(crate) fn hit_key(&mut self, act: Option<pepe_ui::keys::Act>, edges: bool) -> bool {
         let shape = (self.parts.prompt.hits().len(), self.hits_page());
         let hits = &self.parts.prompt.hits();
         let title = |row: usize| matches!(hits[row].aim, RowTarget::Title);
         let Some(hit) =
-            crate::editor::keys::pick(key, self.parts.prompt.hit(), shape, edges, title)
+            crate::editor::keys::pick(act, self.parts.prompt.hit(), shape, edges, title)
         else {
             return false;
         };

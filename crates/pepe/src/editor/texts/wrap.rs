@@ -36,7 +36,8 @@ mod tests {
     use pepe_core::{Cursor, Motion};
 
     use crate::{
-        app::tests::with_tab, editor::texts::msg::ScrollAfter, keymap::pressed::press::pressed,
+        app::tests::{press, with_tab},
+        editor::texts::msg::ScrollAfter,
     };
     use pepe_core::Command;
 
@@ -46,7 +47,7 @@ mod tests {
         assert!(!app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
         assert_eq!(crate::app::tests::tab(&app, 0).wrap_width(), 0);
-        assert!(app.wrap_key(&pressed("Alt+Z")));
+        press(&mut app, "Alt+Z");
         assert!(app.shown_wraps());
         app.lay_wrap(0, 400, 1.0);
         let width = app.parts.texts[&app.parts.panes[0]].wrap_width();
@@ -74,6 +75,7 @@ mod tests {
             ),
             (0, 1)
         );
-        assert!(!app.wrap_key(&pressed("Ctrl+Alt+Z")));
+        press(&mut app, "Ctrl+Alt+Z");
+        assert!(!app.shown_wraps());
     }
 }

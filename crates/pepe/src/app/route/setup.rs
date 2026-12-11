@@ -2,8 +2,7 @@
 
 use std::{path::Path, time::Instant};
 
-use pepe_ui::keys::Mods;
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::editor::panes::msg::PanesMsg;
 use crate::editor::texts::msg::{How, TextsMsg};
@@ -19,7 +18,7 @@ use crate::{
     config::{msg::ConfigMsg, settings},
     editor::scroll::WheelInput,
     frame::derive,
-    keymap::pressed::Pressed,
+    keymap::msg::Press,
     paint,
     paint::{Part, Spot},
     platform::{environment, environment::Requirement},
@@ -74,37 +73,40 @@ impl App {
 
     /// Клавиша на экране настроек: вверх и вниз - строки, Tab и Shift+Tab - разделы, влево
     /// и вправо меняют значение, Enter и пробел переключают или открывают, Escape закрывает.
-    pub(crate) fn setup_key(&mut self, pressed: &Pressed) {
-        let key = &pressed.logical;
+    pub(crate) fn setup_key(&mut self, press: &Press) -> bool {
+        let act = press.act;
         let Some((section, row)) = self.parts.chrome.setup().shown else {
-            return;
+            return true;
         };
         let acts: Vec<RowAction> = (self.setup_rows(section).iter())
             .map(|field| field.act)
             .collect();
         let shape = (acts.len(), self.setup_page());
         let moved =
-            crate::editor::keys::pick(key, row, shape, true, |at| acts[at] == RowAction::Nothing);
-        match key {
-            Key::Named(NamedKey::Escape) => return self.close_setup(),
+            crate::editor::keys::pick(act, row, shape, true, |at| acts[at] == RowAction::Nothing);
+        match act {
+            Some(Act::CommonCancel) => {
+                self.close_setup();
+                return true;
+            }
             _ if let Some(row) = moved => self.parts.chrome.pick_setup_row(section, row),
-            Key::Named(NamedKey::Tab) => {
-                let step = if pressed.mods.has(Mods::SHIFT) {
+            Some(act @ (Act::FocusNext | Act::FocusPrev)) => {
+                let step = if act == Act::FocusPrev {
                     SECTIONS.len() - 1
                 } else {
                     1
                 };
-
-                return self.open_setup((section + step) % SECTIONS.len());
+                self.open_setup((section + step) % SECTIONS.len());
+                return true;
             }
-            Key::Named(NamedKey::ArrowLeft) => self.change_setting(section, row, -1, None),
-            Key::Named(NamedKey::ArrowRight | NamedKey::Enter | NamedKey::Space) => {
-                self.change_setting(section, row, 1, None);
-            }
-            _ => return,
+            Some(Act::ChoicePrev) => self.change_setting(section, row, -1, None),
+            Some(Act::ChoiceNext) => self.change_setting(section, row, 1, None),
+            _ => return true,
         }
         self.reveal_setup();
         self.redraw();
+
+        true
     }
 
     /// Колонка раздела сдвигается так, чтобы выбранная строка была видна.

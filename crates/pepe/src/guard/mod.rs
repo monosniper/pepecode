@@ -222,8 +222,10 @@ impl crate::app::Component for Guard {
     }
 
     /// Закрытый текст больше не ждёт записи; вопросы к сброшенному забыты.
-    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
         match fact {
+            // Ввод отменяет отложенное закрытие окна.
+            Fact::Acted { .. } if self.acted() => fx.redraw(),
             Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
             // Начатая правка: вкладка этого текста после записи не закрывается.
             Fact::Edited { doc, changes } if !changes.is_empty() => {

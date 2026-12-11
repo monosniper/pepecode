@@ -31,16 +31,19 @@ impl App {
 
     /// Клавиша на стартовом экране: видно столько строк недавних, сколько входит в область
     /// редактора.
-    pub(crate) fn welcome_key(&mut self, key: winit::keyboard::Key, repeat: bool) {
+    pub(crate) fn welcome_key(&mut self, press: &crate::keymap::msg::Press) -> bool {
         let Some((area, scale)) = derive::sheet(
             &self.parts,
             screen(&self.surface),
             self.parts.panes.active(),
         ) else {
-            return;
+            return true;
         };
         let fit = crate::paint::welcome_fit(area.height, scale);
-        self.project(crate::project::welcome::Project::WelcomeKey { key, repeat, fit });
+        let (act, repeat) = (press.act, press.repeat);
+        self.project(crate::project::welcome::Project::WelcomeKey { act, repeat, fit });
+
+        true
     }
 
     /// Убирает проект `root` из списка недавних; открытый проект остаётся.

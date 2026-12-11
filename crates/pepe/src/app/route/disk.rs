@@ -3,7 +3,6 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Editor, Encoding};
-use pepe_ui::keys::Mods;
 
 use crate::{
     app::screen,
@@ -25,7 +24,7 @@ use crate::{
     },
     frame::derive,
     guard::{AfterSave, Scope},
-    keymap::pressed::Pressed,
+    keymap::msg::Press,
     paint,
     paint::Focus,
     platform::Change,
@@ -228,19 +227,23 @@ impl App {
     }
 
     /// Клавиша при открытом вопросе: стрелки и Tab выбирают кнопку, Enter нажимает её.
-    pub(crate) fn question_key(&mut self, pressed: &Pressed) {
+    pub(crate) fn question_key(&mut self, press: &Press) -> bool {
         let Some(question) = self.question() else {
-            return;
+            return true;
         };
         let focus = Focus::Button(question.focus(self.parts.disk.answer_at()));
-        let shift = pressed.mods.has(Mods::SHIFT);
         let shape = (0, question.buttons.len(), None);
-        match crate::chrome::modal::key(focus, &pressed.logical, shift, shape) {
+        match crate::chrome::modal::key(focus, press.act, shape) {
             ModalAction::Moved(Focus::Button(button)) => self.parts.disk.answer_on(Some(button)),
-            ModalAction::Press(button) => return self.answer(button),
-            _ => return,
+            ModalAction::Press(button) => {
+                self.answer(button);
+                return true;
+            }
+            _ => return true,
         }
         self.redraw();
+
+        true
     }
 
     /// Нажата кнопка `button` вопроса о файле показанной вкладки.

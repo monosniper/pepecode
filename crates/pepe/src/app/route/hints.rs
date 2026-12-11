@@ -168,16 +168,6 @@ impl App {
         }
     }
 
-    /// Видна подсказка параметров.
-    pub(crate) fn signature_shown(&self) -> bool {
-        self.parts.lang.signature_shown()
-    }
-
-    /// Видна подсказка с несколькими перегрузками: стрелки вверх и вниз выбирают перегрузку.
-    pub(crate) fn overloads_shown(&self) -> bool {
-        self.parts.lang.overloads_shown()
-    }
-
     /// Выбирает перегрузку видимой подсказки на `step` дальше по кругу.
     pub(crate) fn turn_signature(&mut self, step: isize) {
         if self.parts.lang.turn_signature(step) {

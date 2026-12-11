@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::app::{Effect, Event, Fx, ProjectEvent, WindowOp};
 use crate::{
@@ -24,8 +24,13 @@ pub(crate) enum Project {
     Recall,
     /// Список недавних прочитан: каталог и его подпись.
     Recent(Vec<(PathBuf, String)>),
-    /// Клавиша на стартовом экране; `fit` - сколько строк недавних видно, `repeat` - удержание.
-    WelcomeKey { key: Key, repeat: bool, fit: usize },
+    /// Действие клавиши на стартовом экране; `fit` - сколько строк недавних видно, `repeat` -
+    /// удержание.
+    WelcomeKey {
+        act: Option<Act>,
+        repeat: bool,
+        fit: usize,
+    },
     /// Нажатие на стартовом экране по месту `target`.
     WelcomeClick(paint::Target),
     /// Убрать проект из недавних; `current` - корень открытого проекта, он не убирается.
@@ -63,7 +68,7 @@ impl Session {
                 self.recent = recent;
                 fx.redraw();
             }
-            Project::WelcomeKey { key, repeat, fit } => self.welcome_key(&key, repeat, fit, fx),
+            Project::WelcomeKey { act, repeat, fit } => self.welcome_key(act, repeat, fit, fx),
             Project::WelcomeClick(target) => self.welcome_click(target, fx),
             Project::Forget { root, current } => self.forget(&root, &current, fx),
             Project::Choose => {
@@ -101,19 +106,19 @@ impl Session {
     /// Клавиша на стартовом экране: стрелки двигают выбор по видимым строкам (их `fit`),
     /// Enter открывает выбранное, Delete убирает выбранный проект из недавних (`repeat` -
     /// удержание, не убирает).
-    fn welcome_key(&mut self, key: &Key, repeat: bool, fit: usize, fx: &mut Fx<Session>) {
+    fn welcome_key(&mut self, act: Option<Act>, repeat: bool, fit: usize, fx: &mut Fx<Session>) {
         // Окно могли уменьшить: выбор остаётся на видимой строке.
         let last = self.recent.len().min(fit);
         self.picked = self.picked.min(last);
         let shape = (last + 1, last + 1);
-        match key {
+        match act {
             _ if let Some(picked) =
-                crate::editor::keys::pick(key, self.picked, shape, true, |_| false) =>
+                crate::editor::keys::pick(act, self.picked, shape, true, |_| false) =>
             {
                 self.picked = picked
             }
-            Key::Named(NamedKey::Enter) => return self.accept(fx),
-            Key::Named(NamedKey::Delete) if !repeat => return self.forget_picked(fx),
+            Some(Act::ListAccept) => return self.accept(fx),
+            Some(Act::RecentForget) if !repeat => return self.forget_picked(fx),
             _ => return,
         }
         fx.redraw();

@@ -11,7 +11,7 @@ use crate::{
     config::msg::ConfigMsg,
     editor::keys::CLIPBOARD_BUSY,
     frame::derive,
-    keymap::pressed::{Pressed, mods},
+    keymap::{msg::Press, pressed::mods},
     paint::{self, Focus, KeySpot, KeysView},
 };
 
@@ -26,7 +26,7 @@ impl App {
     }
 
     /// Нажатие `pressed` во вкладке "Клавиши"; `true` - взято, не взятое идёт обычным путём.
-    pub(crate) fn keys_pressed(&mut self, pressed: &Pressed) -> bool {
+    pub(crate) fn keys_pressed(&mut self, pressed: &Press) -> bool {
         if !self.parts.chrome.keys_shown() {
             return false;
         }
@@ -137,17 +137,29 @@ mod tests {
     use pepe_ui::keys::{Act, Mods};
     use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-    /// Нажатие клавиши `key` на месте `code` с модификаторами `mods` и набранным `text`.
+    /// Нажатие клавиши `key` на месте `code` с модификаторами `mods` и набранным `text`: действие
+    /// поля и списка вкладки - по раскладке по умолчанию.
     fn press(app: &mut App, (key, code): (Key, KeyCode), mods: Mods, text: Option<&str>) -> bool {
-        let pressed = Pressed {
+        let pressed = crate::keymap::pressed::Pressed {
             logical: key,
             physical: PhysicalKey::Code(code),
             text: text.map(Into::into),
             repeat: false,
             mods,
         };
+        let stroke = pressed.stroke();
+        let context = [pepe_ui::keys::Context::Prompt];
+        let act =
+            stroke.and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &context));
+        let press = Press {
+            stroke,
+            modifier: pressed.is_modifier(),
+            text: text.map(Into::into),
+            repeat: false,
+            act,
+        };
 
-        app.keys_pressed(&pressed)
+        app.keys_pressed(&press)
     }
 
     fn named(key: NamedKey, code: KeyCode) -> (Key, KeyCode) {

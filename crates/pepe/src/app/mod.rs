@@ -15,8 +15,9 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Layer, Layers, Silent, screen};
-pub(crate) use effect::{Effect, Fact, Keep, PaintOp, Reply, WindowOp};
+pub(crate) use component::{Component, Cx, Fx, Silent, screen};
+pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
+use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
@@ -242,9 +243,8 @@ impl App {
         if event != WindowEvent::RedrawRequested {
             self.parts.session.touch();
         }
-        // Нажатие клавиши или кнопки и колесо гасят подсказку о переходе.
+        // Нажатие кнопки и колесо гасят подсказку о переходе; клавишу - `Lang` на `Acted`.
         let pressed = match &event {
-            WindowEvent::KeyboardInput { event, .. } => event.state == ElementState::Pressed,
             WindowEvent::MouseInput { state, .. } => *state == ElementState::Pressed,
             WindowEvent::MouseWheel { .. } => true,
             _ => false,
@@ -444,7 +444,6 @@ pub(crate) mod tests {
 
     /// Нажатие `pressed` тем же путём, что событие окна `KeyboardInput`.
     pub(crate) fn deliver(app: &mut App, pressed: &Pressed) {
-        app.hide_nav_hint();
         app.key(pressed);
     }
 
@@ -458,7 +457,7 @@ pub(crate) mod tests {
         deliver(app, &crate::keymap::pressed::press::pressed_ru(stroke));
     }
 
-    /// Чтение состояния для тестов клавиш (`editor/keys/today.rs`): только чтение, запись в
+    /// Чтение состояния для тестов клавиш (`keymap/today.rs`): только чтение, запись в
     /// тестах идёт нажатиями и методами `App`.
     impl App {
         /// Файл, номер текста и курсор показанной вкладки.

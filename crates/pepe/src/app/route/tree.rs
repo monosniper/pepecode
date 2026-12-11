@@ -7,11 +7,8 @@ use std::{
 };
 
 use pepe_core::Editor;
-use pepe_ui::keys::Mods;
-use winit::{
-    event::{MouseScrollDelta, TouchPhase},
-    keyboard::{Key, NamedKey},
-};
+use pepe_ui::keys::{Act, Mods};
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
@@ -20,7 +17,7 @@ use crate::{
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
     frame::derive,
-    keymap::pressed::Pressed,
+    keymap::msg::Press,
     layout::msg::LayoutMsg,
     paint,
 };
@@ -116,37 +113,49 @@ impl App {
 
     /// Клавиша, нажатая, пока клавиши принимает панель файлов: стрелки ходят по дереву,
     /// Enter раскрывает каталог или открывает файл, Escape возвращает клавиши редактору.
-    pub(crate) fn browse(&mut self, pressed: &Pressed) {
-        let (Key::Named(key), shift) = (&pressed.logical, pressed.mods.has(Mods::SHIFT)) else {
-            return;
+    pub(crate) fn browse(&mut self, press: &Press) -> bool {
+        let (Some(act), shift) = (press.act, press.held(Mods::SHIFT)) else {
+            return true;
         };
         if self.parts.prompt.listing() {
-            if self.hit_key(&Key::Named(*key), true) {
-                return;
+            if self.hit_key(Some(act), true) {
+                return true;
             }
-            return match key {
-                NamedKey::Enter => self.open_hit(self.parts.prompt.hit(), shift),
-                NamedKey::Escape => self.close_listing(),
+            match act {
+                Act::ListAccept | Act::ListOpenAside => {
+                    self.open_hit(self.parts.prompt.hit(), shift)
+                }
+                Act::CommonCancel => self.close_listing(),
                 _ => {}
             };
+            return true;
         }
-        match key {
-            NamedKey::Insert => return self.ask_create(false),
-            NamedKey::F6 if shift => return self.ask_rename(),
-            NamedKey::F2 => return self.ask_rename(),
+        match act {
+            Act::TreeNewFile => return self.created_by_key(false),
+            Act::TreeNewFolder => return self.created_by_key(true),
+            Act::TreeRename => {
+                self.ask_rename();
+                return true;
+            }
             // Удержание Delete не считается вторым нажатием.
-            NamedKey::Delete if pressed.repeat => return,
-            NamedKey::Delete => return self.trash(),
+            Act::TreeDelete if press.repeat => return true,
+            Act::TreeDelete => {
+                self.trash();
+                return true;
+            }
             _ => {}
         }
         let page = self.tree_page().floor().max(1.0) as usize;
-        let step = command!(self.files, |files, _| files.tree_key(*key, shift, page));
+        let step = command!(self.files, |files, _| files.tree_key(act, shift, page));
         match step.unwrap_or(TreeStep::Nothing) {
             TreeStep::Moved => {}
             TreeStep::Enter(row) => self.enter(row),
-            TreeStep::Aside => return self.open_aside_picked(),
+            TreeStep::Aside => {
+                self.open_aside_picked();
+                return true;
+            }
             TreeStep::Escape => self.focus(false),
-            TreeStep::Nothing => return,
+            TreeStep::Nothing => return true,
         }
         // Выбранная строка видна.
         self.parts.files.stop_scroll();
@@ -154,6 +163,14 @@ impl App {
         self.parts.files.reveal(page, 0.0);
         self.parts.blink.restart();
         self.redraw();
+
+        true
+    }
+
+    fn created_by_key(&mut self, folder: bool) -> bool {
+        self.ask_create(folder);
+
+        true
     }
 
     /// Кнопка "−" в шапке панели файлов и кнопка "Файлы" на полоске: показанная панель прячется

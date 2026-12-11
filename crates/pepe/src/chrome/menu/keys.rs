@@ -1,9 +1,9 @@
 //! Клавиши открытого всплывающего списка: быстрый поиск по строкам, выбор строки, виды мест,
 //! удаление недавнего проекта; список дополнения.
 
-use winit::keyboard::{Key, NamedKey, PhysicalKey};
+use pepe_ui::keys::{Act, KeyName, Stroke};
 
-use super::{DIGITS, FEW, Kind, Menu};
+use super::{FEW, Kind, Menu};
 use crate::{
     chrome::Chrome,
     lang::completion::{Pick, pick},
@@ -25,11 +25,11 @@ pub(crate) enum MenuStep {
     Nothing,
 }
 
-/// Клавиша открытого списка: нажатая `key`, её текст `text` и место `physical`.
+/// Клавиша открытого списка: действие раскладки, сочетание и набранный текст.
 pub(crate) struct MenuKey<'a> {
-    pub(crate) key: &'a Key,
+    pub(crate) act: Option<Act>,
+    pub(crate) stroke: Option<Stroke>,
     pub(crate) text: Option<&'a str>,
-    pub(crate) physical: PhysicalKey,
     pub(crate) repeat: bool,
     /// Зажаты Ctrl или Alt.
     pub(crate) held: bool,
@@ -44,16 +44,18 @@ impl Chrome {
             return MenuStep::Nothing;
         };
         let MenuKey {
-            key,
+            act,
+            stroke,
             text,
-            physical,
             repeat,
             held,
             shift,
         } = pressed;
         // Цифра в списке использований переключает вид мест, а не набирается.
-        let digit = match physical {
-            PhysicalKey::Code(code) => DIGITS.iter().position(|&place| place == code),
+        let digit = match stroke.map(|stroke| stroke.key) {
+            Some(KeyName::Digit(digit @ 1..)) if act == Some(Act::UsagesFilter) => {
+                Some(usize::from(digit - 1))
+            }
             _ => None,
         };
         if menu.usages()
@@ -63,7 +65,7 @@ impl Chrome {
             return MenuStep::ToggleUsage(bit);
         }
         // Delete в меню проекта и в меню недавнего проекта убирает проект из недавних.
-        if *key == Key::Named(NamedKey::Delete)
+        if act == Some(Act::RecentForget)
             && matches!(menu.kind, Kind::Projects(_) | Kind::Recent(_))
         {
             return match &menu.kind {
@@ -72,12 +74,12 @@ impl Chrome {
                 _ => MenuStep::Choose(false),
             };
         }
-        if let Some(step) = typed(menu, key, text, held) {
+        if let Some(step) = typed(menu, act, text, held) {
             return step;
         }
         let count = menu.count();
-        let moved = crate::editor::keys::pick(key, menu.picked, (count, FEW), true, |_| false);
-        match key {
+        let moved = crate::editor::keys::pick(act, menu.picked, (count, FEW), true, |_| false);
+        match act {
             // Пустой после фильтра список остальные клавиши не трогают: правят набранное или Esc.
             _ if count == 0 => MenuStep::Redraw,
             _ if let Some(picked) = moved => {
@@ -86,21 +88,26 @@ impl Chrome {
                 menu.scroll.show(menu.picked, FEW);
                 MenuStep::Redraw
             }
-            Key::Named(NamedKey::Enter) => MenuStep::Choose(shift),
+            Some(Act::ListAccept | Act::ListOpenAside) => MenuStep::Choose(shift),
             _ => MenuStep::Close,
         }
     }
 
-    /// Клавиша при открытом списке дополнения; `plain` - без Ctrl, Alt и Super. `None` -
-    /// список не дополнения.
-    pub(crate) fn completion_key(&mut self, key: &Key, plain: bool) -> Option<Pick> {
+    /// Клавиша при открытом списке дополнения: действие `act`, набранное слово `word`, нажат
+    /// только модификатор `modifier`. `None` - список не дополнения.
+    pub(crate) fn completion_key(
+        &mut self,
+        act: Option<Act>,
+        word: Option<&str>,
+        modifier: bool,
+    ) -> Option<Pick> {
         let menu = self.menu.as_mut()?;
         let Kind::Completion(completing) = &menu.kind else {
             return None;
         };
         let count = completing.items.len();
-        let moved = crate::editor::keys::pick(key, menu.picked, (count, FEW), false, |_| false);
-        let step = moved.map_or_else(|| pick(key, plain), Pick::Step);
+        let moved = crate::editor::keys::pick(act, menu.picked, (count, FEW), false, |_| false);
+        let step = moved.map_or_else(|| pick(act, word, modifier), Pick::Step);
         if let Pick::Step(picked) = step {
             menu.picked = picked;
             menu.scroll.show(picked, FEW);
@@ -182,12 +189,12 @@ impl Chrome {
 }
 
 /// Набранное, пока список открыт, - быстрый поиск по его строкам.
-fn typed(menu: &mut Menu, key: &Key, text: Option<&str>, held: bool) -> Option<MenuStep> {
-    match (key, text) {
-        (Key::Named(NamedKey::Backspace), _) if !menu.filter.is_empty() => {
+fn typed(menu: &mut Menu, act: Option<Act>, text: Option<&str>, held: bool) -> Option<MenuStep> {
+    match (act, text) {
+        (Some(Act::EditBackspace), _) if !menu.filter.is_empty() => {
             menu.filter.pop();
         }
-        (Key::Named(NamedKey::Escape), _) => return Some(MenuStep::Close),
+        (Some(Act::CommonCancel), _) => return Some(MenuStep::Close),
         (_, Some(text)) if !held && !text.chars().any(char::is_control) => {
             menu.filter.push_str(text);
         }
@@ -202,13 +209,12 @@ fn typed(menu: &mut Menu, key: &Key, text: Option<&str>, held: bool) -> Option<M
 mod tests {
     use super::*;
     use crate::chrome::menu::Item;
-    use winit::keyboard::KeyCode;
 
-    fn press<'a>(key: &'a Key, text: Option<&'a str>) -> MenuKey<'a> {
+    fn press(act: Option<Act>, text: Option<&str>) -> MenuKey<'_> {
         MenuKey {
-            key,
+            act,
+            stroke: None,
             text,
-            physical: PhysicalKey::Code(KeyCode::KeyA),
             repeat: false,
             held: false,
             shift: false,
@@ -221,14 +227,13 @@ mod tests {
         let rows = ["alpha", "beta"].map(|name| Item::plain(name, "")).to_vec();
         let projects = vec!["/a".into(), "/b".into()];
         chrome.show_menu(Menu::new((0.0, 0.0), rows, Kind::Projects(projects)));
-        let letter = Key::Character("b".into());
-        assert_eq!(chrome.menu_key(press(&letter, Some("b"))), MenuStep::Redraw);
+        assert_eq!(chrome.menu_key(press(None, Some("b"))), MenuStep::Redraw);
         assert_eq!(chrome.menu().unwrap().filter, "b");
-        let delete = Key::Named(NamedKey::Delete);
-        assert_eq!(chrome.menu_key(press(&delete, None)), MenuStep::Forget(0));
-        let escape = Key::Named(NamedKey::Escape);
-        assert_eq!(chrome.menu_key(press(&escape, None)), MenuStep::Close);
+        let delete = press(Some(Act::RecentForget), None);
+        assert_eq!(chrome.menu_key(delete), MenuStep::Forget(0));
+        let escape = Some(Act::CommonCancel);
+        assert_eq!(chrome.menu_key(press(escape, None)), MenuStep::Close);
         chrome.drop_menu();
-        assert_eq!(chrome.menu_key(press(&escape, None)), MenuStep::Nothing);
+        assert_eq!(chrome.menu_key(press(escape, None)), MenuStep::Nothing);
     }
 }

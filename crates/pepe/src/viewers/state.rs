@@ -28,6 +28,8 @@ pub(crate) struct Viewers {
     /// Очередь потока разбора для предпросмотра справа.
     preview_queue: Option<Sender<pepe_core::Snapshot>>,
     pub(super) selection: super::preview_selection::Selection,
+    /// Показанный текст - копия `Shown.path`: его вид держит клавиши.
+    shown: Option<PathBuf>,
 }
 
 impl Default for Viewers {
@@ -38,6 +40,7 @@ impl Default for Viewers {
             preview_shown: true,
             preview_queue: None,
             selection: Default::default(),
+            shown: None,
         }
     }
 }
@@ -73,12 +76,20 @@ impl crate::app::Component for Viewers {
             crate::app::Fact::Opened(doc) => self.read(doc.path.clone(), fx),
             crate::app::Fact::Resynced(state) => self.views.retain(|path, _| state.has(path)),
             crate::app::Fact::Closed { path, .. } => self.forget(path),
+            crate::app::Fact::Shown { path, .. } => self.shown = path.clone(),
             _ => {}
         }
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        let path = self.shown.as_deref();
+        let viewer = path.is_some_and(|path| {
+            self.picture(path).is_some() || self.archive(path).is_some() || self.pdf(path).is_some()
+        });
+        match viewer || self.preview_focused() {
+            true => crate::app::Layers::default().with(crate::app::Layer::Viewer),
+            false => crate::app::Layers::default(),
+        }
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

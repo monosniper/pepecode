@@ -2,9 +2,9 @@
 
 use std::path::PathBuf;
 
+use crate::keymap::msg::Press;
 use lsp_types::CompletionResponse;
 use pepe_core::{Command, Cursor};
-use winit::keyboard::Key;
 
 use crate::{
     app::{App, command},
@@ -201,8 +201,11 @@ impl App {
     /// Клавиша при открытом списке дополнения; `plain` - без Ctrl, Alt и Super. `false` -
     /// клавиша идёт в текст как обычно: буква слова и Backspace оставляют список открытым,
     /// и он сужается по набранному, остальные его закрывают.
-    pub(crate) fn completion_key(&mut self, key: &Key, plain: bool) -> bool {
-        let step = command!(self.chrome, |chrome, _| chrome.completion_key(key, plain)).flatten();
+    pub(crate) fn completion_key(&mut self, press: &Press) -> bool {
+        let (act, word, modifier) = (press.act, press.typed(), press.modifier);
+        let step = command!(self.chrome, |chrome, _| chrome
+            .completion_key(act, word, modifier))
+        .flatten();
         match step {
             Some(Pick::Step(_)) => self.redraw(),
             Some(Pick::Insert) => self.choose_menu(None, false),

@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::{
     app::screen,
@@ -55,18 +55,18 @@ impl App {
 
     /// Клавиша во вкладке архива: Enter распаковывает, стрелки и страницы листают список.
     /// `false` - клавиша не его.
-    pub(crate) fn archive_key(&mut self, key: &Key, repeat: bool) -> bool {
+    pub(crate) fn archive_key(&mut self, act: Option<Act>, repeat: bool) -> bool {
         if self.shown_archive().is_none() {
             return false;
         }
-        if *key == Key::Named(NamedKey::Enter) {
+        if act == Some(Act::ArchiveUnpack) {
             if !repeat {
                 self.unpack();
             }
             return true;
         }
         let Some(lines) = scroll_lines(
-            key,
+            act,
             1.0,
             self.archive_page(self.parts.panes.active()) as f64,
         ) else {

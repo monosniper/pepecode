@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use lsp_types::CompletionItemKind as K;
 use pepe_core::{Command, Cursor, Editor, is_word};
-use winit::keyboard::{Key, NamedKey};
+use pepe_ui::keys::Act;
 
 use crate::chrome::menu::{Kind, Menu};
 use crate::text::{CountNoun, Phrase};
@@ -162,19 +162,18 @@ pub(crate) enum Pick {
     Close,
 }
 
-/// `plain` - клавиша нажата без Ctrl, Alt и Super.
-pub(crate) fn pick(key: &Key, plain: bool) -> Pick {
+/// Действие `act` при открытом списке; `typed` - набранное без Ctrl, Alt и Super, `modifier` -
+/// нажат только модификатор.
+pub(crate) fn pick(act: Option<Act>, typed: Option<&str>, modifier: bool) -> Pick {
     let word =
         |text: &str| !text.is_empty() && text.chars().all(|sign| is_word(sign) || sign == '$');
-    match key {
+    match act {
         // Вариант принимает только Tab; Enter закрывает список и переводит строку.
-        Key::Named(NamedKey::Tab) => Pick::Insert,
-        Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super) => {
-            Pick::Keep
-        }
-        Key::Named(NamedKey::Escape) => Pick::Drop,
-        Key::Named(NamedKey::Backspace) => Pick::Narrow,
-        Key::Character(text) if plain && word(text) => Pick::Narrow,
+        Some(Act::CompletionInsert) => Pick::Insert,
+        _ if modifier => Pick::Keep,
+        Some(Act::CommonCancel) => Pick::Drop,
+        Some(Act::EditBackspace) => Pick::Narrow,
+        _ if typed.is_some_and(word) => Pick::Narrow,
         _ => Pick::Close,
     }
 }
@@ -360,7 +359,7 @@ mod tests {
             App::fold_completion,
             |app| app.choose_menu(None, false),
             |app| {
-                app.completion_key(&Key::Named(NamedKey::Escape), true);
+                crate::app::tests::press(app, "Esc");
             },
             |app| app.ask_trash(PathBuf::from("/x"), false),
         ];
@@ -421,21 +420,20 @@ mod tests {
 
     #[test]
     fn word_keys_narrow_the_list_and_others_close_it() {
-        let letter = |text: &str| Key::Character(text.into());
-        assert_eq!(pick(&letter("a"), true), Pick::Narrow);
-        assert_eq!(pick(&letter("_"), true), Pick::Narrow);
-        assert_eq!(pick(&letter("$"), true), Pick::Narrow);
-        assert_eq!(pick(&Key::Named(NamedKey::Backspace), true), Pick::Narrow);
-        assert_eq!(pick(&letter("a"), false), Pick::Close);
-        assert_eq!(pick(&letter("("), true), Pick::Close);
-        assert_eq!(pick(&Key::Named(NamedKey::ArrowLeft), true), Pick::Close);
-        assert_eq!(pick(&Key::Named(NamedKey::Escape), true), Pick::Drop);
-        assert_eq!(pick(&Key::Named(NamedKey::Tab), true), Pick::Insert);
-        assert_eq!(pick(&Key::Named(NamedKey::Enter), true), Pick::Close);
+        assert_eq!(pick(None, Some("a"), false), Pick::Narrow);
+        assert_eq!(pick(None, Some("_"), false), Pick::Narrow);
+        assert_eq!(pick(None, Some("$"), false), Pick::Narrow);
+        assert_eq!(pick(Some(Act::EditBackspace), None, false), Pick::Narrow);
+        assert_eq!(pick(None, None, false), Pick::Close);
+        assert_eq!(pick(None, Some("("), false), Pick::Close);
+        assert_eq!(pick(Some(Act::CaretLeft), None, false), Pick::Close);
+        assert_eq!(pick(Some(Act::CommonCancel), None, false), Pick::Drop);
+        assert_eq!(pick(Some(Act::CompletionInsert), None, false), Pick::Insert);
+        assert_eq!(pick(Some(Act::EditNewline), None, false), Pick::Close);
         assert_eq!(word_end("$this->rev", 10), 10);
         assert_eq!(word_end("$this->revoked();", 10), 14);
         assert_eq!(word_end("строка", 2), 6);
-        assert_eq!(pick(&Key::Named(NamedKey::Shift), true), Pick::Keep);
+        assert_eq!(pick(None, None, true), Pick::Keep);
     }
 
     #[test]

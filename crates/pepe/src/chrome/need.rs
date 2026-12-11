@@ -31,6 +31,10 @@ pub(crate) enum Missing {
     /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
     Grammar(&'static str),
     /// Claude Code: только ссылка на установку.
+    #[expect(
+        dead_code,
+        reason = "чаты спрятаны: их сочетания придут группой раскладки вместе с чатами"
+    )]
     Claude,
 }
 

@@ -279,6 +279,13 @@ impl crate::app::Component for Mouse {
         _: &mut crate::app::Fx<Self>,
     ) {
         use crate::editor::texts::msg::CaretCause;
+        // Клавиша между нажатиями мыши рвёт счёт нажатий подряд.
+        if let crate::app::Fact::Acted {
+            input: crate::app::InputKind::Key,
+        } = fact
+        {
+            self.forget_clicks();
+        }
         if let crate::app::Fact::Caret(caret) = fact
             && matches!(caret.cause, CaretCause::Typed(_) | CaretCause::Command)
         {

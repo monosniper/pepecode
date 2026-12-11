@@ -283,6 +283,15 @@ impl crate::app::Component for Lang {
             }
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),
             Fact::Caret(caret) => self.caret_moved(caret, fx),
+            // Клавиша гасит подсказки у слова, о замечании и о переходе.
+            Fact::Acted {
+                input: crate::app::InputKind::Key,
+            } => {
+                self.hide_problem_tip();
+                if self.hide_hover() | self.hide_nav_hint() {
+                    fx.redraw();
+                }
+            }
             Fact::Configured(settings, diff) if diff.languages => {
                 self.relanguage(&settings.languages, fx);
             }
@@ -291,7 +300,15 @@ impl crate::app::Component for Lang {
     }
 
     fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+        use crate::app::{Layer, Layers};
+        let layers = match self.signature_shown() {
+            true => Layers::default().with(Layer::Signature),
+            false => Layers::default(),
+        };
+        match self.overloads_shown() {
+            true => layers.with(Layer::Overloads),
+            false => layers,
+        }
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {

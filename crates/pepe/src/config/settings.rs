@@ -46,7 +46,7 @@ pub struct Settings {
     /// изменённого.
     pub changed_folders: bool,
     /// Раскладка с переопределениями `key.*`.
-    pub keymap: keymap::Keymap,
+    pub keymap: keymap::Bindings,
     /// Ошибки строк `key.*` о действиях: действие и текст ошибки с номером строки.
     pub key_problems: Vec<(pepe_ui::keys::Act, String)>,
 }
@@ -92,7 +92,7 @@ impl Default for Settings {
             wrap: false,
             inlays: true,
             changed_folders: true,
-            keymap: keymap::Keymap::default(),
+            keymap: keymap::Bindings::default(),
             key_problems: Vec::new(),
         }
     }

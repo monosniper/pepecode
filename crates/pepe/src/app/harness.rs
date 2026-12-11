@@ -768,13 +768,11 @@ mod bench {
 
         // Внешние события.
 
-        /// Нажатие сочетания на раскладке US (`"Ctrl+S"`): старый путь клавиш.
+        /// Нажатие сочетания на раскладке US (`"Ctrl+S"`): `Fact::Acted`, затем
+        /// `KeymapMsg::Key` со слоями.
         pub fn key(&mut self, stroke: &str) {
             let pressed = crate::keymap::pressed::press::pressed(stroke);
-            self.event(Some("legacy(\"клавиша\")".into()), |app| {
-                app.hide_nav_hint();
-                app.key(&pressed);
-            });
+            self.event(None, |app| app.key(&pressed));
         }
 
         /// Подложенное сообщение от имени `from` (компонент или `Source::Loop`): корень

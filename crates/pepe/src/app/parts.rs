@@ -13,6 +13,7 @@ use crate::{
     files::{Files, disk::Disk, file_ops::FileOps},
     guard::Guard,
     history::History,
+    keymap::Keymap,
     lang::Lang,
     layout::Layout,
     lsp::language_servers::Servers,
@@ -29,6 +30,9 @@ macro_rules! components {
         pub(crate) struct Parts {
             $($(#[$on])* $vis $field: Slot<$C>,)*
         }
+
+        /// Компоненты для сборки `Parts`.
+        pub(super) struct Kit { $($(#[$on])* pub(super) $field: $C,)* }
 
         /// Имена компонентов в порядке списка: в нём идут сбросы и сроки.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -87,6 +91,9 @@ macro_rules! components {
         }
 
         impl Parts {
+            pub(super) fn new(kit: Kit) -> Parts {
+                Parts { $($(#[$on])* $field: Slot::new(kit.$field),)* }
+            }
             pub(super) fn all(&mut self) -> Vec<&mut dyn AnyPart> {
                 let mut all: Vec<&mut dyn AnyPart> = Vec::new();
                 $($(#[$on])* all.push(&mut self.$field);)*
@@ -139,6 +146,7 @@ components!(
     pub(crate) talk: Talk,
     pub(crate) board: Board,
     pub(crate) mouse: Mouse,
+    keymap: Keymap,
     #[cfg(test)]
     pub(crate) probe: Probe,
     #[cfg(test)]

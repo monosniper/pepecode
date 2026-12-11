@@ -1,5 +1,6 @@
-//! C29 "Дерево файлов": чтение каталога (`FilesMsg::List` -> поток -> `Listed`). Клавиши дерева
-//! и мышь - старый путь (`legacy("клавиша")`), щелчок обвязке недоступен до Т21а.
+//! C29 "Дерево файлов": чтение каталога (`FilesMsg::List` -> поток -> `Listed`). Клавиши дерева -
+//! старый путь строки `Keymap` (`legacy("клавиша")`, Т17в); щелчок обвязке недоступен до Т21а,
+//! его заменяют клавиши (трасса протокола - щелчок, храповик К11).
 
 #[cfg(test)]
 mod tests {
@@ -10,48 +11,51 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
     /// - legacy("клавиша")
-    ///   - to(Цикл, Mouse, "Press")
-    ///     - to(Mouse, Panes, "Focus")
-    ///     - to(Mouse, Files, "Press")
     /// - legacy("клавиша")
-    ///   - to(Цикл, Mouse, "Release")
-    ///     - ..
+    ///   - ..
     const TRACE_1: &str = r#"
-- legacy("клавиша")
-- legacy("клавиша")
-- legacy("клавиша")
-  - to(Цикл, Files, "List")
-    - to(Files, Busy, "Begin")
-    - spawn(Files, "чтение каталога")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+    - to(Цикл, Files, "List")
+      - to(Files, Busy, "Begin")
+      - spawn(Files, "чтение каталога")
 - reply(Files, "Listed")
   - to(Files, Busy, "End")
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
-    ///   - fact(Цикл, "Acted")
-    /// - legacy("клавиша")
-    ///   - to(Цикл, Mouse, "Press")
-    ///     - to(Mouse, Panes, "Focus")
-    ///     - to(Mouse, Files, "Press")
     /// - legacy("клавиша")
     /// - legacy("клавиша")
-    ///   - to(Цикл, Mouse, "Release")
-    ///     - to(Mouse, Files, "Release")
-    ///       - ..
+    /// - legacy("клавиша")
+    ///   - ..
     /// - legacy("мигание")
     const TRACE_2: &str = r#"
-- legacy("клавиша")
-- legacy("клавиша")
-- legacy("клавиша")
-- legacy("клавиша")
-  - to(Цикл, Texts, "Open")
-    - to(Texts, Panes, "Focus")
-      - legacy("мигание")
-    - to(Texts, Busy, "Begin")
-    - spawn(Texts, "открытие файла")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+- fact(Цикл, "Acted")
+- to(Цикл, Keymap, "Key")
+  - legacy("клавиша")
+    - to(Цикл, Texts, "Open")
+      - to(Texts, Panes, "Focus")
+        - legacy("мигание")
+      - to(Texts, Busy, "Begin")
+      - spawn(Texts, "открытие файла")
 "#;
 
     /// Проект: свёрнутый каталог только с файлами и не открытый `.txt`; клавиши у редактора.

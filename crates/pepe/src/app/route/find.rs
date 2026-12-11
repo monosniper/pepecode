@@ -3,15 +3,12 @@
 use std::sync::Arc;
 
 use pepe_core::{Command, Cursor, Query};
-use pepe_ui::keys::Mods;
-use winit::keyboard::{Key, NamedKey};
 
 use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
     editor::texts::msg::ScrollAfter,
-    keymap::pressed::Pressed,
     paint,
     search::prompt::{PromptKind, find_in_file::next},
     text::Phrase,
@@ -58,24 +55,6 @@ impl App {
         if self.parts.prompt.keys_in_text(text) {
             self.redraw();
         }
-    }
-
-    /// Нажатие `pressed` в тексте при открытой строке поиска в файле: F3 и Shift+F3 - к следующему
-    /// и предыдущему найденному, Esc закрывает строку, если нет подсказки параметров (лишние
-    /// курсоры Esc снимает раньше). `true` - клавиша взята.
-    pub(crate) fn find_key(&mut self, pressed: &Pressed) -> bool {
-        if !self.parts.prompt.asking(&[PromptKind::Find]) {
-            return false;
-        }
-        match pressed.logical {
-            Key::Named(NamedKey::F3) => {
-                self.jump(if pressed.mods.has(Mods::SHIFT) { -1 } else { 1 })
-            }
-            Key::Named(NamedKey::Escape) if !self.signature_shown() => self.dismiss(),
-            _ => return false,
-        }
-
-        true
     }
 
     /// Вхождения поиска `id` в тексте номер `revision` показанного файла. Ответ на устаревший

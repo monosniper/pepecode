@@ -4,7 +4,6 @@
 //! Смена показанного - факт `Shown`. Тексты вкладок - у `Texts`: раскладке полос они приходят
 //! аргументом.
 
-use crate::app::ask::Never;
 use std::{
     ops::Index,
     path::{Path, PathBuf},
@@ -20,7 +19,7 @@ mod view;
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
-use crate::app::{Cx, Fact, Fx};
+use crate::app::{Cx, Fact, Fx, Layer, Layers, ask::Never};
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
@@ -565,8 +564,10 @@ impl crate::app::Component for Panes {
         }
     }
 
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+    fn layers(&self) -> Layers {
+        (Layers::default().when(self.drag.is_some(), Layer::Drag))
+            .when(self.browsing, Layer::Tree)
+            .when(self.is_empty(), Layer::Welcome)
     }
 
     fn waits_on(&self, _: crate::app::Part) -> bool {
