@@ -9,6 +9,7 @@ use std::{
 use pepe_core::Cursor;
 
 use crate::app::{Cx, Fact, Fx};
+use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use msg::HistoryMsg;
 
 pub(crate) mod msg;
@@ -22,6 +23,10 @@ pub(crate) struct History {
     /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
     back: Vec<(PathBuf, Cursor)>,
     forward: Vec<(PathBuf, Cursor)>,
+    /// Копия показанного пути (`Shown`) и курсора показанного текста (`Caret`): место, с
+    /// которого идёт шаг.
+    shown: Option<PathBuf>,
+    caret: Option<Place>,
 }
 
 /// Место в файле.
@@ -41,9 +46,30 @@ impl History {
         }
     }
 
+    /// Место показанного текста: путь из `Shown`, курсор из `Caret` того же пути.
+    fn here(&self) -> Option<Place> {
+        let shown = self.shown.as_ref()?;
+
+        (self.caret.clone()).filter(|(path, _)| path == shown)
+    }
+
+    /// Шаг назад или вперёд от показанного места: открыть место шага без записи ухода.
+    fn walk(&mut self, backward: bool, fx: &mut Fx<Self>) {
+        let here = self.here();
+        let Some((path, cursor)) = self.step(backward, here) else {
+            return;
+        };
+        let at = Some(Aim::center(cursor, false));
+        fx.to(TextsMsg::Open {
+            path,
+            at,
+            how: How::quiet(),
+        });
+    }
+
     /// Шаг назад (`backward`) или вперёд от места `here`: место, к которому идти; `here`
     /// встаёт в обратный путь.
-    pub(crate) fn step(&mut self, backward: bool, here: Option<Place>) -> Option<Place> {
+    fn step(&mut self, backward: bool, here: Option<Place>) -> Option<Place> {
         let (from, to) = match backward {
             true => (&mut self.back, &mut self.forward),
             false => (&mut self.forward, &mut self.back),
@@ -91,13 +117,24 @@ impl crate::app::Component for History {
     type Msg = HistoryMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, _: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             HistoryMsg::Left(path, cursor) => self.record((path, cursor)),
+            HistoryMsg::Step { backward } => self.walk(backward, fx),
         }
     }
 
-    fn on_fact(&mut self, _: &Fact, _: &mut Cx, _: &mut Fx<Self>) {}
+    /// Копия места показанного текста.
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+        match fact {
+            Fact::Shown { path, .. } => self.shown.clone_from(path),
+            Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
+            Fact::Resynced(state) => {
+                self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
+            }
+            _ => {}
+        }
+    }
 
     fn layers(&self) -> crate::app::Layers {
         crate::app::Layers::default()
@@ -115,8 +152,10 @@ impl crate::app::Component for History {
 
     fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
 
-    /// История остаётся: переходного состояния нет.
-    fn reset_after_panic(&mut self) {}
+    /// История остаётся; место показанного вернёт повтор `Shown` и `Resynced`.
+    fn reset_after_panic(&mut self) {
+        (self.shown, self.caret) = (None, None);
+    }
 }
 
 #[cfg(test)]

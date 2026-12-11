@@ -1,6 +1,7 @@
 //! Старый путь строк таблицы клавиш (`keymap/dispatch.rs`): слои, чьи владельцы ещё без
 //! сообщений; буфер обмена.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
 
@@ -110,9 +111,6 @@ impl App {
             Some(Act::CodeUsages) => self.define(Places::References, None),
             // мост: Т10
             Some(Act::CodeFixes) => self.offer_fixes(),
-            // мост: Т18а
-            Some(Act::NavBack) => self.go_back_or_forward(true),
-            Some(Act::NavForward) => self.go_back_or_forward(false),
             // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
             Some(
                 act @ (Act::CaretPageUp
@@ -166,7 +164,7 @@ impl App {
             // Копия с Shift и при списке найденного - о тексте вкладки, как без панели.
             Act::EditCopy if shift || listing => self.exchange('c'),
             _ if listing || shift && act == Act::EditCut => {
-                self.show_notice(t(Text::EditInFiles).into());
+                self.send(NoticeMsg::Show(t(Text::EditInFiles).into()));
             }
             Act::EditSelectAll => {
                 self.parts.files.mark_all();
@@ -208,7 +206,7 @@ impl App {
         };
         match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
             Exchange::Paste if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::PasteNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::PasteNotEditable).into()));
             }
             Exchange::Paste => {
                 self.parts
@@ -216,7 +214,7 @@ impl App {
                     .ask_paste(PasteTarget::Editor(place(editor)));
             }
             Exchange::Copy { cut: true } if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
             }
             Exchange::Copy { cut } => {
                 if let Some(text) = editor.selected_text() {
@@ -228,12 +226,12 @@ impl App {
                 }
             }
             Exchange::Line { cut: true } if !self.parts.texts.editable() => {
-                self.show_notice(t(Text::CutNotEditable).into());
+                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
             }
             Exchange::Line { cut } => {
                 self.copy_line(editor.line_text(), cut);
             }
-            Exchange::Busy => self.show_notice(CLIPBOARD_BUSY.into()),
+            Exchange::Busy => self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
         }
     }
 
@@ -285,9 +283,9 @@ impl App {
                 };
                 self.edit_shown(command, ScrollAfter::Reveal);
             }
-            Ok(Some(_)) => self.show_notice(PASTE_DROPPED.into()),
+            Ok(Some(_)) => self.send(NoticeMsg::Show(PASTE_DROPPED.into())),
             Ok(None) => {}
-            Err(error) => self.fail(Phrase::Clipboard(&error).to_string()),
+            Err(error) => self.send(NoticeMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }

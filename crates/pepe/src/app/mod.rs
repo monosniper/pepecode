@@ -307,7 +307,14 @@ impl App {
                 state: ElementState::Pressed,
                 button: button @ (MouseButton::Back | MouseButton::Forward),
                 ..
-            } => self.go_back_or_forward(button == MouseButton::Back),
+            } => {
+                let act = match button {
+                    MouseButton::Back => pepe_ui::keys::Act::NavBack,
+                    _ => pepe_ui::keys::Act::NavForward,
+                };
+                let context = pepe_ui::keys::Context::Global;
+                self.send(crate::keymap::msg::KeymapMsg::Act { act, context });
+            }
             // Правая кнопка в другой панели отдаёт ей клавиши; меню вкладки или текста - уже в ней.
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -369,7 +376,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     );
     app.parts.review.start(base, label);
     if let Some(problem) = problems.into_iter().next() {
-        app.parts.notice.show(problem, crate::paint::Tone::Plain);
+        app.send(crate::chrome::notice::msg::NoticeMsg::Show(problem));
     }
     if let Some(root) = root {
         app.switch_project(root);
@@ -397,8 +404,19 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
 pub(crate) mod tests {
     use super::*;
 
+    use crate::chrome::notice::msg::NoticeMsg;
     use pepe_core::Buffer;
     use pepe_core::Editor;
+
+    /// Отметка заказчика `part` для работы в `Busy`.
+    pub(crate) fn by(part: Part) -> ask::By {
+        ask::by(part)
+    }
+
+    /// Сообщение строки статуса.
+    pub(crate) fn notice(app: &App) -> Option<&str> {
+        component::Has::<crate::chrome::notice::Notice>::part(&app.parts).text()
+    }
 
     /// Окно без дисплея: события фоновых потоков приходят в возвращённую очередь.
     pub(crate) fn headless() -> (App, std::sync::mpsc::Receiver<Event>) {
@@ -700,7 +718,10 @@ pub(crate) mod tests {
                 ("дерево", tree),
                 (
                     "статус",
-                    self.parts.notice.text().unwrap_or_default().to_owned(),
+                    component::Has::<crate::chrome::notice::Notice>::part(&self.parts)
+                        .text()
+                        .unwrap_or_default()
+                        .to_owned(),
                 ),
                 ("работа", some(busy)),
                 ("перенос", self.shown_wraps().to_string()),
@@ -837,13 +858,13 @@ pub(crate) mod tests {
     #[test]
     fn boundary_skips_a_panicking_event_and_the_third_in_a_row_exits() {
         let (mut app, _events) = headless();
-        assert!(app.boundary(|app| app.show_notice("событие".into())));
-        assert_eq!(app.parts.notice.text(), Some("событие"));
+        assert!(app.boundary(|app| app.send(NoticeMsg::Show("событие".into()))));
+        assert_eq!(notice(&app), Some("событие"));
         assert!(app.boundary(|_| panic!("первая")));
-        assert_eq!(app.parts.notice.text(), Some(crate::infra::guard::NOTICE));
+        assert_eq!(notice(&app), Some(crate::infra::guard::NOTICE));
         // Редактор работает дальше: следующее событие обрабатывается.
-        assert!(app.boundary(|app| app.show_notice("дальше".into())));
-        assert_eq!(app.parts.notice.text(), Some("дальше"));
+        assert!(app.boundary(|app| app.send(NoticeMsg::Show("дальше".into()))));
+        assert_eq!(notice(&app), Some("дальше"));
         assert!(app.boundary(|_| panic!("вторая")));
         assert!(!app.fuse.tripped());
         assert!(!app.boundary(|_| panic!("третья")));

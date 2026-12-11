@@ -1,5 +1,6 @@
 //! Маршрутизация к строке ввода: открытие, набор, выбор, поиск в файле и замена.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use pepe_ui::keys::{Act, Context, Mods};
 
 use crate::search::msg::SearchMsg;
@@ -80,7 +81,7 @@ impl App {
     fn copy_typed(&mut self, cut: bool, text: Option<String>) {
         let letter = if cut { 'x' } else { 'c' };
         match exchange(letter, self.parts.board.busy(), text.is_some()) {
-            Exchange::Busy => return self.show_notice(CLIPBOARD_BUSY.into()),
+            Exchange::Busy => return self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
             Exchange::Copy { cut } if let (Some(text), true) = (text, self.parts.board.ready()) => {
                 self.parts.board.copy_selected(text);
                 if cut {
@@ -96,7 +97,7 @@ impl App {
     /// Ctrl+V в поле строки ввода `id`.
     fn paste_typed(&mut self, id: u64) {
         if self.parts.board.busy() {
-            return self.show_notice(CLIPBOARD_BUSY.into());
+            return self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into()));
         }
         self.parts
             .board

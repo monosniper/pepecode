@@ -582,7 +582,7 @@ mod tests {
         press(&mut app, "Esc");
         assert!(app.parts.search.found().is_empty());
         assert_eq!(cursor(&app).line, 3);
-        app.go_back_or_forward(true);
+        crate::app::tests::press(&mut app, "Alt+Left");
         assert_eq!(cursor(&app).line, 0);
     }
 

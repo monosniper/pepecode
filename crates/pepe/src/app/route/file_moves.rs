@@ -1,5 +1,6 @@
 //! Маршрутизация к переносу файлов: протяжка в дереве, вырезание и вставка.
 
+use crate::chrome::notice::msg::NoticeMsg;
 use std::{path::PathBuf, time::Instant};
 
 use crate::{
@@ -106,7 +107,11 @@ impl App {
         let panel = layout(&self.parts, window).panel;
         let row = f64::from(paint::row_height(scale) as u32);
         let page = self.tree_page();
-        let top = (panel.top + self.head_height(scale)) as f64;
+        let head = match self.parts.files.has_project() {
+            true => paint::footer_height(scale),
+            false => 0,
+        };
+        let top = (panel.top + head) as f64;
         let (x, y) = (
             self.parts.mouse.window().x,
             self.parts.mouse.window().y - top,
@@ -137,7 +142,7 @@ impl App {
             count,
             paste: &paste,
         };
-        self.show_notice(clipped.to_string());
+        self.send(NoticeMsg::Show(clipped.to_string()));
     }
 
     /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
@@ -148,7 +153,7 @@ impl App {
                 copy: &self.painter.key(pepe_ui::keys::Act::EditCopy),
                 cut: &self.painter.key(pepe_ui::keys::Act::EditCut),
             };
-            return self.show_notice(nothing.to_string());
+            return self.send(NoticeMsg::Show(nothing.to_string()));
         };
         let dir = self.parts.files.base();
         self.transfer(paths, dir, !cut);

@@ -13,11 +13,35 @@ use crate::{
         texts::msg::{How, TextsMsg},
     },
     frame::derive,
-    paint::Target,
+    paint::{Target, Zone},
+    search::msg::SearchMsg,
     search::prompt::msg::PromptMsg,
 };
 
 impl App {
+    /// Нажатие при открытом окошке поиска по проекту мимо его кнопок: строка списка,
+    /// предпросмотр, поле (клавиши - ему); мимо окошка - оно закрыто, нажатие идёт дальше.
+    /// `true` - нажатие взято.
+    pub(crate) fn grep_press(&mut self) -> bool {
+        match self.parts.mouse.hovered_target() {
+            Target::Peek => return self.peek_click(),
+            Target::Line(row) => {
+                let shift = self.parts.mouse.modifiers().shift_key();
+                self.send(PromptMsg::KeysTo { field: true });
+                self.send(SearchMsg::LinePress { row, shift });
+            }
+            _ if self.parts.mouse.zone() == Zone::Float => {
+                self.send(PromptMsg::KeysTo { field: true });
+            }
+            _ => {
+                self.dismiss();
+                return false;
+            }
+        }
+
+        true
+    }
+
     /// Окошко закрывается, показывается вкладка, бывшая до него: переход к выбранному месту,
     /// если он есть, пойдёт уже от неё и попадёт в историю. `keep` - выбранный файл открыт
     /// насовсем: временная вкладка остаётся обычной. Иначе временная вкладка без правок

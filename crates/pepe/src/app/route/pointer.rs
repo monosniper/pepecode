@@ -117,8 +117,8 @@ impl App {
         false
     }
 
-    /// Нажатие на окошко поиска: кнопки, переключатели, флажки, строки списка, предпросмотр,
-    /// поле; мимо окошка по проекту - оно закрыто, нажатие идёт дальше. `true` - взято.
+    /// Нажатие на окошко поиска: кнопки, переключатели, флажки; остальное при окошке поиска по
+    /// проекту - `grep_press`. `true` - нажатие взято.
     fn find_press(&mut self) -> bool {
         use paint::{FindButton, Target};
         let grepping = self.parts.prompt.grepping();
@@ -131,19 +131,7 @@ impl App {
             Target::Find(FindButton::ReplaceAll) => self.send(SearchMsg::ReplaceAll),
             Target::Switch(switch) => self.switch_search(switch),
             Target::Check(row) => self.send(SearchMsg::Check(row)),
-            Target::Peek if grepping => return self.peek_click(),
-            Target::Line(row) if grepping => {
-                let shift = self.parts.mouse.modifiers().shift_key();
-                self.send(PromptMsg::KeysTo { field: true });
-                self.send(SearchMsg::LinePress { row, shift });
-            }
-            _ if grepping && self.parts.mouse.zone() == Zone::Float => {
-                self.send(PromptMsg::KeysTo { field: true });
-            }
-            _ if grepping => {
-                self.dismiss();
-                return false;
-            }
+            _ if grepping => return self.grep_press(),
             _ => return false,
         }
 
@@ -167,7 +155,18 @@ impl App {
                 self.send(crate::files::disk::msg::DiskMsg::Answer(button));
             }
             paint::Target::Modal(_) => {}
-            paint::Target::Notice => self.open_log(),
+            // Сообщение о внутренней ошибке: журнал открывается вкладкой.
+            paint::Target::Notice => {
+                if let Some(state) = crate::platform::state() {
+                    let path = state.join("pepe.log");
+                    let how = crate::editor::texts::msg::How::default();
+                    self.send(TextsMsg::Open {
+                        path,
+                        at: None,
+                        how,
+                    });
+                }
+            }
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
             paint::Target::Crumb(part) => self.send(crate::lang::hints::msg::HintsMsg::Crumb(part)),
             _ => return false,

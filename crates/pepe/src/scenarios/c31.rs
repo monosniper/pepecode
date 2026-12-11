@@ -62,7 +62,7 @@ mod tests {
     - legacy("предпросмотр")
   - legacy("замечания")
   - legacy("сервер языка")
-    - to(Цикл, Busy, "Start")
+    - to(Цикл, Busy, "Begin")
   - legacy("предпросмотр поиска")
 - reply(Talk, "Launched")
 - reply(Talk, "Update")

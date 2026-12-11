@@ -4,6 +4,7 @@
 use crate::{
     app::{App, component::Has, screen},
     chat::Talk,
+    chrome::notice::Notice,
     chrome::status::{StatusLine, server_name},
     paint::Tone,
     text::{CountNoun, Phrase, Text, t},
@@ -31,7 +32,7 @@ impl App {
                 .unwrap_or_default(),
             notice,
             link,
-            job: self.job(),
+            job: crate::frame::derive::job(&self.parts),
             ..StatusLine::default()
         };
         let Some(editor) = self.parts.texts.shown() else {
@@ -87,7 +88,7 @@ impl App {
     fn status_notice(&self) -> Option<(String, Tone)> {
         match (
             self.parts.guard.notice(),
-            self.parts.notice.get(),
+            Has::<Notice>::part(&self.parts).get(),
             self.parts.guard.failure(),
         ) {
             (Some(warning), ..) => Some((warning.to_owned(), Tone::Plain)),

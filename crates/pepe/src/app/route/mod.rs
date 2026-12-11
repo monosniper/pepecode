@@ -29,6 +29,7 @@ mod tree;
 mod viewers;
 
 use super::{App, ChromeEvent, FileEvent, LangEvent, LspEvent, ProjectEvent, SearchEvent};
+use crate::chrome::notice::msg::NoticeMsg;
 use crate::project::{rescue::Rescue, welcome::Project};
 
 impl App {
@@ -115,10 +116,10 @@ impl App {
                     from_tabs: true,
                 });
             }
-            ChromeEvent::Failed(message) => self.fail(message),
+            ChromeEvent::Failed(message) => self.send(NoticeMsg::Fail(message)),
             ChromeEvent::ThreadPanicked(thread) => {
                 log!("паника фонового потока {thread}");
-                self.fail(crate::infra::guard::NOTICE.into());
+                self.send(NoticeMsg::Fail(crate::infra::guard::NOTICE.into()));
             }
         }
     }

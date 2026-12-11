@@ -113,6 +113,6 @@ mod tests {
         app.send(NeedMsg::Surveyed(needs()));
         app.send(NeedMsg::Row { row });
         let copied = Phrase::CopiedText(&"tools/grammars.py").to_string();
-        assert_eq!(app.parts.notice.text(), Some(copied.as_str()));
+        assert_eq!(crate::app::tests::notice(&app), Some(copied.as_str()));
     }
 }

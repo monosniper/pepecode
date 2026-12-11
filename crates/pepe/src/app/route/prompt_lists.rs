@@ -1,5 +1,7 @@
 //! Маршрутизация к спискам строки ввода: файлы проекта, ветки.
 
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::notice::msg::NoticeMsg;
 use std::path::Path;
 
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
@@ -75,7 +77,11 @@ impl App {
             self.parts.files.tree().root().to_owned(),
             self.proxy.clone(),
         );
-        self.begin(BackgroundWork::Searching);
+        let by = crate::app::ask::by(crate::app::Part::Search);
+        self.send(BusyMsg::Begin {
+            work: BackgroundWork::Searching,
+            by,
+        });
         proxy.spawn(move || {
             let (files, cut) = files(&root);
             let files = (files.into_iter())
@@ -92,7 +98,7 @@ impl App {
             return;
         }
         if cut {
-            self.show_notice(Phrase::WalkLimit(WALKED).to_string());
+            self.send(NoticeMsg::Show(Phrase::WalkLimit(WALKED).to_string()));
         }
         // Прежний список совпал с прочитанным: показанный список и выбор в нём остаются.
         if self.parts.search.set_files(files) && self.parts.prompt.asking(&[PromptKind::File]) {

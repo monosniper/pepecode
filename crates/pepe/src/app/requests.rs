@@ -2,7 +2,6 @@
 //! сообщения, которые компоненту нужны целиком.
 
 use super::App;
-use crate::editor::texts::msg::TextsMsg;
 use crate::{app::screen, frame::derive, search::prompt::msg::PromptKind};
 
 impl App {
@@ -36,20 +35,6 @@ impl App {
                 kind: crate::search::msg::SearchKind::Grep,
                 replace: false,
             }),
-        }
-    }
-
-    /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
-    pub(crate) fn open_log(&mut self) {
-        if let Some(state) = crate::platform::state() {
-            self.acted();
-            let how = crate::editor::texts::msg::How::jump(self.records(), false);
-            let path = state.join("pepe.log");
-            self.send(TextsMsg::Open {
-                path,
-                at: None,
-                how,
-            });
         }
     }
 }
