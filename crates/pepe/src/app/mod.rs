@@ -15,14 +15,14 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Silent, screen};
+pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
 pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{
-    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent, VcsEvent,
+    ChromeEvent, Event, FileEvent, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent,
 };
 pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
 
@@ -201,7 +201,6 @@ impl App {
             Event::Project(event) => self.on_project(event),
             Event::Search(event) => self.on_search(event),
             Event::Lang(event) => self.on_lang(event),
-            Event::Vcs(event) => self.git(crate::vcs::Git::Done(event)),
             Event::Lsp(event) => self.on_lsp(event),
             Event::Chrome(event) => self.on_chrome(event),
             Event::Reply(msg) => self.send(msg),
@@ -374,7 +373,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     }
     if let Some(root) = root {
         app.switch_project(root);
-        app.git(crate::vcs::Git::Review { list: false });
+        app.send(crate::vcs::msg::VcsMsg::Review { list: false });
     }
     crate::infra::guard::report_to(
         app.proxy
@@ -544,6 +543,27 @@ pub(crate) mod tests {
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
         deliver(app, &crate::keymap::pressed::press::pressed(stroke));
+    }
+
+    /// Принимает ответы потоков, пока не придёт итог работы `FileOps` с диском (не проверка
+    /// мест).
+    pub(crate) fn files_done(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
+        use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+        let wait = std::time::Duration::from_secs(20);
+        while let Ok(event) = events.recv_timeout(wait) {
+            let last = matches!(
+                &event,
+                Event::Reply(Msg::FileOps(FileOpsMsg::Done(done)))
+                    if !matches!(done, Ok(FileOpResult::DestinationsChecked(_)))
+            );
+            if let Event::Reply(msg) = event {
+                app.send(msg);
+            }
+            if last {
+                return;
+            }
+        }
+        panic!("итога нет");
     }
 
     /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.

@@ -121,10 +121,13 @@ mod tests {
 
     #[test]
     fn changed_line_hop_is_a_jump_back_and_forth() {
+        use crate::vcs::msg::{VcsEvent, VcsMsg};
         let (mut app, _events) = with_tab("hop.txt", "a\nb\nc\nd\n");
+        crate::app::tests::opened(&mut app, 0);
         let path = app.parts.panes[0].to_owned();
-        app.parts.review.changed_lines(path, vec![2]);
-        app.jump_to_change(1);
+        let changed = VcsEvent::ReviewChangedLines(path, vec![2]);
+        app.send(VcsMsg::Done(changed));
+        app.send(VcsMsg::JumpToChange(1));
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 2);
         app.go_back_or_forward(true);
         assert_eq!(crate::app::tests::tab(&app, 0).cursor().line, 0);

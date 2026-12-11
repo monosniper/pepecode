@@ -251,11 +251,6 @@ impl Panes {
         self.publish(fx);
     }
 
-    #[cfg(test)]
-    pub(crate) fn pop(&mut self) -> PathBuf {
-        self.tabs.pop().expect("вкладка есть")
-    }
-
     /// Вкладок нет: панель одна, показанная - первая.
     pub(crate) fn reset_panes(&mut self) {
         (self.active, self.sides.cut) = (0, None);
@@ -365,8 +360,6 @@ impl Panes {
             app.parts.mouse.hover_bar(over);
             app.update_cursor_icon();
         });
-        // мост: Т13
-        fx.legacy("авторы строк", |app| app.blame_shown());
         // мост: Т16в
         fx.legacy("предпросмотр", |app| app.ask_preview());
         fx.redraw();

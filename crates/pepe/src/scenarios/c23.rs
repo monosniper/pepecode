@@ -20,13 +20,10 @@ mod tests {
     const GO: usize = 1;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста. Вопрос
-    /// `Hints` о структуре (`to(Hints, Servers, "Ask")`) задаёт старый путь `Servers` без записи
-    /// (Т9в), вопрос `Server` - старый путь `prepare_server` под мостом `Texts` (Т7а): храповик К11.
+    /// `Server` - старый путь `prepare_server` под мостом `Texts` (Т7а): храповик К11.
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
-    /// - legacy("авторы и изменения")
     /// - legacy("замечания")
     /// - legacy("сервер языка")
     ///   - ..
@@ -42,20 +39,14 @@ mod tests {
   - to(Texts, Disk, "Stamp")
   - fact(Texts, "Opened")
     - spawn(Parse, "подсветка")
+    - to(Hints, Servers, "Ask")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
     - legacy("указатель")
-    - legacy("авторы строк")
-      - to(Цикл, Vcs, "Blame")
-        - spawn(Vcs, "авторы строк")
     - legacy("предпросмотр")
-  - legacy("авторы и изменения")
-    - to(Цикл, Vcs, "Blame")
-      - spawn(Vcs, "авторы строк")
-    - to(Цикл, Vcs, "Diff")
   - legacy("замечания")
   - legacy("сервер языка")
     - to(Servers, Need, "Server")
@@ -109,9 +100,10 @@ mod tests {
 "#;
 
     /// Проект без git, показан `.txt`, `.ts` не открыт; окружение проверено: есть node и npm,
-    /// сервера TypeScript нет.
+    /// сервера TypeScript нет; подсказки в коде выключены.
     fn typescript(s: Scene) -> Scene {
         (s.project(&[("a.txt", "а"), ("b.ts", "let b = 1;\n")])
+            .settings("inlay_hints = off\n")
             .open("a.txt"))
         .tools(&["node", "npm"])
     }

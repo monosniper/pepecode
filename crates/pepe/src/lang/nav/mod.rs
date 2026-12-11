@@ -36,7 +36,10 @@ pub(crate) struct Nav {
     /// Знаки у методов открытых файлов.
     marks: HashMap<PathBuf, Marks>,
     /// Вопросы серверам о слове под указателем с Ctrl.
-    asked: Pending<()>,
+    /// Вопросы о слове под Ctrl: номер вопроса и право ли это второго ответа (свежий после
+    /// ответа из кэша).
+    asked: Pending<(u64, bool)>,
+    serial: u64,
 }
 
 impl Nav {
@@ -168,23 +171,33 @@ impl Nav {
         };
         let question = Box::new(Question::of(doc.snapshot, language, Kind::Target(word), at));
         let (ticket, asker) = fx.ask::<Servers>();
+        let (second, fresh) = fx.ask::<Servers>();
         fx.to(ServersMsg::Ask {
             question,
             scan: true,
             asker,
+            fresh: Some(fresh),
         });
-        self.asked.wait(ticket, ());
+        self.serial += 1;
+        self.asked.wait(ticket, (self.serial, false));
+        self.asked.wait(second, (self.serial, true));
     }
 
     /// Ответ серверов о слове под указателем с Ctrl (C11 шаг 7): слово - ссылка, если
     /// определение есть, копия той же ревизии и указатель с него не ушёл.
     fn answered(&mut self, ticket: Ticket, answer: crate::app::Answer, fx: &mut Fx<Self>) {
-        if self.asked.take(ticket).is_none() {
+        let Some((serial, fresh)) = self.asked.take(ticket) else {
             return;
-        }
+        };
         let crate::app::Answer::Servers(answer) = answer else {
             return;
         };
+        // Отказ: второго ответа не будет, его билет снят.
+        if let (false, ServersAnswer::Refused(_)) = (fresh, &*answer) {
+            while let Some(ticket) = self.asked.find(|asked| *asked == (serial, true)) {
+                self.asked.take(ticket);
+            }
+        }
         let ServersAnswer::Target(file, revision, word, found) = *answer else {
             return;
         };

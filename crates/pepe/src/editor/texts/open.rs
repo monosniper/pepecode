@@ -152,20 +152,12 @@ impl Texts {
         self.opened(path, fx);
     }
 
-    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - git, замечаниям,
-    /// серверу языка, предпросмотру поиска.
+    /// Мосты к получателям `Opened`, чьи задачи позже: открытый текст - замечаниям, серверу
+    /// языка, предпросмотру поиска.
     fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         let at = |app: &crate::app::App, path: &Path| app.parts.panes.index_of(path);
         let language =
             |app: &crate::app::App, index| crate::frame::derive::language(&app.parts, index);
-        let one = path.clone();
-        // мост: Т13
-        fx.legacy("авторы и изменения", move |app| {
-            if let Some(index) = at(app, &one) {
-                app.ask_blame(index);
-                app.ask_diff(index);
-            }
-        });
         let one = path.clone();
         // мост: Т10
         fx.legacy("замечания", move |app| app.remap_problems(&one));
@@ -421,9 +413,18 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
-            TextsMsg::ContextMenu { at, pointed, docs } => {
-                self.context_menu(at, (pointed, docs), cx, fx)
-            }
+            TextsMsg::ContextMenu { at, pointed } => self.context_menu(at, pointed, cx, fx),
+            TextsMsg::Inlays {
+                path,
+                revision,
+                list,
+            } => self.inlays(path, revision, list, fx),
+            TextsMsg::Blocks {
+                path,
+                revision,
+                blocks,
+                shape,
+            } => self.blocks((path, revision), blocks, shape, cx, fx),
             TextsMsg::Reload {
                 path,
                 revision,

@@ -93,12 +93,7 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        if self.input_click()
-            || self.branch_click()
-            || self.find_press()
-            || self.list_click()
-            || self.view_press()
-        {
+        if self.input_click() || self.find_press() || self.list_click() || self.view_press() {
             return true;
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
@@ -174,7 +169,7 @@ impl App {
             paint::Target::Modal(_) => {}
             paint::Target::Notice => self.open_log(),
             paint::Target::Encoding => self.send(crate::files::disk::msg::DiskMsg::EncodingMenu),
-            paint::Target::Crumb(part) => self.crumb_clicked(part),
+            paint::Target::Crumb(part) => self.send(crate::lang::hints::msg::HintsMsg::Crumb(part)),
             _ => return false,
         }
 

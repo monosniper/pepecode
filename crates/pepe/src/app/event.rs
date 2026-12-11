@@ -1,20 +1,14 @@
 //! События фоновых потоков для цикла событий окна и работа, которую закрывает каждое.
 
-use std::{path::PathBuf, sync::Arc};
-
-use pepe_ui::git_status::GitStatuses;
+use std::path::PathBuf;
 
 use crate::{
     chrome::{menu, status},
-    files::{disk::changes as disk_changes, file_ops},
+    files::disk::changes as disk_changes,
     lang::diag::checks,
     project::session,
-    search::prompt,
-    vcs::git::Blames,
     viewers::picture::Picture,
 };
-use file_ops::FileOpResult;
-use prompt::msg::Hit;
 use status::BackgroundWork;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
@@ -30,8 +24,6 @@ pub enum Event {
     Search(SearchEvent),
     /// Язык текста: подсветка, проверки, подсказки, предпросмотр.
     Lang(LangEvent),
-    /// Git: ветки, просмотр ветки, авторы и изменённые строки.
-    Vcs(VcsEvent),
     /// Языковые серверы.
     Lsp(LspEvent),
     /// Обвязка окна: буфер обмена, настройки, окружение, значок, места, ошибки потоков.
@@ -46,8 +38,6 @@ pub enum FileEvent {
     Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, номер текста на момент сверки и итог.
     Rechecked(PathBuf, u64, disk_changes::DiskCheck),
-    /// Итог создания, переименования или удаления файла либо текст ошибки.
-    FileOp(Result<FileOpResult, String>),
 }
 
 /// Проект: недавние, выбор папки, сеанс, сохранённое после сбоя.
@@ -78,31 +68,6 @@ pub enum LangEvent {
     /// Текст разобран для предпросмотра справа. Поток разбирает просьбы по порядку, так что
     /// пришедшее - не старее показанного.
     Preview(PathBuf, crate::viewers::preview::Preview),
-}
-
-/// Git: ветки, просмотр ветки, авторы и изменённые строки.
-#[derive(Debug)]
-pub enum VcsEvent {
-    /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
-    Branches(Option<Vec<String>>),
-    /// Текущая ветка проекта и его локальные ветки.
-    Heads(String, Vec<String>, bool),
-    /// Проект переключён на ветку либо причина отказа.
-    Switched(Result<String, String>),
-    /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
-    /// считать изменения, либо текст ошибки.
-    ReviewReady(Result<(PathBuf, Option<String>, String), String>),
-    /// Подготовка просмотра дошла до шага с этим номером.
-    ReviewStep(usize),
-    /// Файлы, изменённые от ревизии просмотра, и их состояния.
-    ReviewFiles(Vec<Hit>, Arc<GitStatuses>),
-    /// Состояния файлов рабочего каталога и номер вопроса о них.
-    Statuses(u64, Arc<GitStatuses>),
-    /// Строки файла, изменённые от ревизии просмотра.
-    ReviewChangedLines(PathBuf, Vec<usize>),
-    /// Кто менял строки файла, по записи на строку (у файла вне репозитория список пуст), и
-    /// номер вопроса.
-    BlameReady(PathBuf, u64, Blames),
 }
 
 /// Языковые серверы.
@@ -138,18 +103,8 @@ pub enum ChromeEvent {
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
         Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
-        Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),
-        Event::Vcs(VcsEvent::Switched(_)) => Some(BackgroundWork::Switching),
         Event::Chrome(ChromeEvent::ConnectionsReport(_)) => Some(BackgroundWork::Connecting),
         Event::Search(SearchEvent::Files(..)) => Some(BackgroundWork::Searching),
-        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
-            copy: true,
-            ..
-        }))) => Some(BackgroundWork::Copying),
-        Event::File(FileEvent::FileOp(Ok(file_ops::FileOpResult::Transferred {
-            copy: false,
-            ..
-        }))) => Some(BackgroundWork::Moving),
         _ => None,
     }
 }

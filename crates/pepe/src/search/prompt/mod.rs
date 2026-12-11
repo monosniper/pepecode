@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use crate::app::ask::Asker;
+use crate::app::ask::{Asker, Ticket};
 use crate::app::{Fx, Part};
 use crate::editor::input_field::Field;
 use crate::editor::scroll::{List, WheelInput};
@@ -43,6 +43,8 @@ pub(crate) struct Line {
     close_on_submit: bool,
     /// Номер последнего набора, ушедшего спросившему.
     seq: u64,
+    /// Номер набора, по которому предложен список.
+    offered: Option<u64>,
 }
 
 impl Line {
@@ -58,6 +60,7 @@ impl Line {
             asker: None,
             close_on_submit: false,
             seq: 0,
+            offered: None,
         }
     }
 
@@ -384,6 +387,10 @@ impl Prompt {
                 close_on_submit,
                 asker,
             } => {
+                // Поле имени встаёт в строку дерева: список найденного уступает дереву.
+                if matches!(kind, PromptKind::Create | PromptKind::Rename) {
+                    self.listing = false;
+                }
                 let mut line = Line::new(kind, text);
                 if let Some((from, to)) = select {
                     line.field.place(from, false);
@@ -397,6 +404,18 @@ impl Prompt {
                 if let Some(old) = self.replace_line(line) {
                     dropped(old, kind, fx);
                 }
+            }
+            PromptMsg::Offer { to, seq, hits } => {
+                if !self.offered(to, seq, hits) {
+                    return;
+                }
+            }
+            PromptMsg::HitPress { row, shift } => {
+                if !self.by_question() || row >= self.hits.len() {
+                    return;
+                }
+                self.hit = row;
+                self.typed(shift, fx);
             }
             PromptMsg::Close(ticket) => {
                 if (self.line.as_ref())
@@ -445,6 +464,35 @@ impl Prompt {
         }
     }
 
+    /// Список `hits` строки с билетом `to` по набору `seq`; `false` - отброшен. В окошке веток
+    /// буквы набранного отмечены в именах; выбор - на той же строке по подписи, если набор тот
+    /// же, иначе на первой; заголовок группы не выбирается.
+    fn offered(&mut self, to: Ticket, seq: u64, mut hits: Vec<Hit>) -> bool {
+        let Some(line) = self.line.as_mut() else {
+            return false;
+        };
+        if !line.asker.as_ref().is_some_and(|asker| asker.of(to)) || line.seq != seq {
+            return false;
+        }
+        if matches!(line.ask, PromptKind::Branch | PromptKind::Checkout) {
+            let query = crate::search::fuzzy::Query::new(&line.field.text);
+            for hit in &mut hits {
+                hit.letters = (query.find(&hit.label)).map_or(Vec::new(), |found| found.letters());
+            }
+        }
+        let kept = (line.offered == Some(seq))
+            .then(|| self.hits.get(self.hit).map(|hit| hit.label.clone()))
+            .flatten();
+        line.offered = Some(seq);
+        let title = |hit: &Hit| matches!(hit.aim, RowTarget::Title);
+        let kept = kept.and_then(|label| hits.iter().position(|hit| hit.label == label));
+        let first = hits.iter().position(|hit| !title(hit));
+        self.offer_hits(hits, false);
+        self.hit = kept.or(first).unwrap_or(0);
+
+        true
+    }
+
     /// Набранное строки по вопросу изменилось: спросившему - `Typing`.
     pub(crate) fn retyped(&mut self, fx: &mut Fx<Self>) {
         let Some(line) = self.line.as_mut() else {
@@ -472,7 +520,11 @@ impl Prompt {
             return;
         };
         let text = line.field.text.clone();
-        let picked = None;
+        let listed = matches!(
+            line.ask,
+            PromptKind::File | PromptKind::Branch | PromptKind::Checkout
+        );
+        let picked = (self.hits.get(self.hit)).filter(|_| listed).cloned();
         match line.close_on_submit {
             true => {
                 if let Some(asker) = self.line.take().and_then(|line| line.asker) {
@@ -520,6 +572,7 @@ fn dropped(old: Line, new: PromptKind, fx: &mut Fx<Prompt>) {
             fx.legacy("строка старого пути", move |app| {
                 let opened = crate::chrome::toggle_buttons::OpenOverlay::Prompt(kind);
                 app.parts.chrome.forget_opener(opened);
+                app.left_prompt(kind);
             });
         }
         None => {}

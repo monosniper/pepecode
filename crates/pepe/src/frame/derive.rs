@@ -7,7 +7,7 @@ use pepe_ui::keys::{Act, Context};
 use crate::app::{Parts, component::Screen};
 use crate::lang::syntax::Language;
 use crate::paint::{self, Area, Rect};
-use crate::vcs::lines as git_facts;
+use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::viewers::{picture_viewer::Spot, preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
@@ -54,7 +54,7 @@ pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout 
     let screen = screen.into();
     let (split, scale) = (parts.layout.split(), scale(parts, screen));
     let shown = parts.texts.shown();
-    let blame = match git_facts::authors(&parts.review, shown) {
+    let blame = match parts.review.authors(shown) {
         Some(_) => split.blame_width,
         None => 0.0,
     };
@@ -202,6 +202,22 @@ pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
         && language(parts, index).is_some_and(|language| parts.lsp.provides_symbols(language))
 }
 
+/// Крошки вкладки `index`: имена частей структуры у её курсора от внешней; `None` - крошек нет.
+pub(crate) fn crumbs(parts: &Parts, index: usize) -> Option<Vec<String>> {
+    if !has_crumbs(parts, index) {
+        return None;
+    }
+    let editor = &parts.texts[&parts.panes[index]];
+    let known = parts.hints.symbols(editor.buffer().path());
+    let names = known.map_or_else(Vec::new, |(_, symbols)| {
+        (crate::lang::hints::crumbs::path(symbols, editor.cursor()).into_iter())
+            .map(|symbol| symbol.name.clone())
+            .collect()
+    });
+
+    Some(names)
+}
+
 /// Язык вкладки `index`: включённый в настройках и с текстом не больше его предела.
 pub(crate) fn language(parts: &Parts, index: usize) -> Option<Language> {
     let buffer = parts.texts[&parts.panes[index]].buffer();
@@ -337,4 +353,19 @@ pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
     let taken = footer + if head { footer } else { 0 };
 
     paint::tree_page(geometry.panel.height.saturating_sub(taken), scale)
+}
+
+/// Строки окошка веток: подпись и у ветки - текущая ли она (при переходе на ветку).
+pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
+    let checkout = parts.prompt.asking(&[PromptKind::Checkout]);
+
+    (parts.prompt.hits().iter())
+        .map(|hit| match &hit.aim {
+            RowTarget::Branch { name, remote } => {
+                let current = checkout && !remote && *name == parts.review.head();
+                (hit.label.clone(), Some(current))
+            }
+            _ => (hit.label.clone(), None),
+        })
+        .collect()
 }

@@ -1,15 +1,21 @@
-//! Проверки цвета имён по состояниям git: вкладки, дерево, папки с изменениями, пересчёт
-//! после записи.
+//! Проверки цвета имён по состояниям git (вкладки, дерево, папки с изменениями, пересчёт после
+//! записи) и колонки авторов строк.
 
-use std::{fs, path::Path, sync::mpsc::Receiver, time::Duration};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, mpsc::Receiver},
+    time::{Duration, Instant},
+};
 
-use pepe_core::Command;
+use pepe_core::{Command, Cursor};
 
 use super::{color, frame, in_tabs, project, screen};
-use crate::app::{App, Event, VcsEvent};
+use crate::app::{App, Event, Msg};
 use crate::frame::derive::layout;
 use crate::infra::process::LOCAL;
-use crate::paint::drawn::{self, Drawn, Place};
+use crate::paint::drawn::{self, Drawn, Kind, Place};
+use crate::vcs::msg::{VcsEvent, VcsMsg};
 
 fn git(dir: &Path, arguments: &[&str]) {
     crate::vcs::git::run(dir, arguments, LOCAL).unwrap();
@@ -25,20 +31,35 @@ fn committed(dir: &Path, files: &[&str]) {
     git(dir, &[&author[..], &["commit", "-q", "-m", "a"]].concat());
 }
 
-/// Спрашивает у git ветки и состояния файлов открытого проекта сейчас, без задержки.
+/// Спрашивает у git состояния файлов открытого проекта сейчас, без задержки.
 fn ask_statuses(app: &mut App) {
-    let root = app.parts.files.tree().root().to_owned();
-    app.git(crate::vcs::Git::Project(root));
+    // Проект открыт мимо `Files` (помощник `project`): корень `Vcs` узнаёт повтором
+    // `ProjectOpened` и сразу спрашивает состояния.
+    app.within(
+        |parts| &mut parts.files,
+        |files, fx| crate::app::Component::replay(files, fx),
+    );
 }
 
-/// Ждёт ответа git о состояниях файлов и отдаёт его окну.
+/// Срок, к которому назначенный вопрос о состояниях файлов уже наступил.
+fn due() -> Instant {
+    Instant::now() + Duration::from_secs(1)
+}
+
+/// Ждёт ответа git на нынешний вопрос о состояниях файлов и отдаёт его окну; ответы на
+/// прежние вопросы - по пути.
 fn take_statuses(app: &mut App, events: &Receiver<Event>) {
     loop {
-        match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Vcs(statuses @ VcsEvent::Statuses(..)) => {
-                return app.git(crate::vcs::Git::Done(statuses));
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        if let Event::Reply(msg @ Msg::Vcs(VcsMsg::Done(VcsEvent::Statuses(..)))) = event {
+            let Msg::Vcs(VcsMsg::Done(VcsEvent::Statuses(asked, _))) = &msg else {
+                unreachable!();
+            };
+            let last = *asked == app.parts.review.status_question();
+            app.send(msg);
+            if last {
+                return;
             }
-            _ => continue,
         }
     }
 }
@@ -137,10 +158,7 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
         .texts
         .apply(app.parts.panes.get(0), Command::Type("y".into()));
     crate::app::tests::save(&mut app, &events, vec![dir.join("a.rs")]);
-    let due = crate::app::Component::next_deadline(&*app.parts.review)
-        .map(|(at, _)| at)
-        .expect("вопрос назначен");
-    app.deadlines(due);
+    app.deadlines(due());
     take_statuses(&mut app, &events);
     let (_, list) = frame(&mut app);
     let modified = color(&app, "modified");
@@ -153,4 +171,82 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
             .map(|(at, _)| at)
             .is_none()
     );
+}
+
+#[test]
+fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
+    let names = ["a.rs"];
+    let (_dir, mut app, events) = project(1400, &names, &names, "0\n1\n2\n3\n4\n5\n");
+    crate::app::tests::tab_mut(&mut app, 0).apply(Command::Place {
+        cursor: Cursor { line: 1, column: 0 },
+        select: false,
+    });
+    crate::app::tests::opened(&mut app, 0);
+    // Проект - репозиторий: авторов спрашивают.
+    app.send(VcsMsg::Done(VcsEvent::Heads(
+        String::new(),
+        Vec::new(),
+        true,
+    )));
+    app.send(VcsMsg::ToggleBlame);
+    let (path, asked) = loop {
+        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+        if let Event::Reply(crate::app::Msg::Vcs(VcsMsg::Done(VcsEvent::BlameReady(
+            path,
+            asked,
+            _,
+        )))) = event
+        {
+            break (path, asked);
+        }
+    };
+    let commit = |label: &str, time| {
+        Some(Arc::new(pepe_ui::blame::Blame {
+            author: label.into(),
+            time,
+            summary: String::new(),
+            label: label.into(),
+        }))
+    };
+    let (a, b) = (
+        commit("A. First", 1_600_000_000),
+        commit("B. Second", 1_700_000_000),
+    );
+    let lines = vec![a.clone(), a.clone(), a, None, b.clone(), b, None];
+    app.send(VcsMsg::Done(VcsEvent::BlameReady(
+        path,
+        asked,
+        lines.clone(),
+    )));
+    let (_, list) = frame(&mut app);
+    let column = Place::from(layout(&app.parts, screen(&app)).blame);
+    assert!(column.width() > 0.0, "колонка показана");
+    let line = crate::frame::derive::line_px(&app.parts, Some(screen(&app))) as f32;
+    let row = |at: usize| Place {
+        top: column.top + at as f32 * line,
+        bottom: column.top + (at + 1) as f32 * line,
+        ..column
+    };
+    // Цвет ряда - последний прямоугольник, закрывший его середину.
+    let tint = |at: usize| {
+        let middle = Place {
+            top: row(at).top + line / 2.0,
+            bottom: row(at).top + line / 2.0 + 1.0,
+            ..column
+        };
+        (list.iter())
+            .rev()
+            .find(|drawn| drawn.kind == Kind::Rect && middle.within(&drawn.place))
+            .map(|drawn| drawn.color)
+    };
+    assert_eq!(tint(1), tint(0), "строка курсора не подсвечена");
+    assert_eq!(tint(1), tint(2));
+    for (at, written) in lines.iter().enumerate().take(6) {
+        let signs = (list.iter())
+            .filter(|drawn| matches!(drawn.kind, Kind::Text { .. }))
+            .filter(|drawn| drawn.place.within(&row(at)))
+            .count();
+        let expected = if written.is_some() { 2 } else { 0 };
+        assert_eq!(signs, expected, "строка {at}: автор и дата");
+    }
 }

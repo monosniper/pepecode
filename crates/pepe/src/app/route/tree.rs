@@ -46,7 +46,7 @@ impl App {
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => self.close_listing(),
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
-                self.git(crate::vcs::Git::Review { list: true })
+                self.send(crate::vcs::msg::VcsMsg::Review { list: true })
             }
             paint::Target::Row(row) if self.parts.prompt.listing() => {
                 self.open_hit(row, self.parts.mouse.modifiers().shift_key());
@@ -143,18 +143,6 @@ impl App {
             return true;
         }
         match act {
-            Act::TreeNewFile => return self.created_by_key(false),
-            Act::TreeNewFolder => return self.created_by_key(true),
-            Act::TreeRename => {
-                self.ask_rename();
-                return true;
-            }
-            // Удержание Delete не считается вторым нажатием.
-            Act::TreeDelete if press.repeat => return true,
-            Act::TreeDelete => {
-                self.trash();
-                return true;
-            }
             // Пути отмеченных строк (пункты меню строки дерева).
             Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName => {
                 let form = match act {
@@ -187,12 +175,6 @@ impl App {
         self.parts.files.reveal(page, 0.0);
         self.parts.blink.restart();
         self.redraw();
-
-        true
-    }
-
-    fn created_by_key(&mut self, folder: bool) -> bool {
-        self.ask_create(folder);
 
         true
     }

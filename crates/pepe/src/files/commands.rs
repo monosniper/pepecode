@@ -1,5 +1,4 @@
-//! Команды компонентов файлов: дерево панели (выбор, раскрытие, прокрутка, протяжка строк,
-//! показ строки) и действия с файлами (имя нового, вырезанное, история отмены).
+//! Команды дерева панели файлов: выбор, раскрытие, прокрутка, протяжка строк, показ строки.
 
 use std::{
     path::{Path, PathBuf},
@@ -10,8 +9,6 @@ use crate::editor::scroll::WheelInput;
 use crate::files::{
     Files,
     file_moves::{TreeDrag, droppable},
-    file_ops::FileOps,
-    file_undo::{Record, Step},
 };
 
 /// Отпущенные строки дерева.
@@ -23,18 +20,6 @@ pub(crate) enum Dropped {
         paths: Vec<PathBuf>,
         target: Option<PathBuf>,
     },
-}
-
-/// Что даёт Ctrl+Z в дереве.
-pub(crate) enum Undo {
-    /// Отмена или повтор уже идут.
-    Busy,
-    /// Нечего отменять или повторять.
-    Empty,
-    /// Шаг уносит в корзину папку с несохранёнными правками в файле с этим именем.
-    Dirty(PathBuf),
-    /// Запись, которую делать.
-    Run(Record),
 }
 
 impl Files {
@@ -151,16 +136,6 @@ impl Files {
         self.tree.moved(old, new);
     }
 
-    /// Путь `path` выбирается в дереве, когда появится.
-    pub(crate) fn choose(&mut self, path: PathBuf) {
-        self.tree.choose(path);
-    }
-
-    /// Пути `paths` выбираются в дереве, когда появятся.
-    pub(crate) fn choose_all(&mut self, paths: Vec<PathBuf>) {
-        self.tree.choose_all(paths);
-    }
-
     /// Нажата строка `row` в точке окна `from`: строка выбирается (среди нескольких
     /// выделенных - при отпускании), выделенное можно протянуть.
     pub(crate) fn press_row(&mut self, row: usize, from: (f64, f64)) {
@@ -258,98 +233,6 @@ impl Files {
     }
 }
 
-impl FileOps {
-    /// Новый файл или папка (`folder`) в каталоге `base` либо переименование пути `base`.
-    pub(crate) fn name_in(&mut self, base: PathBuf, folder: bool) {
-        (self.target, self.folder, self.error) = (base, folder, None);
-    }
-
-    /// Каталог нового или путь переименования и папка ли это.
-    pub(crate) fn naming(&self) -> (&Path, bool) {
-        (&self.target, self.folder)
-    }
-
-    /// Ошибка имени под полем.
-    pub(crate) fn name_error(&mut self, error: Option<String>) {
-        self.error = error;
-    }
-
-    /// Ctrl+C и Ctrl+X (`cut`) в дереве: пути запомнены до вставки.
-    pub(crate) fn clip(&mut self, paths: Vec<PathBuf>, cut: bool) {
-        self.clip = Some((paths, cut));
-    }
-
-    /// Ctrl+V: запомненное; вырезанное забывается.
-    pub(crate) fn take_clip(&mut self) -> Option<(Vec<PathBuf>, bool)> {
-        let (paths, cut) = self.clip.clone()?;
-        if cut {
-            self.clip = None;
-        }
-
-        Some((paths, cut))
-    }
-
-    /// Сделано действие `what` с шагами отмены `undo`.
-    pub(crate) fn record(&mut self, what: String, undo: Vec<Step>) {
-        self.history.record(what, undo);
-    }
-
-    /// Ctrl+Z (`back`) и Ctrl+Shift+Z: запись, которую делать; `dirty` - есть ли под путём
-    /// несохранённые правки.
-    pub(crate) fn pick_undo(&mut self, back: bool, dirty: impl Fn(&Path) -> bool) -> Undo {
-        let history = &mut self.history;
-        if history.busy {
-            return Undo::Busy;
-        }
-        let stack = match back {
-            true => &mut history.undo,
-            false => &mut history.redo,
-        };
-        let Some(record) = stack.pop() else {
-            return Undo::Empty;
-        };
-        let found = record.steps.iter().find_map(|step| match step {
-            Step::Trash { path, .. } if dirty(path) => Some(path.clone()),
-            _ => None,
-        });
-        if let Some(path) = found {
-            stack.push(record);
-            return Undo::Dirty(path);
-        }
-        history.busy = true;
-
-        Undo::Run(record)
-    }
-
-    /// Отмена (`back`) или повтор действия `what` сделаны: несделанные шаги `left` остаются,
-    /// обратные `inverse` ложатся в другую историю.
-    pub(crate) fn undone(
-        &mut self,
-        what: &str,
-        back: bool,
-        (left, inverse): (Vec<Step>, Vec<Step>),
-    ) {
-        let history = &mut self.history;
-        history.busy = false;
-        let (same, other) = match back {
-            true => (&mut history.undo, &mut history.redo),
-            false => (&mut history.redo, &mut history.undo),
-        };
-        if !left.is_empty() {
-            same.push(Record {
-                what: what.to_owned(),
-                steps: left,
-            });
-        }
-        if !inverse.is_empty() {
-            other.push(Record {
-                what: what.to_owned(),
-                steps: inverse,
-            });
-        }
-    }
-}
-
 impl Files {
     /// Показанные каталоги дерева (корень и раскрытые), в которых лежат пути `paths`.
     pub(crate) fn shown_parents(&self, paths: &[PathBuf]) -> Vec<PathBuf> {
@@ -371,25 +254,18 @@ impl Files {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cut_files_are_pasted_once_and_copied_ones_again() {
-        let mut ops = FileOps::default();
-        ops.clip(vec![PathBuf::from("/a")], true);
-        assert!(ops.take_clip().is_some());
-        assert!(ops.take_clip().is_none());
-        ops.clip(vec![PathBuf::from("/b")], false);
-        assert!(ops.take_clip().is_some());
-        assert!(ops.take_clip().is_some());
-    }
-
-    #[test]
-    fn empty_history_has_nothing_to_undo_or_redo() {
-        let mut ops = FileOps::default();
-        assert!(matches!(ops.pick_undo(true, |_| false), Undo::Empty));
-        assert!(matches!(ops.pick_undo(false, |_| false), Undo::Empty));
+impl Files {
+    /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
+    /// либо корень проекта.
+    pub(crate) fn base(&self) -> PathBuf {
+        let node = self
+            .tree
+            .selected()
+            .and_then(|row| self.tree.nodes().get(row));
+        match node {
+            Some(node) if node.dir => node.path.clone(),
+            Some(node) => node.path.parent().unwrap_or(self.tree.root()).to_owned(),
+            None => self.tree.root().to_owned(),
+        }
     }
 }

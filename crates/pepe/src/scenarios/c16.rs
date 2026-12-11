@@ -23,7 +23,6 @@ mod tests {
     ///     - fact(Texts, "Caret")
     /// - legacy("экран настроек")
     /// - legacy("указатель")
-    /// - legacy("авторы строк")
     /// - legacy("предпросмотр")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
@@ -39,7 +38,6 @@ mod tests {
       - fact(Panes, "Shown")
         - fact(Texts, "Caret")
       - legacy("указатель")
-      - legacy("авторы строк")
       - legacy("предпросмотр")
     - to(Цикл, Texts, "Apply")
       - to(Texts, Notice, "Clear")

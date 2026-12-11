@@ -14,9 +14,8 @@ use winit::dpi::PhysicalPosition;
 use crate::app::ask::Ticket;
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::menu::{Kind, Menu, keys::MenuStep};
-use crate::chrome::modal::{Ask, BOTH, GO, ModalAction, REPLACE, SKIP, drag::pulled, key};
+use crate::chrome::modal::{Ask, ModalAction, drag::pulled, key};
 use crate::editor::pointer::Clicks;
-use crate::files::file_moves::CollisionPolicy;
 use crate::keymap::msg::KeymapMsg;
 use crate::paint::{self, Focus, ModalSpot};
 use crate::text::{Text, t};
@@ -381,7 +380,7 @@ impl Popup {
         let checks: Vec<bool> = modal.question.rows.iter().map(|(_, on)| *on).collect();
         match modal.ask {
             Ask::Asker(asker) => fx.answer(asker, PopupAnswer::Pressed { button, checks }),
-            ask => pressed_old(ask, button, checks.first() == Some(&true), fx),
+            ask => pressed_old(ask, button, fx),
         }
         self.next(fx);
     }
@@ -431,41 +430,16 @@ fn answer_dismissed(modal: Modal, fx: &mut Fx<Popup>) {
     }
 }
 
-/// Нажата кнопка `button` окошка старого пути `ask` (`all` - флажок "ко всем занятым").
-fn pressed_old(ask: Ask, button: usize, all: bool, fx: &mut Fx<Popup>) {
-    let taken = match button {
-        REPLACE => Some(CollisionPolicy::Replace),
-        SKIP => Some(CollisionPolicy::Skip),
-        BOTH => Some(CollisionPolicy::Copy),
-        _ => None,
-    };
-    let files = match &ask {
-        Ask::Trash(_) => button == GO,
-        Ask::Taken(_) => taken.is_some(),
-        _ => false,
-    };
+/// Нажата кнопка `button` окошка старого пути `ask`.
+fn pressed_old(ask: Ask, button: usize, fx: &mut Fx<Popup>) {
     match ask {
-        ask @ (Ask::Trash(_) | Ask::Taken(_)) if files => {
-            // Корзина - Т6а, занятое место - Т6б.
-            // мост: Т6а
-            fx.legacy("действие с файлами", move |app| {
-                match (ask, taken) {
-                    (Ask::Trash(path), _) => app.trash_now(path),
-                    (Ask::Taken(mut transfer), Some(take)) => {
-                        transfer.answer(take, all);
-                        app.proceed(transfer);
-                    }
-                    _ => {}
-                }
-            });
-        }
         Ask::ResetKeys => {
             // мост: Т20б
             fx.legacy("сброс сочетаний", move |app| {
                 app.keys_reset_all(button)
             });
         }
-        Ask::Asker(_) | Ask::Trash(_) | Ask::Taken(_) => {}
+        Ask::Asker(_) => {}
     }
 }
 
@@ -545,8 +519,7 @@ mod tests {
     /// Правая кнопка в показанном тексте.
     fn menu(h: &mut Harness) {
         let at = (10.0, 10.0);
-        let (pointed, docs) = (None, None);
-        h.send(Part::Mouse, TextsMsg::ContextMenu { at, pointed, docs });
+        h.send(Part::Mouse, TextsMsg::ContextMenu { at, pointed: None });
     }
 
     /// Пункт меню действий делает то же, что его сочетание.

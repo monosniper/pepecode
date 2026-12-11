@@ -283,6 +283,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn next_change_jumps_between_starts_of_changed_runs_in_a_circle() {
+        let changed = [2, 3, 4, 10, 11, 20];
+        assert_eq!(next_change(&changed, 0, 1), Some(2));
+        // Курсор внутри места: следующее - начало следующего места.
+        assert_eq!(next_change(&changed, 3, 1), Some(10));
+        assert_eq!(next_change(&changed, 20, 1), Some(2));
+        assert_eq!(next_change(&changed, 11, -1), Some(10));
+        assert_eq!(next_change(&changed, 2, -1), Some(20));
+        assert_eq!(next_change(&[], 5, 1), None);
+    }
+
+    #[test]
     fn service_git_calls_skip_repository_hooks() {
         let root = crate::infra::util::TempDir::new("hooks");
         let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL).unwrap();

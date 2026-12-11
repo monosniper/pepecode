@@ -3,7 +3,7 @@
 use crate::app::ask::{By, Never};
 use std::time::{Duration, Instant};
 
-use crate::app::{Fact, Fx};
+use crate::app::{Fact, Fx, clock};
 use crate::chrome::status::BackgroundWork;
 use msg::BusyMsg;
 
@@ -30,7 +30,7 @@ impl Busy {
         if self.is_empty() {
             (self.since, self.drawn_spinner_frame) = (None, None);
         } else if self.since.is_none() {
-            self.since = Some(Instant::now());
+            self.since = Some(clock());
         }
     }
 
@@ -44,12 +44,12 @@ impl Busy {
     }
 
     pub(crate) fn start(&mut self, work: BackgroundWork) {
-        self.work.push((work, Instant::now(), None));
+        self.work.push((work, clock(), None));
         self.mark_start();
     }
 
     fn begin(&mut self, work: BackgroundWork, by: By) {
-        self.work.push((work, Instant::now(), Some(by)));
+        self.work.push((work, clock(), Some(by)));
         self.mark_start();
     }
 
@@ -102,14 +102,16 @@ impl Busy {
     pub(crate) fn shown(&self) -> Option<(BackgroundWork, u64)> {
         let &(work, since, _) = self.work.first()?;
 
-        Some((work, since.elapsed().as_secs()))
+        Some((work, clock().saturating_duration_since(since).as_secs()))
     }
 
     /// Сколько секунд идёт работа `work`.
     pub(crate) fn spent(&self, work: BackgroundWork) -> u64 {
         let since = self.work.iter().find(|&&(known, ..)| known == work);
 
-        since.map_or(0, |(_, since, _)| since.elapsed().as_secs())
+        since.map_or(0, |(_, since, _)| {
+            clock().saturating_duration_since(*since).as_secs()
+        })
     }
 
     /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
@@ -119,8 +121,13 @@ impl Busy {
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.
     pub(crate) fn spinner_frame(&self) -> Option<(usize, Instant)> {
+        self.spinner_at(clock())
+    }
+
+    /// Кадр знака в момент `now` и время следующего кадра.
+    fn spinner_at(&self, now: Instant) -> Option<(usize, Instant)> {
         let since = self.since().filter(|_| !self.is_empty())?;
-        let frame = (since.elapsed().as_millis() / SPIN.as_millis()) as u32;
+        let frame = (now.saturating_duration_since(since).as_millis() / SPIN.as_millis()) as u32;
 
         Some((frame as usize, since + SPIN * (frame + 1)))
     }
@@ -177,8 +184,8 @@ impl crate::app::Component for Busy {
         Some((since + SPIN * drawn as u32, SPIN_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.drawn_spinner_frame = self.spinner_frame().map(|(frame, _)| frame);
+    fn on_deadline(&mut self, now: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
+        self.drawn_spinner_frame = self.spinner_at(now).map(|(frame, _)| frame);
         fx.redraw();
     }
 

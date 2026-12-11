@@ -45,9 +45,6 @@ impl App {
         // Выключенный язык теряет цвета, включённый разбирается (`Parse` на `Configured`) и
         // получает свой сервер.
         let languages = before.languages != after.languages;
-        if before.inlays != after.inlays {
-            self.inlays_switched();
-        }
         if forgotten || retired || languages {
             self.start_servers_for_open_tabs();
         }

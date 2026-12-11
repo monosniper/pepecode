@@ -3,7 +3,7 @@
 use pepe_ui::keys::{Act, Context, Mods};
 
 use crate::search::msg::SearchMsg;
-use crate::search::prompt::msg::{PromptKind, PromptMsg, RowTarget};
+use crate::search::prompt::msg::{PromptKind, PromptMsg};
 use crate::{
     app::{App, command},
     editor::keys::{CLIPBOARD_BUSY, Exchange, exchange},
@@ -12,8 +12,6 @@ use crate::{
         Line,
         keys::{PromptKey, PromptStep},
     },
-    text::{Text, t},
-    vcs::{Git, branch_review::Target, git},
 };
 
 impl App {
@@ -27,14 +25,8 @@ impl App {
             return;
         }
         self.open_prompt(Line::new(ask, String::new()));
-        match ask {
-            PromptKind::File => self.index(),
-            PromptKind::Branch => self.git(Git::Branches),
-            PromptKind::Checkout => {
-                self.git(Git::Branches);
-                self.git(Git::Heads);
-            }
-            _ => {}
+        if ask == PromptKind::File {
+            self.index();
         }
         self.refresh();
     }
@@ -122,8 +114,7 @@ impl App {
             Some(PromptKind::Find | PromptKind::Grep) => {
                 self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
             }
-            Some(PromptKind::File | PromptKind::Branch | PromptKind::Checkout) => self.filter(),
-            Some(PromptKind::Create | PromptKind::Rename) => self.parts.file_ops.clear_error(),
+            Some(PromptKind::File) => self.filter(),
             _ => {}
         }
         self.redraw();
@@ -134,61 +125,20 @@ impl App {
         match self.parts.prompt.line().map(|prompt| prompt.ask) {
             // С Shift файл открывается в соседней панели.
             Some(PromptKind::File) => self.open_hit(self.parts.prompt.hit(), back),
-            Some(PromptKind::Branch) => self.submit_branch(),
-            Some(PromptKind::Review) => self.submit_review(),
-            Some(PromptKind::Checkout) => self.submit_checkout(),
             Some(PromptKind::Gitlab) => self.typed_setting(),
-            Some(PromptKind::Create) => self.create(),
-            Some(PromptKind::Rename) => self.rename(),
-            Some(PromptKind::Find | PromptKind::Grep | PromptKind::Chat) | None => {}
-        }
-    }
-
-    /// Ветка из списка под строкой ввода: имя и из origin ли она.
-    fn picked_branch(&self) -> Option<(String, bool)> {
-        let hit = self.parts.prompt.hits().get(self.parts.prompt.hit())?;
-        match &hit.aim {
-            RowTarget::Branch { name, remote } => Some((name.clone(), *remote)),
-            _ => None,
-        }
-    }
-
-    /// Просмотр ветки из списка, а без подходящих в списке - набранной как есть.
-    fn submit_branch(&mut self) {
-        let typed = self
-            .parts
-            .prompt
-            .line()
-            .map(|prompt| prompt.field.text.clone());
-        let name = self.picked_branch().map(|(name, _)| name).or(typed);
-        self.dismiss();
-        name.into_iter()
-            .for_each(|name| self.git(Git::View(Target::Branch(name))));
-    }
-
-    /// Просмотр изменений по набранной ссылке на них.
-    fn submit_review(&mut self) {
-        let link = (self.parts.prompt.line())
-            .map(|prompt| prompt.field.text.clone())
-            .unwrap_or_default();
-        self.dismiss();
-        match git::review(&link) {
-            Some(review) => self.git(Git::View(Target::Review(review))),
-            None => self.show_notice(t(Text::NotReviewLink).into()),
-        }
-    }
-
-    /// Переход на ветку из списка.
-    fn submit_checkout(&mut self) {
-        let picked = self.picked_branch();
-        self.dismiss();
-        if let Some((name, remote)) = picked {
-            let dirty = self.parts.texts.any_dirty();
-            self.git(Git::Checkout {
-                name,
-                remote,
-                dirty,
-            });
+            // Строки git, поиска, имени в дереве и сообщения Claude - по вопросу: Enter
+            // отвечает спросившему `Prompt`.
+            Some(
+                PromptKind::Find
+                | PromptKind::Grep
+                | PromptKind::Chat
+                | PromptKind::Branch
+                | PromptKind::Review
+                | PromptKind::Checkout
+                | PromptKind::Create
+                | PromptKind::Rename,
+            )
+            | None => {}
         }
     }
 
@@ -196,13 +146,16 @@ impl App {
     /// `Prompt`.
     pub(crate) fn dismiss(&mut self) {
         if let Some(prompt) = self.take_prompt() {
-            if matches!(
-                prompt.ask,
-                PromptKind::File | PromptKind::Branch | PromptKind::Checkout
-            ) {
-                self.hide_listing();
-            }
+            self.left_prompt(prompt.ask);
             self.redraw();
+        }
+    }
+
+    /// Строки старого пути вида `ask` больше нет (закрыта или её место заняла строка по
+    /// вопросу): список файлов уступает дереву.
+    pub(crate) fn left_prompt(&mut self, ask: PromptKind) {
+        if ask == PromptKind::File {
+            self.hide_listing();
         }
     }
 

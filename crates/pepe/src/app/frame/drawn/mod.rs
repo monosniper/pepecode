@@ -1,8 +1,8 @@
 //! Проверки смысла вида по списку нарисованного (`paint::drawn`): кадр рисуется в память тем же
 //! путём, что в окно, на реальных экранах; без картинок и эталонов.
 
-use crate::app::VcsEvent;
-use std::{fs, sync::Arc, sync::mpsc::Receiver, time::Duration};
+use crate::vcs::msg::VcsMsg;
+use std::{fs, sync::mpsc::Receiver};
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
 use winit::dpi::PhysicalPosition;
@@ -90,12 +90,11 @@ fn project(
         })
         .collect();
     crate::app::tests::listed(&mut app, &dir, entries);
-    for name in tabs {
-        let path = match name.starts_with('/') {
-            true => name.into(),
-            false => dir.join(name),
-        };
+    // Вкладки открыты, как после чтения: держатели копий получают `Opened`; путь от `/` - как есть.
+    for (index, name) in tabs.iter().enumerate() {
+        let path = dir.join(name);
         crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&path).unwrap()));
+        crate::app::tests::opened(&mut app, index);
     }
 
     (dir, app, events)
@@ -345,72 +344,6 @@ fn rendered_docblock_has_no_darker_backing_a_left_guide_and_a_capped_width() {
     assert_eq!(darker, None, "подложка темнее фона");
 }
 
-#[test]
-fn authors_column_leaves_the_cursor_row_plain_and_signs_every_committed_row() {
-    let names = ["a.rs"];
-    let (_dir, mut app, events) = project(1400, &names, &names, "0\n1\n2\n3\n4\n5\n");
-    crate::app::tests::tab_mut(&mut app, 0).apply(Command::Place {
-        cursor: Cursor { line: 1, column: 0 },
-        select: false,
-    });
-    app.git(crate::vcs::Git::ToggleBlame);
-    let (path, asked) = loop {
-        match events.recv_timeout(Duration::from_secs(20)).unwrap() {
-            Event::Vcs(VcsEvent::BlameReady(path, asked, _)) => break (path, asked),
-            _ => continue,
-        }
-    };
-    let commit = |label: &str, time| {
-        Some(Arc::new(pepe_ui::blame::Blame {
-            author: label.into(),
-            time,
-            summary: String::new(),
-            label: label.into(),
-        }))
-    };
-    let (a, b) = (
-        commit("A. First", 1_600_000_000),
-        commit("B. Second", 1_700_000_000),
-    );
-    let lines = vec![a.clone(), a.clone(), a, None, b.clone(), b, None];
-    app.git(crate::vcs::Git::Done(VcsEvent::BlameReady(
-        path,
-        asked,
-        lines.clone(),
-    )));
-    let (_, list) = frame(&mut app);
-    let column = Place::from(layout(&app.parts, screen(&app)).blame);
-    assert!(column.width() > 0.0, "колонка показана");
-    let line = crate::frame::derive::line_px(&app.parts, Some(screen(&app))) as f32;
-    let row = |at: usize| Place {
-        top: column.top + at as f32 * line,
-        bottom: column.top + (at + 1) as f32 * line,
-        ..column
-    };
-    // Цвет ряда - последний прямоугольник, закрывший его середину.
-    let tint = |at: usize| {
-        let middle = Place {
-            top: row(at).top + line / 2.0,
-            bottom: row(at).top + line / 2.0 + 1.0,
-            ..column
-        };
-        (list.iter())
-            .rev()
-            .find(|drawn| drawn.kind == Kind::Rect && middle.within(&drawn.place))
-            .map(|drawn| drawn.color)
-    };
-    assert_eq!(tint(1), tint(0), "строка курсора не подсвечена");
-    assert_eq!(tint(1), tint(2));
-    for (at, written) in lines.iter().enumerate().take(6) {
-        let signs = (list.iter())
-            .filter(|drawn| matches!(drawn.kind, Kind::Text { .. }))
-            .filter(|drawn| drawn.place.within(&row(at)))
-            .count();
-        let expected = if written.is_some() { 2 } else { 0 };
-        assert_eq!(signs, expected, "строка {at}: автор и дата");
-    }
-}
-
 /// Доля пикселей знака со своим цветом, а не серых.
 fn tinted(app: &App, pixels: &[u32]) -> usize {
     let place = hit(app, Target::Logo);
@@ -464,7 +397,7 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     let names = ["a.php", "b.rs", "dir/c.ts"];
     let (_dir, mut app, _events) = project(1400, &names, &["a.php", "b.rs"], "x\n");
     crate::app::tests::carry(&mut app, 1, Some(true));
-    app.git(crate::vcs::Git::ToggleBlame);
+    app.send(VcsMsg::ToggleBlame);
     let (_, busy) = frame(&mut app);
     let (_dir, mut app, _events) = project(1400, &names, &[], "x\n");
     let (_, empty) = frame(&mut app);

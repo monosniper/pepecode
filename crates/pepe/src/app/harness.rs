@@ -486,6 +486,7 @@ mod bench {
         changed: Vec<(String, String)>,
         placements: Vec<(String, Placement)>,
         session: String,
+        tree: Option<String>,
     }
 
     impl Scene {
@@ -501,6 +502,7 @@ mod bench {
                 changed: Vec::new(),
                 placements: Vec::new(),
                 session: String::new(),
+                tree: None,
             }
         }
 
@@ -563,7 +565,14 @@ mod bench {
             self
         }
 
+        /// Клавиши у дерева, строка файла проекта `path` выбрана.
+        pub fn tree(mut self, path: &str) -> Self {
+            self.tree = Some(path.to_owned());
+            self
+        }
+
         pub fn build(self, order: Order) -> Harness {
+            let tree = self.tree.clone();
             // Потоки старого пути (`guard::spawn` мимо `Fx`) в прогоне не идут.
             crate::infra::guard::dry::start();
             // Стенограммы и номера сессий чатов - свои у каждого прогона.
@@ -608,6 +617,7 @@ mod bench {
                 config,
                 events,
                 ended: false,
+                git: self.git,
             };
             let parts = (harness.app.parts.all().into_iter())
                 .map(|part| (format!("{:?}", part.part()), part.part()))
@@ -615,6 +625,16 @@ mod bench {
             harness.rig.as_mut().expect("прогон").parts = parts;
             harness.stage(self, &servers, &claude);
             harness.run_all();
+            if let Some(path) = tree {
+                let path = harness.path(&path);
+                harness.event(None, |app| {
+                    let nodes = app.parts.files.tree().nodes();
+                    if let Some(row) = nodes.iter().position(|node| node.path == path) {
+                        app.parts.files.select(row);
+                    }
+                    app.focus(true);
+                });
+            }
             let rig = harness.rig.as_mut().expect("прогон");
             (rig.order, rig.recording) = (order, true);
 
@@ -633,6 +653,9 @@ mod bench {
         events: mpsc::Receiver<Event>,
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
         ended: bool,
+        /// Обстановка с git: процессы заданий (git) работают, иначе - нет, как потоки старого
+        /// пути.
+        git: bool,
     }
 
     impl Harness {
@@ -698,7 +721,6 @@ mod bench {
                 Event::Project(_) => "Project",
                 Event::Search(_) => "Search",
                 Event::Lang(_) => "Lang",
-                Event::Vcs(_) => "Vcs",
                 Event::Lsp(_) => "Lsp",
                 Event::Chrome(_) => "Chrome",
                 Event::Reply(_) => "Reply",
@@ -871,11 +893,16 @@ mod bench {
         }
 
         /// Поток исполняется под границей паник потока; его события - по порядку отправки.
-        fn execute(job: effect::Job) -> Vec<Event> {
+        fn execute(&self, job: effect::Job) -> Vec<Event> {
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
-            // Упавший поток отдаёт отказ сам, как в работе.
+            // Упавший поток отдаёт отказ сам, как в работе; в обстановке с git потоки задания
+            // (вывод процесса git) работают.
+            let dry = self.git.then(crate::infra::guard::dry::pause);
             crate::infra::guard::catch(|| job.start(proxy));
+            if let Some(dry) = dry {
+                crate::infra::guard::dry::resume(dry);
+            }
 
             events.try_iter().collect()
         }
@@ -883,7 +910,7 @@ mod bench {
         /// Исполнить поток сейчас: каждый его ответ - корень `reply(part, "V")`.
         pub fn run(&mut self, part: Part, name: &str) {
             let (job, work) = self.take(part, name);
-            for event in Self::execute(work) {
+            for event in self.execute(work) {
                 self.reply(&job, event);
             }
         }
@@ -915,7 +942,7 @@ mod bench {
 
             Held {
                 job,
-                events: Self::execute(work),
+                events: self.execute(work),
             }
         }
 
@@ -1191,11 +1218,16 @@ mod bench {
             .collect()
     }
 
-    /// Запись `{:#?}` одного вида при любом порядке словарей и множеств и любых моментах
-    /// времени: записи словаря и множества упорядочены, секунды и наносекунды скрыты.
+    /// Запись `{:#?}` одного вида при любом порядке словарей и множеств, любых моментах
+    /// времени и метках корзины ОС: записи словаря и множества упорядочены, секунды,
+    /// наносекунды и метки в корзине (своя у каждого прогона) скрыты.
     fn canonical(text: &str) -> String {
         let lines: Vec<String> = (text.lines())
             .map(|line| match line.trim_start().split_once(": ") {
+                Some(("id", value)) if value.contains("Trash") => {
+                    let (head, _) = line.split_once(": ").expect("поле");
+                    format!("{head}: _,")
+                }
                 Some(("tv_sec" | "tv_nsec", _)) => {
                     let (head, _) = line.split_once(": ").expect("поле");
                     format!("{head}: _,")
@@ -1262,7 +1294,10 @@ mod bench {
     /// `git init` и коммит всех файлов каталога.
     fn init_git(dir: &Path) {
         let git = |args: &[&str]| {
+            // Один и тот же коммит в обоих проходах: время правки строк - в сводке `Vcs`.
             let done = std::process::Command::new("git")
+                .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+                .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
                 .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
                 .args(args)
                 .current_dir(dir)

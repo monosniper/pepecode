@@ -11,8 +11,8 @@ use crate::{
     search::{
         fuzzy,
         prompt::{
-            files::{FILES, WALKED, by_tail, files, rank, split_place},
-            msg::{Hit, PromptKind, RowTarget},
+            files::{FILES, WALKED, by_tail, files, split_place},
+            msg::{Hit, PromptKind, PromptMsg, RowTarget},
         },
     },
     text::Phrase,
@@ -45,16 +45,19 @@ impl App {
         }
     }
 
-    /// Нажатие при открытом окошке поиска файла: строка открывается, нажатие мимо
-    /// закрывает окошко. `true` - нажатие досталось окошку.
+    /// Нажатие при открытом окошке поиска файла или веток: строка открывается (ветка - ответом
+    /// строки по вопросу), нажатие мимо закрывает окошко. `true` - нажатие досталось окошку.
     pub(crate) fn list_click(&mut self) -> bool {
-        if !self.parts.prompt.listing_modal() {
+        let branches = self.parts.prompt.branch_popup();
+        if !self.parts.prompt.listing_modal() && !branches {
             return false;
         }
+        let shift = self.parts.mouse.modifiers().shift_key();
         match self.parts.mouse.hovered_target() {
-            paint::Target::Line(row) => {
-                self.open_hit(row, self.parts.mouse.modifiers().shift_key())
+            paint::Target::Line(row) if branches => {
+                self.send(PromptMsg::HitPress { row, shift: false });
             }
+            paint::Target::Line(row) => self.open_hit(row, shift),
             _ if self.parts.mouse.zone() == paint::Zone::Float => {}
             _ => {
                 self.dismiss();
@@ -98,51 +101,30 @@ impl App {
         }
     }
 
-    /// Файлы проекта или ветки, подходящие под текст строки ввода, лучшие первыми. Файлы
-    /// проекта ранжируются в фоновом потоке и приходят событием `FilesRanked`: на 50 тыс. путей это
-    /// десятки миллисекунд (замер в `rank_time_on_a_project`); веток - сотни, они сразу.
+    /// Файлы проекта, подходящие под текст строки ввода, лучшие первыми. Они ранжируются в
+    /// фоновом потоке и приходят событием `FilesRanked`: на 50 тыс. путей это десятки
+    /// миллисекунд (замер в `rank_time_on_a_project`).
     pub(crate) fn filter(&mut self) {
-        let Some((ask, text)) =
-            (self.parts.prompt.line()).map(|prompt| (prompt.ask, prompt.field.text.clone()))
-        else {
+        let Some(text) = (self.parts.prompt.line()).map(|prompt| prompt.field.text.clone()) else {
             return;
         };
-        match ask {
-            PromptKind::Checkout => self.offer_branches(),
-            PromptKind::Branch => {
-                let names = rank(self.parts.review.branch_names(), &text, false, FILES);
-                let hits = (names.into_iter())
-                    .map(|name| Hit {
-                        label: name.clone(),
-                        letters: Vec::new(),
-                        aim: RowTarget::Branch {
-                            name: name.clone(),
-                            remote: false,
-                        },
-                    })
-                    .collect();
-                self.offer(hits);
+        let (id, files) = self.parts.search.next_rank();
+        let absolute = text.trim_start().starts_with('/');
+        let typed = split_place(&text, self.parts.files.tree().root()).0;
+        let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
+        proxy.spawn(move || {
+            let mut found = match absolute {
+                true => by_tail(&files, &typed),
+                false => Vec::new(),
+            };
+            for file in fuzzy::rank(&files, &typed, true, FILES) {
+                if found.len() < FILES && !found.contains(&file) {
+                    found.push(file);
+                }
             }
-            _ => {
-                let (id, files) = self.parts.search.next_rank();
-                let absolute = text.trim_start().starts_with('/');
-                let typed = split_place(&text, self.parts.files.tree().root()).0;
-                let (typed, proxy) = (typed.to_owned(), self.proxy.clone());
-                proxy.spawn(move || {
-                    let mut found = match absolute {
-                        true => by_tail(&files, &typed),
-                        false => Vec::new(),
-                    };
-                    for file in rank(&files, &typed, true, FILES) {
-                        if found.len() < FILES && !found.contains(&file) {
-                            found.push(file);
-                        }
-                    }
-                    let found = found.into_iter().cloned().collect();
-                    Event::Search(SearchEvent::FilesRanked(id, found))
-                });
-            }
-        }
+            let found = found.into_iter().cloned().collect();
+            Event::Search(SearchEvent::FilesRanked(id, found))
+        });
     }
 
     /// Файлы проекта по запросу `id`, лучшие первыми. Ответ на устаревший запрос и ответ после
@@ -195,21 +177,6 @@ impl App {
         }
     }
 
-    /// Выбор сходит с заголовка группы на ближайшую строку под ним.
-    pub(crate) fn skip_group_header(&mut self) {
-        let hits = &self.parts.prompt.hits();
-        let last = hits.len().saturating_sub(1);
-        let title =
-            |row: usize| matches!(hits.get(row).map(|hit| &hit.aim), Some(RowTarget::Title));
-        let hit = crate::editor::keys::nearest_selectable(
-            self.parts.prompt.hit().min(last),
-            1,
-            last,
-            title,
-        );
-        self.hit_to(hit);
-    }
-
     /// Сколько строк списка найденного видно: в окошке поиска файла, окошке веток или панели.
     pub(crate) fn hits_page(&mut self) -> usize {
         if self.parts.prompt.listing_modal() {
@@ -225,7 +192,21 @@ impl App {
             return self.painter.finder_page(scale, area, (true, count));
         }
         if self.parts.prompt.branch_popup() {
-            return self.branches_page();
+            let Some(surface) = &self.surface else {
+                return 1;
+            };
+            let window = surface.window();
+            let (title, scale) = (
+                derive::layout(&self.parts, window).title,
+                derive::scale(&self.parts, window),
+            );
+            let size = window.inner_size();
+            let area = (
+                size.width as usize,
+                (size.height as usize).saturating_sub(title.height),
+            );
+
+            return (self.painter).branches_page(scale, area, self.parts.prompt.hits().len());
         }
 
         self.tree_page().floor().max(1.0) as usize
@@ -252,9 +233,9 @@ impl App {
         self.redraw();
     }
 
-    /// Открывает строку `row` списка найденного - Enter и щелчок в окошке быстрого открытия,
-    /// окошке веток и списке в панели: файл, а в нём найденное место (`aside` - в соседней
-    /// панели), ветку переключает. Окошко быстрого открытия на этом закрывается.
+    /// Открывает строку `row` списка найденного - Enter и щелчок в окошке быстрого открытия и
+    /// списке в панели: файл, а в нём найденное место (`aside` - в соседней панели). Окошко
+    /// быстрого открытия на этом закрывается.
     pub(crate) fn open_hit(&mut self, row: usize, aside: bool) {
         let Some(hit) = self.parts.prompt.hits().get(row) else {
             return;
@@ -264,13 +245,6 @@ impl App {
             _ => None,
         };
         self.parts.prompt.pick_hit(row);
-        if self
-            .parts
-            .prompt
-            .asking(&[PromptKind::Branch, PromptKind::Checkout])
-        {
-            return self.submit(false);
-        }
         if self.parts.prompt.asking(&[PromptKind::File]) {
             self.dismiss();
         }
@@ -280,71 +254,5 @@ impl App {
             let at = place.map(|place| Aim::center(place, false));
             self.send(TextsMsg::Open { path, at, how });
         }
-    }
-}
-
-impl App {
-    /// Окошко веток: левый край кнопки ветки и строки списка.
-    pub(crate) fn branch_lines(&mut self) -> (f32, Vec<(String, Option<bool>)>) {
-        let scale = (self.surface.as_ref())
-            .map_or(1.0, |surface| derive::scale(&self.parts, surface.window()));
-        let (project, branch) = crate::project::heading(&self.parts.files, &self.parts.review);
-        let heading = paint::Heading {
-            project: &project,
-            branch: &branch,
-            checkout: true,
-        };
-        let left = self.painter.branch_left(scale, heading);
-        let checkout = self.parts.prompt.asking(&[PromptKind::Checkout]);
-        let lines = (self.parts.prompt.hits().iter())
-            .map(|hit| match &hit.aim {
-                RowTarget::Branch { name, remote } => {
-                    let current = checkout && !remote && *name == self.parts.review.head();
-                    (hit.label.clone(), Some(current))
-                }
-                _ => (hit.label.clone(), None),
-            })
-            .collect();
-
-        (left, lines)
-    }
-
-    /// Сколько строк видно в окошке веток.
-    pub(crate) fn branches_page(&mut self) -> usize {
-        let Some(surface) = &self.surface else {
-            return 1;
-        };
-        let window = surface.window();
-        let (title, scale) = (
-            derive::layout(&self.parts, window).title,
-            derive::scale(&self.parts, window),
-        );
-        let size = window.inner_size();
-        let area = (
-            size.width as usize,
-            (size.height as usize).saturating_sub(title.height),
-        );
-
-        self.painter
-            .branches_page(scale, area, self.parts.prompt.hits().len())
-    }
-
-    /// Нажатие при открытом окошке веток: строка переключает ветку, нажатие мимо закрывает
-    /// окошко. `true` - нажатие досталось окошку.
-    pub(crate) fn branch_click(&mut self) -> bool {
-        if !self.parts.prompt.branch_popup() {
-            return false;
-        }
-        match self.parts.mouse.hovered_target() {
-            paint::Target::Line(row) => self.open_hit(row, false),
-            _ if self.parts.mouse.zone() == paint::Zone::Float => {}
-            _ => {
-                self.dismiss();
-
-                return false;
-            }
-        }
-
-        true
     }
 }
