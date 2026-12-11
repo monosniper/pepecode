@@ -16,6 +16,7 @@ use crate::{
     },
     config::{msg::ConfigMsg, settings},
     editor::scroll::WheelInput,
+    frame::derive,
     keymap::pressed::Pressed,
     paint,
     paint::{Part, Spot},
@@ -110,7 +111,10 @@ impl App {
         else {
             return;
         };
-        let (area, scale) = form_frame(surface.window(), self.split);
+        let (area, scale) = form_frame(
+            surface.window(),
+            derive::scale(&self.parts, surface.window()),
+        );
         let rows = self.setup_rows(section);
         let (_, view) = self.setup_extent(scale, &rows, area);
         let span = match section {
@@ -129,7 +133,10 @@ impl App {
         else {
             return None;
         };
-        let (area, scale) = form_frame(surface.window(), self.split);
+        let (area, scale) = form_frame(
+            surface.window(),
+            derive::scale(&self.parts, surface.window()),
+        );
         let rows = self.setup_rows(section);
         let (total, view) = self.setup_extent(scale, &rows, area);
 
@@ -154,7 +161,10 @@ impl App {
         let Some(surface) = &self.surface else {
             return 1;
         };
-        let (area, scale) = form_frame(surface.window(), self.split);
+        let (area, scale) = form_frame(
+            surface.window(),
+            derive::scale(&self.parts, surface.window()),
+        );
         let (_, view) = self.painter.form_extent::<()>(scale, (&[], 0), area);
 
         (view / (paint::FORM_ROW * scale)).max(1.0) as usize

@@ -10,6 +10,7 @@ use crate::{
     },
     config::msg::ConfigMsg,
     editor::keys::CLIPBOARD_BUSY,
+    frame::derive,
     keymap::pressed::{Pressed, mods},
     paint::{self, Focus, KeySpot, KeysView},
 };
@@ -97,7 +98,10 @@ impl App {
         let (Some(view), Some(surface)) = (self.keys_view(), &self.surface) else {
             return 1;
         };
-        let (area, scale) = form_frame(surface.window(), self.split);
+        let (area, scale) = form_frame(
+            surface.window(),
+            derive::scale(&self.parts, surface.window()),
+        );
         let (_, visible) = self.painter.keys_extent(scale, &view, area);
 
         (visible / (paint::FORM_ROW * scale)).max(1.0) as usize

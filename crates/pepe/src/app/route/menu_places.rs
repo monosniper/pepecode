@@ -10,7 +10,7 @@ use crate::{
         Kind, Menu,
         places::{PLACE_LISTS, place_rows, read_lines},
     },
-    editor::layout::scale,
+    frame::derive::scale,
     lsp::language_servers::{Places, Spot},
     paint,
 };
@@ -107,10 +107,10 @@ impl App {
     /// Точка редактора под местом `cursor` показанного файла: там встаёт всплывающий список.
     pub(crate) fn spot(&mut self, cursor: Cursor) -> Option<(f64, f64)> {
         let (screen, editor) = (
-            self.screen()?,
+            crate::app::screen(&self.surface)?,
             self.parts.texts.at(self.parts.panes.shown())?,
         );
-        let scale = scale(screen, self.split);
+        let scale = scale(&self.parts, screen);
         let column = editor.row_column(cursor) as f64 - editor.left();
         let cell = f64::from(self.painter.cell_width(scale));
         let x = f64::from(self.painter.gutter(editor, scale)) + column * cell;

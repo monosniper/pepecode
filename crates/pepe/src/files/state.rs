@@ -1,5 +1,5 @@
-//! Состояние панели файлов: дерево проекта, прокрутка, ширина спрятанной панели, протяжка
-//! строк и каталоги, ждущие раскрытия.
+//! Состояние панели файлов: дерево проекта, прокрутка, протяжка строк и каталоги, ждущие
+//! раскрытия.
 
 use crate::app::ask::Never;
 use std::{
@@ -10,13 +10,14 @@ use std::{
 
 use pepe_core::{Entry, Tree};
 
-use crate::app::{Fx, Keep, PANEL_WIDTH, Reply};
+use crate::app::{Cx, Fact, Fx, Keep, Reply};
 use crate::chrome::{busy::msg::BusyMsg, notice::msg::NoticeMsg, status::BackgroundWork};
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
-use crate::files::files_panel::read;
+use crate::files::files_panel::{SEEK_LEAD, read};
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
+use crate::layout::msg::LayoutMsg;
 use crate::platform::Watcher;
 
 #[derive(Debug)]
@@ -25,8 +26,6 @@ pub(crate) struct Files {
     pub(super) tree: Tree,
     /// Доезд и инерция прокрутки дерева.
     pub(super) scroller: Scroller,
-    /// Ширина, с которой спрятанная панель покажется снова.
-    pub(super) restore_width: f32,
     /// Строки дерева, нажатые мышью.
     pub(super) drag: Option<TreeDrag>,
     /// Каталоги, которые раскроются, как только появятся в дереве.
@@ -48,7 +47,6 @@ impl Default for Files {
         Self {
             tree: Tree::new(PathBuf::new()),
             scroller: Scroller::new(Instant::now()),
-            restore_width: PANEL_WIDTH,
             drag: None,
             unfold: HashSet::new(),
             seek: None,
@@ -94,12 +92,6 @@ impl Files {
     /// Каталоги прошлого сеанса раскроются, как только появятся в дереве.
     pub(crate) fn unfold_later(&mut self, dirs: impl IntoIterator<Item = PathBuf>) {
         self.unfold = dirs.into_iter().collect();
-    }
-
-    /// Ширина, с которой спрятанная панель покажется снова.
-    #[cfg(test)]
-    pub(crate) fn hidden_width(&self) -> f32 {
-        self.restore_width
     }
 
     /// Шаг доезда прокрутки дерева в момент `now`; `true` - доезд ещё идёт.
@@ -229,13 +221,13 @@ impl Files {
     }
 
     /// Ответ потока чтения: устаревший отбрасывается, ошибка - в строку статуса, строки - в
-    /// дерево.
+    /// дерево с `page` строк на панель.
     fn listed(
         &mut self,
         dir: PathBuf,
-        seq: u64,
+        (seq, loud): (u64, bool),
         entries: Result<Vec<Entry>, String>,
-        loud: bool,
+        page: f64,
         fx: &mut Fx<Files>,
     ) {
         // Каталог прочитали заново или чтения сброшены.
@@ -251,14 +243,15 @@ impl Files {
             });
         }
         match entries {
-            Ok(entries) => self.put(&dir, entries, fx),
+            Ok(entries) => self.put(&dir, entries, page, fx),
             Err(message) if loud => fx.to(NoticeMsg::Fail(message)),
             Err(_) => {}
         }
     }
 
-    /// Строки прочитанного каталога `dir` встают в дерево; свёрнутый, пока читался, - ничего.
-    fn put(&mut self, dir: &Path, entries: Vec<Entry>, fx: &mut Fx<Files>) {
+    /// Строки прочитанного каталога `dir` встают в дерево с `page` строк на панель; свёрнутый,
+    /// пока читался, - ничего.
+    fn put(&mut self, dir: &Path, entries: Vec<Entry>, page: f64, fx: &mut Fx<Files>) {
         let Some(unread) = self.tree.list(dir, entries) else {
             return;
         };
@@ -270,18 +263,34 @@ impl Files {
         self.unfold(fx);
         // Строк могло стать меньше, чем над областью просмотра дерева.
         self.scroller.stop();
-        // мост: Т17а
-        fx.legacy("страница дерева", |app| {
-            let page = app.tree_page();
-            app.parts.files.scroll_rows(0.0, page);
-            app.seek_in_tree();
-        });
+        self.tree.scroll(0.0, page);
+        // Строка, которую показывают в дереве, появилась: дерево прокручивается к ней.
+        if self.seek_reached() {
+            self.tree.reveal(page, SEEK_LEAD);
+        }
     }
 
-    /// Каталог `dir` прочитан со строками `entries`, как ответ потока.
+    /// Открыт проект `root`: панель файлов показана, корень читается.
+    fn open(&mut self, root: PathBuf, fx: &mut Fx<Files>) {
+        self.open_project(root.clone());
+        fx.to(LayoutMsg::ShowPanel);
+        fx.to(FilesMsg::List {
+            dir: root.clone(),
+            quiet: false,
+        });
+        fx.fact(Fact::ProjectOpened(root));
+    }
+
+    /// Каталог `dir` прочитан со строками `entries`, как ответ потока; на панель - `page` строк.
     #[cfg(test)]
-    pub(crate) fn listed_now(&mut self, dir: &Path, entries: Vec<Entry>, fx: &mut Fx<Files>) {
-        self.put(dir, entries, fx);
+    pub(crate) fn listed_now(
+        &mut self,
+        dir: &Path,
+        entries: Vec<Entry>,
+        page: f64,
+        fx: &mut Fx<Files>,
+    ) {
+        self.put(dir, entries, page, fx);
     }
 
     /// Каталоги, ждущие раскрытия, которые уже есть в дереве, раскрываются и читаются молча.
@@ -307,7 +316,7 @@ impl crate::app::Component for Files {
     type Msg = FilesMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: Self::Msg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             FilesMsg::List { dir, quiet } => self.list(dir, quiet, fx),
             FilesMsg::Listed {
@@ -315,13 +324,17 @@ impl crate::app::Component for Files {
                 seq,
                 entries,
                 loud,
-            } => self.listed(dir, seq, entries, loud, fx),
+            } => {
+                let page = crate::frame::derive::tree_page(&cx.geometry, self.has_project());
+                self.listed(dir, (seq, loud), entries, page, fx);
+            }
+            FilesMsg::OpenProject(root) => self.open(root, fx),
         }
     }
 
     /// Каталог закрытого текста без других открытых больше не отслеживается.
-    fn on_fact(&mut self, fact: &crate::app::Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
-        if let crate::app::Fact::Closed {
+    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
+        if let Fact::Closed {
             path,
             dir_still_open: false,
             ..
@@ -340,7 +353,11 @@ impl crate::app::Component for Files {
         false
     }
 
-    fn replay(&self, _: &mut Fx<Self>) {}
+    fn replay(&self, fx: &mut Fx<Self>) {
+        if self.has_project() {
+            fx.fact(Fact::ProjectOpened(self.tree.root().to_owned()));
+        }
+    }
 
     /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
@@ -349,7 +366,7 @@ impl crate::app::Component for Files {
         (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut Fx<Self>) {
+    fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
         let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
             return;
         };

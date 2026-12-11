@@ -8,13 +8,13 @@ use std::{
 use crate::{
     app::App,
     chrome::status::BackgroundWork,
-    editor::layout::{layout, scale},
     files::{
         commands::{Dropped, Undo},
         file_moves::{SCROLL_STEP, Transfer, check, drop_dir, plan, transfer_one},
         file_ops::FileOpResult,
         file_undo::{UndoOutcome, run},
     },
+    frame::derive::{layout, scale},
     infra::util::name,
     paint,
     paint::Target,
@@ -34,7 +34,7 @@ impl App {
     pub(crate) fn pull_tree(&mut self) {
         let at = self.parts.mouse.window();
         let far = self.surface.as_ref().map_or(1.0, |surface| {
-            f64::from(scale(surface.window(), self.split)) * crate::editor::panes::TAB_DRAG_START
+            f64::from(scale(&self.parts, surface.window())) * crate::editor::panes::TAB_DRAG_START
         });
         let copy = self.parts.mouse.modifiers().control_key();
         let dir = drop_dir(
@@ -108,8 +108,8 @@ impl App {
             return false;
         };
         let window = surface.window();
-        let scale = scale(window, self.split);
-        let panel = layout(window, self.split).panel;
+        let scale = scale(&self.parts, window);
+        let panel = layout(&self.parts, window).panel;
         let row = f64::from(paint::row_height(scale) as u32);
         let page = self.tree_page();
         let top = (panel.top + self.head_height(scale)) as f64;

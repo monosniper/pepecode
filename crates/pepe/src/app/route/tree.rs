@@ -14,14 +14,13 @@ use winit::{
 };
 
 use crate::{
-    app::{App, command},
-    editor::{
-        layout::{layout, scale},
-        scroll::wheel_of,
-    },
+    app::{App, command, screen},
+    editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
+    frame::derive,
     keymap::pressed::Pressed,
+    layout::msg::LayoutMsg,
     paint,
 };
 
@@ -144,14 +143,8 @@ impl App {
     /// Кнопка "−" в шапке панели файлов и кнопка "Файлы" на полоске: показанная панель прячется
     /// в полоску у края окна, спрятанная возвращается прежней ширины и принимает клавиши.
     pub(crate) fn flip_panel(&mut self) {
-        match self.split.panel == 0.0 {
-            true => self.split.panel = self.parts.files.restore_width(),
-            false => self
-                .parts
-                .files
-                .keep_width(std::mem::take(&mut self.split.panel)),
-        }
-        self.focus(self.split.panel != 0.0);
+        self.send(LayoutMsg::FlipPanel);
+        self.focus(self.parts.layout.split().panel != 0.0);
         self.redraw();
     }
 
@@ -162,7 +155,7 @@ impl App {
         if !self.parts.files.has_project() {
             return;
         }
-        match self.split.panel == 0.0 || self.parts.panes.browsing() {
+        match self.parts.layout.split().panel == 0.0 || self.parts.panes.browsing() {
             true => self.flip_panel(),
             false => self.focus(true),
         }
@@ -197,9 +190,7 @@ impl App {
 
     /// Спрятанная панель файлов показывается прежней ширины.
     pub(crate) fn show_panel(&mut self) {
-        if self.split.panel == 0.0 {
-            self.split.panel = self.parts.files.restore_width();
-        }
+        self.send(LayoutMsg::ShowPanel);
     }
 
     /// Строка, которую показывают в дереве, появилась: дерево прокручивается к ней.
@@ -214,13 +205,10 @@ impl App {
 
     /// Число строк дерева, помещающихся в панель файлов.
     pub(crate) fn tree_page(&self) -> f64 {
-        self.screen().map_or(0.0, |window| {
-            let height = layout(window, self.split).panel.height;
-            let scale = scale(window, self.split);
-            // Сверху панели - шапка просмотра, внизу - подвал с кнопкой настроек.
-            let taken = self.head_height(scale) + paint::footer_height(scale);
+        screen(&self.surface).map_or(0.0, |at| {
+            let geometry = derive::geometry(&self.parts, at);
 
-            paint::tree_page(height.saturating_sub(taken), scale)
+            derive::tree_page(&geometry, self.parts.files.has_project())
         })
     }
 
@@ -237,9 +225,10 @@ impl App {
 
     /// Колесо или тачпад над панелью файлов прокручивают дерево.
     pub(crate) fn scroll_tree(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
-        let Some((_, scale)) = self.pane_frame() else {
+        let Some(at) = screen(&self.surface) else {
             return;
         };
+        let scale = derive::scale(&self.parts, at);
         // Путь пальцев переводится в строки дерева, а не кода.
         let wheel = wheel_of(delta, phase, paint::row_height(scale) as f64);
         let page = self.tree_page();

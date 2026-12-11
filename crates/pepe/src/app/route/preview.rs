@@ -8,9 +8,11 @@ use std::{
 use winit::keyboard::{Key, NamedKey};
 
 use crate::{
+    app::screen,
     app::{App, Event, ViewEvent},
     chrome::need::{Again, Purpose},
     editor::{keys::scroll_lines, scroll::WheelInput},
+    frame::derive,
     paint,
     paint::MarkdownSpot,
     text::Phrase,
@@ -44,7 +46,7 @@ impl App {
 
     /// Строк списка архива вкладки `tab` на экране.
     pub(crate) fn archive_page(&self, tab: usize) -> usize {
-        let Some((area, scale)) = self.sheet(tab) else {
+        let Some((area, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab) else {
             return 1;
         };
 

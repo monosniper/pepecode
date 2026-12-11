@@ -9,7 +9,9 @@ use winit::keyboard::Key;
 
 use crate::{
     app::App,
+    app::screen,
     editor::{keys::scroll_lines, scroll::WheelInput},
+    frame::derive,
     paint,
     paint::{BarButton, Icon, Notice, Target, Zoom, ZoomButton},
     text::{CountNoun, Phrase, Text, t},
@@ -41,17 +43,6 @@ impl App {
                 self.lacking("ffmpeg", video, again);
             }
         }
-    }
-
-    /// Показан файл не с текстом: над ним полоса просмотра.
-    pub(crate) fn viewing(&self) -> bool {
-        let opaque = self
-            .parts
-            .texts
-            .at(self.parts.panes.shown())
-            .is_some_and(|editor| !editor.buffer().is_supported());
-
-        opaque && !self.parts.prompt.grepping()
     }
 
     /// Размер файла `path` на диске по отметке, прочитанной при открытии.
@@ -184,7 +175,7 @@ impl App {
     /// Масштабируемая картинка: во вкладке - на всю область редактора, SVG - в предпросмотре.
     pub(crate) fn zoom_spot(&self) -> Option<Spot> {
         let path = self.parts.panes.shown()?;
-        let layout = crate::editor::layout::layout(self.surface.as_ref()?.window(), self.split);
+        let layout = derive::layout(&self.parts, self.surface.as_ref()?.window());
         if let Some(view) = self.parts.viewers.picture(path) {
             let room = (layout.pane.width, layout.pane.height);
             return Some(Spot {
@@ -364,7 +355,7 @@ impl App {
 
     /// Расположение страниц в области панели, где показана вкладка `tab`.
     pub(crate) fn pdf_frame_at(&mut self, tab: usize) -> Option<Frame> {
-        let (area, scale) = self.sheet(tab)?;
+        let (area, scale) = derive::sheet(&self.parts, screen(&self.surface), tab)?;
 
         Some(self.pdf_frame_of(area, scale))
     }
@@ -418,7 +409,10 @@ impl App {
 
     /// Часть PDF вкладки `tab` под указателем: её листает колесо.
     pub(crate) fn pdf_part_under(&mut self, tab: usize) -> PdfPart {
-        let (Some((area, _)), Some(frame)) = (self.sheet(tab), self.pdf_frame_at(tab)) else {
+        let (Some((area, _)), Some(frame)) = (
+            derive::sheet(&self.parts, screen(&self.surface), tab),
+            self.pdf_frame_at(tab),
+        ) else {
             return PdfPart::Pages;
         };
 

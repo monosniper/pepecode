@@ -15,6 +15,7 @@ use crate::{
         },
         panes::msg::{Closing, PanesMsg},
     },
+    frame::derive,
     keymap::pressed::Pressed,
     lsp::language_servers::Places,
     search::prompt::PromptKind,
@@ -29,7 +30,12 @@ impl App {
 
     /// Страница вниз (`sign` 1) или вверх (-1): курсор и область просмотра вместе.
     pub(crate) fn turn_page(&mut self, sign: isize, select: bool) {
-        if let Some(page) = self.page_rows() {
+        // В предпросмотре поиска по проекту страница - его высота, иначе - редактора.
+        let page = self.peek_view().map(|view| view.0).or_else(|| {
+            let window = self.surface.as_ref()?.window();
+            Some(derive::rows(&self.parts, window))
+        });
+        if let Some(page) = page {
             let lines = sign * page as isize;
             let motion = Motion::Lines(lines);
             self.apply_silently(

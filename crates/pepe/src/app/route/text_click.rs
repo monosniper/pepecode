@@ -7,6 +7,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     app::App,
+    app::screen,
     editor::{
         commands::ScrollAfter,
         pointer::{
@@ -15,6 +16,7 @@ use crate::{
         },
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
     },
+    frame::derive,
     lsp::language_servers::Places,
     paint,
     paint::Zone,
@@ -23,7 +25,11 @@ use crate::{
 impl App {
     /// Место в тексте под указателем мыши, стоящим на высоте `y`.
     pub(crate) fn pointed(&self, y: f64) -> Option<Cursor> {
-        let (area, scale) = self.pane_frame()?;
+        let (area, scale) = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        )?;
         let at = (self.parts.mouse.at().x, y);
 
         (self.painter).locate(
@@ -175,7 +181,12 @@ impl App {
 
     /// Точка списка мест, открытого знаком у номера строки: под указателем на полстроки ниже.
     pub(crate) fn below_pointer(&self) -> (f64, f64) {
-        let scale = self.pane_frame().map_or(1.0, |(_, scale)| scale);
+        let scale = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        )
+        .map_or(1.0, |(_, scale)| scale);
 
         (
             self.parts.mouse.at().x,
@@ -211,7 +222,14 @@ impl App {
 
     /// Символ под указателем мыши.
     pub(crate) fn under_pointer(&self) -> Option<Cursor> {
-        let ((area, scale), at) = (self.pane_frame()?, self.parts.mouse.at());
+        let ((area, scale), at) = (
+            derive::sheet(
+                &self.parts,
+                screen(&self.surface),
+                self.parts.panes.active(),
+            )?,
+            self.parts.mouse.at(),
+        );
 
         (self.painter).cell(
             at.x,
@@ -267,7 +285,7 @@ impl App {
     /// Указатель над рядами вкладок другой панели.
     pub(crate) fn over_other_tabs(&self) -> bool {
         let Some(tabs) = (self.surface.as_ref())
-            .and_then(|surface| crate::editor::layout::other_layout(surface.window(), self.split))
+            .and_then(|surface| derive::other_layout(&self.parts, surface.window()))
             .map(|parts| parts.tabs)
         else {
             return false;
@@ -317,7 +335,9 @@ impl App {
             WheelTarget::Archive | WheelTarget::Pdf => self.wheel_viewer(target, delta, phase),
             WheelTarget::Text => self.wheel_text(delta, phase),
             WheelTarget::Setup => {
-                let wheel = self.wheel(delta, phase).times(self.line_px());
+                let wheel = self
+                    .wheel(delta, phase)
+                    .times(derive::line_px(&self.parts, screen(&self.surface)));
                 self.setup_wheel(wheel);
             }
             WheelTarget::Nothing => {}
@@ -376,7 +396,8 @@ impl App {
             MouseScrollDelta::PixelDelta(pixels)
                 if phase != TouchPhase::Ended && pixels.x.abs() > pixels.y.abs() =>
             {
-                let Some((_, scale)) = self.sheet(tab) else {
+                let Some((_, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab)
+                else {
                     return;
                 };
                 let cell = f64::from(self.painter.cell_width(scale));
@@ -386,7 +407,8 @@ impl App {
                 }
             }
             MouseScrollDelta::PixelDelta(_) => {
-                let Some((_, scale)) = self.sheet(tab) else {
+                let Some((_, scale)) = derive::sheet(&self.parts, screen(&self.surface), tab)
+                else {
                     return;
                 };
                 let wheel = wheel_of(delta, phase, paint::line_height(scale) as f64);

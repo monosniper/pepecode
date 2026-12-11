@@ -1,0 +1,228 @@
+//! Производное: части окна из хранимой раскладки `Layout` и состояния компонентов, рисуется ли
+//! курсор - чистые функции над `&Parts` (plan.md 3.9). Хранить и рассылать производное нельзя;
+//! перед каждой доставкой исполнитель кладёт `geometry` в `Cx`.
+
+use crate::app::{Parts, component::Screen};
+use crate::lang::{git_facts, syntax::Language};
+use crate::paint::{self, Area, Rect};
+use crate::viewers::preview;
+
+/// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
+/// панели, полосы вкладок, предпросмотр, заголовок; рисуется ли курсор текста.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Geometry {
+    pub(crate) scale: f64,
+    pub(crate) panel: Rect,
+    pub(crate) pane: (Rect, Option<Rect>),
+    #[expect(dead_code, reason = "полосы вкладок читает Panes (Т17б)")]
+    pub(crate) strips: (Rect, Option<Rect>),
+    pub(crate) preview: Option<Rect>,
+    #[expect(dead_code, reason = "заголовок читает Mouse (Т21г)")]
+    pub(crate) title: Rect,
+    #[expect(dead_code, reason = "курсор читает срок Blink (Т22а)")]
+    pub(crate) caret_drawn: bool,
+}
+
+pub(crate) fn geometry(parts: &Parts, screen: Screen) -> Geometry {
+    let (own, other) = (layout(parts, screen), other_layout(parts, screen));
+
+    Geometry {
+        scale: f64::from(scale(parts, screen)),
+        panel: own.panel.into(),
+        pane: (
+            own.pane.into(),
+            other.as_ref().map(|other| other.pane.into()),
+        ),
+        strips: (
+            own.tabs.into(),
+            other.as_ref().map(|other| other.tabs.into()),
+        ),
+        preview: (own.preview.width > 0).then(|| own.preview.into()),
+        title: own.title.into(),
+        caret_drawn: caret_drawn(parts),
+    }
+}
+
+/// Масштаб интерфейса: масштаб окна, умноженный на размер шрифта из настроек.
+pub(crate) fn scale(parts: &Parts, screen: impl Into<Screen>) -> f32 {
+    screen.into().factor as f32 * parts.layout.split().zoom
+}
+
+/// Части окна при показе панели с клавишами.
+pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout {
+    let screen = screen.into();
+    let (split, scale) = (parts.layout.split(), scale(parts, screen));
+    let shown = parts.texts.at(parts.panes.shown());
+    let blame = match git_facts::authors(&parts.review, shown, &parts.lang) {
+        Some(_) => split.blame_width,
+        None => 0.0,
+    };
+    let share = if previewed(parts) { split.share } else { 0.0 };
+    let layout = paint::layout(
+        screen.width as usize,
+        screen.height as usize,
+        scale,
+        split.panel,
+        split.project,
+        parts.panes.rows().0,
+        blame,
+        share,
+        halves(parts),
+    );
+    // Таблица в предпросмотре стоит отдельным островом.
+    let island = shown.is_some_and(|editor| preview::is_table(editor.buffer().path()));
+    let layout = match island {
+        true => layout.with_island(scale),
+        false => layout,
+    };
+    let grepping = parts.prompt.grepping();
+    let viewer = shown.is_some_and(|editor| !editor.buffer().is_supported()) && !grepping;
+    match viewer {
+        true => layout.with_view_bar(scale),
+        false if !grepping && has_crumbs(parts, parts.panes.active()) => layout.with_crumbs(scale),
+        false => layout,
+    }
+}
+
+/// Части окна при показе другой панели редактора; без неё - `None`.
+pub(crate) fn other_layout(parts: &Parts, screen: impl Into<Screen>) -> Option<paint::Layout> {
+    let halves = halves(parts)?;
+    let other = parts.panes.sides().shown_other()?;
+    let screen = screen.into();
+    let (split, scale) = (parts.layout.split(), scale(parts, screen));
+    let layout = paint::layout(
+        screen.width as usize,
+        screen.height as usize,
+        scale,
+        split.panel,
+        split.project,
+        parts.panes.rows().1,
+        0.0,
+        0.0,
+        Some(paint::PaneSplit {
+            right: !halves.right,
+            ..halves
+        }),
+    );
+    let viewer = (parts.texts.at(parts.panes.get(other)))
+        .is_some_and(|editor| !editor.buffer().is_supported());
+
+    Some(match viewer {
+        true => layout.with_view_bar(scale),
+        false if has_crumbs(parts, other) => layout.with_crumbs(scale),
+        false => layout,
+    })
+}
+
+/// Две панели редактора: доля левой и раскладывается ли правая; `None` - в другой панели нет
+/// открытого текста.
+pub(crate) fn halves(parts: &Parts) -> Option<paint::PaneSplit> {
+    let sides = parts.panes.sides();
+    let other = sides.shown_other()?;
+    parts.texts.at(parts.panes.get(other))?;
+
+    Some(paint::PaneSplit {
+        share: sides.share,
+        right: sides.right(parts.panes.active()),
+    })
+}
+
+/// Справа от редактора - предпросмотр: он включён, показан файл Markdown, таблица или SVG и нет
+/// окошка поиска по проекту.
+pub(crate) fn previewed(parts: &Parts) -> bool {
+    let shown = parts.texts.at(parts.panes.shown());
+
+    parts.viewers.preview_shown()
+        && shown.is_some_and(|editor| preview::has(editor.buffer().path()))
+        && !parts.prompt.grepping()
+}
+
+/// У вкладки `index` хлебные крошки: текст, а готовый сервер его языка отдаёт структуру.
+pub(crate) fn has_crumbs(parts: &Parts, index: usize) -> bool {
+    let Some(editor) = parts.texts.at(parts.panes.get(index)) else {
+        return false;
+    };
+
+    editor.buffer().is_supported()
+        && language(parts, index).is_some_and(|language| parts.lsp.provides_symbols(language))
+}
+
+/// Язык вкладки `index`: включённый в настройках и с текстом не больше его предела.
+pub(crate) fn language(parts: &Parts, index: usize) -> Option<Language> {
+    let buffer = parts.texts[&parts.panes[index]].buffer();
+    let language = Language::of(buffer.path())
+        .filter(|language| parts.config.settings().languages[language.module()]);
+
+    language.filter(|language| buffer.len_bytes() <= language.limit())
+}
+
+/// Рисуется ли курсор текста: показана вкладка с текстом, клавиши не у панели файлов, нет
+/// экрана настроек, а под окошком поиска по проекту - только у предпросмотра с фокусом.
+pub(crate) fn caret_drawn(parts: &Parts) -> bool {
+    let text =
+        (parts.texts.at(parts.panes.shown())).is_some_and(|editor| editor.buffer().is_supported());
+
+    text && !parts.panes.browsing()
+        && !parts.chrome.setup_shown()
+        && (!parts.prompt.grepping() || parts.search.peeking(true))
+}
+
+/// Область текста панели, в которой показана вкладка `tab`, и масштаб; `None` - окна нет или
+/// вкладка не показана.
+pub(crate) fn sheet(parts: &Parts, screen: Option<Screen>, tab: usize) -> Option<(Area, f32)> {
+    let screen = screen?;
+    let area = match tab == parts.panes.active() {
+        true => layout(parts, screen).pane,
+        false if parts.panes.sides().shown_other() == Some(tab) => {
+            other_layout(parts, screen)?.pane
+        }
+        false => return None,
+    };
+
+    Some((area, scale(parts, screen)))
+}
+
+/// Область текста панели с клавишами.
+pub(crate) fn pane(parts: &Parts, screen: impl Into<Screen>) -> Area {
+    layout(parts, screen).pane
+}
+
+/// Число строк текста, целиком помещающихся в область панели с клавишами.
+pub(crate) fn rows(parts: &Parts, screen: impl Into<Screen>) -> usize {
+    let screen = screen.into();
+
+    paint::page(layout(parts, screen).pane.height, scale(parts, screen))
+}
+
+/// Высота области текста в пикселях, включая неполную нижнюю строку: по ней можно кликнуть, и
+/// автопрокрутка с неё не начинается.
+pub(crate) fn text_height(parts: &Parts, screen: impl Into<Screen>) -> f64 {
+    layout(parts, screen).pane.height as f64
+}
+
+/// Высота строки кода в пикселях; окна ещё нет - 20.
+pub(crate) fn line_px(parts: &Parts, screen: Option<Screen>) -> f64 {
+    screen.map_or(20.0, |screen| {
+        paint::line_height(scale(parts, screen)) as f64
+    })
+}
+
+/// Ширина левой панели редактора при масштабе 1 - для подписи у границы.
+pub(crate) fn left_pane_width(parts: &Parts, screen: Screen) -> Option<usize> {
+    let layout = layout(parts, screen);
+    let left = match layout.own.left < layout.other.left {
+        true => layout.own,
+        false => other_layout(parts, screen)?.own,
+    };
+
+    Some((left.width as f32 / scale(parts, screen)).round() as usize)
+}
+
+/// Строк дерева в панели файлов: её высота без шапки (`head` - она есть) и подвала.
+pub(crate) fn tree_page(geometry: &Geometry, head: bool) -> f64 {
+    let scale = geometry.scale as f32;
+    let footer = paint::footer_height(scale);
+    let taken = footer + if head { footer } else { 0 };
+
+    paint::tree_page(geometry.panel.height.saturating_sub(taken), scale)
+}

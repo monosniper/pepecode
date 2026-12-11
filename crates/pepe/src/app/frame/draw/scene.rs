@@ -9,12 +9,11 @@ use super::{GripTip, Scene, Setup};
 use crate::text::{Phrase, Text, t};
 use crate::{
     app::frame::OtherPane,
-    app::{App, PANEL_WIDTH},
+    app::{App, component::Screen},
     chrome::{modal, settings_dialog},
-    editor::{
-        layout::{Screen, layout, other_layout, scale},
-        panes,
-    },
+    editor::panes,
+    frame::derive::{self, layout, other_layout, scale},
+    layout::view::PANEL_WIDTH,
     paint::{self, Zone},
 };
 
@@ -23,9 +22,9 @@ impl App {
     pub(super) fn scene(&mut self, screen: Screen) -> Scene {
         let now = Instant::now();
         // Высоты оформленных докблоков - по ширине области, в которой их вкладка показана.
-        let scale_now = scale(screen, self.split);
-        let width = layout(screen, self.split).pane.width;
-        let other = (other_layout(screen, self.split).map(|parts| parts.pane.width))
+        let scale_now = scale(&self.parts, screen);
+        let width = layout(&self.parts, screen).pane.width;
+        let other = (other_layout(&self.parts, screen).map(|parts| parts.pane.width))
             .zip(self.parts.panes.sides().shown_other());
         self.lay_docs(self.parts.panes.active(), width, scale_now);
         if let Some((width, index)) = other {
@@ -125,7 +124,7 @@ impl App {
         let pill = behind_path.as_deref().and_then(|path| self.info_pill(path));
         let bar_texts = behind_path.as_deref().map(|path| self.bar_texts(path));
         let chosen = self.preview_chosen();
-        let crumbs = (self.split.crumbs)
+        let crumbs = (!self.parts.prompt.grepping())
             .then(|| self.crumbs(self.parts.panes.active()))
             .flatten();
         Scene {
@@ -180,7 +179,7 @@ impl App {
             .and_then(|drag| drag.target);
 
         (target == Some(panes::TabDrop::Split)).then(|| {
-            let pane = layout(screen, self.split).pane;
+            let pane = layout(&self.parts, screen).pane;
             let half = pane.width / 2;
             paint::Area {
                 left: pane.left + half,
@@ -197,10 +196,10 @@ impl App {
         screen: Screen,
     ) -> (Option<(paint::Layout, usize)>, Option<OtherPane>) {
         let len = self.parts.panes.len();
-        let other_parts = other_layout(screen, self.split)
+        let other_parts = other_layout(&self.parts, screen)
             .zip(self.parts.panes.sides().shown_other())
             .filter(|(_, index)| *index < len);
-        let other_scale = scale(screen, self.split);
+        let other_scale = scale(&self.parts, screen);
         let other = other_parts.as_ref().map(|(parts, index)| {
             let path = self.parts.panes[*index].to_owned();
             let frame = self.pdf_frame_of(parts.pane, other_scale);
@@ -209,11 +208,7 @@ impl App {
                 notice: self.notice_of(&path),
                 pill: self.info_pill(&path),
                 bar: self.bar_texts(&path),
-                crumbs: self
-                    .split
-                    .other_crumbs
-                    .then(|| self.crumbs(*index))
-                    .flatten(),
+                crumbs: self.crumbs(*index),
                 bytes: self.parts.disk.bytes(&path),
                 frame,
             }
@@ -232,11 +227,11 @@ impl App {
             _ => None,
         };
         let tip = match grip {
-            Some((true, paint::BorderDrag::Drag)) => self
-                .left_pane_width()
+            Some((true, paint::BorderDrag::Drag)) => crate::app::screen(&self.surface)
+                .and_then(|at| derive::left_pane_width(&self.parts, at))
                 .map(|width| (format!("{width} px"), t(Text::SplitEven).to_owned())),
             Some((false, paint::BorderDrag::Drag)) => Some((
-                format!("{} px", self.split.panel.round()),
+                format!("{} px", self.parts.layout.split().panel.round()),
                 Phrase::SplitTo(PANEL_WIDTH).to_string(),
             )),
             _ => None,

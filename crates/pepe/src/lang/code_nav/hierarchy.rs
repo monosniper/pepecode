@@ -647,7 +647,7 @@ pub(crate) mod tests {
             at(5)
         );
         app.switch_tab(0);
-        app.split.screen = Some(crate::editor::layout::Screen {
+        crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,
             factor: 1.0,

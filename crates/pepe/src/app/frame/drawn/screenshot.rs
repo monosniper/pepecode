@@ -78,7 +78,7 @@ fn screenshot() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = root.canonicalize().unwrap();
     let (mut app, events) = headless();
-    app.split.screen = Some(Screen {
+    crate::app::harness::window(crate::app::component::Screen {
         width: WIDTH,
         height: TALL,
         factor: 1.0,
@@ -86,7 +86,6 @@ fn screenshot() {
     });
     // Проект без сеанса, недавних, git и серверов: только дерево и вкладки.
     app.parts.files.open_project(root.clone());
-    app.split.project = true;
     app.show_panel();
     let dirs: Vec<PathBuf> = UNFOLDED.iter().map(|dir| root.join(dir)).collect();
     app.parts.files.unfold_later(dirs.clone());

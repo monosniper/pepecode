@@ -160,15 +160,30 @@ mod tests {
 
     #[test]
     fn project_switch_keeps_the_width_of_the_shown_panel() {
+        use crate::layout::msg::{LayoutMsg, Sizing};
+
         let (mut app, _events) = crate::app::tests::headless();
+        crate::app::harness::window(crate::app::component::Screen {
+            width: 1280,
+            height: 800,
+            factor: 1.0,
+            maximized: false,
+        });
         let dir = std::env::temp_dir();
         app.switch_project(dir.clone());
-        app.split.panel = 400.0;
+        // Граница у точки 409 окна: панель шириной 400 (зазор у границы - 9).
+        let at = 409.0;
+        app.send(LayoutMsg::Pull {
+            sizing: Sizing::Panel,
+            at,
+        });
+        let panel = |app: &crate::app::App| app.parts.layout.split().panel;
+        assert_eq!(panel(&app), 400.0);
         app.switch_project(dir.clone());
-        assert_eq!(app.split.panel, 400.0);
+        assert_eq!(panel(&app), 400.0);
         app.flip_panel();
         app.switch_project(dir);
-        assert_eq!(app.split.panel, 400.0);
+        assert_eq!(panel(&app), 400.0);
     }
 
     #[test]

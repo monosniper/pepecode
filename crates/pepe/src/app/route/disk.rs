@@ -6,6 +6,7 @@ use pepe_core::{Buffer, Command, Editor, Encoding};
 use pepe_ui::keys::Mods;
 
 use crate::{
+    app::screen,
     app::{App, Event, FileEvent},
     chrome::{
         menu::{Item, Kind, Menu},
@@ -22,6 +23,7 @@ use crate::{
         disk::save,
         disk::save::stamp,
     },
+    frame::derive,
     guard::{AfterSave, Scope},
     keymap::pressed::Pressed,
     paint,
@@ -381,7 +383,7 @@ impl App {
         };
         let at = (
             f64::from(item.rect.left),
-            f64::from(item.rect.top) + self.line_px(),
+            f64::from(item.rect.top) + derive::line_px(&self.parts, screen(&self.surface)),
         );
         self.show_menu(Menu {
             at,

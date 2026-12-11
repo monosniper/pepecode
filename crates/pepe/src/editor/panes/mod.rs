@@ -14,6 +14,7 @@ mod glide;
 pub(crate) mod msg;
 mod sides;
 pub(crate) mod tab_drag;
+mod view;
 
 pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
@@ -34,6 +35,8 @@ pub(crate) struct Panes {
     pub(super) sides: Sides,
     /// Верхний видимый ряд вкладок.
     pub(super) top: usize,
+    /// Число рядов вкладок на экране своей панели и другой, по раскладке последнего кадра.
+    rows: (usize, usize),
     /// Путь пальцев над вкладками, ещё не набравший на ряд.
     pub(super) pending_swipe: f64,
     /// Вкладки во время протяжки: сдвиги соседей и призрак.
@@ -59,6 +62,7 @@ impl Default for Panes {
             active: 0,
             sides: Sides::default(),
             top: 0,
+            rows: (1, 1),
             pending_swipe: 0.0,
             tab_animation: TabDragAnimation::default(),
             drag: None,
@@ -227,6 +231,7 @@ impl Panes {
         let crossed = self.sides.cut.is_some() && self.sides.right(self.active) != right;
         if crossed {
             std::mem::swap(&mut self.top, &mut self.sides.other_top);
+            self.rows = (self.rows.1, self.rows.0);
         }
 
         crossed
@@ -265,8 +270,10 @@ impl Panes {
         (self.active, self.sides.cut) = (0, None);
     }
 
-    /// Верхний ряд полосы своей панели - `top`; `true` - сдвинулся.
-    pub(crate) fn set_top(&mut self, top: usize) -> bool {
+    /// Верхний ряд полосы своей панели - `top`, рядов на экране - `rows`; `true` - верхний ряд
+    /// сдвинулся.
+    pub(crate) fn set_top(&mut self, top: usize, rows: usize) -> bool {
+        self.rows.0 = rows;
         std::mem::replace(&mut self.top, top) != top
     }
 
@@ -507,7 +514,7 @@ mod tests {
                 .shifts
                 .iter()
                 .any(|&shift| shift != (0.0, 0.0));
-            let halves = app.split.halves.map(|halves| halves.right);
+            let halves = crate::frame::derive::halves(&app.parts).map(|halves| halves.right);
             (
                 names(app),
                 app.parts.panes.sides.clone(),
@@ -538,7 +545,7 @@ mod tests {
         assert_eq!(
             (
                 carried.parts.panes.active,
-                carried.split.halves.map(|h| h.right)
+                crate::frame::derive::halves(&carried.parts).map(|h| h.right)
             ),
             (2, Some(true))
         );
@@ -560,20 +567,16 @@ mod tests {
             app.parts.panes.sides.other,
             app.parts.panes.active,
         ) = (Some(3), 5, 1);
-        app.halve();
         // Левая панель прокручена на ряд и в ней два ряда, правая - на два ряда и их три.
-        (app.parts.panes.top, app.split.tab_rows) = (1, 2);
-        (app.parts.panes.sides.other_top, app.split.other_rows) = (2, 3);
+        (app.parts.panes.top, app.parts.panes.sides.other_top) = (1, 2);
+        app.parts.panes.rows = (2, 3);
         // Ряды левой и правой панели: верхний ряд, число рядов, показанная вкладка.
         let sides = |app: &App| {
-            let own = (
-                app.parts.panes.top,
-                app.split.tab_rows,
-                app.parts.panes.active,
-            );
+            let rows = app.parts.panes.rows;
+            let own = (app.parts.panes.top, rows.0, app.parts.panes.active);
             let other = (
                 app.parts.panes.sides.other_top,
-                app.split.other_rows,
+                rows.1,
                 app.parts.panes.sides.other,
             );
             match app.parts.panes.sides.right(app.parts.panes.active) {
@@ -585,7 +588,8 @@ mod tests {
         for right in [true, false, false, true, true] {
             app.focus_pane(Some(right));
             assert_eq!(app.parts.panes.sides.right(app.parts.panes.active), right);
-            assert_eq!(app.split.halves.map(|halves| halves.right), Some(right));
+            let halves = crate::frame::derive::halves(&app.parts);
+            assert_eq!(halves.map(|halves| halves.right), Some(right));
             assert_eq!((names(&app), sides(&app)), before);
         }
     }

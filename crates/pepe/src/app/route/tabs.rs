@@ -6,17 +6,18 @@ use pepe_core::{Buffer, Editor};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
-    app::{App, Event, FileEvent},
+    app::{App, Event, FileEvent, screen},
     chat::chats::Claude,
     chrome::status::BackgroundWork,
     config::settings,
     editor::{
-        layout::{layout, other_layout, scale},
         panes::msg::{Closing, PanesMsg},
         tabs::{Answer, create, read_frame, read_view, tab_row, tab_top},
         texts::msg::TextsMsg,
     },
     files::disk::save::stamp,
+    frame::derive,
+    frame::derive::{layout, other_layout, scale},
     paint,
     search::prompt::PromptKind,
     text::{Text, t},
@@ -217,9 +218,10 @@ impl App {
     /// уходят в другую панель вместе с её рядами вкладок: прокрутка и число рядов каждой панели
     /// остаются при ней, раскладка - сразу по новой панели.
     pub(crate) fn show_tab(&mut self, index: usize) {
-        if self.parts.panes.focus_tab(index) {
-            std::mem::swap(&mut self.split.tab_rows, &mut self.split.other_rows);
-            self.halve();
+        if self.parts.panes.focus_tab(index)
+            && let Some(halves) = derive::halves(&self.parts)
+        {
+            self.painter.side(halves.right);
         }
         // Показанный файл закрывает настройки.
         self.close_setup();
@@ -278,14 +280,14 @@ impl App {
     /// `show` - ещё и настолько, чтобы показанная вкладка была видна. Показанная вкладка другой
     /// панели видна всегда. Возвращает, сдвинулись ли ряды своей панели.
     pub(crate) fn slide_tabs(&mut self, shift: isize, show: bool) -> bool {
-        let Some(window) = self.screen() else {
+        let Some(window) = screen(&self.surface) else {
             return false;
         };
-        let scale = scale(window, self.split);
+        let scale = scale(&self.parts, window);
         let len = self.parts.panes.len();
         let tabs = self.parts.texts.ordered(self.parts.panes.tabs());
         // Ширина полосы вкладок от числа их рядов не зависит.
-        if let Some(other) = other_layout(window, self.split) {
+        if let Some(other) = other_layout(&self.parts, window) {
             let panes = self.parts.panes.sides();
             let span = panes.span(!panes.right(self.parts.panes.active()), len);
             let shown = panes.other.saturating_sub(span.start);
@@ -298,10 +300,9 @@ impl App {
             );
             let page = rows.min(paint::TAB_ROWS);
             let top = tab_top(self.parts.panes.sides().other_top, 0, rows, page, row);
-            self.parts.panes.set_other_top(top);
-            self.split.other_rows = page;
+            self.parts.panes.set_other_top(top, page);
         }
-        let width = layout(window, self.split).tabs.width;
+        let width = layout(&self.parts, window).tabs.width;
         let own = self.parts.panes.sides().own(self.parts.panes.active(), len);
         let shown = self.parts.panes.active().saturating_sub(own.start);
         let (rows, row) = tab_row(&mut self.painter, scale, &tabs[own], width, shown);
@@ -313,9 +314,8 @@ impl App {
             page,
             row.filter(|_| show),
         );
-        self.split.tab_rows = page;
 
-        self.parts.panes.set_top(top)
+        self.parts.panes.set_top(top, page)
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.

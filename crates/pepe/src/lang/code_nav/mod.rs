@@ -402,10 +402,11 @@ mod tests {
         let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
         let root = app.parts.files.tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
-        app.split.panel = 0.0;
+        assert_eq!(app.parts.layout.split().panel, 0.0);
         app.follow_link();
         let bots = root.join("Crm/Bots");
-        assert!(app.split.panel > 0.0 && app.parts.lang.defs.nav_hint.is_none());
+        let panel = app.parts.layout.split().panel;
+        assert!(panel > 0.0 && app.parts.lang.defs.nav_hint.is_none());
         assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
         // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
         assert!(!app.parts.panes.browsing() && app.parts.files.found() == Some(bots.as_path()));

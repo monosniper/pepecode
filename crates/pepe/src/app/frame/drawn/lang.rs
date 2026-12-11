@@ -32,7 +32,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     assert!(drawn::text(&list, &hint).is_some());
     // Над строкой курсора: строку набора и список дополнения под ней подсказка не закрывает.
     let tip = hit(&app, Target::Signature);
-    let pane = layout(screen(&app), app.split).pane;
+    let pane = layout(&app.parts, screen(&app)).pane;
     let line_bottom = pane.top as f64 + app.spot(at).unwrap().1;
     let line_top = line_bottom - paint::line_height(1.0) as f64;
     assert!(f64::from(tip.bottom) <= line_top && tip.bottom > 0.0);
@@ -79,7 +79,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
     };
     app.apply_silently(place, crate::editor::commands::ScrollAfter::Stay);
     let (_, list) = frame(&mut app);
-    let parts = layout(screen(&app), app.split);
+    let parts = layout(&app.parts, screen(&app));
     let (strip, pane) = (Place::from(parts.bar), Place::from(parts.pane));
     assert!(pane.bottom <= strip.top, "полоса под текстом");
     assert!(

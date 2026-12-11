@@ -97,7 +97,6 @@ mod tests {
     use winit::dpi::PhysicalPosition;
 
     use crate::app::{App, tests::with_tab};
-    use crate::editor::layout::Screen;
     use crate::infra::clipboard::{Clipboard, Request};
     use crate::paint::drawn::{self, Drawn, Kind, Place};
     use crate::viewers::preview::Preview;
@@ -108,7 +107,7 @@ mod tests {
     /// Вкладка `TEXT` с разобранным предпросмотром, кадр нарисован.
     fn shown() -> App {
         let (mut app, _events) = with_tab("select.md", TEXT);
-        app.split.screen = Some(Screen {
+        crate::app::harness::window(crate::app::component::Screen {
             width: 1600,
             height: 900,
             factor: 1.0,

@@ -148,7 +148,7 @@ mod tests {
     fn usages_asked_again_come_at_once_from_the_cache_and_fresh_ones_keep_the_pick() {
         let text = "<?php\nfunction f() {}\nf();\nf();\nf();\n";
         let (mut app, events) = crate::app::tests::with_tab("a.php", text);
-        app.split.screen = Some(crate::editor::layout::Screen {
+        crate::app::harness::window(crate::app::component::Screen {
             width: 1000,
             height: 700,
             factor: 1.0,

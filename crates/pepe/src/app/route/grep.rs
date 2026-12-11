@@ -11,9 +11,11 @@ use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::{
+    app::screen,
     app::{App, Event, SearchEvent},
     chrome::status::BackgroundWork,
     editor::{commands::ScrollAfter, texts::msg::TextsMsg},
+    frame::derive,
     infra::answers,
     keymap::pressed::Pressed,
     paint::{Target, Zone},
@@ -341,7 +343,11 @@ impl App {
         if !self.parts.prompt.grepping() {
             return None;
         }
-        let (area, scale) = self.pane_frame()?;
+        let (area, scale) = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        )?;
         let crate::paint::Area { width, height, .. } = self.painter.peek_area(scale, area)?;
 
         Some(((height / crate::paint::line_height(scale)).max(1), width))
@@ -349,7 +355,11 @@ impl App {
 
     /// Сколько строк текста видно в предпросмотре.
     pub(crate) fn peek_rows(&mut self) -> usize {
-        let Some((area, scale)) = self.pane_frame() else {
+        let Some((area, scale)) = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        ) else {
             return 1;
         };
 
@@ -360,7 +370,11 @@ impl App {
 
     /// Сколько строк списка видно в окошке.
     pub(crate) fn finder_page(&mut self) -> usize {
-        let Some((area, scale)) = self.pane_frame() else {
+        let Some((area, scale)) = derive::sheet(
+            &self.parts,
+            screen(&self.surface),
+            self.parts.panes.active(),
+        ) else {
             return 1;
         };
 
@@ -373,7 +387,12 @@ impl App {
     /// Место в тексте предпросмотра под указателем (граница символов) и символ под ним.
     pub(crate) fn peek_spot(&mut self) -> (Option<Cursor>, Option<Cursor>) {
         let mut found = || {
-            let scale = self.pane_frame()?.1;
+            let scale = derive::sheet(
+                &self.parts,
+                screen(&self.surface),
+                self.parts.panes.active(),
+            )?
+            .1;
             let peek = self.painter.hits().find(Target::Peek)?.rect;
             let editor = self.parts.texts.at(self.parts.panes.shown())?;
             let (x, y) = (

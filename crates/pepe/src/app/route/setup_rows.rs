@@ -35,7 +35,6 @@ impl App {
         if self.parts.chrome.setup().shown.is_some() {
             self.parts.chrome.card_styles(after);
         }
-        self.split.zoom = after.zoom;
         // Модуль со сменённой командой сервера готовит её заново.
         let forgotten = before.servers != after.servers;
         self.parts

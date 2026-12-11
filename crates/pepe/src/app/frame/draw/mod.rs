@@ -5,9 +5,10 @@ use std::{num::NonZeroU32, ops::Range, sync::Arc};
 
 use super::OtherPane;
 use crate::{
+    app::screen,
     app::{App, Outcome},
     chrome::{modal, status},
-    editor::layout::{layout, scale},
+    frame::derive::{layout, scale},
     paint::{self, Canvas, Painter},
     viewers::pdf_viewer::Frame,
 };
@@ -116,14 +117,14 @@ type Setup = (
 impl App {
     /// Рисует кадр в окно, а с `memory` - в память.
     pub(super) fn compose(&mut self, memory: Option<&mut Vec<u32>>) -> Outcome {
-        let Some(screen) = self.screen() else {
+        let Some(screen) = screen(&self.surface) else {
             return Ok(());
         };
         let scene = self.scene(screen);
         let (maximized, scale, layout) = (
             screen.maximized,
-            scale(screen, self.split),
-            layout(screen, self.split),
+            scale(&self.parts, screen),
+            layout(&self.parts, screen),
         );
         let (Some(width), Some(height)) = (
             NonZeroU32::new(screen.width),

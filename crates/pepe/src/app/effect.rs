@@ -19,6 +19,7 @@ use super::{App, Event, Msg, Part, Proxy};
 use crate::{
     config::{msg::SettingsDiff, settings::Settings},
     editor::texts::msg::Placement,
+    layout::msg::Split,
     search::prompt::Hit,
     search::prompt::PromptKind,
     vcs::git::Blames,
@@ -73,12 +74,14 @@ pub(crate) enum Fact {
         dir_still_open: bool,
         placement: Option<Placement>,
     },
+    /// Открыт проект с этим корнем.
+    #[expect(dead_code, reason = "корень читают получатели ProjectOpened (Т14а)")]
+    ProjectOpened(PathBuf),
     /// Действуют настройки: что в них сменилось против прежних.
-    #[expect(
-        dead_code,
-        reason = "настройки и разницу читают получатели Configured (Т15б)"
-    )]
     Configured(Arc<Settings>, SettingsDiff),
+    /// Сменилась хранимая раскладка окна.
+    #[expect(dead_code, reason = "раскладку читают получатели Laid (Т17б)")]
+    Laid(Split),
     /// Компонент запаниковал и сброшен: обязательства перед ним снимаются, билеты к нему
     /// забываются.
     Reset(Part),

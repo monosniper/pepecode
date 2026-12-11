@@ -4,7 +4,6 @@
 use winit::window::Window;
 
 use crate::config::settings;
-use crate::editor::layout::{Split, scale};
 use crate::paint;
 use crate::text::{Text, t};
 
@@ -90,9 +89,9 @@ pub(crate) struct Setup {
     pub(crate) keys: keys::KeysTab,
 }
 
-/// Место модалки настроек в окне `window` и масштаб.
-pub(crate) fn form_frame(window: &Window, split: Split) -> (paint::Area, f32) {
-    let (size, scale) = (window.inner_size(), scale(window, split));
+/// Место модалки настроек в окне `window` при масштабе `scale` и масштаб.
+pub(crate) fn form_frame(window: &Window, scale: f32) -> (paint::Area, f32) {
+    let size = window.inner_size();
     let window = (size.width as usize, size.height as usize);
 
     (paint::form_area(window, scale), scale)
