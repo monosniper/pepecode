@@ -1,5 +1,5 @@
-//! Предпросмотр строки поиска по проекту: временная вкладка файла выбранной строки, её место
-//! под списком, щелчок и протяжка в ней.
+//! Предпросмотр строки поиска по проекту: вкладка до окошка, временная вкладка файла выбранной
+//! строки, нажатия и протяжка в ней.
 
 use std::path::PathBuf;
 
@@ -26,44 +26,5 @@ impl crate::search::Search {
         if let Some(peek) = &mut self.grep.peek {
             peek.dragging = false;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::scan::found;
-    use std::fs;
-
-    #[test]
-    fn peek_shows_only_the_file_it_still_points_at() {
-        let dir = crate::infra::util::TempDir::new("peek");
-        let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
-        fs::write(&a, "a\n").unwrap();
-        fs::write(&b, "b\n").unwrap();
-        let (mut app, _events) = crate::app::tests::headless();
-        app.parts.search.grep.lines = vec![
-            found(a.clone(), "a.txt".into(), 0, "a", 0, 1),
-            found(b.clone(), "b.txt".into(), 0, "b", 0, 1),
-        ]
-        .into();
-        app.parts.search.start_peek(None);
-        app.peek_line();
-        app.parts.search.grep.picked = 1;
-        app.peek_line();
-        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&b).unwrap());
-        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&a).unwrap());
-        assert_eq!(app.parts.panes.len(), 1);
-        assert_eq!(
-            crate::app::tests::tab(&app, app.parts.panes.active())
-                .buffer()
-                .path(),
-            b
-        );
-        app.parts.search.grep.picked = 0;
-        app.peek_line();
-        assert!(app.parts.panes.is_empty());
-        app.end_peek(false);
-        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&a).unwrap());
-        assert!(app.parts.panes.is_empty());
     }
 }

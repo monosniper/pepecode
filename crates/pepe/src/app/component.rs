@@ -309,7 +309,7 @@ type Around = (
 
 /// Окружение доставки: снимок и мерка прошлого кадра.
 fn cx((now, screen, settings, root, split, geometry): Around, painter: &mut Painter) -> Cx<'_> {
-    let measure = Measure(painter);
+    let measure = Measure(painter, (geometry.pane.0, geometry.scale as f32));
     Cx {
         now,
         screen,

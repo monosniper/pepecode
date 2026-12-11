@@ -147,7 +147,7 @@ impl Painter {
         );
         let body = field_top + size(FIELD_BAND, scale) as i32;
         let foot = size(FOOT, scale);
-        let bottom = top + (height - foot) as i32;
+        let bottom = top + height.saturating_sub(foot) as i32;
         let body_height = grep_body(scale, area.height);
         // На узком окне список - две пятых ширины.
         let list_width = (LIST_WIDTH * scale).min(width * 0.4).max(0.0);
@@ -517,5 +517,24 @@ impl Painter {
         self.swap_peek();
 
         found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::paint::{Area, Painter};
+
+    #[test]
+    fn peek_area_of_a_pane_lower_than_the_window_is_none() {
+        let mut painter = Painter::new();
+        for height in [0, 1, 20, 60] {
+            let area = Area {
+                left: 0,
+                top: 0,
+                width: 800,
+                height,
+            };
+            assert!(painter.peek_area(1.0, area).is_none(), "{height}");
+        }
     }
 }

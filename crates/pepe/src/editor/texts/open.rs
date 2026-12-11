@@ -10,7 +10,7 @@ use std::{
 use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use crate::app::ask::Never;
-use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::app::{Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::busy::msg::BackgroundWork;
 use crate::chrome::busy::msg::BusyMsg;
 use crate::chrome::notice::msg::NoticeMsg;
@@ -150,16 +150,6 @@ impl Texts {
             record: !how.skip_history,
             settled: self.opening.is_empty(),
         });
-        self.opened(path, fx);
-    }
-
-    /// Мост к получателю `Opened`, чья задача позже: открытый текст - предпросмотру поиска.
-    fn opened(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
-        // мост: Т11в
-        fx.legacy("предпросмотр поиска", move |app| {
-            app.parts.search.loaded(&path);
-            app.place_peek();
-        });
     }
 
     /// Файл `path` не открылся: `OpenFailed`, ошибка - в строку статуса.
@@ -231,16 +221,28 @@ impl Texts {
         }
     }
 
-    /// Открытие предпросмотра поиска с путём `under` или под ним отменено.
-    fn drop_peek(&mut self, under: &Path, fx: &mut Fx<Self>) {
+    /// Открытие предпросмотра поиска с путём `under` или под ним (`None` - любое) отменено.
+    fn drop_peek(&mut self, under: Option<&Path>, fx: &mut Fx<Self>) {
         let before = self.opening.len();
-        (self.opening).retain(|path, opening| !(opening.how.peek && path.starts_with(under)));
+        let dropped = |path: &Path| under.is_none_or(|under| path.starts_with(under));
+        (self.opening).retain(|path, opening| !(opening.how.peek && dropped(path)));
         for _ in self.opening.len()..before {
             fx.to(BusyMsg::End {
                 work: BackgroundWork::Opening,
                 by: fx.by(),
             });
         }
+    }
+
+    /// Сброшен `Search`: текст, открытый предпросмотром поиска, без правок закрывается, с правками
+    /// остаётся обычным; открытия предпросмотра отменяются.
+    fn drop_search_peek(&mut self, fx: &mut Fx<Self>) {
+        if let Some(path) = self.peek.take()
+            && self.get(&path).is_some_and(|editor| !editor.is_dirty())
+        {
+            self.close(&path, fx);
+        }
+        self.drop_peek(None, fx);
     }
 
     /// Переход к месту показанного текста `path` номера `revision`.
@@ -463,7 +465,7 @@ impl crate::app::Component for Texts {
                 for path in &clean {
                     self.close(path, fx);
                 }
-                self.drop_peek(&under, fx);
+                self.drop_peek(Some(&under), fx);
             }
             TextsMsg::Exchange(exchange) => self.exchange(exchange, cx, fx),
             TextsMsg::Wrap => self.flip_wrap(cx, fx),
@@ -482,11 +484,14 @@ impl crate::app::Component for Texts {
                 self.covered = *covered;
                 self.shown_changed(path, other, cx, fx);
             }
-            Fact::Frame => self.lay(cx, fx),
+            Fact::Frame => self.lay(cx),
             Fact::ProjectClosing => self.close_all(fx),
             Fact::Reset(part) => {
                 self.held.retain(|_, by| !by.is(*part));
                 self.asked.forget(*part);
+                if *part == Part::Search {
+                    self.drop_search_peek(fx);
+                }
             }
             _ => {}
         }

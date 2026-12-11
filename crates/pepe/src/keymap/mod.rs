@@ -249,20 +249,6 @@ fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) 
     true
 }
 
-/// Правка показанного текста в области предпросмотра поиска по проекту (старый путь).
-fn peek(
-    command: pepe_core::Command,
-    scroll: crate::editor::texts::msg::ScrollAfter,
-    fx: &mut Fx<Keymap>,
-) -> bool {
-    // мост: Т11в
-    fx.legacy("правка предпросмотра", move |app| {
-        app.edit_shown(command, scroll)
-    });
-
-    true
-}
-
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
 /// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
 /// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
@@ -289,6 +275,19 @@ const LAYERS: [(Layer, Context, bool); 22] = [
     (Layer::Carets, Context::Editor, true),
     (Layer::Search, Context::Editor, true),
     (Layer::Editor, Context::Editor, true),
+];
+
+/// Клавиши окошка поиска по проекту у `Search` (`SearchMsg::Line`): шаг по списку и страница
+/// предпросмотра.
+const PEEK: [Act; 8] = [
+    Act::ListUp,
+    Act::ListDown,
+    Act::ListPageUp,
+    Act::ListPageDown,
+    Act::CaretPageUp,
+    Act::CaretPageDown,
+    Act::CaretPageUpSelect,
+    Act::CaretPageDownSelect,
 ];
 
 /// Правка текста: её не делают поверх экрана настроек, дерева и открытия.

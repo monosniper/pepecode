@@ -37,10 +37,12 @@ impl Texts {
     ) {
         let (path, room) = match on {
             On::Shown => (self.shown.clone(), None),
-            On::Peek { page, width } => {
+            On::Peek => {
                 let scale = cx.geometry.scale as f32;
-                let room = (scale, width, page, cx.measure.cell_width(scale));
-                (self.shown.clone(), Some(room))
+                let (page, width) = cx.measure.peek_area();
+                let room =
+                    (page > 0).then(|| (scale, width as usize, page, cx.measure.cell_width(scale)));
+                (self.shown.clone(), room)
             }
             On::At { path, revision } => {
                 let now = self.get(&path).map(|editor| editor.buffer().revision());
