@@ -10,6 +10,7 @@ use crate::{
         Kind, Menu,
         places::{PLACE_LISTS, place_rows, read_lines},
     },
+    editor::texts::msg::{Aim, How, TextsMsg},
     frame::derive::scale,
     lsp::language_servers::{Places, Spot},
     paint,
@@ -115,11 +116,12 @@ impl App {
         Some((x, y))
     }
 
-    /// Скрывает или возвращает в списке использований места вида `bit` (`USAGES`); выбор
-    /// помнится до закрытия редактора.
-    pub(crate) fn toggle_usage(&mut self, bit: usize) {
-        if self.parts.popup.toggle_usage(bit) {
-            self.redraw();
-        }
+    /// Место `place` файла `path`, выбранное в списке мест, открывается; `aside` - в соседней
+    /// панели.
+    pub(crate) fn open_place(&mut self, path: PathBuf, place: Cursor, aside: bool) {
+        self.acted();
+        let how = How::jump(self.records(), aside);
+        let at = Some(Aim::center(place, true));
+        self.send(TextsMsg::Open { path, at, how });
     }
 }

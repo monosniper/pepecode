@@ -1,6 +1,6 @@
 //! Сообщения `Popup` (всплывающий список) и ответы окошек и меню спросившему.
 
-use pepe_ui::keys::{Act, Context};
+use pepe_ui::keys::{Act, Context, Stroke};
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::chrome::popup::Popup;
@@ -20,12 +20,31 @@ pub(crate) enum PopupMsg {
     Offer {
         menu: MenuView,
         acts: Vec<Act>,
+        /// Переключатели из `acts`, которые включены: пункт - выключить.
+        on: Vec<Act>,
         context: Context,
     },
     /// Строки открытого меню вопроса `ticket`; меню другого вопроса или закрытое - ничего.
     Reload { ticket: Ticket, items: Vec<Item> },
+    /// Клавиша при открытом списке (слой `Menu`).
+    Key(MenuKey),
+    /// Нажатие на открытом списке у места `spot`; `aside` - с Shift: в соседнюю панель.
+    Press { spot: paint::PopupSpot, aside: bool },
     /// Меню снято без выбора; спросившему - `Dismissed`.
     Close,
+}
+
+/// Клавиша открытого списка: действие раскладки, сочетание и набранный текст.
+#[derive(Debug)]
+pub(crate) struct MenuKey {
+    pub(crate) act: Option<Act>,
+    /// Сочетание: цифра в списке использований - вид мест.
+    pub(crate) stroke: Option<Stroke>,
+    pub(crate) text: Option<String>,
+    pub(crate) repeat: bool,
+    /// Зажаты Ctrl или Alt.
+    pub(crate) held: bool,
+    pub(crate) shift: bool,
 }
 
 /// Где и как встаёт меню.

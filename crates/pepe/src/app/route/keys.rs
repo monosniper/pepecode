@@ -32,8 +32,6 @@ impl App {
             Some(Layer::Completion) => self.completion_key(&press),
             // мост: Т19б
             Some(Layer::Modal) => self.modal_key(&press),
-            // мост: Т19в
-            Some(Layer::Menu) => self.menu_key(&press),
             // мост: Т4б
             Some(Layer::Question) => self.question_key(&press),
             // мост: Т11в

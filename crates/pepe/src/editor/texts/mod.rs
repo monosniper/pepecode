@@ -435,9 +435,14 @@ impl Texts {
             over_window: false,
             tall: false,
         };
+        let on = match self.wraps(&path, cx.settings.wrap) {
+            true => vec![Act::ViewWrap],
+            false => Vec::new(),
+        };
         fx.to(PopupMsg::Offer {
             menu,
             acts: acts.collect(),
+            on,
             context: Context::Editor,
         });
     }
