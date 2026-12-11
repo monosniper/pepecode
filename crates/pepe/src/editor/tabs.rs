@@ -13,35 +13,13 @@ use pepe_core::Editor;
 use crate::{app::Event, editor::commands::reveal, viewers::ViewKind};
 use crate::{paint, viewers::picture};
 
-/// Вид файла `path` вместо текста: картинка приходит раньше вкладки (вкладка встаёт уже с ней),
-/// у архива - список содержимого, у PDF - документ.
+/// Картинка файла `path` вместо текста; PDF и архив читает `Viewers` своими потоками.
 pub(crate) fn read_view(path: &Path, proxy: &crate::app::Proxy) {
-    match ViewKind::of(path) {
-        ViewKind::Picture => {
-            let _ = proxy.send_event(Event::View(ViewEvent::PictureDecoded(
-                path.to_owned(),
-                picture::open(path),
-            )));
-        }
-        ViewKind::Archive(format) => {
-            let _ = proxy.send_event(Event::View(ViewEvent::ArchiveOpened(
-                path.to_owned(),
-                format,
-            )));
-            let (path, proxy) = (path.to_owned(), proxy.clone());
-            proxy.spawn(move || {
-                let listing = crate::viewers::archive::list(&path, format);
-                let target = crate::viewers::archive::target_name(&path);
-                Event::View(ViewEvent::ArchiveListed(path, listing, target))
-            });
-        }
-        ViewKind::Pdf => {
-            let pages =
-                proxy.map(|(path, job, page)| Event::View(ViewEvent::PdfPage(path, job, page)));
-            let opened = crate::viewers::pdf::open(path, pages);
-            let _ = proxy.send_event(Event::View(ViewEvent::PdfOpened(path.to_owned(), opened)));
-        }
-        ViewKind::Video | ViewKind::Text => {}
+    if ViewKind::of(path) == ViewKind::Picture {
+        let _ = proxy.send_event(Event::View(ViewEvent::PictureDecoded(
+            path.to_owned(),
+            picture::open(path),
+        )));
     }
 }
 

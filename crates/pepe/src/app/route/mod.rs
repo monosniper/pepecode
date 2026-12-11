@@ -118,36 +118,13 @@ impl App {
         }
     }
 
-    /// Событие просмотрщиков: картинки, видео, PDF, архивы.
+    /// Событие просмотрщиков старого пути: картинки, видео.
     pub(crate) fn on_view(&mut self, event: ViewEvent) {
         match event {
             ViewEvent::PictureDecoded(path, pictured) => self.within(
                 |parts| &mut parts.viewers,
                 |viewers, fx| fx.report(viewers.picture_decoded(path, pictured)),
             ),
-            ViewEvent::PdfOpened(path, opened) => self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| fx.report(viewers.pdf_opened(path, opened)),
-            ),
-            ViewEvent::PdfPage(path, job, picture) => self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| {
-                    if viewers.pdf_page(&path, job, picture) {
-                        fx.redraw();
-                    }
-                },
-            ),
-            ViewEvent::ArchiveOpened(path, format) => self.within(
-                |parts| &mut parts.viewers,
-                |viewers, fx| {
-                    viewers.archive_opened(path, format);
-                    fx.redraw();
-                },
-            ),
-            ViewEvent::ArchiveListed(path, listing, target) => {
-                self.archive_listed(path, listing, target);
-            }
-            ViewEvent::Unpacked(path, done, next) => self.unpacked(path, done, next),
             ViewEvent::Video(path, frame, info) => self.video(path, frame, info),
         }
     }

@@ -10,7 +10,8 @@ use std::{
 use crate::{
     editor::scroll::List,
     viewers::{
-        pdf::{self, Document, Job},
+        msg::Job,
+        pdf::{self, Document},
         picture::Picture,
     },
 };
@@ -153,7 +154,7 @@ impl PdfView {
     /// Поток рисует только нужное экрану сейчас (`wanted`); просьба о ненужном забывается и,
     /// когда страница снова понадобится, уходит заново.
     pub(crate) fn request(&mut self, wanted: HashSet<Job>) {
-        self.document.want(wanted.clone());
+        self.document.pager.want(wanted.clone());
         self.asked.retain(|job| wanted.contains(job));
         for job in wanted {
             let ready = match job.thumb {
@@ -161,7 +162,7 @@ impl PdfView {
                 false => (self.drawn.get(&job.page)).is_some_and(|(drawn, _)| *drawn == job.width),
             };
             if !ready && self.asked.insert(job) {
-                self.document.ask(job);
+                self.document.pager.ask(job);
             }
         }
     }

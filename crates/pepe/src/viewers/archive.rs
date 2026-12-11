@@ -13,6 +13,7 @@ use std::{
 
 use crate::infra::process;
 use crate::text::{Phrase, Text, t};
+use crate::viewers::msg::{Format, Listing};
 
 /// Срок распаковки системной программой.
 const UNPACK: Duration = Duration::from_secs(600);
@@ -30,18 +31,6 @@ const FREE: u64 = 256 << 20;
 /// Предел служебной записи tar (длинное имя, заголовок pax), байт: она читается в память.
 const HEADER: u64 = 1 << 20;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Format {
-    Zip,
-    Tar,
-    TarGz,
-    /// tar, сжатый xz, bzip2 или zstd: через системный `tar`.
-    TarOther,
-    Gz,
-    SevenZ,
-    Rar,
-}
-
 impl Format {
     pub fn name(self) -> &'static str {
         match self {
@@ -54,15 +43,6 @@ impl Format {
             Self::Rar => "RAR",
         }
     }
-}
-
-/// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
-#[derive(Debug)]
-pub struct Listing {
-    /// Путь файла в архиве и подпись его размера.
-    pub entries: Vec<(String, String)>,
-    pub count: usize,
-    pub size: u64,
 }
 
 /// Программа, распаковывающая сжатый tar `path` по его расширению.

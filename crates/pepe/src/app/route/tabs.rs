@@ -40,6 +40,13 @@ impl App {
     /// Файл вкладки картинки, видео, PDF или архива `path` изменился на диске: вид читается
     /// заново тем же путём, что при открытии.
     pub(crate) fn reread_view(&mut self, path: PathBuf) {
+        if matches!(ViewKind::of(&path), ViewKind::Pdf | ViewKind::Archive(_)) {
+            let again = path.clone();
+            self.within(
+                |parts| &mut parts.viewers,
+                |viewers, fx| viewers.read(again, fx),
+            );
+        }
         let video = ViewKind::of(&path) == ViewKind::Video;
         if video {
             self.begin(BackgroundWork::ReadingVideoFrame);

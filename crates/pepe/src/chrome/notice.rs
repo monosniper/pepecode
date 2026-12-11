@@ -42,6 +42,7 @@ impl crate::app::Component for Notice {
         match msg {
             NoticeMsg::Show(text) => self.show(text, Tone::Plain),
             NoticeMsg::Fail(text) => self.show(text, Tone::Error),
+            NoticeMsg::Done(text) => self.show(text, Tone::Done),
             NoticeMsg::Clear if self.clear() => {}
             NoticeMsg::Clear => return,
         }
