@@ -130,7 +130,7 @@ const MODULES: &[(&str, &str)] = &[
 const TRANSLATED: &[&str] = &[
     "Texts", "Panes", "History", "Guard", "Layout", "Config", "Files", "Keymap", "Popup", "Search",
     "Disk", "Talk", "Need", "Hints", "Vcs", "FileOps", "Notice", "Busy", "Diag", "Nav", "Board",
-    "Viewers", "Servers", "Prompt",
+    "Viewers", "Servers", "Prompt", "Session",
 ];
 
 /// Тип заморозки -> файл его объявления (от `crates/pepe/src`). `Part` и `Answer` генерирует
@@ -237,7 +237,7 @@ const DONE: &[&str] = &[
     "Т0", "Р1", "Т1а", "Т1д", "Т1е", "Т1б", "Т1г", "Т1ж", "Т1в", "Т15а", "Т17а", "Т2а", "Т2б", "Т3а",
     "Т3б", "Т20а", "Т19а", "Т19в", "Т16а", "Т11а", "Т19б", "Т16б", "Т24а", "Т4а", "Т12б", "Т7б", "Т9а", "Т4б", "Т17б",
     "Т13", "Т6а", "Т9в", "Т18а", "Т11б", "Т10", "Т8", "Т5", "Т12а", "Т18б", "Т16в", "Т24б", "Т7а",
-    "Т12в", "Т14а", "Т20б",
+    "Т12в", "Т14а", "Т20б", "Т14б",
 ];
 
 /// Компоненты с приватным полем в `Parts` (К15), растёт по задачам.
@@ -491,6 +491,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "Prompt::hits_moved crates/pepe/src/app/route/file_ops.rs", 1),
     ("К6", "Prompt::press_field crates/pepe/src/app/route/edit.rs", 1),
     ("К6", "Prompt::pull_field crates/pepe/src/app/route/edit.rs", 1),
+    ("К6", "Session::places_moved crates/pepe/src/app/route/file_ops.rs", 1),
     ("К6", "Search::end_peek crates/pepe/src/app/route/grep.rs", 1),
     ("К6", "Search::loaded crates/pepe/src/editor/texts/open.rs", 1),
     ("К6", "Search::peek_at crates/pepe/src/app/route/grep.rs", 1),
