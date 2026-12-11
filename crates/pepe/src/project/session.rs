@@ -470,18 +470,18 @@ mod tests {
         let (mut app, _events) = crate::app::tests::with_tab("kept wrap.txt", "x");
         app.parts.files.open_project(PathBuf::from("/p"));
         app.parts.session.session_read = true;
-        app.toggle_wrap();
+        crate::app::tests::press(&mut app, "Alt+Z");
         let (_, kept) = app.session_state().expect("сеанс проекта");
         let path = app.parts.panes[0].to_owned();
         let read = wraps(&kept);
         assert_eq!(read, [(path.clone(), true)]);
-        app.toggle_wrap();
+        crate::app::tests::press(&mut app, "Alt+Z");
         app.parts.texts.resume_wraps(read);
-        assert!(app.shown_wraps());
+        assert!(crate::frame::derive::wrapped(&app.parts));
         // Выключенный у вкладки перенос не включает и настройка.
-        app.toggle_wrap();
+        crate::app::tests::press(&mut app, "Alt+Z");
         app.parts.config.tune(|settings| settings.wrap = true);
-        assert!(!app.shown_wraps());
+        assert!(!crate::frame::derive::wrapped(&app.parts));
         let (_, kept) = app.session_state().expect("сеанс проекта");
         assert_eq!(wraps(&kept), [(path, false)]);
     }

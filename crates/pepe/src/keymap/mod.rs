@@ -201,6 +201,30 @@ fn typed(press: &Press) -> PromptKey {
     }
 }
 
+/// Старый путь владельца слоя `layer` (`None` - сочетания окна); он же отдаёт нажатие слоям
+/// `below`, если оно не его.
+fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
+    let press = press.clone();
+    // мост: Т21б
+    fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
+
+    true
+}
+
+/// Правка показанного текста в области предпросмотра поиска по проекту (старый путь).
+fn peek(
+    command: pepe_core::Command,
+    scroll: crate::editor::texts::msg::ScrollAfter,
+    fx: &mut Fx<Keymap>,
+) -> bool {
+    // мост: Т11в
+    fx.legacy("правка предпросмотра", move |app| {
+        app.edit_shown(command, scroll)
+    });
+
+    true
+}
+
 /// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
 /// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
 /// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).

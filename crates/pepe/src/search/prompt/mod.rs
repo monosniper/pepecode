@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 
-use crate::app::ask::{Asker, Ticket};
+use crate::app::ask::{Asker, Pending, Ticket};
 use crate::app::{Fx, Part};
 use crate::editor::input_field::Field;
 use crate::editor::scroll::{List, WheelInput};
@@ -107,6 +107,8 @@ pub(crate) struct Prompt {
     pub(super) listing: bool,
     /// Номер следующей открытой строки ввода.
     next: u64,
+    /// Вопросы `Board`: копия из поля строки `id` (`cut` - вырезание) или вставка в него.
+    clips: Pending<keys::Clip>,
 }
 
 impl Prompt {
@@ -327,6 +329,7 @@ impl crate::app::Component for Prompt {
         fx: &mut crate::app::Fx<Self>,
     ) {
         if let crate::app::Fact::Reset(part) = fact {
+            self.clips.forget(*part);
             self.forget_asker(*part, fx);
         }
     }
@@ -343,8 +346,8 @@ impl crate::app::Component for Prompt {
             .fold(Layers::default(), |all, (_, layer)| all.with(layer))
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
+    fn waits_on(&self, part: crate::app::Part) -> bool {
+        self.clips.waits_on(part)
     }
 
     fn replay(&self, _: &mut crate::app::Fx<Self>) {}
@@ -355,9 +358,11 @@ impl crate::app::Component for Prompt {
 
     fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {}
 
-    /// Строка ввода закрывается без ответа; список в панели остаётся.
+    /// Строка ввода закрывается без ответа, вопросы `Board` забываются; список в панели
+    /// остаётся.
     fn reset_after_panic(&mut self) {
         self.line = None;
+        self.clips = Pending::default();
     }
 }
 
@@ -424,6 +429,7 @@ impl Prompt {
                 }
                 self.retyped(fx);
             }
+            PromptMsg::Answered(ticket, answer) => return self.clipped(ticket, answer, fx),
         }
         fx.redraw();
     }

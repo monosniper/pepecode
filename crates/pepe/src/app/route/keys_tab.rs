@@ -1,16 +1,15 @@
 //! Маршрутизация к вкладке "Клавиши" экрана настроек: нажатие и щелчок - команде `Chrome`,
-//! её шаг - записи файла настроек, окошку, буферу обмена, прокрутке.
+//! её шаг - записи файла настроек, окошку, прокрутке.
 
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::{
-    app::{App, PasteTarget, command},
+    app::{App, command},
     chrome::{
         keys_commands::KeysStep,
         modal::{self, RESET_KEYS},
         settings_dialog::form_frame,
     },
     config::msg::ConfigMsg,
-    editor::keys::CLIPBOARD_BUSY,
     frame::derive,
     keymap::{msg::Press, pressed::mods},
     paint::{self, Focus, KeySpot, KeysView},
@@ -33,8 +32,8 @@ impl App {
         }
         let page = self.keys_page();
         let now = std::sync::Arc::clone(self.parts.config.settings());
-        let step = command!(self.chrome, |chrome, _| chrome
-            .keys_press(pressed, page, &now));
+        let step = command!(self.chrome, |chrome, fx| chrome
+            .keys_press(pressed, page, &now, fx));
         let taken = step != Some(KeysStep::Passed);
         self.keys_step(step.unwrap_or(KeysStep::Redraw));
 
@@ -75,31 +74,6 @@ impl App {
             }
             KeysStep::Section(section) => self.open_setup(section),
             KeysStep::Close => self.close_setup(),
-            KeysStep::Copy(cut, text) => self.keys_copy(cut, text),
-            KeysStep::Paste if self.parts.board.busy() => {
-                self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into()))
-            }
-            KeysStep::Paste => drop(self.parts.board.ask_paste(PasteTarget::Keys)),
-        }
-    }
-
-    /// Ctrl+C или Ctrl+X (`cut`) в поле поиска вкладки с выделенным `text`.
-    fn keys_copy(&mut self, cut: bool, text: Option<String>) {
-        if let (Some(text), true) = (text, self.parts.board.ready()) {
-            self.parts.board.copy_selected(text);
-            if cut {
-                self.parts.chrome.keys_cut();
-            }
-        }
-        self.redraw();
-    }
-
-    /// Ответ буфера обмена на вставку в поле поиска вкладки.
-    pub(crate) fn keys_pasted(&mut self, text: Option<String>) {
-        if let Some(text) = text
-            && self.parts.chrome.keys_paste(&text)
-        {
-            self.redraw();
         }
     }
 

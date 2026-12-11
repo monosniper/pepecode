@@ -149,7 +149,7 @@ components!(
     pub(crate) search: Search,
     pub(crate) viewers: Viewers,
     talk: Talk,
-    pub(crate) board: Board,
+    board: Board,
     pub(crate) mouse: Mouse,
     keymap: Keymap,
     #[cfg(test)]

@@ -97,7 +97,6 @@ mod tests {
     use winit::dpi::PhysicalPosition;
 
     use crate::app::{App, tests::with_tab};
-    use crate::infra::clipboard::{Clipboard, Request};
     use crate::paint::drawn::{self, Drawn, Kind, Place};
     use crate::viewers::preview::Preview;
 
@@ -159,8 +158,6 @@ mod tests {
     #[test]
     fn drag_across_blocks_selects_and_ctrl_c_copies_the_visible_text() {
         let mut app = shown();
-        let (clipboard, copied) = Clipboard::headless();
-        app.parts.board.attach(clipboard);
         point(&mut app, "Заголовок", 0.01);
         assert!(app.preview_press());
         point(&mut app, "fn main() {}", 0.99);
@@ -179,18 +176,13 @@ mod tests {
         };
         assert!(under("Заголовок") && under(" и словом.") && under("fn main() {}"));
         assert!(!under("•"));
-        assert!(app.preview_copy());
-        app.parts.board.stop();
-        let texts: Vec<String> = (copied.try_iter())
-            .filter_map(|request| match request {
-                Request::Copy(text) => Some(text),
-                Request::Paste => None,
-            })
-            .collect();
-        assert_eq!(texts, [text]);
+        crate::app::tests::press(&mut app, "Ctrl+C");
+        assert_eq!(crate::app::tests::clipboard(&app), Some(text));
         // Нажатие мимо предпросмотра снимает выделение, и Ctrl+C снова о редакторе.
         app.preview_leave();
-        assert!(app.preview_chosen().is_none() && !app.preview_copy());
+        assert!(app.preview_chosen().is_none());
+        crate::app::tests::press(&mut app, "Ctrl+C");
+        assert_eq!(crate::app::tests::clipboard(&app), Some("# Заголовок\n"));
     }
 
     #[test]

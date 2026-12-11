@@ -70,7 +70,6 @@ impl App {
     /// Событие обвязки окна: вставка, настройки, значок, ошибки потоков.
     pub(crate) fn on_chrome(&mut self, event: ChromeEvent) {
         match event {
-            ChromeEvent::PasteReply(pasted) => self.pasted(pasted),
             ChromeEvent::ConnectionsReport(report) => self.within(
                 |parts| &mut parts.chrome,
                 |chrome, fx| {

@@ -78,16 +78,13 @@ impl App {
         }
     }
 
-    /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её.
+    /// Кнопка отпущена: протяжка кончилась; нажатие на ссылке без протяжки открывает её
+    /// браузером, редактор его не ждёт.
     pub(crate) fn preview_release(&mut self) {
-        if let Some(url) = self.parts.viewers.preview_released() {
-            self.open_url(&url);
-        }
-    }
-
-    /// Ссылка `url` открывается браузером, редактор её не ждёт.
-    pub(crate) fn open_url(&mut self, url: &str) {
-        match crate::platform::open(std::ffi::OsStr::new(url)) {
+        let Some(url) = self.parts.viewers.preview_released() else {
+            return;
+        };
+        match crate::platform::open(std::ffi::OsStr::new(&url)) {
             Ok(()) => self.send(NoticeMsg::Show(Phrase::Opening(&url).to_string())),
             Err(error) => self.send(NoticeMsg::Fail(error)),
         }
@@ -98,19 +95,5 @@ impl App {
         if self.parts.viewers.preview_leave() {
             self.redraw();
         }
-    }
-
-    /// Ctrl+C после нажатия в предпросмотре: выделенный в нём текст - в буфер обмена. `false` -
-    /// Ctrl+C не о предпросмотре.
-    pub(crate) fn preview_copy(&mut self) -> bool {
-        if !self.parts.viewers.preview_focused() {
-            return false;
-        }
-        let text = (self.preview_chosen()).map(|(from, to)| self.painter.markdown_text(from, to));
-        if let Some(text) = text.filter(|text| !text.is_empty()) {
-            self.parts.board.copy(text);
-        }
-
-        true
     }
 }

@@ -1,21 +1,19 @@
 //! Старый путь строк таблицы клавиш (`keymap/dispatch.rs`): слои, чьи владельцы ещё без
-//! сообщений; буфер обмена.
+//! сообщений.
 
 use crate::chrome::notice::msg::NoticeMsg;
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
 
 use crate::{
-    app::{App, Layer, Layers, PasteTarget},
-    chrome::menu::actions::PathForm,
+    app::{App, Layer, Layers},
     editor::{
-        keys::clipboard::{CLIPBOARD_BUSY, Exchange, PASTE_DROPPED, exchange, place},
         panes::msg::{PanesMsg, TabDragStep},
-        texts::msg::ScrollAfter,
+        texts::msg::{Exchange, ScrollAfter, TextsMsg},
     },
     keymap::msg::{KeymapMsg, Press},
     search::prompt::msg::{PromptKey, PromptKind, PromptMsg},
-    text::{Phrase, Text, t},
+    text::{Text, t},
     viewers::msg::ViewersMsg,
 };
 
@@ -41,7 +39,7 @@ impl App {
                 self.close_listing();
                 true
             }
-            // мост: Т18б, Т24б
+            // мост: Т24б
             Some(Layer::Prompt) => self.prompt_old(&press),
             // мост: Т15в
             Some(Layer::Setup) => self.setup_key(&press),
@@ -51,6 +49,7 @@ impl App {
             Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             // мост: Т16в
             Some(Layer::Viewer) => self.viewer_key(&press),
+            // мост: Т11в
             Some(Layer::Editor) => self.editor_key(&press),
             Some(_) => true,
         };
@@ -65,8 +64,6 @@ impl App {
 
     /// Сочетания окна старым путём.
     fn global_key(&mut self, press: &Press) -> bool {
-        let shown = (self.parts.panes.shown()).map(|path| path.to_owned());
-        let paths = |form| (shown.clone().into_iter().collect::<Vec<_>>(), form);
         match press.act {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
@@ -79,108 +76,60 @@ impl App {
             }
             // мост: Т17в
             Some(Act::PanelFiles) => self.toggle_panel(),
-            // мост: Т18б
-            Some(act @ (Act::PathCopy | Act::PathCopyFromRoot | Act::PathCopyName)) => {
-                let (paths, form) = paths(match act {
-                    Act::PathCopy => PathForm::Full,
-                    Act::PathCopyFromRoot => PathForm::FromRoot,
-                    _ => PathForm::Name,
-                });
-                self.copy_paths(&paths, form);
-            }
             _ => {}
         }
 
         true
     }
 
-    /// Копия и вставка в поле строки ввода; Enter и Esc в поле значения настройки записывают
-    /// набранное (удержание Enter - не снова), в другой строке - её клавиши.
+    /// Enter и Esc в поле значения настройки записывают набранное (удержание Enter - не
+    /// снова); копия и вставка поля и клавиши другой строки - `Prompt`.
     fn prompt_old(&mut self, press: &Press) -> bool {
-        match press.act {
-            Some(Act::EditCopy | Act::EditCut | Act::EditPaste) => self.prompt_exchange(press),
-            _ if self.parts.prompt.asking(&[PromptKind::Gitlab]) => {
-                if (!press.repeat || press.act == Some(Act::CommonCancel))
-                    && let Some(text) = self.parts.prompt.take_setting()
-                {
-                    self.typed_setting(text);
-                }
-                true
-            }
-            _ => {
-                self.send(PromptMsg::Key(PromptKey {
-                    act: press.act,
-                    text: press.text.clone(),
-                    repeat: press.repeat,
-                    mods: press.mods(),
-                }));
-                true
-            }
+        let clip = matches!(
+            press.act,
+            Some(Act::EditCopy | Act::EditCut | Act::EditPaste)
+        );
+        if clip || !self.parts.prompt.asking(&[PromptKind::Gitlab]) {
+            self.send(PromptMsg::Key(PromptKey {
+                act: press.act,
+                text: press.text.clone(),
+                repeat: press.repeat,
+                mods: press.mods(),
+            }));
+        } else if (!press.repeat || press.act == Some(Act::CommonCancel))
+            && let Some(text) = self.parts.prompt.take_setting()
+        {
+            self.typed_setting(text);
         }
+
+        true
     }
 
-    /// Ctrl+C, Ctrl+X, Ctrl+V в поле строки ввода: выделенное поля - в буфер обмена, вырезанное
-    /// стирается; вставка - первой строкой текста из буфера.
-    fn prompt_exchange(&mut self, press: &Press) -> bool {
-        let Some((id, text)) = self.parts.prompt.selection() else {
+    /// Страница в предпросмотре поиска по проекту - его высота.
+    fn editor_key(&mut self, press: &Press) -> bool {
+        let page = [
+            Act::CaretPageUp,
+            Act::CaretPageDown,
+            Act::CaretPageUpSelect,
+            Act::CaretPageDownSelect,
+        ];
+        let Some(act) = press.act.filter(|act| page.contains(act)) else {
             return true;
         };
-        let letter = match press.act {
-            Some(Act::EditCut) => 'x',
-            Some(Act::EditPaste) => 'v',
-            _ => 'c',
+        let Some((rows, _)) = self.peek_view() else {
+            return true;
         };
-        match exchange(letter, self.parts.board.busy(), text.is_some()) {
-            Exchange::Busy => self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
-            Exchange::Paste => {
-                self.parts.board.ask_paste(PasteTarget::Prompt(id));
-            }
-            Exchange::Copy { cut } if let (Some(text), true) = (text, self.parts.board.ready()) => {
-                self.parts.board.copy_selected(text);
-                if cut {
-                    self.parts.prompt.cut_typed();
-                    self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
-                }
-            }
-            _ => {}
-        }
-        self.redraw();
-
-        true
-    }
-
-    /// Действия показанного текста старым путём.
-    fn editor_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            // мост: Т18б
-            Some(Act::EditCopy) => self.exchange('c'),
-            Some(Act::EditCut) => self.exchange('x'),
-            Some(Act::EditPaste) => self.exchange('v'),
-            Some(Act::ViewWrap) if self.parts.texts.shown().is_some() => self.toggle_wrap(),
-            // Страница предпросмотра поиска по проекту - его высота. мост: Т11в
-            Some(
-                act @ (Act::CaretPageUp
-                | Act::CaretPageDown
-                | Act::CaretPageUpSelect
-                | Act::CaretPageDownSelect),
-            ) => {
-                let Some((page, _)) = self.peek_view() else {
-                    return true;
-                };
-                let sign = match act {
-                    Act::CaretPageUp | Act::CaretPageUpSelect => -1,
-                    _ => 1,
-                };
-                let lines = sign * page as isize;
-                let select = matches!(act, Act::CaretPageUpSelect | Act::CaretPageDownSelect);
-                let motion = pepe_core::Motion::Lines(lines);
-                self.edit_shown(
-                    Command::Move { motion, select },
-                    ScrollAfter::Glide(lines as f64),
-                );
-            }
-            _ => {}
-        }
+        let sign = match act {
+            Act::CaretPageUp | Act::CaretPageUpSelect => -1,
+            _ => 1,
+        };
+        let lines = sign * rows as isize;
+        let select = matches!(act, Act::CaretPageUpSelect | Act::CaretPageDownSelect);
+        let motion = pepe_core::Motion::Lines(lines);
+        self.edit_shown(
+            Command::Move { motion, select },
+            ScrollAfter::Glide(lines as f64),
+        );
 
         true
     }
@@ -208,7 +157,7 @@ impl App {
         };
         match act {
             // Копия с Shift и при списке найденного - о тексте вкладки, как без панели.
-            Act::EditCopy if shift || listing => self.exchange('c'),
+            Act::EditCopy if shift || listing => self.send(TextsMsg::Exchange(Exchange::Copy)),
             _ if listing || shift && act == Act::EditCut => {
                 self.send(NoticeMsg::Show(t(Text::EditInFiles).into()));
             }
@@ -225,11 +174,9 @@ impl App {
         true
     }
 
-    /// Выделение в предпросмотре и показанный вид (масштаб картинки, архив, PDF); `false` -
-    /// нажатие не их.
+    /// Показанный вид (масштаб картинки, архив, PDF); `false` - нажатие не его.
     fn viewer_key(&mut self, press: &Press) -> bool {
         match press.act {
-            Some(Act::EditCopy) => !press.held(Mods::SHIFT) && self.preview_copy(),
             // `)` на месте нуля - не масштаб.
             Some(Act::ViewZoomToggle) if press.held(Mods::SHIFT) => false,
             Some(act) if self.parts.viewers.takes(act) => {
@@ -240,98 +187,6 @@ impl App {
                 true
             }
             _ => false,
-        }
-    }
-}
-
-impl App {
-    /// Ctrl+C, Ctrl+X и Ctrl+V.
-    pub(crate) fn exchange(&mut self, letter: char) {
-        let (true, Some(editor)) = (self.parts.board.ready(), self.parts.texts.shown()) else {
-            return;
-        };
-        match exchange(letter, self.parts.board.busy(), editor.has_selection()) {
-            Exchange::Paste if !self.parts.texts.editable() => {
-                self.send(NoticeMsg::Show(t(Text::PasteNotEditable).into()));
-            }
-            Exchange::Paste => {
-                self.parts
-                    .board
-                    .ask_paste(PasteTarget::Editor(place(editor)));
-            }
-            Exchange::Copy { cut: true } if !self.parts.texts.editable() => {
-                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
-            }
-            Exchange::Copy { cut } => {
-                if let Some(text) = editor.selected_text() {
-                    self.parts.board.copy_selected(text);
-                }
-                // Курсоры без выделения ничего не стирают.
-                if cut {
-                    self.edit_shown(Command::Insert(String::new()), ScrollAfter::Reveal);
-                }
-            }
-            Exchange::Line { cut: true } if !self.parts.texts.editable() => {
-                self.send(NoticeMsg::Show(t(Text::CutNotEditable).into()));
-            }
-            Exchange::Line { cut } => {
-                self.copy_line(editor.line_text(), cut);
-            }
-            Exchange::Busy => self.send(NoticeMsg::Show(CLIPBOARD_BUSY.into())),
-        }
-    }
-
-    /// Строки курсоров `text` - в буфер обмена строчной копией; при `cut` они удаляются, иначе
-    /// строка единственного курсора выделяется.
-    pub(crate) fn copy_line(&mut self, text: String, cut: bool) {
-        self.parts.board.copy_lines(text);
-        match (cut, self.parts.texts.shown()) {
-            (true, _) => self.edit_shown(Command::CutLine, ScrollAfter::Reveal),
-            (false, Some(editor)) if editor.caret_count() == 1 => {
-                self.select_line(editor.cursor().line)
-            }
-            (false, Some(_)) => {}
-            (false, None) => {}
-        }
-    }
-
-    /// Ответ на запрос вставки. Текст вставляется, только если с момента запроса не изменились
-    /// ни текст, ни курсор, ни выделение: иначе он лёг бы не туда, куда его просили.
-    pub(crate) fn pasted(&mut self, pasted: Result<Option<String>, String>) {
-        let asked = match self.parts.board.answered() {
-            // Вставку просила строка ввода: в неё идёт первая строка текста, если она ещё
-            // открыта.
-            Some(PasteTarget::Prompt(id)) => {
-                if let Ok(Some(text)) = &pasted
-                    && self.parts.prompt.paste_typed(id, text)
-                {
-                    self.within(|parts| &mut parts.prompt, |prompt, fx| prompt.retyped(fx));
-                }
-                return;
-            }
-            Some(PasteTarget::Keys) => return self.keys_pasted(pasted.ok().flatten()),
-            Some(PasteTarget::Editor(place)) => place,
-            // Ответ, которого никто не ждёт.
-            None => return,
-        };
-        let now = self.parts.texts.shown().map(place);
-        match pasted {
-            // Пока клавиши у панели файлов или строки ввода, текст не правится: вставка легла бы
-            // вслепую, а найденные вхождения устарели бы.
-            Ok(Some(text))
-                if Some(&asked) == now.as_ref()
-                    && !self.parts.panes.browsing()
-                    && !self.parts.prompt.typing() =>
-            {
-                let command = match asked.3 {
-                    None if self.parts.board.is_line_copy(&text) => Command::InsertLine(text),
-                    _ => Command::Insert(text),
-                };
-                self.edit_shown(command, ScrollAfter::Reveal);
-            }
-            Ok(Some(_)) => self.send(NoticeMsg::Show(PASTE_DROPPED.into())),
-            Ok(None) => {}
-            Err(error) => self.send(NoticeMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }

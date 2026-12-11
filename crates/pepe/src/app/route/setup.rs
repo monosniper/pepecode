@@ -340,12 +340,6 @@ impl App {
         self.redraw();
     }
 
-    /// Ctrl+колесо над текстом: размер кода на `step` пунктов крупнее или мельче (`None` -
-    /// как у интерфейса, Ctrl+0); сразу на экране и в файле настроек. Интерфейс не меняется.
-    pub(crate) fn zoom_code(&mut self, step: Option<i32>) {
-        self.send(ConfigMsg::CodeSize { step });
-    }
-
     /// Собирает в фоновом потоке отчёт о подключениях (git, GitHub, GitLab, ключи SSH) для
     /// раздела подключений; он приходит событием `ConnectionsReport`.
     pub(crate) fn connectors(&mut self) {

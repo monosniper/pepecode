@@ -22,7 +22,7 @@ pub(crate) use parts::{Answer, Msg, Part, Parts};
 
 pub(crate) use event::finished;
 pub use event::{ChromeEvent, Event, LangEvent, LspEvent, ProjectEvent, Proxy, SearchEvent};
-pub(crate) use state::{App, EMPTY, Outcome, PasteTarget, Place};
+pub(crate) use state::{App, EMPTY, Outcome};
 
 use std::{fs, path::PathBuf, time::Instant};
 
@@ -40,7 +40,7 @@ use crate::text::{Text, t};
 use crate::{
     config::settings,
     files::disk::msg::DiskMsg,
-    infra::{clipboard::Clipboard, proxy::EventLoopClosed},
+    infra::proxy::EventLoopClosed,
     keymap::pressed::Pressed,
     paint::Zone,
     project::{self, session},
@@ -103,14 +103,9 @@ impl App {
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий. Поток буфера обмена
         // останавливается раньше, в `exiting`; если он не остановился, процесс завершается там же,
-        // не закрывая дисплей. При панике то же делает `drop` поля `clipboard`, стоящего до окна.
-        self.parts.board.attach(unsafe {
-            Clipboard::new(
-                display.display.as_ptr(),
-                self.proxy
-                    .map(|value| Event::Chrome(ChromeEvent::PasteReply(value))),
-            )
-        });
+        // не закрывая дисплей. При панике то же делает `drop` буфера `Board`: `parts` стоят до окна.
+        let board = component::Has::<crate::editor::board::Board>::part(&self.parts);
+        unsafe { board.link().attach(display.display.as_ptr()) };
 
         Ok(())
     }
@@ -208,7 +203,10 @@ impl App {
     fn on_exiting(&mut self) {
         self.fuse.join_threads();
         self.send(crate::files::disk::msg::DiskMsg::Flush);
-        if !self.parts.board.stop() {
+        if !component::Has::<crate::editor::board::Board>::part(&self.parts)
+            .link()
+            .stop()
+        {
             // Поток буфера обмена ещё работает с дисплеем: процесс завершается, не закрывая его.
             if let Some(error) = self.fuse.error() {
                 eprintln!("pepe: {error}");
@@ -415,6 +413,11 @@ pub(crate) mod tests {
         component::Has::<crate::chrome::notice::Notice>::part(&app.parts).text()
     }
 
+    /// Записанное в буфер обмена.
+    pub(crate) fn clipboard(app: &App) -> Option<&str> {
+        component::Has::<crate::editor::board::Board>::part(&app.parts).text()
+    }
+
     /// Проект с корнем `root` открыт, как после выбора папки.
     pub(crate) fn open_project(app: &mut App, root: std::path::PathBuf) {
         app.within(
@@ -618,12 +621,6 @@ pub(crate) mod tests {
     /// Чтение состояния для тестов клавиш (`keymap/today.rs`): только чтение, запись в
     /// тестах идёт нажатиями и методами `App`.
     impl App {
-        /// Переносятся ли строки показанной вкладки.
-        pub(crate) fn shown_wraps(&self) -> bool {
-            let wrap = self.parts.config.settings().wrap;
-            (self.parts.panes.shown()).is_some_and(|path| self.parts.texts.wraps(path, wrap))
-        }
-
         /// Файл, номер текста и курсор показанной вкладки.
         pub(crate) fn shown_at(&self) -> Option<(PathBuf, u64, pepe_core::Cursor)> {
             let editor = self.parts.texts.shown()?;
@@ -750,7 +747,10 @@ pub(crate) mod tests {
                         .to_owned(),
                 ),
                 ("работа", some(busy)),
-                ("перенос", self.shown_wraps().to_string()),
+                (
+                    "перенос",
+                    crate::frame::derive::wrapped(&self.parts).to_string(),
+                ),
                 ("масштаб", format!("{zoom:?}")),
                 ("подсказка", some(signature)),
                 (

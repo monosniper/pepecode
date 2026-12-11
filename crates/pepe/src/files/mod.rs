@@ -11,5 +11,6 @@ pub(crate) mod msg;
 pub(crate) mod panel_view;
 mod state;
 pub(crate) mod tree_keys;
+mod view;
 
 pub(crate) use state::Files;

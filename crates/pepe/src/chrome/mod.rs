@@ -5,7 +5,7 @@ mod commands;
 pub(crate) mod keys_commands;
 pub(crate) mod menu;
 pub(crate) mod modal;
-mod msg;
+pub(crate) mod msg;
 pub(crate) mod need;
 pub(crate) mod notice;
 pub(crate) mod popup;

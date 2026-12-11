@@ -8,6 +8,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     app::App,
     app::screen,
+    config::msg::ConfigMsg,
     editor::{
         panes::msg::PanesMsg,
         pointer::{
@@ -381,7 +382,9 @@ impl App {
         let steps = self.parts.mouse.zoom_swipe(lines, ZOOM_LINES);
         if steps != 0.0 {
             // Колесо от себя (вверх) - крупнее.
-            self.zoom_code(Some(-steps as i32));
+            self.send(ConfigMsg::CodeSize {
+                step: Some(-steps as i32),
+            });
         }
     }
 
@@ -444,7 +447,9 @@ impl App {
         }
         let steps = self.parts.mouse.pinch_by(delta, PINCH_STEP);
         if steps != 0.0 {
-            self.zoom_code(Some(steps as i32));
+            self.send(ConfigMsg::CodeSize {
+                step: Some(steps as i32),
+            });
         }
     }
 }

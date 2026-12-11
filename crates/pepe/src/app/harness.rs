@@ -487,6 +487,8 @@ mod bench {
         placements: Vec<(String, Placement)>,
         session: String,
         tree: Option<String>,
+        clipboard: Option<String>,
+        pressed: Vec<String>,
     }
 
     impl Scene {
@@ -503,6 +505,8 @@ mod bench {
                 placements: Vec::new(),
                 session: String::new(),
                 tree: None,
+                clipboard: None,
+                pressed: Vec::new(),
             }
         }
 
@@ -568,6 +572,18 @@ mod bench {
         /// Клавиши у дерева, строка файла проекта `path` выбрана.
         pub fn tree(mut self, path: &str) -> Self {
             self.tree = Some(path.to_owned());
+            self
+        }
+
+        /// Текст в буфере обмена.
+        pub fn clipboard(mut self, text: &str) -> Self {
+            self.clipboard = Some(text.to_owned());
+            self
+        }
+
+        /// Клавиша после открытия файлов (выделение, курсор), без записи.
+        pub fn pressed(mut self, stroke: &str) -> Self {
+            self.pressed.push(stroke.to_owned());
             self
         }
 
@@ -809,6 +825,12 @@ mod bench {
             for (path, text) in scene.edited {
                 let path = at(&path);
                 self.event(None, |app| app.send(TextsMsg::Rescued { path, text }));
+            }
+            if let Some(text) = scene.clipboard {
+                self.event(None, |app| app.send(probe::ProbeMsg::Clip(text)));
+            }
+            for stroke in &scene.pressed {
+                self.key(stroke);
             }
             for (path, text) in scene.changed {
                 let path = at(&path);
@@ -1408,6 +1430,10 @@ mod bench {
 
         use crate::app::ask::{Asker, Message, Never, Pending, Ticket};
         use crate::app::{Answer, Component, Cx, Fact, Fx, Layers, Part, WindowOp};
+        use crate::editor::board::{
+            Board,
+            msg::{BoardAnswer, BoardMsg},
+        };
 
         /// Пишет эффекты по командам сценария.
         #[derive(Debug, Default)]
@@ -1453,6 +1479,8 @@ mod bench {
             Copy(PathBuf, u64, bool),
             /// Вопрос `Tally`.
             Ask,
+            /// Текст в буфер обмена (обстановка).
+            Clip(String),
             Answered(Ticket, Answer),
             /// Мост падает, затем запись `Echo`.
             Crash,
@@ -1516,9 +1544,18 @@ mod bench {
                         self.asked.wait(ticket, ());
                         fx.to(TallyMsg::Ask(asker));
                     }
+                    ProbeMsg::Clip(text) => {
+                        let (ticket, asker) = fx.ask::<Board>();
+                        self.asked.wait(ticket, ());
+                        let lines = false;
+                        fx.to(BoardMsg::Copy { text, lines, asker });
+                    }
                     ProbeMsg::Answered(ticket, answer) => {
-                        let counted =
-                            matches!(&answer, Answer::Tally(it) if matches!(**it, Counted));
+                        let counted = match &answer {
+                            Answer::Tally(it) => matches!(**it, Counted),
+                            Answer::Board(it) => matches!(**it, BoardAnswer::Copied),
+                            _ => false,
+                        };
                         assert!(counted, "{answer:?}");
                         self.asked.take(ticket);
                     }

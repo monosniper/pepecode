@@ -93,6 +93,8 @@ impl Viewers {
                 target,
             } => self.listed(path, listing, target, fx),
             ViewersMsg::Unpacked { path, done, next } => self.unpacked(path, done, next, cx, fx),
+            ViewersMsg::Copy => self.copy_preview(cx, fx),
+            ViewersMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
             ViewersMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
