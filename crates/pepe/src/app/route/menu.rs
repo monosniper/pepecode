@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Mods};
 
+use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
     app::{App, command},
     chrome::menu::{
@@ -13,7 +14,6 @@ use crate::{
         keys::{MenuKey, MenuStep},
     },
     editor::commands::ScrollAfter,
-    editor::jump::JumpOptions,
     editor::panes::msg::{Closing, PanesMsg},
     frame::derive::layout,
     keymap::pressed::Pressed,
@@ -376,11 +376,11 @@ impl App {
             },
             Kind::Recent(root) => self.forget_recent(root),
             Kind::Places { mut places, .. } if item < places.len() => {
-                let (file, place) = places.swap_remove(item);
-                match aside {
-                    true => self.go_to(file, Some(place), JumpOptions::aside(true)),
-                    false => self.go_served(file, place),
-                }
+                let (path, place) = places.swap_remove(item);
+                self.acted();
+                let how = How::jump(self.records(), aside);
+                let at = Some(Aim::center(place, true));
+                self.send(TextsMsg::Open { path, at, how });
             }
             Kind::Places { .. } => {}
             Kind::Tab(index) => self.tab_action(index, TabAction::ALL.get(item).copied()),

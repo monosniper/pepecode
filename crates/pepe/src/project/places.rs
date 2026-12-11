@@ -268,7 +268,7 @@ mod tests {
         // Новый запуск: вкладка сеанса дочитывается после его прочтения и встаёт на место.
         let (mut next, _events) = crate::app::tests::headless();
         next.resume(resume(read, vec![path.clone()]));
-        next.show(Buffer::open(&path).unwrap());
+        crate::app::tests::loaded(&mut next, Buffer::open(&path).unwrap());
         let editor = &next.parts.texts[&next.parts.panes[0]];
         assert_eq!(Placement::of(editor), Some(kept));
         assert_eq!(
@@ -288,14 +288,14 @@ mod tests {
         app.send(crate::editor::texts::msg::TextsMsg::Drop(vec![
             path.clone(),
         ]));
-        app.show(Buffer::open(&path).unwrap());
+        crate::app::tests::open_read(&mut app, Buffer::open(&path).unwrap());
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(30, 4));
         // Файл укоротили, пока вкладка была закрыта: курсор - в ближайшем месте.
         app.send(crate::editor::texts::msg::TextsMsg::Drop(vec![
             path.clone(),
         ]));
         fs::write(&path, "один\nдва").unwrap();
-        app.show(Buffer::open(&path).unwrap());
+        crate::app::tests::open_read(&mut app, Buffer::open(&path).unwrap());
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 3));
         // Курсор в начале файла не помнится: место забыто.
         crate::app::tests::tab_mut(&mut app, 0).apply(Command::Place {

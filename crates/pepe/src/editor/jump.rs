@@ -1,27 +1,5 @@
 //! Переходы к месту: как идти к месту и куда встаёт экран.
 
-/// Как идти к месту.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct JumpOptions {
-    /// Позиция в строке от языкового сервера - в единицах UTF-16.
-    pub(crate) utf16: bool,
-    /// Файл показывается в соседней панели.
-    pub(crate) aside: bool,
-    /// Уход с показанного места в историю не пишется: переход по истории, вкладки сеанса.
-    pub(crate) skip_history: bool,
-}
-
-impl JumpOptions {
-    /// В соседнюю панель; `utf16` - место из ответа языкового сервера.
-    pub(crate) fn aside(utf16: bool) -> Self {
-        JumpOptions {
-            utf16,
-            aside: true,
-            skip_history: false,
-        }
-    }
-}
-
 /// Верх экрана после перехода к строке `row` файла в `rows` строк при экране в `page` строк
 /// и верхе `top`; `None` - экран остаётся. С `center` строка встаёт в середину, без него - только
 /// если её не видно целиком с запасом в четверть экрана. У начала и конца файла экран не уходит
@@ -56,6 +34,7 @@ mod tests {
 
     use super::*;
     use crate::app::tests::{headless, with_tab};
+    use crate::editor::texts::msg::{Aim, How, TextsMsg};
     use crate::history::msg::HistoryMsg;
 
     /// Буфер файла `name` во временном каталоге, как его прислал бы поток чтения.
@@ -101,7 +80,7 @@ mod tests {
         let there = (far.path().to_owned(), Cursor { line: 1, column: 0 });
         app.send(HistoryMsg::Left(there.0.clone(), there.1));
         app.go_back_or_forward(true);
-        app.show(far);
+        crate::app::tests::loaded(&mut app, far);
         assert_eq!(app.parts.history.forward(), std::slice::from_ref(&here));
         assert!(app.parts.history.back().is_empty());
         app.go_back_or_forward(false);
@@ -115,13 +94,22 @@ mod tests {
         let (mut app, _events) = with_tab("here.txt", "x\n");
         let far = read("far.txt");
         let path = far.path().to_owned();
-        let aside = JumpOptions::aside(false);
-        app.go_to(path.clone(), Some(Cursor { line: 2, column: 0 }), aside);
-        assert!(app.parts.panes.sides.aside.is_some() && app.parts.history.aiming());
+        let at = Some(Aim::center(Cursor { line: 2, column: 0 }, false));
+        let how = How::jump(true, true);
+        app.send(TextsMsg::Open {
+            path: path.clone(),
+            at,
+            how,
+        });
         // Тот же файл открыт из дерева, пока прежний переход ещё читается.
-        app.open_file(path.clone());
-        assert!(app.parts.panes.sides.aside.is_none() && !app.parts.history.aiming());
-        app.show(far);
+        let how = How::jump(true, false);
+        app.send(TextsMsg::Open {
+            path,
+            at: None,
+            how,
+        });
+        crate::app::tests::loaded(&mut app, far);
+        assert!(app.parts.panes.sides.cut.is_none());
         assert_eq!(
             crate::app::tests::tab(&app, app.parts.panes.active)
                 .cursor()
@@ -161,8 +149,8 @@ mod tests {
             wraps: Vec::new(),
             places: Vec::new(),
         });
-        app.show(a);
-        app.show(b);
+        crate::app::tests::loaded(&mut app, a);
+        crate::app::tests::loaded(&mut app, b);
         assert_eq!(app.parts.panes.active, 0);
         assert!(app.parts.history.back().is_empty());
     }
@@ -188,9 +176,9 @@ mod tests {
             wraps: Vec::new(),
             places: Vec::new(),
         });
-        app.show(c);
-        app.show(b);
-        app.show(a);
+        crate::app::tests::loaded(&mut app, c);
+        crate::app::tests::loaded(&mut app, b);
+        crate::app::tests::loaded(&mut app, a);
         let tabs: Vec<_> = app
             .parts
             .panes

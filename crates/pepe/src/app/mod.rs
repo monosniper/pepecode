@@ -15,7 +15,7 @@ mod route;
 mod state;
 
 use component::command;
-pub(crate) use component::{Component, Cx, Fx, Layers, Silent, screen};
+pub(crate) use component::{Component, Cx, Fx, Layer, Layers, Silent, screen};
 pub(crate) use effect::{Effect, Fact, Keep, PaintOp, Reply, WindowOp};
 pub(crate) use parts::{Answer, Msg, Part, Parts};
 
@@ -386,8 +386,13 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
     app.project(crate::project::welcome::Project::Recall);
-    if let Some(file) = file {
-        app.open_file(file);
+    if let Some(path) = file {
+        let how = crate::editor::texts::msg::How::default();
+        app.send(crate::editor::texts::msg::TextsMsg::Open {
+            path,
+            at: None,
+            how,
+        });
     }
     event_loop.run_app(&mut app)?;
 
@@ -598,6 +603,29 @@ pub(crate) mod tests {
         let path = app.parts.panes[index].to_owned();
 
         &mut app.parts.texts[&path]
+    }
+
+    /// Поток чтения ответил прочитанным `buffer` на открытие, о котором уже попросили.
+    pub(crate) fn loaded(app: &mut App, buffer: pepe_core::Buffer) {
+        let path = buffer.path().to_owned();
+        let read = Ok((buffer, None));
+        app.send(crate::editor::texts::msg::TextsMsg::Loaded { path, read });
+    }
+
+    /// Файл `buffer` открыт и прочитан, как из дерева, без записи в историю.
+    pub(crate) fn open_read(app: &mut App, buffer: pepe_core::Buffer) {
+        use crate::editor::texts::msg::{How, TextsMsg};
+        let how = How {
+            record: false,
+            ..How::default()
+        };
+        let path = buffer.path().to_owned();
+        app.send(TextsMsg::Open {
+            path,
+            at: None,
+            how,
+        });
+        loaded(app, buffer);
     }
 
     /// Новая вкладка `editor` в конце ряда.

@@ -577,10 +577,15 @@ impl Painter {
     /// одного.
     pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
         let cell = self.cell_width(scale);
-        let columns = f64::from((width as f32 - self.gutter(editor, scale)) / cell);
 
-        columns.max(1.0)
+        text_columns(width, scale, cell, editor)
     }
+}
+
+/// То же при ширине символа `cell`: без шрифтов, по готовой мерке.
+pub fn text_columns(width: usize, scale: f32, cell: f32, editor: &Editor) -> f64 {
+    let gutter = editor::text::gutter_width(editor::text::digits(editor), scale, cell);
+    f64::from((width as f32 - gutter) / cell).max(1.0)
 }
 
 /// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.

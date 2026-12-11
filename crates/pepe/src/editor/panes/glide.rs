@@ -48,11 +48,6 @@ impl Panes {
         (self.sides.other_top, self.rows.1) = (top, rows);
     }
 
-    /// Файл `path` просили открыть в соседней панели; `None` - просьба снята.
-    pub(crate) fn ask_aside(&mut self, path: Option<PathBuf>) {
-        self.sides.aside = path;
-    }
-
     /// Куда встанет вкладка `index`, если бросить её в точке `at`: в ряд полосы под ней или, при
     /// одной панели, на правую половину листа `sheet` - в новую панель. `texts` - тексты вкладок
     /// по порядку.

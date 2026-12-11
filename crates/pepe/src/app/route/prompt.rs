@@ -1,5 +1,6 @@
 //! Маршрутизация к строке ввода: открытие, набор, выбор, поиск в файле и замена.
 
+use crate::history::msg::HistoryMsg;
 use crate::{
     app::{App, command},
     editor::keys::{CLIPBOARD_BUSY, Exchange, exchange, shortcut},
@@ -45,8 +46,12 @@ impl App {
             (None, PromptKind::Grep) => self.parts.search.grep().query.clone(),
             (None, _) => String::new(),
         };
-        if ask == PromptKind::Find {
-            self.trace();
+        if ask == PromptKind::Find
+            && self.records()
+            && let Some(editor) = self.parts.texts.shown()
+        {
+            let left = HistoryMsg::Left(editor.buffer().path().to_owned(), editor.cursor());
+            self.send(left);
         }
         self.open_prompt(Line::new(ask, selected));
         match ask {

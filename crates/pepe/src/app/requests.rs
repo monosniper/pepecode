@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Command, Cursor};
 
 use super::App;
+use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
     chat::chats::Claude,
@@ -56,36 +57,18 @@ impl App {
         }
     }
 
-    /// Файл вкладки `index` только что открыт: курсоры, прокрутка и свёрнутое встают, как
-    /// были при закрытии.
-    pub(crate) fn recall_placement(&mut self, index: usize) {
-        let path = self.parts.texts[&self.parts.panes[index]].buffer().path();
-        if let Some(placement) = self.parts.session.placement(path) {
-            self.parts.texts.place(&self.parts.panes[index], placement);
-        }
-    }
-
     /// Щелчок по сообщению о внутренней ошибке: журнал открывается вкладкой.
     pub(crate) fn open_log(&mut self) {
         if let Some(state) = crate::platform::state() {
-            self.open_file(state.join("pepe.log"));
+            self.acted();
+            let how = crate::editor::texts::msg::How::jump(self.records(), false);
+            let path = state.join("pepe.log");
+            self.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
         }
-    }
-
-    /// Восстановленный текст файла `path` встаёт во вкладку вместо прочитанного.
-    pub(super) fn put_rescued(&mut self, path: &std::path::Path, text: String) {
-        let Some(index) = self.parts.panes.index_of(path) else {
-            return;
-        };
-        if !self
-            .parts
-            .texts
-            .replace_text(&self.parts.panes[index], text)
-        {
-            return;
-        }
-        self.text_changed(index);
-        self.redraw();
     }
 
     /// Сообщение компоненту чатов.
@@ -245,7 +228,12 @@ impl App {
         };
         let changed = git_facts::changed(self.parts.texts.shown(), &self.parts.lang);
         match crate::vcs::git::next_change(&changed, editor.cursor().line, step) {
-            Some(line) => self.reach(Cursor { line, column: 0 }, None, true),
+            Some(line) => {
+                let at = Cursor { line, column: 0 };
+                let select = TextsMsg::select(editor, at, None, self.records());
+                self.acted();
+                self.send(select);
+            }
             None => self.show_notice(crate::text::t(crate::text::Text::NoChangedLines).into()),
         }
     }

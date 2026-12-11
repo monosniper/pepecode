@@ -8,6 +8,7 @@ use std::{
 use pepe_core::Cursor;
 use serde_json::Value;
 
+use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::{
     app::App,
     app::screen,
@@ -236,7 +237,10 @@ impl App {
                     line: *line,
                     column: *column,
                 };
-                self.go_served(file.clone(), place);
+                self.acted();
+                let how = How::jump(self.records(), false);
+                let (path, at) = (file.clone(), Some(Aim::center(place, true)));
+                self.send(TextsMsg::Open { path, at, how });
             }
             _ => {
                 let cursor = |(file, line, column)| (file, Cursor { line, column });
@@ -271,7 +275,12 @@ impl App {
     pub(crate) fn go_to_marked(&mut self, mark: MethodMark, at: Option<(f64, f64)>) {
         match mark.targets.as_slice() {
             [] => {}
-            [(file, place)] => self.go_served(file.clone(), *place),
+            [(file, place)] => {
+                self.acted();
+                let how = How::jump(self.records(), false);
+                let (path, at) = (file.clone(), Some(Aim::center(*place, true)));
+                self.send(TextsMsg::Open { path, at, how });
+            }
             _ => {
                 let method = match mark.up {
                     true => Places::Definition,

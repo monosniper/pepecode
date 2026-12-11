@@ -27,8 +27,8 @@ mod tests {
   - to(Цикл, Texts, "Open")
     - to(Texts, Panes, "Focus")
       - legacy("мигание")
-    - legacy("открытие")
-      - to(Цикл, Busy, "Start")
+    - to(Texts, Busy, "Begin")
+    - spawn(Texts, "открытие файла")
 "#;
 
     /// Проект: свёрнутый каталог только с файлами и не открытый `.txt`; клавиши у редактора.

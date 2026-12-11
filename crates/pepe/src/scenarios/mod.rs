@@ -1,6 +1,7 @@
 //! Сценарии цепочек (plan.md 3.12): по файлу на цепочку `docs/protocols/C<N>.md`, трасса и
 //! проверки через обвязку `app::harness`.
 
+mod c1;
 mod c2;
 mod c21;
 mod c29;

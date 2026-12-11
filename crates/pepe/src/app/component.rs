@@ -129,7 +129,6 @@ pub(crate) fn screen(surface: &Option<Surface<OwnedDisplayHandle, Window>>) -> O
 pub(crate) struct Cx<'a> {
     pub(crate) now: Instant,
     pub(crate) screen: Screen,
-    #[expect(dead_code, reason = "настройки читают получатели Configured (Т15б)")]
     pub(crate) settings: Arc<Settings>,
     #[expect(
         dead_code,

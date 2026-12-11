@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use crate::app::{Effect, Event, Fx, ProjectEvent};
+use crate::editor::texts::msg::{How, TextsMsg};
 use crate::project::{
     rescue_files::{self, RescuedFile},
     session::Session,
@@ -40,15 +41,13 @@ impl Session {
                 }
             }
             Rescue::Restore(found) => {
-                let paths = (found.iter()).map(|file| file.path.clone()).collect();
                 for RescuedFile { path, text } in found {
-                    self.rescued.insert(path, text);
-                }
-                fx.push(Effect::OpenRescued(paths));
-            }
-            Rescue::Take(path) => {
-                if let Some(text) = self.rescued.remove(&path) {
-                    fx.push(Effect::PutRescued(path, text));
+                    fx.to(TextsMsg::Rescued {
+                        path: path.clone(),
+                        text,
+                    });
+                    let (at, how) = (None, How::default());
+                    fx.to(TextsMsg::Open { path, at, how });
                 }
             }
             Rescue::Discard => {
@@ -76,8 +75,6 @@ pub(crate) enum Rescue {
     Found(PathBuf, Vec<RescuedFile>),
     /// Восстановить найденное.
     Restore(Vec<RescuedFile>),
-    /// Вкладка файла открыта: ждущий её текст встаёт вместо прочитанного.
-    Take(PathBuf),
     /// Отбросить сохранённое проекта.
     Discard,
     /// Файлы записаны: их сохранённое больше не нужно.
@@ -124,6 +121,5 @@ mod tests {
         )));
         assert_eq!(crate::app::tests::text(&app), "правка диск");
         assert!(crate::app::tests::tab(&app, 0).is_dirty());
-        assert!(app.parts.session.rescued.is_empty());
     }
 }

@@ -10,6 +10,9 @@ use std::{
     time::Instant,
 };
 
+use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::status::BackgroundWork;
+use crate::editor::tabs::{read_frame, read_view};
 use crate::paint::{Icon, Notice};
 use crate::text::{Text, t};
 use crate::viewers::{View, ViewKind, archive_viewer::ArchiveView, pdf_viewer::PdfView};
@@ -51,15 +54,18 @@ impl crate::app::Component for Viewers {
         msg.never()
     }
 
-    /// Вид закрытого текста забыт.
+    /// Открыт файл не текста - его вид читается потоком; вид закрытого текста забыт.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
-        _fx: &mut crate::app::Fx<Self>,
+        fx: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Closed { path, .. } = fact {
-            self.forget(path);
+        match fact {
+            crate::app::Fact::Opened(doc) => self.read(doc.path.clone(), fx),
+            crate::app::Fact::Resynced(state) => self.views.retain(|path, _| state.has(path)),
+            crate::app::Fact::Closed { path, .. } => self.forget(path),
+            _ => {}
         }
     }
 
@@ -107,9 +113,26 @@ impl Viewers {
         self.views.get(path)?.as_archive()
     }
 
-    /// Вкладка видео открылась: до кадра-превью на её месте надпись о ходе.
-    pub(crate) fn await_frame(&mut self, path: PathBuf) {
-        self.views.insert(path, View::Frame(None));
+    /// Открыт файл `path`: вид картинки, PDF, архива читается потоком; у видео до кадра-превью
+    /// на месте вида надпись о ходе.
+    fn read(&mut self, path: PathBuf, fx: &mut crate::app::Fx<Self>) {
+        let video = match ViewKind::of(&path) {
+            ViewKind::Text => return,
+            kind => kind == ViewKind::Video,
+        };
+        if video {
+            self.views.insert(path.clone(), View::Frame(None));
+            fx.to(BusyMsg::Begin {
+                work: BackgroundWork::ReadingVideoFrame,
+                by: fx.by(),
+            });
+        }
+        fx.spawn("чтение вида", move |proxy| {
+            read_view(&path, &proxy);
+            if video {
+                read_frame(path, true, &proxy);
+            }
+        });
     }
 
     /// Вкладка файла `path` закрылась: её вид забывается.

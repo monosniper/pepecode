@@ -220,6 +220,7 @@ mod tests {
 - to(Mouse, Layout, "Pull")
   - panic(Layout)
     - fact(Исполнитель, "Reset")
+    - fact(Texts, "Resynced")
     - fact(Panes, "Shown")
     - fact(Layout, "Laid")
     - fact(Config, "Configured")

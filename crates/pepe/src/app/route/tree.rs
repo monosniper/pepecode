@@ -13,9 +13,10 @@ use winit::{
     keyboard::{Key, NamedKey},
 };
 
+use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, command, screen},
-    editor::{jump::JumpOptions, scroll::wheel_of},
+    editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
     frame::derive,
@@ -84,7 +85,16 @@ impl App {
                 let page = self.tree_page();
                 self.parts.files.scroll_rows(0.0, page);
             }
-            Some(node) => self.open_file(node.path.clone()),
+            Some(node) => {
+                let path = node.path.clone();
+                self.acted();
+                let how = How::jump(self.records(), false);
+                self.send(TextsMsg::Open {
+                    path,
+                    at: None,
+                    how,
+                });
+            }
             None => {}
         }
     }
@@ -94,7 +104,13 @@ impl App {
         let node = (self.parts.files.tree().selected())
             .and_then(|row| self.parts.files.tree().nodes().get(row));
         if let Some(path) = node.filter(|node| !node.dir).map(|node| node.path.clone()) {
-            self.go_to(path, None, JumpOptions::aside(false));
+            self.acted();
+            let how = How::jump(self.records(), true);
+            self.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
         }
     }
 

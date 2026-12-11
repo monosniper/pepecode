@@ -585,11 +585,21 @@ impl crate::app::Component for Servers {
         _: &mut crate::app::Cx,
         fx: &mut crate::app::Fx<Self>,
     ) {
-        let crate::app::Fact::Closed { path, .. } = fact else {
-            return;
-        };
         let was = self.activity();
-        self.close_file(path);
+        match fact {
+            crate::app::Fact::Closed { path, .. } => self.close_file(path),
+            crate::app::Fact::Resynced(state) => {
+                let gone: Vec<PathBuf> = (self.services.values())
+                    .flat_map(|service| service.opened.keys())
+                    .filter(|path| !state.has(path))
+                    .cloned()
+                    .collect();
+                for path in gone {
+                    self.close_file(&path);
+                }
+            }
+            _ => return,
+        }
         let now = self.activity();
         if now == was {
             return;

@@ -275,7 +275,7 @@ mod tests {
             vec![path.to_string_lossy().into_owned()],
         );
         app.open_hit(0, false);
-        app.show(pepe_core::Buffer::open(&path).unwrap());
+        crate::app::tests::loaded(&mut app, pepe_core::Buffer::open(&path).unwrap());
         assert_eq!(
             crate::app::tests::tab(&app, app.parts.panes.active()).cursor(),
             Cursor { line: 2, column: 0 }

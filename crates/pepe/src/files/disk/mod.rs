@@ -10,10 +10,14 @@ use std::{
 };
 
 use crate::app::ask::Never;
-use crate::files::disk::{changes::DiskChange, save::Stamp};
+use crate::files::disk::{
+    changes::DiskChange,
+    msg::{DiskMsg, Stamp},
+};
 
 pub(crate) mod changes;
 pub(crate) mod encodings;
+pub(crate) mod msg;
 pub(crate) mod save;
 
 /// Открытые файлы против диска.
@@ -27,8 +31,6 @@ pub(crate) struct Disk {
     asked: HashMap<PathBuf, DiskChange>,
     /// Выбранная кнопка вопроса о файле; `None` - основная.
     answer_at: Option<usize>,
-    /// Кодировки вкладок прошлого сеанса: файл читается в ней.
-    encodings: HashMap<PathBuf, pepe_core::Encoding>,
     /// Поток, пишущий файлы.
     writer: Option<JoinHandle<()>>,
 }
@@ -43,16 +45,6 @@ impl Disk {
     pub(crate) fn forget(&mut self, path: &Path) {
         self.asked.remove(path);
         self.stamps.remove(path);
-    }
-
-    /// Кодировка, в которой открывается файл `path` вкладки прошлого сеанса; забывается.
-    pub(crate) fn resumed_encoding(&mut self, path: &Path) -> Option<pepe_core::Encoding> {
-        self.encodings.remove(path)
-    }
-
-    /// Кодировки вкладок прошлого сеанса.
-    pub(crate) fn resume_encodings(&mut self, encodings: HashMap<PathBuf, pepe_core::Encoding>) {
-        self.encodings = encodings;
     }
 
     /// Выбранная кнопка вопроса о файле; `None` - основная.
@@ -128,22 +120,29 @@ impl Disk {
 
 impl crate::app::Component for Disk {
     const PART: crate::app::Part = crate::app::Part::Disk;
-    type Msg = crate::app::Silent<Self>;
+    type Msg = DiskMsg;
     type Answer = Never;
 
     fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
+        match msg {
+            DiskMsg::Stamp { path, stamp } => self.set_stamp(&path, stamp),
+        }
     }
 
-    /// Отметка диска закрытого текста забыта.
+    /// Отметка диска и неспрошенное о закрытом тексте забыты.
     fn on_fact(
         &mut self,
         fact: &crate::app::Fact,
         _: &mut crate::app::Cx,
         _fx: &mut crate::app::Fx<Self>,
     ) {
-        if let crate::app::Fact::Closed { path, .. } = fact {
-            self.forget(path);
+        match fact {
+            crate::app::Fact::Closed { path, .. } => self.forget(path),
+            crate::app::Fact::Resynced(state) => {
+                self.stamps.retain(|path, _| state.has(path));
+                self.asked.retain(|path, _| state.has(path));
+            }
+            _ => {}
         }
     }
 

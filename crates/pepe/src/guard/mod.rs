@@ -230,6 +230,7 @@ impl crate::app::Component for Guard {
     fn on_fact(&mut self, fact: &Fact, _: &mut crate::app::Cx, _: &mut Fx<Self>) {
         match fact {
             Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
+            Fact::Resynced(state) => self.closing.retain(|closing| state.has(closing)),
             Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }

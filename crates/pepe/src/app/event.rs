@@ -51,8 +51,6 @@ pub enum Event {
 
 /// Файлы: чтение, запись, диск.
 pub enum FileEvent {
-    /// Файл прочитан для вкладки, либо путь и текст ошибки.
-    Loaded(Result<Buffer, (PathBuf, String)>),
     /// Изменения на диске: пути, которых они коснулись, и признак потерянных событий.
     Disk(Vec<crate::platform::Change>, bool),
     /// Файл вкладки сверен с диском: путь, состояние текста на момент сверки и итог.
@@ -209,7 +207,6 @@ pub enum ChromeEvent {
 /// и каждый начатый получает ровно один ответ: число идущих поисков сходится.
 pub(crate) fn finished(event: &Event) -> Option<BackgroundWork> {
     match event {
-        Event::File(FileEvent::Loaded(_)) => Some(BackgroundWork::Opening),
         Event::File(FileEvent::Saved(_)) => Some(BackgroundWork::Saving),
         Event::Project(ProjectEvent::Chosen(_)) => Some(BackgroundWork::Choosing),
         Event::Vcs(VcsEvent::ReviewReady(_)) => Some(BackgroundWork::Viewing),

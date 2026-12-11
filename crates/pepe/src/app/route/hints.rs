@@ -6,6 +6,7 @@ use std::{ops::Range, path::PathBuf, sync::Arc, time::Instant};
 use lsp_types::{DocumentSymbolResponse, Hover, InlayHint, SignatureHelp};
 use pepe_core::{Command, Cursor};
 
+use crate::editor::texts::msg::TextsMsg;
 use crate::{
     app::screen,
     app::{App, Event, LangEvent},
@@ -426,7 +427,9 @@ impl App {
         let start = (self.parts.lang.symbols(editor.buffer().path()))
             .and_then(|(_, symbols)| Some(path(symbols, editor.cursor()).get(part)?.start));
         if let Some(start) = start {
-            self.reach(start, None, true);
+            let select = TextsMsg::select(editor, start, None, self.records());
+            self.acted();
+            self.send(select);
         }
     }
 }

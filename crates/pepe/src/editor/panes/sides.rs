@@ -2,7 +2,7 @@
 //! ними. Какая панель принимает клавиши, видно по показанной вкладке; у другой панели своя
 //! показанная вкладка.
 
-use std::{ops::Range, path::PathBuf};
+use std::ops::Range;
 
 /// Раскладка вкладок по панелям.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,8 +15,6 @@ pub(crate) struct Sides {
     pub(crate) share: f32,
     /// Верхний видимый ряд вкладок панели, которая не принимает клавиши.
     pub(crate) other_top: usize,
-    /// Файл, который откроется в соседней панели, когда прочитается.
-    pub(crate) aside: Option<PathBuf>,
 }
 
 impl Default for Sides {
@@ -26,7 +24,6 @@ impl Default for Sides {
             other: 0,
             share: 0.5,
             other_top: 0,
-            aside: None,
         }
     }
 }

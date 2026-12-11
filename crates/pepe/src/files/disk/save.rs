@@ -8,7 +8,6 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     thread::JoinHandle,
-    time::SystemTime,
 };
 
 use pepe_core::Snapshot;
@@ -16,15 +15,7 @@ use pepe_core::Snapshot;
 use crate::infra::proxy::Proxy;
 use crate::text::Phrase;
 
-/// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
-pub type Stamp = (Option<SystemTime>, u64);
-
-/// Отметка файла `path` на диске; `None` - файла нет или он не читается.
-pub fn stamp(path: &Path) -> Option<Stamp> {
-    let file = fs::metadata(path).ok()?;
-
-    Some((file.modified().ok(), file.len()))
-}
+pub(crate) use crate::files::disk::msg::{Stamp, stamp};
 
 /// Файл к записи: текст, состояние текста в редакторе и отметка, с которой редактор знает файл.
 pub struct Job {

@@ -12,7 +12,7 @@ use pepe_core::{Buffer, Command, Editor};
 use crate::{
     app::{App, Event, FileEvent},
     config::{msg::ConfigMsg, settings},
-    editor::texts::msg::TextsMsg,
+    editor::texts::msg::{How, TextsMsg},
     files::{
         disk::save::Stamp,
         file_moves::{CollisionPolicy, Job, Transfer},
@@ -212,7 +212,12 @@ impl App {
         self.reread_parent_dir(&path);
         self.parts.files.choose(path.clone());
         if !dir {
-            self.go(path, None);
+            let how = How::jump(self.records(), false);
+            self.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
         }
     }
 

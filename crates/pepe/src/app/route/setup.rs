@@ -5,6 +5,7 @@ use std::{path::Path, time::Instant};
 use pepe_ui::keys::Mods;
 use winit::keyboard::{Key, NamedKey};
 
+use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, ChromeEvent, Event},
     chrome::setting_change::Change,
@@ -258,7 +259,12 @@ impl App {
                 let root = self.parts.files.tree().root();
                 let path = root.join(crate::infra::dirs::expand_home(&path, &home));
                 self.close_setup();
-                self.load(path, None);
+                let how = How::jump(self.records(), false);
+                self.send(TextsMsg::Open {
+                    path,
+                    at: None,
+                    how,
+                });
             }
             Change::CheckCode(None) => self.open_settings(),
             Change::AddCheck => self.add_check(),
@@ -294,7 +300,15 @@ impl App {
         ]));
         // Каталог проверок создаёт поток, который пишет образец.
         self.close_setup();
-        self.load(script, Some(CHECK_TEMPLATE.into()));
+        let how = How {
+            template: Some(CHECK_TEMPLATE.into()),
+            ..How::jump(self.records(), false)
+        };
+        self.send(TextsMsg::Open {
+            path: script,
+            at: None,
+            how,
+        });
     }
 
     /// Открывает строку ввода значения настройки с нынешним значением.

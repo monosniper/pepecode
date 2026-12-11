@@ -182,20 +182,12 @@ impl Panes {
         self.order = order;
     }
 
-    /// Файл `path` не открылся: в соседнюю панель его больше не ждут.
-    pub(crate) fn forget_aside(&mut self, path: &Path) {
-        self.sides.aside.take_if(|aside| aside == path);
-    }
-
-    /// Новая вкладка файла `path`: в соседней панели, если её туда просили, иначе в своей, на
-    /// месте из порядка прошлого сеанса. Номер вкладки.
-    pub(crate) fn open_tab(&mut self, path: PathBuf) -> usize {
+    /// Новая вкладка файла `path`: `aside` - в соседней панели, иначе в своей, на месте из
+    /// порядка прошлого сеанса. Номер вкладки.
+    fn open_tab(&mut self, path: PathBuf, aside: bool) -> usize {
         let len = self.tabs.len();
-        let (at, right) = match self.sides.aside.as_deref() == Some(&path) {
-            true => {
-                self.sides.aside = None;
-                self.sides.aside_slot(self.active, len)
-            }
+        let (at, right) = match aside {
+            true => self.sides.aside_slot(self.active, len),
             false => {
                 let own = self.sides.own(self.active, len);
                 let paths = self.tabs[own.clone()].iter().map(PathBuf::as_path);
@@ -474,11 +466,15 @@ impl Panes {
         fx.redraw();
     }
 
-    /// Вкладка открытого текста `path`: просили в соседнюю панель, а она в панели клавиш -
-    /// переезжает; `show` - показывается.
+    /// Вкладка открытого текста `path`: нет её - встаёт (`aside` - в соседнюю панель); просили в
+    /// соседнюю панель, а она в панели клавиш - переезжает; `show` - показывается.
     fn put(&mut self, path: &Path, (aside, show, record): (bool, bool, bool), fx: &mut Fx<Self>) {
-        let Some(index) = self.index_of(path) else {
-            return;
+        let index = match self.index_of(path) {
+            Some(index) => index,
+            None => {
+                self.open_tab(path.to_owned(), aside);
+                return self.put(path, (false, show, record), fx);
+            }
         };
         if aside && self.sides.right(index) == self.sides.right(self.active) {
             let carried = |sides: &mut Sides, tabs: &mut Vec<PathBuf>, active: &mut usize| {
@@ -525,8 +521,18 @@ impl crate::app::Component for Panes {
     }
 
     fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
-        if let Fact::Closed { path, .. } = fact {
-            self.closed(path, fx);
+        match fact {
+            Fact::Closed { path, .. } => self.closed(path, fx),
+            Fact::Resynced(state) => {
+                let gone: Vec<PathBuf> = (self.tabs.iter())
+                    .filter(|path| !state.has(path))
+                    .cloned()
+                    .collect();
+                for path in gone {
+                    self.closed(&path, fx);
+                }
+            }
+            _ => {}
         }
     }
 
