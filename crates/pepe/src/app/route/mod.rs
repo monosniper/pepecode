@@ -12,7 +12,6 @@ mod menu;
 mod pointer;
 mod preview;
 mod project;
-mod prompt;
 mod prompt_lists;
 mod servers;
 mod setup;

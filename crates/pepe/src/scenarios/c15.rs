@@ -1,8 +1,7 @@
 //! C15 "Поиск в файле и замена": Ctrl+F -> `SearchMsg::Open` -> строка у `Prompt` по вопросу
-//! (`PromptMsg::Ask`); набранное - ответ `Typing` -> поток поиска -> `Found` -> `TextsMsg::Select`
-//! ближайшего (первый переход пишет уход в историю). Клавиши строки - старый путь `Prompt`
-//! (`legacy("клавиша")`, Т12а): F3 в поле - ответ `Typed`, протокол - `SearchMsg::Jump` от
-//! `Keymap`.
+//! (`PromptMsg::Ask`); набор - `PromptMsg::Key`, набранное - ответ `Typing` -> поток поиска ->
+//! `Found` -> `TextsMsg::Select` ближайшего (первый переход пишет уход в историю); F3 в поле -
+//! `SearchMsg::Jump` от `Keymap`.
 
 #[cfg(test)]
 mod tests {
@@ -11,14 +10,6 @@ mod tests {
     /// Поток поиска в файле в трассе.
     const FIND: &str = "поиск в файле";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Prompt, "Key")
-    ///     - ..
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Search, "Jump")
-    ///     - to(Search, Texts, "Select")
-    ///       - fact(Texts, "Caret")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -26,7 +17,7 @@ mod tests {
     - to(Search, Prompt, "Ask")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Prompt, "Key")
     - to(Prompt, Search, "Answered")
       - to(Search, Busy, "Begin")
       - spawn(Search, "поиск в файле")
@@ -37,10 +28,9 @@ mod tests {
     - fact(Texts, "Caret")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Prompt, Search, "Answered")
-      - to(Search, Texts, "Select")
-        - fact(Texts, "Caret")
+  - to(Keymap, Search, "Jump")
+    - to(Search, Texts, "Select")
+      - fact(Texts, "Caret")
 "#;
 
     /// Показан `.txt` без серверов, строка поиска закрыта, предпросмотра нет; курсор в начале.

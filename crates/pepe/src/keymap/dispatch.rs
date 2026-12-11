@@ -4,7 +4,10 @@
 use pepe_core::{Command, Motion};
 use pepe_ui::keys::{Act, Context, KeyName, Mods};
 
-use super::{Dispatch, Keymap, chord, edit, found, msg::Press};
+use super::{
+    Dispatch, EDITS, Keymap, LAYERS, PromptLayer, below, chord, edit, found, msg::Press,
+    prompt_layer, typed,
+};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -20,57 +23,13 @@ use crate::{
     lang::hints::msg::{Call, HintsMsg},
     lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
+    paint::SearchToggle,
     project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::{PromptKind, PromptMsg},
     text::{Text, t},
     vcs::msg::VcsMsg,
 };
-
-/// Слои сверху вниз - единственная таблица порядка; контекст поиска сочетания и ищется ли оно
-/// дальше по цепочке предков контекста. Под экраном настроек, стартом, открытием, деревом и
-/// просмотром сочетания окна - только с Ctrl и Alt+1 (`windowed`).
-const LAYERS: [(Layer, Context, bool); 21] = [
-    (Layer::KeysRecording, Context::Settings, false),
-    (Layer::Drag, Context::Drag, false),
-    (Layer::Completion, Context::Completion, false),
-    (Layer::Modal, Context::Modal, false),
-    (Layer::Menu, Context::Menu, false),
-    (Layer::Question, Context::Question, false),
-    (Layer::Permit, Context::Global, false),
-    (Layer::Peek, Context::Peek, true),
-    (Layer::PromptList, Context::PromptList, false),
-    (Layer::Prompt, Context::Prompt, false),
-    (Layer::Keys, Context::Prompt, false),
-    (Layer::Setup, Context::Settings, false),
-    (Layer::Welcome, Context::Welcome, false),
-    (Layer::Opening, Context::Opening, false),
-    (Layer::Tree, Context::Tree, false),
-    (Layer::Viewer, Context::Viewer, false),
-    (Layer::Signature, Context::Signature, true),
-    (Layer::Overloads, Context::Signature, false),
-    (Layer::Carets, Context::Editor, true),
-    (Layer::Search, Context::Editor, true),
-    (Layer::Editor, Context::Editor, true),
-];
-
-/// Правка текста: её не делают поверх экрана настроек, дерева и открытия.
-const EDITS: [Act; 6] = [
-    Act::EditUndo,
-    Act::EditRedo,
-    Act::EditSelectAll,
-    Act::EditCut,
-    Act::EditPaste,
-    Act::EditDuplicate,
-];
-
-/// Слои ниже слоя номер `at`.
-fn below(layers: Layers, at: usize) -> Layers {
-    LAYERS[at + 1..]
-        .iter()
-        .filter(|(layer, ..)| layers.has(*layer))
-        .fold(Layers::default(), |below, (layer, ..)| below.with(*layer))
-}
 
 impl Dispatch for Keymap {
     fn key(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) {
@@ -124,9 +83,10 @@ fn take(
 ) -> bool {
     let cancel = press.is(Act::CommonCancel);
     match layer {
-        Layer::KeysRecording | Layer::Keys | Layer::Completion | Layer::Prompt => {
+        Layer::KeysRecording | Layer::Keys | Layer::Completion => {
             old(Some(layer), press, below, fx)
         }
+        Layer::Prompt => prompt(press, below, layers, cx, fx),
         Layer::Modal => modal(press, fx),
         Layer::Menu => menu(press, fx),
         Layer::Drag | Layer::Peek | Layer::PromptList if cancel => {
@@ -352,6 +312,37 @@ fn dismiss(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
+/// Клавиша строки ввода (C17): строка слоя - `prompt_layer`.
+fn prompt(press: &Press, below: Layers, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    match prompt_layer(press, layers, cx) {
+        PromptLayer::Dismiss => dismiss(fx),
+        PromptLayer::ToggleReplace => toggle_replace(fx),
+        PromptLayer::Switch(switch) => search_switch(switch, fx),
+        PromptLayer::Jump(step) => jump(step, fx),
+        PromptLayer::Old => old(Some(Layer::Prompt), press, below, fx),
+        PromptLayer::Pass => false,
+        PromptLayer::Key => prompt_key(press, fx),
+    }
+}
+
+fn prompt_key(press: &Press, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::Key(typed(press)));
+
+    true
+}
+
+fn toggle_replace(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PromptMsg::ToggleReplace);
+
+    true
+}
+
+fn search_switch(switch: SearchToggle, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(SearchMsg::Switch(switch));
+
+    true
+}
+
 fn code_size(fx: &mut Fx<Keymap>) -> bool {
     fx.to(ConfigMsg::CodeSize { step: None });
 
@@ -406,6 +397,7 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(Act::FindInFile) => find(SearchKind::Find, false, fx),
         Some(Act::ReplaceInFile) => find(SearchKind::Find, true, fx),
         Some(Act::FindProject) => find(SearchKind::Grep, false, fx),
+        Some(Act::FindFile) => find(SearchKind::File, false, fx),
         Some(Act::ReplaceProject) => find(SearchKind::Grep, true, fx),
         Some(Act::PaneLeft | Act::PaneRight) if shift => false,
         Some(Act::PaneLeft) => switch(Pick::Pane(Some(false)), layers, fx),
@@ -425,7 +417,6 @@ fn global(press: &Press, layers: Layers, fx: &mut Fx<Keymap>) -> bool {
         Some(
             Act::SettingsOpen
             | Act::SettingsConnections
-            | Act::FindFile
             | Act::ViewPreview
             | Act::PanelFiles
             | Act::PathCopy
