@@ -238,43 +238,46 @@ mod tests {
         use crate::editor::texts::msg::ScrollAfter;
         use crate::frame::derive::signature;
         use crate::lang::hints::msg::HintsMsg;
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php f");
-        let abilities = crate::lsp::language_servers::ServerCapabilities {
-            signature: Some(vec!['(', ',']),
-            ..Default::default()
-        };
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        let asked = |app: &App| {
-            crate::lsp::language_servers::tests::asked(app, &command, |asked| {
-                matches!(asked, PendingRequest::Signature(..))
-            })
-        };
-        let typed = |text: &str| pepe_core::Command::Type(text.into());
-        let reply = |(server, ids): (u64, Vec<u64>), result: Value| {
-            let message = json!({"jsonrpc": "2.0", "id": ids[0], "result": result});
+        let capabilities = json!({"signatureHelpProvider": {"triggerCharacters": ["(", ","]}});
+        let files = [("a.php", "<?php f")];
+        let (mut h, command) = crate::lsp::language_servers::tests::serving(
+            &files,
+            capabilities,
+            "inlay_hints = off\n",
+        );
+        h.with_app(|app| {
+            let asked = |app: &App| {
+                crate::lsp::language_servers::tests::asked(app, &command, |asked| {
+                    matches!(asked, PendingRequest::Signature(..))
+                })
+            };
+            let typed = |text: &str| pepe_core::Command::Type(text.into());
+            let reply = |(server, ids): (u64, Vec<u64>), result: Value| {
+                let message = json!({"jsonrpc": "2.0", "id": ids[0], "result": result});
 
-            (server, message)
-        };
-        let answer = || json!({"signatures": [{"label": "f($a)"}]});
-        app.edit_shown(typed("x"), ScrollAfter::Reveal);
-        assert!(asked(&app).1.is_empty(), "знак не вызывает подсказку");
-        app.edit_shown(typed("("), ScrollAfter::Reveal);
-        assert_eq!(asked(&app).1.len(), 1);
-        // Новый вопрос отменяет прежний.
-        app.send(HintsMsg::Signature(Call::Invoked));
-        assert_eq!(asked(&app).1.len(), 1);
-        app.edit_shown(typed("a"), ScrollAfter::Reveal);
-        let (server, message) = reply(asked(&app), answer());
-        app.server_replied(server, message);
-        assert!(signature(&app.parts).is_none(), "ответ о другом тексте");
-        app.send(HintsMsg::Signature(Call::Invoked));
-        let (server, message) = reply(asked(&app), answer());
-        app.server_replied(server, message);
-        assert!(signature(&app.parts).is_some());
-        // Вызова у курсора больше нет - подсказка гаснет.
-        app.send(HintsMsg::Signature(Call::Invoked));
-        let (server, message) = reply(asked(&app), Value::Null);
-        app.server_replied(server, message);
-        assert!(signature(&app.parts).is_none());
+                (server, message)
+            };
+            let answer = || json!({"signatures": [{"label": "f($a)"}]});
+            app.edit_shown(typed("x"), ScrollAfter::Reveal);
+            assert!(asked(app).1.is_empty(), "знак не вызывает подсказку");
+            app.edit_shown(typed("("), ScrollAfter::Reveal);
+            assert_eq!(asked(app).1.len(), 1);
+            // Новый вопрос отменяет прежний.
+            app.send(HintsMsg::Signature(Call::Invoked));
+            assert_eq!(asked(app).1.len(), 1);
+            app.edit_shown(typed("a"), ScrollAfter::Reveal);
+            let (server, message) = reply(asked(app), answer());
+            app.server_replied(server, message);
+            assert!(signature(&app.parts).is_none(), "ответ о другом тексте");
+            app.send(HintsMsg::Signature(Call::Invoked));
+            let (server, message) = reply(asked(app), answer());
+            app.server_replied(server, message);
+            assert!(signature(&app.parts).is_some());
+            // Вызова у курсора больше нет - подсказка гаснет.
+            app.send(HintsMsg::Signature(Call::Invoked));
+            let (server, message) = reply(asked(app), Value::Null);
+            app.server_replied(server, message);
+            assert!(signature(&app.parts).is_none());
+        });
     }
 }

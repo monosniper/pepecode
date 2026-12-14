@@ -129,6 +129,7 @@ impl crate::app::Component for Search {
             Fact::Closed { path, .. } => {
                 self.find.docs.remove(path);
             }
+            Fact::Moved(old, _) => self.moved(old, cx, fx),
             Fact::Shown { path, .. } => {
                 self.find.shown = path.clone();
                 if let Some(path) = path {
@@ -155,7 +156,7 @@ impl crate::app::Component for Search {
             Fact::Resync => self.mark_stale(),
             Fact::DiskChanged(batch, lost) if *lost || !batch.foreign.is_empty() => {
                 self.mark_stale();
-                self.files_moved(batch, cx, fx);
+                self.files_moved(Some(batch), cx, fx);
             }
             Fact::ProjectClosing => self.forget_project(),
             _ => {}
@@ -222,16 +223,6 @@ impl Search {
             self.retype(self.grep.typed.0.clone(), cx, fx);
         }
         fx.redraw();
-    }
-
-    /// Билет открытого окошка поиска по проекту.
-    fn grep_ticket(&self) -> Option<Ticket> {
-        self.find.asked.find(|kind| *kind == SearchKind::Grep)
-    }
-
-    /// Окошко поиска по проекту открыто.
-    fn grepping(&self) -> bool {
-        self.grep_ticket().is_some()
     }
 
     /// Ctrl+Shift+F, Ctrl+Shift+R (`replace` - с полем замены): окошко поиска по проекту с

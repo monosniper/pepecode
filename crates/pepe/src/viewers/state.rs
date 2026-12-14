@@ -142,6 +142,7 @@ impl crate::app::Component for Viewers {
                 self.forget(path);
                 self.framed(path, fx);
             }
+            Fact::Moved(old, new) => self.moved(old, new),
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone());
             }
@@ -219,22 +220,6 @@ impl crate::app::Component for Viewers {
 }
 
 impl Viewers {
-    pub(crate) fn view(&self, path: &Path) -> Option<&View> {
-        self.views.get(path)
-    }
-
-    pub(crate) fn picture(&self, path: &Path) -> Option<&super::PictureView> {
-        self.views.get(path)?.as_picture()
-    }
-
-    pub(crate) fn pdf(&self, path: &Path) -> Option<&PdfView> {
-        self.views.get(path)?.as_pdf()
-    }
-
-    pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
-        self.views.get(path)?.as_archive()
-    }
-
     /// Файл открытой вкладки `path` изменился на диске: его вид читается заново.
     fn reread(&mut self, path: PathBuf, fx: &mut Fx<Self>) {
         if self.reads(&path) {
@@ -248,7 +233,7 @@ impl Viewers {
     }
 
     /// Вкладка файла `path` закрылась: её вид и предпросмотр забываются.
-    pub(crate) fn forget(&mut self, path: &Path) {
+    fn forget(&mut self, path: &Path) {
         self.views.remove(path);
         self.pdfs.remove(path);
         self.previews.remove(path);
@@ -258,14 +243,21 @@ impl Viewers {
         }
     }
 
-    /// Файл переехал с `from` на `to`: вид переезжает с ним, страницы PDF просятся заново.
-    pub(crate) fn moved(&mut self, from: &Path, to: PathBuf) {
-        self.pdfs.remove(from);
-        if let Some(mut view) = self.views.remove(from) {
-            if let View::Pdf(pdf) = &mut view {
-                pdf.forget_requests();
+    /// Путь `old` переехал в `new`: виды файлов под ним переезжают, страницы PDF просятся
+    /// заново, остальное о прежних путях забыто.
+    fn moved(&mut self, old: &Path, new: &Path) {
+        let known = (self.views.keys()).chain(self.pdfs.keys());
+        let known = known.chain(self.previews.keys()).chain(self.shots.keys());
+        for from in crate::infra::util::under(known, old) {
+            self.pdfs.remove(&from);
+            let to = crate::infra::util::moved(&from, old, new);
+            if let (Some(mut view), Some(to)) = (self.views.remove(&from), to) {
+                if let View::Pdf(pdf) = &mut view {
+                    pdf.forget_requests();
+                }
+                self.views.insert(to, view);
             }
-            self.views.insert(to, view);
+            self.forget(&from);
         }
     }
 

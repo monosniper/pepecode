@@ -15,7 +15,7 @@ use pepe_ui::keys::{Act, Context};
 use pepe_ui::paint::DocBlock;
 
 use crate::app::ask::{By, Pending};
-use crate::app::{Cx, Fact, Fx};
+use crate::app::{Cx, Fact, Fx, Part};
 use crate::chrome::popup::msg::{Anchor, MenuView, PopupMsg};
 use crate::editor::scroll::Scroller;
 use crate::files::disk::msg::DiskMsg;
@@ -137,39 +137,12 @@ impl IndexMut<&Path> for Texts {
 }
 
 impl Texts {
-    /// Текст файла `path`.
-    pub(crate) fn get(&self, path: &Path) -> Option<&Editor> {
-        self.list
-            .iter()
-            .find(|editor| editor.buffer().path() == path)
-    }
-
     fn get_mut(&mut self, path: &Path) -> Option<&mut Editor> {
         (self.list.iter_mut()).find(|editor| editor.buffer().path() == path)
     }
 
-    /// Текст файла `path`, если путь есть и текст открыт.
-    pub(crate) fn at(&self, path: Option<&Path>) -> Option<&Editor> {
-        self.get(path?)
-    }
-
-    /// Показанный текст с клавишами.
-    pub(crate) fn shown(&self) -> Option<&Editor> {
-        self.get(self.shown.as_deref()?)
-    }
-
     fn at_mut(&mut self, path: Option<&Path>) -> Option<&mut Editor> {
         self.get_mut(path?)
-    }
-
-    /// Открытые тексты; порядок - не порядок вкладок.
-    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Editor> {
-        self.list.iter()
-    }
-
-    /// Тексты вкладок `paths` в их порядке.
-    pub(crate) fn ordered<'a>(&'a self, paths: &[PathBuf]) -> Vec<&'a Editor> {
-        paths.iter().filter_map(|path| self.get(path)).collect()
     }
 
     /// Новый открытый текст.
@@ -211,9 +184,27 @@ impl Texts {
             .is_some_and(|editor| editor.apply(command))
     }
 
+    /// Путь `old` переехал в `new`: тексты под ним - по новому пути.
+    fn moved(&mut self, old: &Path, new: &Path, fx: &mut Fx<Self>) {
+        let open: Vec<PathBuf> = (self.list.iter())
+            .map(|editor| editor.buffer().path().to_owned())
+            .collect();
+        for from in crate::infra::util::under(&open, old) {
+            if let Some(to) = crate::infra::util::moved(&from, old, new) {
+                self.retarget(&from, to, fx);
+            }
+        }
+    }
+
+    /// Сброшен `part`: пути под его вопросом о диске отпущены, вопросы к нему забыты.
+    fn forget(&mut self, part: Part) {
+        self.held.retain(|_, by| !by.is(part));
+        self.asked.forget(part);
+    }
+
     /// Файл текста `from` переехал в `to`: текст, прокрутка, которая его листала, и показ идут
     /// за ним; `Edited` нового пути - разрывом (язык нового пути).
-    pub(crate) fn retarget(&mut self, from: &Path, to: PathBuf, fx: &mut Fx<Self>) {
+    fn retarget(&mut self, from: &Path, to: PathBuf, fx: &mut Fx<Self>) {
         let paths = [
             &mut self.scroll_target,
             &mut self.shown,

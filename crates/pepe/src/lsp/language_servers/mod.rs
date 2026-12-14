@@ -396,16 +396,6 @@ impl Servers {
     }
 
     #[cfg(test)]
-    pub(crate) fn provide(&mut self, module: usize, command: lsp::Program) {
-        self.provided.insert(module, command);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn add_service(&mut self, command: lsp::Program, service: Service) {
-        self.services.insert(command, service);
-    }
-
-    #[cfg(test)]
     pub(crate) fn service(&self, command: &lsp::Program) -> Option<&Service> {
         self.services.get(command)
     }
@@ -414,11 +404,6 @@ impl Servers {
     #[cfg(test)]
     pub(crate) fn wanted(&self) -> Option<&Question> {
         self.wanted.as_ref().map(|(question, _)| question)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_indexed(&mut self, indexed: Option<u64>) {
-        self.indexed = indexed;
     }
 }
 
@@ -578,30 +563,29 @@ impl Servers {
 pub(crate) mod tests {
     use super::*;
     use crate::app::App;
+    use crate::app::harness::{Harness, Order, Scene, fake::Replies};
+    use serde_json::json;
 
-    /// Готовый сервер PHP-заглушка (`sleep`) с возможностями `abilities`: вопросы к нему
-    /// остаются ждущими. Возвращает его команду.
-    pub(crate) fn serving(app: &mut App, abilities: ServerCapabilities) -> lsp::Program {
-        let dir = crate::infra::util::TempDir::new("serving");
-        let command: lsp::Program = vec!["sleep".into(), "30".into()];
-        // Номер запуска вне счёта `Servers`: другой сервер теста его не получит.
-        let (server, _listen) = Server::start(&command, &dir, 1 << 32).unwrap();
-        let service = Service {
-            server,
-            ready: true,
-            asked: HashMap::new(),
-            opened: HashMap::new(),
-            indexing: Indexing::default(),
-            legend: Vec::new(),
-            abilities,
-            started: Instant::now(),
-        };
-        app.parts
-            .lsp
-            .provide(Language::Php.module(), command.clone());
-        app.parts.lsp.add_service(command.clone(), service);
+    /// Проект с файлами `files` (путь от корня, текст), первый открыт и показан; подложной
+    /// сервер PHP с возможностями `capabilities` (ответ `initialize`) готов и знает текст, сам
+    /// на вопросы не отвечает - ответы даёт тест (`App::server_replied`); `settings` - файл
+    /// настроек сверх команды сервера. Прогон и команда сервера.
+    pub(crate) fn serving(
+        files: &[(&str, &str)],
+        capabilities: serde_json::Value,
+        settings: &str,
+    ) -> (Harness, lsp::Program) {
+        let replies = Replies::new().on("initialize", json!({"capabilities": capabilities}));
+        let settings = format!("server.php = intelephense --stdio\n{settings}");
+        let scene = (Scene::new().project(files).settings(&settings))
+            .server("php", replies)
+            .open(files[0].0);
+        let h = scene.build(Order::Forward);
+        let command = (h.view::<Servers>().command(Language::Php.module()))
+            .expect("сервер PHP готов")
+            .clone();
 
-        command
+        (h, command)
     }
 
     /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
@@ -610,13 +594,18 @@ pub(crate) mod tests {
         command: &lsp::Program,
         which: impl Fn(&PendingRequest) -> bool,
     ) -> (u64, Vec<u64>) {
-        let service = app.parts.lsp.service(command).unwrap();
+        let service = servers(app).service(command).unwrap();
         let ids = (service.asked.iter())
             .filter(|(_, asked)| which(asked))
             .map(|(id, _)| *id)
             .collect();
 
         (service.server.id, ids)
+    }
+
+    /// Серверы окна для чтения тестом.
+    pub(crate) fn servers(app: &App) -> &Servers {
+        crate::app::component::Has::part(&app.parts)
     }
 
     #[test]
@@ -667,17 +656,18 @@ pub(crate) mod tests {
 
     #[test]
     fn edit_reaches_the_server_after_the_typing_pause() {
-        let (mut app, _events) = crate::app::tests::with_tab("typed.php", "<?php\n");
-        let (typed, other) = (PathBuf::from("/p/typed.php"), PathBuf::from("/p/other.php"));
-        let now = Instant::now();
-        app.parts.lsp.due.insert(typed.clone(), now);
-        app.parts.lsp.due.insert(other.clone(), now + TYPING);
-        app.deadlines(now);
-        let next = crate::app::Component::next_deadline(&*app.parts.lsp).map(|(at, _)| at);
-        assert_eq!(next, Some(now + TYPING));
-        assert!(!app.parts.lsp.due.contains_key(&typed) && app.parts.lsp.due.contains_key(&other));
-        app.deadlines(now + TYPING);
-        assert!(app.parts.lsp.due.is_empty());
+        let (mut h, _) = serving(
+            &[("typed.php", "<?php\n")],
+            json!({}),
+            "inlay_hints = off\n",
+        );
+        let due = |h: &Harness| h.view::<Servers>().due.len();
+        h.key("A");
+        assert_eq!(due(&h), 1);
+        h.advance(TYPING / 2);
+        assert_eq!(due(&h), 1, "пауза набора не кончилась");
+        h.advance(TYPING);
+        assert_eq!(due(&h), 0);
     }
 }
 
@@ -912,6 +902,12 @@ impl crate::app::Component for Servers {
             Fact::Closed { path, .. } => {
                 self.close_file(path);
                 self.unserved(fx);
+            }
+            // Сервер забывает текст старого пути; новый получит по разрыву `Edited`.
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.close_file(&path);
+                }
             }
             Fact::Saved { path, clean, .. } => {
                 if let Some(held) = self.docs.get_mut(path) {

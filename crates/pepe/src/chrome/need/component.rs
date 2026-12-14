@@ -536,6 +536,12 @@ impl Component for Need {
             Fact::Closed { path, .. } => {
                 self.languages.remove(path);
             }
+            Fact::Moved(old, _) => self.languages.retain(|path, _| !path.starts_with(old)),
+            // Язык переехавшего текста - по разрыву.
+            Fact::Edited { doc, changes } if changes.is_empty() => match doc.language {
+                Some(language) => _ = self.languages.insert(doc.path.clone(), language),
+                None => _ = self.languages.remove(&doc.path),
+            },
             Fact::Resynced(state) => {
                 let docs = state.docs.iter();
                 let open = docs.filter_map(|doc| Some((doc.path.clone(), doc.language?)));

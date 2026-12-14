@@ -308,6 +308,28 @@ impl Talk {
         (self.heads).insert(doc.path.clone(), (doc.revision, first));
     }
 
+    /// Путь `old` переехал в `new`: чаты и запросы стенограмм под ним - по новому пути, первые
+    /// строки - по разрыву `Edited`.
+    fn moved(&mut self, old: &Path, new: &Path) {
+        let to = |path: &Path| crate::infra::util::moved(path, old, new);
+        self.heads.retain(|path, _| !path.starts_with(old));
+        for from in crate::infra::util::under(self.chats.keys(), old) {
+            if let (Some(chat), Some(to)) = (self.chats.remove(&from), to(&from)) {
+                self.chats.insert(to, chat);
+            }
+        }
+        for from in crate::infra::util::under(self.waiting.keys(), old) {
+            if let (Some(wait), Some(to)) = (self.waiting.remove(&from), to(&from)) {
+                self.waiting.insert(to, wait);
+            }
+        }
+        for permit in &mut self.permits {
+            if let Some(to) = to(&permit.script) {
+                permit.script = to;
+            }
+        }
+    }
+
     /// Текст `path` закрыт или не открылся: его чат останавливается, ждавший не начнётся.
     fn closed(&mut self, path: &Path, fx: &mut Fx<Self>) {
         self.heads.remove(path);
@@ -371,6 +393,7 @@ impl Component for Talk {
             }
             Fact::Edited { doc, .. } => self.head(doc),
             Fact::Closed { path, .. } | Fact::OpenFailed(path) => self.closed(path, fx),
+            Fact::Moved(old, new) => self.moved(old, new),
             Fact::Resynced(state) => {
                 let gone: Vec<PathBuf> = (self.heads.keys().chain(self.chats.keys()))
                     .filter(|path| !state.has(path))

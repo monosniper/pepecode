@@ -90,6 +90,12 @@ impl Vcs {
                 self.forget_lines(path);
                 fx.redraw();
             }
+            // Авторы и изменения нового пути - по разрыву `Edited`.
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.forget_lines(&path);
+                }
+            }
             Fact::Saved { path, clean, .. } => {
                 follow::saved(&mut self.docs, path, *clean);
                 self.stale(Some(std::slice::from_ref(path)));
@@ -118,7 +124,7 @@ impl Vcs {
     }
 
     /// Вкладки файла `path` больше нет: копия и сведения git о его тексте забываются.
-    pub(crate) fn forget_lines(&mut self, path: &Path) {
+    fn forget_lines(&mut self, path: &Path) {
         self.docs.remove(path);
         self.lines.remove(path);
     }

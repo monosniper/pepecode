@@ -8,9 +8,11 @@ use crate::{
     paint::{self, Area, BarButton, Icon, Notice, Zoom},
     text::{CountNoun, Phrase, Text, t},
     viewers::{
-        BarTexts, ViewKind, Viewers, format_of,
+        BarTexts, PictureView, View, ViewKind, Viewers,
+        archive_viewer::ArchiveView,
+        format_of,
         msg::Preview,
-        pdf_viewer::{Frame, PAGE_GAP, STRIP, THUMB, THUMB_GAP, WIDEST},
+        pdf_viewer::{Frame, PAGE_GAP, PdfView, STRIP, THUMB, THUMB_GAP, WIDEST},
     },
 };
 
@@ -125,4 +127,22 @@ pub(crate) fn markdown_shown(viewers: &Viewers, path: &Path) -> bool {
         known.and_then(|known| known.preview.as_ref()),
         Some(Preview::Markdown(_))
     )
+}
+
+impl Viewers {
+    pub(crate) fn view(&self, path: &Path) -> Option<&View> {
+        self.views.get(path)
+    }
+
+    pub(crate) fn picture(&self, path: &Path) -> Option<&PictureView> {
+        self.views.get(path)?.as_picture()
+    }
+
+    pub(crate) fn pdf(&self, path: &Path) -> Option<&PdfView> {
+        self.views.get(path)?.as_pdf()
+    }
+
+    pub(crate) fn archive(&self, path: &Path) -> Option<&ArchiveView> {
+        self.views.get(path)?.as_archive()
+    }
 }

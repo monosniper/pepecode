@@ -102,6 +102,8 @@ pub(crate) enum Fact {
         other: Option<PathBuf>,
         covered: bool,
     },
+    /// Файл или каталог `.0` перенесён или переименован в `.1`.
+    Moved(PathBuf, PathBuf),
     /// Перемены на диске разобраны; `bool` - часть событий потеряна, всё могло смениться.
     DiskChanged(DiskEventBatch, bool),
     /// Проект закрывается: открытое в нём забывается.

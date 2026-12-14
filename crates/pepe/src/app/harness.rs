@@ -1260,6 +1260,17 @@ mod bench {
             });
         }
 
+        /// Тест старого пути над окном прогона (подложные серверы, часы, задания обвязки): работа
+        /// `work` - корень `legacy("тест")`; трассу такой тест не сверяет.
+        pub fn with_app<R>(&mut self, work: impl FnOnce(&mut App) -> R) -> R {
+            let mut done = None;
+            self.event(Some("legacy(\"тест\")".into()), |app| {
+                done = Some(work(app))
+            });
+
+            done.expect("работа теста сделана")
+        }
+
         /// Кадр в память: такт `Fact::Frame` и отрисовка, указатель по новой карте - старый путь.
         pub fn frame(&mut self) {
             self.event(Some("legacy(\"кадр\")".into()), |app| {

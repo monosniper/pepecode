@@ -2,12 +2,16 @@
 //! в копии показанного текста, шаг по ним, замена и курсоры на всё найденное правкой `Texts`;
 //! искомое с переключателями; вход компонента `Search`.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use pepe_core::{Command, Cursor, Query, Snapshot};
 
 use crate::app::ask::{Pending, Ticket};
-use crate::app::{Answer, Fx};
+use crate::app::{Answer, Cx, Fx};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::texts::msg::{Caret, Doc, On, ScrollAfter, TextsMsg};
@@ -184,6 +188,23 @@ impl Search {
     /// Билет открытой строки поиска в файле.
     fn prompt(&self) -> Option<Ticket> {
         self.find.asked.find(|kind| *kind == SearchKind::Find)
+    }
+
+    /// Билет открытого окошка поиска по проекту.
+    fn grep_ticket(&self) -> Option<Ticket> {
+        self.find.asked.find(|kind| *kind == SearchKind::Grep)
+    }
+
+    /// Окошко поиска по проекту открыто.
+    fn grepping(&self) -> bool {
+        self.grep_ticket().is_some()
+    }
+
+    /// Путь `old` переехал: копии текстов под ним забыты (новые придут разрывом `Edited`),
+    /// открыт поиск файла - файлы проекта заново (копирование - по `DiskChanged`).
+    fn moved(&mut self, old: &Path, cx: &Cx, fx: &mut Fx<Self>) {
+        self.find.docs.retain(|path, _| !path.starts_with(old));
+        self.files_moved(None, cx, fx);
     }
 
     /// Строка поиска в файле открыта.

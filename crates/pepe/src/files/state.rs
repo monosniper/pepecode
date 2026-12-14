@@ -78,18 +78,6 @@ impl Default for Files {
 }
 
 impl Files {
-    /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за
-    /// корнем и его `.git` (коммит, переключение ветки, индекс).
-    pub(crate) fn open_project(&mut self, root: PathBuf) {
-        if let Some(watcher) = &mut self.watcher {
-            watcher.clear();
-            watcher.watch(&root);
-            watcher.watch(&root.join(".git"));
-        }
-        self.tree = Tree::new(root);
-        self.scroller.stop();
-    }
-
     /// Слежка за диском запущена: первым она следит за корнем проекта и его `.git`.
     pub(crate) fn start_watching(&mut self, mut watcher: Watcher) {
         watcher.watch(self.tree.root());
@@ -330,6 +318,7 @@ impl crate::app::Component for Files {
             FilesMsg::Menu { row, at } => self.row_menu(row, at, fx),
             FilesMsg::Head { spot, at } => self.head(spot, at, fx),
             FilesMsg::Step(act) => self.tree_act(act, cx, fx),
+            FilesMsg::Release { copy } => self.released(copy, fx),
             FilesMsg::Reread(path) => self.reread(&path, fx),
             FilesMsg::Choose(paths) => {
                 self.tree.choose_all(paths);
@@ -374,6 +363,7 @@ impl crate::app::Component for Files {
                     self.watch(dir);
                 }
             }
+            Fact::Moved(old, new) => self.moved(old, new),
             Fact::Resynced(state) => {
                 for dir in state.docs.iter().filter_map(|doc| doc.path.parent()) {
                     self.watch(dir);
@@ -488,7 +478,7 @@ impl Files {
 
 impl Files {
     /// Действие `act` над выбранным в дереве: создать, переименовать, убрать в корзину,
-    /// отменить или повторить - `FileOps`.
+    /// скопировать, вырезать, вставить, отменить или повторить - `FileOps`.
     fn tree_act(&mut self, act: Act, cx: &Cx, fx: &mut Fx<Self>) {
         match act {
             Act::TreeNewFile | Act::TreeNewFolder => {
@@ -508,6 +498,13 @@ impl Files {
             Act::EditUndo | Act::EditRedo => fx.to(FileOpsMsg::Undo {
                 back: act == Act::EditUndo,
             }),
+            Act::EditCopy | Act::EditCut => {
+                let marked = self.tree.marked();
+                let paths = marked.iter().map(|node| node.path.clone()).collect();
+                let cut = act == Act::EditCut;
+                fx.to(FileOpsMsg::Clip { paths, cut });
+            }
+            Act::EditPaste => fx.to(FileOpsMsg::Paste { dir: self.base() }),
             act => {
                 if let Some(form) = PathForm::of_act(act) {
                     self.copy_marked(form, fx);

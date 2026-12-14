@@ -129,7 +129,6 @@ impl crate::app::Component for Parse {
             ParseMsg::Restart => self.restart(fx),
             ParseMsg::Color { files, from_tabs } => self.color(files, from_tabs, cx, fx),
             ParseMsg::FileColored(path, colors) => colored(path, colors, fx),
-            ParseMsg::Moved(path) => self.forget_file(&path),
             ParseMsg::Answered(..) => {}
         }
     }
@@ -144,6 +143,12 @@ impl crate::app::Component for Parse {
             Fact::Closed { path, .. } => {
                 self.forget_file(path);
                 fx.redraw();
+            }
+            // Язык и разбор нового пути - по разрыву `Edited` от `Texts`.
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.forget_file(&path);
+                }
             }
             Fact::Saved { path, clean, .. } => {
                 crate::lang::syntax::follow::saved(&mut self.docs, path, *clean);

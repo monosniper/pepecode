@@ -3,7 +3,6 @@
 
 mod edit;
 mod file_moves;
-mod file_ops;
 mod grep;
 mod hints;
 mod keys;

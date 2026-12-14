@@ -516,10 +516,10 @@ impl crate::app::Component for Texts {
                 self.shown_changed(path, other, cx, fx);
             }
             Fact::Frame => self.lay(cx),
+            Fact::Moved(old, new) => self.moved(old, new, fx),
             Fact::ProjectClosing => self.close_all(fx),
             Fact::Reset(part) => {
-                self.held.retain(|_, by| !by.is(*part));
-                self.asked.forget(*part);
+                self.forget(*part);
                 if *part == Part::Search {
                     self.drop_search_peek(fx);
                 }

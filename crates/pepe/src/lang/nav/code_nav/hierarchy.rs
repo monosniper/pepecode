@@ -294,11 +294,11 @@ impl Hierarchy {
 pub(crate) mod tests {
     use super::*;
     use crate::app::App;
-    use crate::app::Event;
+    use crate::app::harness::Harness;
     use crate::lang::nav::msg::NavMsg;
-    use crate::lsp::language_servers::{PendingRequest, ServerCapabilities};
+    use crate::lsp::language_servers::PendingRequest;
+    use crate::lsp::language_servers::tests::{servers, serving};
     use serde_json::json;
-    use std::sync::mpsc::Receiver;
 
     fn nav(app: &App) -> &crate::lang::nav::Nav {
         crate::app::component::Has::part(&app.parts)
@@ -383,14 +383,9 @@ pub(crate) mod tests {
 
     /// Отвечает за сервер `command` на вопросы о структуре и иерархии, пока они задаются;
     /// ответы из кэша `Servers` разбирает сам.
-    pub(crate) fn serve(
-        (app, _events): (&mut App, &Receiver<Event>),
-        command: &lsp::Program,
-        root: &Path,
-        types: &[Fake],
-    ) {
+    pub(crate) fn serve(app: &mut App, command: &lsp::Program, root: &Path, types: &[Fake]) {
         for _ in 0..1000 {
-            let service = app.parts.lsp.service(command).unwrap();
+            let service = servers(app).service(command).unwrap();
             let asked = (service.asked.iter()).find_map(|(id, asked)| match asked {
                 PendingRequest::Hierarchy(step) => Some((*id, answer(root, types, step))),
                 PendingRequest::Symbols(file, _) => Some((*id, outline(root, types, file))),
@@ -405,37 +400,24 @@ pub(crate) mod tests {
         panic!("вопросы не кончаются");
     }
 
-    /// Вкладка `C.php` в проекте - её каталоге - и готовый сервер PHP с возможностями
-    /// `abilities`, которому вкладка уже сообщена.
-    fn tab(abilities: ServerCapabilities) -> (App, Receiver<Event>, lsp::Program, PathBuf) {
-        text_tab("<?php\n", abilities)
+    /// Вкладка `C.php` в проекте и готовый сервер PHP с возможностями `capabilities`, которому
+    /// вкладка уже сообщена: прогон, команда сервера, корень.
+    fn tab(capabilities: Value) -> (Harness, lsp::Program, PathBuf) {
+        text_tab("<?php\n", capabilities)
     }
 
     /// Вкладка `C.php` с текстом `text`, как у `tab`.
-    fn text_tab(
-        text: &str,
-        abilities: ServerCapabilities,
-    ) -> (App, Receiver<Event>, lsp::Program, PathBuf) {
-        let (mut app, events) = crate::app::tests::with_tab("C.php", text);
-        let root = app.parts.texts[&app.parts.panes[0]]
-            .buffer()
-            .path()
-            .parent()
-            .unwrap()
-            .to_owned();
-        app.parts.files.open_project(root.clone());
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        crate::app::tests::opened(&mut app, 0);
+    fn text_tab(text: &str, capabilities: Value) -> (Harness, lsp::Program, PathBuf) {
+        let files = [("C.php", text)];
+        let (h, command) = serving(&files, capabilities, "inlay_hints = off\n");
+        let root = h.path("C.php").parent().unwrap().to_owned();
 
-        (app, events, command, root)
+        (h, command, root)
     }
 
-    pub(crate) fn abilities() -> ServerCapabilities {
-        ServerCapabilities {
-            symbols: true,
-            hierarchy: true,
-            ..ServerCapabilities::default()
-        }
+    /// Сервер отдаёт структуру файла и иерархию типов.
+    pub(crate) fn abilities() -> Value {
+        json!({"documentSymbolProvider": true, "typeHierarchyProvider": true})
     }
 
     /// `C extends B implements I`, `B extends A`; наследники `C` - `D` (у него свой `E`) и `F`.
@@ -511,51 +493,55 @@ pub(crate) mod tests {
 
     #[test]
     fn signs_come_from_the_type_hierarchy_of_the_server() {
-        let (mut app, events, command, root) = tab(abilities());
-        let file = root.join("C.php");
-        serve((&mut app, &events), &command, &root, TYPES);
-        let facts = &nav(&app).marks[&file];
-        let signs: Vec<_> = (facts.method_signs.iter())
-            .map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
-            .collect();
-        let run = "Переопределяет A::run; Реализует I::run; Переопределён в 2 классах";
-        let stop = "Переопределяет B::stop; Реализует I::stop";
-        let own = crate::text::Phrase::OverriddenIn(1).to_string();
-        assert_eq!(
-            signs,
-            [
-                (3, true, true, run.to_owned()),
-                (4, true, true, stop.to_owned()),
-                (5, false, true, own),
-            ]
-        );
-        let targets = |line: usize| facts.method_marks[line].targets.clone();
-        let place = |name: &str, line| (root.join(name), at(line));
-        assert_eq!(
-            targets(0),
-            [
-                place("A.php", 6),
-                place("I.php", 3),
-                place("D.php", 4),
-                place("E.php", 2)
-            ]
-        );
-        assert_eq!(targets(1), [place("B.php", 5), place("I.php", 2)]);
-        assert_eq!(targets(2), [place("D.php", 3)]);
+        let (mut h, command, root) = tab(abilities());
+        h.with_app(|app| {
+            let file = root.join("C.php");
+            serve(app, &command, &root, TYPES);
+            let facts = &nav(app).marks[&file];
+            let signs: Vec<_> = (facts.method_signs.iter())
+                .map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
+                .collect();
+            let run = "Переопределяет A::run; Реализует I::run; Переопределён в 2 классах";
+            let stop = "Переопределяет B::stop; Реализует I::stop";
+            let own = crate::text::Phrase::OverriddenIn(1).to_string();
+            assert_eq!(
+                signs,
+                [
+                    (3, true, true, run.to_owned()),
+                    (4, true, true, stop.to_owned()),
+                    (5, false, true, own),
+                ]
+            );
+            let targets = |line: usize| facts.method_marks[line].targets.clone();
+            let place = |name: &str, line| (root.join(name), at(line));
+            assert_eq!(
+                targets(0),
+                [
+                    place("A.php", 6),
+                    place("I.php", 3),
+                    place("D.php", 4),
+                    place("E.php", 2)
+                ]
+            );
+            assert_eq!(targets(1), [place("B.php", 5), place("I.php", 2)]);
+            assert_eq!(targets(2), [place("D.php", 3)]);
+        });
     }
 
     #[test]
     fn method_signs_below_an_inserted_line_follow_their_text() {
         let text = "<?php\nclass C extends B implements I\n{\n    function run() {}\n    \
                     function stop() {}\n    function own() {}\n}\n";
-        let (mut app, events, command, root) = text_tab(text, abilities());
-        let file = root.join("C.php");
-        serve((&mut app, &events), &command, &root, TYPES);
-        crate::app::tests::insert_line(&mut app);
-        let decor = app.decor(crate::app::tests::tab(&app, 0));
-        let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
-        assert_eq!(signs, vec![4, 5, 6]);
-        assert_eq!(nav(&app).marks[&file].method_marks[0].line, 4);
+        let (mut h, command, root) = text_tab(text, abilities());
+        h.with_app(|app| {
+            let file = root.join("C.php");
+            serve(app, &command, &root, TYPES);
+            crate::app::tests::insert_line(app);
+            let decor = app.decor(crate::app::tests::tab(app, 0));
+            let signs: Vec<usize> = decor.method_signs.iter().map(|sign| sign.line).collect();
+            assert_eq!(signs, vec![4, 5, 6]);
+            assert_eq!(nav(app).marks[&file].method_marks[0].line, 4);
+        });
     }
 
     #[test]
@@ -580,11 +566,13 @@ pub(crate) mod tests {
                 subs: &[],
             },
         ];
-        let (mut app, events, command, root) = tab(abilities());
-        serve((&mut app, &events), &command, &root, types);
-        let sign = &nav(&app).marks[&root.join("C.php")].method_signs[0];
-        assert!(sign.up && !sign.inherited);
-        assert_eq!(*sign.tip, *"Реализует I::run");
+        let (mut h, command, root) = tab(abilities());
+        h.with_app(|app| {
+            serve(app, &command, &root, types);
+            let sign = &nav(app).marks[&root.join("C.php")].method_signs[0];
+            assert!(sign.up && !sign.inherited);
+            assert_eq!(*sign.tip, *"Реализует I::run");
+        });
     }
 
     #[test]
@@ -628,93 +616,92 @@ pub(crate) mod tests {
                 subs: &[],
             },
         ];
-        let (mut app, events, command, root) = tab(abilities());
-        let file = root.join("C.php");
-        serve((&mut app, &events), &command, &root, types);
-        let facts = &nav(&app).marks[&file];
-        assert_eq!(facts.method_marks[0].targets, [(root.join("D.php"), at(2))]);
+        let (mut h, command, root) = tab(abilities());
+        h.with_app(|app| {
+            let file = root.join("C.php");
+            serve(app, &command, &root, types);
+            let facts = &nav(app).marks[&file];
+            assert_eq!(facts.method_marks[0].targets, [(root.join("D.php"), at(2))]);
+        });
     }
 
     #[test]
     fn server_without_type_hierarchy_is_not_asked_and_gives_no_signs() {
-        let bare = ServerCapabilities {
-            symbols: true,
-            ..ServerCapabilities::default()
-        };
-        let (mut app, events, command, root) = tab(bare);
-        serve((&mut app, &events), &command, &root, TYPES);
-        let service = app.parts.lsp.service(&command).unwrap();
-        assert!(nav(&app).defs.hierarchy.items.is_empty() && service.asked.is_empty());
-        assert!(nav(&app).marks[&root.join("C.php")].method_signs.is_empty());
+        let bare = json!({"documentSymbolProvider": true});
+        let (mut h, command, root) = tab(bare);
+        h.with_app(|app| {
+            serve(app, &command, &root, TYPES);
+            let service = servers(app).service(&command).unwrap();
+            assert!(nav(app).defs.hierarchy.items.is_empty() && service.asked.is_empty());
+            assert!(nav(app).marks[&root.join("C.php")].method_signs.is_empty());
+        });
     }
 
     #[test]
     fn click_on_a_sign_goes_to_the_only_method_and_on_several_lists_them() {
-        let (mut app, events, command, root) = tab(abilities());
-        let file = root.join("C.php");
-        serve((&mut app, &events), &command, &root, TYPES);
-        std::fs::create_dir_all(&root).unwrap();
-        let d = root.join("D.php");
-        std::fs::write(&d, "<?php\nclass D\n{\n    function own() {}\n}\n").unwrap();
-        let buffer = pepe_core::Buffer::open(&d).unwrap();
-        crate::app::tests::add_tab(&mut app, pepe_core::Editor::new(buffer));
-        crate::app::tests::switch(&mut app, 0);
-        // `own` переопределён только в `D`: переход к нему.
-        app.send(NavMsg::MarkClick { line: 5, at: None });
-        assert_eq!(app.parts.panes.shown(), Some(d.as_path()));
-        assert_eq!(app.parts.texts.shown().unwrap().cursor(), at(3));
-        crate::app::tests::switch(&mut app, 0);
-        crate::app::harness::window(crate::app::component::Screen {
-            width: 1000,
-            height: 700,
-            factor: 1.0,
-            maximized: false,
+        let (mut h, command, root) = tab(abilities());
+        h.with_app(|app| {
+            let file = root.join("C.php");
+            serve(app, &command, &root, TYPES);
+            std::fs::create_dir_all(&root).unwrap();
+            let d = root.join("D.php");
+            std::fs::write(&d, "<?php\nclass D\n{\n    function own() {}\n}\n").unwrap();
+            let buffer = pepe_core::Buffer::open(&d).unwrap();
+            crate::app::tests::add_tab(app, pepe_core::Editor::new(buffer));
+            crate::app::tests::switch(app, 0);
+            // `own` переопределён только в `D`: переход к нему.
+            app.send(NavMsg::MarkClick { line: 5, at: None });
+            assert_eq!(app.parts.panes.shown(), Some(d.as_path()));
+            assert_eq!(app.parts.texts.shown().unwrap().cursor(), at(3));
+            crate::app::tests::switch(app, 0);
+            // `run` - у предка, интерфейса и двух наследников: список мест.
+            app.send(NavMsg::MarkClick {
+                line: 3,
+                at: Some((10.0, 10.0)),
+            });
+            let menu = app.parts.popup.menu().expect("список мест");
+            assert_eq!(menu.all.len(), 4);
+            assert_eq!(
+                menu.places,
+                Some((
+                    crate::lsp::language_servers::Places::Definition,
+                    "run".into()
+                ))
+            );
+            assert_eq!(nav(app).marks[&file].method_marks[0].targets.len(), 4);
         });
-        // `run` - у предка, интерфейса и двух наследников: список мест.
-        app.send(NavMsg::MarkClick {
-            line: 3,
-            at: Some((10.0, 10.0)),
-        });
-        let menu = app.parts.popup.menu().expect("список мест");
-        assert_eq!(menu.all.len(), 4);
-        assert_eq!(
-            menu.places,
-            Some((
-                crate::lsp::language_servers::Places::Definition,
-                "run".into()
-            ))
-        );
-        assert_eq!(nav(&app).marks[&file].method_marks[0].targets.len(), 4);
     }
 
     #[test]
     fn changed_parent_file_on_disk_is_asked_again() {
-        let (mut app, events, command, root) = tab(abilities());
-        let file = root.join("C.php");
-        serve((&mut app, &events), &command, &root, TYPES);
-        // Файл изменился на диске: событие слежки `Disk`, факт `DiskChanged` всем.
-        let changed_on_disk = |path: PathBuf| crate::files::disk::msg::DiskMsg::Changes {
-            changes: vec![crate::platform::Change {
-                path,
-                presence: false,
-            }],
-            lost: false,
-        };
-        app.send(changed_on_disk(root.join("Other.php")));
-        assert!(!nav(&app).defs.hierarchy.items.is_empty());
-        let mut changed: Vec<Fake> = Vec::new();
-        for fake in TYPES {
-            let methods: &'static [(&str, usize)] = match fake.name {
-                "B" => &[("stop", 5), ("run", 9)],
-                _ => fake.methods,
+        let (mut h, command, root) = tab(abilities());
+        h.with_app(|app| {
+            let file = root.join("C.php");
+            serve(app, &command, &root, TYPES);
+            // Файл изменился на диске: событие слежки `Disk`, факт `DiskChanged` всем.
+            let changed_on_disk = |path: PathBuf| crate::files::disk::msg::DiskMsg::Changes {
+                changes: vec![crate::platform::Change {
+                    path,
+                    presence: false,
+                }],
+                lost: false,
             };
-            changed.push(Fake { methods, ..*fake });
-        }
-        app.send(changed_on_disk(root.join("B.php")));
-        serve((&mut app, &events), &command, &root, &changed);
-        let targets = &nav(&app).marks[&file].method_marks[0].targets;
-        assert_eq!(targets[0], (root.join("B.php"), at(9)));
-        let sign = &nav(&app).marks[&file].method_signs[0];
-        assert!(sign.tip.starts_with("Переопределяет B::run;"));
+            app.send(changed_on_disk(root.join("Other.php")));
+            assert!(!nav(app).defs.hierarchy.items.is_empty());
+            let mut changed: Vec<Fake> = Vec::new();
+            for fake in TYPES {
+                let methods: &'static [(&str, usize)] = match fake.name {
+                    "B" => &[("stop", 5), ("run", 9)],
+                    _ => fake.methods,
+                };
+                changed.push(Fake { methods, ..*fake });
+            }
+            app.send(changed_on_disk(root.join("B.php")));
+            serve(app, &command, &root, &changed);
+            let targets = &nav(app).marks[&file].method_marks[0].targets;
+            assert_eq!(targets[0], (root.join("B.php"), at(9)));
+            let sign = &nav(app).marks[&file].method_signs[0];
+            assert!(sign.tip.starts_with("Переопределяет B::run;"));
+        });
     }
 }

@@ -2,10 +2,7 @@
 //! поле замены и переключатели по Alt+C, Alt+W, Alt+R), быстрое открытие файла, символы, ветки;
 //! список найденного в панели. Компонент `Prompt` - строка ввода и списки под ней.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{path::Path, time::Instant};
 
 use crate::app::Fx;
 use crate::app::ask::{Asker, Pending, Ticket};
@@ -244,11 +241,11 @@ impl Prompt {
         self.hits_scroll.step(self.hits.len(), page, now)
     }
 
-    /// Файлы переехали: строки найденного ведут к новым путям; `moved` - новый путь старого.
-    pub(crate) fn hits_moved(&mut self, moved: impl Fn(&Path) -> Option<PathBuf>) {
+    /// Путь `old` переехал в `new`: строки найденного под ним ведут к новым путям.
+    fn hits_moved(&mut self, old: &Path, new: &Path) {
         for hit in &mut self.hits {
             if let RowTarget::File { path, .. } = &mut hit.aim
-                && let Some(new) = moved(path)
+                && let Some(new) = crate::infra::util::moved(path, old, new)
             {
                 *path = new;
             }
