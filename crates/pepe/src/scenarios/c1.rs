@@ -12,8 +12,6 @@ mod tests {
     /// Поток чтения файла в трассе.
     const READ: &str = "открытие файла";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -27,7 +25,6 @@ mod tests {
     - to(Session, Texts, "Place")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 "#;

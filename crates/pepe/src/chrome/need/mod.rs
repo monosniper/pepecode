@@ -113,6 +113,13 @@ pub(crate) struct Need {
     languages: HashMap<PathBuf, Language>,
     /// Копии в буфер обмена, ждущие ответа `Board`: что написать, когда скопировано.
     copying: Pending<Option<String>>,
+    /// Выбранная строка раздела "Окружение" экрана настроек.
+    picked: usize,
+    /// Колонка раздела "Окружение": сдвиг в пикселях.
+    scroll: crate::editor::scroll::List,
+    /// Колонка раздела едет после колеса; срок следующего шага доезда.
+    rolling: bool,
+    glide: Option<std::time::Instant>,
 }
 
 impl Default for Need {
@@ -128,6 +135,10 @@ impl Default for Need {
             installing: HashMap::new(),
             languages: HashMap::new(),
             copying: Pending::default(),
+            picked: 0,
+            scroll: crate::editor::scroll::List::default(),
+            rolling: false,
+            glide: None,
         }
     }
 }

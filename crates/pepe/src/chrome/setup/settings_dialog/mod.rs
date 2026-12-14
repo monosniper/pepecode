@@ -1,8 +1,6 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use winit::window::Window;
-
 use crate::config::settings;
 use crate::paint;
 use crate::text::{Text, t};
@@ -82,14 +80,6 @@ pub(crate) struct Dialog {
     pub(crate) keys: keys::KeysTab,
 }
 
-/// Место модалки настроек в окне `window` при масштабе `scale` и масштаб.
-pub(crate) fn form_frame(window: &Window, scale: f32) -> (paint::Area, f32) {
-    let size = window.inner_size();
-    let window = (size.width as usize, size.height as usize);
-
-    (paint::form_area(window, scale), scale)
-}
-
 /// Путь файла настроек для подвала разделов: дом - `~`.
 pub(crate) fn settings_file() -> String {
     let home = crate::platform::home().unwrap_or_default();
@@ -108,40 +98,53 @@ pub(crate) fn at_ends(size: f32) -> [bool; 2] {
 #[cfg(test)]
 mod tests {
     use crate::app::App;
-    use crate::paint::Spot;
+    use crate::chrome::setup::{Setup, msg::SetupMsg};
+    use crate::paint::{Spot, Target};
+
+    /// Раздел показанного экрана настроек.
+    fn shown(app: &App) -> Option<usize> {
+        let setup = crate::app::component::Has::<Setup>::part(&app.parts);
+
+        setup.setup_place().map(|(section, _)| section)
+    }
 
     #[test]
     fn settings_modal_closes_every_way() {
-        use crate::paint::Target;
         let (mut app, _events) = crate::app::tests::headless();
-        app.setup_shortcut(false);
-        assert!(app.parts.setup.dialog.shown.is_some());
-        app.setup_shortcut(false);
-        assert!(app.parts.setup.dialog.shown.is_none());
-        app.open_setup(0);
+        let toggle = SetupMsg::Toggle { connections: false };
+        app.send(toggle);
+        assert!(shown(&app).is_some());
+        app.send(SetupMsg::Toggle { connections: false });
+        assert!(shown(&app).is_none());
+        app.send(SetupMsg::Open(0));
         crate::app::tests::press(&mut app, "Esc");
-        assert!(app.parts.setup.dialog.shown.is_none());
+        assert!(shown(&app).is_none());
         for spot in [Spot::Close, Spot::Outside] {
-            app.open_setup(0);
-            app.parts.mouse.set_hot(Target::Form(spot));
-            app.setup_click();
-            assert!(app.parts.setup.dialog.shown.is_none());
+            app.send(SetupMsg::Open(0));
+            app.send(SetupMsg::Click(Some(spot)));
+            assert!(shown(&app).is_none());
         }
         // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
         // затемнение над ней и закрывает модалку вместе с запомненным местом.
         app.parts.mouse.set_hot(Target::Footer);
         app.toggling(App::pick);
-        assert!(app.parts.setup.dialog.shown.is_some() && app.parts.setup.opener.is_some());
-        app.parts.mouse.set_hot(Target::Form(Spot::Outside));
-        app.toggling(App::setup_click);
-        assert!(app.parts.setup.dialog.shown.is_none() && app.parts.setup.opener.is_none());
-        // Нажатие в самой модалке её не закрывает.
-        app.open_setup(0);
-        app.parts.mouse.set_hot(Target::Form(Spot::Section(1)));
-        app.setup_click();
-        assert_eq!(
-            app.parts.setup.dialog.shown.map(|(section, _)| section),
-            Some(1)
+        assert!(
+            shown(&app).is_some()
+                && crate::app::component::Has::<crate::editor::pointer::Mouse>::part(&app.parts)
+                    .opener
+                    .is_some()
         );
+        app.parts.mouse.set_hot(Target::Form(Spot::Outside));
+        app.toggling(|app| app.send(SetupMsg::Click(Some(Spot::Outside))));
+        assert!(
+            shown(&app).is_none()
+                && crate::app::component::Has::<crate::editor::pointer::Mouse>::part(&app.parts)
+                    .opener
+                    .is_none()
+        );
+        // Нажатие в самой модалке её не закрывает.
+        app.send(SetupMsg::Open(0));
+        app.send(SetupMsg::Click(Some(Spot::Section(1))));
+        assert_eq!(shown(&app), Some(1));
     }
 }

@@ -104,7 +104,7 @@ impl App {
             && !self.parts.prompt.listing_modal()
             && self.parts.popup.menu().is_none()
             && self.parts.disk.question().is_none()
-            && !self.parts.setup.setup_shown()
+            && !crate::frame::derive::setup_shown(&self.parts)
     }
 
     pub(crate) fn redraw(&self) {

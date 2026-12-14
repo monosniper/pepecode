@@ -17,7 +17,7 @@ impl App {
         if let Some(prompt) = self
             .parts
             .prompt
-            .status_prompt(self.parts.setup.setup_shown())
+            .status_prompt(crate::frame::derive::setup_shown(&self.parts))
         {
             return StatusLine {
                 text: format!("{}: ", prompt.ask.label()),

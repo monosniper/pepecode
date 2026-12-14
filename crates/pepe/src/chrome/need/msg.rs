@@ -2,6 +2,8 @@
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::chrome::need::Need;
+use crate::editor::scroll::WheelInput;
+use crate::keymap::msg::Press;
 use crate::lang::syntax::Language;
 use crate::platform::environment::Requirement;
 
@@ -20,8 +22,13 @@ pub(crate) enum NeedMsg {
         language: Language,
         asker: Asker<Need>,
     },
-    /// Проверить окружение заново.
+    /// Раздел "Окружение" экрана настроек показан: выбор - первая выбираемая строка, колонка с
+    /// начала; итога нет - проверка окружения.
     Survey,
+    /// Клавиша раздела "Окружение": выбор строки, действие выбранной.
+    Key(Press),
+    /// Колесо над колонкой раздела "Окружение".
+    Wheel(WheelInput),
     /// Итог проверки окружения своего потока; пустой - поток упал, итога нет.
     Surveyed(Vec<Requirement>),
     /// Строка `row` раздела "Окружение" нажата: "Проверить снова" - проверка заново, строка

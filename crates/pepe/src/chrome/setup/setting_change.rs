@@ -2,7 +2,7 @@
 
 use crate::app::{Cx, Fx};
 use crate::chrome::need::msg::NeedMsg;
-use crate::chrome::setup::settings_dialog::{ENVIRONMENT, sections::Around};
+use crate::chrome::setup::settings_dialog::ENVIRONMENT;
 use crate::config::msg::ConfigMsg;
 use crate::{
     chrome::{
@@ -42,12 +42,7 @@ impl Setup {
         if section == ENVIRONMENT {
             return fx.to(NeedMsg::Row { row });
         }
-        let bare = Around {
-            keys: &|_| String::new(),
-            lsp: None,
-            typed_gitlab: None,
-        };
-        let rows = self.setup_rows(section, &cx.settings, &bare);
+        let rows = self.bare_rows(section, &cx.settings);
         let Some(act) = rows.get(row).map(|field| field.act) else {
             return;
         };

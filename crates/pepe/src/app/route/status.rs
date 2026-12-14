@@ -1,12 +1,15 @@
-//! Маршрутизация к кнопкам-переключателям и меню правой кнопки.
+//! Маршрутизация к кнопкам-переключателям, меню правой кнопки и нажатиям на экране настроек.
 
 use crate::{
-    app::App,
+    app::{App, component::Has},
+    chrome::setup::Setup,
+    chrome::setup::msg::{HeadDrag, SetupMsg},
     chrome::setup::toggle_buttons::{OpenOverlay, Source, closes, source_under},
     editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
     files::msg::FilesMsg,
+    frame::derive,
     paint::WelcomeSpot,
-    paint::{Sheet, Target, Zone},
+    paint::{self, Sheet, Spot, Target, Zone},
     session::msg::SessionMsg,
 };
 
@@ -25,7 +28,7 @@ impl App {
             _ if let Some(prompt) = self.parts.prompt.line() => {
                 Some(OpenOverlay::Prompt(prompt.ask))
             }
-            _ if self.parts.setup.setup_shown() => Some(OpenOverlay::Setup),
+            _ if derive::setup_shown(&self.parts) => Some(OpenOverlay::Setup),
             _ if self.parts.prompt.listing() => Some(OpenOverlay::Listing),
             _ => None,
         }
@@ -50,7 +53,7 @@ impl App {
         let hovered = self.parts.mouse.hovered_target();
         match self.parts.mouse.zone() {
             Zone::Tabs => self.toggling(|app| {
-                if let Some(index) = app.parts.mouse.tab_under() {
+                if let Some((index, _)) = app.parts.mouse.tab_hit() {
                     app.focus(false);
                     app.send(PanesMsg::TabMenu { index, at: window });
                 }
@@ -72,7 +75,7 @@ impl App {
                     self.send(SessionMsg::RecentMenu { index, at: window });
                 }
             }
-            Zone::Pane if !self.parts.setup.setup_shown() => {
+            Zone::Pane if !derive::setup_shown(&self.parts) => {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
                 let source = (hovered == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, |app| {
@@ -91,38 +94,62 @@ impl App {
     /// `toggling` для нажатия на место `source`.
     pub(crate) fn toggling_from(&mut self, source: Option<Source>, act: impl FnOnce(&mut Self)) {
         let before = self.opened_now();
-        if closes(self.parts.setup.opener(), source, before) {
-            self.parts.setup.put_opener(None);
+        if closes(self.parts.mouse.opener, source, before) {
+            self.parts.mouse.opener = None;
             if let Some(opened) = before {
                 self.close_opened(opened);
             }
             return;
         }
-        let opener = self.parts.setup.opener();
+        let opener = self.parts.mouse.opener;
         act(self);
         let after = self.opened_now();
         // Открытое заменили тем же видом (другое меню): прежнее место забыто при замене.
-        let replaced = self.parts.setup.opener() != opener;
+        let replaced = self.parts.mouse.opener != opener;
         let opener = match (source, after) {
             (Some(source), Some(after)) if Some(after) != before || replaced => {
                 Some((source, after))
             }
-            (_, after) if after == before => self.parts.setup.opener(),
+            (_, after) if after == before => self.parts.mouse.opener,
             _ => None,
         };
-        self.parts.setup.put_opener(opener);
+        self.parts.mouse.opener = opener;
     }
 
     /// Закрывает открытое `opened`.
     pub(crate) fn close_opened(&mut self, opened: OpenOverlay) {
-        match opened {
+        use crate::search::prompt::msg::PromptMsg;
+        let msg: crate::app::Msg = match opened {
             OpenOverlay::Menu(_) | OpenOverlay::Completion(_) => {
-                self.send(crate::chrome::popup::msg::PopupMsg::Close)
+                crate::chrome::popup::msg::PopupMsg::Close.into()
             }
-            OpenOverlay::Prompt(_) => self.send(crate::search::prompt::msg::PromptMsg::Dismiss),
-            OpenOverlay::Setup => self.close_setup(),
-            OpenOverlay::Listing => self.send(crate::search::prompt::msg::PromptMsg::CloseListing),
-        }
+            OpenOverlay::Prompt(_) => PromptMsg::Dismiss.into(),
+            OpenOverlay::Setup => SetupMsg::Close.into(),
+            OpenOverlay::Listing => PromptMsg::CloseListing.into(),
+        };
+        self.send(msg);
         self.redraw();
+    }
+}
+
+impl App {
+    /// Нажатие на экране настроек: место под указателем - `Setup`, шапка - протяжка.
+    pub(super) fn setup_press(&mut self) {
+        let float = self.parts.mouse.zone() == Zone::Float;
+        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+        let msg = match self.parts.mouse.hovered_target() {
+            paint::Target::Form(Spot::Head) => SetupMsg::Head(HeadDrag::Press { at }),
+            paint::Target::Form(spot) => SetupMsg::Click(Some(spot)),
+            paint::Target::Field(row) => SetupMsg::Click(Some(Spot::Row(row, None))),
+            _ if float => return,
+            _ => SetupMsg::Click(None),
+        };
+        self.send(msg);
+        self.update_cursor_icon();
+    }
+
+    /// Экран настроек тянут за шапку.
+    pub(super) fn setup_moving(&self) -> bool {
+        Has::<Setup>::part(&self.parts).moving()
     }
 }

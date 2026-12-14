@@ -13,6 +13,11 @@ impl Need {
         self.needs.as_deref()
     }
 
+    /// Выбранная строка раздела "Окружение" и верх его колонки в пикселях.
+    pub(crate) fn section(&self) -> (usize, f64) {
+        (self.picked, self.scroll.top())
+    }
+
     /// Строки раздела "Окружение" по итогу проверки.
     pub(crate) fn rows(&self) -> Vec<Field<RowAction>> {
         environment_rows(self.surveyed())

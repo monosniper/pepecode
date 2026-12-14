@@ -8,6 +8,8 @@ use std::{
     time::Instant,
 };
 
+use pepe_ui::keys::Act;
+
 use super::msg::{Installed, NeedAnswer, NeedMsg, Purpose};
 use super::{
     Ask, BACK, CLAUDE_SETUP, GO, Lack, Missing, Need, Verdict, Wait, answer_dropped,
@@ -26,9 +28,11 @@ use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
 };
+use crate::editor::scroll::WheelInput;
+use crate::keymap::msg::Press;
 use crate::lang::{parse::msg::ParseMsg, syntax::Language};
 use crate::lsp::registry::{self, Install};
-use crate::paint::Focus;
+use crate::paint::{self, Focus};
 use crate::platform::environment::{self, Kind, Requirement};
 use crate::text::{Phrase, Text, t};
 
@@ -299,6 +303,7 @@ impl Need {
         });
         if !needs.is_empty() {
             self.needs = Some(needs);
+            self.picked = self.first_row();
         }
         self.ask_grammars();
         self.next(cx, fx);
@@ -379,6 +384,112 @@ impl Need {
     }
 }
 
+/// Имя срока доезда колонки раздела "Окружение".
+const GLIDE_DEADLINE: &str = "доезд колонки окружения";
+/// Шаг доезда колонки: кадр.
+const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Раздел "Окружение" экрана настроек: выбор строки и прокрутка колонки по своим строкам (issues
+/// И9, И110); клавиши и колесо раздела пересылает `Setup`.
+impl Need {
+    /// Раздел показан: выбор - первая выбираемая строка, колонка с начала; итога нет - проверка.
+    fn section_shown(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
+        self.picked = self.first_row();
+        self.scroll.reset();
+        (self.rolling, self.glide) = (false, None);
+        if self.needs.is_none() {
+            self.survey(cx, fx);
+        }
+    }
+
+    /// Клавиша раздела: стрелки и страницы - выбор строки и колонка к ней; влево, вправо, Enter
+    /// и пробел - действие выбранной строки.
+    fn section_key(&mut self, pressed: &Press, cx: &Cx, fx: &mut Fx<Self>) {
+        let rows = self.rows();
+        let shape = (rows.len(), page(cx));
+        let skip = |at: usize| rows[at].act == RowAction::Nothing;
+        match crate::editor::keys::pick(pressed.act, self.picked, shape, true, skip) {
+            Some(row) => {
+                self.picked = row;
+                self.reveal(cx);
+                fx.redraw();
+            }
+            None if matches!(pressed.act, Some(Act::ChoicePrev | Act::ChoiceNext)) => {
+                self.row(self.picked, cx, fx);
+            }
+            None => {}
+        }
+    }
+
+    /// Колесо над колонкой раздела: сдвиг с доездом до края.
+    fn section_wheel(&mut self, wheel: WheelInput, cx: &Cx, fx: &mut Fx<Self>) {
+        if self.scroll.wheel_to(wheel, cx.now, self.last(cx)) {
+            self.rolling = true;
+            fx.redraw();
+        }
+    }
+
+    /// Кадр: шаг доезда колонки; едет - срок следующего шага.
+    fn section_frame(&mut self, cx: &Cx) {
+        let gliding = self.scroll.step_to(self.last(cx), cx.now);
+        self.rolling = gliding;
+        self.glide = gliding.then(|| cx.now + GLIDE_FRAME);
+    }
+
+    /// Срок доезда колонки: нужен кадр.
+    fn section_due(&mut self, now: Instant, fx: &mut Fx<Self>) {
+        if self.glide.take_if(|at| *at <= now).is_some() {
+            fx.redraw();
+        }
+    }
+
+    /// Первая выбираемая строка раздела.
+    fn first_row(&self) -> usize {
+        let rows = self.rows();
+        let last = rows.len().saturating_sub(1);
+
+        crate::editor::keys::nearest_selectable(0, 1, last, |row| {
+            rows.get(row)
+                .is_some_and(|field| field.act == RowAction::Nothing)
+        })
+    }
+
+    /// Колонка сдвигается так, чтобы выбранная строка была видна.
+    fn reveal(&mut self, cx: &Cx) {
+        let (area, scale) = frame(cx);
+        let rows = self.rows();
+        let (_, view) = paint::form_extent(scale, (&rows, 0), area);
+        if let Some((from, to)) = paint::form_span(scale, (&rows, 0, self.picked), area) {
+            let (from, to, view) = (f64::from(from), f64::from(to), f64::from(view));
+            self.scroll.reveal(from, to, view);
+        }
+    }
+
+    /// Наибольший сдвиг колонки раздела в пикселях.
+    fn last(&self, cx: &Cx) -> f64 {
+        let (area, scale) = frame(cx);
+        let (total, view) = paint::form_extent(scale, (&self.rows(), 0), area);
+
+        f64::from(total - view)
+    }
+}
+
+/// Модалка экрана настроек в окне и масштаб.
+fn frame(cx: &Cx) -> (paint::Area, f32) {
+    let scale = cx.geometry.scale as f32;
+    let window = (cx.screen.width as usize, cx.screen.height as usize);
+
+    (paint::form_area(window, scale), scale)
+}
+
+/// Строк 32 в видимой части колонки: страница PgUp и PgDn.
+fn page(cx: &Cx) -> usize {
+    let (area, scale) = frame(cx);
+    let (_, view) = paint::form_extent::<()>(scale, (&[], 0), area);
+
+    (view / (paint::FORM_ROW * scale)).max(1.0) as usize
+}
+
 impl Component for Need {
     const PART: Part = Part::Need;
     type Msg = NeedMsg;
@@ -394,9 +505,14 @@ impl Component for Need {
             NeedMsg::Server { language, asker } => {
                 self.ask(Ask::Server(language), Some(asker), cx, fx);
             }
-            NeedMsg::Survey => self.survey(cx, fx),
+            NeedMsg::Survey => self.section_shown(cx, fx),
+            NeedMsg::Key(pressed) => self.section_key(&pressed, cx, fx),
+            NeedMsg::Wheel(wheel) => self.section_wheel(wheel, cx, fx),
             NeedMsg::Surveyed(needs) => self.survey_done(needs, cx, fx),
-            NeedMsg::Row { row } => self.row(row, cx, fx),
+            NeedMsg::Row { row } => {
+                self.picked = row;
+                self.row(row, cx, fx);
+            }
             NeedMsg::Installed { ticket, installed } => self.finished(ticket, installed, cx, fx),
             NeedMsg::Answered(ticket, Answer::Board(said)) => self.copied(ticket, *said, fx),
             NeedMsg::Answered(ticket, said) => self.answered(ticket, said, cx, fx),
@@ -433,6 +549,7 @@ impl Component for Need {
                 false => self.survey(cx, fx),
             },
             Fact::Reset(part) => self.forget(*part, fx),
+            Fact::Frame if self.rolling => self.section_frame(cx),
             _ => {}
         }
     }
@@ -448,10 +565,12 @@ impl Component for Need {
     fn replay(&self, _: &mut Fx<Self>) {}
 
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
+        self.glide.map(|at| (at, GLIDE_DEADLINE))
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
+    fn on_deadline(&mut self, now: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
+        self.section_due(now, fx);
+    }
 
     /// Итог проверки, отменённое и разрешённое остаются; вопросы, окошко, установки, проверка
     /// и языки открытых забыты: языки вернёт повтор `Resynced`, проверку - `ProjectOpened`.
@@ -462,5 +581,6 @@ impl Component for Need {
         self.surveying = false;
         self.languages.clear();
         self.copying = Pending::default();
+        (self.rolling, self.glide) = (false, None);
     }
 }

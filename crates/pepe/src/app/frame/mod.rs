@@ -170,7 +170,6 @@ impl App {
         });
         let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
         gliding |= self.parts.popup.step_menu(now);
-        gliding |= self.animate_settings_scroll(now);
         gliding | self.parts.files.animate_scroll(now, tree_page)
     }
 }
@@ -259,9 +258,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(derive::caret_drawn(&app.parts));
-        app.parts.setup.set_setup(Some((0, 0)));
+        app.send(crate::chrome::setup::msg::SetupMsg::Open(0));
         assert!(!derive::caret_drawn(&app.parts));
-        app.parts.setup.set_setup(None);
+        app.send(crate::chrome::setup::msg::SetupMsg::Close);
         app.within(
             |parts| &mut parts.prompt,
             |prompt, _| _ = prompt.replace_line(Line::new(PromptKind::Grep, String::new())),

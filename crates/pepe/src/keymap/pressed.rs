@@ -391,6 +391,28 @@ pub(crate) mod press {
         }
     }
 
+    /// Набор строки `text` одним нажатием, как ввод методом ввода.
+    pub(crate) fn text(text: &str) -> Pressed {
+        Pressed {
+            logical: Key::Character(text.into()),
+            physical: PhysicalKey::Code(KeyCode::KeyA),
+            text: Some(text.into()),
+            repeat: false,
+            mods: Mods::NONE,
+        }
+    }
+
+    /// Неопознанная клавиша: сочетания у неё нет.
+    pub(crate) fn unknown() -> Pressed {
+        Pressed {
+            logical: Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
+            physical: PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
+            text: None,
+            repeat: false,
+            mods: Mods::NONE,
+        }
+    }
+
     /// Нажатие по записи сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn pressed(stroke: &str) -> Pressed {
         let strokes =

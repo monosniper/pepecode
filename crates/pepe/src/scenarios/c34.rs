@@ -1,6 +1,6 @@
 //! C34 "Назад/вперёд": Alt+стрелка - `HistoryMsg::Step` от `Keymap`; `History` шагает от копии
 //! показанного места (`Shown`, `Caret`) и открывает место шага `TextsMsg::Open` без записи
-//! ухода. Получатели `Shown` - мост Т15в, как в C2.
+//! ухода. Получатели `Shown` молчат, как в C2.
 
 #[cfg(test)]
 mod tests {
@@ -10,8 +10,6 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("экран настроек")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -19,7 +17,6 @@ mod tests {
     - to(History, Texts, "Open")
       - to(Texts, Panes, "Focus")
       - to(Texts, Panes, "Put")
-        - legacy("экран настроек")
         - fact(Panes, "Shown")
           - fact(Texts, "Caret")
 "#;

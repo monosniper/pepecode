@@ -29,8 +29,6 @@ mod tests {
     - to(Viewers, Need, "Lacking")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_3: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -45,7 +43,6 @@ mod tests {
     - spawn(Viewers, "кадр видео")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 - reply(Viewers, "Video")

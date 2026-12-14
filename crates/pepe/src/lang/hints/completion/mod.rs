@@ -508,7 +508,7 @@ mod tests {
         let (mut app, command) = completing();
         app.parts.mouse.set_hot(crate::paint::Target::Footer);
         let opened = opened(&app);
-        app.parts.setup.set_opener(Source::Footer, opened);
+        app.parts.mouse.opener = Some((Source::Footer, opened));
         app.toggling(|_| panic!("нажатие не должно сработать"));
         assert!(list(&app).is_none() && !asking(&app, &command));
         // Окошко поверх списка.
@@ -549,7 +549,7 @@ mod tests {
         for close in ways {
             let (mut app, _) = completing();
             let opened = opened(&app);
-            app.parts.setup.set_opener(Source::Footer, opened);
+            app.parts.mouse.opener = Some((Source::Footer, opened));
             close(&mut app);
             assert!(list(&app).is_none());
             // Кнопка, открывшая закрытый список, снова срабатывает.

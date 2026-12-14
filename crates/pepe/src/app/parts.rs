@@ -140,7 +140,7 @@ components!(
     pub(crate) review: Vcs,
     pub(crate) config: Config,
     pub(crate) need: Need,
-    pub(crate) setup: Setup,
+    setup: Setup,
     pub(crate) popup: Popup,
     pub(crate) files: Files,
     pub(crate) file_ops: FileOps,

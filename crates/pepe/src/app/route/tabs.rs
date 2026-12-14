@@ -1,20 +1,14 @@
-//! Маршрутизация к вкладкам: файл настроек вкладкой, нажатие в полосе вкладок.
+//! Маршрутизация к вкладкам: нажатие в полосе вкладок.
 
 use std::path::Path;
 
 use crate::{
     app::App,
-    config::msg::ConfigMsg,
     editor::panes::msg::{Closing, PanesMsg, Pick},
     paint,
 };
 
 impl App {
-    /// Файл настроек вкладкой; если его нет, он создаётся с образцом.
-    pub(crate) fn open_settings(&mut self) {
-        self.send(ConfigMsg::OpenFile);
-    }
-
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.
     pub(crate) fn tab(&mut self) {
         match self.parts.mouse.tab_hit() {

@@ -169,39 +169,46 @@ const CONTROL_PAD: f32 = 12.0;
 /// Волосяная черта (`line-hair`): доля текста поверх фона.
 const HAIR: u32 = 0x17;
 
+/// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её часть:
+/// по ним ограничивается сдвиг.
+pub fn form_extent<A>(scale: f32, (rows, pinned): (&[Field<A>], usize), area: Area) -> (f32, f32) {
+    let frame = frame(area.width, scale);
+    let (head, rest) = rows.split_at(pinned.min(rows.len()));
+
+    (
+        plan(rest, frame.column, scale).1,
+        area.height as f32 - frame.body - pinned_height(head, frame.column, scale),
+    )
+}
+
+/// Отрезок прокручиваемой колонки, видный целиком, когда видна строка `picked` с полями 8;
+/// у закреплённой строки - `None`.
+pub fn form_span<A>(
+    scale: f32,
+    (rows, pinned, picked): (&[Field<A>], usize, usize),
+    area: Area,
+) -> Option<(f32, f32)> {
+    let frame = frame(area.width, scale);
+    let (placed, _) = plan(rows.get(pinned..)?, frame.column, scale);
+    let row = placed.get(picked.checked_sub(pinned)?)?;
+
+    Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
+}
+
+/// Сдвиг `shift` модалки настроек в окне `window` при масштабе `scale` после упора в края окна.
+pub fn form_shift(window: (usize, usize), scale: f32, shift: (f32, f32)) -> (f32, f32) {
+    let area = form_area(window, scale);
+    let middle = Rect {
+        left: area.left as f32,
+        top: area.top as i32,
+        width: area.width as f32,
+        height: area.height,
+    };
+
+    crate::paint::chrome::modal::moved(middle, shift, window).1
+}
+
 impl Painter {
-    /// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её
-    /// часть: по ним ограничивается сдвиг.
-    pub fn form_extent<A>(
-        &mut self,
-        scale: f32,
-        (rows, pinned): (&[Field<A>], usize),
-        area: Area,
-    ) -> (f32, f32) {
-        let frame = frame(area.width, scale);
-        let (head, rest) = rows.split_at(pinned.min(rows.len()));
-
-        (
-            plan(rest, frame.column, scale).1,
-            area.height as f32 - frame.body - pinned_height(head, frame.column, scale),
-        )
-    }
-
-    /// Отрезок прокручиваемой колонки, видный целиком, когда видна строка `picked` с полями 8;
-    /// у закреплённой строки - `None`.
-    pub fn form_span<A>(
-        &mut self,
-        scale: f32,
-        (rows, pinned, picked): (&[Field<A>], usize, usize),
-        area: Area,
-    ) -> Option<(f32, f32)> {
-        let frame = frame(area.width, scale);
-        let (placed, _) = plan(rows.get(pinned..)?, frame.column, scale);
-        let row = placed.get(picked.checked_sub(pinned)?)?;
-
-        Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
-    }
-
     /// Рисует модалку настроек `form` посреди окна `whole` (со сдвигом) над затемнением: под ней
     /// ничего не наводится, щелчок по затемнению - `Spot::Outside`. Возвращает сдвиг после упора
     /// в края окна.
@@ -717,10 +724,9 @@ mod tests {
             width: 1150,
             height: 400,
         };
-        let mut painter = Painter::new();
-        let (_, view) = painter.form_extent(1.0, (&rows, 0), area);
+        let (_, view) = form_extent(1.0, (&rows, 0), area);
         assert_eq!(view, 400.0 - HEAD);
-        let mut span = |picked| painter.form_span(1.0, (&rows, 0, picked), area).unwrap();
+        let span = |picked| form_span(1.0, (&rows, 0, picked), area).unwrap();
         assert_eq!(span(0).0, BODY_TOP - 8.0);
         assert_eq!(
             span(10),
@@ -741,12 +747,12 @@ mod tests {
         };
         let mut painter = Painter::new();
         let pinned = BODY_TOP + ROW + PINNED_GAP;
-        let (total, view) = painter.form_extent(1.0, (&rows, 1), area);
+        let (total, view) = form_extent(1.0, (&rows, 1), area);
         assert_eq!(view, 500.0 - HEAD - pinned);
         assert_eq!(total, plan(&rows[1..], frame(1150, 1.0).column, 1.0).1);
-        assert_eq!(painter.form_span(1.0, (&rows, 1, 0), area), None);
+        assert_eq!(form_span(1.0, (&rows, 1, 0), area), None);
         assert_eq!(
-            painter.form_span(1.0, (&rows, 1, 1), area).unwrap().0,
+            form_span(1.0, (&rows, 1, 1), area).unwrap().0,
             BODY_TOP - 8.0
         );
         let sections = ["Клавиши"];

@@ -13,8 +13,6 @@ mod tests {
     const HIGHLIGHT: &str = "подсветка";
     const PROVIDE: &str = "сервер языка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -29,7 +27,6 @@ mod tests {
     - to(Servers, Busy, "Begin")
     - spawn(Servers, "сервер языка")
   - to(Texts, Panes, "Put")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 - reply(Parse, "Highlighted")
@@ -39,8 +36,6 @@ mod tests {
 - reply(Servers, "Reply")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_2: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -57,7 +52,6 @@ mod tests {
         - to(Servers, Busy, "Begin")
         - spawn(Servers, "сервер языка")
   - to(Texts, Panes, "Put")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 "#;
