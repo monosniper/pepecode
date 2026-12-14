@@ -269,7 +269,7 @@ fn typed(press: &Press) -> PromptKey {
 /// `below`, если оно не его.
 fn old(layer: Option<Layer>, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {
     let press = press.clone();
-    // мост: Т21б
+    // мост: Т17в
     fx.legacy("клавиша", move |app| app.keyed(layer, press, below));
 
     true

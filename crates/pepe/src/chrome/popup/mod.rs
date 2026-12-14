@@ -131,6 +131,9 @@ impl Component for Popup {
         let Fact::Reset(part) = fact else {
             return;
         };
+        if *part == Part::Mouse {
+            self.moving = None;
+        }
         let asked = |kind: &Kind| matches!(kind, Kind::Asked(asker) if asker.is_from(*part));
         if self.menu.as_ref().is_some_and(|menu| asked(&menu.kind)) {
             self.menu = None;

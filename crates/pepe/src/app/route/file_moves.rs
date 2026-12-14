@@ -89,7 +89,7 @@ impl App {
         );
         let inside = (panel.left as f64..(panel.left + panel.width) as f64).contains(&x);
         let speed = match inside {
-            true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
+            true => crate::editor::commands::drag_speed(y, row, page * row - row, row),
             false => 0.0,
         };
         self.parts

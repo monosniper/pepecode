@@ -9,9 +9,10 @@ use std::{
 use pepe_core::{Command, Editor};
 
 use super::Texts;
-use super::msg::CaretCause;
+use super::msg::{CaretCause, ScrollAfter};
 use crate::app::{Cx, Fx};
 use crate::editor::scroll::WheelInput;
+use crate::paint;
 
 impl Texts {
     /// Текст `path`, показанный в одной из панелей, сдвигается вбок на `columns` символов: не
@@ -45,6 +46,51 @@ impl Texts {
             self.tell_caret(CaretCause::Scroll, cx, fx);
         }
         fx.redraw();
+    }
+
+    /// Ползунок полосы прокрутки показанного текста на высоте `y` от верха области (C27 шаги 27,
+    /// 30, 31): `grab` - взят (в месте нажатия, мимо ползунка - серединой) и едет за указателем,
+    /// доезд стоит; иначе отпущен.
+    pub(super) fn thumb(&mut self, y: f64, grab: bool, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if !grab {
+            self.grip = None;
+            return;
+        }
+        let (pane, scale) = (cx.geometry.pane.0, cx.geometry.scale as f32);
+        let Some(path) = self.shown.clone() else {
+            return;
+        };
+        let Some(editor) = self.get(&path) else {
+            return;
+        };
+        let held = self.grip;
+        let grip = match held {
+            Some(grip) => grip,
+            None => {
+                let Some((top, length)) = paint::thumb(pane.height, scale, editor) else {
+                    return;
+                };
+                Some(y - top)
+                    .filter(|grip| (0.0..length).contains(grip))
+                    .unwrap_or(length / 2.0)
+            }
+        };
+        let lines = paint::thumb_scroll(y - grip, pane.height, scale, editor);
+        if held.is_none() {
+            self.bar_touched(cx.now);
+            self.grip = Some(grip);
+        }
+        self.stop_glide();
+        if self.run(
+            Some(&path),
+            Command::Scroll(lines),
+            ScrollAfter::Stay,
+            None,
+            fx,
+        ) {
+            self.tell_caret(CaretCause::Scroll, cx, fx);
+            fx.redraw();
+        }
     }
 
     /// Время последней прокрутки; `None` - полоса прокрутки погасла.
@@ -149,12 +195,12 @@ impl Texts {
     }
 
     /// Текст доезжает вбок на `shift` колонок, начиная с `now`.
-    pub(crate) fn glide_across(&mut self, shift: f64, now: Instant) {
+    fn glide_across(&mut self, shift: f64, now: Instant) {
         self.horizontal_scroller.push(shift, now);
     }
 
     /// Доезд текста останавливается.
-    pub(crate) fn stop_glide(&mut self) {
+    fn stop_glide(&mut self) {
         self.scroller.stop();
     }
 

@@ -41,6 +41,11 @@ impl Texts {
         (self.shown.as_deref()).is_some_and(|path| !self.covered && self.edits(path))
     }
 
+    /// Ползунок полосы прокрутки держат мышью.
+    pub(crate) fn thumb_held(&self) -> bool {
+        self.grip.is_some()
+    }
+
     /// Есть ли у показанного текста докблоки и показаны ли они исходным текстом.
     pub(crate) fn docs_raw(&self) -> Option<bool> {
         self.docs.get(self.shown.as_ref()?).copied()

@@ -8,16 +8,24 @@ use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
 use crate::app::Place;
 use crate::chrome::setup::toggle_buttons::{OpenOverlay, Source};
-use crate::editor::pointer::Clicks;
+use crate::editor::pointer::{Clicks, commands::Sizing};
 use crate::paint::{self, Zone};
 
 /// Протяжка, которую начало нажатие: выделение в тексте, в предпросмотре поиска по проекту, в
-/// поле ввода `id` (`setup` - поле поиска вкладки "Клавиши" экрана настроек).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// поле ввода `id` (`setup` - поле поиска вкладки "Клавиши" экрана настроек), ползунок полосы
+/// прокрутки, граница, вкладка (место нажатия и левый верх вкладки в окне), картинка,
+/// выделение в предпросмотре Markdown, шапка окошка.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Drag {
     Text,
     Peek,
     Field { id: usize, setup: bool },
+    Thumb,
+    Sizing(Sizing),
+    Tab { from: (f64, f64), spot: (f32, f32) },
+    Picture,
+    Preview,
+    Head,
 }
 
 /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
@@ -37,27 +45,13 @@ pub(crate) struct Mouse {
     pub(super) tip: Option<paint::Tip>,
     /// Протяжка, начатая нажатием левой кнопки.
     pub(super) drag: Option<Drag>,
-    /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
-    pub(super) dragged: Option<Instant>,
-    /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    pub(super) grabbed: Option<f64>,
+    /// Время прошлого шага протяжки выделения у края текста; `None`, пока указатель не за краем.
+    pub(super) edge: Option<Instant>,
     /// Указатель стоит на полосе прокрутки.
     pub(super) hovered: bool,
-    /// Границу панели тянут мышью.
-    pub(super) resizing: bool,
-    /// Тянут границу предпросмотра Markdown.
-    pub(super) sizing: bool,
-    /// Тянут границу колонки авторов строк.
-    pub(super) blame_sizing: bool,
-    /// Тянут границу между панелями редактора.
-    pub(super) pane_sizing: bool,
-    /// Нажатая вкладка, которую можно протянуть: место нажатия и левый верх вкладки в окне.
-    pub(super) tab: Option<((f64, f64), (f32, f32))>,
     /// Путь колеса с Ctrl и щипка, ещё не набравший на пункт кегля.
     pub(super) zoom_drag: f64,
     pub(super) pinch: f64,
-    /// Картинку тянут мышью: прошлое место указателя.
-    pub(super) panning: Option<(f64, f64)>,
     /// Нажатия подряд в одно место текста.
     pub(super) clicks: Clicks<(Place, Cursor)>,
     /// Нажатия в заголовке окна: второе подряд разворачивает окно.
@@ -86,17 +80,10 @@ impl Default for Mouse {
             aimed: CursorIcon::Default,
             tip: None,
             drag: None,
-            dragged: None,
-            grabbed: None,
+            edge: None,
             hovered: false,
-            resizing: false,
-            sizing: false,
-            blame_sizing: false,
-            pane_sizing: false,
-            tab: None,
             zoom_drag: 0.0,
             pinch: 0.0,
-            panning: None,
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),
             grip_clicks: Clicks::default(),
@@ -144,39 +131,29 @@ impl Mouse {
         self.drag == Some(Drag::Text)
     }
 
-    /// Левая кнопка зажата после нажатия в предпросмотре поиска по проекту.
-    pub(crate) fn peek_dragged(&self) -> bool {
-        self.drag == Some(Drag::Peek)
-    }
-
     /// Указатель стоит на полосе прокрутки.
     pub(crate) fn hovered(&self) -> bool {
         self.hovered
     }
 
-    /// Ползунок взят мышью на столько пикселей ниже своего верха.
-    pub(crate) fn thumb_grab_offset(&self) -> Option<f64> {
-        self.grabbed
-    }
-
     /// Тянут границу панели файлов.
     pub(crate) fn resizing(&self) -> bool {
-        self.resizing
+        self.drag == Some(Drag::Sizing(Sizing::Panel))
     }
 
     /// Тянут границу предпросмотра справа.
     pub(crate) fn sizing(&self) -> bool {
-        self.sizing
+        self.drag == Some(Drag::Sizing(Sizing::Aside))
     }
 
     /// Тянут границу колонки авторов строк.
     pub(crate) fn blame_sizing(&self) -> bool {
-        self.blame_sizing
+        self.drag == Some(Drag::Sizing(Sizing::Blame))
     }
 
     /// Тянут границу между панелями редактора.
     pub(crate) fn pane_sizing(&self) -> bool {
-        self.pane_sizing
+        self.drag == Some(Drag::Sizing(Sizing::Panes))
     }
 
     /// Указатель двинулся в точку `window` окна.
@@ -197,15 +174,17 @@ impl Mouse {
     /// Текст под указателем сменился: протяжка выделения кончается.
     pub(super) fn stop_dragging(&mut self) {
         if matches!(self.drag, Some(Drag::Text | Drag::Peek)) {
-            self.drag = None;
+            (self.drag, self.edge) = (None, None);
         }
     }
 
-    /// Показан другой файл: протяжка выделения и ползунка кончаются, нажатия - с первого,
-    /// полоса прокрутки видна, если указатель на ней.
+    /// Показан другой файл: протяжка выделения и ползунка кончаются (ползунок `Texts` отпускает
+    /// сам), нажатия - с первого, полоса прокрутки видна, если указатель на ней.
     pub(super) fn shown_changed(&mut self) {
         self.stop_dragging();
-        self.grabbed = None;
+        if self.drag == Some(Drag::Thumb) {
+            self.drag = None;
+        }
         self.clicks.reset();
         self.hovered = self.over_bar();
     }
@@ -215,9 +194,14 @@ impl Mouse {
         std::mem::replace(&mut self.hovered, hovered) != hovered
     }
 
-    /// Картинку взяли мышью в нынешней точке указателя.
+    /// Картинку взяли мышью.
     pub(crate) fn start_panning(&mut self) {
-        self.panning = Some((self.at.x, self.at.y));
+        self.drag = Some(Drag::Picture);
+    }
+
+    /// Нажатие над предпросмотром Markdown: выделение в нём тянется за указателем.
+    pub(crate) fn press_preview(&mut self) {
+        self.drag = Some(Drag::Preview);
     }
 
     /// Кадр с подсказкой под указателем нужен к `due`.

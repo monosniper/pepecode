@@ -218,21 +218,17 @@ impl App {
         match event {
             WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
-                let scrolling = self.drag_scroll(Instant::now());
                 let rolling = self.tree_drag_scroll(Instant::now());
                 let result = self.draw();
                 self.fail_on(result, event_loop);
-                // После кадра: элемент под указателем - по только что собранной карте, место
-                // в тексте - по нарисованным строкам, папка броска - по прокрученному дереву.
+                // После кадра: элемент под указателем - по только что собранной карте, папка
+                // броска - по прокрученному дереву.
                 self.point();
                 self.update_cursor_icon();
-                self.drag();
                 if rolling {
                     self.pull_tree();
                 }
-                if (scrolling || rolling)
-                    && let Some(surface) = &self.surface
-                {
+                if rolling && let Some(surface) = &self.surface {
                     surface.window().request_redraw();
                 }
             }
@@ -252,7 +248,9 @@ impl App {
             WindowEvent::CursorMoved { position, .. } => self.pointer((position.x, position.y)),
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
-                // Указатель вне окна: после кадра под ним ничего нет.
+                // Указатель вне окна: после кадра под ним ничего нет; протяжки кончились там,
+                // где он был последним.
+                let last = self.parts.mouse.window();
                 self.parts
                     .mouse
                     .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
@@ -261,7 +259,7 @@ impl App {
                     self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
                 }
                 self.cancel_tree_drag();
-                self.left_release();
+                self.release((last.x, last.y), Button::Left);
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
                 if self.parts.mouse.forget_hot() {

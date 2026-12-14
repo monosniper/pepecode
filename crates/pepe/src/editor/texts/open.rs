@@ -415,7 +415,7 @@ impl Texts {
             self.show_caret(&path, center, cx);
         }
         self.seen_top = self.shown().map_or(0.0, Editor::top);
-        self.scrolled = None;
+        (self.scrolled, self.grip) = (None, None);
         self.tell_caret(CaretCause::Command, cx, fx);
     }
 
@@ -455,7 +455,8 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
-            press @ TextsMsg::Press { .. } => self.press(press, cx, fx),
+            press @ (TextsMsg::Press { .. } | TextsMsg::DragTo { .. }) => self.press(press, cx, fx),
+            TextsMsg::Thumb { y, grab } => self.thumb(y, grab, cx, fx),
             TextsMsg::ContextMenu { at, pointed } => self.context_menu(at, pointed, cx, fx),
             TextsMsg::Inlays {
                 path,
@@ -523,6 +524,7 @@ impl crate::app::Component for Texts {
                 if *part == Part::Search {
                     self.drop_search_peek(fx);
                 }
+                self.grip = self.grip.filter(|_| *part != Part::Mouse);
             }
             _ => {}
         }

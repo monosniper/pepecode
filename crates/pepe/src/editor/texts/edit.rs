@@ -9,9 +9,9 @@ use crate::{
     app::{Cx, Fx, Place},
     chrome::notice::msg::NoticeMsg,
     editor::{
-        commands::{follow_cursor, reveal},
+        commands::{drag_speed, follow_cursor, reveal},
         texts::Texts,
-        texts::msg::{CaretCause, On, ScrollAfter, TextsMsg},
+        texts::msg::{CaretCause, Edge, On, ScrollAfter, TextsMsg},
     },
     keymap::msg::Gesture,
     paint,
@@ -42,42 +42,88 @@ impl Texts {
 
     /// Нажатие указателя `clicks`-е подряд в место `at` текста `place` (C27 шаг 29): Alt -
     /// курсор добавлен или убран, второе - слово, третье - строка, иначе курсор (Shift - с
-    /// выделением); место нажатия уже на экране - область стоит, кроме слова.
+    /// выделением); место нажатия уже на экране - область стоит, кроме слова. Шаг протяжки
+    /// (`DragTo`, C27 шаги 31, 32): конец выделения - в место `at`; указатель за краем (`edge`) -
+    /// сначала прокрутка в его сторону.
     pub(crate) fn press(&mut self, press: TextsMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
-        let TextsMsg::Press {
-            place,
-            at,
-            clicks,
-            mods,
-        } = press
-        else {
-            return;
+        let put = |cursor, select| (Command::Place { cursor, select }, ScrollAfter::Stay);
+        let (place, commands) = match press {
+            TextsMsg::DragTo { place, at, edge } => {
+                if let Some(edge) = edge.filter(|_| place == Place::Pane(false)) {
+                    self.edge(edge, cx, fx);
+                }
+                (place, vec![put(at, true)])
+            }
+            TextsMsg::Press {
+                place,
+                at,
+                clicks,
+                mods,
+            } => {
+                let commands = match clicks {
+                    1 if Gesture::AddCaret.held(mods) => {
+                        vec![(Command::ToggleCaret(at), ScrollAfter::Stay)]
+                    }
+                    1 => vec![put(at, Gesture::Extend.held(mods))],
+                    2 => vec![(Command::SelectWord(at), ScrollAfter::Reveal)],
+                    _ => {
+                        let shown = self.shown.as_deref().and_then(|path| self.get(path));
+                        let Some(end) = shown.map(|editor| editor.buffer().line_len(at.line))
+                        else {
+                            return;
+                        };
+                        let line = at.line;
+                        vec![
+                            put(Cursor { line, column: 0 }, false),
+                            put(Cursor { line, column: end }, true),
+                        ]
+                    }
+                };
+                (place, commands)
+            }
+            _ => return,
         };
         let on = match place {
             Place::Peek => On::Peek,
             Place::Pane(false) => On::Shown,
             Place::Pane(true) => return,
         };
-        let put = |cursor, select| (Command::Place { cursor, select }, ScrollAfter::Stay);
-        let commands = match clicks {
-            1 if Gesture::AddCaret.held(mods) => {
-                vec![(Command::ToggleCaret(at), ScrollAfter::Stay)]
-            }
-            1 => vec![put(at, Gesture::Extend.held(mods))],
-            2 => vec![(Command::SelectWord(at), ScrollAfter::Reveal)],
-            _ => {
-                let shown = self.shown.as_deref().and_then(|path| self.get(path));
-                let Some(end) = shown.map(|editor| editor.buffer().line_len(at.line)) else {
-                    return;
-                };
-                let line = at.line;
-                vec![
-                    put(Cursor { line, column: 0 }, false),
-                    put(Cursor { line, column: end }, true),
-                ]
-            }
-        };
         self.commands(on, commands, CaretCause::Pointer, cx, fx);
+    }
+
+    /// Протяжка у края: показанный текст едет к указателю вниз и вбок со скоростью по расстоянию
+    /// до края текста (левый край - за номерами строк, правый - начало полосы прокрутки).
+    fn edge(&mut self, edge: Edge, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let (pane, scale) = (cx.geometry.pane.0, cx.geometry.scale as f32);
+        let cell = cx.measure.cell_width(scale);
+        let Some(path) = self.shown.clone() else {
+            return;
+        };
+        let Some(editor) = self.get(&path) else {
+            return;
+        };
+        let width = (pane.right() - pane.left) as usize;
+        let numbers =
+            width as f64 - paint::text_columns(width, scale, cell, editor) * f64::from(cell);
+        let line = paint::line_height(scale) as f64;
+        let (x, y) = edge.at;
+        let down = drag_speed(y, 0.0, pane.height as f64, line) * edge.seconds;
+        let bar = paint::bar_left(width, scale) as f64;
+        let right = drag_speed(x, numbers, bar, f64::from(cell)) * edge.seconds;
+        if down != 0.0
+            && self.run(
+                Some(&path),
+                Command::Scroll(down),
+                ScrollAfter::Stay,
+                None,
+                fx,
+            )
+        {
+            fx.redraw();
+        }
+        if right != 0.0 {
+            self.slide(&path, right, cx, fx);
+        }
     }
 
     /// Команды `commands` тексту `on` с причиной смены курсора `cause` (см. `edit`).

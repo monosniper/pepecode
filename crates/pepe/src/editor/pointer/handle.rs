@@ -1,21 +1,28 @@
 //! Вход `Mouse` (C27): нажатие, отпускание, движение и колесо от цикла, отмена протяжки от
 //! `Keymap`. Что под указателем - по карте прошлого кадра, место текста - `Cx.measure.locate`;
-//! счёт нажатий и начатая протяжка - здесь, сообщения владельцам - таблица `dispatch.rs`.
+//! счёт нажатий, протяжка и её шаг у края текста - здесь, сообщения владельцам - таблица
+//! `dispatch.rs`.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pepe_core::Cursor;
 use winit::dpi::PhysicalPosition;
 
 use super::msg::{Button, MouseMsg};
 use super::state::{Drag, Mouse};
-use super::{Dispatch, Left, Pointer, old};
+use super::{Dispatch, Left, Pointer, Pull, old};
 use crate::app::{Component, Cx, Fact, Fx, InputKind, Layer, Layers, Part, Place, ask::Never};
+use crate::editor::texts::msg::Edge;
 use crate::keymap::msg::Gesture;
 use crate::paint::{self, ModalSpot, Target, Zone};
 
-/// Имя срока в трассе.
+/// Имена сроков в трассе.
 const TIP_DEADLINE: &str = "подсказка под указателем";
+const EDGE_DEADLINE: &str = "протяжка у края";
+/// Шаг протяжки выделения, пока указатель за краем текста.
+const EDGE_STEP: Duration = Duration::from_millis(16);
+/// Наибольший учитываемый промежуток между шагами у края, в секундах.
+const EDGE_MOST: f64 = 0.05;
 
 impl Mouse {
     /// Указатель в точке окна `at`: часть окна, цель, вид и подсказка по карте прошлого кадра,
@@ -36,7 +43,7 @@ impl Mouse {
     /// Левая кнопка в точке `at` (C27 шаг 0): строка по карте и слоям, счёт нажатий и начатая
     /// протяжка.
     fn left(&mut self, at: (f64, f64), layers: Layers, cx: &mut Cx) -> Left {
-        self.drag = None;
+        (self.drag, self.edge) = (None, None);
         let keys = layers.has(Layer::Keys) || layers.has(Layer::KeysRecording);
         match self.hot {
             Target::Field(id) => {
@@ -56,7 +63,10 @@ impl Mouse {
             }
             Target::Line(row) if !layers.has(Layer::Peek) => return Left::Line(row),
             Target::Peek if layers.has(Layer::Peek) => return self.text(at, cx),
-            Target::Modal(ModalSpot::Head) => return Left::Old,
+            Target::Modal(ModalSpot::Head) => {
+                self.drag = Some(Drag::Head);
+                return Left::Head(at);
+            }
             Target::Modal(spot) if layers.has(Layer::Modal) => return Left::Modal(spot),
             Target::Modal(ModalSpot::Button(button)) if layers.has(Layer::Question) => {
                 return Left::Answer(button);
@@ -75,9 +85,99 @@ impl Mouse {
                 self.clicks.reset();
                 Left::Sign(self.hot)
             }
+            Target::Scrollbar => {
+                (self.drag, self.hovered) = (Some(Drag::Thumb), true);
+                self.clicks.reset();
+                Left::Thumb(at.1 - f64::from(cx.geometry.pane.0.top))
+            }
             Target::Text => self.text(at, cx),
             _ => Left::Old,
         }
+    }
+
+    /// Указатель в точке окна `at` при протяжке: символ поля, место текста; у протяжки выделения
+    /// точка за краем текста встаёт на крайнюю целую строку и колонку, шаг у края заводится или
+    /// снимается.
+    fn pull_at(&mut self, at: (f64, f64), cx: &mut Cx) -> Pull {
+        let mut pull = Pull {
+            at,
+            place: None,
+            char: None,
+            edge: None,
+        };
+        match self.drag {
+            Some(Drag::Field { id, .. }) => pull.char = cx.measure.field(id, at),
+            Some(Drag::Peek) => {
+                pull.place = cx
+                    .measure
+                    .locate(at)
+                    .filter(|(place, _)| *place == Place::Peek);
+            }
+            Some(Drag::Text) => {
+                pull.place = self.inside(at, cx);
+                let beyond = self.beyond(at, cx);
+                self.edge = match beyond {
+                    true => self.edge.or(Some(cx.now)),
+                    false => None,
+                };
+            }
+            _ => {}
+        }
+
+        pull
+    }
+
+    /// Место текста панели с клавишами у точки окна `at`, сдвинутой внутрь области текста.
+    fn inside(&self, at: (f64, f64), cx: &Cx) -> Option<(Place, Cursor)> {
+        let pane = cx.geometry.pane.0;
+        let (left, top) = (f64::from(pane.left), f64::from(pane.top));
+        let x = at.0.clamp(left, (f64::from(pane.right()) - 1.0).max(left));
+        let y = at.1.clamp(top, (top + pane.height as f64 - 1.0).max(top));
+
+        cx.measure
+            .locate((x, y))
+            .filter(|(place, _)| *place == Place::Pane(false))
+    }
+
+    /// Указатель в точке окна `at` за краем текста панели с клавишами: выше или ниже области,
+    /// правее начала полосы прокрутки, левее первой колонки текста (место у точки - то же, что у
+    /// левого края области).
+    fn beyond(&self, at: (f64, f64), cx: &mut Cx) -> bool {
+        let pane = cx.geometry.pane.0;
+        let (x, y) = (at.0 - f64::from(pane.left), at.1 - f64::from(pane.top));
+        let width = (pane.right() - pane.left) as usize;
+        let bar = paint::bar_left(width, cx.geometry.scale as f32) as f64;
+        if y < 0.0 || y > pane.height as f64 || x > bar {
+            return true;
+        }
+        let first = self.inside((f64::from(pane.left), at.1), cx);
+
+        x < 0.0 || first.is_some() && self.inside(at, cx) == first
+    }
+
+    /// Шаг протяжки выделения у края к `now`: указатель всё ещё за краем - шаг с прокруткой,
+    /// иначе шаги кончились.
+    fn edge_step(&mut self, now: Instant, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let Some(before) = self.edge.take() else {
+            return;
+        };
+        let at = (self.window.x, self.window.y);
+        if self.drag != Some(Drag::Text) || !self.beyond(at, cx) {
+            return;
+        }
+        self.edge = Some(now);
+        let pane = cx.geometry.pane.0;
+        let edge = Edge {
+            at: (at.0 - f64::from(pane.left), at.1 - f64::from(pane.top)),
+            seconds: (now - before).as_secs_f64().min(EDGE_MOST),
+        };
+        let pull = Pull {
+            at,
+            place: self.inside(at, cx),
+            char: None,
+            edge: Some(edge),
+        };
+        self.pull(pull, cx, fx);
     }
 
     /// Нажатие в текст в точке `at`: место по сетке прошлого кадра; одиночное без Alt и Ctrl
@@ -135,25 +235,29 @@ impl Component for Mouse {
             }
             MouseMsg::Release {
                 button: Button::Left,
-                ..
+                at,
             } => {
-                self.drag = None;
+                let edged = self.edge.take().is_some();
+                let pull = self.pull_at(at, cx);
+                self.edge = None;
+                if let Some(drag) = self.drag.take() {
+                    let place = pull.place.filter(|_| edged);
+                    self.release(drag, Pull { place, ..pull }, fx);
+                }
                 old(Pointer::Release, fx);
             }
             MouseMsg::Release { .. } => {}
             MouseMsg::Moved { at, .. } => {
-                if let Some(Drag::Field { id, setup }) = self.drag
-                    && let Some(char) = cx.measure.field(id, at)
-                {
-                    self.pull(id, setup, char, fx);
-                }
-                old(Pointer::Moved(at), fx);
+                self.window = PhysicalPosition::new(at.0, at.1);
+                old(Pointer::Moved, fx);
+                let pull = self.pull_at(at, cx);
+                self.pull(pull, cx, fx);
             }
             MouseMsg::Wheel { delta, .. } => old(Pointer::Wheel(delta), fx),
-            MouseMsg::CancelDrag => match self.tab.take() {
-                Some(_) => self.cancel_tab(fx),
-                None => old(Pointer::Cancel, fx),
-            },
+            MouseMsg::CancelDrag => {
+                let drag = self.drag.take_if(|drag| matches!(drag, Drag::Tab { .. }));
+                self.cancel(drag, fx);
+            }
         }
     }
 
@@ -182,7 +286,9 @@ impl Component for Mouse {
 
     /// Нажатую вкладку тянут: Esc отменяет протяжку.
     fn layers(&self) -> Layers {
-        Layers::default().when(self.tab.is_some(), Layer::Drag)
+        let tab = matches!(self.drag, Some(Drag::Tab { .. }));
+
+        Layers::default().when(tab, Layer::Drag)
     }
 
     fn waits_on(&self, _: Part) -> bool {
@@ -191,14 +297,22 @@ impl Component for Mouse {
 
     fn replay(&self, _: &mut Fx<Self>) {}
 
-    /// Кадр с подсказкой под указателем, ждущей своей задержки.
+    /// Кадр с подсказкой под указателем, ждущей своей задержки; шаг протяжки выделения у края.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.tip_due.map(|at| (at, TIP_DEADLINE))
+        let tip = self.tip_due.map(|at| (at, TIP_DEADLINE));
+        let edge = self.edge.map(|at| (at + EDGE_STEP, EDGE_DEADLINE));
+
+        tip.into_iter().chain(edge).min_by_key(|(at, _)| *at)
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
-        self.tip_due = None;
-        fx.redraw();
+    fn on_deadline(&mut self, now: Instant, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if self.tip_due.is_some_and(|due| due <= now) {
+            self.tip_due = None;
+            fx.redraw();
+        }
+        if self.edge.is_some_and(|at| at + EDGE_STEP <= now) {
+            self.edge_step(now, cx, fx);
+        }
     }
 
     /// Протяжки и нажатия подряд забываются: указатель ничего не тянет.

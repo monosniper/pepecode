@@ -65,6 +65,7 @@ impl App {
             };
             let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
             self.send(ViewersMsg::PreviewPress { at, link });
+            self.parts.mouse.press_preview();
             return true;
         }
         if self.parts.viewers.preview_selected() {
