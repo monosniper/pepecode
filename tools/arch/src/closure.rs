@@ -199,7 +199,7 @@ impl Walker<'_> {
 
     /// Тип `name` из файла `file` допустим в замыкании: не крейт `pepe`, `msg.rs`, `app/ask.rs`,
     /// `app/effect.rs`, нейтральный или тип заморозки (```types, `код bebc3d6`) на своём месте
-    /// (`Place` - `app/measure.rs`, И107).
+    /// (`Place` - `app/measure.rs`, И109).
     fn allowed(&self, file: &File, name: &str) -> bool {
         if file.krate != Krate::Pepe {
             return true;
