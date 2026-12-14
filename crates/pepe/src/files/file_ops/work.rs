@@ -29,6 +29,7 @@ use crate::paint::Focus;
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
 use crate::text::{Phrase, Text, t};
+use pepe_ui::keys::Act;
 
 /// Потоки в трассе.
 const CREATE_THREAD: &str = "создание";
@@ -122,6 +123,21 @@ impl FileOps {
                 fx.background(CHECK_THREAD, job, lost());
             }
         }
+    }
+
+    /// Ctrl+V: скопированное ложится в папку `dir` копией, вырезанное переносится и забывается.
+    fn paste(&mut self, dir: &Path, cx: &Cx, fx: &mut Fx<Self>) {
+        let Some((paths, cut)) = self.clip.clone() else {
+            let nothing = Phrase::NothingToPaste {
+                copy: &cx.measure.key(Act::EditCopy),
+                cut: &cx.measure.key(Act::EditCut),
+            };
+            return fx.to(NoticeMsg::Show(nothing.to_string()));
+        };
+        if cut {
+            self.clip = None;
+        }
+        self.transfer(&paths, dir, !cut, fx);
     }
 
     /// Ctrl+Z (`back`) и Ctrl+Shift+Z: шаги записи - в фоне.
@@ -350,20 +366,12 @@ impl FileOps {
     /// Пути `pairs` скопированы (`copy`) или перенесены: открытое переезжает за путями, дерево
     /// перечитывает каталоги и выбирает новые пути.
     fn transferred(&mut self, copy: bool, pairs: Vec<(PathBuf, PathBuf)>, fx: &mut Fx<Self>) {
-        if !copy && !pairs.is_empty() {
-            let moves = pairs.clone();
-            // мост: Т6б
-            fx.legacy("перенос", move |app| {
-                for (old, new) in &moves {
-                    app.follow_move(old, new);
-                }
-            });
-        }
         for (old, new) in &pairs {
             match copy {
                 true => log!("скопирован {} в {}", old.display(), new.display()),
                 false => {
                     log!("перенесён {} в {}", old.display(), new.display());
+                    fx.fact(Fact::Moved(old.clone(), new.clone()));
                     fx.to(FilesMsg::Reread(old.clone()));
                 }
             }
@@ -431,7 +439,7 @@ impl Component for FileOps {
     type Msg = FileOpsMsg;
     type Answer = FileOpsAnswer;
 
-    fn handle(&mut self, msg: FileOpsMsg, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: FileOpsMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             FileOpsMsg::AskCreate { base, folder } => self.ask_name(base, folder, None, fx),
             FileOpsMsg::AskRename { path, name, dir } => {
@@ -439,6 +447,8 @@ impl Component for FileOps {
             }
             FileOpsMsg::AskTrash { path, name, dir } => self.ask_trash(path, &name, dir, fx),
             FileOpsMsg::Transfer { paths, dir, copy } => self.transfer(&paths, &dir, copy, fx),
+            FileOpsMsg::Clip { paths, cut } => self.clip(paths, cut, cx, fx),
+            FileOpsMsg::Paste { dir } => self.paste(&dir, cx, fx),
             FileOpsMsg::Undo { back } => self.undo(back, fx),
             FileOpsMsg::Done(done) => self.done(done, fx),
             FileOpsMsg::Clipped { asker } => {

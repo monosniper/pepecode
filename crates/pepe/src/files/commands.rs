@@ -1,28 +1,34 @@
-//! Команды дерева панели файлов: выбор, раскрытие, прокрутка, протяжка строк, показ строки.
+//! Команды дерева панели файлов: проект, выбор, раскрытие, прокрутка, протяжка строк, показ
+//! строки.
 
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
 
+use pepe_core::Tree;
+
+use crate::app::Fx;
 use crate::editor::scroll::WheelInput;
+use crate::files::file_ops::msg::FileOpsMsg;
 use crate::files::{
     Files,
     file_moves::{TreeDrag, droppable},
 };
 
-/// Отпущенные строки дерева.
-pub(crate) enum Dropped {
-    /// Без протяжки: нажатая строка; `keep` - она была среди нескольких выделенных.
-    Click { row: usize, keep: bool },
-    /// После протяжки: пути и папка под указателем.
-    Moved {
-        paths: Vec<PathBuf>,
-        target: Option<PathBuf>,
-    },
-}
-
 impl Files {
+    /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за
+    /// корнем и его `.git` (коммит, переключение ветки, индекс).
+    pub(crate) fn open_project(&mut self, root: PathBuf) {
+        if let Some(watcher) = &mut self.watcher {
+            watcher.clear();
+            watcher.watch(&root);
+            watcher.watch(&root.join(".git"));
+        }
+        self.tree = Tree::new(root);
+        self.scroller.stop();
+    }
+
     /// Выбрана строка `row`.
     pub(crate) fn select(&mut self, row: usize) {
         self.tree.select(row);
@@ -119,18 +125,13 @@ impl Files {
     }
 
     /// Путь `old` переехал в `new`: слежка и раскрытые папки - за ним.
-    pub(crate) fn moved(
-        &mut self,
-        old: &Path,
-        new: &Path,
-        renamed: impl Fn(&Path) -> Option<PathBuf>,
-    ) {
+    pub(super) fn moved(&mut self, old: &Path, new: &Path) {
         if let Some(watcher) = &mut self.watcher {
             watcher.moved(old, new);
         }
         let opened: Vec<PathBuf> = (self.tree.nodes().iter())
             .filter(|node| node.open)
-            .filter_map(|node| renamed(&node.path))
+            .filter_map(|node| crate::infra::util::moved(&node.path, old, new))
             .collect();
         self.unfold.extend(opened);
         self.tree.moved(old, new);
@@ -186,20 +187,29 @@ impl Files {
         Some((drag.moving, still && drag.moving))
     }
 
-    /// Кнопка отпущена над нажатыми строками.
-    pub(crate) fn drop_rows(&mut self) -> Option<Dropped> {
-        let drag = self.drag.take()?;
-
-        Some(match drag.moving {
-            false => Dropped::Click {
-                row: drag.row,
-                keep: drag.keep,
-            },
-            true => Dropped::Moved {
-                paths: drag.paths,
-                target: drag.target,
-            },
-        })
+    /// Кнопка отпущена (`copy` - с Ctrl): без протяжки нажатая строка раскрывается или
+    /// открывается (среди нескольких выделенных - выбирается), после протяжки выделенное ложится
+    /// в папку под указателем.
+    pub(super) fn released(&mut self, copy: bool, fx: &mut Fx<Files>) {
+        let Some(drag) = self.drag.take() else {
+            return;
+        };
+        fx.redraw();
+        if drag.moving {
+            if let Some(dir) = drag.target {
+                let paths = drag.paths;
+                fx.to(FileOpsMsg::Transfer { paths, dir, copy });
+            }
+            return;
+        }
+        let row = drag.row;
+        if row < self.tree.nodes().len() {
+            if drag.keep {
+                self.tree.select(row);
+            }
+            // мост: Т17в
+            fx.legacy("строка дерева", move |app| app.enter(row));
+        }
     }
 
     /// Протяжка строк отменяется; `true` - она шла.
@@ -257,7 +267,7 @@ impl Files {
 impl Files {
     /// Каталог, в котором создаётся новое: выбранный в дереве каталог, каталог выбранного файла
     /// либо корень проекта.
-    pub(crate) fn base(&self) -> PathBuf {
+    pub(super) fn base(&self) -> PathBuf {
         let node = self
             .tree
             .selected()

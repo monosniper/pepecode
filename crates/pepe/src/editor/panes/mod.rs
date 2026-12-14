@@ -168,10 +168,17 @@ impl Panes {
         at
     }
 
-    /// Файл вкладки `index` переехал в `to`.
-    pub(crate) fn retarget(&mut self, index: usize, to: PathBuf, fx: &mut Fx<Self>) {
-        self.tabs[index] = to;
-        self.announce(fx);
+    /// Путь `old` переехал в `new`: вкладки файлов под ним - по новому пути.
+    fn moved(&mut self, old: &Path, new: &Path, fx: &mut Fx<Self>) {
+        let mut moved = false;
+        for tab in &mut self.tabs {
+            if let Some(to) = crate::infra::util::moved(tab, old, new) {
+                (*tab, moved) = (to, true);
+            }
+        }
+        if moved {
+            self.announce(fx);
+        }
     }
 
     /// Показывает вкладку `index`; `true` - клавиши перешли в другую панель (ряды полос
@@ -495,6 +502,7 @@ impl crate::app::Component for Panes {
         match fact {
             Fact::Frame => self.lay(cx),
             Fact::Closed { path, .. } => self.closed(path, fx),
+            Fact::Moved(old, new) => self.moved(old, new, fx),
             Fact::ProjectClosing => self.close_project(fx),
             Fact::Resynced(state) => {
                 self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));

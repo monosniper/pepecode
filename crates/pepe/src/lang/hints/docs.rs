@@ -180,55 +180,54 @@ mod tests {
     #[test]
     fn link_in_a_block_opens_the_page_or_asks_where_the_name_is_defined() {
         let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
-        let (mut app, events) = with_tab("links.php", source);
-        // Корень проекта - существующий каталог: в нём запускается языковой сервер.
-        app.parts
-            .files
-            .open_project(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
-        crate::app::tests::opened(&mut app, 0);
-        window(1000);
-        app.frame_fact();
-        let block = crate::app::component::Has::<crate::lang::hints::Hints>::part(&app.parts).known
-            [crate::app::tests::tab(&app, 0).buffer().path()]
-        .docs
-        .blocks[0]
-            .clone();
-        let editor = &app.parts.texts[&app.parts.panes[0]];
-        let decor = paint::TextDecorations {
-            docs: Arc::new(vec![block]),
-            ..paint::TextDecorations::default()
-        };
-        let (width, height) = (600, 400);
-        let mut pixels = vec![0u32; width * height];
-        let area = paint::Area {
-            left: 0,
-            top: 0,
-            width,
-            height,
-        };
-        app.painter.begin();
-        let canvas = &mut paint::Canvas::new(&mut pixels, width, area);
-        (app.painter).pane(canvas, 1.0, (Some(editor), &decor, None, None), false);
-        let link = |index| app.painter.link(index).cloned().unwrap();
-        let (page, name) = (link(0), link(1));
-        assert_eq!(
-            (page.url.as_str(), name.doc.is_some()),
-            ("https://x.y", true)
-        );
-        // Имя кода - вопрос об определении в месте имени в тексте блока, курсор и блок на месте.
-        let php = Language::Php.module();
-        let command: crate::lsp::Program = vec!["cat".into()];
-        app.parts.lsp.provide(php, command.clone());
-        let at = (10.0, 10.0);
-        app.send(HintsMsg::OpenLink { link: name, at });
-        crate::app::tests::command_ready(&mut app, &events);
-        let asked = app.parts.lsp.wanted().expect("вопрос ждёт сервер");
-        assert_eq!(asked.position, (6, 21));
-        assert_eq!(
-            crate::app::tests::tab(&app, 0).cursor(),
-            Cursor { line: 0, column: 0 }
-        );
-        assert!(rendered(&app));
+        // Файл библиотеки (блоки оформлены); сервер PHP запущен и не готов: вопрос об
+        // определении ждёт его.
+        let scene = (crate::app::harness::Scene::new().project(&[("vendor/links.php", source)]))
+            .settings("server.php = intelephense --stdio\ninlay_hints = off\n")
+            .server("php", crate::app::harness::fake::Replies::new())
+            .open("vendor/links.php");
+        let mut h = scene.build(crate::app::harness::Order::Forward);
+        h.with_app(|app| {
+            app.frame_fact();
+            let block = crate::app::component::Has::<crate::lang::hints::Hints>::part(&app.parts)
+                .known[crate::app::tests::tab(app, 0).buffer().path()]
+            .docs
+            .blocks[0]
+                .clone();
+            let editor = &app.parts.texts[&app.parts.panes[0]];
+            let decor = paint::TextDecorations {
+                docs: Arc::new(vec![block]),
+                ..paint::TextDecorations::default()
+            };
+            let (width, height) = (600, 400);
+            let mut pixels = vec![0u32; width * height];
+            let area = paint::Area {
+                left: 0,
+                top: 0,
+                width,
+                height,
+            };
+            app.painter.begin();
+            let canvas = &mut paint::Canvas::new(&mut pixels, width, area);
+            (app.painter).pane(canvas, 1.0, (Some(editor), &decor, None, None), false);
+            let link = |index| app.painter.link(index).cloned().unwrap();
+            let (page, name) = (link(0), link(1));
+            assert_eq!(
+                (page.url.as_str(), name.doc.is_some()),
+                ("https://x.y", true)
+            );
+            // Имя кода - вопрос об определении в месте имени в тексте блока, курсор и блок на месте.
+            let at = (10.0, 10.0);
+            app.send(HintsMsg::OpenLink { link: name, at });
+            let servers = crate::lsp::language_servers::tests::servers(app);
+            let asked = servers.wanted().expect("вопрос ждёт сервер");
+            assert_eq!(asked.position, (6, 21));
+            assert_eq!(
+                crate::app::tests::tab(app, 0).cursor(),
+                Cursor { line: 0, column: 0 }
+            );
+            assert!(rendered(app));
+        });
     }
 
     #[test]

@@ -444,6 +444,7 @@ fn shifted(at: Cursor, text: &str) -> Cursor {
 mod tests {
     use super::*;
     use crate::app::App;
+    use crate::app::harness::Harness;
     use crate::app::tests::{close_list, press};
     use crate::lsp::language_servers::{
         PendingRequest,
@@ -477,62 +478,77 @@ mod tests {
         !asked(app, command, complete).1.is_empty()
     }
 
-    /// Открытый список дополнения в `a.php` (сервер-заглушка ответил на набор "fo") и ждущий
-    /// вопрос о вариантах после набора "r": окно и команда сервера.
-    fn completing() -> (App, crate::lsp::Program) {
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nf");
-        let command = serving(&mut app, Default::default());
-        crate::app::tests::opened(&mut app, 0);
-        press(&mut app, "Ctrl+End");
-        press(&mut app, "O");
-        let (server, ids) = asked(&app, &command, complete);
-        let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
-        app.server_replied(server, serde_json::json!({"id": ids[0], "result": items}));
-        press(&mut app, "R");
-        assert!(list(&app).is_some() && asking(&app, &command));
+    /// Открытый список дополнения в `a.php` (подложной сервер ответил на набор "fo") и ждущий
+    /// вопрос о вариантах после набора "r": прогон и команда сервера.
+    fn completing() -> (Harness, crate::lsp::Program) {
+        let files = [("a.php", "<?php\nf")];
+        let (mut h, command) = serving(&files, serde_json::json!({}), "inlay_hints = off\n");
+        h.with_app(|app| {
+            press(app, "Ctrl+End");
+            press(app, "O");
+            let (server, ids) = asked(app, &command, complete);
+            let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
+            app.server_replied(server, serde_json::json!({"id": ids[0], "result": items}));
+            press(app, "R");
+            assert!(list(app).is_some() && asking(app, &command));
+        });
 
-        (app, command)
+        (h, command)
     }
 
     #[test]
     fn every_way_of_closing_completion_cancels_the_question() {
         use crate::chrome::setup::toggle_buttons::Source;
-        let (mut app, command) = completing();
-        close_list(&mut app);
-        assert!(list(&app).is_none() && !asking(&app, &command));
+        let closed =
+            |app: &App, command: &crate::lsp::Program| list(app).is_none() && !asking(app, command);
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            close_list(app);
+            assert!(closed(app, &command));
+        });
         // Esc.
-        let (mut app, command) = completing();
-        press(&mut app, "Esc");
-        assert!(list(&app).is_none() && !asking(&app, &command));
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            press(app, "Esc");
+            assert!(closed(app, &command));
+        });
         // Повторное нажатие на место, открывшее список.
-        let (mut app, command) = completing();
-        app.parts.mouse.set_hot(crate::paint::Target::Footer);
-        let opened = opened(&app);
-        app.parts.setup.set_opener(Source::Footer, opened);
-        app.toggling(|_| panic!("нажатие не должно сработать"));
-        assert!(list(&app).is_none() && !asking(&app, &command));
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            app.parts.mouse.set_hot(crate::paint::Target::Footer);
+            let opened = opened(app);
+            app.parts.setup.set_opener(Source::Footer, opened);
+            app.toggling(|_| panic!("нажатие не должно сработать"));
+            assert!(closed(app, &command));
+        });
         // Окошко поверх списка.
-        let (mut app, command) = completing();
-        app.send(unsaved());
-        assert!(list(&app).is_none() && !asking(&app, &command));
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            app.send(unsaved());
+            assert!(closed(app, &command));
+        });
         // Другое меню вместо списка.
-        let (mut app, command) = completing();
-        let (pane, text) = (crate::paint::Zone::Pane, crate::paint::Target::Text);
-        crate::app::tests::right_click(&mut app, pane, text);
-        assert!(!asking(&app, &command));
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            let (pane, text) = (crate::paint::Zone::Pane, crate::paint::Target::Text);
+            crate::app::tests::right_click(app, pane, text);
+            assert!(!asking(app, &command));
+        });
     }
 
     /// Свёрнутый без вариантов список вопроса не отменяет: ответ ещё может его открыть.
     #[test]
     fn folded_list_keeps_the_question_and_the_answer_opens_it() {
-        let (mut app, command) = completing();
-        press(&mut app, "Z");
-        assert!(list(&app).is_none() && asking(&app, &command));
-        let (server, ids) = asked(&app, &command, complete);
-        let items = serde_json::json!([{"label": "forzen"}]);
-        app.server_replied(server, serde_json::json!({"id": ids[0], "result": items}));
-        let first = list(&app).and_then(|menu| menu.all.first());
-        assert_eq!(first.map(|item| item.text.as_str()), Some("forzen"));
+        let (mut h, command) = completing();
+        h.with_app(|app| {
+            press(app, "Z");
+            assert!(list(app).is_none() && asking(app, &command));
+            let (server, ids) = asked(app, &command, complete);
+            let items = serde_json::json!([{"label": "forzen"}]);
+            app.server_replied(server, serde_json::json!({"id": ids[0], "result": items}));
+            let first = list(app).and_then(|menu| menu.all.first());
+            assert_eq!(first.map(|item| item.text.as_str()), Some("forzen"));
+        });
     }
 
     #[test]
@@ -547,16 +563,18 @@ mod tests {
             |app| app.send(unsaved()),
         ];
         for close in ways {
-            let (mut app, _) = completing();
-            let opened = opened(&app);
-            app.parts.setup.set_opener(Source::Footer, opened);
-            close(&mut app);
-            assert!(list(&app).is_none());
-            // Кнопка, открывшая закрытый список, снова срабатывает.
-            app.parts.mouse.set_hot(Target::Footer);
-            let mut acted = false;
-            app.toggling(|_| acted = true);
-            assert!(acted);
+            let (mut h, _) = completing();
+            h.with_app(|app| {
+                let opened = opened(app);
+                app.parts.setup.set_opener(Source::Footer, opened);
+                close(app);
+                assert!(list(app).is_none());
+                // Кнопка, открывшая закрытый список, снова срабатывает.
+                app.parts.mouse.set_hot(Target::Footer);
+                let mut acted = false;
+                app.toggling(|_| acted = true);
+                assert!(acted);
+            });
         }
     }
 

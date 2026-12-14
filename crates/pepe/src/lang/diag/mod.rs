@@ -243,10 +243,6 @@ impl crate::app::Component for Diag {
                 marked,
                 at,
             } => self.pointer((pointed, over_text), marked, at, fx),
-            DiagMsg::Moved(from) => {
-                self.checks.checked.remove(&from);
-                self.closed(&from, fx);
-            }
             DiagMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
         }
     }
@@ -268,6 +264,14 @@ impl crate::app::Component for Diag {
                 self.caret = (state.caret.as_ref()).map(spot);
             }
             Fact::Closed { path, .. } => self.closed(path, fx),
+            // Файл ушёл с пути: замечания и проверки старого пути сняты.
+            Fact::Moved(old, _) => {
+                let known = self.docs.keys().chain(self.checks.checked.keys());
+                for path in crate::infra::util::under(known, old) {
+                    self.checks.checked.remove(&path);
+                    self.closed(&path, fx);
+                }
+            }
             // Записанный файл проверяется, когда набор затихнет.
             Fact::Saved { path, clean, .. } => {
                 follow::saved(&mut self.docs, path, *clean);

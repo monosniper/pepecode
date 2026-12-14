@@ -33,8 +33,6 @@ pub(crate) enum DiagMsg {
         marked: Option<(String, bool)>,
         at: (f64, f64),
     },
-    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
-    Moved(PathBuf),
     /// Ответы серверов и меню исправлений.
     Answered(Ticket, crate::app::Answer),
 }

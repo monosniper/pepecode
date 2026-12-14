@@ -25,8 +25,6 @@ pub(crate) enum ParseMsg {
     },
     /// Свой поток цветов: цвета строк файла на диске.
     FileColored(PathBuf, Arc<Colors>),
-    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
-    Moved(PathBuf),
     /// Ответ по билету: вопросов он не задаёт, ответ отбрасывается.
     #[expect(dead_code, reason = "вопросов не задаёт")]
     Answered(Ticket, crate::app::Answer),

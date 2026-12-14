@@ -286,7 +286,6 @@ impl crate::app::Component for Nav {
                 types,
             } => self.outlined(file, revision, types, fx),
             NavMsg::ServersReady => self.resolve_all(fx),
-            NavMsg::Moved(path) => self.forget_file(&path),
             NavMsg::Answered(ticket, answer) => self.answered(ticket, answer, cx, fx),
         }
     }
@@ -312,6 +311,11 @@ impl crate::app::Component for Nav {
             Fact::Closed { path, .. } => {
                 self.forget_file(path);
                 fx.redraw();
+            }
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.forget_file(&path);
+                }
             }
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Shown { path, other, .. } => self.shown = (path.clone(), other.clone()),

@@ -29,6 +29,10 @@ pub(crate) enum FileOpsMsg {
         dir: PathBuf,
         copy: bool,
     },
+    /// Ctrl+C и Ctrl+X (`cut`) в дереве: отмеченные пути `paths` запомнены до вставки.
+    Clip { paths: Vec<PathBuf>, cut: bool },
+    /// Ctrl+V в дереве: запомненное - в папку `dir`, вырезанное переносится.
+    Paste { dir: PathBuf },
     /// Ctrl+Z (`back`) и Ctrl+Shift+Z в дереве.
     Undo { back: bool },
     /// Работа с диском кончилась: итог или текст отказа (`lost` упавшего потока - отказ).

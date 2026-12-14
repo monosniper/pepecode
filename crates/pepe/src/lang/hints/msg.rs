@@ -41,8 +41,6 @@ pub(crate) enum HintsMsg {
         link: crate::paint::Link,
         at: (f64, f64),
     },
-    /// Старый путь до `Fact::Moved` (Т6б): файл ушёл с этого пути.
-    Moved(PathBuf),
     /// Ответ серверов; выбор в списке дополнения или его снятие (`Popup`).
     Answered(Ticket, crate::app::Answer),
 }

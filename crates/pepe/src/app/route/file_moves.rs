@@ -1,20 +1,14 @@
-//! Маршрутизация к переносу файлов: протяжка в дереве, вырезание и вставка.
+//! Маршрутизация протяжки строк дерева: нажатие, протяжка, отмена, прокрутка у края.
 
-use crate::chrome::notice::msg::NoticeMsg;
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
 use crate::{
     app::App,
-    files::{
-        commands::Dropped,
-        file_moves::{SCROLL_STEP, drop_dir},
-        file_ops::msg::FileOpsMsg,
-    },
+    files::file_moves::{SCROLL_STEP, drop_dir},
     frame::derive::{layout, scale},
     keymap::msg::Gesture,
     paint,
     paint::Target,
-    text::Phrase,
 };
 
 impl App {
@@ -55,30 +49,6 @@ impl App {
         }
         if begun {
             self.update_cursor_icon();
-        }
-    }
-
-    /// Отпускание кнопки: без протяжки нажатая строка раскрывается или открывается, после
-    /// протяжки выделенное ложится в папку под указателем; с Ctrl - копией.
-    pub(crate) fn drop_tree(&mut self) {
-        match self.parts.files.drop_rows() {
-            None => {}
-            Some(Dropped::Click { row, keep }) => {
-                if row < self.parts.files.tree().nodes().len() {
-                    if keep {
-                        self.parts.files.select(row);
-                    }
-                    self.enter(row);
-                }
-                self.redraw();
-            }
-            Some(Dropped::Moved { paths, target }) => {
-                self.update_cursor_icon();
-                self.redraw();
-                if let Some(dir) = target {
-                    self.transfer(paths, dir, Gesture::TreeCopy.held(self.parts.mouse.mods()));
-                }
-            }
         }
     }
 
@@ -125,43 +95,5 @@ impl App {
         self.parts
             .files
             .drag_scroll(speed, now, (SCROLL_STEP, page))
-    }
-
-    /// Ctrl+C и Ctrl+X (`cut`) в дереве: выделенное запоминается до вставки.
-    pub(crate) fn clip_files(&mut self, cut: bool) {
-        let paths: Vec<PathBuf> = (self.parts.files.tree().marked().iter())
-            .map(|node| node.path.clone())
-            .collect();
-        if paths.is_empty() {
-            return;
-        }
-        let count = paths.len();
-        self.parts.file_ops.clip(paths, cut);
-        let paste = self.painter.key(pepe_ui::keys::Act::EditPaste);
-        let clipped = Phrase::Clipped {
-            cut,
-            count,
-            paste: &paste,
-        };
-        self.send(NoticeMsg::Show(clipped.to_string()));
-    }
-
-    /// Ctrl+V в дереве: скопированное ложится копией, вырезанное переносится в выбранную
-    /// папку (папку выбранного файла, корень).
-    pub(crate) fn paste_files(&mut self) {
-        let Some((paths, cut)) = self.parts.file_ops.take_clip() else {
-            let nothing = Phrase::NothingToPaste {
-                copy: &self.painter.key(pepe_ui::keys::Act::EditCopy),
-                cut: &self.painter.key(pepe_ui::keys::Act::EditCut),
-            };
-            return self.send(NoticeMsg::Show(nothing.to_string()));
-        };
-        let dir = self.parts.files.base();
-        self.transfer(paths, dir, !cut);
-    }
-
-    /// Переносит или копирует (`copy`) пути `from` в папку `dir`: перетаскивание и вставка.
-    pub(crate) fn transfer(&mut self, paths: Vec<PathBuf>, dir: PathBuf, copy: bool) {
-        self.send(FileOpsMsg::Transfer { paths, dir, copy });
     }
 }

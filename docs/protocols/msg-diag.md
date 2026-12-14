@@ -20,7 +20,6 @@
 | `OfferFixes` | - | Keymap (Alt+Enter) | быстрые исправления у курсора |
 | `MarkClick` | `line: usize` | Mouse (`Target::Mark(line)`) | курсор к первому замечанию строки |
 | `Pointer` | `pointed: Option<Cursor>, over_text: bool, marked: Option<(String, bool)>, at: (f64, f64)` | Mouse | указатель двинулся: подсказка замечания (`pointed` - место текста по `Cx.measure`, `marked` - подсказка отметки строки из карты попаданий) |
-| `Moved` | `PathBuf` | старый путь до `Fact::Moved` (Т6б) | файл ушёл с пути: замечания сервера, своих проверок и копия забыты (issues И94) |
 | `Answered` | `Ticket, Answer` | Servers (`Fixes`, `Resolved`, `Refused`), Popup (`Chosen`, `Dismissed`) | ответы об исправлениях и выбор исправления |
 
 Срок: затихший набор -> проверка (`check_due`, C8). Поток "проверки" - одно задание за раз, накопившиеся сливаются; итог задания до смены проекта или проверок отбрасывается.

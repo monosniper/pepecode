@@ -23,6 +23,14 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     })
 }
 
+/// Пути из `paths` внутри `old` (сам `old` тоже): что забыть или перенести после переезда `old`.
+pub fn under<'a>(paths: impl IntoIterator<Item = &'a PathBuf>, old: &Path) -> Vec<PathBuf> {
+    (paths.into_iter())
+        .filter(|path| path.starts_with(old))
+        .cloned()
+        .collect()
+}
+
 /// Путь `path` от корня проекта `root`; вне проекта - как есть.
 pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)

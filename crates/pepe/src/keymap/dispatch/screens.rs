@@ -41,14 +41,19 @@ impl super::ScreenRows for Keymap {
         cx: &Cx,
         fx: &mut Fx<Keymap>,
     ) -> bool {
-        use Act::{EditRedo, EditUndo, TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
+        use Act::{EditCopy, EditCut, EditPaste, EditRedo, EditUndo};
         use Act::{PathCopy, PathCopyFromRoot, PathCopyName};
+        use Act::{TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
         match press.act {
             Some(act) if layers.has(Layer::PromptList) && listed(act) => hit(act, fx),
+            // С Shift копия - о тексте вкладки, вырезание - отказ (старый путь).
             Some(
                 act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo
-                | PathCopy | PathCopyFromRoot | PathCopyName),
-            ) if !layers.has(Layer::PromptList) => {
+                | EditCopy | EditCut | EditPaste | PathCopy | PathCopyFromRoot
+                | PathCopyName),
+            ) if !layers.has(Layer::PromptList)
+                && !(matches!(act, EditCopy | EditCut) && press.held(Mods::SHIFT)) =>
+            {
                 // Удержание Delete не считается вторым нажатием.
                 if !(press.repeat && act == TreeDelete) {
                     fx.to(FilesMsg::Step(act));

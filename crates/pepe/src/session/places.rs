@@ -130,7 +130,7 @@ impl Session {
     }
 
     /// Файл или каталог `old` переехал в `new`: места файлов под ним - по новому пути.
-    pub(crate) fn places_moved(&mut self, old: &Path, new: &Path) {
+    pub(super) fn places_moved(&mut self, old: &Path, new: &Path) {
         for (path, _) in &mut self.places {
             if let Some(moved) = crate::infra::util::moved(path, old, new) {
                 *path = moved;

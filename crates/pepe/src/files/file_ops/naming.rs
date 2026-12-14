@@ -2,7 +2,7 @@
 
 use std::{io, path::Path};
 
-use crate::files::file_ops::FileOps;
+use crate::files::file_ops::view::TreeView;
 use crate::search::prompt::{Line, msg::PromptKind};
 use crate::text::{Phrase, Text, t};
 
@@ -28,7 +28,7 @@ pub(crate) fn stem(name: &str, dir: bool) -> usize {
 /// Поле имени для отрисовки в дереве: открыто ли оно, в какой строке и с какой ошибкой.
 pub(crate) fn tree_edit<'a>(
     prompt: Option<&'a Line>,
-    ops: &'a FileOps,
+    ops: &'a TreeView,
     tree: &pepe_core::Tree,
 ) -> Option<crate::paint::TreeEdit<'a>> {
     let prompt =
@@ -66,9 +66,11 @@ pub(crate) fn refusal(path: &Path, error: &io::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::component::Has;
     use crate::app::tests::files_done as settle;
     use crate::app::tests::press;
     use crate::app::{App, Event};
+    use crate::files::file_ops::FileOps;
     use crate::files::file_ops::msg::FileOpsMsg;
     use crate::files::msg::FilesMsg;
     use crate::infra::util::TempDir;
@@ -107,12 +109,26 @@ mod tests {
         (dir, app, events)
     }
 
-    fn edit(app: &App) -> Option<crate::paint::TreeEdit<'_>> {
-        tree_edit(
-            app.parts.prompt.line(),
-            &app.parts.file_ops,
-            &app.parts.files.tree,
-        )
+    /// Поле имени в дереве: строка, новое ли (папка ли), глубина, выделение, ошибка.
+    struct Edit {
+        at: usize,
+        new: Option<bool>,
+        depth: usize,
+        selection: Option<(usize, usize)>,
+        error: Option<String>,
+    }
+
+    fn edit(app: &App) -> Option<Edit> {
+        let view = Has::<FileOps>::part(&app.parts).tree_view();
+        let edit = tree_edit(app.parts.prompt.line(), &view, &app.parts.files.tree)?;
+
+        Some(Edit {
+            at: edit.at,
+            new: edit.new,
+            depth: edit.depth,
+            selection: edit.input.selection,
+            error: edit.error.map(str::to_owned),
+        })
     }
 
     #[test]
@@ -134,25 +150,25 @@ mod tests {
         press(&mut app, "Enter");
         settle(&mut app, &events);
         let taken = Some("a.rs уже есть в этой папке");
-        assert_eq!(edit(&app).and_then(|edit| edit.error), taken);
+        assert_eq!(edit(&app).and_then(|edit| edit.error).as_deref(), taken);
         assert!(app.parts.prompt.asking(&[PromptKind::Create]));
         // Набор снимает ошибку; негодное имя - сразу под полем.
         press(&mut app, "B");
-        assert_eq!(edit(&app).and_then(|edit| edit.error), None);
+        assert_eq!(edit(&app).and_then(|edit| edit.error).as_deref(), None);
         app.parts.prompt.type_in("../x");
         press(&mut app, "Enter");
         let bad = Some("имя \"../x\" не годится");
-        assert_eq!(edit(&app).and_then(|edit| edit.error), bad);
+        assert_eq!(edit(&app).and_then(|edit| edit.error).as_deref(), bad);
         // Отказ диска приходит под открытое поле, без него - в строку статуса.
         app.send(FileOpsMsg::Done(Err(
             "нет прав на запись в эту папку".into()
         )));
         let denied = Some("нет прав на запись в эту папку");
-        assert_eq!(edit(&app).and_then(|edit| edit.error), denied);
+        assert_eq!(edit(&app).and_then(|edit| edit.error).as_deref(), denied);
         press(&mut app, "Esc");
         assert!(app.parts.prompt.line().is_none());
         app.send(FileOpsMsg::Done(Err("корзина: отказ".into())));
-        assert!(edit(&app).is_none() && app.parts.file_ops.error.is_none());
+        assert!(edit(&app).is_none() && Has::<FileOps>::part(&app.parts).error.is_none());
     }
 
     #[test]
@@ -160,7 +176,7 @@ mod tests {
         let (dir, mut app, events) = project();
         app.parts.files.tree.select(1);
         app.send(FilesMsg::Step(Act::TreeRename));
-        let at = edit(&app).map(|edit| (edit.at, edit.new, edit.input.selection));
+        let at = edit(&app).map(|edit| (edit.at, edit.new, edit.selection));
         assert_eq!(at, Some((1, None, Some((0, 1)))));
         // Тот же путь - поле просто закрывается; занятое имя - ошибка под полем.
         press(&mut app, "Enter");
@@ -170,7 +186,7 @@ mod tests {
         press(&mut app, "Enter");
         settle(&mut app, &events);
         let taken = Some("src уже есть в этой папке");
-        assert_eq!(edit(&app).and_then(|edit| edit.error), taken);
+        assert_eq!(edit(&app).and_then(|edit| edit.error).as_deref(), taken);
         assert!(dir.join("a.rs").exists());
         assert_eq!(stem("archive.tar.gz", false), 11);
         assert_eq!((stem(".env", false), stem("a.b", true)), (4, 3));

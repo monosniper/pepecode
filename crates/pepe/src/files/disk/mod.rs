@@ -104,7 +104,7 @@ impl Disk {
     }
 
     /// Вкладки файла `path` больше нет: отметка диска и неспрошенное о нём забываются.
-    pub(crate) fn forget(&mut self, path: &Path) {
+    fn forget(&mut self, path: &Path) {
         self.asked.remove(path);
         self.stamps.remove(path);
     }
@@ -142,11 +142,16 @@ impl Disk {
         };
     }
 
-    /// Отметка файла `old` переезжает к `new`.
-    pub(crate) fn move_stamp(&mut self, old: &Path, new: PathBuf) {
-        if let Some(stamp) = self.stamps.remove(old) {
-            self.stamps.insert(new, stamp);
+    /// Путь `old` переехал в `new`: отметки файлов под ним - по новому пути, неспрошенное о
+    /// них забыто.
+    fn moved(&mut self, old: &Path, new: &Path) {
+        for path in crate::infra::util::under(self.stamps.keys(), old) {
+            let stamp = self.stamps.remove(&path);
+            if let (Some(stamp), Some(to)) = (stamp, crate::infra::util::moved(&path, old, new)) {
+                self.stamps.insert(to, stamp);
+            }
         }
+        self.asked.retain(|path, _| !path.starts_with(old));
     }
 
     /// Файл `path` пишется с `now`: его перемену на диске слежка не принимает за чужую.

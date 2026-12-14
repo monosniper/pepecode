@@ -371,13 +371,24 @@ mod tests {
 
     #[test]
     fn changed_server_command_keeps_other_languages() {
-        let (mut app, _events) = crate::app::tests::headless();
+        use crate::app::harness::{Order, fake::Replies};
+        use crate::lsp::language_servers::Servers;
+        let ready = || Replies::new().on("initialize", serde_json::json!({"capabilities": {}}));
+        let commands = "server.php = intelephense --stdio\nserver.rust = rust-analyzer\n";
+        let scene = (Scene::new().project(&[("a.php", "<?php\n"), ("a.rs", "fn a() {}\n")]))
+            .settings(&format!("{commands}inlay_hints = off\n"))
+            .server("php", ready())
+            .server("rust", ready())
+            .open("a.php")
+            .open("a.rs");
+        let mut h = scene.build(Order::Forward);
         let (php, rust) = (Language::Php.module(), Language::Rust.module());
-        app.parts.lsp.provide(php, vec!["phpantom".into()]);
-        app.parts.lsp.provide(rust, vec!["rust-analyzer".into()]);
-        crate::app::tests::settings_on_disk(&mut app, "server.rust = ra-custom\n");
-        assert!(app.parts.lsp.command(php).is_some());
-        assert!(app.parts.lsp.command(rust).is_none());
+        let known = |h: &Harness, module| h.view::<Servers>().command(module).is_some();
+        assert!(known(&h, php) && known(&h, rust));
+        let changed = "server.php = intelephense --stdio\nserver.rust = ra-custom\n";
+        h.with_app(|app| crate::app::tests::settings_on_disk(app, changed));
+        assert!(known(&h, php));
+        assert!(!known(&h, rust));
     }
 
     #[test]

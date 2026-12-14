@@ -1,5 +1,7 @@
 //! Чтение `Texts` для старого пути ввода, кадра и своей части сеанса.
 
+use std::path::{Path, PathBuf};
+
 use pepe_core::Editor;
 use pepe_ui::paint::DocBlock;
 
@@ -7,6 +9,33 @@ use super::{Texts, msg::Placement};
 use crate::session::msg::{entry, place_entry};
 
 impl Texts {
+    /// Текст файла `path`.
+    pub(crate) fn get(&self, path: &Path) -> Option<&Editor> {
+        self.list
+            .iter()
+            .find(|editor| editor.buffer().path() == path)
+    }
+
+    /// Текст файла `path`, если путь есть и текст открыт.
+    pub(crate) fn at(&self, path: Option<&Path>) -> Option<&Editor> {
+        self.get(path?)
+    }
+
+    /// Показанный текст с клавишами.
+    pub(crate) fn shown(&self) -> Option<&Editor> {
+        self.get(self.shown.as_deref()?)
+    }
+
+    /// Открытые тексты; порядок - не порядок вкладок.
+    pub(crate) fn iter(&self) -> std::slice::Iter<'_, Editor> {
+        self.list.iter()
+    }
+
+    /// Тексты вкладок `paths` в их порядке.
+    pub(crate) fn ordered<'a>(&'a self, paths: &[PathBuf]) -> Vec<&'a Editor> {
+        paths.iter().filter_map(|path| self.get(path)).collect()
+    }
+
     /// Правится ли показанный текст: область не закрыта экраном настроек, текст правится.
     pub(crate) fn editable(&self) -> bool {
         (self.shown.as_deref()).is_some_and(|path| !self.covered && self.edits(path))

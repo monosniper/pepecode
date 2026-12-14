@@ -439,10 +439,6 @@ impl crate::app::Component for Hints {
                 self.open_link(link, at, fx);
                 false
             }
-            HintsMsg::Moved(path) => {
-                self.forget_file(&path);
-                false
-            }
         };
         if shown {
             fx.redraw();
@@ -478,6 +474,11 @@ impl crate::app::Component for Hints {
             Fact::Closed { path, .. } => {
                 self.forget_file(path);
                 fx.redraw();
+            }
+            Fact::Moved(old, _) => {
+                for path in crate::infra::util::under(self.docs.keys(), old) {
+                    self.forget_file(&path);
+                }
             }
             Fact::Shown { path, other, .. } => {
                 (self.shown, self.other) = (path.clone(), other.clone())
