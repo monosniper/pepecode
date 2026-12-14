@@ -3,6 +3,7 @@
 use crate::{
     app::{App, screen},
     frame::derive,
+    keymap::msg::Gesture,
     lang::{hints::msg::HintsMsg, nav::msg::NavMsg},
     paint,
 };
@@ -12,14 +13,15 @@ impl App {
     /// Ctrl, подсказка о переходе), при `hints` - и подсказкам (слово под указателем).
     pub(crate) fn tell_pointer(&mut self, hints: bool) {
         let mouse = &self.parts.mouse;
-        let (ctrl, dragging) = (mouse.modifiers().control_key(), mouse.dragging());
+        let (ctrl, dragging) = (Gesture::Link.held(mouse.mods()), mouse.dragging());
         let held = ctrl
             && mouse.hovered_target() == paint::Target::Text
             && !dragging
             && !self.parts.prompt.grepping()
             && !self.parts.setup.setup_shown();
         let at = (mouse.window().x, mouse.window().y);
-        let pointed = self.pointed(mouse.at().y);
+        let pointed = (self.painter.locate_at(at))
+            .and_then(|(sheet, cursor)| (sheet == paint::Sheet::Own).then_some(cursor));
         self.send(NavMsg::Pointer { at, pointed, held });
         if !hints {
             return;

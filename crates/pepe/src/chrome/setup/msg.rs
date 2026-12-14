@@ -13,6 +13,15 @@ pub(crate) enum SetupMsg {
     Key(Press),
     /// Щелчок по месту экрана; `Spot::Keys` - вкладка "Клавиши".
     Click(Spot),
+    /// Нажатие `clicks`-е подряд в поле поиска вкладки "Клавиши" в символе `at` (`extend` - с
+    /// Shift): курсор, слово, всё.
+    FieldPress {
+        at: usize,
+        clicks: usize,
+        extend: bool,
+    },
+    /// Протяжка выделения в поле поиска вкладки "Клавиши" до символа `at`.
+    FieldPull { at: usize },
     /// Ответ `Board` (копия из поля поиска вкладки "Клавиши", вставка в него), `Popup` (окошко
     /// сброса сочетаний) или `Prompt` (поле узла GitLab).
     Answered(Ticket, crate::app::Answer),

@@ -30,7 +30,7 @@
 | `Resume` | `TextsResume { tabs, sides, shown, other, share, encodings, wraps }` (окно пустое - раскладку панелей `PanesMsg::Resume`) | Session | C20 |
 | `Slide` | `path, columns: f64` (сдвиг текста вбок) | Mouse | C28 |
 | `Wrap` | - (перенос показанного текста) | Keymap (клавиша и пункт меню) | C35 |
-| `Press` | `place: Place, at, clicks, mods` | Mouse | C27, C16 |
+| `Press` | `place: Place, at: Cursor, clicks: usize, mods: Mods` (место по `Cx.measure.locate` у `Mouse`; у второго нажатия - символ под указателем; Alt - курсор добавлен или убран, 2 - слово, 3 - строка, Shift - выделение; `Fact::Caret` с `CaretCause::Pointer`) | Mouse | C27, C16 |
 | `DragTo` | `place: Place, at, edge: Option<f64>` (шаг протяжки выделения; `edge` - у края: сначала прокрутка с этой скоростью) | Mouse | C27, C16 |
 | `Thumb` | `pane, y, grab` | Mouse | C27 |
 | `Wheel` | `pane, wheel: WheelInput, ctrl: bool` | Mouse | C27 |

@@ -1,6 +1,5 @@
-//! Маршрутизация команд редактору: правка, прокрутка, переходы, раскладка, поле ввода.
+//! Маршрутизация команд редактору: правка, прокрутка, переходы, раскладка.
 
-use pepe_core::Command;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
@@ -8,30 +7,10 @@ use crate::{
     editor::{
         panes::msg::{PanesMsg, Pick},
         scroll::{WheelInput, wheel_of},
-        texts::msg::ScrollAfter,
-        texts::msg::{On, TextsMsg},
     },
-    frame::derive::{self, scale},
-    paint::Target,
+    frame::derive,
     search::prompt::msg::PromptKind,
 };
-
-impl App {
-    /// Команда показанному тексту от ввода старого пути: отложенное закрытие окна отменяется. При
-    /// окошке поиска по проекту - тексту в области предпросмотра (`On::Peek`).
-    pub(crate) fn edit_shown(&mut self, command: Command, scroll: ScrollAfter) {
-        self.acted();
-        let on = match self.parts.prompt.grepping() {
-            true => On::Peek,
-            false => On::Shown,
-        };
-        self.send(TextsMsg::Apply {
-            on,
-            command,
-            scroll,
-        });
-    }
-}
 
 impl App {
     /// Действие пользователя старого пути ввода (переход, выбор вкладки): отложенное закрытие
@@ -66,75 +45,5 @@ impl App {
             phase,
             derive::line_px(&self.parts, screen(&self.surface)),
         )
-    }
-}
-
-impl App {
-    /// Символ открытой строки ввода (или поля поиска вкладки "Клавиши") в поле `id` у
-    /// указателя: по месту поля в карте кадра, за краями поля - ближайший.
-    pub(crate) fn field_point(&mut self, id: usize) -> Option<usize> {
-        let spot = self.painter.field_spot(id)?;
-        let scale = scale(&self.parts, screen(&self.surface)?);
-        let field = (self.parts.setup.keys_field())
-            .or_else(|| Some(self.parts.prompt.line()?.field(id)))?;
-        let input = field.input();
-        let point = (self.parts.mouse.window().x, self.parts.mouse.window().y);
-
-        self.painter.field_hit(scale, spot, input, point)
-    }
-
-    /// Нажатие в поле ввода: курсор под указатель (с Shift - выделение до него), второе
-    /// нажатие подряд выделяет слово, третье - всё. `true` - нажатие досталось полю.
-    pub(crate) fn input_click(&mut self) -> bool {
-        let Target::Field(id) = self.parts.mouse.hovered_target() else {
-            return false;
-        };
-        let Some(at) = self.field_point(id) else {
-            return false;
-        };
-        let count = self.parts.mouse.input_press(id, at);
-        let extend = self.parts.mouse.modifiers().shift_key();
-        if !self.parts.setup.keys_field_press(at, count, extend) {
-            self.parts.prompt.press_field(id, at, count, extend);
-        }
-        // Клавиши - у поля, а не у текста редактора или предпросмотра.
-        self.send(crate::search::prompt::msg::PromptMsg::KeysTo { field: true });
-        self.redraw();
-
-        true
-    }
-
-    /// Нажатие при окошке поиска файла или веток: строка - ему (выбор и Enter), нажатие мимо
-    /// закрывает строку и достаётся тому, что под указателем. `true` - нажатие взято.
-    pub(crate) fn line_press(&mut self) -> bool {
-        use crate::search::prompt::msg::PromptMsg;
-        if !self.parts.prompt.listing_modal() && !self.parts.prompt.branch_popup() {
-            return false;
-        }
-        match self.parts.mouse.hovered_target() {
-            Target::Line(row) => {
-                let shift = self.parts.mouse.modifiers().shift_key();
-                self.send(PromptMsg::HitPress { row, shift });
-            }
-            _ if self.parts.mouse.zone() == crate::paint::Zone::Float => {}
-            _ => {
-                self.send(PromptMsg::Dismiss);
-                return false;
-            }
-        }
-
-        true
-    }
-
-    /// Указатель двинулся при зажатой кнопке в поле ввода: выделение тянется за ним.
-    pub(crate) fn input_pull(&mut self) {
-        let Some(id) = self.parts.mouse.input_drag() else {
-            return;
-        };
-        if let Some(at) = self.field_point(id)
-            && (self.parts.setup.keys_field_pull(at) || self.parts.prompt.pull_field(id, at))
-        {
-            self.redraw();
-        }
     }
 }

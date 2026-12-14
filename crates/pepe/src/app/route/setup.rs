@@ -207,13 +207,8 @@ impl App {
             self.redraw();
         }
         match spot {
-            Some(spot @ Spot::Keys(_)) => self.send(SetupMsg::Click(spot)),
+            Some(spot @ (Spot::Keys(_) | Spot::Row(..))) => self.send(SetupMsg::Click(spot)),
             Some(Spot::Section(section)) => self.open_setup(section),
-            Some(spot @ Spot::Row(..)) => {
-                self.send(SetupMsg::Click(spot));
-                // Нажатие в поле значения ставит курсор под указатель.
-                self.input_click();
-            }
             Some(Spot::Close | Spot::Outside) => self.close_setup(),
             Some(Spot::File) => self.open_settings(),
             Some(Spot::Head) => {

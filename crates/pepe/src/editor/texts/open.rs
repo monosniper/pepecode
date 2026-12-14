@@ -455,6 +455,7 @@ impl crate::app::Component for Texts {
                 command,
                 scroll,
             } => self.edit(on, command, scroll, cx, fx),
+            press @ TextsMsg::Press { .. } => self.press(press, cx, fx),
             TextsMsg::ContextMenu { at, pointed } => self.context_menu(at, pointed, cx, fx),
             TextsMsg::Inlays {
                 path,
@@ -483,11 +484,7 @@ impl crate::app::Component for Texts {
             TextsMsg::Slide { path, columns } => self.slide(&path, columns, cx, fx),
             select @ TextsMsg::Select { .. } => self.select(select, cx, fx),
             TextsMsg::Close { paths } => self.close_asking(paths, fx),
-            TextsMsg::Drop(paths) => {
-                for path in &paths {
-                    self.close(path, fx);
-                }
-            }
+            TextsMsg::Drop(paths) => paths.iter().for_each(|path| self.close(path, fx)),
             TextsMsg::DropClean { under } => {
                 let clean: Vec<PathBuf> = (self.iter())
                     .filter(|editor| !editor.is_dirty())

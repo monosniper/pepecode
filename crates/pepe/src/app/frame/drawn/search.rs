@@ -99,8 +99,8 @@ fn click_in_text_takes_the_focus_ring_off_the_search_field_and_ctrl_f_puts_it_ba
     assert!(ringed(&mut app));
     let text = hit(&app, Target::Text);
     let point = (f64::from(text.left) + 80.0, f64::from(text.bottom) - 20.0);
-    app.cursor_moved(winit::dpi::PhysicalPosition::new(point.0, point.1));
-    app.click();
+    app.pointer(point);
+    app.press(point, crate::editor::pointer::msg::Button::Left);
     assert!(app.parts.prompt.line().is_some() && !app.parts.prompt.typing());
     assert!(!ringed(&mut app));
     app.send(SearchMsg::Open {

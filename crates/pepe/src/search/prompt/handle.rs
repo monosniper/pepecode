@@ -69,6 +69,16 @@ impl crate::app::Component for Prompt {
     }
 }
 
+/// Строки, которые закрывает нажатие мимо них: в дереве, окошки поиска по проекту, файла и веток.
+const OUTSIDE: [PromptKind; 6] = [
+    PromptKind::Create,
+    PromptKind::Rename,
+    PromptKind::Grep,
+    PromptKind::File,
+    PromptKind::Branch,
+    PromptKind::Checkout,
+];
+
 /// Строка ввода по вопросу (`PromptMsg`): открыть вместо прежней, закрыть, клавиши - полю или
 /// тексту, поле замены.
 impl Prompt {
@@ -112,6 +122,26 @@ impl Prompt {
                 self.typed(false, Entered::Field, fx);
             }
             PromptMsg::Dismiss => self.dismiss(fx),
+            PromptMsg::Outside => {
+                if !self.asking(&OUTSIDE) {
+                    return;
+                }
+                self.dismiss(fx);
+            }
+            PromptMsg::FieldPress {
+                id,
+                at,
+                clicks,
+                extend,
+            } => {
+                self.press_field(id, at, clicks, extend);
+                self.keys_in_text(false);
+            }
+            PromptMsg::FieldPull { id, at } => {
+                if !self.pull_field(id, at) {
+                    return;
+                }
+            }
             PromptMsg::Key(key) => return self.key(key, cx, fx),
             PromptMsg::KeysTo { field } => {
                 if !self.keys_in_text(!field) {

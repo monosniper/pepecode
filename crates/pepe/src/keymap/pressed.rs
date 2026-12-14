@@ -155,13 +155,13 @@ const SIGNS: [(KeyCode, KeyName); 16] = [
 ];
 
 impl Pressed {
-    pub(crate) fn new(event: &KeyEvent, state: ModifiersState) -> Pressed {
+    pub(crate) fn new(event: &KeyEvent, mods: Mods) -> Pressed {
         Pressed {
             logical: event.logical_key.clone(),
             physical: event.physical_key,
             text: event.text.clone(),
             repeat: event.repeat,
-            mods: mods(state),
+            mods,
         }
     }
 
@@ -226,52 +226,6 @@ fn by_place(physical: PhysicalKey) -> Option<KeyName> {
         .iter()
         .find(|(place, _)| *place == code)
         .map(|(_, key)| *key)
-}
-
-/// Жест мыши с модификатором; не перенастраивается.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Gesture {
-    /// Ctrl+щелчок по имени - переход.
-    Jump,
-    /// Alt+щелчок - ещё один курсор.
-    AddCaret,
-    /// Shift+щелчок - выделение до места.
-    Extend,
-    /// Ctrl+колесо - размер кода.
-    CodeSize,
-    /// Shift+колесо - прокрутка вбок.
-    Sideways,
-    /// Ctrl+перетаскивание в дереве - копия.
-    TreeCopy,
-    /// Ctrl+щелчок в дереве - отметка строки.
-    TreeMark,
-    /// Shift+щелчок в дереве - отметка диапазона.
-    TreeRange,
-    /// Shift+выбор в списке - в соседней панели.
-    Aside,
-    /// Зажатый Ctrl - имя под указателем ссылкой.
-    Link,
-}
-
-impl Gesture {
-    pub(crate) const fn mods(self) -> Mods {
-        match self {
-            Gesture::Jump
-            | Gesture::CodeSize
-            | Gesture::TreeCopy
-            | Gesture::TreeMark
-            | Gesture::Link => Mods::CTRL,
-            Gesture::AddCaret => Mods::ALT,
-            Gesture::Extend | Gesture::Sideways | Gesture::TreeRange | Gesture::Aside => {
-                Mods::SHIFT
-            }
-        }
-    }
-
-    /// Зажаты ли модификаторы жеста.
-    pub(crate) fn held(self, mods: Mods) -> bool {
-        mods.has(self.mods())
-    }
 }
 
 /// Нажатия для тестов: `pressed("Ctrl+D")` на раскладке US, `pressed_ru("Ctrl+С")` на русской.
@@ -505,6 +459,7 @@ pub(crate) mod press {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keymap::msg::Gesture;
 
     fn pressed(logical: Key, code: KeyCode, mods: Mods) -> Pressed {
         Pressed {

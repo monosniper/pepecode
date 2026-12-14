@@ -5,7 +5,6 @@ use std::{path::Path, time::Instant};
 use pepe_core::{Command, Editor};
 use winit::{
     dpi::PhysicalPosition,
-    event_loop::ActiveEventLoop,
     window::{CursorIcon, ResizeDirection},
 };
 
@@ -19,6 +18,7 @@ use crate::{
     },
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     frame::derive::{self, layout, pane, scale, text_height},
+    keymap::msg::Gesture,
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
     paint::Zone,
@@ -41,29 +41,21 @@ impl App {
         }
     }
 
-    /// Нажатие левой кнопки: срабатывает элемент под указателем по карте кадра.
-    pub(crate) fn left_press(&mut self, event_loop: &ActiveEventLoop) {
-        // Поле имени в дереве закрывается нажатием мимо, и оно срабатывает как обычное.
-        if self.parts.prompt.asking(&[
-            crate::search::prompt::msg::PromptKind::Create,
-            crate::search::prompt::msg::PromptKind::Rename,
-        ]) && !matches!(self.parts.mouse.hovered_target(), paint::Target::Field(_))
-        {
-            self.send(PromptMsg::Dismiss);
+    /// Нажатие левой кнопки мимо строк таблицы `Mouse`: срабатывает элемент под указателем по
+    /// карте кадра.
+    pub(crate) fn left_press(&mut self) {
+        // Мимо строки ввода и её списков: что закрыть - решает `Prompt`; нажатие идёт дальше.
+        let mouse = &self.parts.mouse;
+        if !mouse.hovered_target().of_prompt() && mouse.zone() != Zone::Float {
+            self.send(PromptMsg::Outside);
         }
-        if self.overlay_press() || self.target_press() || self.zone_press(event_loop) {
+        if self.overlay_press() || self.target_press() || self.zone_press() {
             return;
-        }
-        if let paint::Target::Mark(line) = self.parts.mouse.hovered_target() {
-            return self.send(crate::lang::diag::msg::DiagMsg::MarkClick(line));
         }
         if self.parts.mouse.over_bar() {
             self.hover(true);
             self.parts.mouse.reset_clicks();
             self.grab_thumb();
-        } else {
-            let dragging = self.click();
-            self.parts.mouse.set_dragging(dragging);
         }
     }
 
@@ -93,7 +85,7 @@ impl App {
     /// Окошки и списки забирают нажатия на себе. Окошко поиска по проекту и всплывающий
     /// список закрываются нажатием мимо, и оно срабатывает как обычное. `true` - нажатие взято.
     fn overlay_press(&mut self) -> bool {
-        if self.input_click() || self.find_press() || self.line_press() || self.view_press() {
+        if self.find_press() || self.view_press() {
             return true;
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
@@ -101,7 +93,7 @@ impl App {
         if self.parts.popup.menu().is_some() && self.surface.is_some() {
             match self.parts.mouse.hovered_target() {
                 paint::Target::Popup(spot) => {
-                    let aside = self.parts.mouse.modifiers().shift_key();
+                    let aside = Gesture::Aside.held(self.parts.mouse.mods());
                     self.send(PopupMsg::Press { spot, aside });
                     return true;
                 }
@@ -171,7 +163,7 @@ impl App {
     }
 
     /// Нажатие по зоне окна; `false` - нажатие в тексте редактора.
-    fn zone_press(&mut self, event_loop: &ActiveEventLoop) -> bool {
+    fn zone_press(&mut self) -> bool {
         let now = Instant::now();
         match self.parts.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
@@ -211,9 +203,9 @@ impl App {
             }
             // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
             Zone::Other => {
-                self.refocus(event_loop);
+                self.refocus();
                 if self.parts.mouse.zone() != Zone::Other {
-                    self.left_press(event_loop);
+                    self.left_press();
                 }
             }
             Zone::Panel | Zone::Rail => self.pick(),
@@ -245,10 +237,11 @@ impl App {
 
     /// Клавиши переходят к другой панели; кадр рисуется сразу, чтобы карта попаданий и место
     /// под указателем были уже о ней.
-    pub(crate) fn refocus(&mut self, event_loop: &ActiveEventLoop) {
+    pub(crate) fn refocus(&mut self) {
         self.pick_tab(Pick::Pane(None));
-        let result = self.draw();
-        self.fail_on(result, event_loop);
+        if let Err(error) = self.draw() {
+            self.fuse.fail(error);
+        }
         self.point();
     }
 
@@ -263,7 +256,6 @@ impl App {
         if panned | dragged | self.parts.setup.stop_moving() {
             self.update_cursor_icon();
         }
-        self.parts.search.peek_release();
         if self.parts.viewers.preview_dragging() {
             self.send(ViewersMsg::Release);
         }
@@ -377,7 +369,6 @@ impl App {
             let at = (position.x, position.y);
             self.send(ViewersMsg::PreviewDrag { at });
         }
-        self.input_pull();
         if self.parts.mouse.panning() {
             let at = (position.x, position.y);
             self.send(ViewersMsg::Pan { at });
@@ -521,13 +512,10 @@ impl App {
         let (Some(surface), true) = (&self.surface, self.parts.mouse.dragging()) else {
             return;
         };
-        let y = self
-            .parts
-            .mouse
-            .at()
-            .y
-            .clamp(0.0, text_height(&self.parts, surface.window()) - 1.0);
-        if let Some(cursor) = self.pointed(y) {
+        let (window, pane) = (surface.window(), pane(&self.parts, surface.window()));
+        let y = (self.parts.mouse.at().y).clamp(0.0, text_height(&self.parts, window) - 1.0);
+        let at = (self.parts.mouse.window().x, y + pane.top as f64);
+        if let Some((paint::Sheet::Own, cursor)) = self.painter.locate_at(at) {
             let select = true;
             self.send(TextsMsg::Apply {
                 on: On::Shown,

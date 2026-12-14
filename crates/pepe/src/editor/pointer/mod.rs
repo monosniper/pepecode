@@ -1,17 +1,87 @@
-//! Мышь: нажатия и отпускания, наведение, полоса прокрутки, края окна; нажатия в тексте -
-//! `text_click`, протяжка выделения с автопрокруткой - `drag`, колесо и тачпад - `wheel`.
+//! Мышь (C27): вход - `handle`, таблица "нажатие -> сообщение владельцу" - `dispatch`,
+//! состояние - `state`; протяжка выделения с автопрокруткой - `drag`, колесо и тачпад - `wheel`.
 
 use std::time::{Duration, Instant};
 
+use pepe_core::Cursor;
+use winit::dpi::PhysicalPosition;
+
+use crate::app::{Cx, Fx, Layers, Place};
+use crate::paint::{ModalSpot, Target};
+use msg::{Button, Scroll};
+
 pub(crate) mod commands;
+mod dispatch;
 pub(crate) mod drag;
+mod handle;
 pub(crate) mod msg;
 mod state;
-pub(crate) mod text_click;
 pub(crate) mod wheel;
 
 pub(crate) use drag::drag_speed;
 pub(crate) use state::Mouse;
+
+/// Таблица `dispatch.rs`: только чтение себя и `Cx`, эффекты - через `Fx`.
+trait Dispatch {
+    fn press(&self, left: Left, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>);
+    fn walk(&self, button: Button, fx: &mut Fx<Mouse>);
+    fn pull(&self, id: usize, setup: bool, at: usize, fx: &mut Fx<Mouse>);
+    fn cancel_tab(&self, fx: &mut Fx<Mouse>);
+}
+
+/// Нажатие левой кнопки, разобранное по карте прошлого кадра и слоям (строки C27).
+#[derive(Clone, Copy, Debug)]
+enum Left {
+    /// Поле ввода `id` (`setup` - вкладки "Клавиши"): символ `at`, нажатие `clicks`-е подряд.
+    Field {
+        id: usize,
+        at: usize,
+        clicks: usize,
+        setup: bool,
+    },
+    /// Строка окошка списка или всплывающего списка веток.
+    Line(usize),
+    /// Текст панели или предпросмотра поиска: место (у второго нажатия - символ под
+    /// указателем), нажатие `clicks`-е подряд.
+    Text {
+        place: Place,
+        at: Cursor,
+        clicks: usize,
+    },
+    /// Место открытого окошка (не шапка).
+    Modal(ModalSpot),
+    /// Кнопка вопроса о файле без окошка.
+    Answer(usize),
+    /// Знак у строки или отметка замечаний.
+    Sign(Target),
+    /// Над текстом, но места в нём нет.
+    Missed,
+    /// Строки, которые таблица ещё не разбирает: старый путь.
+    Old,
+}
+
+/// Ввод, который таблица `Mouse` ещё не разбирает: старый путь указателя.
+#[derive(Clone, Copy, Debug)]
+enum Pointer {
+    Press(Button),
+    Release,
+    Moved((f64, f64)),
+    Wheel(Scroll),
+    Cancel,
+}
+
+/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21б, Т21в и дерева Т17в).
+fn old(pointer: Pointer, fx: &mut Fx<Mouse>) {
+    // мост: Т21в
+    fx.legacy("мышь", move |app| match pointer {
+        Pointer::Press(Button::Left) => app.toggling(crate::app::App::left_press),
+        Pointer::Press(_) => app.right_press(),
+        Pointer::Release => app.left_release(),
+        Pointer::Moved(at) => app.cursor_moved(PhysicalPosition::new(at.0, at.1)),
+        Pointer::Wheel(scroll) => app.wheel_event(scroll),
+        Pointer::Cancel => _ = app.cancel_tree_drag(),
+    });
+}
 
 /// Наибольшее время между нажатиями двойного клика.
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
@@ -65,5 +135,49 @@ mod tests {
         assert_eq!(clicks.press(at(300) + DOUBLE_CLICK, 6), 1);
         clicks.reset();
         assert_eq!(clicks.press(at(5000), 6), 1);
+    }
+
+    /// Нажатие в поле строки поиска в файле - курсор в нём, протяжка влево за поле - выделение до
+    /// начала; клавиши - полю.
+    #[test]
+    fn press_and_pull_in_the_find_field_select_up_to_the_pointer() {
+        use crate::app::harness::{Button, Harness, Mods, Scene, Target, scenario};
+        let pull = |h: &mut Harness| {
+            h.key("Ctrl+F");
+            for key in ["A", "B", "C"] {
+                h.key(key);
+            }
+            let (x, y) = h.spot(Target::Field(0));
+            h.press((x, y), Button::Left, Mods::NONE);
+            h.pointer((x - 1000.0, y));
+            h.release((x - 1000.0, y));
+        };
+        let h = scenario!(
+            Mouse,
+            scene: |s: Scene| s.project(&[("a.txt", "abc")]).open("a.txt"),
+            steps: pull,
+        );
+        let prompt = h.view::<crate::search::prompt::Prompt>();
+        let line = prompt.line().expect("строка поиска");
+        assert_eq!(line.field.input().selection, Some((0, 3)));
+        assert!(prompt.typing());
+    }
+
+    #[test]
+    fn reset_after_panic_on_press_forgets_presses_and_keeps_the_text() {
+        use crate::app::harness::{Button, Harness, Mods, Part, Scene, Step, Target, scenario};
+        let fall = |h: &mut Harness| {
+            let at = h.spot(Target::Text);
+            h.panic_in(Part::Mouse, Step::Msg("Press"));
+            h.press(at, Button::Left, Mods::NONE);
+            h.press(at, Button::Left, Mods::NONE);
+        };
+        let h = scenario!(
+            Mouse,
+            scene: |s: Scene| s.project(&[("a.txt", "один")]).open("a.txt"),
+            steps: fall,
+        );
+        h.copies_agree();
+        assert!(h.view::<Mouse>().dragging());
     }
 }

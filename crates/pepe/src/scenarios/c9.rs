@@ -15,7 +15,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -33,7 +32,6 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
 - reply(Parse, "Highlighted")
 - reply(Servers, "Provided")
   - to(Servers, Busy, "End")
@@ -43,7 +41,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE_2: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -63,7 +60,6 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
 "#;
 
     /// Ответ сервера на `initialize`: из возможностей - структура файла.

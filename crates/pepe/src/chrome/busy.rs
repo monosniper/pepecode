@@ -74,6 +74,7 @@ impl Busy {
         self.mark_start();
     }
 
+    #[cfg(test)]
     pub(crate) fn has(&self, work: BackgroundWork) -> bool {
         self.work.iter().any(|&(known, ..)| known == work)
     }
@@ -96,11 +97,6 @@ impl Busy {
         since.map_or(0, |(_, since, _)| {
             clock().saturating_duration_since(*since).as_secs()
         })
-    }
-
-    /// Открывается файл: клавиши правки ждут его вкладку, а не правят прежнюю.
-    pub(crate) fn opening(&self) -> bool {
-        self.has(BackgroundWork::Opening)
     }
 
     /// Кадр вращающегося знака фоновой работы и время следующего кадра.

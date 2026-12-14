@@ -3,8 +3,9 @@
 use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Change, Command, Cursor, Encoding, Inlay, Snapshot};
-use pepe_ui::paint::DocBlock;
+use pepe_ui::{keys::Mods, paint::DocBlock};
 
+use crate::app::Place;
 use crate::app::ask::{Asker, By, Message, Ticket};
 use crate::editor::Texts;
 use crate::files::disk::msg::Stamp;
@@ -49,6 +50,15 @@ pub(crate) enum TextsMsg {
         on: On,
         command: Command,
         scroll: ScrollAfter,
+    },
+    /// Нажатие указателя `clicks`-е подряд в место `at` текста `place` с модификаторами `mods`
+    /// (C27 шаг 29): Alt - курсор добавлен или убран, второе - слово с символом `at`, третье -
+    /// строка, иначе курсор (Shift - выделение до места).
+    Press {
+        place: Place,
+        at: Cursor,
+        clicks: usize,
+        mods: Mods,
     },
     /// Правая кнопка в показанном тексте у точки области `at`: одинокий курсор без выделения
     /// встаёт на `pointed` (место текста под указателем), меню действий текста у `at`.
@@ -376,10 +386,6 @@ impl Caret {
 pub(crate) enum CaretCause {
     Typed(Option<Arc<str>>),
     Command,
-    #[expect(
-        dead_code,
-        reason = "протяжка выделения указателем - Т21б (TextsMsg::DragTo)"
-    )]
     Pointer,
     Scroll,
 }
