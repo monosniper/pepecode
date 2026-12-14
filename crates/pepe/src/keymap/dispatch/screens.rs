@@ -5,16 +5,22 @@ use pepe_ui::keys::{Act, Context, KeyName, Mods};
 use super::super::{EDITS, Keymap, VIEWER, found, listed, msg::Press, old};
 use super::{hit, notice};
 use crate::app::{Cx, Fx, Layer, Layers};
-use crate::{files::msg::FilesMsg, text::Text, viewers::msg::ViewersMsg};
+use crate::{
+    chrome::setup::msg::SetupMsg, files::msg::FilesMsg, text::Text, viewers::msg::ViewersMsg,
+};
 
 impl super::ScreenRows for Keymap {
-    fn setup(&self, press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+    /// Действие - экрану настроек; нажатие, которое не взяла вкладка "Клавиши", - ничьё.
+    fn setup(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
         // Переход и копирование - о тексте под экраном настроек.
         const SILENT: [Act; 3] = [Act::CodeDefinition, Act::CodeImplementation, Act::EditCopy];
         match press.act {
-            Some(_) => old(Some(Layer::Setup), press, below, fx),
-            None => under(press, Text::EditInSettings, &SILENT, cx, fx).unwrap_or(true),
+            Some(_) if layers.has(Layer::Keys) || layers.has(Layer::KeysRecording) => {}
+            Some(_) => fx.to(SetupMsg::Key(press.clone())),
+            None => return under(press, Text::EditInSettings, &SILENT, cx, fx).unwrap_or(true),
         }
+
+        true
     }
 
     fn welcome(&self, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool {

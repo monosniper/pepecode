@@ -7,7 +7,6 @@ mod grep;
 mod hints;
 mod keys;
 mod pointer;
-mod setup;
 mod status;
 mod tabs;
 mod text_click;

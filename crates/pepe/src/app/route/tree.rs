@@ -13,7 +13,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::{
     app::{App, command, screen},
-    chrome::setup::toggle_buttons::OpenOverlay,
+    chrome::setup::{msg::SetupMsg, toggle_buttons::OpenOverlay},
     editor::scroll::wheel_of,
     files::files_panel::SEEK_LEAD,
     files::{msg::FilesMsg, tree_keys::TreeStep},
@@ -32,7 +32,7 @@ impl App {
     /// настройки, кнопка на полоске спрятанной панели возвращает её.
     pub(crate) fn pick(&mut self) {
         match self.parts.mouse.hovered_target() {
-            paint::Target::Footer => self.open_setup(0),
+            paint::Target::Footer => self.send(SetupMsg::Open(0)),
             paint::Target::Head(spot @ paint::HeadSpot::Add) => {
                 // Меню встаёт под кнопкой.
                 let Some(button) = self.painter.hits().find(paint::Target::Head(spot)) else {
@@ -47,7 +47,7 @@ impl App {
             }
             paint::Target::Head(paint::HeadSpot::Hide) | paint::Target::Rail => self.flip_panel(),
             paint::Target::Head(paint::HeadSpot::Segment(0)) => {
-                self.parts.setup.forget_opener(OpenOverlay::Listing);
+                (self.parts.mouse.opener).take_if(|(_, opened)| *opened == OpenOverlay::Listing);
                 self.send(PromptMsg::CloseListing);
             }
             paint::Target::Head(_) if self.parts.review.base().is_some() => {
@@ -191,7 +191,7 @@ impl App {
             return;
         }
         if self.parts.prompt.listing() {
-            self.parts.setup.forget_opener(OpenOverlay::Listing);
+            (self.parts.mouse.opener).take_if(|(_, opened)| *opened == OpenOverlay::Listing);
             self.send(PromptMsg::CloseListing);
         }
         self.show_panel();

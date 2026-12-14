@@ -517,7 +517,7 @@ mod tests {
         h.with_app(|app| {
             app.parts.mouse.set_hot(crate::paint::Target::Footer);
             let opened = opened(app);
-            app.parts.setup.set_opener(Source::Footer, opened);
+            app.parts.mouse.opener = Some((Source::Footer, opened));
             app.toggling(|_| panic!("нажатие не должно сработать"));
             assert!(closed(app, &command));
         });
@@ -566,7 +566,7 @@ mod tests {
             let (mut h, _) = completing();
             h.with_app(|app| {
                 let opened = opened(app);
-                app.parts.setup.set_opener(Source::Footer, opened);
+                app.parts.mouse.opener = Some((Source::Footer, opened));
                 close(app);
                 assert!(list(app).is_none());
                 // Кнопка, открывшая закрытый список, снова срабатывает.

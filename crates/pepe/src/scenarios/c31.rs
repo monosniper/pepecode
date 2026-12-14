@@ -14,8 +14,6 @@ mod tests {
     const READ: &str = "открытие файла";
     const CHAT: &str = "чат";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE: &str = r#"
 - to(Keymap, Talk, "Ask")
   - to(Talk, Need, "Lacking")
@@ -48,7 +46,6 @@ mod tests {
     - spawn(Talk, "чат")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
       - spawn(Viewers, "предпросмотр")

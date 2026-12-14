@@ -9,6 +9,7 @@ use crate::app::{
     component::{Has, Screen},
 };
 use crate::chrome::need::Need;
+use crate::chrome::setup::Setup;
 use crate::chrome::setup::settings_dialog::{ENVIRONMENT, RowAction, sections::Around};
 use crate::editor::board::Board;
 use crate::lang::syntax::Language;
@@ -246,8 +247,28 @@ pub(crate) fn caret_drawn(parts: &Parts) -> bool {
     let text = (parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
 
     text && !parts.panes.browsing()
-        && !parts.setup.setup_shown()
+        && !setup_shown(parts)
         && (!parts.prompt.grepping() || !parts.prompt.typing())
+}
+
+/// Показан экран настроек.
+pub(crate) fn setup_shown(parts: &Parts) -> bool {
+    Has::<Setup>::part(parts).setup_shown()
+}
+
+/// Раздел экрана настроек для показа: номер, выбранная строка и верх колонки; раздел
+/// "Окружение" выбирает строку и листает у `Need`.
+pub(crate) fn setup_place(parts: &Parts) -> Option<(usize, usize, f64)> {
+    let setup = Has::<Setup>::part(parts);
+    let (section, row) = setup.setup_place()?;
+
+    Some(match section {
+        ENVIRONMENT => {
+            let (row, top) = Has::<Need>::part(parts).section();
+            (section, row, top)
+        }
+        _ => (section, row, setup.setup_top()),
+    })
 }
 
 /// Счётчик окошка поиска в файле: номер выделенного вхождения (от нуля) и число вхождений.
@@ -485,5 +506,5 @@ pub(crate) fn setup_rows(
         typed_gitlab: typed.map(|prompt| prompt.field.text.as_str()),
     };
 
-    (parts.setup).setup_rows(section, parts.config.settings(), &around)
+    Has::<Setup>::part(parts).setup_rows(section, parts.config.settings(), &around)
 }

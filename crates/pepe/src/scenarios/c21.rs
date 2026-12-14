@@ -1,10 +1,10 @@
 //! C21 "Настройки": значение -> `ConfigMsg::Store` -> запись настроек очередью `Disk` ->
 //! применение, `Fact::Configured`; записанная вкладка файла настроек - `Fact::Saved` ->
-//! применение. Клавиши экрана настроек - старый путь строк `Keymap` (`legacy("клавиша")`, Т15в),
-//! открытый экран закрывает основную область (`PanesMsg::Cover` -> `Fact::Shown { covered }`);
-//! значение строки - `SetupMsg::Key` от старого пути клавиш, `Setup` пишет `ConfigMsg::Store`;
-//! новые настройки получатели берут из `Fact::Configured`, открытая вкладка файла сверяется
-//! `Disk`. Колесо обвязке недоступно до Т21а: колонку раздела листает PageDown.
+//! применение. Клавиши экрана настроек - `SetupMsg::{Toggle, Key}` от `Keymap`, открытый экран
+//! закрывает основную область (`PanesMsg::Cover` -> `Fact::Shown { covered }`); значение строки -
+//! `Setup` пишет `ConfigMsg::Store`; новые настройки получатели берут из `Fact::Configured`,
+//! открытая вкладка файла сверяется `Disk`. Колесо обвязке недоступно до Т21а: колонку раздела
+//! листает PageDown.
 
 #[cfg(test)]
 mod tests {
@@ -19,32 +19,27 @@ mod tests {
     /// Поток отчёта о подключениях.
     const CONNECT: &str = "подключения";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
+    /// Протокол листает колонку колесом; колесо обвязке недоступно до Т21а - PageDown
+    /// (храповик К11).
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
+  - to(Keymap, Setup, "Toggle")
+    - to(Setup, Panes, "Cover")
       - fact(Panes, "Shown")
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
+  - to(Keymap, Setup, "Key")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - ..
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Setup, "Key")
-      - to(Setup, Config, "Store")
-        - to(Config, Disk, "WriteSettings")
-          - to(Disk, Busy, "Begin")
-          - spawn(Disk, "запись настроек")
+  - to(Keymap, Setup, "Key")
+    - to(Setup, Config, "Store")
+      - to(Config, Disk, "WriteSettings")
+        - to(Disk, Busy, "Begin")
+        - spawn(Disk, "запись настроек")
 - reply(Disk, "SettingsDone")
   - to(Disk, Busy, "End")
   - to(Disk, Config, "Answered")
@@ -72,15 +67,11 @@ mod tests {
   - to(Disk, Guard, "Written")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Setup, "Toggle")
-    ///     - ..
     const TRACE_4: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
+  - to(Keymap, Setup, "Toggle")
+    - to(Setup, Panes, "Cover")
       - fact(Panes, "Shown")
     - to(Setup, Busy, "Begin")
     - spawn(Setup, "подключения")

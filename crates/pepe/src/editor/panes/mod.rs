@@ -386,8 +386,6 @@ impl Panes {
         }
         self.covered = false;
         self.focus_tab(index);
-        // мост: Т15в
-        fx.legacy("экран настроек", |app| app.close_setup());
         self.reveal = true;
         self.announce(fx);
         fx.redraw();

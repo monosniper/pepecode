@@ -726,7 +726,11 @@ pub(crate) mod tests {
                 ("вопрос", some(question)),
                 (
                     "настройки",
-                    format!("{:?}", self.parts.setup.dialog().shown),
+                    format!(
+                        "{:?}",
+                        crate::frame::derive::setup_place(&self.parts)
+                            .map(|(section, row, _)| (section, row))
+                    ),
                 ),
                 ("дерево", tree),
                 (

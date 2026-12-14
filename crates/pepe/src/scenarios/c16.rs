@@ -14,9 +14,6 @@ mod tests {
     /// Поток цветов файлов в трассе.
     const COLORS: &str = "цвета файлов";
 
-    /// Мосты (3.12): мосты C2 под показом предпросмотра - его внутренность, своих записей в
-    /// протоколе у них нет.
-    /// - legacy("экран настроек")
     const TRACE: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -26,7 +23,6 @@ mod tests {
   - spawn(Search, "поиск по проекту")
 - reply(Search, "GrepDone")
   - to(Search, Panes, "Put")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
   - to(Search, Texts, "Select")

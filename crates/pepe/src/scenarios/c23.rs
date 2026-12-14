@@ -1,14 +1,16 @@
 //! C23 "Нехватка и окружение": спросивший шлёт `NeedMsg::Lacking`/`Server` со своим `Asker`,
 //! `Need` по итогу проверки окружения отвечает сразу или открывает окошко нехватки
 //! (`PopupMsg::Ask`), кнопка - ответ спросившему; "Проверить снова" - строка раздела
-//! "Окружение" `NeedMsg::Row` от `Setup`, свой поток проверки, `Surveyed`. Вопрос `Servers` - на `Fact::Opened`, подготовка сервера после
-//! ответа - свой поток "сервер языка". Экран настроек - старый путь клавиш (Т15в): щелчка мыши в обвязке нет до
-//! Т21а, "Проверить снова" нажимает Enter.
+//! "Окружение" `NeedMsg::Row` от `Setup`, свой поток проверки, `Surveyed`. Вопрос `Servers` - на
+//! `Fact::Opened`, подготовка сервера после ответа - свой поток "сервер языка". Щелчок по строке
+//! раздела - сообщение от имени `Mouse`.
 
 #[cfg(test)]
 mod tests {
+    use crate::app::harness::Spot;
     use crate::app::harness::{Harness, ModalSpot, Part, Scene, Step, scenario};
     use crate::chrome::popup::msg::PopupMsg;
+    use crate::chrome::setup::msg::SetupMsg;
     use crate::editor::texts::msg::{How, TextsMsg};
 
     /// Потоки в трассе.
@@ -18,8 +20,6 @@ mod tests {
     /// Кнопка "Установить" окошка нехватки.
     const GO: usize = 1;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -36,7 +36,6 @@ mod tests {
       - to(Need, Popup, "Ask")
   - to(Texts, Panes, "Put")
     - to(Panes, History, "Left")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 - to(Mouse, Popup, "ModalPress")
@@ -46,46 +45,11 @@ mod tests {
       - spawn(Servers, "сервер языка")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста. Экран
-    /// настроек - старый путь клавиш (Т15в), щелчка обвязки нет до Т21а: храповик К11.
-    /// - legacy("клавиша")
-    /// - legacy("экран настроек")
     const TRACE_2: &str = r#"
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-      - fact(Panes, "Shown")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - to(Keymap, Setup, "Key")
-    - legacy("экран настроек")
-      - to(Цикл, Panes, "Cover")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-    - to(Setup, Busy, "Begin")
-    - spawn(Setup, "подключения")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Setup, "Key")
-      - to(Setup, Need, "Row")
-        - to(Need, Busy, "Begin")
-        - spawn(Need, "проверка окружения")
+- to(Mouse, Setup, "Click")
+  - to(Setup, Need, "Row")
+    - to(Need, Busy, "Begin")
+    - spawn(Need, "проверка окружения")
 - reply(Need, "Surveyed")
   - to(Need, Busy, "End")
 "#;
@@ -116,13 +80,15 @@ mod tests {
         h.send(Part::Mouse, PopupMsg::ModalPress(ModalSpot::Button(GO)));
     }
 
-    /// Экран настроек на разделе "Окружение": первая строка - "Проверить снова", Enter.
+    /// Экран настроек открыт на разделе "Окружение".
+    fn environment(s: Scene) -> Scene {
+        let s = typescript(s).pressed("Ctrl+Comma");
+        (0..5).fold(s, |s, _| s.pressed("Tab"))
+    }
+
+    /// Щелчок по строке "Проверить снова" (вторая строка раздела).
     fn recheck(h: &mut Harness) {
-        h.key("Ctrl+Comma");
-        for _ in 0..5 {
-            h.key("Tab");
-        }
-        h.key("Enter");
+        h.send(Part::Mouse, SetupMsg::Click(Some(Spot::Row(1, None))));
         h.run(Part::Need, SURVEY);
     }
 
@@ -133,7 +99,7 @@ mod tests {
 
     #[test]
     fn trace_2() {
-        scenario!(C23, scene: typescript, steps: recheck).expect_trace(TRACE_2);
+        scenario!(C23, scene: environment, steps: recheck).expect_trace(TRACE_2);
     }
 
     /// Проверка окружения ответила после сброса `Need`: ответ отброшен, знак проверки погас.
@@ -146,7 +112,7 @@ mod tests {
             }
             h.key("Enter");
             let held = h.hold(Part::Need, SURVEY);
-            h.panic_in(Part::Need, Step::Msg("Row"));
+            h.panic_in(Part::Need, Step::Msg("Key"));
             h.key("Enter");
             h.late_reply(held);
         };

@@ -16,9 +16,8 @@ impl App {
     /// слою не нужно, уходит слоям под ним `below`.
     pub(crate) fn keyed(&mut self, layer: Option<Layer>, press: Press, below: Layers) {
         let taken = match layer {
+            // мост: Т17в
             None => self.global_key(&press),
-            // мост: Т15в
-            Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
             // мост: Т17в
@@ -36,13 +35,8 @@ impl App {
 
     /// Сочетания окна старым путём.
     fn global_key(&mut self, press: &Press) -> bool {
-        match press.act {
-            // мост: Т15в
-            Some(Act::SettingsOpen) => self.setup_shortcut(false),
-            Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т17в
-            Some(Act::PanelFiles) => self.toggle_panel(),
-            _ => {}
+        if press.act == Some(Act::PanelFiles) {
+            self.toggle_panel();
         }
 
         true

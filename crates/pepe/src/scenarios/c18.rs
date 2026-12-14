@@ -18,8 +18,6 @@ mod tests {
     const HEADS: &str = "текущая ветка";
     const CHECKOUT: &str = "переход на ветку";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_1: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, Panes, "Focus")
@@ -30,7 +28,6 @@ mod tests {
   - to(Texts, Disk, "Stamp")
   - fact(Texts, "Opened")
   - to(Texts, Panes, "Put")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
       - spawn(Vcs, "авторы строк")

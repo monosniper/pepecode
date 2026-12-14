@@ -31,7 +31,8 @@ mod viewers;
 
 pub use chrome::form::{
     Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,
-    KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, keys_extent, keys_span,
+    KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, form_extent,
+    form_shift, form_span, keys_extent, keys_span,
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};

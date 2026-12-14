@@ -11,6 +11,7 @@ use winit::{
 use crate::{
     app::{App, screen},
     chrome::popup::msg::PopupMsg,
+    chrome::setup::msg::{HeadDrag, SetupMsg},
     editor::panes::msg::{PanesMsg, Pick, TabDragStep},
     editor::pointer::{
         commands::Sizing,
@@ -168,7 +169,7 @@ impl App {
         match self.parts.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
             // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
-            Zone::Float if self.parts.setup.setup_shown() => self.setup_click(),
+            Zone::Float if derive::setup_shown(&self.parts) => self.setup_press(),
             // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => {}
             Zone::AsideGrip => self.parts.mouse.start_sizing(Sizing::Aside),
@@ -221,7 +222,7 @@ impl App {
     fn pane_press(&mut self) -> bool {
         let target = self.parts.mouse.hovered_target();
         match target {
-            _ if self.parts.setup.setup_shown() => self.setup_click(),
+            _ if derive::setup_shown(&self.parts) => self.setup_press(),
             _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
                 self.project(crate::session::msg::SessionMsg::WelcomeClick(target));
             }
@@ -253,7 +254,11 @@ impl App {
         if dragged {
             self.send(PopupMsg::Release);
         }
-        if panned | dragged | self.parts.setup.stop_moving() {
+        let setup_moved = self.setup_moving();
+        if setup_moved {
+            self.send(SetupMsg::Head(HeadDrag::Release));
+        }
+        if panned | dragged | setup_moved {
             self.update_cursor_icon();
         }
         if self.parts.viewers.preview_dragging() {
@@ -347,8 +352,9 @@ impl App {
             let at = (position.x, position.y);
             self.send(PopupMsg::HeadPull { at });
         }
-        if self.parts.setup.head_pull(position) {
-            self.redraw();
+        if self.setup_moving() {
+            let at = (position.x, position.y);
+            self.send(SetupMsg::Head(HeadDrag::Pull { at }));
         }
         self.parts.mouse.moved_to(position);
         self.point();
@@ -417,7 +423,7 @@ impl App {
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn update_cursor_icon(&mut self) {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
-            || self.parts.setup.moving()
+            || self.setup_moving()
             || self.parts.popup.moving()
             || self.parts.files.tree_dragging();
         if grabbing

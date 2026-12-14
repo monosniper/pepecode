@@ -1,8 +1,8 @@
 //! C2 "Показ вкладки": `PanesMsg::Switch` или `TextsMsg::Open` открытого файла ->
 //! `PanesMsg::Put` -> `Fact::Shown` -> `Fact::Caret`. Смена вкладки клавишей - строка `Keymap`;
-//! место ухода - из копии `Caret` у `Panes`, экран настроек - мост Т15в; получатели `Shown`
-//! молчат (`Vcs` без git авторов не спрашивает, `Viewers` у `.txt` предпросмотра нет, `Mouse`
-//! сбрасывает свои нажатия).
+//! место ухода - из копии `Caret` у `Panes`; получатели `Shown` молчат (`Vcs` без git авторов
+//! не спрашивает, `Viewers` у `.txt` предпросмотра нет, `Mouse` сбрасывает свои нажатия, экран
+//! настроек не показан).
 
 #[cfg(test)]
 mod tests {
@@ -12,26 +12,20 @@ mod tests {
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("экран настроек")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - to(Keymap, Panes, "Switch")
     - to(Panes, History, "Left")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("экран настроек")
     const TRACE_2: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
   - to(Texts, Panes, "Focus")
   - to(Texts, Panes, "Put")
-    - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
 "#;

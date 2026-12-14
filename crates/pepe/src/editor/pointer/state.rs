@@ -7,6 +7,7 @@ use pepe_ui::keys::Mods;
 use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
 use crate::app::Place;
+use crate::chrome::setup::toggle_buttons::{OpenOverlay, Source};
 use crate::editor::pointer::Clicks;
 use crate::paint::{self, Zone};
 
@@ -70,6 +71,8 @@ pub(crate) struct Mouse {
     pub(super) input_clicks: Clicks<usize>,
     /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
     pub(super) tip_due: Option<Instant>,
+    /// Нажимаемое место, открывшее то, что открыто сейчас: повторное нажатие закрывает.
+    pub(crate) opener: Option<(Source, OpenOverlay)>,
 }
 
 impl Default for Mouse {
@@ -100,6 +103,7 @@ impl Default for Mouse {
             mods: Mods::NONE,
             input_clicks: Clicks::default(),
             tip_due: None,
+            opener: None,
         }
     }
 }
@@ -237,10 +241,6 @@ impl Mouse {
             paint::Target::Tab(index, close) => Some((index, close)),
             _ => None,
         }
-    }
-    /// Вкладка под указателем.
-    pub(crate) fn tab_under(&self) -> Option<usize> {
-        self.tab_hit().map(|(index, _)| index)
     }
     /// Стоит ли указатель на полосе прокрутки или отметке на ней.
     pub(crate) fn over_bar(&self) -> bool {

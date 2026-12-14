@@ -15,6 +15,7 @@ use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
     chrome::popup::msg::PopupMsg,
+    chrome::setup::msg::SetupMsg,
     editor::pointer::msg::MouseMsg,
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
@@ -47,7 +48,7 @@ trait PromptRows {
 
 /// Экраны поверх текста (`dispatch/screens.rs`).
 trait ScreenRows {
-    fn setup(&self, press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
+    fn setup(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
     fn welcome(&self, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool;
     fn opening(&self, press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
     /// Дерево: список в панели (не правка) - ему, действия с файлами - `Files`, иное - старый путь.
@@ -90,11 +91,8 @@ impl Dispatch for Keymap {
     /// Действие меню действий: строка таблицы слоя контекста, как у нажатия без модификаторов.
     fn act(&self, act: Act, context: Context, cx: &Cx, fx: &mut Fx<Keymap>) {
         let press = Press {
-            stroke: None,
-            modifier: false,
-            text: None,
-            repeat: false,
             act: Some(act),
+            ..Press::default()
         };
         match context {
             Context::Tree => self.tree(&press, Layers::default(), Layers::default(), cx, fx),
@@ -115,7 +113,7 @@ fn take(
     let cancel = press.is(Act::CommonCancel);
     match layer {
         Layer::KeysRecording | Layer::Keys if keys_tab(layer, press) => {
-            fx.to(crate::chrome::setup::msg::SetupMsg::Key(press.clone()));
+            fx.to(SetupMsg::Key(press.clone()));
             true
         }
         Layer::Completion => menu(press, true, fx),
@@ -148,7 +146,7 @@ fn take(
         {
             true
         }
-        Layer::Setup => Keymap.setup(press, below, cx, fx),
+        Layer::Setup => Keymap.setup(press, layers, cx, fx),
         Layer::Welcome => Keymap.welcome(press, below, fx),
         Layer::Opening => Keymap.opening(press, cx, fx),
         Layer::Tree => Keymap.tree(press, below, layers, cx, fx),

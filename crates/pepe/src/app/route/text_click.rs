@@ -94,7 +94,7 @@ impl App {
             .is_some();
         match zone {
             // Модалка настроек листается и над затемнением.
-            _ if self.parts.setup.setup_shown() => WheelTarget::Setup,
+            _ if derive::setup_shown(&self.parts) => WheelTarget::Setup,
             _ if self.parts.prompt.grepping()
                 && pane
                 && self.parts.mouse.hovered_target() != paint::Target::Peek =>
@@ -189,7 +189,7 @@ impl App {
                 let wheel = self
                     .wheel(delta, phase)
                     .times(derive::line_px(&self.parts, screen(&self.surface)));
-                self.setup_wheel(wheel);
+                self.send(crate::chrome::setup::msg::SetupMsg::Wheel(wheel));
             }
             WheelTarget::Nothing => {}
         }
