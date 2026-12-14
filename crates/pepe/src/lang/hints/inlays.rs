@@ -47,8 +47,8 @@ mod tests {
 
     use super::*;
     use crate::app::App;
+    use crate::editor::texts::msg::ScrollAfter;
     use crate::lsp::language_servers::PendingRequest;
-    use crate::{app::tests::with_tab, editor::texts::msg::ScrollAfter};
     use serde_json::{Value, json};
 
     fn columns(app: &App) -> Vec<usize> {
@@ -73,13 +73,11 @@ mod tests {
 
     #[test]
     fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
-        let (mut app, _events) = with_tab("inlays.php", "<?php\nf($a, '😀', $b);\n");
-        let abilities = crate::lsp::language_servers::ServerCapabilities {
-            inlays: true,
-            ..Default::default()
-        };
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        crate::app::tests::opened(&mut app, 0);
+        let files = [("inlays.php", "<?php\nf($a, '😀', $b);\n")];
+        let capabilities = json!({"inlayHintProvider": true});
+        let (mut h, command) =
+            crate::lsp::language_servers::tests::serving(&files, capabilities, "");
+        h.with_app(|app| {
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         // "$b" - двенадцатая единица UTF-16: смайлик занимает две.
         // Подпись - строка или части `InlayHintLabelPart`.
@@ -98,28 +96,30 @@ mod tests {
         // Курсор сменился - вопрос о видимых строках; ответ о прежнем тексте отброшен.
         app.edit_shown(place(1), ScrollAfter::Stay);
         app.edit_shown(Command::Type(" ".into()), ScrollAfter::Stay);
-        let (server, message) = reply(&app, &command, &answer).expect("вопрос о подсказках");
+        let (server, message) = reply(app, &command, &answer).expect("вопрос о подсказках");
         app.server_replied(server, message);
-        assert!(columns(&app).is_empty(), "ответ о прежнем тексте отброшен");
+        assert!(columns(app).is_empty(), "ответ о прежнем тексте отброшен");
         // Вопрос о новом тексте ждёт, пока сервер его узнает после паузы набора.
         app.edit_shown(Command::Undo, ScrollAfter::Stay);
-        assert!(reply(&app, &command, &answer).is_none());
+        assert!(reply(app, &command, &answer).is_none());
         app.deadlines(std::time::Instant::now() + std::time::Duration::from_secs(1));
-        let (server, message) = reply(&app, &command, &answer).expect("вопрос о подсказках");
+        let (server, message) = reply(app, &command, &answer).expect("вопрос о подсказках");
         app.server_replied(server, message);
-        assert_eq!(columns(&app), [2, 6, 11]);
-        assert_eq!(&*crate::app::tests::tab(&app, 0).inlays(1)[2].label, "z:");
+        assert_eq!(columns(app), [2, 6, 11]);
+        assert_eq!(&*crate::app::tests::tab(app, 0).inlays(1)[2].label, "z:");
         // До ответа о новом тексте подсказки едут за правкой, у удалённого символа - пропадают.
         app.edit_shown(place(0), ScrollAfter::Stay);
         app.edit_shown(Command::Type("g(".into()), ScrollAfter::Stay);
-        assert_eq!(columns(&app), [4, 8, 13]);
+        assert_eq!(columns(app), [4, 8, 13]);
         app.edit_shown(place(8), ScrollAfter::Stay);
         app.edit_shown(Command::Delete(Motion::Right), ScrollAfter::Stay);
-        assert_eq!(columns(&app), [4, 12]);
+        assert_eq!(columns(app), [4, 12]);
         // Выключены в настройках - у редактора их нет, и ответы не принимаются.
-        crate::app::tests::settings_on_disk(&mut app, "inlay_hints = off\n");
-        assert!(columns(&app).is_empty());
-        assert!(reply(&app, &command, &answer).is_none());
-        assert!(columns(&app).is_empty());
+        let off = "server.php = intelephense --stdio\ninlay_hints = off\n";
+        crate::app::tests::settings_on_disk(app, off);
+        assert!(columns(app).is_empty());
+        assert!(reply(app, &command, &answer).is_none());
+        assert!(columns(app).is_empty());
+        });
     }
 }

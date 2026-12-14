@@ -55,46 +55,73 @@ mod tests {
     use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
     use crate::chrome::notice::msg::NoticeMsg;
 
+    /// Команда готового сервера модуля `module`.
+    fn servers_command(h: &crate::app::harness::Harness, module: usize) -> crate::lsp::Program {
+        let servers = h.view::<crate::lsp::language_servers::Servers>();
+
+        servers.command(module).expect("сервер готов").clone()
+    }
+
     #[test]
     fn status_tells_messages_by_their_tone_and_work_by_a_short_label() {
-        let (mut app, _events) = crate::app::tests::with_tab("tone.php", "<?php\n");
-        app.send(NoticeMsg::Fail("не распаковано: нет места".into()));
-        let line = app.status_line();
-        assert_eq!(
-            line.notice,
-            Some(("не распаковано: нет места".into(), Tone::Error))
-        );
-        assert_eq!(line.job, None);
-        app.send(NoticeMsg::Done("распаковано: a/".into()));
-        assert_eq!(
-            app.status_line().notice.map(|(_, tone)| tone),
-            Some(Tone::Done)
-        );
-        app.send(NoticeMsg::Clear);
-        app.parts.guard.failed("нет прав".into());
-        assert_eq!(
-            app.status_line().notice,
-            Some(("нет прав".into(), Tone::Error))
-        );
-        let by = crate::app::tests::by(crate::app::Part::Servers);
-        let indexing = |on| BusyMsg::Set {
-            work: BackgroundWork::Indexing,
-            on,
-            by,
-        };
-        app.send(indexing(true));
-        app.parts.lsp.set_indexed(Some(72));
-        let (label, percent, _) = app.status_line().job.unwrap();
-        assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
-        let by = crate::app::tests::by(crate::app::Part::Disk);
-        app.send(BusyMsg::Begin {
-            work: BackgroundWork::Saving,
-            by,
+        use crate::app::harness::{Order, Scene, fake::Replies};
+        use crate::lsp::language_servers::tests::servers;
+        // Окружение проверено (ничего не стоит): работы в строке статуса нет.
+        let ready = Replies::new().on("initialize", serde_json::json!({"capabilities": {}}));
+        let scene = (Scene::new().project(&[("tone.php", "<?php\n")]))
+            .settings("server.php = intelephense --stdio\ninlay_hints = off\n")
+            .server("php", ready)
+            .tools(&[])
+            .open("tone.php");
+        let mut h = scene.build(Order::Forward);
+        let php = crate::lang::syntax::Language::Php.module();
+        let command = servers_command(&h, php);
+        h.with_app(|app| {
+            app.send(NoticeMsg::Fail("не распаковано: нет места".into()));
+            let line = app.status_line();
+            assert_eq!(
+                line.notice,
+                Some(("не распаковано: нет места".into(), Tone::Error))
+            );
+            assert_eq!(line.job, None);
+            app.send(NoticeMsg::Done("распаковано: a/".into()));
+            assert_eq!(
+                app.status_line().notice.map(|(_, tone)| tone),
+                Some(Tone::Done)
+            );
+            app.send(NoticeMsg::Clear);
+            app.parts.guard.failed("нет прав".into());
+            assert_eq!(
+                app.status_line().notice,
+                Some(("нет прав".into(), Tone::Error))
+            );
+            let by = crate::app::tests::by(crate::app::Part::Servers);
+            let indexing = |on| BusyMsg::Set {
+                work: BackgroundWork::Indexing,
+                on,
+                by,
+            };
+            app.send(indexing(true));
+            // Сервер сообщил долю индексации.
+            let server = servers(app).service(&command).unwrap().server.id;
+            for (kind, share) in [("begin", 0), ("report", 72)] {
+                let value = serde_json::json!({"kind": kind, "title": "t", "percentage": share});
+                let params = serde_json::json!({"token": 1, "value": value});
+                let progress = serde_json::json!({"method": "$/progress", "params": params});
+                app.server_replied(server, progress);
+            }
+            let (label, percent, _) = app.status_line().job.unwrap();
+            assert_eq!((label.as_str(), percent), ("Индексация", Some(72)));
+            let by = crate::app::tests::by(crate::app::Part::Disk);
+            app.send(BusyMsg::Begin {
+                work: BackgroundWork::Saving,
+                by,
+            });
+            app.send(indexing(false));
+            assert_eq!(
+                app.status_line().job.map(|job| (job.0, job.1)),
+                Some(("Запись".into(), None))
+            );
         });
-        app.send(indexing(false));
-        assert_eq!(
-            app.status_line().job.map(|job| (job.0, job.1)),
-            Some(("Запись".into(), None))
-        );
     }
 }

@@ -109,6 +109,7 @@ impl Server {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lsp::language_servers::tests::serving;
     use serde_json::json;
 
     #[test]
@@ -133,7 +134,9 @@ mod tests {
         let from = Some(pepe_core::Cursor { line: 1, column: 9 });
         let (method, at) = (Places::References, None);
         app.send(crate::lang::nav::msg::NavMsg::Define { method, at, from });
-        let service = app.parts.lsp.service(command).unwrap();
+        let service = crate::lsp::language_servers::tests::servers(app)
+            .service(command)
+            .unwrap();
         let mut asked = service.asked.iter();
         let id = asked.find(|(_, asked)| matches!(asked, PendingRequest::Places(..)));
 
@@ -145,82 +148,75 @@ mod tests {
     #[test]
     fn usages_asked_again_come_at_once_from_the_cache_and_fresh_ones_keep_the_pick() {
         let text = "<?php\nfunction f() {}\nf();\nf();\nf();\n";
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
-        crate::app::harness::window(crate::app::component::Screen {
-            width: 1000,
-            height: 700,
-            factor: 1.0,
-            maximized: false,
+        let (mut h, command) = serving(&[("a.php", text)], json!({}), "inlay_hints = off\n");
+        h.with_app(|app| {
+            let file = app.parts.panes[0].to_owned();
+            let at = |line: usize| {
+                let place = json!({"line": line, "character": 0});
+                json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
+            };
+            let lines = |app: &crate::app::App| {
+                let all = &app.parts.popup.menu().unwrap().all;
+                (all.iter())
+                    .filter_map(|item| item.place.as_ref().map(|(_, line)| *line))
+                    .collect::<Vec<_>>()
+            };
+            let (id, server, cached) = ask_usages(app, &command);
+            assert!(!cached, "первый вопрос ждёт сервер");
+            app.server_replied(server, json!({"id": id, "result": [at(2), at(3)]}));
+            assert_eq!(lines(app), [2, 3]);
+            crate::app::tests::close_list(app);
+            // Тот же вопрос: список из кэша сразу, без ответа сервера.
+            let (id, _, cached) = ask_usages(app, &command);
+            assert!(cached, "ответ из кэша сразу");
+            assert_eq!(lines(app), [2, 3]);
+            app.parts.popup.pick_menu_row(1);
+            // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
+            app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+            assert_eq!(lines(app), [4, 2, 3]);
+            assert_eq!(app.parts.popup.menu().unwrap().picked, 2);
+            // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
+            crate::app::tests::close_list(app);
+            let (id, _, cached) = ask_usages(app, &command);
+            assert!(cached);
+            crate::app::tests::close_list(app);
+            app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
+            assert!(app.parts.popup.menu().is_none());
+            // Правка файла: ответы о проекте устарели.
+            app.send(crate::editor::texts::msg::TextsMsg::Apply {
+                on: crate::editor::texts::msg::On::Shown,
+                command: pepe_core::Command::Type(" ".into()),
+                scroll: crate::editor::texts::msg::ScrollAfter::Stay,
+            });
+            let (_, _, cached) = ask_usages(app, &command);
+            assert!(!cached, "после правки - вопрос серверу");
         });
-        let abilities = crate::lsp::language_servers::ServerCapabilities::default();
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        let file = app.parts.panes[0].to_owned();
-        let at = |line: usize| {
-            let place = json!({"line": line, "character": 0});
-            json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
-        };
-        crate::app::tests::opened(&mut app, 0);
-        let lines = |app: &crate::app::App| {
-            let all = &app.parts.popup.menu().unwrap().all;
-            (all.iter())
-                .filter_map(|item| item.place.as_ref().map(|(_, line)| *line))
-                .collect::<Vec<_>>()
-        };
-        let (id, server, cached) = ask_usages(&mut app, &command);
-        assert!(!cached, "первый вопрос ждёт сервер");
-        app.server_replied(server, json!({"id": id, "result": [at(2), at(3)]}));
-        assert_eq!(lines(&app), [2, 3]);
-        crate::app::tests::close_list(&mut app);
-        // Тот же вопрос: список из кэша сразу, без ответа сервера.
-        let (id, _, cached) = ask_usages(&mut app, &command);
-        assert!(cached, "ответ из кэша сразу");
-        assert_eq!(lines(&app), [2, 3]);
-        app.parts.popup.pick_menu_row(1);
-        // Свежий ответ другой: список обновляется, выбор остаётся на том же месте.
-        app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
-        assert_eq!(lines(&app), [4, 2, 3]);
-        assert_eq!(app.parts.popup.menu().unwrap().picked, 2);
-        // Тот же свежий ответ ещё раз - список не трогается, закрытый не открывается.
-        crate::app::tests::close_list(&mut app);
-        let (id, _, cached) = ask_usages(&mut app, &command);
-        assert!(cached);
-        crate::app::tests::close_list(&mut app);
-        app.server_replied(server, json!({"id": id, "result": [at(4), at(2), at(3)]}));
-        assert!(app.parts.popup.menu().is_none());
-        // Правка файла: ответы о проекте устарели.
-        app.send(crate::editor::texts::msg::TextsMsg::Apply {
-            on: crate::editor::texts::msg::On::Shown,
-            command: pepe_core::Command::Type(" ".into()),
-            scroll: crate::editor::texts::msg::ScrollAfter::Stay,
-        });
-        let (_, _, cached) = ask_usages(&mut app, &command);
-        assert!(!cached, "после правки - вопрос серверу");
     }
 
     #[test]
     fn change_on_disk_drops_the_answers_about_the_project() {
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\nfunction f() {}\n");
-        let abilities = crate::lsp::language_servers::ServerCapabilities::default();
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
-        crate::app::tests::opened(&mut app, 0);
-        let (id, server, _) = ask_usages(&mut app, &command);
-        app.server_replied(server, json!({"id": id, "result": []}));
-        let (_, _, cached) = ask_usages(&mut app, &command);
-        assert!(cached);
-        let other = app.parts.texts[&app.parts.panes[0]]
-            .buffer()
-            .path()
-            .with_file_name("b.php");
-        let change = crate::platform::Change {
-            path: other,
-            presence: false,
-        };
-        let changes = vec![change];
-        app.send(crate::files::disk::msg::DiskMsg::Changes {
-            changes,
-            lost: false,
+        let files = [("a.php", "<?php\nfunction f() {}\n")];
+        let (mut h, command) = serving(&files, json!({}), "inlay_hints = off\n");
+        h.with_app(|app| {
+            let (id, server, _) = ask_usages(app, &command);
+            app.server_replied(server, json!({"id": id, "result": []}));
+            let (_, _, cached) = ask_usages(app, &command);
+            assert!(cached);
+            let other = app.parts.texts[&app.parts.panes[0]]
+                .buffer()
+                .path()
+                .with_file_name("b.php");
+            let change = crate::platform::Change {
+                path: other,
+                presence: false,
+            };
+            let changes = vec![change];
+            app.send(crate::files::disk::msg::DiskMsg::Changes {
+                changes,
+                lost: false,
+            });
+            let (_, _, cached) = ask_usages(app, &command);
+            assert!(!cached, "после изменения на диске - вопрос серверу");
         });
-        let (_, _, cached) = ask_usages(&mut app, &command);
-        assert!(!cached, "после изменения на диске - вопрос серверу");
     }
 }

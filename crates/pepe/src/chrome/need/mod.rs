@@ -393,14 +393,14 @@ mod tests {
             crate::app::component::Has::<crate::chrome::busy::Busy>::part(&app.parts)
                 .has(BackgroundWork::Providing)
         };
-        // Пока окружение не проверено, вопрос о сервере ждёт.
-        app.prepare_server(Language::Php);
+        // Текст открыт: пока окружение не проверено, вопрос о его сервере ждёт.
+        crate::app::tests::opened(&mut app, 0);
         assert!(title(&app).is_none() && !providing(&app));
         surveyed(&mut app, &["phpantom_lsp"]);
         assert!(title(&app).expect("окошко нехватки").contains("PHPantom"));
         assert!(!providing(&app));
         crate::app::tests::modal_press(&mut app, ModalSpot::Button(BACK));
-        app.prepare_server(Language::Php);
+        crate::app::tests::opened(&mut app, 0);
         assert!(title(&app).is_none() && !providing(&app));
     }
 

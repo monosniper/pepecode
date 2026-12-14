@@ -32,12 +32,6 @@ impl Servers {
         }
     }
 
-    /// Сервер языка `language` готовится, как при открытии его текста.
-    #[cfg(test)]
-    pub(crate) fn prepare_now(&mut self, language: Language, cx: &Cx, fx: &mut Fx<Servers>) {
-        self.prepare(language, cx, fx);
-    }
-
     /// Сообщение `message` сервера с номером запуска `id` (C9 шаг 6): ответ по билету -
     /// спросившему; сервер готов - текст копий ему; не начал работу - строка статуса;
     /// семантические токены - `Parse`.
@@ -319,6 +313,7 @@ mod tests {
     use super::super::Places;
     use super::*;
     use crate::app::{Event, Msg};
+    use crate::lsp::language_servers::tests::servers;
     use crate::lsp::msg::ServersMsg;
     use serde_json::json;
     use std::time::Duration;
@@ -340,9 +335,13 @@ mod tests {
         app.parts.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["true".into()];
-        app.parts.lsp.provided.insert(php, command.clone());
-        app.prepare_server(Language::Php);
-        let id = app.parts.lsp.services[&command].server.id;
+        // Команда готова (C9 шаг 5): сервер запускается.
+        let provided = Ok(Some(command.clone()));
+        app.send(ServersMsg::Provided {
+            module: php,
+            command: provided,
+        });
+        let id = servers(&app).services[&command].server.id;
         loop {
             let event = events
                 .recv_timeout(Duration::from_secs(10))
@@ -354,12 +353,12 @@ mod tests {
                 break;
             }
         }
-        app.prepare_server(Language::Php);
-        assert!(app.parts.lsp.services.is_empty());
+        // Текст открыт снова: сервер не запускается до Ctrl+B.
         crate::app::tests::opened(&mut app, 0);
+        assert!(servers(&app).services.is_empty());
         app.send(define());
         crate::app::tests::command_ready(&mut app, &events);
-        assert!(app.parts.lsp.services.contains_key(&command));
+        assert!(servers(&app).services.contains_key(&command));
     }
 
     #[test]
@@ -368,18 +367,22 @@ mod tests {
         app.parts.files.open_project(std::env::temp_dir());
         let php = Language::Php.module();
         let command: lsp::Program = vec!["cat".into()];
-        app.parts.lsp.provided.insert(php, command.clone());
-        app.prepare_server(Language::Php);
-        let service = &app.parts.lsp.services[&command];
+        // Команда готова (C9 шаг 5): сервер запускается.
+        let provided = Ok(Some(command.clone()));
+        app.send(ServersMsg::Provided {
+            module: php,
+            command: provided,
+        });
+        let service = &servers(&app).services[&command];
         let (id, &asked) = (service.server.id, service.asked.keys().next().unwrap());
         app.server_replied(id, json!({"id": asked, "error": {"message": "нет"}}));
-        assert!(app.parts.lsp.deferred_start.contains(&php));
-        app.prepare_server(Language::Php);
-        assert!(app.parts.lsp.services.is_empty());
+        assert!(servers(&app).deferred_start.contains(&php));
+        // Текст открыт снова: сервер не запускается до Ctrl+B.
         crate::app::tests::opened(&mut app, 0);
+        assert!(servers(&app).services.is_empty());
         app.send(define());
         crate::app::tests::command_ready(&mut app, &events);
-        assert!(app.parts.lsp.services.contains_key(&command));
+        assert!(servers(&app).services.contains_key(&command));
     }
 
     /// Сервер готов; `Servers` упал на ответе сервера: процессы закрыты, вопросы забыты, по
@@ -419,10 +422,10 @@ mod tests {
             module: php,
             command,
         });
-        app.prepare_server(Language::Php);
-        assert!(app.parts.lsp.providing.is_empty());
+        // Текст открыт: подготовка не повторяется до Ctrl+B.
         crate::app::tests::opened(&mut app, 0);
+        assert!(servers(&app).providing.is_empty());
         app.send(define());
-        assert!(app.parts.lsp.providing.contains(&php));
+        assert!(servers(&app).providing.contains(&php));
     }
 }

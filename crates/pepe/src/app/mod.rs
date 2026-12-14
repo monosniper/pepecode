@@ -386,14 +386,6 @@ pub(crate) mod tests {
         pub(crate) fn server_replied(&mut self, id: u64, message: serde_json::Value) {
             self.send(crate::lsp::msg::ServersMsg::Reply { id, message });
         }
-
-        /// Сервер языка `language` готовится, как при открытии его текста.
-        pub(crate) fn prepare_server(&mut self, language: crate::lang::syntax::Language) {
-            self.command_cx(
-                |parts| &mut parts.lsp,
-                |lsp, cx, fx| lsp.prepare_now(language, cx, fx),
-            );
-        }
     }
 
     use crate::chrome::notice::msg::NoticeMsg;

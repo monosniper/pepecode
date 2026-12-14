@@ -258,8 +258,10 @@ fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> 
 mod tests {
     use super::*;
     use crate::app::App;
+    use crate::app::harness::Harness;
     use crate::lang::diag::msg::{DiagMsg, Problem};
     use crate::lsp::language_servers::PendingRequest;
+    use crate::lsp::language_servers::tests;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {
@@ -376,32 +378,22 @@ mod tests {
     }
 
     /// Показан `text` в `a.php`, курсор на `at`; сервер PHP готов и отдаёт исправления.
-    fn serving(text: &str, at: Cursor) -> (App, lsp::Program) {
-        let (mut app, _events) = crate::app::tests::with_tab("a.php", text);
-        crate::app::tests::opened(&mut app, 0);
-        crate::app::harness::window(crate::app::component::Screen {
-            width: 1000,
-            height: 700,
-            factor: 1.0,
-            maximized: false,
-        });
+    fn serving(text: &str, at: Cursor) -> (Harness, lsp::Program) {
+        let capabilities = json!({"codeActionProvider": true});
+        let files = [("a.php", text)];
+        let (mut h, command) = tests::serving(&files, capabilities, "inlay_hints = off\n");
         let place = Command::Place {
             cursor: at,
             select: false,
         };
-        app.edit_shown(place, ScrollAfter::Stay);
-        let abilities = crate::lsp::language_servers::ServerCapabilities {
-            actions: true,
-            ..Default::default()
-        };
-        let command = crate::lsp::language_servers::tests::serving(&mut app, abilities);
+        h.with_app(|app| app.edit_shown(place, ScrollAfter::Stay));
 
-        (app, command)
+        (h, command)
     }
 
     /// Ответ сервера `result` на ждущий вопрос об исправлениях.
     fn reply(app: &App, command: &lsp::Program, result: Value) -> (u64, Value) {
-        let service = app.parts.lsp.service(command).unwrap();
+        let service = tests::servers(app).service(command).unwrap();
         let id = (service.asked.iter())
             .find(|(_, asked)| matches!(asked, PendingRequest::Fixes(..)))
             .map(|(id, _)| *id)
@@ -424,24 +416,26 @@ mod tests {
     #[test]
     fn chosen_fix_adds_its_lines_in_the_server_order() {
         let text = "<?php\n\nnamespace P;\n\nclass A extends Б\n{\n    use 😀;\n}\n";
-        let (mut app, command) = serving(text, Cursor { line: 4, column: 0 });
+        let (mut h, command) = serving(text, Cursor { line: 4, column: 0 });
+        h.with_app(|app| {
         let edits = json!([insert(3, "\nuse X\\Б;\n"), insert(3, "use X\\C;\n")]);
-        let fix = edit_of(&app, "Б", edits);
+        let fix = edit_of(app, "Б", edits);
         app.send(DiagMsg::OfferFixes);
-        let (server, message) = reply(&app, &command, json!([fix]));
+        let (server, message) = reply(app, &command, json!([fix]));
         app.server_replied(server, message);
-        crate::app::tests::choose_row(&mut app, None);
+        crate::app::tests::choose_row(app, None);
         let expected = "<?php\n\nnamespace P;\n\nuse X\\Б;\nuse X\\C;\n\nclass A extends Б\n{\n    use 😀;\n}\n";
-        assert_eq!(crate::app::tests::text(&app), expected);
+        assert_eq!(crate::app::tests::text(app), expected);
         // Ответ о прежнем тексте ничего не показывает.
-        let fix = edit_of(&app, "C", json!([insert(0, "x")]));
+        let fix = edit_of(app, "C", json!([insert(0, "x")]));
         app.send(DiagMsg::OfferFixes);
         app.edit_shown(Command::Type("y".into()), ScrollAfter::Stay);
-        let (server, message) = reply(&app, &command, json!([fix]));
+        let (server, message) = reply(app, &command, json!([fix]));
         app.server_replied(server, message);
-        crate::app::tests::choose_row(&mut app, None);
+        crate::app::tests::choose_row(app, None);
         let typed = "<?php\n\nnamespace P;\n\nuse X\\Б;\nuse X\\C;\n\nyclass A extends Б\n{\n    use 😀;\n}\n";
-        assert_eq!(crate::app::tests::text(&app), typed);
+        assert_eq!(crate::app::tests::text(app), typed);
+        });
     }
 
     #[test]
@@ -460,49 +454,53 @@ mod tests {
                 .is_some(),
             "без сервера - подсказка"
         );
-        let (mut app, command) = serving("<?php\nnew B;\n", Cursor { line: 1, column: 0 });
-        let choice = |app: &App, name: &str| {
-            edit_of(app, name, json!([insert(1, &format!("use {name};\n"))]))
-        };
-        let answer = json!([choice(&app, "X\\B"), choice(&app, "Y\\B")]);
-        app.send(DiagMsg::OfferFixes);
-        let (server, message) = reply(&app, &command, answer);
-        app.server_replied(server, message);
-        let menu = app
-            .parts
-            .popup
-            .menu()
-            .expect("несколько вариантов - список");
-        assert_eq!(menu.all.len(), 2);
-        crate::app::tests::choose_row(&mut app, Some(1));
-        assert_eq!(crate::app::tests::text(&app), "<?php\nuse Y\\B;\nnew B;\n");
+        let (mut h, command) = serving("<?php\nnew B;\n", Cursor { line: 1, column: 0 });
+        h.with_app(|app| {
+            let choice = |app: &App, name: &str| {
+                edit_of(app, name, json!([insert(1, &format!("use {name};\n"))]))
+            };
+            let answer = json!([choice(app, "X\\B"), choice(app, "Y\\B")]);
+            app.send(DiagMsg::OfferFixes);
+            let (server, message) = reply(app, &command, answer);
+            app.server_replied(server, message);
+            let menu = app
+                .parts
+                .popup
+                .menu()
+                .expect("несколько вариантов - список");
+            assert_eq!(menu.all.len(), 2);
+            crate::app::tests::choose_row(app, Some(1));
+            assert_eq!(crate::app::tests::text(app), "<?php\nuse Y\\B;\nnew B;\n");
+        });
     }
 
     #[test]
     fn single_fix_is_a_list_too_and_enter_keeps_the_cursor_on_its_text() {
-        let (mut app, command) = serving("<?php\nnew B;\n", Cursor { line: 1, column: 4 });
-        let fix = edit_of(&app, "X\\B", json!([insert(1, "use X\\B;\n")]));
-        app.send(DiagMsg::OfferFixes);
-        let (server, message) = reply(&app, &command, json!([fix]));
-        app.server_replied(server, message);
-        assert_eq!(
-            crate::app::tests::text(&app),
-            "<?php\nnew B;\n",
-            "само не применяется"
-        );
-        let menu = app
-            .parts
-            .popup
-            .menu()
-            .expect("одно исправление - тоже список");
-        assert_eq!(menu.picked, 0);
-        assert!(matches!(menu.all[0].sign, Some(RowSign::Fix)));
-        crate::app::tests::choose_row(&mut app, None);
-        assert_eq!(crate::app::tests::text(&app), "<?php\nuse X\\B;\nnew B;\n");
-        assert_eq!(
-            crate::app::tests::tab(&app, 0).cursor(),
-            Cursor { line: 2, column: 4 },
-            "курсор на своём тексте"
-        );
+        let (mut h, command) = serving("<?php\nnew B;\n", Cursor { line: 1, column: 4 });
+        h.with_app(|app| {
+            let fix = edit_of(app, "X\\B", json!([insert(1, "use X\\B;\n")]));
+            app.send(DiagMsg::OfferFixes);
+            let (server, message) = reply(app, &command, json!([fix]));
+            app.server_replied(server, message);
+            assert_eq!(
+                crate::app::tests::text(app),
+                "<?php\nnew B;\n",
+                "само не применяется"
+            );
+            let menu = app
+                .parts
+                .popup
+                .menu()
+                .expect("одно исправление - тоже список");
+            assert_eq!(menu.picked, 0);
+            assert!(matches!(menu.all[0].sign, Some(RowSign::Fix)));
+            crate::app::tests::choose_row(app, None);
+            assert_eq!(crate::app::tests::text(app), "<?php\nuse X\\B;\nnew B;\n");
+            assert_eq!(
+                crate::app::tests::tab(app, 0).cursor(),
+                Cursor { line: 2, column: 4 },
+                "курсор на своём тексте"
+            );
+        });
     }
 }

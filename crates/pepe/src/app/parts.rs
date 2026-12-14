@@ -136,7 +136,7 @@ components!(
     diag: Diag,
     hints: Hints,
     nav: Nav,
-    pub(crate) lsp: Servers,
+    lsp: Servers,
     pub(crate) review: Vcs,
     pub(crate) config: Config,
     pub(crate) need: Need,
