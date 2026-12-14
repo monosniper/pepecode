@@ -14,8 +14,6 @@ mod tests {
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`.
-    /// - legacy("указатель")
     const TRACE: &str = r#"
 - to(Mouse, Session, "ProjectMenu")
   - to(Session, Popup, "Show")
@@ -36,7 +34,6 @@ mod tests {
             - fact(Files, "ProjectClosing")
               - fact(Texts, "Closed")
               - fact(Panes, "Shown")
-              - legacy("указатель")
             - to(Files, Layout, "ShowPanel")
             - to(Files, Files, "List")
               - to(Files, Busy, "Begin")

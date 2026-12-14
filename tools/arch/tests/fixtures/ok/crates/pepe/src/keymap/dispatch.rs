@@ -1,5 +1,7 @@
 //! Клавиша -> сообщение.
 
+mod layer;
+
 use crate::editor::texts::msg::TextsMsg;
 
 impl super::Keymap {

@@ -6,7 +6,7 @@ use crate::{
     editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
     files::msg::FilesMsg,
     paint::WelcomeSpot,
-    paint::{Target, Zone},
+    paint::{Sheet, Target, Zone},
     session::msg::SessionMsg,
 };
 
@@ -38,8 +38,14 @@ impl App {
     }
 
     /// Правая кнопка: меню вкладки, дерева, текста или недавнего проекта; повторное нажатие на то же место
-    /// закрывает открытое им меню.
+    /// закрывает открытое им меню. В другой панели - сначала клавиши ей, меню - уже в ней.
     pub(crate) fn right_press(&mut self) {
+        if self.parts.mouse.zone() == Zone::Other {
+            self.refocus();
+            if self.parts.mouse.zone() == Zone::Other {
+                return;
+            }
+        }
         let window = (self.parts.mouse.window().x, self.parts.mouse.window().y);
         let hovered = self.parts.mouse.hovered_target();
         match self.parts.mouse.zone() {
@@ -72,7 +78,8 @@ impl App {
                 self.toggling_from(source, |app| {
                     app.focus(false);
                     let point = app.parts.mouse.at();
-                    let pointed = app.pointed(point.y);
+                    let pointed = (app.painter.locate_at(window))
+                        .and_then(|(sheet, cursor)| (sheet == Sheet::Own).then_some(cursor));
                     let at = (point.x, point.y);
                     app.send(TextsMsg::ContextMenu { at, pointed });
                 });

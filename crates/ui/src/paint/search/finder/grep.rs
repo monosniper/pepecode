@@ -458,7 +458,7 @@ impl Painter {
 
     /// Рисует в области предпросмотра редактор `editor`: тот же текст, номера строк и курсор
     /// (`caret`), что в основном редакторе.
-    /// В карте попаданий: вся область - `Target::Peek` (`Text`), символ под точкой - `peek_locate`.
+    /// В карте попаданий: вся область - `Target::Peek` (`Text`), место под точкой - `locate_at` по сетке кадра.
     pub fn peek(
         &mut self,
         canvas: &mut Canvas,
@@ -489,34 +489,18 @@ impl Painter {
         };
         self.hit(&part, whole, Target::Peek, Role::Text);
         self.swap_peek();
+        let sheet = self.grid.drawing(crate::paint::Sheet::Peek);
         self.mute = true;
         self.text(&mut part, scale, editor, decor, caret);
         self.mute = false;
+        self.grid.drawing(sheet);
         self.swap_peek();
     }
 
     /// Меняет местами разложенные строки основного редактора и предпросмотра.
     fn swap_peek(&mut self) {
-        std::mem::swap(&mut self.rows, &mut self.peek_rows.0);
-        std::mem::swap(&mut self.rows_for, &mut self.peek_rows.1);
-    }
-
-    /// Место и символ в тексте предпросмотра под точкой `x`, `y` его области высотой `height`.
-    pub fn peek_locate(
-        &mut self,
-        (x, y): (f64, f64),
-        height: usize,
-        scale: f32,
-        editor: &pepe_core::Editor,
-    ) -> (Option<pepe_core::Cursor>, Option<pepe_core::Cursor>) {
-        self.swap_peek();
-        let found = (
-            self.locate(x, y, height, scale, editor),
-            self.cell(x, y, height, scale, editor),
-        );
-        self.swap_peek();
-
-        found
+        std::mem::swap(&mut self.rows, &mut self.grid.peek.0);
+        std::mem::swap(&mut self.rows_for, &mut self.grid.peek.1);
     }
 }
 

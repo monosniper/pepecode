@@ -329,13 +329,6 @@ impl Panes {
         if !self.publish(fx) {
             return;
         }
-        // мост: Т21в
-        fx.legacy("указатель", |app| {
-            app.parts.mouse.reset_for_shown_file();
-            let over = app.parts.mouse.over_bar();
-            app.parts.mouse.hover_bar(over);
-            app.update_cursor_icon();
-        });
         fx.redraw();
     }
 

@@ -323,7 +323,8 @@ impl Frozen {
             for method in split_top(raw, ',') {
                 let (sig, ret) = method.split_once('→').unwrap_or((&method, ""));
                 let (name, params) = sig.split_once('(').unwrap_or((sig, ")"));
-                let params = params.trim().trim_end_matches(')');
+                let params = params.trim();
+                let params = params.strip_suffix(')').unwrap_or(params);
                 self.measure.push((
                     name.trim().to_string(),
                     split_top(params, ','),

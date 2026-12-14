@@ -6,7 +6,6 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 use pepe_core::{Cursor, Flags, Query};
 
 use super::{Grep, PreviewTab, SearchResults, TYPING_PAUSE};
-use crate::editor::pointer::Clicks;
 use crate::infra::{answers::Shared, work_queue::Latest};
 
 /// Что сделал набор в окошке поиска по проекту.
@@ -127,11 +126,9 @@ impl crate::search::Search {
 
     /// Окошко открылось при показанной вкладке `from`.
     pub(crate) fn start_peek(&mut self, from: Option<PathBuf>) {
-        self.grep.peek.get_or_insert_with(|| PreviewTab {
+        self.grep.peek.get_or_insert(PreviewTab {
             from,
             temporary: None,
-            dragging: false,
-            clicks: Clicks::default(),
         });
     }
 
@@ -148,25 +145,6 @@ impl crate::search::Search {
         };
 
         Some((line.path.clone(), start, end))
-    }
-
-    /// Нажатие в предпросмотре на `cursor` к `now`: которое подряд.
-    pub(crate) fn peek_press(&mut self, cursor: Cursor, now: Instant) -> Option<usize> {
-        let peek = self.grep.peek.as_mut()?;
-
-        Some(peek.clicks.press(now, cursor))
-    }
-
-    /// Протяжка выделения в предпросмотре началась или нет.
-    pub(crate) fn peek_dragging(&mut self, dragging: bool) {
-        if let Some(peek) = &mut self.grep.peek {
-            peek.dragging = dragging;
-        }
-    }
-
-    /// Идёт протяжка выделения в предпросмотре.
-    pub(crate) fn peek_dragged(&self) -> bool {
-        self.grep.peek.as_ref().is_some_and(|peek| peek.dragging)
     }
 
     /// Флажок замены у строки списка `row`: файл отмечается или снимается; `false` - строка

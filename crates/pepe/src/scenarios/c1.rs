@@ -14,7 +14,6 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("экран настроек")
-    /// - legacy("указатель")
     const TRACE: &str = r#"
 - to(Files, Texts, "Open")
   - to(Texts, History, "Left")
@@ -31,7 +30,6 @@ mod tests {
     - legacy("экран настроек")
     - fact(Panes, "Shown")
       - fact(Texts, "Caret")
-    - legacy("указатель")
 "#;
 
     /// Место прошлого закрытия `b.txt`: курсор во второй строке.

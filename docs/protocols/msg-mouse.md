@@ -7,7 +7,7 @@
 | `Press` | `button: Button, at: (f64, f64), layers: Layers` | цикл | C27, C24, C37 |
 | `Release` | `button: Button, at: (f64, f64)` | цикл | C27 |
 | `Moved` | `at: (f64, f64), layers: Layers` | цикл | C27 |
-| `Wheel` | `delta: WheelInput, layers: Layers` (`WheelInput` переводит цикл из `MouseScrollDelta`/`TouchPhase`) | цикл | C27 |
+| `Wheel` | `delta: Scroll, layers: Layers` (`Scroll { across, along, pixels, ended }` - сдвиг колеса или тачпада, как его дало окно; в `WheelInput` строк его переводит `Mouse` для владельца колеса, Т21в; И109) | цикл | C27 |
 | `Pinch` | `delta: f64, phase: Phase` | цикл | C27 |
 | `CancelDrag` | - (Esc в слое `Drag`: своя протяжка снята, отмена - её владельцу: `PanesMsg::DragTab(Cancel)`, `FilesMsg::CancelDrag`, отпускание `Popup`/`Viewers`/`Texts`/`Layout`) | Keymap | C26, C29 |
 

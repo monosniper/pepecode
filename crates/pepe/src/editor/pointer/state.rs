@@ -1,13 +1,23 @@
 //! Состояние мыши: где указатель и над чем, что тянут, прошлые нажатия, клавиши-модификаторы.
 
-use crate::app::ask::Never;
 use std::time::Instant;
 
 use pepe_core::Cursor;
-use winit::{dpi::PhysicalPosition, keyboard::ModifiersState, window::CursorIcon};
+use pepe_ui::keys::Mods;
+use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
+use crate::app::Place;
 use crate::editor::pointer::Clicks;
 use crate::paint::{self, Zone};
+
+/// Протяжка, которую начало нажатие: выделение в тексте, в предпросмотре поиска по проекту, в
+/// поле ввода `id` (`setup` - поле поиска вкладки "Клавиши" экрана настроек).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Drag {
+    Text,
+    Peek,
+    Field { id: usize, setup: bool },
+}
 
 /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.
 #[derive(Debug)]
@@ -24,8 +34,8 @@ pub(crate) struct Mouse {
     /// Вид указателя над местом под ним по карте кадра и подсказка этого места.
     pub(super) aimed: CursorIcon,
     pub(super) tip: Option<paint::Tip>,
-    /// Левая кнопка мыши зажата после нажатия в тексте.
-    pub(super) dragging: bool,
+    /// Протяжка, начатая нажатием левой кнопки.
+    pub(super) drag: Option<Drag>,
     /// Время прошлого шага автопрокрутки при протяжке; `None`, пока она не идёт.
     pub(super) dragged: Option<Instant>,
     /// Ползунок взят мышью на столько пикселей ниже своего верха.
@@ -48,16 +58,15 @@ pub(crate) struct Mouse {
     /// Картинку тянут мышью: прошлое место указателя.
     pub(super) panning: Option<(f64, f64)>,
     /// Нажатия подряд в одно место текста.
-    pub(super) clicks: Clicks<Cursor>,
+    pub(super) clicks: Clicks<(Place, Cursor)>,
     /// Нажатия в заголовке окна: второе подряд разворачивает окно.
     pub(super) title_clicks: Clicks<()>,
     /// Нажатия на границе панели файлов или панелей редактора: двойное возвращает ширину по
     /// умолчанию.
     pub(super) grip_clicks: Clicks<Zone>,
-    pub(super) modifiers: ModifiersState,
-    /// Поле ввода, в котором тянут выделение, и нажатия в нём: второе подряд в то же место
-    /// выделяет слово.
-    pub(super) input_drag: Option<usize>,
+    /// Зажатые модификаторы (`Fact::Modifiers`).
+    pub(super) mods: Mods,
+    /// Нажатия подряд в одно место поля ввода: второе выделяет слово, третье - всё.
     pub(super) input_clicks: Clicks<usize>,
     /// Когда нужен кадр с подсказкой под указателем, ждущей своей задержки.
     pub(super) tip_due: Option<Instant>,
@@ -73,7 +82,7 @@ impl Default for Mouse {
             hot: paint::Target::Nothing,
             aimed: CursorIcon::Default,
             tip: None,
-            dragging: false,
+            drag: None,
             dragged: None,
             grabbed: None,
             hovered: false,
@@ -88,8 +97,7 @@ impl Default for Mouse {
             clicks: Clicks::default(),
             title_clicks: Clicks::default(),
             grip_clicks: Clicks::default(),
-            modifiers: ModifiersState::empty(),
-            input_drag: None,
+            mods: Mods::NONE,
             input_clicks: Clicks::default(),
             tip_due: None,
         }
@@ -102,8 +110,9 @@ impl Mouse {
         self.hot
     }
 
-    pub(crate) fn modifiers(&self) -> ModifiersState {
-        self.modifiers
+    /// Зажатые модификаторы.
+    pub(crate) fn mods(&self) -> Mods {
+        self.mods
     }
 
     /// Указатель в пикселях от левого верхнего угла окна.
@@ -128,7 +137,12 @@ impl Mouse {
 
     /// Левая кнопка зажата после нажатия в тексте.
     pub(crate) fn dragging(&self) -> bool {
-        self.dragging
+        self.drag == Some(Drag::Text)
+    }
+
+    /// Левая кнопка зажата после нажатия в предпросмотре поиска по проекту.
+    pub(crate) fn peek_dragged(&self) -> bool {
+        self.drag == Some(Drag::Peek)
     }
 
     /// Указатель стоит на полосе прокрутки.
@@ -161,11 +175,6 @@ impl Mouse {
         self.pane_sizing
     }
 
-    /// Клавиши-модификаторы сменились.
-    pub(crate) fn modifiers_changed(&mut self, modifiers: ModifiersState) {
-        self.modifiers = modifiers;
-    }
-
     /// Указатель двинулся в точку `window` окна.
     pub(crate) fn moved_to(&mut self, window: PhysicalPosition<f64>) {
         self.window = window;
@@ -182,38 +191,24 @@ impl Mouse {
     }
 
     /// Текст под указателем сменился: протяжка выделения кончается.
-    fn stop_dragging(&mut self) {
-        self.dragging = false;
+    pub(super) fn stop_dragging(&mut self) {
+        if matches!(self.drag, Some(Drag::Text | Drag::Peek)) {
+            self.drag = None;
+        }
     }
 
-    /// Показан другой файл: протяжка выделения и ползунка кончаются, нажатия - с первого.
-    pub(crate) fn reset_for_shown_file(&mut self) {
-        (self.dragging, self.grabbed) = (false, None);
+    /// Показан другой файл: протяжка выделения и ползунка кончаются, нажатия - с первого,
+    /// полоса прокрутки видна, если указатель на ней.
+    pub(super) fn shown_changed(&mut self) {
+        self.stop_dragging();
+        self.grabbed = None;
         self.clicks.reset();
-    }
-
-    /// Следующее нажатие в тексте считается первым.
-    pub(crate) fn forget_clicks(&mut self) {
-        self.clicks.reset();
+        self.hovered = self.over_bar();
     }
 
     /// Указатель встал на полосу прокрутки или ушёл с неё; `true` - это перемена.
     pub(crate) fn hover_bar(&mut self, hovered: bool) -> bool {
         std::mem::replace(&mut self.hovered, hovered) != hovered
-    }
-
-    /// Нажатие в поле ввода `id` в точку `at`: которое оно подряд; одиночное начинает протяжку
-    /// выделения в поле.
-    pub(crate) fn input_press(&mut self, id: usize, at: usize) -> usize {
-        let count = self.input_clicks.press(Instant::now(), at);
-        self.input_drag = (count == 1).then_some(id);
-
-        count
-    }
-
-    /// Поле ввода, в котором тянут выделение.
-    pub(crate) fn input_drag(&self) -> Option<usize> {
-        self.input_drag
     }
 
     /// Картинку взяли мышью в нынешней точке указателя.
@@ -250,74 +245,5 @@ impl Mouse {
     /// Стоит ли указатель на полосе прокрутки или отметке на ней.
     pub(crate) fn over_bar(&self) -> bool {
         matches!(self.hot, paint::Target::Scrollbar | paint::Target::Mark(_))
-    }
-}
-
-/// Имя срока в трассе.
-const TIP_DEADLINE: &str = "подсказка под указателем";
-
-impl crate::app::Component for Mouse {
-    const PART: crate::app::Part = crate::app::Part::Mouse;
-    type Msg = crate::app::Silent<Self>;
-    type Answer = Never;
-
-    fn handle(&mut self, msg: Self::Msg, _: &mut crate::app::Cx, _: &mut crate::app::Fx<Self>) {
-        msg.never()
-    }
-
-    /// Курсор показанного текста сменили набор или команда: начатая протяжка текста прервана -
-    /// продолженная, она выделила бы не то, что тянули.
-    fn on_fact(
-        &mut self,
-        fact: &crate::app::Fact,
-        _: &mut crate::app::Cx,
-        _: &mut crate::app::Fx<Self>,
-    ) {
-        use crate::editor::texts::msg::CaretCause;
-        // Клавиша между нажатиями мыши рвёт счёт нажатий подряд.
-        if let crate::app::Fact::Acted {
-            input: crate::app::InputKind::Key,
-        } = fact
-        {
-            self.forget_clicks();
-        }
-        if let crate::app::Fact::Caret(caret) = fact
-            && matches!(caret.cause, CaretCause::Typed(_) | CaretCause::Command)
-        {
-            self.stop_dragging();
-        }
-    }
-
-    /// Нажатую вкладку тянут: Esc отменяет протяжку.
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default().when(self.tab.is_some(), crate::app::Layer::Drag)
-    }
-
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut crate::app::Fx<Self>) {}
-
-    /// Кадр с подсказкой под указателем, ждущей своей задержки.
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        self.tip_due.map(|at| (at, TIP_DEADLINE))
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut crate::app::Cx, fx: &mut crate::app::Fx<Self>) {
-        self.tip_due = None;
-        fx.redraw();
-    }
-
-    /// Протяжки и нажатия подряд забываются: указатель ничего не тянет.
-    fn reset_after_panic(&mut self) {
-        *self = Mouse {
-            window: self.window,
-            at: self.at,
-            zone: self.zone,
-            icon: self.icon,
-            modifiers: self.modifiers,
-            ..Mouse::default()
-        };
     }
 }

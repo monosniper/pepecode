@@ -502,6 +502,7 @@ impl Painter {
         crate::paint::drawn::clear();
         self.hits.hits.clear();
         self.fields.clear();
+        self.grid.clear();
         self.links.clear();
     }
 }

@@ -19,7 +19,7 @@ use crate::{
     },
     config::{msg::ConfigMsg, settings::Settings},
     editor::board::{Board, msg::BoardMsg},
-    editor::{input_field::Field, input_field::KeyOutcome},
+    editor::input_field::KeyOutcome,
     keymap::{Bindings, msg::Press},
     paint::{self, Focus, KeySpot, KeysView},
 };
@@ -149,11 +149,6 @@ impl Setup {
     /// Строки списка вкладки.
     pub(crate) fn key_lines(&self, now: &Settings) -> Vec<Line> {
         self.dialog.keys.lines(Self::key_facts(now))
-    }
-
-    /// Поле поиска вкладки, если она показана.
-    pub(crate) fn keys_field(&self) -> Option<&Field> {
-        self.keys_shown().then(|| self.dialog.keys.field())
     }
 
     /// Нажатие `pressed` во вкладке; `page` - строк в странице списка. Пока идёт запись или

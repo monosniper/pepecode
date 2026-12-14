@@ -7,7 +7,6 @@ use winit::{dpi::PhysicalPosition, window::CursorIcon};
 
 use crate::editor::pointer::Mouse;
 use crate::paint::{self, Zone};
-use pepe_core::Cursor;
 
 /// Жест, который начинает нажатие на границе.
 pub(crate) enum Sizing {
@@ -63,26 +62,15 @@ impl Mouse {
         self.tab.take().is_some()
     }
 
-    /// Нажатие в тексте на `cursor` к `now`: которое подряд.
-    pub(crate) fn text_press(&mut self, cursor: Cursor, now: Instant) -> usize {
-        self.clicks.press(now, cursor)
-    }
-
     /// Нажатия в тексте считаются заново.
     pub(crate) fn reset_clicks(&mut self) {
         self.clicks.reset();
     }
 
-    /// Протяжка выделения в тексте началась или нет.
-    pub(crate) fn set_dragging(&mut self, dragging: bool) {
-        self.dragging = dragging;
-    }
-
     /// Левая кнопка отпущена: жесты кончились. Тянули ли картинку и границу между панелями.
     pub(crate) fn release(&mut self) -> (bool, bool) {
         let panned = self.panning.take().is_some();
-        self.input_drag = None;
-        (self.sizing, self.resizing, self.dragging) = (false, false, false);
+        (self.sizing, self.resizing, self.drag) = (false, false, None);
         self.blame_sizing = false;
 
         (panned, std::mem::take(&mut self.pane_sizing))

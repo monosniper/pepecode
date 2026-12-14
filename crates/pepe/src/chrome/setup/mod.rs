@@ -215,6 +215,16 @@ impl crate::app::Component for Setup {
             SetupMsg::Click(Spot::Keys(spot)) => self.keys_spot(spot, cx, fx),
             SetupMsg::Click(Spot::Row(row, part)) => self.row_click(row, part, cx, fx),
             SetupMsg::Click(_) => {}
+            SetupMsg::FieldPress { at, clicks, extend } => {
+                if self.keys_field_press(at, clicks, extend) {
+                    fx.redraw();
+                }
+            }
+            SetupMsg::FieldPull { at } => {
+                if self.keys_field_pull(at) {
+                    fx.redraw();
+                }
+            }
             SetupMsg::Answered(ticket, Answer::Prompt(answer)) => self.typed(ticket, *answer, fx),
             SetupMsg::Answered(ticket, answer) => self.keys_answered(ticket, answer, cx, fx),
             SetupMsg::Connections(report) => self.reported(report, fx),

@@ -269,8 +269,8 @@ impl Painter {
             }
         }
         self.rows.clear();
-        self.peek_rows.0.clear();
-        self.other_rows.0.clear();
+        self.grid.peek.0.clear();
+        self.grid.other.0.clear();
         for face in Face::ALL {
             self.labels.forget(face);
         }

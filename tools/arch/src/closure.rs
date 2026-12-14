@@ -198,15 +198,16 @@ impl Walker<'_> {
     }
 
     /// Тип `name` из файла `file` допустим в замыкании: не крейт `pepe`, `msg.rs`, `app/ask.rs`,
-    /// `app/effect.rs`, нейтральный или тип `код bebc3d6` на своём месте заморозки.
+    /// `app/effect.rs`, нейтральный или тип заморозки (```types, `код bebc3d6`) на своём месте
+    /// (`Place` - `app/measure.rs`, И109).
     fn allowed(&self, file: &File, name: &str) -> bool {
         if file.krate != Krate::Pepe {
             return true;
         }
         let local = file.local.as_str();
         let frozen = &self.ctx.frozen;
-        let coded =
-            frozen.code.contains(name) && frozen.places.get(name).is_some_and(|p| p == local);
+        let coded = (frozen.code.contains(name) || frozen.types.contains_key(name))
+            && frozen.places.get(name).is_some_and(|p| p == local);
         coded
             || local.ends_with("/msg.rs")
             || local == "msg.rs"

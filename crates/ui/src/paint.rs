@@ -45,7 +45,7 @@ pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
-pub use editor::text::{MethodSign, cursor_column};
+pub use editor::text::{MethodSign, Sheet, cursor_column};
 use editor::text::{Row, rows_from};
 pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};
 pub(crate) use glyphs::Font;
@@ -294,12 +294,8 @@ pub struct Painter {
     rows: HashMap<(usize, usize), Row>,
     /// Для чего разложены `rows`.
     rows_for: LayoutKey,
-    /// Свои разложенные строки и их ключ у редактора предпросмотра поиска по проекту: он
-    /// рисуется в том же кадре, что редактор под окошком.
-    peek_rows: (HashMap<(usize, usize), Row>, LayoutKey),
-    /// Разложенные строки и их ключ у другой панели редактора: попадание указателя считается
-    /// по `rows` панели с клавишами.
-    other_rows: (HashMap<(usize, usize), Row>, LayoutKey),
+    /// Нарисованный текст кадра и разложенные строки предпросмотра поиска и другой панели.
+    grid: editor::text::Grid,
     /// `rows` разложены для правой панели.
     rows_right: bool,
     /// Масштаб и ширина символа при нём.
@@ -332,8 +328,8 @@ pub struct Painter {
     tip_wait: kit::TipWait,
     /// Рисуется другая панель редактора: её элементы в карту не попадают.
     mute: bool,
-    /// Поля ввода кадра в пикселях окна: место для попадания в символ.
-    fields: Vec<(usize, FieldSpot)>,
+    /// Поля ввода кадра в пикселях окна: место, сдвиг и границы символов для попадания в символ.
+    fields: Vec<(usize, FieldSpot, f32, Vec<f32>)>,
     /// Разложенный документ предпросмотра Markdown.
     document: viewers::markdown::Document,
     /// Нарисованная область картинки.
@@ -380,8 +376,7 @@ impl Painter {
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0, 0.0),
-            peek_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
-            other_rows: (HashMap::new(), (0, 0.0, 0, 0.0)),
+            grid: Default::default(),
             rows_right: false,
             cell: (0.0, 0.0),
             labels: kit::Labels::default(),
@@ -461,16 +456,18 @@ impl Painter {
     ) {
         let hover = std::mem::replace(&mut self.hover, Target::Nothing);
         self.swap_other();
+        let sheet = self.grid.drawing(Sheet::Other);
         self.mute = true;
         self.pane(canvas, scale, parts, false);
         self.mute = false;
+        self.grid.drawing(sheet);
         self.swap_other();
         self.hover = hover;
     }
 
     fn swap_other(&mut self) {
-        std::mem::swap(&mut self.rows, &mut self.other_rows.0);
-        std::mem::swap(&mut self.rows_for, &mut self.other_rows.1);
+        std::mem::swap(&mut self.rows, &mut self.grid.other.0);
+        std::mem::swap(&mut self.rows_for, &mut self.grid.other.1);
     }
 
     /// Рисуемое дальше не оставляет мест в карте кадра (`true`): оно о другой панели.
