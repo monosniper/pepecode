@@ -17,7 +17,7 @@ pub(crate) mod tab_drag;
 mod view;
 
 pub(crate) use sides::{SHARE_MIN, Sides};
-pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
+pub(crate) use tab_drag::{TabDrag, TabDragAnimation, TabDrop};
 
 use crate::app::ask::{PartAnswer, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers};
@@ -29,6 +29,7 @@ use crate::editor::board::{
 use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
+use crate::layout::msg::LayoutMsg;
 use crate::session::msg::entry;
 use crate::text::{Phrase, Text, t};
 use msg::{Closing, Keys, PanesMsg, PanesResume, PathForm, Pick};
@@ -360,6 +361,21 @@ impl Panes {
         }
     }
 
+    /// Alt+1 (C29 шаг 13а): без проекта - ничего.
+    fn panel_files(&mut self, cx: &Cx, fx: &mut Fx<Self>) {
+        if cx.root.is_none() {
+            return;
+        }
+        let hidden = cx.split.panel == 0.0;
+        if hidden || self.browsing() {
+            fx.to(LayoutMsg::FlipPanel);
+        }
+        // Прячущаяся панель отдаёт клавиши редактору на `Fact::Laid`.
+        if hidden || !self.browsing() {
+            self.focus(Keys::Tree, fx);
+        }
+    }
+
     /// Вкладка по выбору `pick`; нет такой - `None`.
     fn picked(&self, pick: Pick) -> Option<usize> {
         match pick {
@@ -476,6 +492,7 @@ impl crate::app::Component for Panes {
                 }
             }
             PanesMsg::Focus(keys) => self.focus(keys, fx),
+            PanesMsg::PanelFiles => self.panel_files(cx, fx),
             PanesMsg::Keep { asker } => fx.answer(asker, PartAnswer::Part(self.keep())),
             PanesMsg::Resume(resume) => self.resume(resume),
             PanesMsg::Cover(covered) => {
@@ -501,6 +518,10 @@ impl crate::app::Component for Panes {
     fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Frame => self.lay(cx),
+            // Панель спрятана: клавиши у дерева уходят редактору.
+            Fact::Laid(_) if cx.split.panel == 0.0 && self.browsing() => {
+                self.focus(Keys::Editor, fx);
+            }
             Fact::Closed { path, .. } => self.closed(path, fx),
             Fact::Moved(old, new) => self.moved(old, new, fx),
             Fact::ProjectClosing => self.close_project(fx),
@@ -764,13 +785,17 @@ mod tests {
     #[test]
     fn any_tab_switch_gives_the_keys_to_the_editor() {
         let mut app = with_tabs(&["a", "b"]);
-        app.focus(true);
+        app.send(crate::editor::panes::msg::PanesMsg::Focus(
+            crate::editor::panes::msg::Keys::Tree,
+        ));
         app.pick_tab(msg::Pick::Cycle(1));
         assert_eq!(
             (app.parts.panes.active, app.parts.panes.browsing()),
             (1, false)
         );
-        app.focus(true);
+        app.send(crate::editor::panes::msg::PanesMsg::Focus(
+            crate::editor::panes::msg::Keys::Tree,
+        ));
         app.parts.mouse.set_hot(paint::Target::Tab(0, false));
         app.tab();
         assert_eq!(

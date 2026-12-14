@@ -15,7 +15,6 @@ mod requests;
 mod route;
 mod state;
 
-use component::command;
 pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
 pub(crate) use effect::{Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 pub(crate) use measure::Place;
@@ -38,16 +37,19 @@ use winit::{
 };
 
 use crate::editor::pointer::msg::Button;
+use crate::files::Files;
 use crate::text::{Text, t};
 use crate::{
     config::settings, files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed,
     keymap::pressed::Pressed, session,
 };
+#[cfg(test)]
+use crate::{layout::Layout, search::Search, vcs::Vcs};
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
         let attributes = Window::default_attributes()
-            .with_title(self.parts.files.title())
+            .with_title(component::Has::<Files>::part(&self.parts).title())
             // Идентификатор окна совпадает с именем ярлыка `pepe.desktop`.
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.
@@ -61,7 +63,7 @@ impl App {
             Err(failed) => Event::Chrome(ChromeEvent::Failed(failed)),
         });
         match crate::platform::Watcher::start(proxy) {
-            Ok(watcher) => self.parts.files.start_watching(watcher),
+            Ok(watcher) => self.send(crate::files::msg::FilesMsg::Watch(watcher)),
             Err(error) => log!("слежка за диском не запущена: {error}"),
         }
         // Значок заголовка - установленный значок приложения из темы значков пользователя.
@@ -166,7 +168,10 @@ impl App {
             .map(|editor| editor.buffer().path().to_owned());
         log!(
             "событие пропущено: проект {}, файл {}",
-            self.parts.files.tree().root().display(),
+            component::Has::<Files>::part(&self.parts)
+                .tree()
+                .root()
+                .display(),
             file.map_or("нет".into(), |file| file.display().to_string())
         );
         #[cfg(not(test))]
@@ -219,20 +224,14 @@ impl App {
             WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
                 let scrolling = self.drag_scroll(Instant::now());
-                let rolling = self.tree_drag_scroll(Instant::now());
                 let result = self.draw();
                 self.fail_on(result, event_loop);
                 // После кадра: элемент под указателем - по только что собранной карте, место
-                // в тексте - по нарисованным строкам, папка броска - по прокрученному дереву.
+                // в тексте - по нарисованным строкам.
                 self.point();
                 self.update_cursor_icon();
                 self.drag();
-                if rolling {
-                    self.pull_tree();
-                }
-                if (scrolling || rolling)
-                    && let Some(surface) = &self.surface
-                {
+                if scrolling && let Some(surface) = &self.surface {
                     surface.window().request_redraw();
                 }
             }
@@ -260,7 +259,7 @@ impl App {
                     let cancel = crate::editor::panes::msg::TabDragStep::Cancel;
                     self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
                 }
-                self.cancel_tree_drag();
+                self.send(crate::files::msg::FilesMsg::CancelDrag);
                 self.left_release();
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
@@ -317,9 +316,8 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         settings::path(),
         crate::platform::state(),
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
-        base.is_some(),
+        (base, label),
     );
-    app.parts.review.start(base, label);
     if let Some(problem) = problems.into_iter().next() {
         app.send(crate::chrome::notice::msg::NoticeMsg::Show(problem));
     }
@@ -399,10 +397,27 @@ pub(crate) mod tests {
 
     /// Проект с корнем `root` открыт, как после выбора папки.
     pub(crate) fn open_project(app: &mut App, root: std::path::PathBuf) {
-        app.within(
-            |parts| &mut parts.files,
-            |files, _| files.open_project(root),
-        );
+        app.send(crate::files::msg::FilesMsg::OpenProject(root));
+    }
+
+    /// Дерево файлов для чтения.
+    pub(crate) fn files(app: &App) -> &Files {
+        component::Has::<Files>::part(&app.parts)
+    }
+
+    /// Хранимая раскладка окна.
+    pub(crate) fn split(app: &App) -> crate::layout::msg::Split {
+        component::Has::<Layout>::part(&app.parts).split()
+    }
+
+    /// Поиск для чтения.
+    pub(crate) fn search(app: &App) -> &Search {
+        component::Has::<Search>::part(&app.parts)
+    }
+
+    /// Просмотр ветки и сведения git для чтения.
+    pub(crate) fn review(app: &App) -> &Vcs {
+        component::Has::<Vcs>::part(&app.parts)
     }
 
     /// Строка ввода и списки для чтения.
@@ -425,7 +440,13 @@ pub(crate) mod tests {
         let (file, state) = (Some(dir.join("settings.conf")), Some(dir.join("state")));
 
         (
-            App::new(settings::Settings::default(), file, state, proxy, false),
+            App::new(
+                settings::Settings::default(),
+                file,
+                state,
+                proxy,
+                (None, None),
+            ),
             events,
         )
     }
@@ -442,13 +463,26 @@ pub(crate) mod tests {
         (app, events)
     }
 
-    /// Каталог `dir` дерева прочитан со строками `entries`, как ответ потока чтения.
+    /// Каталог `dir` дерева прочитан со строками `entries`: ответ на идущее чтение (без него -
+    /// на начатое молча) пришёл с этими строками; знак работы чтения остаётся, настоящий ответ
+    /// потока устареет.
     pub(crate) fn listed(app: &mut App, dir: &std::path::Path, entries: Vec<pepe_core::Entry>) {
-        let page = app.tree_page();
-        app.within(
-            |parts| &mut parts.files,
-            |files, fx| files.listed_now(dir, entries, page, fx),
-        );
+        use crate::files::msg::FilesMsg;
+        let dir = dir.to_path_buf();
+        if files(app).reading(&dir).is_none() {
+            let quiet = true;
+            app.send(FilesMsg::List {
+                dir: dir.clone(),
+                quiet,
+            });
+        }
+        let seq = files(app).reading(&dir).expect("чтение каталога начато");
+        app.send(FilesMsg::Listed {
+            dir,
+            seq,
+            entries: Ok(entries),
+            loud: false,
+        });
     }
 
     /// Нажатие `pressed` тем же путём, что событие окна `KeyboardInput`.
@@ -513,7 +547,7 @@ pub(crate) mod tests {
                 found,
             })) = event.expect("ответ поиска")
             {
-                let last = app.parts.search.searching(id);
+                let last = component::Has::<Search>::part(&app.parts).searching(id);
                 app.send(SearchMsg::Found {
                     id,
                     revision,
@@ -656,7 +690,7 @@ pub(crate) mod tests {
                     prompt.ask.label(),
                     prompt.field.text,
                     replace.unwrap_or_default(),
-                    self.parts.search.switches(),
+                    component::Has::<Search>::part(&self.parts).switches(),
                     prompt.on_replace,
                 )
             });
@@ -677,7 +711,7 @@ pub(crate) mod tests {
                     menu.filter
                 )
             });
-            let root = self.parts.files.tree().root();
+            let root = component::Has::<Files>::part(&self.parts).tree().root();
             let modal = self.parts.popup.modal_view(root).map(|view| {
                 let checks = view.checks.iter().map(|(_, _, on)| *on).collect::<Vec<_>>();
                 format!("{:?} {:?} {checks:?}", view.title, view.focus)
@@ -686,7 +720,7 @@ pub(crate) mod tests {
                 let focus = question.focus(self.parts.disk.answer_at());
                 format!("{:?} кнопка {focus}", question.title)
             });
-            let tree = self.parts.files.tree();
+            let tree = component::Has::<Files>::part(&self.parts).tree();
             let tree = format!(
                 "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
                 self.parts.panes.browsing(),
@@ -698,7 +732,7 @@ pub(crate) mod tests {
                 .shown()
                 .map(|(work, _)| format!("{work:?}"));
             let zoom = (
-                self.parts.layout.split().zoom,
+                component::Has::<Layout>::part(&self.parts).split().zoom,
                 self.parts.config.settings().code_size(),
                 (screen(&self.surface))
                     .and_then(|window| crate::frame::derive::zoom_spot(&self.parts, window))
@@ -747,11 +781,16 @@ pub(crate) mod tests {
                     "панель",
                     format!(
                         "{} {}",
-                        self.parts.layout.split().panel,
+                        component::Has::<Layout>::part(&self.parts).split().panel,
                         crate::frame::derive::previewed(&self.parts)
                     ),
                 ),
-                ("авторы", self.parts.review.blaming().to_string()),
+                (
+                    "авторы",
+                    component::Has::<Vcs>::part(&self.parts)
+                        .blaming()
+                        .to_string(),
+                ),
                 ("распаковка", format!("{archive:?}")),
                 ("выход", self.fuse.leaving().to_string()),
             ]

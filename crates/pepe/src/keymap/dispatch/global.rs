@@ -71,15 +71,21 @@ impl super::GlobalRows for Keymap {
             Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
             Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
             Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
-            Some(Act::SettingsOpen | Act::SettingsConnections | Act::PanelFiles) => {
-                old(None, press, layers, fx)
-            }
+            Some(Act::SettingsOpen | Act::SettingsConnections) => old(None, press, layers, fx),
+            Some(Act::PanelFiles) => panel_files(fx),
             Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
             Some(Act::PathCopyFromRoot) => copy_path(PathForm::FromRoot, fx),
             Some(Act::PathCopyName) => copy_path(PathForm::Name, fx),
             _ => false,
         }
     }
+}
+
+/// Alt+1: показать панель файлов, отдать ей клавиши или спрятать - решает `Panes` (C29 шаг 13а).
+fn panel_files(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PanesMsg::PanelFiles);
+
+    true
 }
 
 fn close(closing: Closing, fx: &mut Fx<Keymap>) -> bool {

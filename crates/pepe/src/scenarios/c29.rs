@@ -1,30 +1,27 @@
-//! C29 "Дерево файлов": чтение каталога (`FilesMsg::List` -> поток -> `Listed`). Клавиши дерева -
-//! старый путь строки `Keymap` (`legacy("клавиша")`, Т17в); щелчок обвязке недоступен до Т21а,
-//! его заменяют клавиши (трасса протокола - щелчок, храповик К11).
+//! C29 "Дерево файлов": нажатие строки - `PanesMsg::Focus` и `FilesMsg::Press` от `Mouse`,
+//! отпускание - `FilesMsg::Release` (старый путь `legacy("мышь")`, Т21б); каталог раскрывается
+//! и читается (`FilesMsg::List` -> поток -> `Listed`), файл открывается (`TextsMsg::Open`, C1).
 
 #[cfg(test)]
 mod tests {
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use crate::app::harness::{Button, Harness, Mods, Part, Scene, Step, Target, scenario};
 
     /// Поток чтения каталога в трассе.
     const LIST: &str = "чтение каталога";
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
+    /// - legacy("мигание")
+    /// - legacy("мышь")
     ///   - ..
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Files, "List")
+- to(Цикл, Mouse, "Press")
+  - to(Mouse, Panes, "Focus")
+    - legacy("мигание")
+  - to(Mouse, Files, "Press")
+- to(Цикл, Mouse, "Release")
+  - legacy("мышь")
+    - to(Цикл, Files, "Release")
       - to(Files, Busy, "Begin")
       - spawn(Files, "чтение каталога")
 - reply(Files, "Listed")
@@ -32,30 +29,24 @@ mod tests {
 "#;
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    /// - legacy("клавиша")
+    /// - legacy("мигание")
+    /// - legacy("мышь")
     ///   - ..
     /// - legacy("мигание")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Texts, "Open")
-      - to(Texts, Panes, "Focus")
-        - legacy("мигание")
-      - to(Texts, Busy, "Begin")
-      - spawn(Texts, "открытие файла")
+- to(Цикл, Mouse, "Press")
+  - to(Mouse, Panes, "Focus")
+    - legacy("мигание")
+  - to(Mouse, Files, "Press")
+- to(Цикл, Mouse, "Release")
+  - legacy("мышь")
+    - to(Цикл, Files, "Release")
+      - to(Files, Texts, "Open")
+        - to(Texts, Panes, "Focus")
+          - legacy("мигание")
+        - to(Texts, Busy, "Begin")
+        - spawn(Texts, "открытие файла")
 "#;
 
     /// Проект: свёрнутый каталог только с файлами и не открытый `.txt`; клавиши у редактора.
@@ -63,38 +54,35 @@ mod tests {
         s.project(&[("src/a.txt", "а"), ("b.txt", "б")])
     }
 
-    /// Клавиши - дереву, выбран каталог, раскрыт: его чтение ждёт.
-    fn unfold(h: &mut Harness) {
-        h.key("Alt+1");
-        h.key("Down");
-        h.key("Right");
+    /// Щелчок по строке `row` дерева.
+    fn click(h: &mut Harness, row: usize) {
+        let at = h.spot(Target::Row(row));
+        h.press(at, Button::Left, Mods::NONE);
+        h.release(at);
     }
 
     fn read(h: &mut Harness) {
-        unfold(h);
+        click(h, 0);
         h.run(Part::Files, LIST);
     }
 
     /// Файл выбран и открыт: дальше - C1.
     fn open(h: &mut Harness) {
-        h.key("Alt+1");
-        h.key("Down");
-        h.key("Down");
-        h.key("Enter");
+        click(h, 1);
     }
 
     /// Каталог свёрнут и раскрыт заново, пока читался: первое чтение устарело.
     fn reread(h: &mut Harness) {
-        unfold(h);
+        click(h, 0);
         let first = h.hold(Part::Files, LIST);
-        h.key("Left");
-        h.key("Right");
+        click(h, 0);
+        click(h, 0);
         h.run(Part::Files, LIST);
         h.late_reply(first);
     }
 
     fn fall(h: &mut Harness) {
-        unfold(h);
+        click(h, 0);
         h.panic_in(Part::Files, Step::Msg("Listed"));
         h.run(Part::Files, LIST);
     }

@@ -44,10 +44,13 @@ pub(crate) enum LayoutMsg {
     ShowPanel,
     /// Часть сеанса: `hidden`, если панель файлов спрятана.
     Keep { asker: Asker<Layout> },
+    /// Ответ по билету: вопросов он не задаёт, ответ отбрасывается.
+    #[expect(dead_code, reason = "вопросов не задаёт")]
+    Answered(Ticket, crate::app::Answer),
 }
 
 impl Message for LayoutMsg {
-    fn answered(_: Ticket, _: crate::app::Answer) -> Option<Self> {
-        None
+    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
+        Some(LayoutMsg::Answered(ticket, answer))
     }
 }

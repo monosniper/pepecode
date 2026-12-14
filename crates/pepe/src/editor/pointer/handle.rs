@@ -63,6 +63,15 @@ impl Mouse {
             }
             _ => {}
         }
+        if matches!(self.zone, Zone::Panel | Zone::Rail)
+            && matches!(self.hot, Target::Row(_) | Target::Head(_) | Target::Rail)
+        {
+            let pressed = !layers.has(Layer::PromptList) && !layers.has(Layer::Menu);
+            if pressed && matches!(self.hot, Target::Row(_)) {
+                self.drag = Some(Drag::Tree);
+            }
+            return Left::Panel(self.hot);
+        }
         let pane = self.zone == Zone::Pane && !layers.has(Layer::Setup);
         match self.hot {
             _ if !pane || layers.has(Layer::Welcome) => Left::Old,
@@ -147,12 +156,18 @@ impl Component for Mouse {
                 {
                     self.pull(id, setup, char, fx);
                 }
+                if self.drag == Some(Drag::Tree) {
+                    self.pull_tree(at, cx, fx);
+                }
                 old(Pointer::Moved(at), fx);
             }
             MouseMsg::Wheel { delta, .. } => old(Pointer::Wheel(delta), fx),
             MouseMsg::CancelDrag => match self.tab.take() {
                 Some(_) => self.cancel_tab(fx),
-                None => old(Pointer::Cancel, fx),
+                None => {
+                    self.drag = None;
+                    self.cancel_tree(fx);
+                }
             },
         }
     }

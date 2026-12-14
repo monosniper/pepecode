@@ -50,15 +50,9 @@ trait ScreenRows {
     fn setup(&self, press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
     fn welcome(&self, press: &Press, below: Layers, fx: &mut Fx<Keymap>) -> bool;
     fn opening(&self, press: &Press, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
-    /// Дерево: список в панели (не правка) - ему, действия с файлами - `Files`, иное - старый путь.
-    fn tree(
-        &self,
-        press: &Press,
-        below: Layers,
-        layers: Layers,
-        cx: &Cx,
-        fx: &mut Fx<Keymap>,
-    ) -> bool;
+    /// Дерево: список в панели (не правка) - ему, действия дерева - `Files`, Esc - клавиши
+    /// редактору.
+    fn tree(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool;
     fn viewer(&self, press: &Press, fx: &mut Fx<Keymap>) -> bool;
     fn copy_preview(&self, fx: &mut Fx<Keymap>) -> bool;
 }
@@ -97,7 +91,7 @@ impl Dispatch for Keymap {
             act: Some(act),
         };
         match context {
-            Context::Tree => self.tree(&press, Layers::default(), Layers::default(), cx, fx),
+            Context::Tree => self.tree(&press, Layers::default(), cx, fx),
             _ => self.editor(&press, Layers::default(), cx, fx),
         };
     }
@@ -151,7 +145,7 @@ fn take(
         Layer::Setup => Keymap.setup(press, below, cx, fx),
         Layer::Welcome => Keymap.welcome(press, below, fx),
         Layer::Opening => Keymap.opening(press, cx, fx),
-        Layer::Tree => Keymap.tree(press, below, layers, cx, fx),
+        Layer::Tree => Keymap.tree(press, layers, cx, fx),
         Layer::Viewer => Keymap.viewer(press, fx),
         Layer::Preview if press.is(Act::EditCopy) && !press.held(Mods::SHIFT) => {
             Keymap.copy_preview(fx)

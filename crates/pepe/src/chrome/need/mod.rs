@@ -388,7 +388,7 @@ mod tests {
     #[test]
     fn missing_server_asks_before_installing_and_cancel_leaves_the_language_without_it() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
-        app.parts.files.open_project(PathBuf::from("/pepe-absent"));
+        crate::app::tests::open_project(&mut app, PathBuf::from("/pepe-absent"));
         let providing = |app: &App| {
             crate::app::component::Has::<crate::chrome::busy::Busy>::part(&app.parts)
                 .has(BackgroundWork::Providing)

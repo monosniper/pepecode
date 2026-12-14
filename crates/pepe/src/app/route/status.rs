@@ -3,7 +3,10 @@
 use crate::{
     app::App,
     chrome::setup::toggle_buttons::{OpenOverlay, Source, closes, source_under},
-    editor::{panes::msg::PanesMsg, texts::msg::TextsMsg},
+    editor::{
+        panes::msg::{Keys, PanesMsg},
+        texts::msg::TextsMsg,
+    },
     files::msg::FilesMsg,
     paint::WelcomeSpot,
     paint::{Sheet, Target, Zone},
@@ -51,7 +54,7 @@ impl App {
         match self.parts.mouse.zone() {
             Zone::Tabs => self.toggling(|app| {
                 if let Some(index) = app.parts.mouse.tab_under() {
-                    app.focus(false);
+                    app.send(PanesMsg::Focus(Keys::Editor));
                     app.send(PanesMsg::TabMenu { index, at: window });
                 }
             }),
@@ -59,12 +62,15 @@ impl App {
                 if let Target::Row(row) = hovered
                     && !app.parts.prompt.listing()
                 {
-                    app.focus(true);
+                    app.send(PanesMsg::Focus(Keys::Tree));
                     app.send(FilesMsg::Menu { row, at: window });
                 }
             }),
             Zone::Pane
-                if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
+                if crate::session::welcome::is_welcome(
+                    crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                    &self.parts.panes,
+                ) =>
             {
                 if let Target::Welcome(WelcomeSpot::Recent(index) | WelcomeSpot::Forget(index)) =
                     hovered
@@ -76,7 +82,7 @@ impl App {
                 // Место в тексте не важно: повторное нажатие в текст закрывает меню.
                 let source = (hovered == Target::Text).then_some(Source::Text);
                 self.toggling_from(source, |app| {
-                    app.focus(false);
+                    app.send(PanesMsg::Focus(Keys::Editor));
                     let point = app.parts.mouse.at();
                     let pointed = (app.painter.locate_at(window))
                         .and_then(|(sheet, cursor)| (sheet == Sheet::Own).then_some(cursor));

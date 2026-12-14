@@ -107,10 +107,6 @@ pub(crate) struct Cx<'a> {
     pub(crate) settings: Arc<Settings>,
     /// Корень открытого проекта (владелец - `Files`).
     pub(crate) root: Option<Arc<Path>>,
-    #[expect(
-        dead_code,
-        reason = "раскладку читают Keymap, Mouse, Panes (Т17в, Т20а, Т21а)"
-    )]
     pub(crate) split: Split,
     pub(crate) geometry: Geometry,
     pub(crate) measure: Measure<'a>,
@@ -322,12 +318,12 @@ fn cx((now, screen, settings, root, split, geometry): Around, painter: &mut Pain
 }
 /// Работа маршрутизатора над компонентом `app.field` под его границей паник: замыкание `work`
 /// получает компонент и эффекты; итог - `Some` итога, `None` - паника, компонент сброшен.
+#[cfg(test)]
 macro_rules! command {
     ($app:ident . $field:ident, $work:expr) => {
         $app.command(|parts| &mut parts.$field, $work)
     };
 }
-pub(crate) use command;
 
 impl App {
     /// Нажатие клавиши: факт `Acted`, затем `KeymapMsg::Key` со слоями всех компонентов (C26).
@@ -403,6 +399,7 @@ impl App {
     }
 
     /// Работа маршрутизатора `work` над компонентом, которого выбирает `pick`, и её следствия.
+    #[cfg(test)]
     pub(crate) fn within<C: Listed>(
         &mut self,
         pick: fn(&mut Parts) -> &mut Slot<C>,
@@ -412,6 +409,7 @@ impl App {
     }
 
     /// То же, с итогом: `None` - работа запаниковала и компонент сброшен.
+    #[cfg(test)]
     pub(crate) fn command<C: Listed, R>(
         &mut self,
         pick: fn(&mut Parts) -> &mut Slot<C>,
@@ -519,7 +517,7 @@ impl App {
         let now = clock();
         let settings = Arc::clone(self.parts.config.settings());
         let geometry = derive::geometry(&self.parts, screen);
-        let files = &self.parts.files;
+        let files = crate::app::component::Has::<crate::files::Files>::part(&self.parts);
         let root = (files.has_project()).then(|| Arc::from(files.tree().root()));
 
         (
@@ -527,7 +525,7 @@ impl App {
             screen,
             settings,
             root,
-            self.parts.layout.split(),
+            (crate::app::component::Has::<crate::layout::Layout>::part(&self.parts)).split(),
             geometry,
         )
     }

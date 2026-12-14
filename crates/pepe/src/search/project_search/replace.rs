@@ -130,7 +130,7 @@ mod tests {
         fs::write(root.join("closed.txt"), "x id3\r\nid4\n").unwrap();
         fs::write(root.join("skipped.txt"), "id5\n").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.files.open_project(root.to_path_buf());
+        crate::app::tests::open_project(&mut app, root.to_path_buf());
         let open = root.join("open.txt");
         crate::app::tests::add_tab(&mut app, Editor::new(Buffer::open(&open).unwrap()));
         crate::app::tests::opened(&mut app, 0);

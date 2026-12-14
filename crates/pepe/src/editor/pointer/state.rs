@@ -11,12 +11,13 @@ use crate::editor::pointer::Clicks;
 use crate::paint::{self, Zone};
 
 /// Протяжка, которую начало нажатие: выделение в тексте, в предпросмотре поиска по проекту, в
-/// поле ввода `id` (`setup` - поле поиска вкладки "Клавиши" экрана настроек).
+/// поле ввода `id` (`setup` - поле поиска вкладки "Клавиши" экрана настроек), строки дерева.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Drag {
     Text,
     Peek,
     Field { id: usize, setup: bool },
+    Tree,
 }
 
 /// Мышь: где указатель, над чем, что тянут и прошлые нажатия.

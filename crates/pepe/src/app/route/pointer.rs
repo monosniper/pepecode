@@ -11,7 +11,7 @@ use winit::{
 use crate::{
     app::{App, screen},
     chrome::popup::msg::PopupMsg,
-    editor::panes::msg::{PanesMsg, Pick, TabDragStep},
+    editor::panes::msg::{Keys, PanesMsg, Pick, TabDragStep},
     editor::pointer::{
         commands::Sizing,
         drag::{DRAG_STEP, drag_speed},
@@ -208,7 +208,11 @@ impl App {
                     self.left_press();
                 }
             }
-            Zone::Panel | Zone::Rail => self.pick(),
+            // Подвал панели - экран настроек (C29 шаг 7); остальное в панели - таблица `Mouse`.
+            Zone::Panel if self.parts.mouse.hovered_target() == paint::Target::Footer => {
+                self.open_setup(0);
+            }
+            Zone::Panel | Zone::Rail => {}
             Zone::Tabs => self.tab(),
             Zone::Pane => return self.pane_press(),
         }
@@ -222,12 +226,16 @@ impl App {
         let target = self.parts.mouse.hovered_target();
         match target {
             _ if self.parts.setup.setup_shown() => self.setup_click(),
-            _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
+            _ if crate::session::welcome::is_welcome(
+                crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                &self.parts.panes,
+            ) =>
+            {
                 self.project(crate::session::msg::SessionMsg::WelcomeClick(target));
             }
             paint::Target::Empty(item) => self.empty_click(item),
             _ => {
-                self.focus(false);
+                self.send(PanesMsg::Focus(Keys::Editor));
                 return false;
             }
         }
@@ -356,7 +364,6 @@ impl App {
             let at = (position.x, position.y);
             self.send(PanesMsg::DragTab(TabDragStep::Pull { at, from, spot }));
         }
-        self.pull_tree();
         if let Some(grip) = self.parts.mouse.thumb_grab_offset() {
             self.drag_thumb(grip);
         } else if !self.parts.mouse.dragging() {
@@ -419,7 +426,8 @@ impl App {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
             || self.parts.setup.moving()
             || self.parts.popup.moving()
-            || self.parts.files.tree_dragging();
+            || (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                .tree_dragging();
         if grabbing
             && self.parts.mouse.set_icon(CursorIcon::Grabbing)
             && let Some(surface) = &self.surface

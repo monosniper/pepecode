@@ -129,8 +129,9 @@ mod tests {
         }
         // Кнопка "Настройки" открывает модалку; повторный щелчок по ней приходится на
         // затемнение над ней и закрывает модалку вместе с запомненным местом.
+        app.parts.mouse.set_zone(crate::paint::Zone::Panel);
         app.parts.mouse.set_hot(Target::Footer);
-        app.toggling(App::pick);
+        app.toggling(App::left_press);
         assert!(app.parts.setup.dialog.shown.is_some() && app.parts.setup.opener.is_some());
         app.parts.mouse.set_hot(Target::Form(Spot::Outside));
         app.toggling(App::setup_click);

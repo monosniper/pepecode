@@ -178,15 +178,16 @@ mod tests {
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.parts.files.open_project(dir.to_path_buf());
+        crate::app::tests::open_project(&mut app, dir.to_path_buf());
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,
         };
-        app.parts
-            .files
-            .tree
-            .list(&dir, vec![entry("box", true), entry("a.rs", false)]);
+        crate::app::tests::listed(
+            &mut app,
+            &dir,
+            vec![entry("box", true), entry("a.rs", false)],
+        );
         crate::app::tests::add_tab(
             &mut app,
             Editor::new(Buffer::open(&dir.join("a.rs")).unwrap()),

@@ -27,6 +27,9 @@ trait Dispatch {
     fn walk(&self, button: Button, fx: &mut Fx<Mouse>);
     fn pull(&self, id: usize, setup: bool, at: usize, fx: &mut Fx<Mouse>);
     fn cancel_tab(&self, fx: &mut Fx<Mouse>);
+    fn panel(&self, target: Target, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>);
+    fn pull_tree(&self, at: (f64, f64), cx: &Cx, fx: &mut Fx<Mouse>);
+    fn cancel_tree(&self, fx: &mut Fx<Mouse>);
 }
 
 /// Нажатие левой кнопки, разобранное по карте прошлого кадра и слоям (строки C27).
@@ -56,6 +59,8 @@ enum Left {
     Sign(Target),
     /// Над текстом, но места в нём нет.
     Missed,
+    /// Строка, шапка или полоска панели файлов.
+    Panel(Target),
     /// Строки, которые таблица ещё не разбирает: старый путь.
     Old,
 }
@@ -67,10 +72,9 @@ enum Pointer {
     Release,
     Moved((f64, f64)),
     Wheel(Scroll),
-    Cancel,
 }
 
-/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21б, Т21в и дерева Т17в).
+/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21б, Т21в).
 fn old(pointer: Pointer, fx: &mut Fx<Mouse>) {
     // мост: Т21в
     fx.legacy("мышь", move |app| match pointer {
@@ -79,7 +83,6 @@ fn old(pointer: Pointer, fx: &mut Fx<Mouse>) {
         Pointer::Release => app.left_release(),
         Pointer::Moved(at) => app.cursor_moved(PhysicalPosition::new(at.0, at.1)),
         Pointer::Wheel(scroll) => app.wheel_event(scroll),
-        Pointer::Cancel => _ = app.cancel_tree_drag(),
     });
 }
 

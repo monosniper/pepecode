@@ -12,14 +12,17 @@ use crate::{
     editor::panes::msg::{Keys, PanesMsg, TabDragStep},
     editor::texts::msg::{On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
+    files::msg::FilesMsg,
     keymap::msg::{Gesture, KeymapMsg},
     lang::diag::msg::DiagMsg,
     lang::hints::msg::HintsMsg,
     lang::nav::msg::NavMsg,
+    layout::msg::LayoutMsg,
     lsp::language_servers::Places,
-    paint::{ModalSpot, Target, Zone},
+    paint::{HeadSpot, ModalSpot, Target, Zone},
     search::msg::SearchMsg,
     search::prompt::msg::PromptMsg,
+    vcs::msg::VcsMsg,
     viewers::msg::ViewersMsg,
 };
 
@@ -54,6 +57,7 @@ impl Dispatch for Mouse {
             Left::Modal(spot) => modal_press(spot, fx),
             Left::Answer(button) => answer(button, fx),
             Left::Sign(target) => sign_press(self, target, layers, cx, fx),
+            Left::Panel(target) => self.panel(target, layers, cx, fx),
             Left::Old => {}
         }
     }
@@ -80,6 +84,88 @@ impl Dispatch for Mouse {
     fn cancel_tab(&self, fx: &mut Fx<Mouse>) {
         fx.to(PanesMsg::DragTab(TabDragStep::Cancel));
     }
+
+    /// Строка 21: панель файлов (C29 шаги 5-7, 13); при открытом меню нажатие только закрывает
+    /// его (строка 9).
+    fn panel(&self, target: Target, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>) {
+        if layers.has(Layer::Menu) {
+            return;
+        }
+        match target {
+            Target::Row(row) if layers.has(Layer::PromptList) => hit_press(row, self.mods, fx),
+            Target::Row(row) => tree_row_press(row, self.mods, (self.window.x, self.window.y), fx),
+            // Меню встаёт под кнопкой.
+            Target::Head(spot @ HeadSpot::Add) => {
+                if let Some(button) = cx.measure.hits().find(target) {
+                    let rect = button.rect;
+                    let at = (
+                        f64::from(rect.left),
+                        f64::from(rect.top) + rect.height as f64,
+                    );
+                    head_press(spot, at, fx);
+                }
+            }
+            // Клавиши у спрятанного дерева `Panes` отдаёт редактору сам (`Fact::Laid`).
+            Target::Head(HeadSpot::Hide) => hide_panel(fx),
+            Target::Rail => panel_files(fx),
+            Target::Head(HeadSpot::Segment(0)) => close_listing(fx),
+            Target::Head(_) => review_list(fx),
+            _ => {}
+        }
+    }
+
+    /// Нажатые строки дерева идут за указателем в точку окна `at` (строка 31).
+    fn pull_tree(&self, at: (f64, f64), cx: &Cx, fx: &mut Fx<Mouse>) {
+        let hits = cx.measure.hits();
+        let over = match hits.pointer_hit(at).hot {
+            Target::Row(row) => Some(row),
+            _ => None,
+        };
+        let zone = hits.zone(at).unwrap_or(Zone::Pane);
+        let copy = Gesture::TreeCopy.held(self.mods);
+        fx.to(FilesMsg::Pull {
+            at,
+            over,
+            zone,
+            copy,
+        });
+    }
+
+    /// Протяжку строк дерева отменили.
+    fn cancel_tree(&self, fx: &mut Fx<Mouse>) {
+        fx.to(FilesMsg::CancelDrag);
+    }
+}
+
+/// Строка 21: строка дерева - клавиши дереву, нажатие `Files`.
+fn tree_row_press(row: usize, mods: Mods, at: (f64, f64), fx: &mut Fx<Mouse>) {
+    fx.to(PanesMsg::Focus(Keys::Tree));
+    fx.to(FilesMsg::Press { row, mods, at });
+}
+
+/// Строка 21: кнопка шапки панели (`at` - низ кнопки): меню "+".
+fn head_press(spot: HeadSpot, at: (f64, f64), fx: &mut Fx<Mouse>) {
+    fx.to(FilesMsg::Head { spot, at });
+}
+
+/// Строка 21: кнопка "спрятать панель".
+fn hide_panel(fx: &mut Fx<Mouse>) {
+    fx.to(LayoutMsg::FlipPanel);
+}
+
+/// Строка 21: полоска спрятанной панели - показать её, клавиши дереву (решает `Panes`).
+fn panel_files(fx: &mut Fx<Mouse>) {
+    fx.to(PanesMsg::PanelFiles);
+}
+
+/// Строка 21: сегмент "Файлы" шапки над списком найденного - снова дерево.
+fn close_listing(fx: &mut Fx<Mouse>) {
+    fx.to(PromptMsg::CloseListing);
+}
+
+/// Строка 21: сегмент изменённых файлов просмотра ветки (без просмотра `Vcs` ничего не делает).
+fn review_list(fx: &mut Fx<Mouse>) {
+    fx.to(VcsMsg::Review { list: true });
 }
 
 /// Строки 1 и 9: нажатие мимо строки ввода и её списков (что закрыть - решает `Prompt`), мимо

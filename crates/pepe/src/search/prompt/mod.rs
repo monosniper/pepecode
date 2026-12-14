@@ -405,9 +405,15 @@ mod tests {
         press(&mut app, "Alt+C");
         press_ru(&mut app, "Alt+ц");
         press(&mut app, "Alt+R");
-        assert_eq!(app.parts.search.switches(), [true, true, true]);
+        assert_eq!(
+            crate::app::tests::search(&app).switches(),
+            [true, true, true]
+        );
         press(&mut app, "Alt+C");
-        assert_eq!(app.parts.search.switches(), [false, true, true]);
+        assert_eq!(
+            crate::app::tests::search(&app).switches(),
+            [false, true, true]
+        );
         assert_eq!(app.parts.prompt.line().unwrap().field.text, "");
         press(&mut app, "Ctrl+R");
         assert!(app.parts.prompt.line().unwrap().on_replace);

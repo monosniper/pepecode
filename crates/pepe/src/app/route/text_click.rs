@@ -113,7 +113,11 @@ impl App {
             Zone::Other if other_tabs => WheelTarget::Nothing,
             Zone::Bar | Zone::Rail => WheelTarget::Nothing,
             Zone::Float if self.parts.prompt.branch_popup() => WheelTarget::Hits,
-            _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
+            _ if crate::session::welcome::is_welcome(
+                crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                &self.parts.panes,
+            ) =>
+            {
                 WheelTarget::Nothing
             }
             Zone::Pane if picture => WheelTarget::Picture,
@@ -171,7 +175,16 @@ impl App {
                 let wheel = self.wheel(delta, phase);
                 self.send(crate::search::prompt::msg::PromptMsg::WheelHits(wheel));
             }
-            WheelTarget::Panel => self.scroll_tree(delta, phase),
+            // Путь пальцев над деревом - в его строках, а не в строках кода.
+            WheelTarget::Panel => {
+                let scale = screen(&self.surface).map_or(1.0, |at| derive::scale(&self.parts, at));
+                let unit = paint::row_height(scale) as f64;
+                let wheel = crate::editor::scroll::wheel_of(delta, phase, unit);
+                match self.parts.prompt.listing() {
+                    true => self.send(crate::search::prompt::msg::PromptMsg::WheelHits(wheel)),
+                    false => self.send(crate::files::msg::FilesMsg::Wheel(wheel)),
+                }
+            }
             WheelTarget::Tabs => {
                 let wheel = self.wheel(delta, phase);
                 self.send(PanesMsg::ScrollTabs(wheel));

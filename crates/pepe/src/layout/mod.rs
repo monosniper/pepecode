@@ -123,6 +123,7 @@ impl Component for Layout {
                 let hidden = (self.split.panel == 0.0).then_some(b"hidden\n".to_vec());
                 fx.answer(asker, PartAnswer::Part(hidden.unwrap_or_default()));
             }
+            LayoutMsg::Answered(..) => {}
         }
     }
 

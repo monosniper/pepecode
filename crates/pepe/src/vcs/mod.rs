@@ -303,8 +303,12 @@ pub(crate) struct Vcs {
 
 impl Vcs {
     /// Окно открыто просмотром `base` с подписью `label`.
-    pub(crate) fn start(&mut self, base: Option<String>, label: Option<String>) {
-        (self.base, self.label) = (base, label);
+    pub(crate) fn started(base: Option<String>, label: Option<String>) -> Self {
+        Vcs {
+            base,
+            label,
+            ..Vcs::default()
+        }
     }
 
     /// Ответы, которые ждут свежего с прошлого раза, при панике остаются; переходное - нет.
@@ -315,11 +319,6 @@ impl Vcs {
         self.needing = Pending::default();
         self.asking = Pending::default();
         (self.prompt, self.typed) = (None, Default::default());
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_blaming(&mut self, blaming: bool) {
-        self.blaming = blaming;
     }
 
     /// Номер нынешнего вопроса о состояниях файлов.

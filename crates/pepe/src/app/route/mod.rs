@@ -2,7 +2,6 @@
 //! целиком касается одного компонента, обрабатывается под его границей паник.
 
 mod edit;
-mod file_moves;
 mod grep;
 mod hints;
 mod keys;
@@ -11,7 +10,6 @@ mod setup;
 mod status;
 mod tabs;
 mod text_click;
-mod tree;
 
 use super::{App, ChromeEvent, ProjectEvent};
 use crate::chrome::notice::msg::NoticeMsg;
@@ -22,7 +20,8 @@ impl App {
     pub(crate) fn on_project(&mut self, event: ProjectEvent) {
         match event {
             ProjectEvent::Chosen(chosen) => {
-                let open = self.parts.files.has_project();
+                let open = crate::app::component::Has::<crate::files::Files>::part(&self.parts)
+                    .has_project();
                 self.project(SessionMsg::Chosen { chosen, open });
             }
         }

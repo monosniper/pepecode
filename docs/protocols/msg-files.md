@@ -20,12 +20,13 @@
 | `Listing` | `bool` (список поиска в панели показан) | Prompt | C17, C31 |
 | `MarkAll` | - | Keymap (`EditSelectAll` в слое `Tree`) | C26 |
 | `OpenProject` | `PathBuf` | Session, цикл (запуск) | C19 (заявка Г1) |
+| `Watch` | `Watcher` (слежка за диском, запущенная при открытии окна) | цикл (окно открыто) | C37 |
 | `Keep` | `asker: Asker<Files>` (ответ `PartAnswer::Part(Vec<u8>)`) | Session | C20 (заявка Г1) |
 | `Resume` | `dirs: Vec<PathBuf>, hidden: bool` | Session | C20 (заявка Г1) |
 | `Answered` | `Ticket, Answer` (`Clipped(bool)` - FileOps; `Copied`/`Refused` - Board) | генерирует `components!` | C24, C33 |
 
 Ответы `Files` (по `Asker<Files>`): `PartAnswer::Part(Vec<u8>)`.
 Факты `Files`: `ProjectClosing`, `ProjectOpened(PathBuf)` (3.11; C19 Г1); повтор после своего сброса - `ProjectOpened` всем (3.10).
-Слушает: `Opened`/`Closed`/`Moved`/`Resynced` (копия открытых путей для слежки), `DiskChanged`, `Focused` и `Resync` (от `Vcs`, C18: перечитать корень и раскрытые), `Configured`, `Reset`; срок - прокрутка дерева при протяжке строк.
+Слушает: `Opened`/`Closed`/`Moved`/`Resynced` (копия открытых путей для слежки и для `unwatch` свёрнутых каталогов), `Frame` (доезд прокрутки дерева), `DiskChanged`, `Focused` и `Resync` (от `Vcs`, C18: перечитать корень и раскрытые), `Configured`, `Reset`; срок - прокрутка дерева при протяжке строк.
 Адресаты (К14): Texts (`Open`), FileOps (`Ask*`, `Clip`, `Paste`, `Undo`, `Transfer`, `Clipped`), Layout (`ShowPanel`, `FlipPanel`), Prompt (`CloseListing`) - 4; службы: Busy, Notice, Popup, Board.
 Меню дерева - меню действий (C24): `PopupMsg::Offer`, выбор приходит как `Step` через `Keymap`. Фокус клавиш, Alt+1 и кнопка "спрятать панель" - `PanesMsg::Focus` и `LayoutMsg::FlipPanel` от `Keymap`/`Mouse` (C29 шаги 6, 13).

@@ -5,7 +5,77 @@ use pepe_ui::keys::{Act, Context, KeyName, Mods};
 use super::super::{EDITS, Keymap, VIEWER, found, listed, msg::Press, old};
 use super::{hit, notice};
 use crate::app::{Cx, Fx, Layer, Layers};
-use crate::{files::msg::FilesMsg, text::Text, viewers::msg::ViewersMsg};
+use crate::{
+    editor::panes::msg::{Keys, PanesMsg},
+    editor::texts::msg::{Exchange, TextsMsg},
+    files::msg::FilesMsg,
+    text::Text,
+    viewers::msg::ViewersMsg,
+};
+
+/// Правка в дереве: при списке найденного и вырезание с Shift - отказ.
+const FILE_EDITS: [Act; 6] = [
+    Act::EditSelectAll,
+    Act::EditCopy,
+    Act::EditCut,
+    Act::EditPaste,
+    Act::EditUndo,
+    Act::EditRedo,
+];
+
+/// Действия дерева (`TreeAct`, C29 шаг 12): шаг по строкам, раскрытие, открытие, действия с
+/// файлами и путями.
+const TREE: [Act; 24] = [
+    Act::ListUp,
+    Act::ListDown,
+    Act::ListPageUp,
+    Act::ListPageDown,
+    Act::ListFirst,
+    Act::ListLast,
+    Act::ListAccept,
+    Act::ListExtendUp,
+    Act::ListExtendDown,
+    Act::TreeCollapse,
+    Act::TreeExpand,
+    Act::ListOpenAside,
+    Act::TreeNewFile,
+    Act::TreeNewFolder,
+    Act::TreeRename,
+    Act::TreeDelete,
+    Act::EditCut,
+    Act::EditCopy,
+    Act::EditPaste,
+    Act::EditUndo,
+    Act::EditRedo,
+    Act::PathCopy,
+    Act::PathCopyFromRoot,
+    Act::PathCopyName,
+];
+
+fn tree_step(act: Act, fx: &mut Fx<Keymap>) -> bool {
+    fx.to(FilesMsg::Step(act));
+
+    true
+}
+
+fn mark_all(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(FilesMsg::MarkAll);
+
+    true
+}
+
+/// Esc в дереве: клавиши редактору.
+fn leave_tree(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(PanesMsg::Focus(Keys::Editor));
+
+    true
+}
+
+fn copy_text(fx: &mut Fx<Keymap>) -> bool {
+    fx.to(TextsMsg::Exchange(Exchange::Copy));
+
+    true
+}
 
 impl super::ScreenRows for Keymap {
     fn setup(&self, press: &Press, below: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
@@ -33,34 +103,21 @@ impl super::ScreenRows for Keymap {
         }
     }
 
-    fn tree(
-        &self,
-        press: &Press,
-        below: Layers,
-        layers: Layers,
-        cx: &Cx,
-        fx: &mut Fx<Keymap>,
-    ) -> bool {
-        use Act::{EditCopy, EditCut, EditPaste, EditRedo, EditUndo};
-        use Act::{PathCopy, PathCopyFromRoot, PathCopyName};
-        use Act::{TreeDelete, TreeNewFile, TreeNewFolder, TreeRename};
+    fn tree(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {
+        let (listing, shift) = (layers.has(Layer::PromptList), press.held(Mods::SHIFT));
         match press.act {
-            Some(act) if layers.has(Layer::PromptList) && listed(act) => hit(act, fx),
-            // С Shift копия - о тексте вкладки, вырезание - отказ (старый путь).
-            Some(
-                act @ (TreeNewFile | TreeNewFolder | TreeRename | TreeDelete | EditUndo | EditRedo
-                | EditCopy | EditCut | EditPaste | PathCopy | PathCopyFromRoot
-                | PathCopyName),
-            ) if !layers.has(Layer::PromptList)
-                && !(matches!(act, EditCopy | EditCut) && press.held(Mods::SHIFT)) =>
-            {
-                // Удержание Delete не считается вторым нажатием.
-                if !(press.repeat && act == TreeDelete) {
-                    fx.to(FilesMsg::Step(act));
-                }
-                true
+            Some(act) if listing && listed(act) => hit(act, fx),
+            // Копия с Shift и при списке найденного - о тексте вкладки, как без панели.
+            Some(Act::EditCopy) if shift || listing => copy_text(fx),
+            Some(act) if FILE_EDITS.contains(&act) && (listing || shift && act == Act::EditCut) => {
+                notice(Text::EditInFiles, fx)
             }
-            Some(_) => old(Some(Layer::Tree), press, below, fx),
+            Some(Act::EditSelectAll) => mark_all(fx),
+            Some(Act::CommonCancel) if !listing => leave_tree(fx),
+            // Удержание Delete не считается вторым нажатием.
+            Some(Act::TreeDelete) if press.repeat => true,
+            Some(act) if !listing && TREE.contains(&act) => tree_step(act, fx),
+            Some(_) => true,
             None => under(press, Text::EditInFiles, &[], cx, fx).unwrap_or(true),
         }
     }

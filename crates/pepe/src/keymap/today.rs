@@ -258,7 +258,9 @@ mod tests {
 
     fn tree(fixture: &Fixture) -> App {
         let mut app = project(fixture);
-        app.focus(true);
+        app.send(crate::editor::panes::msg::PanesMsg::Focus(
+            crate::editor::panes::msg::Keys::Tree,
+        ));
 
         app
     }

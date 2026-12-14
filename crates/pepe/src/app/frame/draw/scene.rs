@@ -27,7 +27,10 @@ impl App {
         let bar = self.bar(now);
         let drop_zone = self.drop_zone(screen);
         let branch_view = self.parts.prompt.branch_popup().then(|| {
-            let (project, branch) = crate::session::heading(&self.parts.files, &self.parts.review);
+            let (project, branch) = crate::session::heading(
+                crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts),
+            );
             let heading = paint::Heading {
                 project: &project,
                 branch: &branch,
@@ -37,7 +40,10 @@ impl App {
 
             (left, derive::branch_lines(&self.parts))
         });
-        let (drop_row, tree_ghost) = (self.parts.files.drop_row(), self.parts.files.tree_ghost());
+        let (drop_row, tree_ghost) = (
+            (crate::app::component::Has::<crate::files::Files>::part(&self.parts)).drop_row(),
+            (crate::app::component::Has::<crate::files::Files>::part(&self.parts)).tree_ghost(),
+        );
         let (other_parts, other) = self.other_scene(screen);
         let len = self.parts.panes.len();
         let right = self.parts.panes.sides().right(self.parts.panes.active());
@@ -48,7 +54,10 @@ impl App {
         let (grip, grip_tip) = self.grip();
         let (status, welcome) = (
             self.status_line(),
-            crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes),
+            crate::session::welcome::is_welcome(
+                crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                &self.parts.panes,
+            ),
         );
         let status_input = self
             .parts
@@ -57,10 +66,12 @@ impl App {
             .is_some();
         let setup = self.setup_scene();
         let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
-        let steps = (self.parts.review.viewing()).map(|step| (step, busy.steps(step)));
+        let steps = ((crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts)).viewing())
+            .map(|step| (step, busy.steps(step)));
         let (head, authors, pdf_frame) = (
             crate::frame::derive::panel_head(&self.parts),
-            self.parts.review.authors(self.parts.texts.shown()),
+            (crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts))
+                .authors(self.parts.texts.shown()),
             {
                 let area = layout(&self.parts, screen).pane;
                 let cell = self.painter.cell_width(scale_now);
@@ -74,7 +85,10 @@ impl App {
 
             Some((path.to_owned(), frame, std::time::Instant::now() + left))
         });
-        let heading = crate::session::heading(&self.parts.files, &self.parts.review);
+        let heading = crate::session::heading(
+            crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+            crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts),
+        );
         // Подсказка о слове и ошибка под указателем встают под начало слова.
         let word =
             crate::app::component::Has::<crate::lang::hints::Hints>::part(&self.parts).hint_word();
@@ -99,10 +113,13 @@ impl App {
             self.parts.prompt.grepping(),
             self.parts.prompt.listing_modal(),
         );
-        let from = (self.parts.search.grep().peek.as_ref())
-            .filter(|_| grepping)
-            .and_then(|peek| peek.from.as_ref())
-            .and_then(|path| self.parts.panes.index_of(path));
+        let from = ((crate::app::component::Has::<crate::search::Search>::part(&self.parts))
+            .grep()
+            .peek
+            .as_ref())
+        .filter(|_| grepping)
+        .and_then(|peek| peek.from.as_ref())
+        .and_then(|path| self.parts.panes.index_of(path));
         let counter = derive::find_counter(&self.parts);
         // Оформление показанной вкладки и вкладки под окошком поиска по проекту.
         let shown_decor =
@@ -120,7 +137,9 @@ impl App {
         }
         .map(|editor| editor.buffer().path().to_owned());
         let (viewers, disk) = (&self.parts.viewers, &self.parts.disk);
-        let root = self.parts.files.tree().root();
+        let root = (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+            .tree()
+            .root();
         let behind = behind_path.as_deref();
         let notice = behind.and_then(|path| view::notice(viewers, path, disk.bytes(path)));
         let pill = behind.and_then(|path| view::info_pill(viewers, path, disk.bytes(path)));
@@ -213,7 +232,14 @@ impl App {
                 decor: self.decor(&self.parts.texts[&self.parts.panes[*index]]),
                 notice: view::notice(viewers, &path, bytes),
                 pill: view::info_pill(viewers, &path, bytes),
-                bar: view::bar_texts(viewers, &path, self.parts.files.tree().root(), bytes),
+                bar: view::bar_texts(
+                    viewers,
+                    &path,
+                    (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                        .tree()
+                        .root(),
+                    bytes,
+                ),
                 crumbs: derive::crumbs(&self.parts, *index),
                 bytes,
                 frame,
@@ -237,7 +263,13 @@ impl App {
                 .and_then(|at| derive::left_pane_width(&self.parts, at))
                 .map(|width| (format!("{width} px"), t(Text::SplitEven).to_owned())),
             Some((false, paint::BorderDrag::Drag)) => Some((
-                format!("{} px", self.parts.layout.split().panel.round()),
+                format!(
+                    "{} px",
+                    (crate::app::component::Has::<crate::layout::Layout>::part(&self.parts))
+                        .split()
+                        .panel
+                        .round()
+                ),
                 Phrase::SplitTo(PANEL_WIDTH).to_string(),
             )),
             _ => None,
@@ -262,7 +294,11 @@ impl App {
     fn dialogs(&mut self) -> (Option<modal::View>, Option<modal::View>) {
         let question =
             (self.parts.disk.question()).map(|question| question.view(self.parts.disk.answer_at()));
-        let window_modal = (self.parts.popup).modal_view(self.parts.files.tree().root());
+        let window_modal = (self.parts.popup).modal_view(
+            (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                .tree()
+                .root(),
+        );
         if window_modal.is_none() && question.is_none() {
             self.parts.popup.dialog_drawn((0.0, 0.0));
         }

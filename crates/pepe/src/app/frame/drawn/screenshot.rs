@@ -35,7 +35,7 @@ const UNFOLDED: [&str; 5] = [
 fn settle(app: &mut App, events: &Receiver<Event>, dirs: &[PathBuf]) {
     let deadline = Instant::now() + Duration::from_secs(60);
     let tree_ready = |app: &App| {
-        let nodes = app.parts.files.tree().nodes();
+        let nodes = crate::app::tests::files(app).tree().nodes();
         (dirs.iter()).all(|dir| nodes.iter().any(|node| node.path.parent() == Some(dir)))
     };
     let colored = |app: &App| {
@@ -83,8 +83,7 @@ fn screenshot() {
         maximized: false,
     });
     // Проект без сеанса, недавних, git и серверов: только дерево и вкладки.
-    app.parts.files.open_project(root.clone());
-    app.show_panel();
+    crate::app::tests::open_project(&mut app, root.clone());
     let dirs: Vec<PathBuf> = UNFOLDED.iter().map(|dir| root.join(dir)).collect();
     let resume = FilesMsg::Resume {
         dirs: dirs.clone(),

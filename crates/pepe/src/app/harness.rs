@@ -766,7 +766,13 @@ mod bench {
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
-                app: App::new(settings, file, Some(state.to_path_buf()), proxy, false),
+                app: App::new(
+                    settings,
+                    file,
+                    Some(state.to_path_buf()),
+                    proxy,
+                    (None, None),
+                ),
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
@@ -807,11 +813,9 @@ mod bench {
             if let Some(path) = tree {
                 let path = harness.path(&path);
                 harness.event(None, |app| {
-                    let nodes = app.parts.files.tree().nodes();
-                    if let Some(row) = nodes.iter().position(|node| node.path == path) {
-                        app.parts.files.select(row);
-                    }
-                    app.focus(true);
+                    app.send(crate::files::msg::FilesMsg::Choose(vec![path]));
+                    let keys = crate::editor::panes::msg::Keys::Tree;
+                    app.send(crate::editor::panes::msg::PanesMsg::Focus(keys));
                 });
             }
             let rig = harness.rig.as_mut().expect("прогон");

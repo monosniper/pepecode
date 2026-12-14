@@ -1,14 +1,11 @@
 //! Старый путь строк таблицы клавиш (`keymap/dispatch.rs`): слои, чьи владельцы ещё без
 //! сообщений.
 
-use crate::chrome::notice::msg::NoticeMsg;
-use pepe_ui::keys::{Act, Mods};
+use pepe_ui::keys::Act;
 
 use crate::{
     app::{App, Layer, Layers},
-    editor::texts::msg::{Exchange, TextsMsg},
     keymap::msg::{KeymapMsg, Press},
-    text::{Text, t},
 };
 
 impl App {
@@ -21,8 +18,6 @@ impl App {
             Some(Layer::Setup) => self.setup_key(&press),
             // мост: Т14в
             Some(Layer::Welcome) => self.welcome_key(&press),
-            // мост: Т17в
-            Some(Layer::Tree) => self.tree_edit(&press) || self.browse(&press),
             Some(_) => true,
         };
         if !taken {
@@ -40,35 +35,6 @@ impl App {
             // мост: Т15в
             Some(Act::SettingsOpen) => self.setup_shortcut(false),
             Some(Act::SettingsConnections) => self.setup_shortcut(true),
-            // мост: Т17в
-            Some(Act::PanelFiles) => self.toggle_panel(),
-            _ => {}
-        }
-
-        true
-    }
-
-    /// Правка в панели файлов: Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+Z, Ctrl+Y - о файлах дерева; при
-    /// списке найденного и с Shift (кроме копирования) - отказ. `false` - нажатие не о правке.
-    fn tree_edit(&mut self, press: &Press) -> bool {
-        let (shift, listing) = (press.held(Mods::SHIFT), self.parts.prompt.listing());
-        let act = match press.act {
-            Some(act @ (Act::EditSelectAll | Act::EditCopy | Act::EditCut | Act::EditPaste)) => act,
-            Some(act @ (Act::EditUndo | Act::EditRedo)) => act,
-            _ => return false,
-        };
-        match act {
-            // Копия с Shift и при списке найденного - о тексте вкладки, как без панели.
-            Act::EditCopy if shift || listing => self.send(TextsMsg::Exchange(Exchange::Copy)),
-            _ if listing || shift && act == Act::EditCut => {
-                self.send(NoticeMsg::Show(t(Text::EditInFiles).into()));
-            }
-            Act::EditSelectAll => {
-                self.parts.files.mark_all();
-                self.redraw();
-            }
-            // Копия, вырезание, вставка, отмена и повтор без списка найденного - у `Files`
-            // (`FilesMsg::Step`).
             _ => {}
         }
 
