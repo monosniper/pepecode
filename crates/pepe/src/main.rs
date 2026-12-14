@@ -20,9 +20,9 @@ mod lsp;
 #[cfg(feature = "measure")]
 mod measure;
 mod platform;
-mod project;
 mod scenarios;
 mod search;
+mod session;
 mod vcs;
 mod viewers;
 

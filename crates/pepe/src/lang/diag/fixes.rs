@@ -131,6 +131,7 @@ impl Diag {
             tall: false,
             places: None,
             filter: None,
+            completing: None,
         };
         let (ticket, asker) = fx.ask::<crate::chrome::popup::Popup>();
         fx.to(PopupMsg::Show { menu, items, asker });

@@ -7,7 +7,7 @@ use crate::{
     files::msg::FilesMsg,
     paint::WelcomeSpot,
     paint::{Sheet, Target, Zone},
-    project::welcome::Project,
+    session::msg::SessionMsg,
 };
 
 impl App {
@@ -64,12 +64,12 @@ impl App {
                 }
             }),
             Zone::Pane
-                if crate::project::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
+                if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) =>
             {
                 if let Target::Welcome(WelcomeSpot::Recent(index) | WelcomeSpot::Forget(index)) =
                     hovered
                 {
-                    self.send(Project::RecentMenu { index, at: window });
+                    self.send(SessionMsg::RecentMenu { index, at: window });
                 }
             }
             Zone::Pane if !self.parts.setup.setup_shown() => {

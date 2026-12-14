@@ -57,7 +57,7 @@ struct ReadOnlyOwners<'a> {
     tip: Option<crate::lang::diag::problems::Tip>,
     file_ops: &'a crate::files::file_ops::FileOps,
     disk: &'a crate::files::disk::Disk,
-    session: &'a crate::project::session::Session,
+    session: &'a crate::session::state::Session,
     prompt: &'a crate::search::prompt::Prompt,
     search: &'a crate::search::Search,
     files: &'a crate::files::Files,

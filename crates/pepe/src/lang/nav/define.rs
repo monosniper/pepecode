@@ -317,6 +317,7 @@ impl Nav {
             over_window: false,
             tall: false,
             filter: (method == Places::References).then_some(self.usages_hidden),
+            completing: None,
             places: Some((method, name.clone())),
         };
         let (ticket, asker) = fx.ask::<Popup>();

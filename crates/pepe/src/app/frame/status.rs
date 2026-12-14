@@ -128,8 +128,9 @@ impl App {
     /// Язык показанной вкладки с её сервером и есть ли сервер.
     fn language_item(&self) -> Option<(String, bool)> {
         let language = crate::frame::derive::language(&self.parts, self.parts.panes.active())?;
-        let server = (self.parts.lsp.ready_command(language.module()))
-            .and_then(|command| server_name(command));
+        let servers = Has::<crate::lsp::language_servers::Servers>::part(&self.parts);
+        let server =
+            (servers.ready_command(language.module())).and_then(|command| server_name(command));
         let served = server.is_some();
         let item = match server {
             Some(server) => format!("{} · {server}", language.title()),

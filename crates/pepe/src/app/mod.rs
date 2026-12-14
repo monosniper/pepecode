@@ -17,7 +17,7 @@ mod state;
 
 use component::command;
 pub(crate) use component::{Component, Cx, Fx, Silent, clock, screen};
-pub(crate) use effect::{Effect, Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
+pub(crate) use effect::{Fact, InputKind, Keep, Layer, Layers, PaintOp, Reply, WindowOp};
 pub(crate) use measure::Place;
 use parts::Kit;
 pub(crate) use parts::{Answer, Msg, Part, Parts};
@@ -40,11 +40,8 @@ use winit::{
 use crate::editor::pointer::msg::Button;
 use crate::text::{Text, t};
 use crate::{
-    config::settings,
-    files::disk::msg::DiskMsg,
-    infra::proxy::EventLoopClosed,
-    keymap::pressed::Pressed,
-    project::{self, session},
+    config::settings, files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed,
+    keymap::pressed::Pressed, session,
 };
 
 impl App {
@@ -55,7 +52,7 @@ impl App {
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
-        let attributes = session::kept_window(attributes);
+        let attributes = session::state::kept_window(attributes);
         let window = event_loop.create_window(attributes)?;
         window.set_cursor(CursorIcon::Text);
         // Файлы меняют и другие программы: ядро сообщает `Disk` об изменениях каталогов проекта.
@@ -186,7 +183,6 @@ impl App {
     }
 
     fn on_user_event(&mut self, event: Event) {
-        self.parts.session.touch();
         match event {
             Event::Project(event) => self.on_project(event),
             Event::Chrome(event) => self.on_chrome(event),
@@ -213,16 +209,12 @@ impl App {
     }
 
     fn on_about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.keep(session::SaveTiming::Later);
         // Цикл спит до ближайшего срока компонентов.
         let wake = self.deadlines(Instant::now());
         event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 
     fn on_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        if event != WindowEvent::RedrawRequested {
-            self.parts.session.touch();
-        }
         match event {
             WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
@@ -311,7 +303,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             }
         }
         // Запуск без пути открывает проект, с которым работали последним.
-        None => (project::last(), None),
+        None => (session::last(), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
     let (settings, problems) = settings::load();
@@ -323,6 +315,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
     let mut app = App::new(
         settings,
         settings::path(),
+        crate::platform::state(),
         Proxy::new(move |event| proxy.send_event(event).map_err(|_| EventLoopClosed)),
         base.is_some(),
     );
@@ -338,7 +331,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         app.proxy
             .map(|value| Event::Chrome(ChromeEvent::ThreadPanicked(value))),
     );
-    app.project(crate::project::welcome::Project::Recall);
+    app.project(crate::session::msg::SessionMsg::Recall);
     if let Some(path) = file {
         let how = crate::editor::texts::msg::How::default();
         app.send(crate::editor::texts::msg::TextsMsg::Open {
@@ -390,6 +383,28 @@ pub(crate) mod tests {
         component::Has::<crate::editor::board::Board>::part(&app.parts).text()
     }
 
+    impl App {
+        /// Команда показанному тексту, как от клавиши: отложенное закрытие окна отменяется; при
+        /// окошке поиска по проекту - тексту в области предпросмотра.
+        pub(crate) fn edit_shown(
+            &mut self,
+            command: pepe_core::Command,
+            scroll: crate::editor::texts::msg::ScrollAfter,
+        ) {
+            use crate::editor::texts::msg::{On, TextsMsg};
+            self.acted();
+            let on = match self.parts.prompt.grepping() {
+                true => On::Peek,
+                false => On::Shown,
+            };
+            self.send(TextsMsg::Apply {
+                on,
+                command,
+                scroll,
+            });
+        }
+    }
+
     /// Проект с корнем `root` открыт, как после выбора папки.
     pub(crate) fn open_project(app: &mut App, root: std::path::PathBuf) {
         app.within(
@@ -413,12 +428,12 @@ pub(crate) mod tests {
         let (sender, events) = std::sync::mpsc::channel();
         let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
 
-        // Файл настроек теста: записи идут во временный каталог, не в настройки пользователя.
-        let file = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
-        let file = Some(file.join("settings.conf"));
+        // Настройки и состояние теста - во временном каталоге, не у пользователя.
+        let dir = std::env::temp_dir().join(format!("pepe-headless-{}", std::process::id()));
+        let (file, state) = (Some(dir.join("settings.conf")), Some(dir.join("state")));
 
         (
-            App::new(settings::Settings::default(), file, proxy, false),
+            App::new(settings::Settings::default(), file, state, proxy, false),
             events,
         )
     }
@@ -687,7 +702,9 @@ pub(crate) mod tests {
                 tree.selected(),
                 tree.marked().len()
             );
-            let busy = self.parts.busy.shown().map(|(work, _)| format!("{work:?}"));
+            let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts)
+                .shown()
+                .map(|(work, _)| format!("{work:?}"));
             let zoom = (
                 self.parts.layout.split().zoom,
                 self.parts.config.settings().code_size(),

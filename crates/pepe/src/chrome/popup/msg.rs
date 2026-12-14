@@ -107,9 +107,29 @@ pub(crate) struct MenuView {
     pub(crate) places: Option<(Places, String)>,
     /// Скрытые виды мест использования битами (`Some` - в шапке их переключатели).
     pub(crate) filter: Option<u8>,
+    /// Список дополнения: слой `Completion`, свои клавиши, набранное и сводка в шапке.
+    pub(crate) completing: Option<Typing>,
+}
+
+/// Список дополнения: набранное начало слова (его буквы отмечены в строках) и сводка вариантов
+/// по видам в шапке.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Typing {
+    pub(crate) typed: String,
+    pub(crate) summary: String,
 }
 
 impl MenuView {
+    /// Список дополнения у места `at` показанного текста: набранное `typed`, сводка `summary`.
+    pub(crate) fn completion(at: Cursor, typed: String, summary: String) -> Self {
+        Self {
+            at: Anchor::Text(at),
+            over_window: false,
+            completing: Some(Typing { typed, summary }),
+            ..Self::window((0.0, 0.0))
+        }
+    }
+
     /// Меню у точки окна `at` поверх панели и вкладок.
     pub(crate) fn window(at: (f64, f64)) -> Self {
         Self {
@@ -118,6 +138,7 @@ impl MenuView {
             tall: false,
             places: None,
             filter: None,
+            completing: None,
         }
     }
 }

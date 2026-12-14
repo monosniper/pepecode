@@ -21,6 +21,7 @@ use crate::chrome::popup::{
     Popup,
     msg::{PopupAnswer, PopupMsg},
 };
+use crate::chrome::setup::settings_dialog::RowAction;
 use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
@@ -319,9 +320,15 @@ impl Need {
         }
     }
 
-    /// Строка `row` итога проверки: в буфер обмена - найденный путь или команда установки.
-    fn copy_row(&mut self, row: usize, fx: &mut Fx<Self>) {
-        let Some(need) = self.needs.as_ref().and_then(|needs| needs.get(row)) else {
+    /// Строка `row` раздела "Окружение" нажата: "Проверить снова" - проверка заново, строка
+    /// нужного - в буфер обмена найденный путь или команда установки (issues И9).
+    fn row(&mut self, row: usize, cx: &Cx, fx: &mut Fx<Self>) {
+        let need = match self.rows().get(row).map(|field| field.act) {
+            Some(RowAction::Survey) => return self.survey(cx, fx),
+            Some(RowAction::Copy(need)) => need,
+            _ => return,
+        };
+        let Some(need) = self.needs.as_ref().and_then(|needs| needs.get(need)) else {
             return;
         };
         let text = match &need.found {
@@ -389,7 +396,7 @@ impl Component for Need {
             }
             NeedMsg::Survey => self.survey(cx, fx),
             NeedMsg::Surveyed(needs) => self.survey_done(needs, cx, fx),
-            NeedMsg::Row { row } => self.copy_row(row, fx),
+            NeedMsg::Row { row } => self.row(row, cx, fx),
             NeedMsg::Installed { ticket, installed } => self.finished(ticket, installed, cx, fx),
             NeedMsg::Answered(ticket, Answer::Board(said)) => self.copied(ticket, *said, fx),
             NeedMsg::Answered(ticket, said) => self.answered(ticket, said, cx, fx),

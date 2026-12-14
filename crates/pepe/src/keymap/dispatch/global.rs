@@ -8,9 +8,9 @@ use crate::{
     config::msg::ConfigMsg,
     editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
     guard::msg::GuardMsg,
-    project::welcome::Project,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::PromptKind,
+    session::msg::SessionMsg,
     vcs::msg::VcsMsg,
     viewers::msg::ViewersMsg,
 };
@@ -115,7 +115,7 @@ fn save(fx: &mut Fx<Keymap>) -> bool {
 }
 
 fn choose(fx: &mut Fx<Keymap>) -> bool {
-    fx.to(Project::Choose);
+    fx.to(SessionMsg::Choose);
 
     true
 }

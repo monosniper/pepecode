@@ -4,10 +4,7 @@
 use pepe_ui::keys::{Act, KeyName};
 
 use super::{FEW, Kind, Menu};
-use crate::{
-    chrome::popup::{Popup, msg::MenuKey},
-    lang::hints::completion::{Pick, pick},
-};
+use crate::chrome::popup::{Popup, msg::MenuKey};
 
 /// Что делать после клавиши в открытом списке.
 #[derive(Debug, PartialEq)]
@@ -40,6 +37,9 @@ impl Popup {
             held,
             shift,
         } = pressed;
+        if menu.completing() {
+            return completion(menu, act);
+        }
         // Цифра в списке использований переключает вид мест, а не набирается.
         let digit = match stroke.map(|stroke| stroke.key) {
             Some(KeyName::Digit(digit @ 1..)) if act == Some(Act::UsagesFilter) => {
@@ -78,46 +78,6 @@ impl Popup {
             _ => MenuStep::Close,
         }
     }
-
-    /// Клавиша при открытом списке дополнения: действие `act`, набранное слово `word`, нажат
-    /// только модификатор `modifier`. `None` - список не дополнения.
-    pub(crate) fn completion_key(
-        &mut self,
-        act: Option<Act>,
-        word: Option<&str>,
-        modifier: bool,
-    ) -> Option<Pick> {
-        let menu = self.menu.as_mut()?;
-        let Kind::Completion(completing) = &menu.kind else {
-            return None;
-        };
-        let count = completing.items.len();
-        let moved = crate::editor::keys::pick(act, menu.picked, (count, FEW), false, |_| false);
-        let step = moved.map_or_else(|| pick(act, word, modifier), Pick::Step);
-        if let Pick::Step(picked) = step {
-            menu.picked = picked;
-            menu.scroll.show(picked, FEW);
-        }
-
-        Some(step)
-    }
-
-    /// Варианты открытого списка дополнения файла `file` на строке `line` - для сужения по
-    /// набранному, пока нет ответа сервера; список их больше не держит.
-    pub(crate) fn take_completion_items(
-        &mut self,
-        file: &std::path::Path,
-        line: usize,
-    ) -> Vec<crate::lang::hints::completion::Item> {
-        match self.menu.as_mut().map(|menu| &mut menu.kind) {
-            Some(Kind::Completion(completing))
-                if completing.file == file && completing.line == line =>
-            {
-                std::mem::take(&mut completing.items)
-            }
-            _ => Vec::new(),
-        }
-    }
 }
 
 impl Popup {
@@ -145,6 +105,21 @@ impl Popup {
         if let Some(menu) = &mut self.menu {
             menu.picked = row;
         }
+    }
+}
+
+/// Клавиша `act` списка дополнения (C12 шаг 7): шаг по строкам, Tab - выбор; остальные его
+/// снимают (набор слова и Backspace до него не доходят - их берёт текст).
+fn completion(menu: &mut Menu, act: Option<Act>) -> MenuStep {
+    let moved = crate::editor::keys::pick(act, menu.picked, (menu.count(), FEW), false, |_| false);
+    match moved {
+        Some(picked) => {
+            menu.picked = picked;
+            menu.scroll.show(picked, FEW);
+            MenuStep::Redraw
+        }
+        None if act == Some(Act::CompletionInsert) => MenuStep::Choose(false),
+        None => MenuStep::Close,
     }
 }
 

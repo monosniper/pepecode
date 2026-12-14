@@ -375,7 +375,8 @@ mod tests {
         assert!(title(&app).is_some());
         crate::app::tests::modal_press(&mut app, ModalSpot::Button(GO));
         reply(&mut app, &events);
-        let rows = app.setup_rows(crate::chrome::setup::settings_dialog::ENVIRONMENT);
+        let environment = crate::chrome::setup::settings_dialog::ENVIRONMENT;
+        let rows = crate::frame::derive::setup_rows(&app.parts, &app.painter, environment);
         let seven = rows
             .iter()
             .find(|row| row.label == "7z")
@@ -388,7 +389,10 @@ mod tests {
     fn missing_server_asks_before_installing_and_cancel_leaves_the_language_without_it() {
         let (mut app, _events) = crate::app::tests::with_tab("a.php", "<?php\n");
         app.parts.files.open_project(PathBuf::from("/pepe-absent"));
-        let providing = |app: &App| app.parts.busy.has(BackgroundWork::Providing);
+        let providing = |app: &App| {
+            crate::app::component::Has::<crate::chrome::busy::Busy>::part(&app.parts)
+                .has(BackgroundWork::Providing)
+        };
         // Пока окружение не проверено, вопрос о сервере ждёт.
         app.prepare_server(Language::Php);
         assert!(title(&app).is_none() && !providing(&app));

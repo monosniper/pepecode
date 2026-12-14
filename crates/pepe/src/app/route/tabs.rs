@@ -1,34 +1,18 @@
 //! Маршрутизация к вкладкам: файл настроек вкладкой, нажатие в полосе вкладок.
 
-use crate::chrome::notice::msg::NoticeMsg;
 use std::path::Path;
 
 use crate::{
     app::App,
-    config::settings,
-    editor::{
-        panes::msg::{Closing, PanesMsg, Pick},
-        texts::msg::{How, TextsMsg},
-    },
+    config::msg::ConfigMsg,
+    editor::panes::msg::{Closing, PanesMsg, Pick},
     paint,
-    text::{Text, t},
 };
 
 impl App {
-    /// Ctrl+запятая: файл настроек открывается вкладкой; если его нет, он создаётся с образцом.
+    /// Файл настроек вкладкой; если его нет, он создаётся с образцом.
     pub(crate) fn open_settings(&mut self) {
-        let Some(path) = settings::path() else {
-            return self.send(NoticeMsg::Fail(t(Text::NoSettingsDir).into()));
-        };
-        let how = How {
-            template: Some(settings::TEMPLATE.into()),
-            ..How::jump(self.records(), false)
-        };
-        self.send(TextsMsg::Open {
-            path,
-            at: None,
-            how,
-        });
+        self.send(ConfigMsg::OpenFile);
     }
 
     /// Нажатие в полосе вкладок: вкладка показывается, нажатие на её знак закрытия закрывает её.

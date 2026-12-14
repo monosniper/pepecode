@@ -86,7 +86,11 @@ fn screenshot() {
     app.parts.files.open_project(root.clone());
     app.show_panel();
     let dirs: Vec<PathBuf> = UNFOLDED.iter().map(|dir| root.join(dir)).collect();
-    app.parts.files.unfold_later(dirs.clone());
+    let resume = FilesMsg::Resume {
+        dirs: dirs.clone(),
+        hidden: false,
+    };
+    app.send(resume);
     app.send(FilesMsg::List {
         dir: root.clone(),
         quiet: true,

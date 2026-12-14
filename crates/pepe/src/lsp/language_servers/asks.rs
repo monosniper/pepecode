@@ -12,16 +12,18 @@ use lsp_types::{
         DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
-use pepe_core::Buffer;
 use serde_json::Value;
 
-use super::{Servers, asked_kind, questions, questions::send};
+use super::{PendingRequest, Servers, questions};
 use crate::{
-    app::{Fx, ask::Asker},
+    app::{
+        Fx,
+        ask::{Asker, Ticket},
+    },
     lang::nav::code_nav::Step,
     lsp::{
         self,
-        msg::{Kind, Question, ServersAnswer, Why},
+        msg::{Cancelled, Kind, Question, ServersAnswer, Why},
     },
 };
 
@@ -37,30 +39,22 @@ impl Servers {
         }
     }
 
-    /// Вопрос `question` о тексте `buffer` готовому серверу его языка (`scan` - и закончившему
-    /// первый скан); прежний вопрос того же вида отменяется. `false` - спросить некого или
-    /// сервер на такие вопросы не отвечает.
-    pub(crate) fn put(&mut self, question: Question, buffer: &Buffer, scan: bool) -> bool {
-        let Some(service) = self.ready(question.language, scan) else {
-            return false;
+    /// Спросивший снял свой ждущий вопрос вида `kind` с билетом `ticket`: право ответа забыто
+    /// без ответа, вопрос отменён у сервера.
+    pub(super) fn withdrawn(&mut self, kind: Cancelled, ticket: Ticket) {
+        let Cancelled::Complete = kind;
+        let found = (self.askers.iter()).find(|(_, asker)| asker.of(ticket));
+        let Some(&(server, id)) = found.map(|(key, _)| key) else {
+            return;
         };
-        let able = match &question.kind {
-            Kind::Signature(_) => service.abilities.signature.is_some(),
-            Kind::Fixes(_) => service.abilities.actions,
-            _ => true,
-        };
-        if !able {
-            return false;
+        self.askers.remove(&(server, id));
+        let service = (self.services.values_mut()).find(|service| service.server.id == server);
+        if let Some(service) = service.filter(|service| {
+            (service.asked.get(&id))
+                .is_some_and(|asked| matches!(asked, PendingRequest::Complete(..)))
+        }) {
+            service.withdraw(id);
         }
-        let kind = std::mem::discriminant(&question.kind);
-        service.cancel(|asked| asked_kind(asked).is_some_and(|asked| asked == kind));
-        let revision = question.revision;
-        let buffer = Some(buffer).filter(|buffer| buffer.revision() == revision);
-        send(service, question, |known, most| {
-            buffer?.joined_since(known, most)
-        });
-
-        true
     }
 }
 

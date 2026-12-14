@@ -12,5 +12,5 @@ pub(crate) mod scroll;
 pub(crate) mod tabs;
 pub(crate) mod texts;
 
-pub(crate) use panes::{Panes, SavedTabLayout};
+pub(crate) use panes::Panes;
 pub(crate) use texts::Texts;

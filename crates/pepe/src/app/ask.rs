@@ -60,6 +60,13 @@ impl By {
     }
 }
 
+/// Часть текста сеанса от её владельца (`Texts`, `Panes`, `Files`, `Layout`); чья часть - по
+/// билету.
+#[derive(Debug)]
+pub(crate) enum PartAnswer {
+    Part(Vec<u8>),
+}
+
 /// Ответа нет: тип ответа компонента, которого не спрашивают.
 #[derive(Debug)]
 pub(crate) enum Never {}

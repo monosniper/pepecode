@@ -102,8 +102,6 @@ impl App {
     pub(crate) fn tick(&mut self, now: Instant) -> bool {
         let drawn = derive::caret_drawn(&self.parts);
         self.parts.blink.frame(drawn, now);
-        let spun = self.parts.busy.spinner_frame().map(|(frame, _)| frame);
-        self.parts.busy.spin_drawn(spun);
         self.derive();
         let gliding = self.animate_lists(now);
         // Доезд PDF и архива и страницы под экран - шаг `Viewers` перед кадром; до `Fact::Frame`

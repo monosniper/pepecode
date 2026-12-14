@@ -7,7 +7,7 @@ use std::{io, path::Path, path::PathBuf, sync::Arc, time::Instant};
 use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Answer, Component, Cx, Fact, Fx, Layers, PaintOp, Part};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::editor::texts::msg::Doc;
+use crate::editor::texts::msg::{Doc, How, TextsMsg};
 use crate::files::disk::{
     Disk,
     msg::{DiskAnswer, DiskMsg},
@@ -22,6 +22,8 @@ mod view;
 
 /// Поток чтения файла настроек после сброса.
 const READ_THREAD: &str = "чтение настроек";
+/// Образец своей проверки: что она получает и что печатает.
+const CHECK_TEMPLATE: &str = t(Text::CheckTemplate);
 
 #[derive(Debug)]
 pub(crate) struct Config {
@@ -105,12 +107,7 @@ impl Config {
     fn apply(&mut self, text: String, fx: &mut Fx<Self>) {
         let (settings, problems) = settings::parse(&text);
         self.applied = text;
-        let before = self.replace(settings, fx);
-        let after = Arc::clone(&self.settings);
-        // мост: Т15б
-        fx.legacy("применить настройки", move |app| {
-            app.apply_settings(&before, &after);
-        });
+        self.replace(settings, fx);
         for problem in problems.iter().skip(1) {
             log!("{problem}");
         }
@@ -120,15 +117,79 @@ impl Config {
         }
     }
 
-    /// Действуют настройки `settings`: отрисовке и всем; возвращает прежние.
-    fn replace(&mut self, settings: Settings, fx: &mut Fx<Self>) -> Arc<Settings> {
+    /// Действуют настройки `settings`: отрисовке и всем.
+    fn replace(&mut self, settings: Settings, fx: &mut Fx<Self>) {
         let before = std::mem::replace(&mut self.settings, Arc::new(settings));
         self.applies += 1;
         let diff = diff(&before, &self.settings);
         fx.paint(PaintOp::Settings(Arc::clone(&self.settings)));
         fx.fact(Fact::Configured(Arc::clone(&self.settings), diff));
+    }
 
-        before
+    /// Вкладка файла настроек; файла нет - с образцом, каталога настроек нет - отказ.
+    fn open_file(&self, fx: &mut Fx<Self>) {
+        let Some(path) = self.file.clone() else {
+            return fx.to(NoticeMsg::Fail(t(Text::NoSettingsDir).into()));
+        };
+        let how = How {
+            template: Some(settings::TEMPLATE.into()),
+            ..How::jump(true, false)
+        };
+        fx.to(TextsMsg::Open {
+            path,
+            at: None,
+            how,
+        });
+    }
+
+    /// Вкладка кода своей проверки по пути `path` из её команды: проверка запускается в
+    /// каталоге проекта, относительный путь - от него.
+    fn open_check(path: &str, cx: &Cx, fx: &mut Fx<Self>) {
+        let home = crate::platform::home().unwrap_or_default();
+        let path = crate::infra::dirs::expand_home(path, &home);
+        let path = cx
+            .root
+            .as_deref()
+            .map_or_else(|| path.clone().into(), |root| root.join(&path));
+        fx.to(TextsMsg::Open {
+            path,
+            at: None,
+            how: How::jump(true, false),
+        });
+    }
+
+    /// Новая своя проверка `check-N` с первым свободным `N`: две её строки - в запись, образец
+    /// её кода - во вкладке (каталог проверок создаёт поток, который пишет образец).
+    fn add_check(&self, cx: &Cx, fx: &mut Fx<Self>) {
+        let taken = |name: &str| cx.settings.checks.iter().any(|check| check.name == name);
+        let name = (1..)
+            .map(|number| format!("check-{number}"))
+            .find(|name| !taken(name))
+            .unwrap_or_default();
+        let Some(folder) =
+            (self.file.as_deref()).and_then(|file| Some(file.parent()?.join("checks")))
+        else {
+            return;
+        };
+        let script = folder.join(format!("{name}.sh"));
+        let home = crate::platform::home().unwrap_or_default();
+        let shown = crate::infra::dirs::shorten_home(&script, &home);
+        fx.to(ConfigMsg::Store(vec![
+            (
+                format!("check.{name}"),
+                Some(format!("sh {shown} {{files}}")),
+            ),
+            (format!("check.{name}.files"), Some("php".into())),
+        ]));
+        let how = How {
+            template: Some(CHECK_TEMPLATE.into()),
+            ..How::jump(true, false)
+        };
+        fx.to(TextsMsg::Open {
+            path: script,
+            at: None,
+            how,
+        });
     }
 
     fn code_size(&mut self, step: Option<i32>, fx: &mut Fx<Self>) {
@@ -237,10 +298,13 @@ impl Component for Config {
     type Msg = ConfigMsg;
     type Answer = Never;
 
-    fn handle(&mut self, msg: ConfigMsg, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn handle(&mut self, msg: ConfigMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
         match msg {
             ConfigMsg::Store(values) => self.store(values, fx),
             ConfigMsg::CodeSize { step } => self.code_size(step, fx),
+            ConfigMsg::OpenFile => self.open_file(fx),
+            ConfigMsg::OpenCheck(path) => Self::open_check(&path, cx, fx),
+            ConfigMsg::AddCheck => self.add_check(cx, fx),
             ConfigMsg::Reread(applies, Some(text)) if applies == self.applies => {
                 self.on_disk(text, fx);
             }

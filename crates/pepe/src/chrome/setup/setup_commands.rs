@@ -2,6 +2,9 @@
 
 use std::time::Instant;
 
+use crate::app::Fx;
+use crate::chrome::setup::toggle_buttons::OpenOverlay;
+use crate::editor::panes::msg::PanesMsg;
 use crate::{chrome::setup::Setup, config::settings::Settings, editor::scroll::WheelInput};
 
 impl Setup {
@@ -19,10 +22,16 @@ impl Setup {
         self.dialog.shown = Some((section, row));
     }
 
-    /// Экран настроек закрывается; `true` - он был открыт.
-    pub(crate) fn close_setup(&mut self) -> bool {
+    /// Экран настроек закрывается любым путём (C21 шаг 14): набранное в поле значения
+    /// записывается, был открыт - область редактора открыта.
+    pub(crate) fn close(&mut self, fx: &mut Fx<Self>) {
+        self.submit_gitlab(fx);
         self.dialog.keys.leave();
-        self.dialog.shown.take().is_some()
+        if self.dialog.shown.take().is_some() {
+            self.forget_opener(OpenOverlay::Setup);
+            fx.to(PanesMsg::Cover(false));
+            fx.redraw();
+        }
     }
 
     /// Колонка раздела сдвигается так, чтобы строка в `from..to` была видна в `view` пикселях.

@@ -355,11 +355,6 @@ impl Texts {
 }
 
 impl Texts {
-    /// Кодировки вкладок прошлого сеанса.
-    pub(crate) fn resume_encodings(&mut self, encodings: HashMap<PathBuf, Encoding>) {
-        self.encodings = encodings;
-    }
-
     /// Курсор показанного текста и видимые строки обеих панелей.
     fn caret(&self, cx: &Cx, cause: CaretCause) -> Option<Caret> {
         let editor = self.shown()?;
@@ -470,6 +465,7 @@ impl Texts {
             tall: false,
             places: None,
             filter: None,
+            completing: None,
         };
         let on = match self.wraps(&path, cx.settings.wrap) {
             true => vec![Act::ViewWrap],

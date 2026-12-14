@@ -1,7 +1,7 @@
 //! Стартовый экран и недавние проекты: сообщения компоненту сеанса - выбор строки клавишами
 //! и нажатием, открытие и забывание недавнего, диалог выбора папки, места закрытых файлов.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use pepe_ui::keys::Act;
 
@@ -12,9 +12,11 @@ use crate::{
     files::Files,
     infra::util::{STATE, read_regular},
     paint,
-    project::{
-        session::{Session, resume, session_name},
-        {promote, recent, without},
+    session::{
+        Recent,
+        msg::SessionMsg,
+        recent,
+        state::{Session, resume, session_name},
     },
 };
 
@@ -23,67 +25,33 @@ const SESSION_THREAD: &str = "чтение сеанса";
 /// Поток системного диалога выбора папки.
 const CHOOSE_THREAD: &str = "фоновая работа";
 
-/// Сообщение компоненту сеанса.
-#[derive(Debug)]
-pub(crate) enum Project {
-    /// Прочитать список недавних проектов.
-    Recall,
-    /// Список недавних прочитан: каталог и его подпись.
-    Recent(Vec<(PathBuf, String)>),
-    /// Действие клавиши на стартовом экране; `fit` - сколько строк недавних видно, `repeat` -
-    /// удержание.
-    WelcomeKey {
-        act: Option<Act>,
-        repeat: bool,
-        fit: usize,
-    },
-    /// Нажатие на стартовом экране по месту `target`.
-    WelcomeClick(paint::Target),
-    /// Показать системный диалог выбора папки.
-    Choose,
-    /// Ответ диалога выбора папки; `open` - проект в окне уже открыт.
-    Chosen { chosen: Option<PathBuf>, open: bool },
-    /// Выход: окно и сеанс пишутся сразу, окно закрывается.
-    Exit,
-    /// Сохранённое после сбоя.
-    Rescue(crate::project::rescue::Rescue),
-    /// Кнопка проекта в заголовке, указатель у точки окна `at`: меню проекта под заголовком.
-    Menu { at: (f64, f64) },
-    /// Правая кнопка на недавнем проекте `index` стартового экрана у точки окна `at`.
-    RecentMenu { index: usize, at: (f64, f64) },
-    /// Ответ меню проекта или недавнего.
-    Answered(crate::app::ask::Ticket, crate::app::Answer),
-}
-
-impl crate::app::ask::Message for Project {
-    fn answered(ticket: crate::app::ask::Ticket, answer: crate::app::Answer) -> Option<Self> {
-        Some(Project::Answered(ticket, answer))
-    }
-}
-
 impl Session {
-    pub(super) fn receive(&mut self, message: Project, cx: &Cx, fx: &mut Fx<Session>) {
+    pub(super) fn receive(&mut self, message: SessionMsg, cx: &Cx, fx: &mut Fx<Session>) {
         match message {
-            Project::Recall => {
+            SessionMsg::Recall => {
+                let state = self.state.clone();
                 let job = move || {
                     let home = crate::platform::home().unwrap_or_default();
-                    let recent = recent().into_iter().filter(|path| path.is_dir());
+                    let recent = recent(state.as_deref()).into_iter();
+                    let recent = recent.filter(|path| path.is_dir());
                     let recent = recent.map(|path| {
                         let label = crate::infra::dirs::shorten_home(&path, &home);
 
                         (path, label)
                     });
-                    Project::Recent(recent.collect())
+                    SessionMsg::Recent(recent.collect())
                 };
-                fx.background("список недавних", job, Project::Recent(Vec::new()));
+                fx.background("список недавних", job, SessionMsg::Recent(Vec::new()));
             }
-            Project::Recent(recent) => {
+            SessionMsg::Recent(recent) => {
                 self.recent = recent;
                 fx.redraw();
             }
-            Project::WelcomeKey { act, repeat, fit } => self.welcome_key(act, repeat, fit, cx, fx),
-            Project::WelcomeClick(target) => self.welcome_click(target, cx, fx),
-            Project::Choose => {
+            SessionMsg::WelcomeKey { act, repeat, fit } => {
+                self.welcome_key(act, repeat, fit, cx, fx)
+            }
+            SessionMsg::WelcomeClick(target) => self.welcome_click(target, cx, fx),
+            SessionMsg::Choose => {
                 if std::mem::replace(&mut self.choosing, true) {
                     return;
                 }
@@ -93,7 +61,7 @@ impl Session {
                     Event::Project(ProjectEvent::Chosen(crate::platform::choose_folder()))
                 });
             }
-            Project::Chosen { chosen, open } => {
+            SessionMsg::Chosen { chosen, open } => {
                 self.choosing = false;
                 let (work, by) = (BackgroundWork::Choosing, fx.by());
                 fx.to(BusyMsg::End { work, by });
@@ -107,12 +75,15 @@ impl Session {
                     None => {}
                 }
             }
-            Project::Rescue(message) => self.rescued(message, fx),
+            SessionMsg::Rescue(message) => self.rescued(message, fx),
             // С окружением доставки - у `Session::handle`.
-            Project::Menu { .. }
-            | Project::RecentMenu { .. }
-            | Project::Answered(..)
-            | Project::Exit => {}
+            SessionMsg::ProjectMenu { .. }
+            | SessionMsg::RecentMenu { .. }
+            | SessionMsg::Answered(..)
+            | SessionMsg::Exit
+            | SessionMsg::Read(_)
+            | SessionMsg::Kept
+            | SessionMsg::RecentKept => {}
         }
     }
 }
@@ -179,28 +150,30 @@ impl Session {
     fn accept(&mut self, cx: &Cx, fx: &mut Fx<Session>) {
         match self.picked.checked_sub(1) {
             Some(index) => self.switch(self.recent[index].0.clone(), cx, fx),
-            None => self.receive(Project::Choose, cx, fx),
+            None => self.receive(SessionMsg::Choose, cx, fx),
         }
     }
 
     /// Открыт проект `root`: он встаёт первым в недавних, ищется сохранённое после сбоя,
-    /// читается прошлый сеанс. Тот же корень (повтор после сброса) - ничего.
+    /// читается прошлый сеанс (не в окне просмотра ветки; поток упал - сеанс пустой). Тот же
+    /// корень (повтор после сброса) - ничего.
     pub(super) fn opened(&mut self, root: &Path, fx: &mut Fx<Session>) {
         if self.root == root {
             return;
         }
         self.root = root.to_owned();
         self.recall_rescued(fx);
-        let promoted = root.to_owned();
-        self.rewrite_recent(move |listed| promote(&promoted, listed));
-        let Some(state) = crate::platform::state() else {
+        self.rewrite_recent(Recent::Promote(root.to_owned()), fx);
+        let Some(state) = (self.state.as_ref()).filter(|_| !self.review) else {
             return;
         };
         let session = state.join("sessions").join(session_name(root));
-        fx.legacy_background(SESSION_THREAD, move || {
+        let (root, lost) = (root.to_owned(), resume(root.to_owned(), &[]));
+        let job = move || {
             let text = read_regular(&session, STATE).unwrap_or_default();
-            Event::Project(ProjectEvent::SessionRead(resume(&text)))
-        });
+            SessionMsg::Read(Box::new(resume(root, &text)))
+        };
+        fx.background(SESSION_THREAD, job, SessionMsg::Read(Box::new(lost)));
     }
 
     /// Убирает проект `root` из списка недавних - единственная точка (крестик строки,
@@ -220,8 +193,7 @@ impl Session {
         }
         self.picked = self.picked.min(self.recent.len());
         self.reload_menus(fx);
-        let root = root.to_owned();
-        self.rewrite_recent(move |listed| without(&root, listed));
+        self.rewrite_recent(Recent::Forget(root.to_owned()), fx);
         fx.redraw();
     }
 }

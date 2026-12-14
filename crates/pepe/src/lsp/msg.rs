@@ -26,6 +26,9 @@ pub(crate) enum ServersMsg {
         asker: Asker<Servers>,
         fresh: Option<Asker<Servers>>,
     },
+    /// Спросивший снял свой ждущий вопрос вида `kind` с билетом `ticket`: он отменён у сервера,
+    /// ответа на него нет.
+    Cancel { kind: Cancelled, ticket: Ticket },
     /// Ответ `Need` о сервере языка.
     Answered(Ticket, crate::app::Answer),
     /// Поток "сервер языка": команда сервера модуля `module` готова (`None` - сервера нет) или
@@ -44,6 +47,13 @@ impl Message for ServersMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(ServersMsg::Answered(ticket, answer))
     }
+}
+
+/// Вид вопроса, который спросивший снимает сам.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cancelled {
+    /// Вариантов дополнения: список снят без выбора.
+    Complete,
 }
 
 /// Вопрос серверу: всё о файле и месте на момент вопроса.
@@ -75,16 +85,6 @@ impl Question {
             text,
             at,
         }
-    }
-
-    /// Вопрос вида `kind` о месте `at` текста редактора `editor`.
-    pub(crate) fn at(
-        editor: &pepe_core::Editor,
-        language: Language,
-        kind: Kind,
-        at: Cursor,
-    ) -> Self {
-        Self::of(editor.buffer().snapshot(), language, kind, at)
     }
 }
 
@@ -138,7 +138,7 @@ pub(crate) enum ServersAnswer {
     Target(PathBuf, u64, (usize, usize, usize), bool),
     /// Подсказка о слове.
     Info((PathBuf, u64, WordSpan), Option<Hover>),
-    #[expect(dead_code, reason = "дополнение - Т9б")]
+    /// Варианты дополнения у места.
     Completed(PathBuf, u64, Option<CompletionResponse>),
     /// Параметры вызова у места.
     Signature((PathBuf, u64, Cursor), Option<SignatureHelp>),

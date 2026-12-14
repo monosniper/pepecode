@@ -601,7 +601,7 @@ mod tests {
         found(&mut app, &events);
         app.send(SearchMsg::ReplaceAll);
         assert_eq!(text(&app), "<1> <2>\nb\n<3>\n");
-        assert!(app.edit_at(Command::Undo, ScrollAfter::Stay));
+        app.edit_shown(Command::Undo, ScrollAfter::Stay);
         assert_eq!(text(&app), "a1 a2\nb\na3\n");
     }
 

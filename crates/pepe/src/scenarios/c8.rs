@@ -2,8 +2,8 @@
 //! `Texts`: строка статуса гаснет, `Fact::Edited` -> держатели копий сдвигают своё по `changes`
 //! (`Parse`: цвета, токены, свёртки; разбор - своим потоком подсветки, ответ
 //! `ParseMsg::Highlighted`; `Nav`, `Hints`, `Diag`, `Vcs`: знаки, подсказки в коде, замечания,
-//! авторы строк; `Servers`: текст серверу), `Fact::Caret` -> `Hints`: дополнение (мост Т9б),
-//! знак вызова - вопрос `Servers` о параметрах (без сервера - отказ сразу).
+//! авторы строк; `Servers`: текст серверу), `Fact::Caret` -> `Hints`: вопросы `Servers` о
+//! вариантах дополнения (C12) и о параметрах по знаку вызова (без сервера - отказ сразу).
 
 #[cfg(test)]
 mod tests {
@@ -13,8 +13,6 @@ mod tests {
     /// Поток подсветки в трассе.
     const HIGHLIGHT: &str = "подсветка";
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("дополнение")
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -22,11 +20,8 @@ mod tests {
     - to(Texts, Notice, "Clear")
     - fact(Texts, "Edited")
     - fact(Texts, "Caret")
-      - legacy("дополнение")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("дополнение")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -35,7 +30,8 @@ mod tests {
     - fact(Texts, "Edited")
       - spawn(Parse, "подсветка")
     - fact(Texts, "Caret")
-      - legacy("дополнение")
+      - to(Hints, Servers, "Ask")
+        - to(Servers, Hints, "Answered")
       - to(Hints, Servers, "Ask")
         - to(Servers, Hints, "Answered")
 - reply(Parse, "Highlighted")

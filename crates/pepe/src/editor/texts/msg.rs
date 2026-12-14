@@ -1,12 +1,13 @@
 //! Сообщения `Texts` и данные его фактов.
 
-use std::{ops::Range, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ops::Range, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Change, Command, Cursor, Encoding, Inlay, Snapshot};
 use pepe_ui::{keys::Mods, paint::DocBlock};
 
 use crate::app::Place;
-use crate::app::ask::{By, Message, Ticket};
+use crate::app::ask::{Asker, By, Message, Ticket};
+use crate::editor::Texts;
 use crate::files::disk::msg::Stamp;
 use crate::guard::msg::Scope;
 use crate::lang::syntax::Language;
@@ -118,6 +119,23 @@ pub(crate) enum TextsMsg {
     Wrap,
     /// Ответ `Board`: записано, прочитано или отказ.
     Answered(Ticket, crate::app::Answer),
+    /// Часть сеанса: кодировки не UTF-8, переключённый перенос, места открытых текстов.
+    Keep { asker: Asker<Texts> },
+    /// Вкладки прошлого сеанса.
+    Resume(TextsResume),
+}
+
+/// Вкладки прошлого сеанса: левой (при одной панели - единственной) и правой панели, показанная
+/// и показанная в другой, доля левой; кодировки и переключённый перенос.
+#[derive(Debug)]
+pub(crate) struct TextsResume {
+    pub(crate) tabs: Vec<PathBuf>,
+    pub(crate) sides: Vec<PathBuf>,
+    pub(crate) shown: Option<PathBuf>,
+    pub(crate) other: Option<PathBuf>,
+    pub(crate) share: Option<f32>,
+    pub(crate) encodings: HashMap<PathBuf, Encoding>,
+    pub(crate) wraps: Vec<(PathBuf, bool)>,
 }
 
 /// Обмен с буфером: копия, вырезание (выделения, без него - строк курсоров), вставка.
@@ -312,6 +330,19 @@ impl TextsState {
 impl Message for TextsMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(TextsMsg::Answered(ticket, answer))
+    }
+}
+
+impl TextsMsg {
+    /// Команда `command` тексту `path` номера `revision` (`Apply` с `On::At`).
+    pub(crate) fn at(path: PathBuf, revision: u64, command: Command, scroll: ScrollAfter) -> Self {
+        let on = On::At { path, revision };
+
+        TextsMsg::Apply {
+            on,
+            command,
+            scroll,
+        }
     }
 }
 

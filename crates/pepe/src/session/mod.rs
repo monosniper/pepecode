@@ -6,8 +6,7 @@ pub(crate) mod msg;
 pub(crate) mod places;
 pub(crate) mod rescue;
 pub(crate) mod rescue_files;
-pub(crate) mod session;
-mod session_text;
+pub(crate) mod state;
 pub(crate) mod welcome;
 
 use crate::app::ChromeEvent;
@@ -17,8 +16,9 @@ use std::{
     process::Command,
 };
 
-use crate::app::{Event, Proxy};
+use crate::app::{Event, Fx, Keep, Proxy, Reply};
 use crate::infra::util::{STATE, read_regular};
+use crate::session::msg::SessionMsg;
 use crate::text::Phrase;
 
 /// Сколько недавних проектов помнит редактор.
@@ -62,23 +62,26 @@ pub(crate) fn launch(proxy: Proxy, root: PathBuf, base: Option<String>, label: O
     let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
 }
 
-/// Файл со списком недавних проектов: по пути в строке, последний открытый первым. Тесты
-/// его не читают и не пишут.
-fn store() -> Option<PathBuf> {
-    if cfg!(test) {
-        return None;
-    }
-    Some(crate::platform::state()?.join("recent"))
+/// Файл со списком недавних проектов в каталоге состояния `state`: по пути в строке,
+/// последний открытый первым.
+fn store(state: &Path) -> PathBuf {
+    state.join("recent")
 }
 
 /// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
 /// при запуске, до создания окна.
 pub(crate) fn last() -> Option<PathBuf> {
-    recent().into_iter().next().filter(|root| root.is_dir())
+    let state = crate::platform::state();
+
+    recent(state.as_deref())
+        .into_iter()
+        .next()
+        .filter(|root| root.is_dir())
 }
 
-pub(super) fn recent() -> Vec<PathBuf> {
-    let listed = store().and_then(|store| read_regular(&store, STATE).ok());
+/// Недавние проекты из каталога состояния `state`.
+pub(super) fn recent(state: Option<&Path>) -> Vec<PathBuf> {
+    let listed = state.and_then(|state| read_regular(&store(state), STATE).ok());
 
     parse(&listed.unwrap_or_default())
 }
@@ -133,26 +136,59 @@ pub(super) fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
     promoted
 }
 
-impl crate::project::session::Session {
-    /// Переписывает файл недавних: `change` получает прежний список и отдаёт новый. Запись
-    /// встаёт в цепочку записей сеанса: две правки подряд не читают один и тот же прежний
-    /// список. Ошибка записи работе не мешает.
-    pub(crate) fn rewrite_recent(
-        &mut self,
-        change: impl FnOnce(&[u8]) -> Vec<u8> + Send + 'static,
-    ) {
-        let previous = self.writer.take();
-        self.writer = Some(crate::infra::guard::spawn(
-            "недавние проекты",
-            move || {
-                if let Some(previous) = previous {
-                    let _ = previous.join();
-                }
-                if let Some(store) = store() {
-                    let _ = rewrite(&store, change);
-                }
-            },
-        ));
+/// Поток записи списка недавних в трассе.
+const RECENT_THREAD: &str = "недавние проекты";
+
+/// Правка списка недавних проектов.
+#[derive(Debug)]
+enum Recent {
+    /// Открыт проект: он первый.
+    Promote(PathBuf),
+    /// Проект убран из списка.
+    Forget(PathBuf),
+}
+
+impl Recent {
+    fn apply(&self, listed: &[u8]) -> Vec<u8> {
+        match self {
+            Recent::Promote(root) => promote(root, listed),
+            Recent::Forget(root) => without(root, listed),
+        }
+    }
+}
+
+impl crate::session::state::Session {
+    /// Правка файла недавних: потоком, правки идут друг за другом - две подряд не читают один
+    /// и тот же прежний список. Ошибка записи работе не мешает.
+    fn rewrite_recent(&mut self, change: Recent, fx: &mut Fx<Self>) {
+        self.recent_queue.push(change);
+        if !self.recent_writing {
+            self.spawn_recent(fx);
+        }
+    }
+
+    /// Поток с накопившимися правками.
+    fn spawn_recent(&mut self, fx: &mut Fx<Self>) {
+        if self.recent_queue.is_empty() {
+            return;
+        }
+        let changes = std::mem::take(&mut self.recent_queue);
+        let store = self.state.as_deref().map(store);
+        self.recent_writing = true;
+        let job = move |reply: Reply<Self>| {
+            if let Some(store) = store {
+                let apply = |listed: Vec<u8>, change: &Recent| change.apply(&listed);
+                let _ = rewrite(&store, |listed| changes.iter().fold(listed.to_vec(), apply));
+            }
+            reply.last(SessionMsg::RecentKept);
+        };
+        fx.stream(RECENT_THREAD, job, SessionMsg::RecentKept, Keep::JoinOnExit);
+    }
+
+    /// Поток записи недавних кончил: следующие правки.
+    fn recent_kept(&mut self, fx: &mut Fx<Self>) {
+        self.recent_writing = false;
+        self.spawn_recent(fx);
     }
 }
 
@@ -195,7 +231,7 @@ mod tests {
         crate::app::tests::tab_mut(&mut app, 0).apply(pepe_core::Command::Insert("b".into()));
         crate::app::tests::edited(&mut app, 0);
         let chosen = Some(PathBuf::from("/pepe-chosen"));
-        app.project(welcome::Project::Chosen {
+        app.project(msg::SessionMsg::Chosen {
             chosen,
             open: false,
         });
@@ -217,7 +253,7 @@ mod tests {
 
     /// Delete на выбранной строке стартового экрана.
     fn forget_picked(app: &mut crate::app::App) {
-        app.project(welcome::Project::WelcomeKey {
+        app.project(msg::SessionMsg::WelcomeKey {
             act: Some(pepe_ui::keys::Act::RecentForget),
             repeat: false,
             fit: 10,
@@ -246,7 +282,7 @@ mod tests {
                 app.parts
                     .mouse
                     .set_hot(Target::Welcome(WelcomeSpot::Forget(1)));
-                app.project(welcome::Project::WelcomeClick(
+                app.project(msg::SessionMsg::WelcomeClick(
                     app.parts.mouse.hovered_target(),
                 ));
             },
@@ -267,7 +303,7 @@ mod tests {
         for delete in [true, false] {
             let mut app = welcome();
             app.parts.files.open_project(PathBuf::from("/x"));
-            app.send(welcome::Project::Menu { at: (0.0, 0.0) });
+            app.send(msg::SessionMsg::ProjectMenu { at: (0.0, 0.0) });
             app.parts.popup.pick_menu_row(1);
             match delete {
                 true => key(&mut app, "Delete"),
@@ -288,13 +324,13 @@ mod tests {
         let mut app = welcome();
         app.parts.files.open_project(PathBuf::from("/b"));
         let (root, current) = (Path::new(("/b", "/b").0), Path::new(("/b", "/b").1));
-        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);
         app.within(|parts| &mut parts.session, forget);
         assert_eq!(listed(&app).len(), 3);
         app.parts.files.open_project(PathBuf::new());
         app.parts.session.picked = 3;
         let (root, current) = (Path::new(("/c", "").0), Path::new(("/c", "").1));
-        let forget = |session: &mut session::Session, fx: &mut _| session.forget(root, current, fx);
+        let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);
         app.within(|parts| &mut parts.session, forget);
         assert_eq!(app.parts.session.picked, 2);
         forget_picked(&mut app);

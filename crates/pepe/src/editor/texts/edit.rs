@@ -4,7 +4,6 @@
 use std::{path::Path, time::Instant};
 
 use pepe_core::{Command, Cursor, Editor, Snapshot};
-use pepe_ui::keys::Mods;
 
 use crate::{
     app::{Cx, Fx, Place},
@@ -12,7 +11,7 @@ use crate::{
     editor::{
         commands::{follow_cursor, reveal},
         texts::Texts,
-        texts::msg::{CaretCause, On, ScrollAfter},
+        texts::msg::{CaretCause, On, ScrollAfter, TextsMsg},
     },
     keymap::msg::Gesture,
     paint,
@@ -44,15 +43,16 @@ impl Texts {
     /// Нажатие указателя `clicks`-е подряд в место `at` текста `place` (C27 шаг 29): Alt -
     /// курсор добавлен или убран, второе - слово, третье - строка, иначе курсор (Shift - с
     /// выделением); место нажатия уже на экране - область стоит, кроме слова.
-    pub(crate) fn press(
-        &mut self,
-        place: Place,
-        at: Cursor,
-        clicks: usize,
-        mods: Mods,
-        cx: &mut Cx,
-        fx: &mut Fx<Self>,
-    ) {
+    pub(crate) fn press(&mut self, press: TextsMsg, cx: &mut Cx, fx: &mut Fx<Self>) {
+        let TextsMsg::Press {
+            place,
+            at,
+            clicks,
+            mods,
+        } = press
+        else {
+            return;
+        };
         let on = match place {
             Place::Peek => On::Peek,
             Place::Pane(false) => On::Shown,

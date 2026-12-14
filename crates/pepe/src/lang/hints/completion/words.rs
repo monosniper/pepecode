@@ -3,11 +3,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
-use pepe_core::{Editor, is_word};
+use pepe_core::{Snapshot, is_word};
 
 use super::Item;
 use crate::text::{Text, t};
@@ -20,7 +20,7 @@ pub(crate) const PHRASE: &str = t(Text::PhraseKind);
 const ABBREVIATION: usize = 6;
 
 /// Для чего найдены фразы: файл, ревизия текста, строка и набранное.
-pub(crate) type PhraseKey = (PathBuf, u64, usize, String);
+pub(super) type PhraseKey = (PathBuf, u64, usize, String);
 
 /// Фразы строк текста: фраза, отступ строки и сколько раз она так встретилась.
 type Table = HashMap<String, HashMap<usize, usize>>;
@@ -33,7 +33,7 @@ type NearKey = (PathBuf, usize, usize);
 
 /// Кэш фраз дополнения.
 #[derive(Default)]
-pub(crate) struct PhraseCache {
+pub(super) struct PhraseCache {
     /// Последние найденные фразы и то, для чего они найдены.
     pub(super) last: Option<(PhraseKey, Vec<Item>)>,
     /// Фразы показанных не активными вкладок по пути: для ревизии текста.
@@ -50,96 +50,30 @@ impl std::fmt::Debug for PhraseCache {
     }
 }
 
-/// Фразы кода, которые сокращает набранное `prefix` (`pf` - `public function`, `prf` -
-/// `private function` и `protected function`): каждое слово фразы начинается со своего куска
-/// сокращения. Фразы - подряд идущие слова из строчных букв в начале строк открытых файлов;
-/// чаще встречающиеся идут выше, строки с тем же отступом, что у курсора, весят втрое.
-/// Только в начале строки: `before` - текст строки до курсора. Фразы неактивных вкладок
-/// берутся из `phrasing` и считаются заново, только когда их текст изменился, фразы активной -
-/// когда курсор ушёл на другую строку или число строк изменилось.
-impl crate::lang::hints::Hints {
-    /// Слова строк вокруг курсора `editor`, продолжающие `prefix`.
-    pub(crate) fn near_words(&mut self, editor: &Editor, prefix: &str) -> Vec<Item> {
-        words(editor, prefix, &mut self.phrasing.words)
-    }
-
-    /// Фразы кода показанной `active` из текстов вкладок `tabs`, которые сокращает набранное
-    /// `prefix` после `before`; на тот же текст, строку и набор (`key`) - без пересчёта.
-    pub(crate) fn phrases(
-        &mut self,
-        (tabs, active): (&[&Editor], usize),
-        key: PhraseKey,
-        before: &str,
-        prefix: &str,
-    ) -> Vec<Item> {
-        if let Some((known, found)) = &self.phrasing.last
-            && *known == key
-        {
-            return found.clone();
-        }
-        let found = phrases(tabs, active, &mut self.phrasing, before, prefix);
-        self.phrasing.last = Some((key, found.clone()));
-
-        found
-    }
-}
-
-pub(crate) fn phrases(
-    tabs: &[&Editor],
-    active: usize,
+/// Фразы кода, которые сокращает набранное (`pf` - `public function`): каждое слово фразы
+/// начинается со своего куска сокращения. Фразы - подряд идущие слова из строчных букв в начале
+/// строк текстов `texts`; чаще встречающиеся выше, строки с отступом курсора весят втрое. Только
+/// в начале строки (`before` - строка до курсора); на тот же текст, строку и набор (`key`) - без
+/// пересчёта; фразы текстов кэшируются по номеру, показанного `active` - по строке `line`.
+pub(super) fn phrases(
+    (texts, active, line): (&[&Snapshot], &Path, usize),
     phrasing: &mut PhraseCache,
+    key: PhraseKey,
     before: &str,
-    prefix: &str,
 ) -> Vec<Item> {
+    if let Some((known, found)) = &phrasing.last
+        && *known == key
+    {
+        return found.clone();
+    }
+    let prefix = key.3.as_str();
     let indent = before.len() - prefix.len();
     let at_start = before[..indent].chars().all(char::is_whitespace);
     let letters = prefix.chars().all(|sign| sign.is_ascii_lowercase());
     if !at_start || !letters || !(2..=ABBREVIATION).contains(&prefix.len()) {
         return Vec::new();
     }
-    let table = |editor: &Editor, lines: std::ops::Range<usize>, skip: Option<usize>| {
-        let buffer = editor.buffer();
-        let mut table = Table::new();
-        for line in lines.filter(|&line| Some(line) != skip) {
-            tally(&mut table, &buffer.line(line, 0..buffer.line_len(line)));
-        }
-
-        table
-    };
-    let tables = &mut phrasing.tables;
-    tables.retain(|path, _| tabs.iter().any(|editor| editor.buffer().path() == path));
-    let mut all = Vec::with_capacity(tabs.len());
-    for (index, editor) in tabs.iter().enumerate() {
-        let buffer = editor.buffer();
-        if index == active {
-            let key = near(editor);
-            let found = match &phrasing.near {
-                Some((known, found)) if *known == key => Arc::clone(found),
-                _ => {
-                    let middle = key.1;
-                    let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(key.2);
-                    let found = Arc::new(table(editor, lines, Some(middle)));
-                    phrasing.near = Some((key, Arc::clone(&found)));
-                    found
-                }
-            };
-            all.push(found);
-            continue;
-        }
-        let revision = buffer.revision();
-        let known = tables
-            .get(buffer.path())
-            .filter(|(known, _)| *known == revision);
-        let found = match known {
-            Some((_, found)) => Arc::clone(found),
-            None => {
-                let found = Arc::new(table(editor, 0..NEAR.min(buffer.line_count()), None));
-                tables.insert(buffer.path().to_owned(), (revision, Arc::clone(&found)));
-                found
-            }
-        };
-        all.push(found);
-    }
+    let all = tables(texts, (active, line), phrasing);
     let mut counts: HashMap<&str, usize> = HashMap::new();
     for (phrase, indents) in all.iter().flat_map(|table| table.iter()) {
         let words: Vec<&str> = phrase.split(' ').collect();
@@ -155,22 +89,79 @@ pub(crate) fn phrases(
         .collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
 
+    let found: Vec<Item> = (found.into_iter().take(5))
+        .map(|(phrase, _)| plain(phrase, true))
+        .collect();
+    phrasing.last = Some((key.clone(), found.clone()));
+
     found
-        .into_iter()
-        .take(5)
-        .map(|(phrase, _)| Item {
-            label: phrase.clone(),
-            hint: String::new(),
-            filter: phrase.clone(),
-            text: phrase,
-            caret: None,
-            from: None,
-            keyword: true,
-            phrase: true,
-            kind: None,
-            edits: Vec::new(),
-        })
-        .collect()
+}
+
+/// Фразы строк текстов `texts`: у показанного `active` - строк вокруг строки курсора `line`.
+fn tables(
+    texts: &[&Snapshot],
+    (active, line): (&Path, usize),
+    phrasing: &mut PhraseCache,
+) -> Vec<Arc<Table>> {
+    let table = |text: &Snapshot, lines: std::ops::Range<usize>, skip: Option<usize>| {
+        let mut table = Table::new();
+        for line in lines.filter(|&line| Some(line) != skip) {
+            tally(&mut table, &text.line(line));
+        }
+
+        table
+    };
+    let tables = &mut phrasing.tables;
+    tables.retain(|path, _| texts.iter().any(|text| text.path() == path));
+    let mut all = Vec::with_capacity(texts.len());
+    for text in texts {
+        if text.path() == active {
+            let key = near(text, line);
+            let found = match &phrasing.near {
+                Some((known, found)) if *known == key => Arc::clone(found),
+                _ => {
+                    let middle = key.1;
+                    let lines = middle.saturating_sub(NEAR)..(middle + NEAR).min(key.2);
+                    let found = Arc::new(table(text, lines, Some(middle)));
+                    phrasing.near = Some((key, Arc::clone(&found)));
+                    found
+                }
+            };
+            all.push(found);
+            continue;
+        }
+        let revision = text.revision();
+        let known = tables
+            .get(text.path())
+            .filter(|(known, _)| *known == revision);
+        let found = match known {
+            Some((_, found)) => Arc::clone(found),
+            None => {
+                let found = Arc::new(table(text, 0..NEAR.min(text.line_count()), None));
+                tables.insert(text.path().to_owned(), (revision, Arc::clone(&found)));
+                found
+            }
+        };
+        all.push(found);
+    }
+
+    all
+}
+
+/// Вариант без сервера: слово файла или фраза кода (`phrase`, после неё - пробел).
+fn plain(text: String, phrase: bool) -> Item {
+    Item {
+        label: text.clone(),
+        hint: String::new(),
+        filter: text.clone(),
+        text,
+        caret: None,
+        from: None,
+        keyword: phrase,
+        phrase,
+        kind: None,
+        edits: Vec::new(),
+    }
 }
 
 /// Добавляет в `table` фразы строки `text`: подряд идущие слова из строчных букв в её начале,
@@ -207,37 +198,32 @@ pub(super) fn abbreviates(abbreviation: &str, words: &[&str]) -> bool {
         .any(|take| abbreviates(&abbreviation[take..], rest))
 }
 
-/// Строки вокруг курсора вкладки `editor`.
-fn near(editor: &Editor) -> NearKey {
-    let buffer = editor.buffer();
-
-    (
-        buffer.path().to_owned(),
-        editor.cursor().line,
-        buffer.line_count(),
-    )
+/// Строки вокруг строки `line` текста `text`.
+fn near(text: &Snapshot, line: usize) -> NearKey {
+    (text.path().to_owned(), line, text.line_count())
 }
 
-/// Варианты без языкового сервера: слова файла рядом с курсором, начинающиеся с набранного.
-/// Слова строк вокруг строки курсора берутся из `cache`, строки курсора - заново.
-pub(crate) fn words(
-    editor: &Editor,
+/// Варианты без языкового сервера: слова текста `text` рядом со строкой курсора `line`,
+/// начинающиеся с набранного. Слова строк вокруг строки курсора берутся из кэша, строки курсора -
+/// заново.
+pub(super) fn words(
+    text: &Snapshot,
+    line: usize,
     prefix: &str,
-    cache: &mut Option<(NearKey, Arc<Vec<String>>)>,
+    cache: &mut PhraseCache,
 ) -> Vec<Item> {
+    let cache = &mut cache.words;
     if prefix.chars().count() < 2 {
         return Vec::new();
     }
-    let buffer = editor.buffer();
-    let key = near(editor);
-    let line = key.1;
+    let key = near(text, line);
     let around = match cache {
         Some((known, around)) if *known == key => Arc::clone(around),
         _ => {
             let lines = line.saturating_sub(NEAR)..(line + NEAR).min(key.2);
             let mut seen = HashSet::new();
             for index in lines.filter(|&index| index != line) {
-                let text = buffer.line(index, 0..buffer.line_len(index));
+                let text = text.line(index);
                 for word in text.split(|sign: char| !is_word(sign)) {
                     if !word.is_empty() && !seen.contains(word) {
                         seen.insert(word.to_owned());
@@ -255,7 +241,7 @@ pub(crate) fn words(
         let mut letters = word.chars().flat_map(char::to_lowercase);
         wanted.iter().all(|sign| letters.next() == Some(*sign))
     };
-    let own = buffer.line(line, 0..buffer.line_len(line));
+    let own = text.line(line);
     let own = own.split(|sign: char| !is_word(sign));
     let mut seen = HashSet::new();
     let mut found = Vec::new();
@@ -268,21 +254,7 @@ pub(crate) fn words(
     let rank = |word: &String| (!word.starts_with(prefix), word.len());
     found.sort_by(|one, other| rank(one).cmp(&rank(other)).then_with(|| one.cmp(other)));
 
-    found
-        .into_iter()
-        .map(|word| Item {
-            label: word.clone(),
-            hint: String::new(),
-            filter: word.clone(),
-            text: word,
-            caret: None,
-            from: None,
-            keyword: false,
-            phrase: false,
-            kind: None,
-            edits: Vec::new(),
-        })
-        .collect()
+    found.into_iter().map(|word| plain(word, false)).collect()
 }
 
 #[cfg(test)]
@@ -299,22 +271,24 @@ mod tests {
             "public function b\nprivate function c\nprivate function d\n",
         )
         .unwrap();
-        let open = |path| Editor::new(pepe_core::Buffer::open(path).unwrap());
-        let tabs = [open(&one), open(&two)];
-        let tabs = [&tabs[0], &tabs[1]];
+        let open = |path| pepe_core::Buffer::open(path).unwrap().snapshot();
+        let texts = [open(&one), open(&two)];
+        let texts = [&texts[0], &texts[1]];
         let mut phrasing = PhraseCache::default();
-        let labels = |phrasing: &mut _| {
-            let found = phrases(&tabs, 0, phrasing, "    pf", "pf");
+        // Другой номер текста в ключе: фразы ищутся заново, а не берутся последние.
+        let labels = |phrasing: &mut _, revision| {
+            let key = (one.clone(), revision, 0, "pf".to_owned());
+            let found = phrases((&texts, &one, 0), phrasing, key, "    pf");
             found.into_iter().map(|item| item.label).collect::<Vec<_>>()
         };
         // Строка с отступом курсора весит втрое: "public function" (3 + 1) выше "private" (2).
         assert_eq!(
-            labels(&mut phrasing),
+            labels(&mut phrasing, 1),
             ["public function", "private function"]
         );
         let cached = Arc::clone(&phrasing.tables[&two].1);
         let near = Arc::clone(&phrasing.near.as_ref().unwrap().1);
-        labels(&mut phrasing);
+        labels(&mut phrasing, 2);
         assert!(Arc::ptr_eq(&cached, &phrasing.tables[&two].1));
         assert!(Arc::ptr_eq(&near, &phrasing.near.as_ref().unwrap().1));
         assert!(!phrasing.tables.contains_key(&one));

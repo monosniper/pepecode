@@ -8,10 +8,10 @@ use pepe_ui::keys::{Act, Context};
 use crate::app::ask::Asker;
 use crate::chrome::popup::{
     Popup,
-    msg::{Anchor, Item, MenuView, RowSign},
+    msg::{Anchor, Item, MenuView, RowSign, Typing},
 };
 use crate::text::{Phrase, Text, t};
-use crate::{lang::hints::completion::Completing, lsp::language_servers::Places, paint};
+use crate::{lsp::language_servers::Places, paint};
 
 pub(crate) mod actions;
 pub(crate) mod keys;
@@ -26,8 +26,6 @@ pub(crate) enum Kind {
     Acts { acts: Vec<Act>, context: Context },
     /// Меню с данными: строки у спросившего, выбор - ответ ему.
     Asked(Asker<Popup>),
-    /// Варианты дополнения.
-    Completion(Completing),
 }
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
@@ -65,6 +63,8 @@ pub(crate) struct Menu {
     pub(crate) places: Option<(Places, String)>,
     /// В шапке - переключатели видов мест использования.
     pub(crate) usages: bool,
+    /// Список дополнения: набранное и сводка вариантов.
+    completing: Option<Typing>,
 }
 
 impl Menu {
@@ -84,12 +84,14 @@ impl Menu {
             hidden: 0,
             places: None,
             usages: false,
+            completing: None,
         }
     }
 
-    /// Список вида `kind` со строками `rows` там и так, как просит `view`.
+    /// Список вида `kind` со строками `rows` там и так, как просит `view`; у дополнения в
+    /// строках отмечены буквы набранного.
     pub(crate) fn shown(view: MenuView, rows: Vec<Item>, kind: Kind) -> Self {
-        Self {
+        let mut menu = Self {
             at: view.at,
             window: view.over_window,
             tall: view.tall,
@@ -98,7 +100,20 @@ impl Menu {
             usages: view.filter.is_some(),
             ..Self::new((0.0, 0.0), rows, kind)
         }
-        .refiltered()
+        .refiltered();
+        if let Some(typing) = &view.completing {
+            menu.marks = (menu.all.iter())
+                .map(|row| {
+                    (
+                        letters(&row.text, &typing.typed).unwrap_or_default(),
+                        Vec::new(),
+                    )
+                })
+                .collect();
+        }
+        menu.completing = view.completing;
+
+        menu
     }
 
     /// Скрытые виды мест уже сняты со строк.
@@ -116,7 +131,7 @@ impl Menu {
     }
 
     pub(crate) fn completing(&self) -> bool {
-        matches!(self.kind, Kind::Completion(_))
+        self.completing.is_some()
     }
 
     /// Набранное или переключатель изменились: остаются подходящие строки (общий нечёткий
@@ -193,7 +208,7 @@ impl Menu {
                 }
             })
             .collect();
-        let (title, counter, summary);
+        let (title, counter);
         let filters: Vec<(paint::Icon, &str, bool)> = match self.usages {
             true => (USAGES.iter().enumerate())
                 .map(|(bit, &(sign, tip))| (sign, tip, self.hidden & 1 << bit != 0))
@@ -237,10 +252,9 @@ impl Menu {
                     wide: self.all.iter().any(|item| item.code.is_some()),
                 }
             }
-            (None, Kind::Completion(completing)) => {
-                summary = completing.summary();
-                paint::PopupKind::Completion { summary: &summary }
-            }
+            (None, _) if let Some(typing) = &self.completing => paint::PopupKind::Completion {
+                summary: &typing.summary,
+            },
             _ => paint::PopupKind::Menu { tall: self.tall },
         };
         let view = paint::PopupView {

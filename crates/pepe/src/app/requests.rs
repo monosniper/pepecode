@@ -6,7 +6,7 @@ use crate::{app::screen, frame::derive};
 
 impl App {
     /// Сообщение компоненту сеанса.
-    pub(crate) fn project(&mut self, message: crate::project::welcome::Project) {
+    pub(crate) fn project(&mut self, message: crate::session::msg::SessionMsg) {
         self.send(message);
     }
 
@@ -22,7 +22,7 @@ impl App {
         };
         let fit = crate::paint::welcome_fit(area.height, scale);
         let (act, repeat) = (press.act, press.repeat);
-        self.project(crate::project::welcome::Project::WelcomeKey { act, repeat, fit });
+        self.project(crate::session::msg::SessionMsg::WelcomeKey { act, repeat, fit });
 
         true
     }

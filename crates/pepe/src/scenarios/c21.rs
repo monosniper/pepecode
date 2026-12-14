@@ -2,8 +2,9 @@
 //! применение, `Fact::Configured`; записанная вкладка файла настроек - `Fact::Saved` ->
 //! применение. Клавиши экрана настроек - старый путь строк `Keymap` (`legacy("клавиша")`, Т15в),
 //! открытый экран закрывает основную область (`PanesMsg::Cover` -> `Fact::Shown { covered }`);
-//! получатели новых настроек - мост Т15б, открытая вкладка файла сверяется `Disk`. Колесо
-//! обвязке недоступно до Т21а: колонку раздела листает PageDown.
+//! значение строки - `SetupMsg::Key` от старого пути клавиш, `Setup` пишет `ConfigMsg::Store`;
+//! новые настройки получатели берут из `Fact::Configured`, открытая вкладка файла сверяется
+//! `Disk`. Колесо обвязке недоступно до Т21а: колонку раздела листает PageDown.
 
 #[cfg(test)]
 mod tests {
@@ -34,33 +35,23 @@ mod tests {
 
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("клавиша")
-    /// - legacy("клавиша")
-    ///   - to(Keymap, Setup, "Key")
-    ///     - ..
-    /// - legacy("применить настройки")
+    ///   - ..
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
   - legacy("клавиша")
-    - to(Цикл, Panes, "Cover")
-      - fact(Panes, "Shown")
-- fact(Цикл, "Acted")
-- to(Цикл, Keymap, "Key")
-  - legacy("клавиша")
-    - to(Цикл, Config, "Store")
-      - to(Config, Disk, "WriteSettings")
-        - to(Disk, Busy, "Begin")
-        - spawn(Disk, "запись настроек")
+    - to(Цикл, Setup, "Key")
+      - to(Setup, Config, "Store")
+        - to(Config, Disk, "WriteSettings")
+          - to(Disk, Busy, "Begin")
+          - spawn(Disk, "запись настроек")
 - reply(Disk, "SettingsDone")
   - to(Disk, Busy, "End")
   - to(Disk, Config, "Answered")
     - paint(Config, "Settings")
     - fact(Config, "Configured")
-    - legacy("применить настройки")
 "#;
 
-    /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
-    /// - legacy("применить настройки")
     const TRACE_3: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Keymap, "Key")
@@ -78,7 +69,6 @@ mod tests {
       - spawn(Session, "восстановление")
       - paint(Config, "Settings")
       - fact(Config, "Configured")
-      - legacy("применить настройки")
   - to(Disk, Guard, "Written")
 "#;
 
@@ -103,6 +93,11 @@ mod tests {
         s.settings("theme = forest\n")
     }
 
+    /// Экран открыт на первой строке - теме.
+    fn shown(s: Scene) -> Scene {
+        scene(s).pressed("Ctrl+Comma")
+    }
+
     /// Проект открыт, вкладка файла настроек правлена: сменилась только тема.
     fn edited(s: Scene) -> Scene {
         scene(s)
@@ -119,6 +114,12 @@ mod tests {
     /// Экран открыт на первой строке - теме; вправо - следующая тема.
     fn theme(h: &mut Harness) {
         h.key("Ctrl+Comma");
+        h.key("Right");
+        h.run(Part::Disk, WRITE);
+    }
+
+    /// Вправо на строке темы - следующая тема.
+    fn right(h: &mut Harness) {
         h.key("Right");
         h.run(Part::Disk, WRITE);
     }
@@ -157,7 +158,7 @@ mod tests {
 
     #[test]
     fn trace_2() {
-        scenario!(C21, scene: scene, steps: theme).expect_trace(TRACE_2);
+        scenario!(C21, scene: shown, steps: right).expect_trace(TRACE_2);
     }
 
     #[test]

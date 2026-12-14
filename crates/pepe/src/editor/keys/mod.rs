@@ -181,15 +181,14 @@ mod tests {
     #[test]
     fn hidden_tab_is_not_edited_under_setup() {
         let (mut app, _events) = with_tab("setup.txt", "abc");
-        assert!(app.edit_at(Command::Type("x".into()), ScrollAfter::Reveal));
+        app.edit_shown(Command::Type("x".into()), ScrollAfter::Reveal);
         let right = Command::Move {
             motion: Motion::Right,
             select: false,
         };
-        assert!(!app.edit_at(right, ScrollAfter::Reveal));
+        app.edit_shown(right, ScrollAfter::Reveal);
         assert_eq!(text(&app), "xabc");
         app.open_setup(0);
-        assert!(!app.edit_at(Command::Type("y".into()), ScrollAfter::Reveal));
         for letter in ['Z', 'Y', 'D', 'X', 'V', 'A'] {
             press(&mut app, &format!("Ctrl+{letter}"));
         }

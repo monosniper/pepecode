@@ -17,7 +17,7 @@ use crate::app::{Cx, Fact, Fx, Part};
 use crate::editor::texts::msg::{Caret, CaretCause, Doc, Held, TextsMsg};
 use crate::lang::{
     hints::{
-        completion::PhraseCache,
+        completion::Completion,
         crumbs::FileSymbols,
         hover::{HoverState, lines, markdown},
         known::Known,
@@ -51,6 +51,10 @@ enum Asked {
     Signature(u64),
     Inlays(PathBuf),
     Symbols(PathBuf),
+    /// Вариантов дополнения у курсора.
+    Complete,
+    /// Список дополнения у `Popup`.
+    Menu,
 }
 
 #[derive(Debug, Default)]
@@ -66,8 +70,8 @@ pub(crate) struct Hints {
     known: HashMap<PathBuf, Known>,
     /// Подсказка у слова под указателем: когда показать и что показано.
     hint: HoverState,
-    /// Кэш фраз дополнения.
-    phrasing: PhraseCache,
+    /// Дополнение: вопрос о вариантах, список и вставка.
+    completion: Completion,
     /// Подсказка параметров у курсора.
     signature: Option<SignatureAnchor>,
     /// Структура открытых файлов от серверов: хлебные крошки.
@@ -129,7 +133,7 @@ impl Hints {
     /// Курсор показанного текста сменился: набор - дополнение, затем подсказка параметров:
     /// видимая подсказка его файла спрашивается заново (не при прокрутке: курсор на месте),
     /// иначе знак набора в тексте языка спрашивает её; прокрутка гасит подсказку у слова.
-    fn caret_moved(&mut self, caret: &Caret, fx: &mut Fx<Self>) {
+    fn caret_moved(&mut self, caret: &Caret, cx: &Cx, fx: &mut Fx<Self>) {
         self.caret = Some(caret.clone());
         if matches!(caret.cause, CaretCause::Scroll) && self.hide_hover() {
             fx.redraw();
@@ -137,19 +141,13 @@ impl Hints {
         let signed = (self.signature.as_ref()).is_some_and(|shown| shown.file == caret.path);
         let moved = signed && !matches!(caret.cause, CaretCause::Scroll);
         let typed = match &caret.cause {
-            CaretCause::Typed(typed) => Some(typed.clone()),
+            CaretCause::Typed(typed) => typed.as_deref(),
             _ => None,
         };
         let language = (self.docs.get(&caret.path)).and_then(|held| held.doc.language);
-        let last = (typed.clone().flatten())
-            .and_then(|typed| typed.chars().last())
-            .filter(|_| language.is_some());
-        if let Some(typed) = typed {
-            // мост: Т9б
-            fx.legacy("дополнение", move |app| {
-                app.complete(typed.as_deref())
-            });
-        }
+        let last = (typed.and_then(|typed| typed.chars().last())).filter(|_| language.is_some());
+        self.inserted(caret, fx);
+        self.complete(caret, cx, fx);
         match (moved, last) {
             (true, _) => self.ask_signature(Call::Moved, fx),
             (false, Some(last)) => self.ask_signature(Call::Typed(last), fx),
@@ -217,15 +215,19 @@ impl Hints {
             Kind::Info(_) => Asked::Info(self.serial),
             Kind::Inlays(_) => Asked::Inlays(path.to_owned()),
             Kind::Symbols => Asked::Symbols(path.to_owned()),
+            Kind::Complete => Asked::Complete,
             _ => Asked::Signature(self.serial),
         };
         match asked {
             Asked::Info(serial) => self.latest.0 = serial,
             Asked::Signature(serial) => self.latest.1 = serial,
-            Asked::Fresh(_) | Asked::Inlays(_) | Asked::Symbols(_) => {}
+            _ => {}
         }
         let question = Box::new(Question::of(text, language, kind, at));
         let (ticket, asker) = fx.ask::<Servers>();
+        if asked == Asked::Complete {
+            self.completion_asked(ticket);
+        }
         let fresh = matches!(asked, Asked::Info(_)).then(|| {
             let (ticket, fresh) = fx.ask::<Servers>();
             self.asked.wait(ticket, Asked::Fresh(self.serial));
@@ -259,6 +261,9 @@ impl Hints {
         let Some(asked) = self.asked.take(ticket) else {
             return;
         };
+        if matches!(asked, Asked::Complete | Asked::Menu) {
+            return self.completed(ticket, answer, cx, fx);
+        }
         let crate::app::Answer::Servers(answer) = answer else {
             return;
         };
@@ -279,7 +284,7 @@ impl Hints {
         let latest = match asked {
             Asked::Info(serial) | Asked::Fresh(serial) => serial == self.latest.0,
             Asked::Signature(serial) => serial == self.latest.1,
-            Asked::Inlays(_) | Asked::Symbols(_) => true,
+            Asked::Inlays(_) | Asked::Symbols(_) | Asked::Complete | Asked::Menu => true,
         };
         if !latest {
             return;
@@ -455,6 +460,7 @@ impl crate::app::Component for Hints {
                 self.ask_symbols(&doc.path, fx);
             }
             Fact::Edited { doc, changes } => {
+                self.completion.edited(doc, changes);
                 self.changed(doc, changes, fx);
                 self.ask_symbols(&doc.path, fx);
             }
@@ -478,7 +484,7 @@ impl crate::app::Component for Hints {
             }
             Fact::Saved { path, clean, .. } => follow::saved(&mut self.docs, path, *clean),
             Fact::Caret(caret) => {
-                self.caret_moved(caret, fx);
+                self.caret_moved(caret, cx, fx);
                 self.ask_inlays(cx, fx);
             }
             Fact::Configured(_, diff) => {
@@ -493,7 +499,10 @@ impl crate::app::Component for Hints {
             Fact::Acted {
                 input: crate::app::InputKind::Key,
             } if self.hide_hover() => fx.redraw(),
-            Fact::Reset(part) => self.asked.forget(*part),
+            Fact::Reset(part) => {
+                self.asked.forget(*part);
+                self.completion_reset(*part, fx);
+            }
             _ => {}
         }
     }
@@ -541,6 +550,7 @@ impl crate::app::Component for Hints {
         (self.asked, self.latest) = Default::default();
         (self.shown, self.other, self.caret) = (None, None, None);
         self.docs.clear();
+        self.completion = Completion::default();
     }
 }
 

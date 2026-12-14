@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use pepe_core::Entry;
 use pepe_ui::keys::Act;
 
-use crate::app::ask::{Message, Ticket};
+use crate::app::ask::{Asker, Message, Ticket};
+use crate::files::Files;
 use crate::paint::HeadSpot;
 
 /// Сообщение дереву файлов.
@@ -38,6 +39,10 @@ pub(crate) enum FilesMsg {
     Listing(bool),
     /// Ответ `FileOps`, есть ли что вставить.
     Answered(Ticket, crate::app::Answer),
+    /// Часть сеанса: раскрытые каталоги.
+    Keep { asker: Asker<Files> },
+    /// Прошлый сеанс: раскрытые каталоги, спрятана ли панель.
+    Resume { dirs: Vec<PathBuf>, hidden: bool },
 }
 
 impl Message for FilesMsg {

@@ -10,7 +10,7 @@ mod screens;
 use pepe_core::Command;
 use pepe_ui::keys::{Act, Context, Mods};
 
-use super::{Dispatch, Keymap, LAYERS, PEEK, below, found, keys_tab, menu_key, msg::Press, old};
+use super::{Dispatch, Keymap, LAYERS, PEEK, below, found, keys_tab, listed_key, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::notice::msg::NoticeMsg,
@@ -118,10 +118,10 @@ fn take(
             fx.to(crate::chrome::setup::msg::SetupMsg::Key(press.clone()));
             true
         }
-        Layer::Completion => old(Some(layer), press, below, fx),
+        Layer::Completion => menu(press, true, fx),
         Layer::Prompt => Keymap.prompt(press, layers, cx, fx),
         Layer::Modal => modal(press, fx),
-        Layer::Menu => menu(press, fx),
+        Layer::Menu => menu(press, false, fx),
         Layer::Drag if cancel => cancel_drag(fx),
         Layer::Peek if cancel => dismiss(fx),
         Layer::PromptList if cancel => hit(Act::CommonCancel, fx),
@@ -167,11 +167,14 @@ fn cancel_drag(fx: &mut Fx<Keymap>) -> bool {
     true
 }
 
-/// Клавиша открытого списка - ему.
-fn menu(press: &Press, fx: &mut Fx<Keymap>) -> bool {
-    fx.to(PopupMsg::Key(menu_key(press)));
+/// Клавиша открытого списка - ему; у дополнения (`completion`) - только его (C12 шаг 7).
+fn menu(press: &Press, completion: bool, fx: &mut Fx<Keymap>) -> bool {
+    let (key, taken) = listed_key(press, completion);
+    if let Some(key) = key {
+        fx.to(PopupMsg::Key(key));
+    }
 
-    true
+    taken
 }
 
 /// Клавиша при вопросе о диске - `Disk`; остальные слои её не видят.
