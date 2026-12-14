@@ -3,7 +3,7 @@
 Компонент: открытые тексты - чтение файла при открытии, правка, курсоры и выделение, прокрутка и перенос внутри текста, строки подсказок в коде и докблоков в раскладке текста, место в сеансе. Вкладки, панели и куда идут клавиши - `Panes` (msg-panes.md). Диск (сверка, вопросы, кодировки, очередь записи) - `Disk` (msg-disk.md): `Texts` принимает от него только итоги - прочитанное (`Reload`), записанное (`Saved`), путь под вопросом (`Hold`). Вопросы о несохранённом (закрыть, выйти, сменить проект) - `Guard` (msg-guard.md) по копиям `Doc.dirty`. Деление `Tabs` - plan.md "Ответ на ревью 2", Б6; диск и вопросы - "Ответ на ревью 3", Б1.
 
 Типы данных: `Aim { start: Cursor, end: Option<Cursor>, utf16: bool, center: bool }`; `How { aside, record, skip_history, peek: bool, template: Option<String> }` (по умолчанию `record: true`, остальное ложь/`None`).
-Перечисления входа: `Exchange = Copy | Cut | Paste` (C33; единственное поле `Exchange` - три команды); `On = Shown | Peek | At { path: PathBuf, revision: u64 }` (кому команда `Apply`; `Peek` - показанному в области предпросмотра поиска по проекту: строки и ширина области - `Cx.measure.peek_area` у `Texts`, И97); `ScrollAfter = Stay | Reveal | Glide(f64)` (код `editor/commands.rs`; считается как команда: разные поля у вариантов).
+Перечисления входа: `Exchange = Copy | Cut | Paste` (C33; единственное поле `Exchange` - три команды); `On = Shown | Peek | At { path: PathBuf, revision: u64 }` (кому команда `Apply`; `Peek` - показанному в области предпросмотра поиска по проекту: строки и ширина области - `Cx.measure.peek_area` у `Texts`, И97); `ScrollAfter = Stay | Reveal | Glide(f64)` (код `editor/commands.rs`; считается как команда: разные поля у вариантов); `Edge { at: (f64, f64), seconds: f64 }` (шаг протяжки у края, C27 шаг 32).
 
 Слои (`layers()`): `Opening` (файл читается - клавиши правки ждут), `Carets` (несколько курсоров), `Editor` (показанный текст; низ стека).
 
@@ -31,8 +31,8 @@
 | `Slide` | `path, columns: f64` (сдвиг текста вбок) | Mouse | C28 |
 | `Wrap` | - (перенос показанного текста) | Keymap (клавиша и пункт меню) | C35 |
 | `Press` | `place: Place, at: Cursor, clicks: usize, mods: Mods` (место по `Cx.measure.locate` у `Mouse`; у второго нажатия - символ под указателем; Alt - курсор добавлен или убран, 2 - слово, 3 - строка, Shift - выделение; `Fact::Caret` с `CaretCause::Pointer`) | Mouse | C27, C16 |
-| `DragTo` | `place: Place, at, edge: Option<f64>` (шаг протяжки выделения; `edge` - у края: сначала прокрутка с этой скоростью) | Mouse | C27, C16 |
-| `Thumb` | `pane, y, grab` | Mouse | C27 |
+| `DragTo` | `place: Place, at: Cursor, edge: Option<Edge>` (шаг протяжки выделения: конец выделения в `at`, `Fact::Caret` с `CaretCause::Pointer`; `edge` - указатель за краем: сначала прокрутка вниз и вбок, скорость по расстоянию от точки `Edge.at` (от левого верха области) до края текста, путь - скорость x `Edge.seconds`) | Mouse | C27, C16 |
+| `Thumb` | `y: f64, grab: bool` (ползунок показанного текста, `y` - от верха области; `grab` - первый раз ползунок взят: место хвата - в месте нажатия, мимо ползунка - серединой, полоса видна; затем едет за указателем, доезд стоит; `false` - отпущен; на `Reset(Mouse)` и смену показанного - отпущен) | Mouse | C27 |
 | `Wheel` | `pane, wheel: WheelInput, ctrl: bool` | Mouse | C27 |
 | `ContextMenu` | `at, pointed: Option<Cursor>` (`pointed` - место текста под указателем по `Cx.measure.locate`, только у `Mouse`; одинокий курсор без выделения встаёт туда; пункт вида докблоков - по своим данным из `Blocks`) -> `PopupMsg::Offer { acts, context: Editor }` (меню действий, без вопроса) | Mouse | C24 |
 | `Inlays` | `path, revision: u64, list: Vec<Inlay>` | Hints | C11 |

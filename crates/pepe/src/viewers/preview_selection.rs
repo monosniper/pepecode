@@ -6,8 +6,6 @@
 mod tests {
     use std::time::Duration;
 
-    use winit::dpi::PhysicalPosition;
-
     use crate::app::{
         App, Event, Msg,
         tests::{opened, with_tab},
@@ -67,7 +65,7 @@ mod tests {
     /// Нажатие в точке `x` строки `text`; `link` - ссылка кадра под ним.
     fn press(app: &mut App, text: &str, x: f32, link: Option<usize>) {
         let at = at(app, text, x);
-        app.cursor_moved(PhysicalPosition::new(at.0, at.1));
+        app.pointer((at.0, at.1));
         app.send(ViewersMsg::PreviewPress { at, link });
     }
 

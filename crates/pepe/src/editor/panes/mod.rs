@@ -20,7 +20,7 @@ pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TAB_DRAG_START, TabDrag, TabDragAnimation, TabDrop};
 
 use crate::app::ask::{PartAnswer, Pending, Ticket};
-use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers};
+use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::board::{
     Board,
@@ -525,6 +525,9 @@ impl crate::app::Component for Panes {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.copying.forget(*part);
+                if *part == Part::Mouse && self.drag.take().is_some_and(|drag| drag.moving) {
+                    fx.redraw();
+                }
             }
             _ => {}
         }

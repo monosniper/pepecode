@@ -46,6 +46,8 @@ pub(crate) enum FilesMsg {
     Keep { asker: Asker<Files> },
     /// Прошлый сеанс: раскрытые каталоги, спрятана ли панель.
     Resume { dirs: Vec<PathBuf>, hidden: bool },
+    /// Esc при протяжке строк: протяжка отменена, ничего не переносится.
+    CancelDrag,
 }
 
 impl Message for FilesMsg {

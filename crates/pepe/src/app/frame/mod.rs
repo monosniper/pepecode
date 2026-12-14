@@ -122,7 +122,7 @@ impl App {
 
                 Some(editor.buffer().longest_line() as f64 - visible)
             });
-        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
+        let held = self.parts.mouse.hovered() || self.parts.texts.thumb_held();
         let text = (self.parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
         (self.parts.texts).glide(now, (rolled, room), (held, text), bar_alpha);
         // Прокрутка, доезд, перенос и протяжка старого пути сменили видимые строки мимо `Texts`.
@@ -148,7 +148,7 @@ impl App {
         if self.parts.texts.shown().is_none() {
             return 0;
         }
-        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
+        let held = self.parts.mouse.hovered() || self.parts.texts.thumb_held();
 
         bar_alpha(held, self.parts.texts.scrolled().map(|at| now - at))
     }

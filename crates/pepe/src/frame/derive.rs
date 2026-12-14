@@ -299,17 +299,6 @@ pub(crate) fn sheet(parts: &Parts, screen: Option<Screen>, tab: usize) -> Option
     Some((area, scale(parts, screen)))
 }
 
-/// Область текста панели с клавишами.
-pub(crate) fn pane(parts: &Parts, screen: impl Into<Screen>) -> Area {
-    layout(parts, screen).pane
-}
-
-/// Высота области текста в пикселях, включая неполную нижнюю строку: по ней можно кликнуть, и
-/// автопрокрутка с неё не начинается.
-pub(crate) fn text_height(parts: &Parts, screen: impl Into<Screen>) -> f64 {
-    layout(parts, screen).pane.height as f64
-}
-
 /// Переносятся ли строки показанного текста: сводка тестов клавиш.
 #[cfg(test)]
 pub(crate) fn wrapped(parts: &Parts) -> bool {
