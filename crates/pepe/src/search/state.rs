@@ -88,9 +88,6 @@ impl Search {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-
-    use pepe_core::Cursor;
-
     #[test]
     fn project_switch_forgets_search_and_files() {
         use crate::files::msg::FilesMsg;
@@ -104,20 +101,19 @@ mod tests {
         };
         app.send(FilesMsg::OpenProject(old.clone()));
         app.send(files(&old, "a.php"));
-        assert_eq!(app.parts.search.files.len(), 1);
+        assert_eq!(crate::app::tests::search(&app).files.len(), 1);
         app.parts.prompt.listing = true;
-        let start = Cursor { line: 0, column: 0 };
-        app.parts.search.peek_at = Some((old.join("a.php"), start, start));
-        let ranked = app.parts.search.ranked;
-        app.parts.search.forget_project();
+        let ranked = crate::app::tests::search(&app).ranked;
         app.send(FilesMsg::OpenProject(new.clone()));
-        assert!(app.parts.search.files.is_empty() && app.parts.prompt.hits.is_empty());
-        assert!(!app.parts.prompt.listing && app.parts.search.peek_at.is_none());
-        assert!(app.parts.search.ranked > ranked);
+        assert!(
+            crate::app::tests::search(&app).files.is_empty() && app.parts.prompt.hits.is_empty()
+        );
+        assert!(!app.parts.prompt.listing && crate::app::tests::search(&app).peek_at.is_none());
+        assert!(crate::app::tests::search(&app).ranked > ranked);
         // Список прежнего проекта, дочитанный после смены, отбрасывается.
         app.send(files(&old, "a.php"));
-        assert!(app.parts.search.files.is_empty());
+        assert!(crate::app::tests::search(&app).files.is_empty());
         app.send(files(&new, "b.php"));
-        assert_eq!(*app.parts.search.files, ["b.php"]);
+        assert_eq!(*crate::app::tests::search(&app).files, ["b.php"]);
     }
 }

@@ -11,7 +11,7 @@ use crate::{
     app::{App, screen},
     chrome::popup::msg::PopupMsg,
     chrome::setup::msg::{HeadDrag, SetupMsg},
-    editor::panes::msg::{PanesMsg, Pick},
+    editor::panes::msg::{Keys, PanesMsg, Pick},
     editor::pointer::commands::Sizing,
     editor::texts::msg::TextsMsg,
     frame::derive::{self, layout},
@@ -196,7 +196,11 @@ impl App {
                     self.left_press();
                 }
             }
-            Zone::Panel | Zone::Rail => self.pick(),
+            // Подвал панели - экран настроек (C29 шаг 7); остальное в панели - таблица `Mouse`.
+            Zone::Panel if self.parts.mouse.hovered_target() == paint::Target::Footer => {
+                self.send(SetupMsg::Open(0));
+            }
+            Zone::Panel | Zone::Rail => {}
             Zone::Tabs => self.tab(),
             Zone::Pane => return self.pane_press(),
         }
@@ -210,12 +214,16 @@ impl App {
         let target = self.parts.mouse.hovered_target();
         match target {
             _ if derive::setup_shown(&self.parts) => self.setup_press(),
-            _ if crate::session::welcome::is_welcome(&self.parts.files, &self.parts.panes) => {
+            _ if crate::session::welcome::is_welcome(
+                crate::app::component::Has::<crate::files::Files>::part(&self.parts),
+                &self.parts.panes,
+            ) =>
+            {
                 self.project(crate::session::msg::SessionMsg::WelcomeClick(target));
             }
             paint::Target::Empty(item) => self.empty_click(item),
             _ => {
-                self.focus(false);
+                self.send(PanesMsg::Focus(Keys::Editor));
                 return false;
             }
         }
@@ -233,14 +241,12 @@ impl App {
         self.point();
     }
 
-    /// Отпускание левой кнопки мимо протяжек `Mouse`: шапка экрана настроек, строки дерева;
-    /// полоса прокрутки видна, если указатель на ней.
+    /// Отпускание левой кнопки мимо протяжек `Mouse`: шапка экрана настроек; полоса прокрутки
+    /// видна, если указатель на ней.
     pub(crate) fn left_release(&mut self) {
         if self.setup_moving() {
             self.send(SetupMsg::Head(HeadDrag::Release));
         }
-        let copy = Gesture::TreeCopy.held(self.parts.mouse.mods());
-        self.send(crate::files::msg::FilesMsg::Release { copy });
         self.hover(self.parts.mouse.over_bar());
         self.update_cursor_icon();
     }
@@ -297,15 +303,14 @@ impl App {
         }
     }
 
-    /// Указатель сдвинулся мимо протяжек `Mouse`: шапка экрана настроек и строки дерева идут за
-    /// ним, место под ним ищется заново; без протяжки выделения и ползунка - наведение.
+    /// Указатель сдвинулся мимо протяжек `Mouse`: шапка экрана настроек идёт за ним, место под ним
+    /// ищется заново; без протяжки выделения и ползунка - наведение.
     pub(crate) fn pointer_moved(&mut self) {
         if self.setup_moving() {
             let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
             self.send(SetupMsg::Head(HeadDrag::Pull { at }));
         }
         self.point();
-        self.pull_tree();
         if !self.parts.mouse.dragging() && !self.parts.mouse.thumb_held() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
@@ -352,7 +357,8 @@ impl App {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
             || self.setup_moving()
             || self.parts.popup.moving()
-            || self.parts.files.tree_dragging();
+            || (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                .tree_dragging();
         if grabbing
             && self.parts.mouse.set_icon(CursorIcon::Grabbing)
             && let Some(surface) = &self.surface

@@ -120,13 +120,19 @@ mod tests {
         assert_eq!(crate::app::tests::clipboard(&app), Some("bar\n"));
         // Подсветка идёт за правкой, курсор остаётся на месте.
         found(&mut app, &events);
-        assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 0, 3)]);
+        assert_eq!(
+            *crate::app::tests::search(&app).found(),
+            [(0, 0, 3), (1, 0, 3)]
+        );
         assert_eq!(crate::app::tests::tab(&app, 0).cursor(), at(1, 0));
         press(&mut app, "Z");
         assert_eq!(text(&app), "foo\nzfoo\n");
         assert!(app.parts.prompt.asking(&[PromptKind::Find]));
         found(&mut app, &events);
-        assert_eq!(*app.parts.search.found(), [(0, 0, 3), (1, 1, 4)]);
+        assert_eq!(
+            *crate::app::tests::search(&app).found(),
+            [(0, 0, 3), (1, 1, 4)]
+        );
         // F3 из текста - к следующему найденному.
         place(&mut app, at(0, 0));
         press(&mut app, "F3");
@@ -241,11 +247,15 @@ mod tests {
     #[test]
     fn refused_ctrl_edit_says_why() {
         let (mut app, _events) = with_tab("refused.php", "<?php\n");
-        app.focus(true);
+        app.send(crate::editor::panes::msg::PanesMsg::Focus(
+            crate::editor::panes::msg::Keys::Tree,
+        ));
         press(&mut app, "Ctrl+D");
         assert_eq!(text(&app), "<?php\n");
         assert_eq!(crate::app::tests::notice(&app), Some(t(Text::EditInFiles)));
-        app.focus(false);
+        app.send(crate::editor::panes::msg::PanesMsg::Focus(
+            crate::editor::panes::msg::Keys::Editor,
+        ));
         press(&mut app, "Ctrl+D");
         assert_eq!(text(&app), "<?php\n<?php\n");
         // Пока открывается другой файл, правка легла бы в прежний.

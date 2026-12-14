@@ -22,7 +22,7 @@
 | `TabMenu` | `index, at` -> клавиши редактору, `PopupMsg::Show { items, asker: Asker<Popup> }` (меню с данными) | Mouse | C24, C32 |
 | `Keep` | `asker: Asker<Panes>` -> ответ `PartAnswer::Part(Vec<u8>)` (вкладки панелей, показанные, доля) | Session | C20 |
 | `Resume` | `PanesResume` (окно пустое - решил `Texts`) | Texts | C20 |
-| `PanelFiles` | - (клавиша "панель файлов", кнопка "спрятать" и полоска спрятанной панели; Р2 - решает `Panes` по `Cx.root`, `Cx.split.panel` и своему фокусу: без проекта - ничего; панель спрятана - `LayoutMsg::FlipPanel`, клавиши дереву; клавиши у дерева - `LayoutMsg::FlipPanel`, клавиши редактору; иначе клавиши дереву) | Keymap, Mouse | C26, C27, C29 |
+| `PanelFiles` | - (клавиша "панель файлов" и полоска спрятанной панели; Р2 - решает `Panes` по `Cx.root`, `Cx.split.panel` и своему фокусу: без проекта - ничего; панель спрятана - `LayoutMsg::FlipPanel`, клавиши дереву; клавиши у дерева - `LayoutMsg::FlipPanel`, клавиши редактору на `Fact::Laid`; иначе клавиши дереву) | Keymap, Mouse | C26, C27, C29 |
 | `CopyPath` | `PathForm` (путь показанной вкладки или вкладки меню в буфер, `BoardMsg::Copy`; итог - строкой статуса по ответу) | Keymap; пункт меню вкладки - внутри `Panes` | C26, C33 |
 | `Answered` | `Ticket, Answer` (`Chosen`, `Dismissed` - Popup, меню вкладки; `Copied`, `Refused` - Board, копия пути) | Popup, Board | C24, C33 |
 
@@ -32,7 +32,7 @@
 
 - `Shown { path: Option<PathBuf>, other: Option<PathBuf>, covered: bool }` - показанная с клавишами, показанная в другой панели, область закрыта экраном настроек. Пишется при смене любого поля. Факт состояния: повтор после сброса `Panes` (всем) и сброшенному держателю (только ему) - тот же `Shown`.
 
-Слушает: `Closed` (вкладку убрать, показать соседнюю), `Moved` (путь вкладки), `Caret` (копия места показанного - для `Left`), `Resynced` (сверить вкладки с множеством текстов, копия `Caret`), `ProjectClosing` (вкладки и панели сброшены, `Shown` пустой), `Frame` (ряды по `Cx.measure`, доезд вкладок), `Configured`, `Reset(p)` (меню вкладки `p`; `Reset(Setup)` - `covered` снят, `Shown`: обязательство перед `Setup`, C21).
+Слушает: `Closed` (вкладку убрать, показать соседнюю), `Moved` (путь вкладки), `Caret` (копия места показанного - для `Left`), `Resynced` (сверить вкладки с множеством текстов, копия `Caret`), `ProjectClosing` (вкладки и панели сброшены, `Shown` пустой), `Frame` (ряды по `Cx.measure`, доезд вкладок), `Laid` (панель файлов спрятана по `Cx.split` - клавиши у дерева уходят редактору, C29 шаг 13б), `Configured`, `Reset(p)` (меню вкладки `p`; `Reset(Setup)` - `covered` снят, `Shown`: обязательство перед `Setup`, C21).
 
 ## Адресаты (К14)
 

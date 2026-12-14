@@ -275,27 +275,25 @@ mod tests {
             more: false,
             guess: None,
         };
-        let id = app.parts.search.grep.latest.current();
-        app.parts.search.grep.busy = true;
+        let id = crate::app::tests::search(&app).grep().latest.current();
         app.send(SearchMsg::GrepDone {
             id,
             found: found(&[1, 2]),
         });
-        app.parts.search.grep.picked = 1;
+        app.send(SearchMsg::Line(pepe_ui::keys::Act::ListDown));
         app.send(SearchMsg::GrepDone {
             id,
             found: found(&[1, 2, 3]),
         });
-        assert_eq!(app.parts.search.grep.lines.len(), 3);
-        assert_eq!(app.parts.search.grep.picked, 1);
+        let grep = crate::app::tests::search(&app).grep();
+        assert_eq!((grep.lines.len(), grep.picked), (3, 1));
         // Другое искомое - список сначала.
-        app.parts.search.grep.busy = true;
         let found = SearchResults {
             query: "b".into(),
             ..found(&[5])
         };
         app.send(SearchMsg::GrepDone { id, found });
-        assert_eq!(app.parts.search.grep.picked, 0);
+        assert_eq!(crate::app::tests::search(&app).grep().picked, 0);
     }
 
     /// Ждёт ответ потока цветов файла с диска и отдаёт его `Parse`.
@@ -325,8 +323,7 @@ mod tests {
                 scan::found(open.clone(), "open.php".into(), 2, " * $a", 3, 2),
                 scan::found(closed.clone(), "closed.rs".into(), 2, "    b\";", 4, 1),
             ];
-            let id = app.parts.search.grep.latest.current();
-            app.parts.search.grep.busy = true;
+            let id = crate::app::tests::search(app).grep().latest.current();
             let found = SearchResults {
                 query: "a".into(),
                 flags: Flags::default(),
@@ -346,7 +343,8 @@ mod tests {
         };
         let class = |name| crate::lang::syntax::Class::of(name).unwrap();
         let (comment, string) = (class("comment"), class("string"));
-        let line = |app: &App, index: usize| app.parts.search.grep.lines[index].clone();
+        let line =
+            |app: &App, index: usize| crate::app::tests::search(app).grep().lines[index].clone();
         found(&mut app);
         assert_eq!(base(&line(&app, 0)), [("* $a".to_owned(), comment)]);
         assert!(line(&app, 1).colors.is_empty());

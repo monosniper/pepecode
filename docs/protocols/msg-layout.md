@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `Pull` | `sizing: Sizing, at: f64` (`Sizing`: `Panel`, `Blame`, `Preview`) | Mouse | C28 |
 | `ResetSize` | `Sizing` (двойной щелчок границы) | Mouse | C28, C29 |
-| `FlipPanel` | - | Panes (`PanelFiles`: Alt+1, кнопка "спрятать" и полоска спрятанной панели - C29 шаг 13а), Files (сеанс со спрятанной панелью, C20 шаг 8) | C29, C27, C20 |
+| `FlipPanel` | - | Panes (`PanelFiles`: Alt+1 и полоска спрятанной панели - C29 шаг 13а), Mouse (кнопка "спрятать", C29 шаг 13б), Files (сеанс со спрятанной панелью, C20 шаг 8) | C29, C27, C20 |
 | `ShowPanel` | - | Files | C29, C19 |
 | `Keep` | `asker: Asker<Layout>` -> ответ `PartAnswer::Part(Vec<u8>)` (`hidden`, если панель спрятана) | Session | C20 |
 

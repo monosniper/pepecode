@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(cursor(&app).line, 2);
         app.send(SearchMsg::Jump(1));
         press(&mut app, "Esc");
-        assert!(app.parts.search.found().is_empty());
+        assert!(crate::app::tests::search(&app).found().is_empty());
         assert_eq!(cursor(&app).line, 3);
         crate::app::tests::press(&mut app, "Alt+Left");
         assert_eq!(cursor(&app).line, 0);
@@ -607,7 +607,7 @@ mod tests {
         }
         found(&mut app, &events);
         press(&mut app, "Alt+Enter");
-        assert!(!app.parts.search.finding());
+        assert!(!crate::app::tests::search(&app).finding());
         let editor = &app.parts.texts[&app.parts.panes[0]];
         assert_eq!(editor.caret_count(), 3);
         assert_eq!(editor.selected_text().as_deref(), Some("foo\nfoo\nfoo"));
@@ -618,7 +618,7 @@ mod tests {
     fn replace_all_in_a_file_is_one_undo_step_and_uses_groups() {
         let (mut app, events) = finding("a1 a2\nb\na3\n", r"a(\d)", Some("<$1>"));
         app.send(SearchMsg::Switch(SearchToggle::Regex));
-        assert!(app.parts.search.flags.regex);
+        assert!(crate::app::tests::search(&app).flags.regex);
         found(&mut app, &events);
         app.send(SearchMsg::ReplaceAll);
         assert_eq!(text(&app), "<1> <2>\nb\n<3>\n");
@@ -651,11 +651,11 @@ mod tests {
         app.parts.prompt.type_in("a(b");
         crate::app::tests::retyped(&mut app);
         assert_eq!(
-            app.parts.search.bad().as_deref(),
+            crate::app::tests::search(&app).bad().as_deref(),
             Some("знак 2: не закрыта (")
         );
         app.send(SearchMsg::Switch(SearchToggle::Regex));
-        assert!(app.parts.search.bad().is_none());
+        assert!(crate::app::tests::search(&app).bad().is_none());
     }
 
     #[test]

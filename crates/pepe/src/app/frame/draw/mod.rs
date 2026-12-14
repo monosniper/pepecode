@@ -165,25 +165,24 @@ impl App {
         let App {
             painter,
             surface,
-            parts:
-                crate::app::Parts {
-                    texts,
-                    panes,
-                    viewers,
-                    disk,
-                    session,
-                    popup,
-                    config,
-                    prompt,
-                    search,
-                    files,
-                    review,
-                    mouse,
-                    blink,
-                    ..
-                },
+            parts,
             ..
         } = self;
+        let crate::app::parts::Drawing {
+            texts,
+            panes,
+            viewers,
+            disk,
+            session,
+            popup,
+            config,
+            prompt,
+            search,
+            files,
+            review,
+            mouse,
+            blink,
+        } = parts.drawing();
         let mut buffer = None;
         let frame: &mut [u32] = match (memory, surface) {
             (Some(memory), _) => {

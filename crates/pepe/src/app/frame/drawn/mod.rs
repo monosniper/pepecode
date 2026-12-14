@@ -73,8 +73,7 @@ fn project(
         fs::write(&path, text).unwrap();
     }
     let (mut app, events) = sized(width);
-    app.parts.files.open_project(dir.to_path_buf());
-    app.show_panel();
+    crate::app::tests::open_project(&mut app, dir.to_path_buf());
     let mut entries: Vec<_> = (names.iter())
         .map(|name| match name.split_once('/') {
             Some((folder, _)) => (folder, true),

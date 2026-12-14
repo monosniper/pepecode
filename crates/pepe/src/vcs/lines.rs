@@ -277,15 +277,15 @@ mod tests {
             summary: String::new(),
             label: "А".into(),
         });
-        let known = app.parts.review.lines.entry(path).or_default();
-        known.changes = Arc::new(vec![3]);
-        known.blame = Some(Arc::new(vec![None, None, None, Some(blame), None]));
-        app.parts.review.set_blaming(true);
+        app.send(VcsMsg::ToggleBlame);
+        let blames = vec![None, None, None, Some(blame), None];
+        app.send(VcsMsg::Done(VcsEvent::BlameReady(path.clone(), 0, blames)));
+        app.send(VcsMsg::Done(VcsEvent::ReviewChangedLines(path, vec![3])));
         crate::app::tests::insert_line(&mut app);
 
         let decor = app.decor(crate::app::tests::tab(&app, 0));
         assert_eq!(*decor.changed, vec![4]);
-        let authors = (app.parts.review)
+        let authors = crate::app::tests::review(&app)
             .authors(app.parts.texts.shown())
             .expect("авторы сдвинуты, а не сняты");
         assert!(authors[4].is_some() && authors[3].is_none() && authors.len() == 7);

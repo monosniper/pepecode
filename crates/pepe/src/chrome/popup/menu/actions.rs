@@ -101,7 +101,7 @@ mod tests {
         std::fs::write(dir.join("b.rs"), "").unwrap();
         std::fs::write(outside.join("c.rs"), "").unwrap();
         let (mut app, _events) = crate::app::tests::headless();
-        app.parts.files.open_project(dir.to_path_buf());
+        crate::app::tests::open_project(&mut app, dir.to_path_buf());
         let entry = |name: &str, dir| Entry {
             name: name.into(),
             dir,
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(tree(&mut app, 1, PathForm::Full), shown(dir.join("b.rs")));
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "b.rs");
         // Строка среди выделенных - пути всех выделенных.
-        app.parts.files.mark_all();
+        app.send(crate::files::msg::FilesMsg::MarkAll);
         assert_eq!(tree(&mut app, 1, PathForm::FromRoot), "src\nb.rs");
         assert_eq!(
             crate::app::tests::notice(&app),

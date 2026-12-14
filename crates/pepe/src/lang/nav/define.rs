@@ -132,12 +132,7 @@ impl Nav {
         };
         let dir = (cx.root.as_deref()).and_then(|root| namespace_dir(root, &path, &namespace));
         match dir {
-            Some(dir) => {
-                // мост: Т17в
-                fx.legacy("показать в дереве", move |app| {
-                    app.show_in_tree(dir)
-                });
-            }
+            Some(dir) => fx.to(crate::files::msg::FilesMsg::ShowInTree(dir)),
             None => self.tip(NOTHING.into(), cx, fx),
         }
     }

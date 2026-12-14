@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::{
     app::App,
-    editor::panes::msg::{Closing, PanesMsg, Pick},
+    editor::panes::msg::{Closing, Keys, PanesMsg, Pick},
     paint,
 };
 
@@ -13,7 +13,7 @@ impl App {
     pub(crate) fn tab(&mut self) {
         match self.parts.mouse.tab_hit() {
             Some((index, true)) => {
-                self.focus(false);
+                self.send(PanesMsg::Focus(Keys::Editor));
                 if let Some(path) = self.parts.panes.get(index).map(Path::to_owned) {
                     self.send(PanesMsg::Close(Closing::Tab(path)));
                 }
@@ -31,7 +31,7 @@ impl App {
                 }
                 self.parts.mouse.press_tab(at, spot);
             }
-            None => self.focus(false),
+            None => self.send(PanesMsg::Focus(Keys::Editor)),
         }
     }
 }

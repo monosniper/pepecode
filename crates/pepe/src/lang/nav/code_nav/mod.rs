@@ -322,7 +322,7 @@ mod tests {
             .parent()
             .unwrap()
             .to_owned();
-        app.parts.files.open_project(root);
+        crate::app::tests::open_project(&mut app, root);
         crate::app::tests::opened(&mut app, 0);
         let cursor = Cursor { line: 1, column };
         let command = pepe_core::Command::Place {
@@ -343,10 +343,13 @@ mod tests {
         let mut app = php_tab("<?php\nnamespace Nope\\Here;\n", 11);
         app.send(NavMsg::FollowLink);
         assert!(
-            app.parts.files.tree().nodes().is_empty()
-                && app.parts.files.tree().selected().is_none()
+            crate::app::tests::files(&app).tree().nodes().is_empty()
+                && crate::app::tests::files(&app).tree().selected().is_none()
         );
-        assert!(app.parts.files.pending().0.is_empty() && app.parts.files.pending().1.is_none());
+        assert!(
+            crate::app::tests::files(&app).pending().0.is_empty()
+                && crate::app::tests::files(&app).pending().1.is_none()
+        );
         assert_eq!(
             nav(&app)
                 .defs
@@ -384,25 +387,33 @@ mod tests {
     #[test]
     fn found_namespace_dir_is_shown_in_tree() {
         let mut app = php_tab("<?php\nnamespace Crm\\Bots\\Model;\n", 15);
-        let root = app.parts.files.tree().root().to_owned();
+        let root = crate::app::tests::files(&app).tree().root().to_owned();
         std::fs::create_dir_all(root.join("Crm/Bots/Model")).unwrap();
-        assert_eq!(app.parts.layout.split().panel, 0.0);
+        app.send(crate::layout::msg::LayoutMsg::FlipPanel);
+        assert_eq!(crate::app::tests::split(&app).panel, 0.0);
         app.send(NavMsg::FollowLink);
         let bots = root.join("Crm/Bots");
-        let panel = app.parts.layout.split().panel;
+        let panel = crate::app::tests::split(&app).panel;
         assert!(panel > 0.0 && nav(&app).defs.nav_hint.is_none());
-        assert_eq!(app.parts.files.pending().1, Some(bots.as_path()));
-        // Строка выбрана и видна выбранной без фокуса панели, пока клавиши не уйдут к дереву.
-        assert!(!app.parts.panes.browsing() && app.parts.files.found() == Some(bots.as_path()));
-        app.focus(true);
-        assert!(app.parts.files.found().is_none());
+        assert_eq!(
+            crate::app::tests::files(&app).pending().1,
+            Some(bots.as_path())
+        );
+        // Строка выбрана и видна выбранной без фокуса панели до первой клавиши в дереве.
+        let found = crate::app::tests::files(&app).found();
+        assert!(!app.parts.panes.browsing() && found == Some(bots.as_path()));
+        let step = pepe_ui::keys::Act::ListUp;
+        app.send(crate::files::msg::FilesMsg::Step(step));
+        assert!(crate::app::tests::files(&app).found().is_none());
         assert!(
-            app.parts.files.pending().0.contains(&bots)
-                && app.parts.files.pending().0.contains(&root.join("Crm"))
+            crate::app::tests::files(&app).pending().0.contains(&bots)
+                && crate::app::tests::files(&app)
+                    .pending()
+                    .0
+                    .contains(&root.join("Crm"))
         );
         assert!(
-            !app.parts
-                .files
+            !crate::app::tests::files(&app)
                 .pending()
                 .0
                 .contains(&root.join("Crm/Bots/Model"))

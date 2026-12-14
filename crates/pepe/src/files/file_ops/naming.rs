@@ -99,12 +99,12 @@ mod tests {
         fs::create_dir(dir.join("src")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.parts.files.open_project(dir.to_path_buf());
+        crate::app::tests::open_project(&mut app, dir.to_path_buf());
         let entries = ["src/", "a.rs"].map(|name| pepe_core::Entry {
             name: name.trim_end_matches('/').into(),
             dir: name.ends_with('/'),
         });
-        app.parts.files.tree.list(&dir, entries.into());
+        crate::app::tests::listed(&mut app, &dir, entries.into());
 
         (dir, app, events)
     }
@@ -120,7 +120,11 @@ mod tests {
 
     fn edit(app: &App) -> Option<Edit> {
         let view = Has::<FileOps>::part(&app.parts).tree_view();
-        let edit = tree_edit(app.parts.prompt.line(), &view, &app.parts.files.tree)?;
+        let edit = tree_edit(
+            app.parts.prompt.line(),
+            &view,
+            crate::app::tests::files(app).tree(),
+        )?;
 
         Some(Edit {
             at: edit.at,
@@ -133,8 +137,8 @@ mod tests {
 
     #[test]
     fn new_name_field_stands_in_the_tree_and_shows_refusals_under_itself() {
-        let (_dir, mut app, events) = project();
-        app.parts.files.tree.select(1);
+        let (dir, mut app, events) = project();
+        app.send(FilesMsg::Choose(vec![dir.join("a.rs")]));
         app.send(FilesMsg::Step(Act::TreeNewFolder));
         // Каталог выбранного файла - корень: поле в первой строке, папка.
         let at = edit(&app).map(|edit| (edit.at, edit.new, edit.depth));
@@ -174,7 +178,7 @@ mod tests {
     #[test]
     fn rename_field_takes_the_row_with_the_name_stem_selected() {
         let (dir, mut app, events) = project();
-        app.parts.files.tree.select(1);
+        app.send(FilesMsg::Choose(vec![dir.join("a.rs")]));
         app.send(FilesMsg::Step(Act::TreeRename));
         let at = edit(&app).map(|edit| (edit.at, edit.new, edit.selection));
         assert_eq!(at, Some((1, None, Some((0, 1)))));

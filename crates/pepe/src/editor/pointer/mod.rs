@@ -27,6 +27,7 @@ trait Dispatch {
     fn pull(&self, pull: Pull, cx: &Cx, fx: &mut Fx<Mouse>);
     fn release(&self, drag: Drag, pull: Pull, fx: &mut Fx<Mouse>);
     fn cancel(&self, drag: Option<Drag>, fx: &mut Fx<Mouse>);
+    fn panel(&self, target: Target, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>);
 }
 
 /// Шаг протяжки, разобранный по сетке прошлого кадра: указатель в точке окна, место текста под
@@ -71,6 +72,8 @@ enum Left {
     Sign(Target),
     /// Над текстом, но места в нём нет.
     Missed,
+    /// Строка, шапка или полоска панели файлов.
+    Panel(Target),
     /// Строки, которые таблица ещё не разбирает: старый путь.
     Old,
 }
@@ -84,8 +87,7 @@ enum Pointer {
     Wheel(Scroll),
 }
 
-/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21в, протяжки дерева Т17в и шапки
-/// экрана настроек Т15в).
+/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21в и шапки экрана настроек Т15в).
 fn old(pointer: Pointer, fx: &mut Fx<Mouse>) {
     // мост: Т21в
     fx.legacy("мышь", move |app| match pointer {

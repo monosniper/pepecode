@@ -70,7 +70,7 @@ mod tests {
     /// Вкладка библиотечного файла (вне проекта) с оформленным докблоком строк 3-7.
     fn library() -> App {
         let (mut app, _events) = with_tab("lib.php", SOURCE);
-        app.parts.files.open_project(PathBuf::from("/project"));
+        crate::app::tests::open_project(&mut app, PathBuf::from("/project"));
         crate::app::tests::opened(&mut app, 0);
         window(1000);
         app.frame_fact();
@@ -234,9 +234,7 @@ mod tests {
     fn project_files_keep_their_docblocks_as_text() {
         let (mut app, _events) = with_tab("own.php", SOURCE);
         let path = app.parts.panes[0].to_owned();
-        app.parts
-            .files
-            .open_project(path.parent().unwrap().to_owned());
+        crate::app::tests::open_project(&mut app, path.parent().unwrap().to_owned());
         window(1000);
         app.frame_fact();
         assert!(crate::app::tests::tab(&app, 0).folds().is_empty());

@@ -1,7 +1,6 @@
 //! Состояние панели файлов: дерево проекта, прокрутка, протяжка строк и каталоги, ждущие
 //! раскрытия.
 
-use crate::app::ask::{PartAnswer, Pending, Ticket};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -10,28 +9,16 @@ use std::{
 
 use pepe_core::{Entry, Tree};
 
-use crate::app::{Answer, Cx, Fact, Fx, Keep, Reply, WindowOp};
-use crate::chrome::popup::msg::{MenuView, PopupMsg};
+use crate::app::ask::{PartAnswer, Pending};
+use crate::app::{Cx, Fact, Fx, Keep, Reply, WindowOp};
 use crate::chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg, notice::msg::NoticeMsg};
-use crate::editor::board::{
-    Board,
-    msg::{BoardAnswer, BoardMsg},
-};
-use crate::editor::panes::msg::PathForm;
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
-use crate::files::file_ops::{
-    FileOps,
-    msg::{FileOpsAnswer, FileOpsMsg},
-};
 use crate::files::files_panel::{SEEK_LEAD, read};
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
 use crate::layout::msg::LayoutMsg;
-use crate::paint::HeadSpot;
 use crate::platform::Watcher;
-use crate::text::{Phrase, Text, t};
-use pepe_ui::keys::{Act, Context};
 
 #[derive(Debug)]
 pub(crate) struct Files {
@@ -53,10 +40,16 @@ pub(crate) struct Files {
     listing: HashMap<PathBuf, (u64, bool)>,
     /// Номер последнего чтения каталога.
     reads: u64,
+    /// Открытые файлы: каталог без них, свёрнутый в дереве, больше не отслеживается.
+    pub(super) opened: HashSet<PathBuf>,
+    /// На месте дерева список строки ввода.
+    pub(super) hits_shown: bool,
+    /// Шаг доезда прокрутки дерева: следующий кадр.
+    glide: Option<Instant>,
     /// Меню строк, ждущие ответа, есть ли что вставить: файл ли строка и точка меню.
     pub(super) asked: Pending<(bool, (f64, f64))>,
     /// Пути отмеченных строк, ждущие записи в буфер обмена: строкой статуса, когда записаны.
-    copying: Pending<String>,
+    pub(super) copying: Pending<String>,
 }
 
 impl Default for Files {
@@ -71,6 +64,9 @@ impl Default for Files {
             watcher: None,
             listing: HashMap::new(),
             reads: 0,
+            opened: HashSet::new(),
+            hits_shown: false,
+            glide: None,
             asked: Pending::default(),
             copying: Pending::default(),
         }
@@ -79,7 +75,7 @@ impl Default for Files {
 
 impl Files {
     /// Слежка за диском запущена: первым она следит за корнем проекта и его `.git`.
-    pub(crate) fn start_watching(&mut self, mut watcher: Watcher) {
+    fn start_watching(&mut self, mut watcher: Watcher) {
         watcher.watch(self.tree.root());
         if self.has_project() {
             watcher.watch(&self.tree.root().join(".git"));
@@ -88,28 +84,20 @@ impl Files {
     }
 
     /// Шаг доезда прокрутки дерева в момент `now`; `true` - доезд ещё идёт.
-    pub(crate) fn animate_scroll(&mut self, now: Instant, page: f64) -> bool {
+    fn animate_scroll(&mut self, now: Instant, page: f64) -> bool {
         let tree = &mut self.tree;
         self.scroller.animate(now, |lines| tree.scroll(lines, page))
-    }
-
-    /// Ctrl+A в панели: выделены все строки.
-    pub(crate) fn mark_all(&mut self) {
-        self.tree.mark_all();
-    }
-
-    /// Строка `row` выбирается одна, если она не среди выделенных.
-    fn select_for_action(&mut self, row: usize) {
-        if !self.tree.is_marked(row) {
-            self.tree.select(row);
-        }
     }
 }
 
 /// Задержка над свёрнутой папкой, после которой она раскрывается.
 const UNFOLD: Duration = Duration::from_millis(600);
-/// Имя срока в трассе.
+/// Шаг прокрутки дерева у края при протяжке строк и доезда прокрутки.
+const EDGE_STEP: Duration = Duration::from_millis(16);
+/// Имена сроков в трассе.
 const UNFOLD_DEADLINE: &str = "раскрытие папки под протяжкой";
+const EDGE_DEADLINE: &str = "прокрутка дерева у края";
+const GLIDE_DEADLINE: &str = "доезд дерева";
 /// Имена потоков чтения в трассе.
 const LIST_THREAD: &str = "чтение каталога";
 const LIST_ALL_THREAD: &str = "чтение каталогов";
@@ -137,7 +125,7 @@ impl Files {
 
     /// Читает каталог `dir` в фоне, ответ - `Listed`; `quiet` - без знака работы, нечитаемый
     /// каталог - пустой.
-    fn list(&mut self, dir: PathBuf, quiet: bool, fx: &mut Fx<Files>) {
+    pub(super) fn list(&mut self, dir: PathBuf, quiet: bool, fx: &mut Fx<Files>) {
         let seq = self.read_number(dir.clone(), !quiet, fx);
         if !quiet {
             listing(true, fx);
@@ -264,14 +252,9 @@ impl Files {
 
     /// Прошлый сеанс: спрятанная в нём панель прячется, каталоги раскроются, как только
     /// появятся в дереве.
-    fn resume(&mut self, dirs: Vec<PathBuf>, hidden: bool, fx: &mut Fx<Files>) {
-        if hidden {
-            // мост: Т17в
-            fx.legacy("спрятать панель", |app| {
-                if app.parts.layout.split().panel != 0.0 {
-                    app.flip_panel();
-                }
-            });
+    fn resume(&mut self, dirs: Vec<PathBuf>, hidden: bool, cx: &Cx, fx: &mut Fx<Files>) {
+        if hidden && cx.split.panel != 0.0 {
+            fx.to(LayoutMsg::FlipPanel);
         }
         self.unfold = dirs.into_iter().collect();
         self.unfold(fx);
@@ -313,23 +296,17 @@ impl crate::app::Component for Files {
                 self.listed(dir, (seq, loud), entries, page, fx);
             }
             FilesMsg::OpenProject(root) => self.open(root, fx),
+            FilesMsg::Watch(watcher) => self.start_watching(watcher),
             FilesMsg::Keep { asker } => fx.answer(asker, PartAnswer::Part(self.session_part())),
-            FilesMsg::Resume { dirs, hidden } => self.resume(dirs, hidden, fx),
-            FilesMsg::Menu { row, at } => self.row_menu(row, at, fx),
-            FilesMsg::Head { spot, at } => self.head(spot, at, fx),
-            FilesMsg::Step(act) => self.tree_act(act, cx, fx),
-            FilesMsg::Release { copy } => self.released(copy, fx),
-            FilesMsg::Reread(path) => self.reread(&path, fx),
-            FilesMsg::Choose(paths) => {
-                self.tree.choose_all(paths);
-                fx.redraw();
-            }
-            FilesMsg::Answered(ticket, Answer::Board(answer)) => self.copied(ticket, *answer, fx),
-            FilesMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            FilesMsg::Resume { dirs, hidden } => self.resume(dirs, hidden, cx, fx),
             // На месте дерева список: спрятанная панель показывается.
-            FilesMsg::Listing(true) => fx.to(LayoutMsg::ShowPanel),
-            FilesMsg::CancelDrag if self.cancel_drag() => fx.redraw(),
-            FilesMsg::Listing(false) | FilesMsg::CancelDrag => {}
+            FilesMsg::Listing(shown) => {
+                self.hits_shown = shown;
+                if shown {
+                    fx.to(LayoutMsg::ShowPanel);
+                }
+            }
+            msg => self.input(msg, cx, fx),
         }
     }
 
@@ -337,7 +314,7 @@ impl crate::app::Component for Files {
     /// вкладки; каталог закрытого текста без других открытых - больше нет. Сменилась ветка,
     /// потеряны события диска, окно получило фокус - дерево перечитывается; путь появился или
     /// пропал - его показанный каталог.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
+    fn on_fact(&mut self, fact: &Fact, cx: &mut Cx, fx: &mut Fx<Self>) {
         match fact {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
@@ -360,24 +337,32 @@ impl crate::app::Component for Files {
                 self.list_all(dirs, fx);
             }
             Fact::Opened(doc) => {
+                self.opened.insert(doc.path.clone());
                 if let Some(dir) = doc.path.parent() {
                     self.watch(dir);
                 }
             }
             Fact::Moved(old, new) => self.moved(old, new),
             Fact::Resynced(state) => {
+                self.opened = state.docs.iter().map(|doc| doc.path.clone()).collect();
                 for dir in state.docs.iter().filter_map(|doc| doc.path.parent()) {
                     self.watch(dir);
                 }
             }
             Fact::Closed {
                 path,
-                dir_still_open: false,
+                dir_still_open,
                 ..
             } => {
-                if let Some(dir) = path.parent() {
+                self.opened.remove(path);
+                if let Some(dir) = path.parent().filter(|_| !*dir_still_open) {
                     self.unwatch(dir);
                 }
+            }
+            Fact::Frame => {
+                let page = crate::frame::derive::tree_page(&cx.geometry, self.has_project());
+                let gliding = self.animate_scroll(cx.now, page);
+                self.glide = gliding.then(|| cx.now + EDGE_STEP);
             }
             _ => {}
         }
@@ -401,15 +386,32 @@ impl crate::app::Component for Files {
         }
     }
 
-    /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками.
+    /// Раскрытие свёрнутой папки, над которой простоял указатель с протянутыми строками; шаг
+    /// прокрутки у края при протяжке; доезд прокрутки - следующий кадр.
     fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        let drag = self.drag.as_ref().filter(|drag| drag.moving)?;
+        let glide = self.glide.map(|at| (at, GLIDE_DEADLINE));
+        let Some(drag) = self.drag.as_ref().filter(|drag| drag.moving) else {
+            return glide;
+        };
+        let unfold = (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE));
+        let edge = (drag.scrolled.filter(|_| drag.edge.is_some()))
+            .map(|at| (at + EDGE_STEP, EDGE_DEADLINE));
 
-        (drag.over.as_ref()).map(|(_, since)| (*since + UNFOLD, UNFOLD_DEADLINE))
+        [glide, unfold, edge].into_iter().flatten().min()
     }
 
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, fx: &mut Fx<Self>) {
-        let Some((path, _)) = (self.drag.as_mut()).and_then(|drag| drag.over.take()) else {
+    fn on_deadline(&mut self, now: Instant, cx: &mut Cx, fx: &mut Fx<Self>) {
+        if self.glide.take_if(|at| *at <= now).is_some() {
+            fx.redraw();
+        }
+        self.edge_scrolled(now, cx, fx);
+        let due = |drag: &&mut TreeDrag| {
+            drag.over
+                .as_ref()
+                .is_some_and(|(_, at)| *at + UNFOLD <= now)
+        };
+        let Some((path, _)) = (self.drag.as_mut().filter(due)).and_then(|drag| drag.over.take())
+        else {
             return;
         };
         let row = (self.tree.nodes().iter()).position(|node| node.path == path);
@@ -421,192 +423,17 @@ impl crate::app::Component for Files {
 
     /// Протяжка строк и чтения каталогов отменяются; корень и дерево остаются.
     fn reset_after_panic(&mut self) {
-        (self.drag, self.seek) = (None, None);
+        (self.drag, self.seek, self.glide) = (None, None, None);
         self.listing.clear();
         (self.asked, self.copying) = (Pending::default(), Pending::default());
     }
 }
 
-/// Пункты копирования пути меню строки дерева, в порядке меню.
-const PATHS: [Act; 3] = [Act::PathCopy, Act::PathCopyFromRoot, Act::PathCopyName];
-
-impl Files {
-    /// Правая кнопка на строке `row` у точки окна `at`: строка среди выделенных оставляет
-    /// выделение, иначе выбирается одна; меню - после ответа, есть ли что вставить.
-    fn row_menu(&mut self, row: usize, at: (f64, f64), fx: &mut Fx<Self>) {
-        let Some(node) = self.tree.nodes().get(row) else {
-            return;
-        };
-        let file = !node.dir;
-        self.select_for_action(row);
-        let (ticket, asker) = fx.ask::<FileOps>();
-        self.asked.wait(ticket, (file, at));
-        fx.to(FileOpsMsg::Clipped { asker });
-    }
-
-    /// Нажата кнопка шапки `spot` с низом у точки окна `at`: "+" - меню "Новый файл / Новая
-    /// папка" под ней.
-    fn head(&mut self, spot: HeadSpot, at: (f64, f64), fx: &mut Fx<Self>) {
-        if spot == HeadSpot::Add {
-            let acts = vec![Act::TreeNewFile, Act::TreeNewFolder];
-            offer(at, acts, fx);
-        }
-    }
-
-    /// Ответ, есть ли что вставить: меню строки дерева.
-    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
-        let Answer::FileOps(answer) = answer else {
-            return;
-        };
-        let FileOpsAnswer::Clipped(clip) = *answer;
-        let Some((file, at)) = self.asked.take(ticket) else {
-            return;
-        };
-        let acts = [
-            (Act::ListOpenAside, file),
-            (Act::TreeNewFile, true),
-            (Act::TreeNewFolder, true),
-            (Act::TreeRename, true),
-            (Act::EditCut, true),
-            (Act::EditCopy, true),
-            (Act::EditPaste, clip),
-            (Act::TreeDelete, true),
-        ];
-        let acts = (acts.into_iter().filter(|(_, on)| *on).map(|(act, _)| act)).chain(PATHS);
-        offer(at, acts.collect(), fx);
-    }
-}
-
-impl Files {
-    /// Действие `act` над выбранным в дереве: создать, переименовать, убрать в корзину,
-    /// скопировать, вырезать, вставить, отменить или повторить - `FileOps`.
-    fn tree_act(&mut self, act: Act, cx: &Cx, fx: &mut Fx<Self>) {
-        match act {
-            Act::TreeNewFile | Act::TreeNewFolder => {
-                self.ask_create(act == Act::TreeNewFolder, cx, fx);
-            }
-            Act::TreeRename | Act::TreeDelete => {
-                let row = self.tree.selected();
-                let Some(node) = row.and_then(|row| self.tree.nodes().get(row)) else {
-                    return;
-                };
-                let (path, name, dir) = (node.path.clone(), node.name().into_owned(), node.dir);
-                match act {
-                    Act::TreeRename => fx.to(FileOpsMsg::AskRename { path, name, dir }),
-                    _ => fx.to(FileOpsMsg::AskTrash { path, name, dir }),
-                }
-            }
-            Act::EditUndo | Act::EditRedo => fx.to(FileOpsMsg::Undo {
-                back: act == Act::EditUndo,
-            }),
-            Act::EditCopy | Act::EditCut => {
-                let marked = self.tree.marked();
-                let paths = marked.iter().map(|node| node.path.clone()).collect();
-                let cut = act == Act::EditCut;
-                fx.to(FileOpsMsg::Clip { paths, cut });
-            }
-            Act::EditPaste => fx.to(FileOpsMsg::Paste { dir: self.base() }),
-            act => {
-                if let Some(form) = PathForm::of_act(act) {
-                    self.copy_marked(form, fx);
-                }
-            }
-        }
-    }
-
-    /// Ответ `Board` о копии путей: записано - "скопировано", отказ - "буфер занят".
-    fn copied(&mut self, ticket: Ticket, answer: BoardAnswer, fx: &mut Fx<Self>) {
-        let Some(copied) = self.copying.take(ticket) else {
-            return;
-        };
-        match answer {
-            BoardAnswer::Copied => {
-                fx.to(NoticeMsg::Done(Phrase::CopiedText(&copied).to_string()));
-            }
-            BoardAnswer::Refused => fx.to(NoticeMsg::Show(t(Text::ClipboardBusy).into())),
-            BoardAnswer::Pasted { .. } => {}
-        }
-    }
-
-    /// Пути отмеченных строк в виде `form` - в буфер обмена, по строке на путь.
-    fn copy_marked(&mut self, form: PathForm, fx: &mut Fx<Self>) {
-        let root = self.tree.root();
-        let lines: Vec<String> = (self.tree.marked().iter())
-            .map(|node| form.of(&node.path, root))
-            .collect();
-        if lines.is_empty() {
-            return;
-        }
-        let (ticket, asker) = fx.ask::<Board>();
-        self.copying.wait(ticket, lines.join(", "));
-        let (text, lines) = (lines.join("\n"), false);
-        fx.to(BoardMsg::Copy { text, lines, asker });
-    }
-
-    /// Новый файл или папка (`folder`) под выбранным каталогом (каталогом выбранного файла,
-    /// корнем): свёрнутый каталог раскрывается, под его строкой видны строки поля и ошибки.
-    fn ask_create(&mut self, folder: bool, cx: &Cx, fx: &mut Fx<Self>) {
-        if !self.has_project() {
-            return;
-        }
-        let base = self.base();
-        let page = crate::frame::derive::tree_page(&cx.geometry, true);
-        match (self.tree.nodes().iter()).position(|node| node.path == base) {
-            Some(row) => {
-                if !self.tree.nodes()[row].open
-                    && let Some(dir) = self.fold(row)
-                {
-                    self.list(dir, false, fx);
-                }
-                self.tree.select(row);
-                self.tree.reveal(page - 2.0, 0.0);
-            }
-            None => {
-                let top = self.tree.top();
-                self.tree.scroll(-top, page);
-            }
-        }
-        fx.to(FileOpsMsg::AskCreate { base, folder });
-        fx.redraw();
-    }
-
-    /// Перечитывает ближайший показанный каталог над `path` (корень или раскрытый): после
-    /// создания, переноса или удаления; новые промежуточные каталоги лежат под ним.
-    fn reread(&mut self, path: &Path, fx: &mut Fx<Self>) {
-        let root = self.tree.root();
-        let shown = |dir: &Path| {
-            dir == root || (self.tree.nodes().iter()).any(|node| node.open && node.path == dir)
-        };
-        let nearest = (path.ancestors().skip(1))
-            .take_while(|dir| dir.starts_with(root))
-            .find(|dir| shown(dir))
-            .map(Path::to_owned);
-        if let Some(dir) = nearest {
-            self.list_all(vec![dir], fx);
-        }
-    }
-}
-
-fn offer(at: (f64, f64), acts: Vec<Act>, fx: &mut Fx<Files>) {
-    fx.to(PopupMsg::Offer {
-        menu: MenuView::window(at),
-        acts,
-        on: Vec::new(),
-        context: Context::Tree,
-    });
-}
-
 #[cfg(test)]
 impl Files {
-    /// Каталог `dir` прочитан со строками `entries`, как ответ потока; на панель - `page` строк.
-    pub(crate) fn listed_now(
-        &mut self,
-        dir: &Path,
-        entries: Vec<Entry>,
-        page: f64,
-        fx: &mut Fx<Files>,
-    ) {
-        self.put(dir, entries, page, fx);
+    /// Номер идущего чтения каталога `dir`.
+    pub(crate) fn reading(&self, dir: &Path) -> Option<u64> {
+        self.listing.get(dir).map(|&(seq, _)| seq)
     }
 }
 

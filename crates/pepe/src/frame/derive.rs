@@ -12,11 +12,15 @@ use crate::chrome::need::Need;
 use crate::chrome::setup::Setup;
 use crate::chrome::setup::settings_dialog::{ENVIRONMENT, RowAction, sections::Around};
 use crate::editor::board::Board;
+use crate::files::Files;
 use crate::lang::syntax::Language;
+use crate::layout::Layout;
 use crate::lsp::language_servers::Servers;
 use crate::paint::{self, Area, Rect};
+use crate::search::Search;
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
+use crate::vcs::Vcs;
 use crate::viewers::{msg::Preview, picture_viewer::Spot, preview};
 use crate::{chrome::busy::msg::BackgroundWork, frame::status::PanelHead};
 
@@ -56,15 +60,15 @@ pub(crate) fn geometry(parts: &Parts, screen: Screen) -> Geometry {
 
 /// Масштаб интерфейса: масштаб окна, умноженный на размер шрифта из настроек.
 pub(crate) fn scale(parts: &Parts, screen: impl Into<Screen>) -> f32 {
-    screen.into().factor as f32 * parts.layout.split().zoom
+    screen.into().factor as f32 * Has::<Layout>::part(parts).split().zoom
 }
 
 /// Части окна при показе панели с клавишами.
 pub(crate) fn layout(parts: &Parts, screen: impl Into<Screen>) -> paint::Layout {
     let screen = screen.into();
-    let (split, scale) = (parts.layout.split(), scale(parts, screen));
+    let (split, scale) = (Has::<Layout>::part(parts).split(), scale(parts, screen));
     let shown = parts.texts.shown();
-    let blame = match parts.review.authors(shown) {
+    let blame = match Has::<Vcs>::part(parts).authors(shown) {
         Some(_) => split.blame_width,
         None => 0.0,
     };
@@ -100,7 +104,7 @@ pub(crate) fn other_layout(parts: &Parts, screen: impl Into<Screen>) -> Option<p
     let halves = halves(parts)?;
     let other = parts.panes.sides().shown_other()?;
     let screen = screen.into();
-    let (split, scale) = (parts.layout.split(), scale(parts, screen));
+    let (split, scale) = (Has::<Layout>::part(parts).split(), scale(parts, screen));
     let layout = paint::layout(
         screen.width as usize,
         screen.height as usize,
@@ -273,7 +277,7 @@ pub(crate) fn setup_place(parts: &Parts) -> Option<(usize, usize, f64)> {
 
 /// Счётчик окошка поиска в файле: номер выделенного вхождения (от нуля) и число вхождений.
 pub(crate) fn find_counter(parts: &Parts) -> (Option<usize>, usize) {
-    let found = parts.search.found();
+    let found = Has::<Search>::part(parts).found();
     let start = (parts.texts.shown()).and_then(|editor| editor.selection());
     let at = start.and_then(|(start, _)| {
         let at = (start.line, start.column);
@@ -424,7 +428,7 @@ pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
     (parts.prompt.hits().iter())
         .map(|hit| match &hit.aim {
             RowTarget::Branch { name, remote } => {
-                let current = checkout && !remote && *name == parts.review.head();
+                let current = checkout && !remote && *name == Has::<Vcs>::part(parts).head();
                 (hit.label.clone(), Some(current))
             }
             _ => (hit.label.clone(), None),
@@ -436,15 +440,16 @@ pub(crate) fn branch_lines(parts: &Parts) -> Vec<(String, Option<bool>)> {
 /// найденного - дерево и список. Кнопка нового файла - над деревом проекта. Без проекта шапки
 /// нет.
 pub(crate) fn panel_head(parts: &Parts) -> PanelHead {
-    if !parts.files.has_project() {
+    if !Has::<Files>::part(parts).has_project() {
         return PanelHead::default();
     }
     let files = (t(Text::Files).to_owned(), None);
-    let reviewed = parts.review.label().is_some() && parts.review.base().is_some();
+    let reviewed =
+        Has::<Vcs>::part(parts).label().is_some() && Has::<Vcs>::part(parts).base().is_some();
     let second = match reviewed {
         true => (
             t(Text::Changes).to_owned(),
-            Some(parts.review.reviewed_files()),
+            Some(Has::<Vcs>::part(parts).reviewed_files()),
         ),
         false => (t(Text::List).to_owned(), Some(parts.prompt.hits().len())),
     };

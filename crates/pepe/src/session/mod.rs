@@ -216,11 +216,11 @@ mod tests {
             sizing: Sizing::Panel,
             at,
         });
-        let panel = |app: &crate::app::App| app.parts.layout.split().panel;
+        let panel = |app: &crate::app::App| crate::app::tests::split(app).panel;
         assert_eq!(panel(&app), 400.0);
         app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
-        app.flip_panel();
+        app.send(LayoutMsg::FlipPanel);
         app.send(switch(&dir));
         assert_eq!(panel(&app), 400.0);
     }
@@ -236,13 +236,21 @@ mod tests {
             open: false,
         });
         // Несохранённое не теряется: смена проекта отказывает, как из меню проекта.
-        assert!(!app.parts.files.has_project());
+        assert!(!crate::app::tests::files(&app).has_project());
         assert_eq!(app.parts.panes.len(), 1);
     }
 
     /// Окно без проекта со стартовым экраном недавних `/a`, `/b`, `/c`; выбран `/b`.
     fn welcome() -> crate::app::App {
+        welcome_in(None)
+    }
+
+    /// То же с открытым проектом `root`.
+    fn welcome_in(root: Option<&str>) -> crate::app::App {
         let (mut app, _events) = crate::app::tests::headless();
+        if let Some(root) = root {
+            crate::app::tests::open_project(&mut app, PathBuf::from(root));
+        }
         app.parts.session.recent = ["/a", "/b", "/c"]
             .map(|path| (PathBuf::from(path), path.to_owned()))
             .into();
@@ -301,8 +309,7 @@ mod tests {
         }
         // Меню проекта: Delete и крестик строки, меню остаётся открытым со своими строками.
         for delete in [true, false] {
-            let mut app = welcome();
-            app.parts.files.open_project(PathBuf::from("/x"));
+            let mut app = welcome_in(Some("/x"));
             app.send(msg::SessionMsg::ProjectMenu { at: (0.0, 0.0) });
             app.parts.popup.pick_menu_row(1);
             match delete {
@@ -322,12 +329,10 @@ mod tests {
     #[test]
     fn current_project_stays_and_last_row_passes_the_pick_up() {
         let mut app = welcome();
-        app.parts.files.open_project(PathBuf::from("/b"));
         let (root, current) = (Path::new(("/b", "/b").0), Path::new(("/b", "/b").1));
         let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);
         app.within(|parts| &mut parts.session, forget);
         assert_eq!(listed(&app).len(), 3);
-        app.parts.files.open_project(PathBuf::new());
         app.parts.session.picked = 3;
         let (root, current) = (Path::new(("/c", "").0), Path::new(("/c", "").1));
         let forget = |session: &mut state::Session, fx: &mut _| session.forget(root, current, fx);

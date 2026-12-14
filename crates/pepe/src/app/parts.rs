@@ -60,7 +60,6 @@ macro_rules! components {
                     Msg::$C(msg)
                 }
             }
-
             $(#[$on])*
             impl Listed for $C {
                 fn msg(msg: Self::Msg) -> Msg {
@@ -71,7 +70,6 @@ macro_rules! components {
                     Answer::$C(Box::new(answer))
                 }
             }
-
             /// Компонент для чтения кадром и обвязкой сценариев (`view.rs`).
             $(#[$on])*
             impl super::component::Has<$C> for Parts {
@@ -91,6 +89,10 @@ macro_rules! components {
         }
 
         impl Parts {
+            pub(crate) fn drawing(&mut self) -> Drawing<'_> {
+                let Parts { texts, panes, viewers, disk, session, popup, config, prompt, search, files, review, mouse, blink, .. } = self;
+                Drawing { texts, panes, viewers, disk, session, popup, config, prompt, search, files, review, mouse, blink }
+            }
             pub(super) fn new(kit: Kit) -> Parts {
                 Parts { $($(#[$on])* $field: Slot::new(kit.$field),)* }
             }
@@ -122,13 +124,30 @@ macro_rules! components {
     };
 }
 
+/// Части кадра: приватные (К15) - на чтение, которые кадр правит (до Т22а) - на запись.
+pub(crate) struct Drawing<'a> {
+    pub(crate) texts: &'a Texts,
+    pub(crate) panes: &'a Panes,
+    pub(crate) viewers: &'a mut Viewers,
+    pub(crate) disk: &'a Disk,
+    pub(crate) session: &'a Session,
+    pub(crate) popup: &'a mut Popup,
+    pub(crate) config: &'a Config,
+    pub(crate) prompt: &'a Prompt,
+    pub(crate) search: &'a Search,
+    pub(crate) files: &'a Files,
+    pub(crate) review: &'a Vcs,
+    pub(crate) mouse: &'a mut Mouse,
+    pub(crate) blink: &'a Blink,
+}
+
 components!(
     pub(crate) texts: Texts,
     pub(crate) panes: Panes,
     history: History,
     pub(crate) session: Session,
     pub(crate) guard: Guard,
-    pub(crate) layout: Layout,
+    layout: Layout,
     pub(crate) blink: Blink,
     busy: Busy,
     notice: Notice,
@@ -137,16 +156,16 @@ components!(
     hints: Hints,
     nav: Nav,
     lsp: Servers,
-    pub(crate) review: Vcs,
+    review: Vcs,
     pub(crate) config: Config,
     pub(crate) need: Need,
     setup: Setup,
     pub(crate) popup: Popup,
-    pub(crate) files: Files,
+    files: Files,
     file_ops: FileOps,
     pub(crate) disk: Disk,
     pub(crate) prompt: Prompt,
-    pub(crate) search: Search,
+    search: Search,
     pub(crate) viewers: Viewers,
     talk: Talk,
     board: Board,

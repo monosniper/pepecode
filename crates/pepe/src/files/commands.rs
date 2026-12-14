@@ -8,9 +8,7 @@ use std::{
 
 use pepe_core::Tree;
 
-use crate::app::Fx;
 use crate::editor::scroll::WheelInput;
-use crate::files::file_ops::msg::FileOpsMsg;
 use crate::files::{
     Files,
     file_moves::{TreeDrag, droppable},
@@ -91,11 +89,6 @@ impl Files {
         true
     }
 
-    /// Клавиши перешли к панели: путь, показанный по просьбе, больше не выделяется.
-    pub(crate) fn forget_found(&mut self) {
-        self.found = None;
-    }
-
     /// Колесо над деревом к `now` при странице `page`; `true` - дерево сдвинулось.
     pub(crate) fn wheel(&mut self, wheel: WheelInput, now: Instant, page: f64) -> bool {
         let tree = &mut self.tree;
@@ -135,6 +128,9 @@ impl Files {
             .collect();
         self.unfold.extend(opened);
         self.tree.moved(old, new);
+        self.opened = (self.opened.drain())
+            .map(|path| crate::infra::util::moved(&path, old, new).unwrap_or(path))
+            .collect();
     }
 
     /// Нажата строка `row` в точке окна `from`: строка выбирается (среди нескольких
@@ -155,6 +151,7 @@ impl Files {
             paths,
             target: None,
             over: None,
+            edge: None,
             scrolled: None,
         });
     }
@@ -187,59 +184,9 @@ impl Files {
         Some((drag.moving, still && drag.moving))
     }
 
-    /// Кнопка отпущена (`copy` - с Ctrl): без протяжки нажатая строка раскрывается или
-    /// открывается (среди нескольких выделенных - выбирается), после протяжки выделенное ложится
-    /// в папку под указателем.
-    pub(super) fn released(&mut self, copy: bool, fx: &mut Fx<Files>) {
-        let Some(drag) = self.drag.take() else {
-            return;
-        };
-        fx.redraw();
-        if drag.moving {
-            if let Some(dir) = drag.target {
-                let paths = drag.paths;
-                fx.to(FileOpsMsg::Transfer { paths, dir, copy });
-            }
-            return;
-        }
-        let row = drag.row;
-        if row < self.tree.nodes().len() {
-            if drag.keep {
-                self.tree.select(row);
-            }
-            // мост: Т17в
-            fx.legacy("строка дерева", move |app| app.enter(row));
-        }
-    }
-
     /// Протяжка строк отменяется; `true` - она шла.
     pub(crate) fn cancel_drag(&mut self) -> bool {
         self.drag.take().is_some_and(|drag| drag.moving)
-    }
-
-    /// Шаг прокрутки у края дерева при протяжке со скоростью `speed` строк в секунду к `now`,
-    /// не больше `most` секунд; `true` - нужен следующий кадр.
-    pub(crate) fn drag_scroll(
-        &mut self,
-        speed: f64,
-        now: Instant,
-        (most, page): (f64, f64),
-    ) -> bool {
-        let Some(drag) = self.drag.as_mut() else {
-            return false;
-        };
-        if speed == 0.0 {
-            drag.scrolled = None;
-            return false;
-        }
-        let Some(before) = drag.scrolled.replace(now) else {
-            return true;
-        };
-        let lines = speed * (now - before).as_secs_f64().min(most);
-        self.scroller.stop();
-        self.tree.scroll(lines, page);
-
-        true
     }
 }
 

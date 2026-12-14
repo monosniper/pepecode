@@ -20,9 +20,10 @@ use crate::{
     lang::nav::msg::NavMsg,
     layout::msg::{LayoutMsg, Sizing as Border},
     lsp::language_servers::Places,
-    paint::{ModalSpot, Target, Zone},
+    paint::{HeadSpot, ModalSpot, Target, Zone},
     search::msg::SearchMsg,
     search::prompt::msg::PromptMsg,
+    vcs::msg::VcsMsg,
     viewers::msg::ViewersMsg,
 };
 
@@ -63,6 +64,7 @@ impl Dispatch for Mouse {
             }
             Left::Answer(button) => answer(button, fx),
             Left::Sign(target) => sign_press(self, target, layers, cx, fx),
+            Left::Panel(target) => self.panel(target, layers, cx, fx),
             Left::Old => {}
         }
     }
@@ -98,6 +100,7 @@ impl Dispatch for Mouse {
             Some(Drag::Picture) => pan(at, fx),
             Some(Drag::Preview) => preview_drag(at, fx),
             Some(Drag::Head) => head_pull(at, fx),
+            Some(Drag::Tree) => tree_pull(at, self.mods, cx, fx),
             None => {}
         }
     }
@@ -116,6 +119,7 @@ impl Dispatch for Mouse {
             Drag::Tab { .. } => tab_step(TabDragStep::Drop, fx),
             Drag::Picture | Drag::Preview => viewers_release(fx),
             Drag::Sizing(Sizing::Panes) => fx.redraw(),
+            Drag::Tree => tree_release(Gesture::TreeCopy.held(self.mods), fx),
             Drag::Peek | Drag::Field { .. } | Drag::Sizing(_) => {}
         }
     }
@@ -125,6 +129,35 @@ impl Dispatch for Mouse {
         match drag {
             Some(Drag::Tab { .. }) => tab_step(TabDragStep::Cancel, fx),
             _ => cancel_tree(fx),
+        }
+    }
+
+    /// Строка 21: панель файлов (C29 шаги 5-7, 13); при открытом меню нажатие только закрывает
+    /// его (строка 9).
+    fn panel(&self, target: Target, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>) {
+        if layers.has(Layer::Menu) {
+            return;
+        }
+        match target {
+            Target::Row(row) if layers.has(Layer::PromptList) => hit_press(row, self.mods, fx),
+            Target::Row(row) => tree_row_press(row, self.mods, (self.window.x, self.window.y), fx),
+            // Меню встаёт под кнопкой.
+            Target::Head(spot @ HeadSpot::Add) => {
+                if let Some(button) = cx.measure.hits().find(target) {
+                    let rect = button.rect;
+                    let at = (
+                        f64::from(rect.left),
+                        f64::from(rect.top) + rect.height as f64,
+                    );
+                    panel_head_press(spot, at, fx);
+                }
+            }
+            // Клавиши у спрятанного дерева `Panes` отдаёт редактору сам (`Fact::Laid`).
+            Target::Head(HeadSpot::Hide) => hide_panel(fx),
+            Target::Rail => panel_files(fx),
+            Target::Head(HeadSpot::Segment(0)) => close_listing(fx),
+            Target::Head(_) => review_list(fx),
+            _ => {}
         }
     }
 }
@@ -251,6 +284,59 @@ fn popup_release(fx: &mut Fx<Mouse>) {
 }
 
 /// Строка 38: протяжку строк дерева отменили.
+/// Строка 31: нажатые строки дерева идут за указателем в точку окна `at`.
+fn tree_pull(at: (f64, f64), mods: Mods, cx: &Cx, fx: &mut Fx<Mouse>) {
+    let hits = cx.measure.hits();
+    let over = match hits.pointer_hit(at).hot {
+        Target::Row(row) => Some(row),
+        _ => None,
+    };
+    let zone = hits.zone(at).unwrap_or(Zone::Pane);
+    let copy = Gesture::TreeCopy.held(mods);
+    fx.to(FilesMsg::Pull {
+        at,
+        over,
+        zone,
+        copy,
+    });
+}
+
+/// Строка 30: нажатые строки дерева отпущены (`copy` - с Ctrl).
+fn tree_release(copy: bool, fx: &mut Fx<Mouse>) {
+    fx.to(FilesMsg::Release { copy });
+}
+
+/// Строка 21: строка дерева - клавиши дереву, нажатие `Files`.
+fn tree_row_press(row: usize, mods: Mods, at: (f64, f64), fx: &mut Fx<Mouse>) {
+    fx.to(PanesMsg::Focus(Keys::Tree));
+    fx.to(FilesMsg::Press { row, mods, at });
+}
+
+/// Строка 21: кнопка шапки панели (`at` - низ кнопки): меню "+".
+fn panel_head_press(spot: HeadSpot, at: (f64, f64), fx: &mut Fx<Mouse>) {
+    fx.to(FilesMsg::Head { spot, at });
+}
+
+/// Строка 21: кнопка "спрятать панель".
+fn hide_panel(fx: &mut Fx<Mouse>) {
+    fx.to(LayoutMsg::FlipPanel);
+}
+
+/// Строка 21: полоска спрятанной панели - показать её, клавиши дереву (решает `Panes`).
+fn panel_files(fx: &mut Fx<Mouse>) {
+    fx.to(PanesMsg::PanelFiles);
+}
+
+/// Строка 21: сегмент "Файлы" шапки над списком найденного - снова дерево.
+fn close_listing(fx: &mut Fx<Mouse>) {
+    fx.to(PromptMsg::CloseListing);
+}
+
+/// Строка 21: сегмент изменённых файлов просмотра ветки (без просмотра `Vcs` ничего не делает).
+fn review_list(fx: &mut Fx<Mouse>) {
+    fx.to(VcsMsg::Review { list: true });
+}
+
 fn cancel_tree(fx: &mut Fx<Mouse>) {
     fx.to(FilesMsg::CancelDrag);
 }

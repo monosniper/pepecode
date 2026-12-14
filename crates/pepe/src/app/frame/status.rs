@@ -39,7 +39,12 @@ impl App {
             return line;
         };
         let path = editor.buffer().path();
-        let path = crate::infra::util::relative(path, self.parts.files.tree().root());
+        let path = crate::infra::util::relative(
+            path,
+            (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                .tree()
+                .root(),
+        );
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         line.path = parts.join(" / ");
         if let Some(position) = self.viewer_position(editor) {

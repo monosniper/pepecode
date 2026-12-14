@@ -33,12 +33,9 @@ fn committed(dir: &Path, files: &[&str]) {
 
 /// Спрашивает у git состояния файлов открытого проекта сейчас, без задержки.
 fn ask_statuses(app: &mut App) {
-    // Проект открыт мимо `Files` (помощник `project`): корень `Vcs` узнаёт повтором
-    // `ProjectOpened` и сразу спрашивает состояния.
-    app.within(
-        |parts| &mut parts.files,
-        |files, fx| crate::app::Component::replay(files, fx),
-    );
+    // Коммит сделан вне редактора: окно получило фокус, вопрос о состояниях - по сроку.
+    app.focused(true);
+    app.deadlines(due());
 }
 
 /// Срок, к которому назначенный вопрос о состояниях файлов уже наступил.
@@ -47,21 +44,22 @@ fn due() -> Instant {
 }
 
 /// Ждёт ответа git на нынешний вопрос о состояниях файлов и отдаёт его окну; ответы на
-/// прежние вопросы - по пути.
+/// прежние вопросы - по пути. Известный ответ приходит сразу, свежий - следом, если другой: после
+/// первого ответа на нынешний вопрос ждёт ещё секунду.
 fn take_statuses(app: &mut App, events: &Receiver<Event>) {
-    loop {
-        let event = events.recv_timeout(Duration::from_secs(20)).unwrap();
+    let mut wait = Duration::from_secs(20);
+    while let Ok(event) = events.recv_timeout(wait) {
         if let Event::Reply(msg @ Msg::Vcs(VcsMsg::Done(VcsEvent::Statuses(..)))) = event {
             let Msg::Vcs(VcsMsg::Done(VcsEvent::Statuses(asked, _))) = &msg else {
                 unreachable!();
             };
-            let last = *asked == app.parts.review.status_question();
-            app.send(msg);
-            if last {
-                return;
+            if *asked == crate::app::tests::review(app).status_question() {
+                wait = Duration::from_secs(1);
             }
+            app.send(msg);
         }
     }
+    assert!(wait < Duration::from_secs(20), "ответа git нет");
 }
 
 /// Нарисованное в панели файлов.
@@ -167,7 +165,7 @@ fn saving_a_file_asks_git_again_and_its_tab_turns_modified() {
         Some(modified)
     );
     assert!(
-        crate::app::Component::next_deadline(&*app.parts.review)
+        crate::app::Component::next_deadline(crate::app::tests::review(&app))
             .map(|(at, _)| at)
             .is_none()
     );

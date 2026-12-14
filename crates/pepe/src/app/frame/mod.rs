@@ -89,9 +89,12 @@ impl App {
             .shown()
             .is_some_and(|tab| tab.buffer().path() == path);
         if shown {
-            decor.marks = self.parts.search.found();
-            decor.note = self.parts.review.note(self.parts.texts.shown());
-            decor.changed = self.parts.review.changed(self.parts.texts.shown());
+            decor.marks =
+                (crate::app::component::Has::<crate::search::Search>::part(&self.parts)).found();
+            decor.note = (crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts))
+                .note(self.parts.texts.shown());
+            decor.changed = (crate::app::component::Has::<crate::vcs::Vcs>::part(&self.parts))
+                .changed(self.parts.texts.shown());
         }
 
         decor
@@ -160,17 +163,16 @@ impl App {
         view.picture.frame_at(view.since.elapsed())
     }
 
-    /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
+    /// Шаг доезда списков в кадре; `true` - что-то ещё едет.
     pub(crate) fn animate_lists(&mut self, now: Instant) -> bool {
-        let tree_page = self.tree_page();
         let hits_page = screen(&self.surface).map_or(1, |at| {
             let geometry = derive::geometry(&self.parts, at);
-            let project = self.parts.files.has_project();
+            let project = (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
+                .has_project();
             derive::prompt_page(&geometry, at, &self.parts.prompt, project)
         });
-        let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
-        gliding |= self.parts.popup.step_menu(now);
-        gliding | self.parts.files.animate_scroll(now, tree_page)
+        let gliding = self.parts.prompt.animate_hits(now, hits_page);
+        gliding | self.parts.popup.step_menu(now)
     }
 }
 

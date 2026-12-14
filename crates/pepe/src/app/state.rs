@@ -35,16 +35,16 @@ pub(crate) struct App {
 
 impl App {
     /// Окно с настройками `settings` из файла `file` (`None` - каталога настроек нет) и
-    /// каталогом состояния `state` (`None` - состояние не пишется); `review` - окно просмотра
-    /// ветки.
+    /// каталогом состояния `state` (`None` - состояние не пишется); `(base, label)` - окно
+    /// просмотра ветки от `base`, если она есть.
     pub(super) fn new(
         settings: settings::Settings,
         file: Option<PathBuf>,
         state: Option<PathBuf>,
         proxy: Proxy,
-        review: bool,
+        (base, label): (Option<String>, Option<String>),
     ) -> Self {
-        let zoom = settings.zoom;
+        let (zoom, review) = (settings.zoom, base.is_some());
         let mut app = App {
             parts: super::Parts::new(super::Kit {
                 texts: Default::default(),
@@ -61,7 +61,7 @@ impl App {
                 hints: Default::default(),
                 nav: Default::default(),
                 lsp: crate::lsp::language_servers::Servers::new(review),
-                review: Default::default(),
+                review: crate::vcs::Vcs::started(base, label),
                 config: crate::config::Config::new(settings, file),
                 need: Default::default(),
                 setup: crate::chrome::setup::Setup::new(),

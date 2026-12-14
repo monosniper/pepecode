@@ -35,6 +35,9 @@ pub(crate) struct TreeDrag {
     pub(super) target: Option<PathBuf>,
     /// Свёрнутая папка под указателем и с какого времени.
     pub(super) over: Option<(PathBuf, Instant)>,
+    /// Указатель у края дерева: место в окне, часть окна, с Ctrl ли - по ним срок у края
+    /// пересчитывает папку.
+    pub(super) edge: Option<((f64, f64), Zone, bool)>,
     /// Время прошлого шага прокрутки у края.
     pub(super) scrolled: Option<Instant>,
 }
@@ -268,7 +271,7 @@ mod tests {
     use crate::app::App;
     use crate::app::tests::files_done as settle;
     use crate::files::file_ops::{FileOps, msg::FileOpsMsg};
-    use crate::files::msg::FilesMsg;
+    use crate::files::{Files, msg::FilesMsg};
     use crate::infra::util::TempDir;
     use pepe_ui::keys::Act;
 
@@ -378,23 +381,13 @@ mod tests {
 
     /// Проект во временной папке: папка `box/` и файл `a.rs`, открытый во вкладке с правкой.
     fn project() -> (TempDir, App, std::sync::mpsc::Receiver<crate::app::Event>) {
-        use pepe_core::{Buffer, Command, Editor, Entry};
+        use pepe_core::{Buffer, Command, Editor};
         let dir = TempDir::new("drag");
         fs::create_dir(dir.join("box")).unwrap();
         fs::write(dir.join("a.rs"), "a").unwrap();
         let (mut app, events) = crate::app::tests::headless();
-        app.parts.files.open_project(dir.to_path_buf());
-        let entries = vec![
-            Entry {
-                name: "box".into(),
-                dir: true,
-            },
-            Entry {
-                name: "a.rs".into(),
-                dir: false,
-            },
-        ];
-        app.parts.files.tree.list(&dir, entries);
+        crate::app::tests::open_project(&mut app, dir.to_path_buf());
+        crate::app::tests::listed(&mut app, &dir, vec![folder("box"), file("a.rs")]);
         let mut editor = Editor::new(Buffer::open(&dir.join("a.rs")).unwrap());
         editor.apply(Command::Insert("x".into()));
         crate::app::tests::add_tab(&mut app, editor);
@@ -402,22 +395,50 @@ mod tests {
         (dir, app, events)
     }
 
+    fn folder(name: &str) -> pepe_core::Entry {
+        pepe_core::Entry {
+            name: name.into(),
+            dir: true,
+        }
+    }
+
+    fn file(name: &str) -> pepe_core::Entry {
+        pepe_core::Entry {
+            name: name.into(),
+            dir: false,
+        }
+    }
+
+    /// Указатель с нажатыми строками - в точке окна над строкой `over` дерева.
+    fn pull(over: usize) -> FilesMsg {
+        FilesMsg::Pull {
+            at: (40.0, 40.0),
+            over: Some(over),
+            zone: Zone::Panel,
+            copy: false,
+        }
+    }
+
+    fn press(row: usize) -> FilesMsg {
+        let (mods, at) = (pepe_ui::keys::Mods::NONE, (0.0, 0.0));
+        FilesMsg::Press { row, mods, at }
+    }
+
+    fn files(app: &App) -> &Files {
+        crate::app::tests::files(app)
+    }
+
     #[test]
     fn dragged_file_lands_in_the_folder_under_the_pointer_and_its_tab_follows() {
         let (dir, mut app, events) = project();
-        app.press_row(1);
-        app.parts
-            .mouse
-            .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
+        app.send(press(1));
         // Над своей же строкой бросать некуда: файл уже лежит в этой папке.
-        app.parts.mouse.set_hot(Target::Row(1));
-        app.pull_tree();
-        assert!(app.parts.files.tree_dragging());
-        assert_eq!(app.parts.files.drop_row(), None);
-        assert_eq!(app.parts.files.tree_ghost(), Some(("a.rs".into(), 1)));
-        app.parts.mouse.set_hot(Target::Row(0));
-        app.pull_tree();
-        assert_eq!(app.parts.files.drop_row(), Some(0));
+        app.send(pull(1));
+        assert!(files(&app).tree_dragging());
+        assert_eq!(files(&app).drop_row(), None);
+        assert_eq!(files(&app).tree_ghost(), Some(("a.rs".into(), 1)));
+        app.send(pull(0));
+        assert_eq!(files(&app).drop_row(), Some(0));
         app.send(FilesMsg::Release { copy: false });
         settle(&mut app, &events);
         let moved = dir.join("box/a.rs");
@@ -430,15 +451,12 @@ mod tests {
     #[test]
     fn folder_is_not_dropped_into_itself_and_esc_cancels() {
         let (dir, mut app, _events) = project();
-        app.press_row(0);
-        app.parts
-            .mouse
-            .moved_to(winit::dpi::PhysicalPosition::new(40.0, 40.0));
-        app.parts.mouse.set_hot(Target::Row(0));
-        app.pull_tree();
-        assert_eq!(app.parts.files.drop_row(), None);
-        assert!(app.cancel_tree_drag());
-        assert!(!app.parts.files.tree_dragging());
+        app.send(press(0));
+        app.send(pull(0));
+        assert_eq!(files(&app).drop_row(), None);
+        assert!(files(&app).tree_dragging());
+        app.send(FilesMsg::CancelDrag);
+        assert!(!files(&app).tree_dragging());
         app.send(FilesMsg::Release { copy: false });
         assert!(dir.join("box").is_dir());
     }
@@ -446,10 +464,10 @@ mod tests {
     #[test]
     fn cut_and_copied_rows_paste_into_the_chosen_folder() {
         let (dir, mut app, events) = project();
-        app.parts.files.tree.select(1);
+        app.send(FilesMsg::Choose(vec![dir.join("a.rs")]));
         app.send(FilesMsg::Step(Act::EditCut));
         assert_eq!(file_ops(&app).tree_view().cut, [dir.join("a.rs")]);
-        app.parts.files.tree.select(0);
+        app.send(FilesMsg::Choose(vec![dir.join("box")]));
         app.send(FilesMsg::Step(Act::EditPaste));
         assert!(file_ops(&app).clip.is_none());
         settle(&mut app, &events);
@@ -459,7 +477,7 @@ mod tests {
             dir.join("box/a.rs")
         );
         // Выбранная папка - место вставки: в неё саму папку не вставить.
-        app.parts.files.tree.choose(dir.join("box"));
+        app.send(FilesMsg::Choose(vec![dir.join("box")]));
         app.send(FilesMsg::Step(Act::EditCopy));
         assert!(file_ops(&app).tree_view().cut.is_empty());
         app.send(FilesMsg::Step(Act::EditPaste));
@@ -474,7 +492,7 @@ mod tests {
         assert!(dir.join("box копия/a.rs").exists());
         // Скопированное вставляется ещё раз, снова в корень: выбор новой копии мог успеть
         // встать от чтения корня, начатого прошлой вставкой.
-        app.parts.files.tree.choose(dir.join("нет"));
+        app.send(FilesMsg::Choose(vec![dir.join("нет")]));
         app.send(FilesMsg::Step(Act::EditPaste));
         settle(&mut app, &events);
         assert!(dir.join("box копия 2").is_dir());
@@ -482,7 +500,7 @@ mod tests {
 
     #[test]
     fn moved_folder_takes_its_tabs_open_folders_and_found_lines_along() {
-        use pepe_core::{Buffer, Editor, Entry};
+        use pepe_core::{Buffer, Editor};
         let (dir, mut app, events) = project();
         let inner = dir.join("box/inner");
         fs::create_dir(&inner).unwrap();
@@ -492,16 +510,16 @@ mod tests {
             &mut app,
             Editor::new(Buffer::open(&inner.join("b.rs")).unwrap()),
         );
-        let folder = |name: &str| Entry {
-            name: name.into(),
-            dir: true,
-        };
-        app.parts.files.tree.toggle(0);
-        app.parts
-            .files
-            .tree
-            .list(&dir.join("box"), vec![folder("inner")]);
-        app.parts.files.tree.toggle(1);
+        let root = vec![folder("box"), folder("dest"), file("a.rs")];
+        crate::app::tests::listed(&mut app, &dir, root);
+        app.send(FilesMsg::Choose(vec![dir.join("dest")]));
+        app.send(FilesMsg::Step(Act::TreeExpand));
+        crate::app::tests::listed(&mut app, &dir.join("dest"), Vec::new());
+        app.send(FilesMsg::Choose(vec![dir.join("box")]));
+        app.send(FilesMsg::Step(Act::TreeExpand));
+        crate::app::tests::listed(&mut app, &dir.join("box"), vec![folder("inner")]);
+        app.send(FilesMsg::Choose(vec![inner.clone()]));
+        app.send(FilesMsg::Step(Act::TreeExpand));
         let found = crate::search::prompt::msg::Hit::file("b.rs".into(), inner.join("b.rs"), None);
         app.parts.prompt.push_hit(found);
         app.send(FileOpsMsg::Transfer {
@@ -514,15 +532,12 @@ mod tests {
         assert!(moved.exists());
         assert_eq!(crate::app::tests::tab(&app, 1).buffer().path(), moved);
         // Раскрытые папки раскроются по новому пути, выбор - на перенесённой папке.
-        assert!(app.parts.files.unfold.contains(&dir.join("dest/box")));
-        assert!(app.parts.files.unfold.contains(&dir.join("dest/box/inner")));
-        app.parts.files.tree.list(&dir, vec![folder("dest")]);
-        app.parts.files.tree.toggle(0);
-        app.parts
-            .files
-            .tree
-            .list(&dir.join("dest"), vec![folder("box")]);
-        assert_eq!(app.parts.files.tree.marked()[0].path, dir.join("dest/box"));
+        let (unfold, _) = files(&app).pending();
+        assert!(unfold.contains(&dir.join("dest/box")));
+        assert!(unfold.contains(&dir.join("dest/box/inner")));
+        crate::app::tests::listed(&mut app, &dir.join("dest"), vec![folder("box")]);
+        let marked = files(&app).tree().marked();
+        assert_eq!(marked[0].path, dir.join("dest/box"));
         let crate::search::prompt::msg::RowTarget::File { path, .. } =
             &app.parts.prompt.hits()[0].aim
         else {
@@ -534,16 +549,15 @@ mod tests {
     #[test]
     fn row_menu_keeps_the_marked_rows_and_offers_paste_after_a_copy() {
         use crate::chrome::popup::menu::Kind;
-        let (_dir, mut app, _events) = project();
-        app.parts.files.tree.select(0);
-        app.parts.files.tree.toggle_mark(1);
+        let (dir, mut app, _events) = project();
+        app.send(FilesMsg::Choose(vec![dir.join("box"), dir.join("a.rs")]));
         let acts = |app: &App| match app.parts.popup.menu().map(|menu| &menu.kind) {
             Some(Kind::Acts { acts, .. }) => acts.clone(),
             _ => Vec::new(),
         };
         let (panel, row) = (crate::paint::Zone::Panel, Target::Row(1));
         crate::app::tests::right_click(&mut app, panel, row);
-        assert_eq!(app.parts.files.tree.marked().len(), 2);
+        assert_eq!(files(&app).tree().marked().len(), 2);
         let offered = acts(&app);
         assert!(offered.contains(&Act::EditCut) && offered.contains(&Act::EditCopy));
         assert!(!offered.contains(&Act::EditPaste));
