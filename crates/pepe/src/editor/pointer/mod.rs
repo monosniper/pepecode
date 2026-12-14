@@ -1,35 +1,44 @@
-//! Мышь (C27): вход - `handle`, таблица "нажатие -> сообщение владельцу" - `dispatch`,
-//! состояние - `state`; протяжка выделения с автопрокруткой - `drag`, колесо и тачпад - `wheel`.
+//! Мышь (C27): вход - `handle`, таблица "нажатие, протяжка, отпускание -> сообщение владельцу" -
+//! `dispatch`, состояние - `state`; колесо и тачпад - `wheel`.
 
 use std::time::{Duration, Instant};
 
 use pepe_core::Cursor;
-use winit::dpi::PhysicalPosition;
 
 use crate::app::{Cx, Fx, Layers, Place};
+use crate::editor::texts::msg::Edge;
 use crate::paint::{ModalSpot, Target};
 use msg::{Button, Scroll};
+use state::Drag;
 
 pub(crate) mod commands;
 mod dispatch;
-pub(crate) mod drag;
 mod handle;
 pub(crate) mod msg;
 mod state;
 pub(crate) mod wheel;
 
-pub(crate) use drag::drag_speed;
 pub(crate) use state::Mouse;
 
 /// Таблица `dispatch.rs`: только чтение себя и `Cx`, эффекты - через `Fx`.
 trait Dispatch {
     fn press(&self, left: Left, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>);
     fn walk(&self, button: Button, fx: &mut Fx<Mouse>);
-    fn pull(&self, id: usize, setup: bool, at: usize, fx: &mut Fx<Mouse>);
-    fn cancel_tab(&self, fx: &mut Fx<Mouse>);
+    fn pull(&self, pull: Pull, cx: &Cx, fx: &mut Fx<Mouse>);
+    fn release(&self, drag: Drag, pull: Pull, fx: &mut Fx<Mouse>);
+    fn cancel(&self, drag: Option<Drag>, fx: &mut Fx<Mouse>);
     fn panel(&self, target: Target, layers: Layers, cx: &Cx, fx: &mut Fx<Mouse>);
-    fn pull_tree(&self, at: (f64, f64), cx: &Cx, fx: &mut Fx<Mouse>);
-    fn cancel_tree(&self, fx: &mut Fx<Mouse>);
+}
+
+/// Шаг протяжки, разобранный по сетке прошлого кадра: указатель в точке окна, место текста под
+/// ним (у протяжки выделения - на крайней целой строке и колонке, если он за краем), символ поля
+/// ввода, шаг у края текста.
+#[derive(Clone, Copy, Debug)]
+struct Pull {
+    at: (f64, f64),
+    place: Option<(Place, Cursor)>,
+    char: Option<usize>,
+    edge: Option<Edge>,
 }
 
 /// Нажатие левой кнопки, разобранное по карте прошлого кадра и слоям (строки C27).
@@ -53,6 +62,10 @@ enum Left {
     },
     /// Место открытого окошка (не шапка).
     Modal(ModalSpot),
+    /// Шапка окошка в точке окна: окошко тянут.
+    Head((f64, f64)),
+    /// Полоса прокрутки на высоте от верха области текста: ползунок тянут.
+    Thumb(f64),
     /// Кнопка вопроса о файле без окошка.
     Answer(usize),
     /// Знак у строки или отметка замечаний.
@@ -70,18 +83,18 @@ enum Left {
 enum Pointer {
     Press(Button),
     Release,
-    Moved((f64, f64)),
+    Moved,
     Wheel(Scroll),
 }
 
-/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21б, Т21в).
+/// Старый путь ввода `pointer` (строки C27 задач Т21г, Т21в и шапки экрана настроек Т15в).
 fn old(pointer: Pointer, fx: &mut Fx<Mouse>) {
     // мост: Т21в
     fx.legacy("мышь", move |app| match pointer {
         Pointer::Press(Button::Left) => app.toggling(crate::app::App::left_press),
         Pointer::Press(_) => app.right_press(),
         Pointer::Release => app.left_release(),
-        Pointer::Moved(at) => app.cursor_moved(PhysicalPosition::new(at.0, at.1)),
+        Pointer::Moved => app.pointer_moved(),
         Pointer::Wheel(scroll) => app.wheel_event(scroll),
     });
 }

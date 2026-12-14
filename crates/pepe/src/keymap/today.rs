@@ -245,7 +245,7 @@ mod tests {
 
     fn settings(fixture: &Fixture) -> App {
         let mut app = editor(fixture);
-        app.open_setup(0);
+        app.send(crate::chrome::setup::msg::SetupMsg::Open(0));
 
         app
     }

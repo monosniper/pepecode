@@ -90,8 +90,8 @@ macro_rules! components {
 
         impl Parts {
             pub(crate) fn drawing(&mut self) -> Drawing<'_> {
-                let Parts { texts, panes, viewers, disk, session, setup, popup, config, prompt, search, files, review, mouse, blink, .. } = self;
-                Drawing { texts, panes, viewers, disk, session, setup, popup, config, prompt, search, files, review, mouse, blink }
+                let Parts { texts, panes, viewers, disk, session, popup, config, prompt, search, files, review, mouse, blink, .. } = self;
+                Drawing { texts, panes, viewers, disk, session, popup, config, prompt, search, files, review, mouse, blink }
             }
             pub(super) fn new(kit: Kit) -> Parts {
                 Parts { $($(#[$on])* $field: Slot::new(kit.$field),)* }
@@ -131,7 +131,6 @@ pub(crate) struct Drawing<'a> {
     pub(crate) viewers: &'a mut Viewers,
     pub(crate) disk: &'a Disk,
     pub(crate) session: &'a Session,
-    pub(crate) setup: &'a mut Setup,
     pub(crate) popup: &'a mut Popup,
     pub(crate) config: &'a Config,
     pub(crate) prompt: &'a Prompt,
@@ -160,7 +159,7 @@ components!(
     review: Vcs,
     pub(crate) config: Config,
     pub(crate) need: Need,
-    pub(crate) setup: Setup,
+    setup: Setup,
     pub(crate) popup: Popup,
     files: Files,
     file_ops: FileOps,

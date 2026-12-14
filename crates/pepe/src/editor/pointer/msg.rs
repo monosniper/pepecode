@@ -16,11 +16,7 @@ pub(crate) enum MouseMsg {
         layers: Layers,
     },
     /// Отпускание кнопки в точке окна `at`.
-    Release {
-        button: Button,
-        #[expect(dead_code, reason = "место отпускания читает протяжка (Т21б)")]
-        at: (f64, f64),
-    },
+    Release { button: Button, at: (f64, f64) },
     /// Указатель сдвинулся в точку окна `at`.
     Moved {
         at: (f64, f64),

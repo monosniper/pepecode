@@ -117,15 +117,20 @@ struct Scene {
 type Branches = (f32, Vec<(String, Option<bool>)>);
 /// Подпись у границы: ширина и подсказка.
 type GripTip = (String, String);
-/// Экран настроек: раздел, строка, строки раздела, путь файла настроек и вид вкладки
-/// "Клавиши", когда показана она.
-type Setup = (
-    usize,
-    usize,
-    Vec<paint::Field<crate::chrome::setup::settings_dialog::RowAction>>,
-    String,
-    Option<paint::KeysView>,
-);
+/// Экран настроек для кадра.
+struct Setup {
+    section: usize,
+    row: usize,
+    rows: Vec<paint::Field<crate::chrome::setup::settings_dialog::RowAction>>,
+    /// Путь файла настроек.
+    file: String,
+    /// Вид вкладки "Клавиши", когда показана она.
+    keys: Option<paint::KeysView>,
+    /// Верх колонки раздела.
+    top: f32,
+    /// Сдвиг экрана от места посреди окна.
+    shift: (f32, f32),
+}
 
 impl App {
     /// Рисует кадр в окно, а с `memory` - в память.
@@ -169,7 +174,6 @@ impl App {
             viewers,
             disk,
             session,
-            setup,
             popup,
             config,
             prompt,
@@ -235,7 +239,7 @@ impl App {
         bars::edges(painter, &mut sheet, &scene);
         let due = over::hints(painter, &mut sheet, &scene);
         mouse.tip_due_by(due);
-        over::modals(painter, &mut sheet, (&scene, &parts), (setup, popup, mouse));
+        over::modals(painter, &mut sheet, (&scene, &parts), (popup, mouse));
         if let Some(buffer) = buffer {
             buffer.present()?;
         }

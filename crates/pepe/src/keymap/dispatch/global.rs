@@ -2,9 +2,10 @@
 
 use pepe_ui::keys::{Act, Context, Mods};
 
-use super::super::{Keymap, chord, found, msg::Press, old};
+use super::super::{Keymap, chord, found, msg::Press};
 use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
+    chrome::setup::msg::SetupMsg,
     config::msg::ConfigMsg,
     editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
     guard::msg::GuardMsg,
@@ -71,7 +72,7 @@ impl super::GlobalRows for Keymap {
             Some(Act::TabsCloseRight) if !repeat => close(Closing::Shown(CloseAction::Right), fx),
             Some(Act::ProjectOpen | Act::TabsClose | Act::TabsClosePane | Act::FileSave) => true,
             Some(Act::TabsCloseOthers | Act::TabsCloseRight) => true,
-            Some(Act::SettingsOpen | Act::SettingsConnections) => old(None, press, layers, fx),
+            Some(act @ (Act::SettingsOpen | Act::SettingsConnections)) => setup(act, fx),
             Some(Act::PanelFiles) => panel_files(fx),
             Some(Act::PathCopy) => copy_path(PathForm::Full, fx),
             Some(Act::PathCopyFromRoot) => copy_path(PathForm::FromRoot, fx),
@@ -84,6 +85,14 @@ impl super::GlobalRows for Keymap {
 /// Alt+1: показать панель файлов, отдать ей клавиши или спрятать - решает `Panes` (C29 шаг 13а).
 fn panel_files(fx: &mut Fx<Keymap>) -> bool {
     fx.to(PanesMsg::PanelFiles);
+
+    true
+}
+
+/// Ctrl+, и Ctrl+Shift+, - экран настроек открыть или закрыть.
+fn setup(act: Act, fx: &mut Fx<Keymap>) -> bool {
+    let connections = act == Act::SettingsConnections;
+    fx.to(SetupMsg::Toggle { connections });
 
     true
 }

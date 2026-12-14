@@ -1,7 +1,7 @@
 //! C22 "Вкладка "Клавиши"": клавиши вкладки - `Keymap` -> `SetupMsg::Key` (строки слоёв `Keys`,
 //! `KeysRecording`), щелчки - `SetupMsg::Click`; назначенное - `ConfigMsg::Store` и запись
 //! настроек очередью `Disk`; сброс всех - окошко `PopupMsg::Ask` с ответом `Setup`; поле поиска и
-//! буфер - вопросы `Board`. Экран открывают клавиши старого пути (Т15в); новые настройки получатели
+//! буфер - вопросы `Board`. Экран открывает `SetupMsg::Toggle` от `Keymap`; новые настройки получатели
 //! берут из `Fact::Configured`. Щелчки обвязке недоступны до Т21а: их шлёт `send` от имени `Mouse`.
 
 #[cfg(test)]
@@ -69,7 +69,7 @@ mod tests {
     }
 
     fn tab(h: &Harness) -> &crate::chrome::setup::settings_dialog::keys::KeysTab {
-        &setup(h).dialog().keys
+        setup(h).keys_tab()
     }
 
     fn settings(h: &Harness) -> &crate::config::settings::Settings {
@@ -92,7 +92,7 @@ mod tests {
     }
 
     fn click(h: &mut Harness, spot: KeySpot) {
-        h.send(Part::Mouse, SetupMsg::Click(Spot::Keys(spot)));
+        h.send(Part::Mouse, SetupMsg::Click(Some(Spot::Keys(spot))));
     }
 
     /// Сочетание другого действия ("Подключения"), Enter - замена.

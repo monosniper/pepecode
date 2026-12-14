@@ -146,7 +146,7 @@ mod tests {
         assert!(
             app.parts
                 .prompt
-                .status_prompt(app.parts.setup.setup_shown())
+                .status_prompt(crate::frame::derive::setup_shown(&app.parts))
                 .is_none()
         );
         // Занятое имя - отказ потока под полем, поле остаётся.

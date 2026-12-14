@@ -51,6 +51,8 @@ pub(crate) struct Texts {
     pub(super) scrolled: Option<Instant>,
     /// Когда нужен кадр угасания полосы прокрутки.
     pub(super) fade_due: Option<Instant>,
+    /// Ползунок полосы прокрутки держат мышью на столько пикселей ниже его верха.
+    grip: Option<f64>,
     /// Переносятся ли строки текстов, у которых перенос переключали.
     pub(super) wrapped: HashMap<PathBuf, bool>,
     /// Показанный текст с клавишами и в другой панели - копия `Shown`.
@@ -102,6 +104,7 @@ impl Default for Texts {
             seen_top: 0.0,
             scrolled: None,
             fade_due: None,
+            grip: None,
             wrapped: HashMap::new(),
             shown: None,
             other: None,

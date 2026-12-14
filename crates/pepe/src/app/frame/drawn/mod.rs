@@ -5,7 +5,6 @@ use crate::vcs::msg::VcsMsg;
 use std::{fs, sync::mpsc::Receiver};
 
 use pepe_core::{Buffer, Command, Cursor, Editor, Entry};
-use winit::dpi::PhysicalPosition;
 
 use crate::app::component::Screen;
 use crate::app::{App, Event, tests::headless};
@@ -261,7 +260,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             (left + gap / 2) as f64,
             (parts.panel.top + parts.panel.height / 2) as f64,
         );
-        app.cursor_moved(PhysicalPosition::new(at.0, at.1));
+        app.pointer((at.0, at.1));
         let (_, list) = frame(&mut app);
         let strips = grip_strips(&app, &list);
         assert!(!strips.is_empty(), "полоса видна");
@@ -376,7 +375,7 @@ fn pig_on_the_empty_editor_is_gray_and_takes_its_colors_under_the_pointer() {
         (place.left + place.right) / 2.0,
         (place.top + place.bottom) / 2.0,
     );
-    app.cursor_moved(PhysicalPosition::new(middle.0 as f64, middle.1 as f64));
+    app.pointer((middle.0 as f64, middle.1 as f64));
     let (pixels, _) = frame(&mut app);
     assert!(tinted(&app, &pixels) > 0, "цветная под указателем");
 }
@@ -439,7 +438,7 @@ fn file_encoding_is_a_button_in_the_status_line_lit_under_the_pointer() {
     assert_eq!(backing(&list), 0, "без подложки в покое");
     let middle = (button.left + button.right) / 2.0;
     let height = (button.top + button.bottom) / 2.0;
-    app.cursor_moved(PhysicalPosition::new(middle as f64, height as f64));
+    app.pointer((middle as f64, height as f64));
     let (_, list) = frame(&mut app);
     assert_eq!(backing(&list), 1, "подложка под указателем");
     assert_eq!(

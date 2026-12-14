@@ -1,13 +1,9 @@
-//! Старый путь мыши у окошка поиска по проекту (до Т21г, Т21б): нажатие в список и окошко,
-//! протяжка выделения в предпросмотре.
-
-use pepe_core::Command;
+//! Старый путь мыши у окошка поиска по проекту (до Т21г): нажатие в список и окошко.
 
 use crate::{
     app::App,
-    editor::texts::msg::{On, ScrollAfter, TextsMsg},
     keymap::msg::Gesture,
-    paint::{Sheet, Target, Zone},
+    paint::{Target, Zone},
     search::msg::SearchMsg,
     search::prompt::msg::PromptMsg,
 };
@@ -30,23 +26,5 @@ impl App {
         }
 
         true
-    }
-
-    /// Указатель двинулся при зажатой кнопке в предпросмотре: выделение тянется за ним.
-    pub(crate) fn pull_peek(&mut self) {
-        if !self.parts.mouse.peek_dragged() {
-            return;
-        }
-        let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
-        if let Some((Sheet::Peek, cursor)) = self.painter.locate_at(at) {
-            self.send(TextsMsg::Apply {
-                on: On::Peek,
-                command: Command::Place {
-                    cursor,
-                    select: true,
-                },
-                scroll: ScrollAfter::Stay,
-            });
-        }
     }
 }

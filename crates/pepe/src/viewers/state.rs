@@ -14,7 +14,7 @@ use std::{
 use pepe_core::Snapshot;
 
 use crate::app::ask::{Pending, Ticket};
-use crate::app::{Cx, Fact, Fx, Layer, Layers};
+use crate::app::{Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::{
     need::{
         Need,
@@ -160,6 +160,9 @@ impl crate::app::Component for Viewers {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.copying.forget(*part);
+                if *part == Part::Mouse {
+                    (self.pan, self.selection.dragging) = (None, false);
+                }
             }
             _ => {}
         }
@@ -285,11 +288,6 @@ impl Viewers {
     /// В предпросмотре есть выделение или фокус: нажатие мимо его снимает.
     pub(crate) fn preview_selected(&self) -> bool {
         self.selection.focused || self.selection.range.is_some()
-    }
-
-    /// Идёт протяжка выделения в предпросмотре.
-    pub(crate) fn preview_dragging(&self) -> bool {
-        self.selection.dragging
     }
 
     /// Надпись посреди вкладки `path` без текста и без картинки: ход или отказ кадра видео,

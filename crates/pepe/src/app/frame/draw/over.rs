@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
-    chrome::{popup::Popup, popup::menu, setup::Setup, setup::settings_dialog},
+    chrome::{popup::Popup, popup::menu, setup::settings_dialog},
     editor::pointer::Mouse,
     files::file_moves,
     paint::{self, Painter},
@@ -42,31 +42,30 @@ pub(super) fn modals(
     painter: &mut Painter,
     sheet: &mut Sheet,
     (scene, parts): (&Scene, &ReadOnlyOwners),
-    (setup, popup, mouse): (&mut Setup, &mut Popup, &Mouse),
+    (popup, mouse): (&mut Popup, &Mouse),
 ) {
     let (scale, window, stride) = (sheet.scale, sheet.window, sheet.pixels.stride);
     let title = sheet.layout.title.height;
     let mut whole = sheet.pixels.canvas(window);
-    if let Some((section, row, rows, file, keys)) = &scene.setup {
-        let body = match keys {
+    if let Some(setup) = &scene.setup {
+        let body = match &setup.keys {
             Some(keys) => paint::Body::Keys(keys),
-            None => paint::Body::Rows(rows),
+            None => paint::Body::Rows(&setup.rows),
         };
         let form = paint::Form {
             sections: &settings_dialog::SECTIONS,
-            section: *section,
+            section: setup.section,
             body,
             pinned: 0,
-            picked: *row,
-            scroll: setup.setup_top() as f32,
-            file,
+            picked: setup.row,
+            scroll: setup.top,
+            file: &setup.file,
             editing: (parts.prompt.line())
                 .filter(|prompt| prompt.ask == PromptKind::Gitlab)
                 .map(|prompt| prompt.field.input()),
-            shift: setup.setup_shift(),
+            shift: setup.shift,
         };
-        let shift = painter.form_modal(&mut whole, scale, &form);
-        setup.setup_drawn(shift);
+        painter.form_modal(&mut whole, scale, &form);
     }
     // Окошко веток - под кнопкой ветки.
     if let Some((left, lines)) = &scene.branch_view {

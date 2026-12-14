@@ -1,7 +1,8 @@
 //! C27 "Мышь": цикл шлёт `MouseMsg` со слоями, `Mouse` разбирает нажатие по карте прошлого кадра
 //! и сетке текста (`Cx.measure`) и шлёт сообщения владельцам по строкам таблицы. Нажатие в
-//! тексте - `PanesMsg::Focus`, `TextsMsg::Press` (Т21а); колесо и строки вне текста - старый путь
-//! (`legacy("мышь")`, Т21г, Т21б, Т21в).
+//! тексте - `PanesMsg::Focus`, `TextsMsg::Press` (Т21а); протяжки - их владельцам
+//! (`TextsMsg::DragTo`, `Thumb`, шаг у края - срок `Mouse`, Т21б); колесо и строки вне текста -
+//! старый путь (`legacy("мышь")`, Т21г, Т21в).
 
 #[cfg(test)]
 mod tests {
@@ -67,6 +68,67 @@ mod tests {
             h.press(at, Button::Left, Mods::NONE);
             h.release(at);
         }
+    }
+
+    /// Нажатие в тексте и протяжка на несколько строк вниз: выделение от места нажатия до
+    /// указателя; отпускание кончает протяжку.
+    fn pull_down(h: &mut Harness) {
+        let (x, y) = h.spot(Target::Text);
+        h.press((x, y), Button::Left, Mods::NONE);
+        h.pointer((x + 30.0, y + 70.0));
+        h.release((x + 30.0, y + 70.0));
+    }
+
+    /// Протяжка за нижний край текста: пока указатель там, текст едет вниз, выделение - за
+    /// ним.
+    fn pull_beyond(h: &mut Harness) {
+        let (x, y) = h.spot(Target::Text);
+        h.press((x, y), Button::Left, Mods::NONE);
+        h.pointer((x, 799.0));
+        h.advance(std::time::Duration::from_millis(200));
+        h.release((x, 799.0));
+    }
+
+    /// Нажатие на полосе прокрутки ниже ползунка и протяжка вниз: ползунок берётся серединой,
+    /// текст едет за ним.
+    fn pull_thumb(h: &mut Harness) {
+        let (x, y) = h.spot(Target::Scrollbar);
+        h.press((x, y), Button::Left, Mods::NONE);
+        h.pointer((x, y + 100.0));
+    }
+
+    #[test]
+    fn pull_in_the_text_selects_up_to_the_pointer() {
+        let h = scenario!(C27, scene: shown, steps: pull_down);
+        let editor = h.view::<Texts>().shown().expect("показан текст");
+        let (start, end) = editor.selection().expect("выделено протяжкой");
+        assert!(end.line > start.line, "{start:?} {end:?}");
+        assert!(!h.view::<Mouse>().dragging());
+    }
+
+    #[test]
+    fn pull_beyond_the_bottom_scrolls_and_selects_along() {
+        let h = scenario!(C27, scene: shown, steps: pull_beyond);
+        let editor = h.view::<Texts>().shown().expect("показан текст");
+        let (_, end) = editor.selection().expect("выделено протяжкой");
+        assert!(editor.top() > 0.0);
+        assert!(end.line as f64 > editor.top(), "{end:?} {}", editor.top());
+    }
+
+    #[test]
+    fn thumb_follows_the_pointer_and_is_dropped_on_release() {
+        let h = scenario!(C27, scene: shown, steps: pull_thumb);
+        let texts = h.view::<Texts>();
+        assert!(texts.thumb_held());
+        let top = texts.shown().expect("показан текст").top();
+        assert!(top > 0.0);
+        let release = |h: &mut Harness| {
+            pull_thumb(h);
+            let (x, y) = h.spot(Target::Scrollbar);
+            h.release((x, y));
+        };
+        let h = scenario!(C27, scene: shown, steps: release);
+        assert!(!h.view::<Texts>().thumb_held());
     }
 
     #[test]

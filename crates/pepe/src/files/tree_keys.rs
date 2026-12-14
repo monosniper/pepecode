@@ -365,7 +365,7 @@ fn edge_speed(at: (f64, f64), geometry: &Geometry, project: bool) -> f64 {
     let y = at.1 - f64::from(panel.top) - head as f64;
     let page = tree_page(geometry, project);
     match (f64::from(panel.left)..f64::from(panel.right())).contains(&at.0) {
-        true => crate::editor::pointer::drag_speed(y, row, page * row - row, row),
+        true => crate::editor::commands::drag_speed(y, row, page * row - row, row),
         false => 0.0,
     }
 }

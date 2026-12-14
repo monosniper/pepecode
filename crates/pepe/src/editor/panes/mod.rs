@@ -20,7 +20,7 @@ pub(crate) use sides::{SHARE_MIN, Sides};
 pub(crate) use tab_drag::{TabDrag, TabDragAnimation, TabDrop};
 
 use crate::app::ask::{PartAnswer, Pending, Ticket};
-use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers};
+use crate::app::{Answer, Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::board::{
     Board,
@@ -402,8 +402,6 @@ impl Panes {
         }
         self.covered = false;
         self.focus_tab(index);
-        // мост: Т15в
-        fx.legacy("экран настроек", |app| app.close_setup());
         self.reveal = true;
         self.announce(fx);
         fx.redraw();
@@ -548,6 +546,9 @@ impl crate::app::Component for Panes {
             Fact::Reset(part) => {
                 self.asked.forget(*part);
                 self.copying.forget(*part);
+                if *part == Part::Mouse && self.drag.take().is_some_and(|drag| drag.moving) {
+                    fx.redraw();
+                }
             }
             _ => {}
         }

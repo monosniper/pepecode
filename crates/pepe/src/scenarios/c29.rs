@@ -1,6 +1,7 @@
 //! C29 "Дерево файлов": нажатие строки - `PanesMsg::Focus` и `FilesMsg::Press` от `Mouse`,
-//! отпускание - `FilesMsg::Release` (старый путь `legacy("мышь")`, Т21б); каталог раскрывается
-//! и читается (`FilesMsg::List` -> поток -> `Listed`), файл открывается (`TextsMsg::Open`, C1).
+//! отпускание - `FilesMsg::Release`; каталог раскрывается и читается (`FilesMsg::List` -> поток
+//! -> `Listed`), файл открывается (`TextsMsg::Open`, C1). Отпускание идёт и старым путём
+//! (`legacy("мышь")`: наведение после протяжки, Т21в).
 
 #[cfg(test)]
 mod tests {
@@ -12,7 +13,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("мигание")
     /// - legacy("мышь")
-    ///   - ..
     const TRACE_1: &str = r#"
 - fact(Цикл, "Acted")
 - to(Цикл, Mouse, "Press")
@@ -20,10 +20,10 @@ mod tests {
     - legacy("мигание")
   - to(Mouse, Files, "Press")
 - to(Цикл, Mouse, "Release")
+  - to(Mouse, Files, "Release")
+    - to(Files, Busy, "Begin")
+    - spawn(Files, "чтение каталога")
   - legacy("мышь")
-    - to(Цикл, Files, "Release")
-      - to(Files, Busy, "Begin")
-      - spawn(Files, "чтение каталога")
 - reply(Files, "Listed")
   - to(Files, Busy, "End")
 "#;
@@ -31,7 +31,6 @@ mod tests {
     /// Мосты (3.12): записи трассы протокола на месте `legacy`, `- ..` - дети моста.
     /// - legacy("мигание")
     /// - legacy("мышь")
-    ///   - ..
     /// - legacy("мигание")
     const TRACE_2: &str = r#"
 - fact(Цикл, "Acted")
@@ -40,13 +39,13 @@ mod tests {
     - legacy("мигание")
   - to(Mouse, Files, "Press")
 - to(Цикл, Mouse, "Release")
+  - to(Mouse, Files, "Release")
+    - to(Files, Texts, "Open")
+      - to(Texts, Panes, "Focus")
+        - legacy("мигание")
+      - to(Texts, Busy, "Begin")
+      - spawn(Texts, "открытие файла")
   - legacy("мышь")
-    - to(Цикл, Files, "Release")
-      - to(Files, Texts, "Open")
-        - to(Texts, Panes, "Focus")
-          - legacy("мигание")
-        - to(Texts, Busy, "Begin")
-        - spawn(Texts, "открытие файла")
 "#;
 
     /// Проект: свёрнутый каталог только с файлами и не открытый `.txt`; клавиши у редактора.

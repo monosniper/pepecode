@@ -125,7 +125,7 @@ impl App {
 
                 Some(editor.buffer().longest_line() as f64 - visible)
             });
-        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
+        let held = self.parts.mouse.hovered() || self.parts.texts.thumb_held();
         let text = (self.parts.texts.shown()).is_some_and(|editor| editor.buffer().is_supported());
         (self.parts.texts).glide(now, (rolled, room), (held, text), bar_alpha);
         // Прокрутка, доезд, перенос и протяжка старого пути сменили видимые строки мимо `Texts`.
@@ -151,7 +151,7 @@ impl App {
         if self.parts.texts.shown().is_none() {
             return 0;
         }
-        let held = self.parts.mouse.hovered() || self.parts.mouse.thumb_grab_offset().is_some();
+        let held = self.parts.mouse.hovered() || self.parts.texts.thumb_held();
 
         bar_alpha(held, self.parts.texts.scrolled().map(|at| now - at))
     }
@@ -163,7 +163,7 @@ impl App {
         view.picture.frame_at(view.since.elapsed())
     }
 
-    /// Шаг доезда списков и дерева в кадре; `true` - что-то ещё едет.
+    /// Шаг доезда списков в кадре; `true` - что-то ещё едет.
     pub(crate) fn animate_lists(&mut self, now: Instant) -> bool {
         let hits_page = screen(&self.surface).map_or(1, |at| {
             let geometry = derive::geometry(&self.parts, at);
@@ -171,9 +171,8 @@ impl App {
                 .has_project();
             derive::prompt_page(&geometry, at, &self.parts.prompt, project)
         });
-        let mut gliding = self.parts.prompt.animate_hits(now, hits_page);
-        gliding |= self.parts.popup.step_menu(now);
-        gliding | self.animate_settings_scroll(now)
+        let gliding = self.parts.prompt.animate_hits(now, hits_page);
+        gliding | self.parts.popup.step_menu(now)
     }
 }
 
@@ -261,9 +260,9 @@ mod tests {
     fn caret_blinks_only_where_it_is_drawn() {
         let (mut app, _events) = with_tab("blink.txt", "x");
         assert!(derive::caret_drawn(&app.parts));
-        app.parts.setup.set_setup(Some((0, 0)));
+        app.send(crate::chrome::setup::msg::SetupMsg::Open(0));
         assert!(!derive::caret_drawn(&app.parts));
-        app.parts.setup.set_setup(None);
+        app.send(crate::chrome::setup::msg::SetupMsg::Close);
         app.within(
             |parts| &mut parts.prompt,
             |prompt, _| _ = prompt.replace_line(Line::new(PromptKind::Grep, String::new())),

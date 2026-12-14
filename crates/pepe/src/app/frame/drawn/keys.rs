@@ -1,14 +1,15 @@
 //! Вкладка "Клавиши" экрана настроек.
 
 use super::*;
-use crate::chrome::setup::settings_dialog::{KEYS, keys::Heard};
+use crate::chrome::setup::settings_dialog::KEYS;
 use crate::paint::{KeyLine, KeySpot, Spot};
 use crate::text::{Text, t};
 use pepe_ui::keys::{Act, KeyName, Mods, Stroke};
 
 /// Строка действия `act` в списке показанной вкладки.
 fn line(app: &App, act: Act) -> usize {
-    let view = (app.parts.setup).keys_view(app.parts.config.settings());
+    let setup = crate::app::component::Has::<crate::chrome::setup::Setup>::part(&app.parts);
+    let view = setup.keys_view(app.parts.config.settings());
     let view = view.unwrap();
     let found = (view.lines.iter()).position(|line| match line {
         KeyLine::Act(row) => row.name == act.name(),
@@ -16,6 +17,13 @@ fn line(app: &App, act: Act) -> usize {
     });
 
     found.unwrap()
+}
+
+/// Поле поиска показанной вкладки - пустое, затем набрано `text`.
+fn search(app: &mut App, text: &str) {
+    crate::app::tests::press(app, "Ctrl+A");
+    crate::app::tests::press(app, "Backspace");
+    crate::app::tests::deliver(app, &crate::keymap::pressed::press::text(text));
 }
 
 fn keys(spot: KeySpot) -> Target {
@@ -33,7 +41,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         ctrl_b.file_name()
     );
     crate::app::tests::settings_on_disk(&mut app, &text);
-    app.open_setup(KEYS);
+    app.send(crate::chrome::setup::msg::SetupMsg::Open(KEYS));
     let (_, list) = frame(&mut app);
     let general = pepe_ui::keys::Group::General.name();
     assert!(drawn::text(&list, general).is_some());
@@ -56,13 +64,13 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
     assert!(drawn::text(&list, &ctrl_shift_n.to_string()).is_none());
     // Умолчание, отданное другому действию, - приглушённая плашка с предупреждением.
     let definition = Act::CodeDefinition.name();
-    app.parts.setup.keys_search(definition.into());
+    search(&mut app, definition);
     let (_, list) = frame(&mut app);
     let taken = drawn::text(&list, &ctrl_b.to_string()).expect("плашка");
     assert_eq!(taken.color, color(&app, "dim"));
     assert_eq!(drawn::icon_at(&list, taken), Some(Icon::Warning));
     // Поиск без совпадений - надпись пустого списка.
-    app.parts.setup.keys_search("zzzz".into());
+    search(&mut app, "zzzz");
     let (_, list) = frame(&mut app);
     assert!(drawn::text(&list, t(Text::NothingFound)).is_some());
 }
@@ -70,17 +78,14 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
 #[test]
 fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let (mut app, _events) = sized(1400);
-    app.open_setup(KEYS);
+    app.send(crate::chrome::setup::msg::SetupMsg::Open(KEYS));
     let duplicate = Act::EditDuplicate.name();
-    app.parts.setup.keys_search(duplicate.into());
+    search(&mut app, duplicate);
     let at = line(&app, Act::EditDuplicate);
-    app.send(crate::chrome::setup::msg::SetupMsg::Click(Spot::Keys(
-        KeySpot::Chip(at, 0),
-    )));
+    let chip = Spot::Keys(KeySpot::Chip(at, 0));
+    app.send(crate::chrome::setup::msg::SetupMsg::Click(Some(chip)));
     let ctrl_w = Stroke::new(Mods::CTRL, KeyName::Letter(b'W'));
-    app.parts
-        .setup
-        .tune_keys(|keys| keys.hear(Heard::Stroke(ctrl_w)));
+    crate::app::tests::press(&mut app, "Ctrl+W");
     let (_, list) = frame(&mut app);
     let assign = drawn::text(&list, t(Text::Assign)).expect("основная кнопка");
     assert!(assign.place.within(&hit(&app, keys(KeySpot::Confirm))));
@@ -121,7 +126,8 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let chip = hit(&app, keys(KeySpot::Chip(at, 0)));
     assert!(assign.place.top > chip.bottom);
     // Неопознанная клавиша - итог красным, запись продолжается.
-    app.parts.setup.tune_keys(|keys| keys.hear(Heard::Unknown));
+    let unknown = crate::keymap::pressed::press::unknown();
+    crate::app::tests::deliver(&mut app, &unknown);
     let (_, list) = frame(&mut app);
     assert_eq!(
         drawn::text_color(&list, t(Text::UnknownKey)),

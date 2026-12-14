@@ -1,8 +1,7 @@
-//! Маршрутизация мыши: нажатие, отпускание, движение, что под указателем, протяжка границ.
+//! Маршрутизация мыши: нажатие, отпускание и движение мимо строк `Mouse`, что под указателем.
 
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 
-use pepe_core::{Command, Editor};
 use winit::{
     dpi::PhysicalPosition,
     window::{CursorIcon, ResizeDirection},
@@ -11,13 +10,11 @@ use winit::{
 use crate::{
     app::{App, screen},
     chrome::popup::msg::PopupMsg,
-    editor::panes::msg::{Keys, PanesMsg, Pick, TabDragStep},
-    editor::pointer::{
-        commands::Sizing,
-        drag::{DRAG_STEP, drag_speed},
-    },
-    editor::texts::msg::{On, ScrollAfter, TextsMsg},
-    frame::derive::{self, layout, pane, scale, text_height},
+    chrome::setup::msg::{HeadDrag, SetupMsg},
+    editor::panes::msg::{Keys, PanesMsg, Pick},
+    editor::pointer::commands::Sizing,
+    editor::texts::msg::TextsMsg,
+    frame::derive::{self, layout},
     keymap::msg::Gesture,
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
@@ -49,14 +46,10 @@ impl App {
         if !mouse.hovered_target().of_prompt() && mouse.zone() != Zone::Float {
             self.send(PromptMsg::Outside);
         }
-        if self.overlay_press() || self.target_press() || self.zone_press() {
+        if self.overlay_press() || self.target_press() {
             return;
         }
-        if self.parts.mouse.over_bar() {
-            self.hover(true);
-            self.parts.mouse.reset_clicks();
-            self.grab_thumb();
-        }
+        self.zone_press();
     }
 
     /// Нажатие на цель вида показанной вкладки; проигрыватель под меню и вопросом о файле не
@@ -129,11 +122,6 @@ impl App {
     fn target_press(&mut self) -> bool {
         match self.parts.mouse.hovered_target() {
             paint::Target::Link(index) => self.link_press(index),
-            paint::Target::Modal(paint::ModalSpot::Head) => {
-                let at = self.parts.mouse.window();
-                self.send(PopupMsg::HeadPress { at: (at.x, at.y) });
-                self.update_cursor_icon();
-            }
             paint::Target::Modal(spot) if self.parts.popup.modal().is_some() => {
                 self.send(PopupMsg::ModalPress(spot));
             }
@@ -168,7 +156,7 @@ impl App {
         match self.parts.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
             // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
-            Zone::Float if self.parts.setup.setup_shown() => self.setup_click(),
+            Zone::Float if derive::setup_shown(&self.parts) => self.setup_press(),
             // Таблицу и картинку справа правят в тексте слева.
             Zone::Aside | Zone::Bar | Zone::Status | Zone::Float => {}
             Zone::AsideGrip => self.parts.mouse.start_sizing(Sizing::Aside),
@@ -210,7 +198,7 @@ impl App {
             }
             // Подвал панели - экран настроек (C29 шаг 7); остальное в панели - таблица `Mouse`.
             Zone::Panel if self.parts.mouse.hovered_target() == paint::Target::Footer => {
-                self.open_setup(0);
+                self.send(SetupMsg::Open(0));
             }
             Zone::Panel | Zone::Rail => {}
             Zone::Tabs => self.tab(),
@@ -225,7 +213,7 @@ impl App {
     fn pane_press(&mut self) -> bool {
         let target = self.parts.mouse.hovered_target();
         match target {
-            _ if self.parts.setup.setup_shown() => self.setup_click(),
+            _ if derive::setup_shown(&self.parts) => self.setup_press(),
             _ if crate::session::welcome::is_welcome(
                 crate::app::component::Has::<crate::files::Files>::part(&self.parts),
                 &self.parts.panes,
@@ -253,32 +241,14 @@ impl App {
         self.point();
     }
 
-    /// Отпускание левой кнопки: кончаются все жесты. Отпускание над предпросмотром тоже
-    /// заканчивает протяжку выделения и ползунка.
+    /// Отпускание левой кнопки мимо протяжек `Mouse`: шапка экрана настроек; полоса прокрутки
+    /// видна, если указатель на ней.
     pub(crate) fn left_release(&mut self) {
-        let (panned, pane_sized) = self.parts.mouse.release();
-        let dragged = self.parts.popup.moving();
-        if dragged {
-            self.send(PopupMsg::Release);
+        if self.setup_moving() {
+            self.send(SetupMsg::Head(HeadDrag::Release));
         }
-        if panned | dragged | self.parts.setup.stop_moving() {
-            self.update_cursor_icon();
-        }
-        if self.parts.viewers.preview_dragging() {
-            self.send(ViewersMsg::Release);
-        }
-        if self.parts.mouse.take_tab_press() {
-            self.send(PanesMsg::DragTab(TabDragStep::Drop));
-        }
-        let copy = Gesture::TreeCopy.held(self.parts.mouse.mods());
-        self.send(crate::files::msg::FilesMsg::Release { copy });
-        if pane_sized {
-            self.redraw();
-        }
-        if self.parts.mouse.drop_thumb() {
-            self.hover(self.parts.mouse.over_bar());
-            self.update_cursor_icon();
-        }
+        self.hover(self.parts.mouse.over_bar());
+        self.update_cursor_icon();
     }
 
     /// Нажатие у края окна: композитор меняет размер окна, пока кнопка зажата.
@@ -333,58 +303,19 @@ impl App {
         }
     }
 
-    /// Указатель сдвинулся в точку `position` окна: тянутое идёт за ним, место под ним
-    /// ищется заново.
-    pub(crate) fn cursor_moved(&mut self, position: PhysicalPosition<f64>) {
-        if self.parts.mouse.pane_sizing() {
-            self.send(PanesMsg::PullPanes { x: position.x });
+    /// Указатель сдвинулся мимо протяжек `Mouse`: шапка экрана настроек идёт за ним, место под ним
+    /// ищется заново; без протяжки выделения и ползунка - наведение.
+    pub(crate) fn pointer_moved(&mut self) {
+        if self.setup_moving() {
+            let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
+            self.send(SetupMsg::Head(HeadDrag::Pull { at }));
         }
-        let Some(window) = screen(&self.surface) else {
-            return;
-        };
-        if let Some(sizing) = self.parts.mouse.border() {
-            // Колонка авторов тянется от своего левого края.
-            let left = match sizing {
-                Border::Blame => layout(&self.parts, window).blame.left as f64,
-                _ => 0.0,
-            };
-            let at = position.x - left;
-            self.send(LayoutMsg::Pull { sizing, at });
-        }
-        if self.parts.popup.moving() {
-            let at = (position.x, position.y);
-            self.send(PopupMsg::HeadPull { at });
-        }
-        if self.parts.setup.head_pull(position) {
-            self.redraw();
-        }
-        self.parts.mouse.moved_to(position);
         self.point();
-        if let Some((from, spot)) = self.parts.mouse.tab_press() {
-            let at = (position.x, position.y);
-            self.send(PanesMsg::DragTab(TabDragStep::Pull { at, from, spot }));
-        }
-        if let Some(grip) = self.parts.mouse.thumb_grab_offset() {
-            self.drag_thumb(grip);
-        } else if !self.parts.mouse.dragging() {
+        if !self.parts.mouse.dragging() && !self.parts.mouse.thumb_held() {
             self.hover(self.parts.mouse.over_bar());
             self.update_cursor_icon();
             self.tell_problem();
             self.tell_pointer(true);
-        }
-        self.pull_peek();
-        if self.parts.viewers.preview_dragging() {
-            let at = (position.x, position.y);
-            self.send(ViewersMsg::PreviewDrag { at });
-        }
-        if self.parts.mouse.panning() {
-            let at = (position.x, position.y);
-            self.send(ViewersMsg::Pan { at });
-        }
-        self.drag();
-        // С этого кадра начинается автопрокрутка, даже если выделение не изменилось.
-        if self.drag_speed() != (0.0, 0.0) {
-            self.redraw();
         }
     }
 
@@ -424,7 +355,7 @@ impl App {
     /// Вид указателя - вид места под ним по карте кадра; посреди жеста он не меняется.
     pub(crate) fn update_cursor_icon(&mut self) {
         let grabbing = self.parts.panes.tab_drag().is_some_and(|drag| drag.moving)
-            || self.parts.setup.moving()
+            || self.setup_moving()
             || self.parts.popup.moving()
             || (crate::app::component::Has::<crate::files::Files>::part(&self.parts))
                 .tree_dragging();
@@ -457,137 +388,5 @@ impl App {
         {
             surface.window().set_cursor(icon);
         }
-    }
-
-    /// Нажатие на полосе прокрутки: ползунок берётся в месте нажатия, а нажатие мимо него
-    /// ставит ползунок серединой под указатель.
-    pub(crate) fn grab_thumb(&mut self) {
-        let (Some((area, scale)), Some(editor)) = (
-            derive::sheet(
-                &self.parts,
-                screen(&self.surface),
-                self.parts.panes.active(),
-            ),
-            self.parts.texts.shown(),
-        ) else {
-            return;
-        };
-        if let Some((top, length)) = paint::thumb(area.height, scale, editor) {
-            let grip = self.parts.mouse.at().y - top;
-            let grip = if (0.0..length).contains(&grip) {
-                grip
-            } else {
-                length / 2.0
-            };
-            self.parts.mouse.grab_thumb(grip);
-            self.drag_thumb(grip);
-        }
-    }
-
-    /// Ведёт за указателем ползунок, взятый на `grip` пикселей ниже своего верха.
-    pub(crate) fn drag_thumb(&mut self, grip: f64) {
-        let active = self.parts.panes.active();
-        // Доезд увёл бы ползунок из-под указателя.
-        if self.surface.is_some() && active < self.parts.panes.len() {
-            self.parts.texts.stop_glide();
-        }
-        let (Some(surface), Some(editor)) = (
-            &self.surface,
-            self.parts.texts.at(self.parts.panes.get(active)),
-        ) else {
-            return;
-        };
-        let window = surface.window();
-        let lines = paint::thumb_scroll(
-            self.parts.mouse.at().y - grip,
-            pane(&self.parts, window).height,
-            scale(&self.parts, window),
-            editor,
-        );
-        if self
-            .parts
-            .texts
-            .apply(self.parts.panes.get(active), Command::Scroll(lines))
-        {
-            window.request_redraw();
-        }
-    }
-}
-
-impl App {
-    /// Протяжка: выделение тянется до указателя; указатель за краем текста считается стоящим
-    /// на крайней целой строке. Область просмотра не двигается, это дело `drag_scroll`.
-    pub(crate) fn drag(&mut self) {
-        let (Some(surface), true) = (&self.surface, self.parts.mouse.dragging()) else {
-            return;
-        };
-        let (window, pane) = (surface.window(), pane(&self.parts, surface.window()));
-        let y = (self.parts.mouse.at().y).clamp(0.0, text_height(&self.parts, window) - 1.0);
-        let at = (self.parts.mouse.window().x, y + pane.top as f64);
-        if let Some((paint::Sheet::Own, cursor)) = self.painter.locate_at(at) {
-            let select = true;
-            self.send(TextsMsg::Apply {
-                on: On::Shown,
-                command: Command::Place { cursor, select },
-                scroll: ScrollAfter::Stay,
-            });
-        }
-    }
-
-    /// Скорость автопрокрутки вниз, в строках в секунду, и вправо, в символах в секунду: не ноль,
-    /// пока при протяжке указатель стоит за краем текста. Правым краем служит полоса прокрутки:
-    /// в окне во весь экран указателю некуда уйти правее.
-    pub(crate) fn drag_speed(&mut self) -> (f64, f64) {
-        let (Some(surface), Some(editor), true) = (
-            &self.surface,
-            self.parts.texts.shown(),
-            self.parts.mouse.dragging(),
-        ) else {
-            return (0.0, 0.0);
-        };
-        let window = surface.window();
-        let scale = scale(&self.parts, window);
-        let (width, at) = (pane(&self.parts, window).width, self.parts.mouse.at());
-        let cell = f64::from(self.painter.cell_width(scale));
-        let numbers = width as f64 - self.painter.text_columns(width, scale, editor) * cell;
-        let line_height = paint::line_height(scale) as f64;
-
-        (
-            drag_speed(at.y, 0.0, text_height(&self.parts, window), line_height),
-            drag_speed(at.x, numbers, paint::bar_left(width, scale) as f64, cell),
-        )
-    }
-
-    /// Шаг автопрокрутки: область просмотра едет в сторону указателя.
-    /// Возвращает, нужен ли следующий кадр.
-    pub(crate) fn drag_scroll(&mut self, now: Instant) -> bool {
-        let active = self.parts.panes.active();
-        let (down, right) = self.drag_speed();
-        let (true, true) = (active < self.parts.panes.len(), (down, right) != (0.0, 0.0)) else {
-            self.parts.mouse.drag_rest();
-
-            return false;
-        };
-        // Первый шаг только запоминает время: путь считается от него.
-        let Some(before) = self.parts.mouse.drag_tick(now) else {
-            return true;
-        };
-        let elapsed = (now - before).as_secs_f64().min(DRAG_STEP);
-        let scrolled = self.parts.texts.apply(
-            self.parts.panes.get(active),
-            Command::Scroll(down * elapsed),
-        );
-        let Some(path) = self.parts.panes.get(active).map(Path::to_owned) else {
-            return scrolled;
-        };
-        let left = |app: &App| app.parts.texts.at(Some(&path)).map(Editor::left);
-        let before = left(self);
-        let columns = right * elapsed;
-        self.send(TextsMsg::Slide {
-            path: path.clone(),
-            columns,
-        });
-
-        left(self) != before || scrolled
     }
 }

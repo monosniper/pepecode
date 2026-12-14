@@ -18,7 +18,7 @@ impl App {
             && mouse.hovered_target() == paint::Target::Text
             && !dragging
             && !self.parts.prompt.grepping()
-            && !self.parts.setup.setup_shown();
+            && !crate::frame::derive::setup_shown(&self.parts);
         let at = (mouse.window().x, mouse.window().y);
         let pointed = (self.painter.locate_at(at))
             .and_then(|(sheet, cursor)| (sheet == paint::Sheet::Own).then_some(cursor));

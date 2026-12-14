@@ -194,7 +194,7 @@ mod tests {
         };
         app.edit_shown(right, ScrollAfter::Reveal);
         assert_eq!(text(&app), "xabc");
-        app.open_setup(0);
+        app.send(crate::chrome::setup::msg::SetupMsg::Open(0));
         for letter in ['Z', 'Y', 'D', 'X', 'V', 'A'] {
             press(&mut app, &format!("Ctrl+{letter}"));
         }
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(app.parts.panes.len(), 1);
         press(&mut app, "Ctrl+W");
         assert_eq!(app.parts.panes.len(), 1);
-        app.close_setup();
+        app.send(crate::chrome::setup::msg::SetupMsg::Close);
         press(&mut app, "Ctrl+Z");
         assert_eq!(text(&app), "abc");
     }

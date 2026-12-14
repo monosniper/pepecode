@@ -62,7 +62,7 @@ impl App {
         let status_input = self
             .parts
             .prompt
-            .status_prompt(self.parts.setup.setup_shown())
+            .status_prompt(crate::frame::derive::setup_shown(&self.parts))
             .is_some();
         let setup = self.setup_scene();
         let busy = crate::app::component::Has::<crate::chrome::busy::Busy>::part(&self.parts);
@@ -279,14 +279,15 @@ impl App {
     }
 
     fn setup_scene(&self) -> Option<Setup> {
-        self.parts.setup.setup_place().map(|(section, row)| {
-            (
-                section,
-                row,
-                crate::frame::derive::setup_rows(&self.parts, &self.painter, section),
-                settings_dialog::settings_file(),
-                (self.parts.setup).keys_view(self.parts.config.settings()),
-            )
+        let setup = crate::app::component::Has::<crate::chrome::setup::Setup>::part(&self.parts);
+        crate::frame::derive::setup_place(&self.parts).map(|(section, row, top)| Setup {
+            section,
+            row,
+            rows: crate::frame::derive::setup_rows(&self.parts, &self.painter, section),
+            file: settings_dialog::settings_file(),
+            keys: setup.keys_view(self.parts.config.settings()),
+            top: top as f32,
+            shift: setup.setup_shift(),
         })
     }
 

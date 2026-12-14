@@ -21,7 +21,7 @@ use crate::{
     editor::board::{Board, msg::BoardMsg},
     editor::input_field::KeyOutcome,
     keymap::{Bindings, msg::Press},
-    paint::{self, Focus, KeySpot, KeysView},
+    paint::{self, Focus, KeySpot},
 };
 
 /// Что делается после команды вкладки.
@@ -44,26 +44,11 @@ enum KeysStep {
 }
 
 impl Setup {
-    /// Показана вкладка "Клавиши".
-    pub(crate) fn keys_shown(&self) -> bool {
-        self.dialog
-            .shown
-            .is_some_and(|(section, _)| section == KEYS)
-    }
-
-    fn key_facts(now: &Settings) -> Facts<'_> {
+    pub(super) fn key_facts(now: &Settings) -> Facts<'_> {
         Facts {
             keymap: &now.keymap,
             problems: &now.key_problems,
         }
-    }
-
-    /// Вид вкладки, если она показана; `now` - действующие настройки, зажатые модификаторы -
-    /// по последнему `Fact::Modifiers`.
-    pub(crate) fn keys_view(&self, now: &Settings) -> Option<KeysView> {
-        let shown = self.keys_shown();
-
-        shown.then(|| self.dialog.keys.view(Self::key_facts(now), self.mods))
     }
 
     /// Нажатие `pressed` во вкладке (C22 шаг 1).
@@ -106,17 +91,8 @@ impl Setup {
                     asker,
                 });
             }
-            KeysStep::Section(_) | KeysStep::Close => {
-                let section = match step {
-                    KeysStep::Section(section) => Some(section),
-                    _ => None,
-                };
-                // мост: Т15в
-                fx.legacy("экран настроек", move |app| match section {
-                    Some(section) => app.open_setup(section),
-                    None => app.close_setup(),
-                });
-            }
+            KeysStep::Section(section) => self.open(section, cx, fx),
+            KeysStep::Close => self.close(fx),
         }
     }
 
@@ -125,7 +101,7 @@ impl Setup {
         let Some(view) = self.keys_view(&cx.settings) else {
             return 1;
         };
-        let (area, scale) = keys_frame(cx);
+        let (area, scale) = super::setup_commands::frame(cx);
         let (_, visible) = paint::keys_extent(scale, &view, area);
 
         (visible / (paint::FORM_ROW * scale)).max(1.0) as usize
@@ -133,7 +109,7 @@ impl Setup {
 
     /// Колонка вкладки сдвигается так, чтобы выбранная строка была видна.
     fn keys_reveal(&mut self, cx: &Cx) {
-        let (area, scale) = keys_frame(cx);
+        let (area, scale) = super::setup_commands::frame(cx);
         let Some(view) = self.keys_view(&cx.settings) else {
             return;
         };
@@ -494,22 +470,4 @@ impl Setup {
     pub(super) fn keys_capturing(&self) -> bool {
         self.keys_shown() && self.dialog.keys.capturing()
     }
-
-    #[cfg(test)]
-    pub(crate) fn keys_search(&mut self, text: String) {
-        self.dialog.keys.field_mut().set(text);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn tune_keys(&mut self, change: impl FnOnce(&mut keys::KeysTab)) {
-        change(&mut self.dialog.keys);
-    }
-}
-
-/// Модалка экрана настроек в окне `cx.screen` и масштаб.
-fn keys_frame(cx: &Cx) -> (paint::Area, f32) {
-    let scale = cx.geometry.scale as f32;
-    let window = (cx.screen.width as usize, cx.screen.height as usize);
-
-    (paint::form_area(window, scale), scale)
 }

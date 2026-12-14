@@ -223,17 +223,11 @@ impl App {
         match event {
             WindowEvent::CloseRequested => self.close_window(),
             WindowEvent::RedrawRequested => {
-                let scrolling = self.drag_scroll(Instant::now());
                 let result = self.draw();
                 self.fail_on(result, event_loop);
-                // После кадра: элемент под указателем - по только что собранной карте, место
-                // в тексте - по нарисованным строкам.
+                // После кадра: элемент под указателем - по только что собранной карте.
                 self.point();
                 self.update_cursor_icon();
-                self.drag();
-                if scrolling && let Some(surface) = &self.surface {
-                    surface.window().request_redraw();
-                }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => self.roll(delta, phase),
             WindowEvent::PinchGesture { delta, phase, .. } => self.pinch(delta, phase),
@@ -251,7 +245,9 @@ impl App {
             WindowEvent::CursorMoved { position, .. } => self.pointer((position.x, position.y)),
             // Композитор может снять захват указателя, не прислав отпускание кнопки.
             WindowEvent::CursorLeft { .. } => {
-                // Указатель вне окна: после кадра под ним ничего нет.
+                // Указатель вне окна: после кадра под ним ничего нет; протяжки кончились там,
+                // где он был последним.
+                let last = self.parts.mouse.window();
                 self.parts
                     .mouse
                     .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
@@ -260,7 +256,7 @@ impl App {
                     self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
                 }
                 self.send(crate::files::msg::FilesMsg::CancelDrag);
-                self.left_release();
+                self.release((last.x, last.y), Button::Left);
                 self.hover(false);
                 // Подсветка гаснет, когда указатель ушёл из окна.
                 if self.parts.mouse.forget_hot() {
@@ -760,7 +756,11 @@ pub(crate) mod tests {
                 ("вопрос", some(question)),
                 (
                     "настройки",
-                    format!("{:?}", self.parts.setup.dialog().shown),
+                    format!(
+                        "{:?}",
+                        crate::frame::derive::setup_place(&self.parts)
+                            .map(|(section, row, _)| (section, row))
+                    ),
                 ),
                 ("дерево", tree),
                 (
