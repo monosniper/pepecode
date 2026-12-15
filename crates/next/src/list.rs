@@ -30,6 +30,7 @@ macro_rules! components {
             Disk: disk = crate::disk::Disk;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
+            Need: need = crate::need::Need;
             Hints: hints = crate::hints::Hints;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
@@ -49,6 +50,7 @@ macro_rules! services {
             Parse = crate::parse::Parse;
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
+            Need = crate::need::Need;
         }
     };
 }
@@ -81,6 +83,7 @@ macro_rules! families {
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
             Favicon: favicon = crate::layout::view::Favicon;
+            Tools: tools = crate::config::view::Tools;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Text: text = crate::texts::view::Text;
@@ -98,6 +101,8 @@ macro_rules! families {
             Activity: activity = crate::exec::view::Activity;
             Quitting: quitting = crate::guard::view::Quitting;
             Served: served = crate::servers::view::Served;
+            Running: running = crate::servers::view::Running;
+            Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
@@ -159,18 +164,8 @@ pub enum Sign {
 #[cfg(test)]
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (8, &[Sign::Listing, Sign::Moving, Sign::Copying]),
-    (
-        9,
-        &[
-            Sign::Providing,
-            Sign::Indexing,
-            Sign::CheckingEnvironment,
-            Sign::Installing,
-        ],
-    ),
     (13, &[Sign::SavingSettings]),
     (14, &[Sign::Searching, Sign::Replacing]),
-    (17, &[Sign::Defining, Sign::Referencing]),
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),

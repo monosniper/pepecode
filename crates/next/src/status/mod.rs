@@ -110,7 +110,7 @@ fn lit(seen: &Seen) -> Option<ActivityView> {
         percent: None,
     });
     let others = seen.ids::<Activity>();
-    let others = others.filter_map(|part| seen.see::<Activity>(part).copied());
+    let others = others.filter_map(|part| *seen.see::<Activity>(part)?);
 
     ours.chain(others).min_by_key(|it| it.since)
 }

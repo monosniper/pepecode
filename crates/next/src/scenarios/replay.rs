@@ -163,6 +163,10 @@ const JOBS: [(&str, &str); 3] = [
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
+        (Lane::Tools, Some("server")) => Some("сервер языка"),
+        (Lane::Tools, Some(_)) => Some("проверка окружения"),
+        (Lane::Tools, None) => Some("установка"),
+        (Lane::Board, _) => Some("буфер обмена"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Reads, name) => {

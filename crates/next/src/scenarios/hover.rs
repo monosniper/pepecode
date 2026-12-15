@@ -9,7 +9,6 @@ use crate::{
         work::Lane,
     },
     layout::view::FRAME,
-    servers::view::{Outline, Problems},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -169,28 +168,21 @@ fn file_changed_on_disk_is_reloaded_and_its_old_answer_is_gone() {
 fn reopened_file_shows_the_saved_answers_at_once() {
     both(FILES, |h| {
         let hint = learnt(h);
-        let outline = h.see::<Outline>(&h.path("a.rs")).unwrap().clone();
+        let outline = h.outline("a.rs").unwrap().1;
         h.close("a.rs");
         h.settle();
-        assert!(h.see::<Outline>(&h.path("a.rs")).is_none());
+        assert!(h.outline("a.rs").is_none());
         h.mark("?");
         // Чтение файла исполнено, сервер ещё не отвечал.
         h.ask_open("a.rs", false);
         let read = h.start();
         h.finish(read);
-        let known = h.see::<Outline>(&h.path("a.rs")).map(|it| &it.text);
-        assert_eq!(known, Some(&outline.text), "о файле");
+        let known = h.outline("a.rs").map(|it| it.1);
+        assert_eq!(known, Some(outline), "о файле");
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), Some(hint), "о проекте");
         h.settle();
-        assert!(
-            h.see::<Outline>(&h.path("a.rs"))
-                .unwrap()
-                .text
-                .as_ref()
-                .unwrap()
-                .ends_with('?')
-        );
+        assert!(h.outline("a.rs").unwrap().1.ends_with('?'));
     });
 }
 
@@ -204,7 +196,7 @@ fn file_changed_while_closed_has_no_saved_answer() {
         h.ask_open("a.rs", false);
         let read = h.start();
         h.finish(read);
-        assert_eq!(h.see::<Outline>(&h.path("a.rs")), None);
+        assert_eq!(h.outline("a.rs"), None);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None);
     });
@@ -218,8 +210,7 @@ fn late_problems_are_moved_by_the_journal() {
         h.problems("a.rs", &[1]);
         h.key("Enter");
         h.settle();
-        let problems = h.see::<Problems>(&h.path("a.rs")).unwrap();
-        assert_eq!(problems.iter().next(), Some((2, "замечание 1")));
+        assert_eq!(h.noted("a.rs"), [(2, "замечание 1".into())]);
     });
 }
 
@@ -341,7 +332,7 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
             let read = h.start();
             h.finish(read);
             h.point("a.rs", 0, 0);
-            let outline = h.see::<Outline>(&h.path("a.rs")).is_some();
+            let outline = h.outline("a.rs").is_some();
             let hint = h.hint();
             h.point("a.rs", 5, 0);
 

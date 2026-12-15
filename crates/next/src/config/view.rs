@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
+use pepe_lib::lsp::registry::Custom;
 use pepe_ui::draw::Look;
 
 use crate::exec::{Key, One};
@@ -60,6 +61,23 @@ impl Key for Wraps {
     type Pub = One<super::Config>;
     type Id = ();
     type Value = bool;
+}
+
+/// Команды программ из настроек.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolsView {
+    /// Свои записи серверов по номерам модулей языков.
+    pub servers: Arc<[Custom]>,
+    /// Команда чата.
+    pub claude: String,
+}
+
+pub struct Tools;
+
+impl Key for Tools {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = ToolsView;
 }
 
 pub struct Languages;

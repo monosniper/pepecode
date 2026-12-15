@@ -1,7 +1,6 @@
 //! Цикл без окна на настоящем крае: временные каталоги, потоки, часы.
 
 use std::{
-    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::{
@@ -12,6 +11,7 @@ use std::{
 };
 
 use pepe_lib::{
+    config::settings::Settings,
     infra::util::TempDir,
     keymap::pressed::{Pressed, press},
     platform::set_mode,
@@ -28,6 +28,7 @@ use super::{
     cycle::{Asks, Cycle, PACE},
 };
 use crate::{
+    config::msg::ConfigMsg,
     disk::view::Writing,
     exec::{
         Exec,
@@ -36,7 +37,7 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::{Harness, spot},
+    scenarios::harness::{Harness, outline, spot},
     servers::view::{Outline, Problems, Served},
     texts::{
         msg::{How, TextsMsg},
@@ -53,9 +54,12 @@ struct Rig {
     woken: Receiver<()>,
 }
 
-/// Серверов языка нет.
-fn none(_: Language) -> Result<Vec<OsString>, String> {
-    Err("нет".into())
+/// Настройки без языков: край настоящий, и серверы он искал бы и ставил по-настоящему.
+fn plainly() -> Box<Settings> {
+    let mut settings = Box::new(Settings::default());
+    settings.languages.fill(false);
+
+    settings
 }
 
 fn wake() -> (Wake, Receiver<()>) {
@@ -78,6 +82,7 @@ fn view() -> WindowView {
 fn opened(
     name: &str,
     (file, text): (&str, &str),
+    settings: impl FnOnce(&Rig) -> Box<Settings>,
     edge: impl FnOnce(PathBuf, Wake) -> Arc<dyn World>,
 ) -> Rig {
     let home = TempDir::new(name);
@@ -91,6 +96,7 @@ fn opened(
         woken,
         home,
     };
+    rig.cycle.exec.send(ConfigMsg::Settings(settings(&rig)));
     let (path, how) = (
         rig.path(file),
         How {
@@ -111,9 +117,12 @@ fn opened(
 }
 
 fn plain(name: &str, file: (&str, &str)) -> Rig {
-    opened(name, file, |state, wake| {
-        Arc::new(Edge::with(Some(state), wake, none))
-    })
+    opened(
+        name,
+        file,
+        |_| plainly(),
+        |state, wake| Arc::new(Edge::new(Some(state), wake)),
+    )
 }
 
 /// Цикл проекта обвязки с подложным краем: диск не ждёт, часы стоят. Файл `name` открыт.
@@ -318,12 +327,17 @@ fn neighbours_of_the_project_wake_nobody() {
 /// Край и цикл с файлом `sub/a.txt`: о переменах в подкаталоге ядро не говорит.
 fn deaf(name: &str) -> (Rig, Arc<Edge>) {
     let mut kept = None;
-    let rig = opened(name, ("sub/a.txt", "раз"), |state, wake| {
-        let edge = Arc::new(Edge::with(Some(state), wake, none));
-        kept = Some(edge.clone());
+    let rig = opened(
+        name,
+        ("sub/a.txt", "раз"),
+        |_| plainly(),
+        |state, wake| {
+            let edge = Arc::new(Edge::new(Some(state), wake));
+            kept = Some(edge.clone());
 
-        edge
-    });
+            edge
+        },
+    );
     fs::write(rig.path("sub/a.txt"), "чужое, подлиннее").unwrap();
 
     (rig, kept.unwrap())
@@ -565,14 +579,21 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
     assert_ne!(text(&rig), before);
 }
 
+/// Настройки, в которых сервер Python - `SERVER` рядом с проектом.
+fn python(rig: &Rig) -> Box<Settings> {
+    let file = rig.home.join("server.py");
+    fs::write(&file, SERVER).unwrap();
+    let (mut settings, python) = (plainly(), Language::Python.module());
+    settings.languages[python] = true;
+    settings.servers[python].command = format!("python3 {}", file.display());
+
+    settings
+}
+
 /// Сервер языка: замечание к каждому присланному тексту, подсказка - слово "место" и место;
 /// "умри" в тексте или версия не больше прежней - конец; строение - только
 /// на первый вопрос. Запуски копятся в файле `starts`.
 const SERVER: &str = include_str!("server.py");
-
-fn python(_: Language) -> Result<Vec<OsString>, String> {
-    Ok(["python3", "-c", SERVER].map(OsString::from).into())
-}
 
 fn alive(pid: &str) -> bool {
     Path::new("/proc").join(pid).join("cmdline").exists()
@@ -581,27 +602,36 @@ fn alive(pid: &str) -> bool {
 #[test]
 fn language_server_is_told_asked_and_put_out() {
     let mut kept = None;
-    let mut rig = opened("edge-server", ("a.py", "😀 имя"), |state, wake| {
-        let edge = Arc::new(Edge::with(Some(state), wake, python));
-        kept = Some(edge.clone());
+    let mut rig = opened(
+        "edge-server",
+        ("a.py", "😀 имя"),
+        python,
+        |state, wake| {
+            let edge = Arc::new(Edge::new(Some(state), wake));
+            kept = Some(edge.clone());
 
-        edge
-    });
+            edge
+        },
+    );
     let path = rig.path("a.py");
+    let python = Language::Python.module();
     let says = |exec: &Exec, said: &str| {
         let problems = exec.see::<Problems>(&path);
 
-        problems.is_some_and(|it| it.iter().any(|(_, text)| text == said))
+        problems.is_some_and(|it| it.iter().any(|(.., it)| it.message == said))
     };
     rig.until("замечание", |exec| says(exec, "😀 имя"));
     assert!(
-        rig.cycle.exec.see::<Served>(&Language::Python).is_some(),
+        rig.cycle
+            .exec
+            .see::<Served>(&python)
+            .is_some_and(|it| it.name.as_deref() == Some("server.py")),
         "готовый сервер назван"
     );
     rig.until("строение", |exec| {
-        let shape = exec.see::<Outline>(&path).and_then(|it| it.text.clone());
+        let shape = exec.see::<Outline>(&path).map(|it| outline(&it.symbols));
 
-        shape.as_deref() == Some("снаружи\nвнутри")
+        shape == Some("снаружи")
     });
     rig.type_in("я");
     rig.until("замечание к правке", |exec| {
@@ -637,8 +667,8 @@ fn language_server_is_told_asked_and_put_out() {
 
 #[test]
 fn server_dead_at_once_is_not_raised_again() {
-    let mut rig = opened("edge-dead", ("a.py", "умри"), |state, wake| {
-        Arc::new(Edge::with(Some(state), wake, python))
+    let mut rig = opened("edge-dead", ("a.py", "умри"), python, |state, wake| {
+        Arc::new(Edge::new(Some(state), wake))
     });
     let start = Instant::now();
     while !rig.path("starts").exists() {

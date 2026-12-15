@@ -1,15 +1,11 @@
 //! Пробные компоненты: то, чего не показать на настоящих.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
+use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
 use pepe_ui::draw::TextDecorations;
 
 use crate::{
-    config::view::Language,
     disk::msg::DiskEvent,
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
@@ -22,6 +18,7 @@ use crate::{
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
     file_ops::msg::FileOpsEvent,
+    need::{Need, msg as need},
     parse::{
         Parse,
         msg::{FileTint, ParseEvent, Question as TintQuestion},
@@ -29,13 +26,13 @@ use crate::{
     popup::{Popup, msg::Question as PopupQuestion},
     servers::{
         Servers,
-        msg::{Kind, Question},
+        msg::{Kind, Question, Told},
     },
     texts::{
         msg::TextsMsg,
         view::{Decor, Text},
     },
-    world::{ServerReply, ServerSignal, World},
+    world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
 };
 
 /// Сколько действий пользователя видел `Echo`.
@@ -97,8 +94,12 @@ impl Component for Echo {
 pub struct NoteView {
     /// `Mark` на каждом действии пользователя.
     pub marks: Vec<Option<usize>>,
-    /// Ответы сервера по порядку.
+    /// Ответы сервера по порядку; отказ - `None`.
     pub answers: Vec<Option<String>>,
+    /// Они же, как пришли.
+    pub told: Vec<Reply<Told>>,
+    /// Ответы о программах по порядку.
+    pub needs: Vec<Reply<need::Answer>>,
     /// Сколько раз просили записать.
     pub written: usize,
     /// Ответы на окошко по порядку.
@@ -132,7 +133,12 @@ impl Key for Has {
 pub enum WitnessMsg {
     /// Спрашивать сервер о месте правленого текста.
     Ask(Kind),
-    Answered(Reply<Answer<ServerReply>>),
+    /// Спросить сервер сейчас.
+    AskNow(Question),
+    Answered(Reply<Told>),
+    /// Спросить о программах; место вопроса - имя.
+    Need(&'static str, need::Question),
+    Needed(Reply<need::Answer>),
     /// На конец записи файла писать свой.
     Write(PathBuf),
     Now,
@@ -224,13 +230,33 @@ pub struct Witness {
     sub: Option<Sub>,
 }
 
+/// Слова ответа: подсказка и подсказки в коде, остальное - видом.
+fn words(found: &Found) -> String {
+    match found {
+        Found::Info(Some(hover)) => match &hover.contents {
+            HoverContents::Scalar(MarkedString::String(text)) => text.clone(),
+            other => format!("{other:?}"),
+        },
+        Found::Inlays(Inlays(hints)) => match hints.first().map(|it| &it.label) {
+            Some(InlayHintLabel::String(text)) => text.clone(),
+            _ => String::new(),
+        },
+        other => format!("{other:?}"),
+    }
+}
+
 struct Serve;
 
 impl Stream for Serve {
     type Item = ServerSignal;
 
     fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
-        world.serve(Path::new(""), Language::Python, feed);
+        let start = Start {
+            root: PathBuf::new(),
+            command: vec!["python".into()],
+            options: None,
+        };
+        world.serve(start, feed);
     }
 }
 
@@ -337,8 +363,8 @@ impl View<Place> for Screen {
 }
 
 impl View<Activity> for Busy {
-    fn view(&self, (): &(), _: &mut Reader) -> ActivityView {
-        self.0
+    fn view(&self, (): &(), _: &mut Reader) -> Option<ActivityView> {
+        Some(self.0)
     }
 }
 
@@ -405,14 +431,25 @@ impl Component for Witness {
     fn handle(&mut self, msg: WitnessMsg, cx: &mut Cx<Self>) {
         match msg {
             WitnessMsg::Ask(kind) => self.ask = Some(kind),
-            WitnessMsg::Answered(Reply::Answered(Answer::Cached(it) | Answer::Fresh(it))) => {
+            WitnessMsg::AskNow(question) => {
+                cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
+            }
+            WitnessMsg::Need(name, question) => {
+                cx.ask::<Need>(question, Slot::new(name), WitnessMsg::Needed);
+            }
+            WitnessMsg::Needed(said) => {
                 if let Some(note) = self.note(cx) {
-                    note.answers.push(it.0);
+                    note.needs.push(said);
                 }
             }
-            WitnessMsg::Answered(_) => {
+            WitnessMsg::Answered(said) => {
+                let words = match &said {
+                    Reply::Answered(Told::Cached(it) | Told::Fresh(it)) => Some(words(&it.found)),
+                    _ => None,
+                };
                 if let Some(note) = self.note(cx) {
-                    note.answers.push(None);
+                    note.answers.push(words);
+                    note.told.push(said);
                 }
             }
             WitnessMsg::Write(path) => self.write = Some(path),
@@ -486,7 +523,8 @@ impl Component for Witness {
                 };
                 let id = sub.id();
                 let query = Query::to(sub, move |world, answer| {
-                    world.outline(id, std::path::Path::new("нет"), answer);
+                    let read = |_| ServerReply(Ok(Arc::new(Found::Info(None))));
+                    world.ask(id, "нет", serde_json::Value::Null, answer.reading(read));
                 })
                 .about(About::Project, "вопрос".into());
                 if cancel {
@@ -532,7 +570,7 @@ impl Component for Witness {
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        let (KeyRef::Text(path), Some(kind)) = (key, self.ask) else {
+        let (KeyRef::Text(path), Some(kind)) = (key, self.ask.clone()) else {
             return;
         };
         let Some(revision) = cx.see::<Text>(path).map(|text| text.revision()) else {

@@ -130,7 +130,8 @@ impl About {
     }
 
     fn text(self, text: &TextView, caret: &CaretView, seen: &Seen) -> About {
-        let server = text.language.and_then(|it| seen.see::<Served>(&it));
+        let server = text.language.map(Language::module);
+        let server = server.and_then(|it| seen.see::<Served>(&it)?.name.as_ref());
         let language = text.language.map(|language| named(language, server));
         let mut items: Vec<String> = chosen(caret, seen).into_iter().chain(language).collect();
         let ending = match text.line_break {

@@ -1019,7 +1019,7 @@ fn line_over_a_screen_returns_the_keys_to_the_screen() {
 fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Outline));
+        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
         h.key("x");
         h.settle();
         assert_eq!(note(h).answers, []);

@@ -14,7 +14,7 @@ use pepe_ui::{
     keys::Labels,
     theme::Theme,
 };
-use view::{Language, Languages, LanguagesView, Style, Wraps};
+use view::{Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps};
 
 struct Modules {
     on: LanguagesView,
@@ -42,15 +42,34 @@ impl From<&Settings> for Taste {
     }
 }
 
+struct Commands(ToolsView);
+
+impl From<&Settings> for Commands {
+    fn from(settings: &Settings) -> Self {
+        Commands(ToolsView {
+            servers: settings.servers.to_vec().into(),
+            claude: settings.claude.clone(),
+        })
+    }
+}
+
 pub struct Config {
+    commands: Tracked<Commands>,
     modules: Tracked<Modules>,
     taste: Tracked<Taste>,
 }
 
 feeds! { Config {
+    commands: Commands[id: ()] => { Tools(id) }
     modules: Modules[id: ()] => { Languages(id) }
     taste: Taste[id: ()] => { Style(id), Wraps(id) }
 } }
+
+impl View<Tools> for Commands {
+    fn view(&self, (): &(), _: &mut Reader) -> ToolsView {
+        self.0.clone()
+    }
+}
 
 impl View<Languages> for Modules {
     fn view(&self, (): &(), _: &mut Reader) -> LanguagesView {
@@ -83,9 +102,12 @@ impl Default for Config {
     fn default() -> Self {
         let on = LanguagesView::of_modules([Language::Rust, Language::Python]);
 
+        let settings = Settings::default();
+
         Config {
+            commands: Tracked::starting([((), Commands::from(&settings))]),
             modules: Tracked::starting([((), Modules { on })]),
-            taste: Tracked::starting([((), Taste::from(&Settings::default()))]),
+            taste: Tracked::starting([((), Taste::from(&settings))]),
         }
     }
 }
@@ -104,6 +126,9 @@ impl Component for Config {
                 }
             }
             ConfigMsg::Settings(settings) => {
+                if let Some(commands) = self.commands.get_mut(&(), cx) {
+                    *commands = Commands::from(&*settings);
+                }
                 if let Some(modules) = self.modules.get_mut(&(), cx) {
                     modules.on = LanguagesView::of_settings(&settings.languages);
                 }
@@ -117,6 +142,7 @@ impl Component for Config {
     /// Настройки остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Config {
+            commands: std::mem::take(&mut self.commands),
             modules: std::mem::take(&mut self.modules),
             taste: std::mem::take(&mut self.taste),
         };

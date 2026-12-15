@@ -16,6 +16,7 @@ use pepe_lib::{
 use pepe_next::{
     config::msg::ConfigMsg,
     layout::msg::LayoutMsg,
+    servers::msg::ServersMsg,
     status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
     world::{self, Late, Launch, Then},
@@ -69,6 +70,9 @@ fn main() -> ExitCode {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
         if let Some(problem) = problems.into_iter().next() {
             exec.send(StatusMsg::Show(problem));
+        }
+        if launch.base.is_some() {
+            exec.send(ServersMsg::Review);
         }
         if let Some(path) = journal {
             exec.send(StatusMsg::Journal(path));

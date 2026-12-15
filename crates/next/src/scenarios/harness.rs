@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -11,14 +12,30 @@ use std::{
     time::{Duration, Instant},
 };
 
+use lsp_types::{
+    DocumentSymbolResponse, Position,
+    request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
+};
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::config::settings::Settings;
+use pepe_lib::{
+    config::settings::Settings,
+    lang::diag::Problem,
+    lsp::{
+        self,
+        registry::{self, Entry},
+    },
+    platform::environment,
+};
 use pepe_ui::{draw::Display, paint::Tone};
+use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
-    config::{msg::ConfigMsg, view::Language},
+    config::{
+        msg::ConfigMsg,
+        view::{Language, Tools},
+    },
     disk::view::Writing,
     exec::{
         At, Exec, Part, Stored,
@@ -33,14 +50,15 @@ use crate::{
     hints::view::Hover,
     panes::view::{Shown, text_area},
     popup::view::Dialog,
+    servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
         view::{Text, Viewport},
     },
     world::{
-        DiskStamp, Highlighting, Note, ParseResult, Request, ServerReply, ServerSignal, Watched,
-        World,
+        DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Request, Requirement,
+        ServerSignal, Start, Watched, World,
     },
 };
 
@@ -51,10 +69,20 @@ pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
 struct Server {
-    language: Language,
+    start: Start,
     since: Instant,
     docs: BTreeMap<PathBuf, Snapshot>,
     feed: Feed<ServerSignal>,
+}
+
+impl Server {
+    /// Модули, чью команду он исполняет.
+    fn language(&self) -> Language {
+        let name = lsp::server_name(&self.start.command).unwrap();
+        let known = Language::TABLE.iter().position(|(_, it)| *it == name);
+
+        Language::TABLE[known.expect("команду дал подложный край")].0
+    }
 }
 
 /// Ответ сервера, посчитанный и ещё не посланный.
@@ -89,6 +117,28 @@ struct State {
     missing: Option<(Language, Option<u64>)>,
     /// Разобранные тексты по порядку.
     parsed: Vec<String>,
+    /// Программ с этими именами на машине нет.
+    absent: Vec<String>,
+    /// Проверок окружения было.
+    surveys: usize,
+    /// Чем кончится установка программы.
+    install: Installed,
+    installs: Vec<Missing>,
+    /// Отказ поиска команды сервера.
+    no_server: Option<String>,
+    /// Запуски серверов по порядку.
+    starts: Vec<Start>,
+    /// Правки серверам: диапазоном ли каждая.
+    ranges: Vec<bool>,
+    /// Команды, которые искались.
+    provided: Vec<String>,
+    /// Что сервер говорит о себе; `None` - на приветствие молчит.
+    abilities: Option<Value>,
+    /// Ответы сервера из сценария: метод и ответ или слова отказа.
+    replies: Vec<(String, Result<Value, String>)>,
+    /// Вопросы серверам: метод и параметры.
+    heard: Vec<(String, Value)>,
+    clipboard: Vec<String>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
 }
@@ -203,70 +253,119 @@ impl World for Fake {
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, _: &Path, language: Language, feed: Feed<ServerSignal>) {
+    fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
-        let docs = BTreeMap::new();
+        state.starts.push(start.clone());
+        if let Some(able) = state.abilities.clone() {
+            feed.send(ServerSignal::greeted(&mut able.clone()));
+        }
         let server = Server {
-            language,
+            start,
             since: state.now,
-            docs,
+            docs: BTreeMap::new(),
             feed: feed.clone(),
         };
         state.services.insert(feed.id(), server);
     }
 
+    /// Правка диапазоном обязана давать тот же текст, что и целиком.
     fn note(&self, server: SubId, note: Note) {
         let mut state = self.state();
-        let (what, path) = match &note {
-            Note::Open(doc) => ("open", doc.path()),
-            Note::Change(doc) => ("change", doc.path()),
-            Note::Close(path) => ("close", &**path),
+        let what = match &note {
+            Note::Open { .. } => "open",
+            Note::Change { .. } => "change",
+            Note::Close(_) => "close",
         };
+        let path = note.path().to_owned();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         state.notes.push(format!("{what} {name}"));
+        if let Note::Change { part, .. } = &note {
+            state.ranges.push(part.is_some());
+        }
         let Some(service) = state.services.get_mut(&server) else {
             return;
         };
         match note {
-            Note::Open(doc) => {
-                let path = doc.path().to_owned();
-                assert!(service.docs.insert(path, doc).is_none(), "второй didOpen");
+            Note::Open { text, .. } => {
+                assert!(service.docs.insert(path, text).is_none(), "второй didOpen");
             }
-            Note::Change(doc) => {
-                let path = doc.path().to_owned();
-                let known = service.docs.insert(path, doc);
-                assert!(known.is_some(), "didChange закрытого");
+            Note::Change { text, part } => {
+                let known = service.docs.insert(path, text.clone());
+                let known = known.expect("didChange закрытого").text();
+                if let Some((part, range)) = part.and_then(|it| Some((it.clone(), it.range?))) {
+                    let (from, to) = (offset(&known, range.start), offset(&known, range.end));
+                    let now = [&known[..from], &part.text, &known[to..]].concat();
+                    assert_eq!(now, text.text(), "правка диапазоном");
+                }
             }
-            Note::Close(path) => {
+            Note::Close(_) => {
                 assert!(service.docs.remove(&path).is_some(), "didClose закрытого");
             }
         }
     }
 
-    /// Слово и сколько байт во всём проекте видит сервер.
-    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>) {
+    fn ask(
+        &self,
+        server: SubId,
+        method: &'static str,
+        params: Value,
+        answer: Later<Result<Value, String>>,
+    ) {
         let known = self.known(server);
         let mut state = self.state();
-        state.asked += 1;
-        let mark = state.mark;
-        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
-        let text = doc.and_then(|doc| {
-            let (start, end) = doc.word_at(at.0, at.1)?;
-            let line = doc.line(at.0);
-            let word: String = line.chars().skip(start).take(end - start).collect();
-
-            Some(format!("{word}{mark} {known}"))
+        state.asked += usize::from(method == HoverRequest::METHOD);
+        state.heard.push((method.into(), params.clone()));
+        let scripted = state.replies.iter().find(|(on, _)| on == method);
+        let said = match scripted {
+            Some((_, said)) => said.clone(),
+            None => Ok(state.said(server, (method, &params), known)),
+        };
+        state.held.push(Held {
+            id: answer.id(),
+            send: Box::new(move || answer.send(said)),
         });
-        state.hold(answer, text);
     }
 
-    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
+    fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
-        let mark = state.mark;
-        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
-        let text = doc.map(|doc| format!("{} байт{mark}", doc.len_bytes()));
-        state.hold(answer, text);
+        state.provided.push(entry.name.clone());
+        match &state.no_server {
+            Some(error) => Err(error.clone()),
+            // Модули одной записи делят одну команду.
+            None => Ok(vec![Language::MODULES[entry.modules[0]].into()]),
+        }
+    }
+
+    fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
+        let mut state = self.state();
+        state.surveys += 1;
+        let absent = state.absent.clone();
+        let here = |name: &str| !absent.iter().any(|it| it == name);
+        let look = |name: &str| here(name).then(|| Path::new("/bin").join(name));
+        // Файлы каталога данных - грамматики и поставленные серверы.
+        let has = |path: &Path| here(&path.file_stem().unwrap().to_string_lossy());
+
+        environment::check_environment(claude, servers, look, has, Path::new("/data"))
+    }
+
+    fn install(&self, missing: Missing) -> Installed {
+        let mut state = self.state();
+        state.installs.push(missing);
+
+        std::mem::replace(&mut state.install, Installed::Done)
+    }
+
+    fn browse(&self, address: &str) -> Result<(), String> {
+        self.state().clipboard.push(format!("браузер {address}"));
+
+        Ok(())
+    }
+
+    fn copy(&self, text: String) -> Result<(), String> {
+        self.state().clipboard.push(text);
+
+        Ok(())
     }
 
     fn withdraw(&self, _: SubId, request: RequestId) {
@@ -285,12 +384,75 @@ impl World for Fake {
     }
 }
 
+/// Настройки сценариев: включены Rust и Python, у Python сервер `command`.
+fn scene(command: &str) -> Box<Settings> {
+    let mut settings = Box::new(Settings::default());
+    settings.servers[Language::Python.module()].command = command.into();
+    let on = [Language::Rust, Language::Python].map(Language::module);
+    settings.languages = std::array::from_fn(|module| on.contains(&module));
+
+    settings
+}
+
+/// Что подложной сервер умеет по умолчанию.
+pub fn able() -> Value {
+    json!({"result": {"capabilities": {
+        "textDocumentSync": 2,
+        "documentSymbolProvider": true,
+        "inlayHintProvider": true,
+    }}})
+}
+
+/// Байт места протокола в тексте.
+fn offset(text: &str, at: Position) -> usize {
+    let before = text.split_inclusive('\n').take(at.line as usize);
+    let start: usize = before.map(str::len).sum();
+    let line = text[start..].split('\n').next().unwrap();
+    let chars = line.chars().take(lsp::column(line, at.character as usize));
+
+    start + chars.map(char::len_utf8).sum::<usize>()
+}
+
 impl State {
-    fn hold(&mut self, answer: Later<ServerReply>, text: Option<String>) {
-        self.held.push(Held {
-            id: answer.id(),
-            send: Box::new(move || answer.send(ServerReply(text))),
-        });
+    /// Подсказка - слово и сколько байт во всём проекте видит сервер, строение и подсказки в коде -
+    /// сколько байт в тексте.
+    fn said(&self, server: SubId, (method, params): (&str, &Value), known: u64) -> Value {
+        let mark = self.mark;
+        let uri = params["textDocument"]["uri"].as_str().and_then(lsp::path);
+        let doc = uri.and_then(|path| self.services.get(&server)?.docs.get(&path));
+        let Some(doc) = doc else {
+            return Value::Null;
+        };
+        let zero = json!({"line": 0, "character": 0});
+        let size = format!("{} байт{mark}", doc.len_bytes());
+        match method {
+            HoverRequest::METHOD => {
+                let at: Position = serde_json::from_value(params["position"].clone()).unwrap();
+                let line = doc.line(at.line as usize);
+                let column = lsp::column(&line, at.character as usize);
+                let Some((start, end)) = doc.word_at(at.line as usize, column) else {
+                    return Value::Null;
+                };
+                let word: String = line.chars().skip(start).take(end - start).collect();
+
+                json!({"contents": format!("{word}{mark} {known}")})
+            }
+            DocumentSymbolRequest::METHOD => {
+                let range = json!({"start": zero, "end": zero});
+
+                json!([{"name": size, "kind": 5, "range": range, "selectionRange": range}])
+            }
+            InlayHintRequest::METHOD => json!([{"position": zero, "label": size}]),
+            _ => Value::Null,
+        }
+    }
+}
+
+/// Имя первой части строения.
+pub fn outline(shape: &DocumentSymbolResponse) -> &str {
+    match shape {
+        DocumentSymbolResponse::Nested(parts) => &parts[0].name,
+        DocumentSymbolResponse::Flat(parts) => &parts[0].name,
     }
 }
 
@@ -380,6 +542,7 @@ impl Harness {
     pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
         let mut h = Harness::unstarted(files, reversed);
         h.exec.start();
+        h.exec.send(ConfigMsg::Settings(scene("pylsp")));
         h.settle();
 
         h
@@ -419,6 +582,18 @@ impl Harness {
             vanish: false,
             missing: None,
             parsed: Vec::new(),
+            absent: Vec::new(),
+            surveys: 0,
+            install: Installed::Done,
+            installs: Vec::new(),
+            no_server: None,
+            starts: Vec::new(),
+            ranges: Vec::new(),
+            provided: Vec::new(),
+            abilities: Some(able()),
+            replies: Vec::new(),
+            heard: Vec::new(),
+            clipboard: Vec::new(),
             mark: "",
         };
         let world = Arc::new(Fake {
@@ -496,17 +671,25 @@ impl Harness {
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
         let roots: Vec<&PathBuf> = state.watches.values().map(|(root, _)| root).collect();
         assert_eq!(roots, [seen.see::<Project>(&()).unwrap()], "слежка");
-        let mut languages: Vec<Language> = state.services.values().map(|it| it.language).collect();
+        let mut languages: Vec<Language> = state.services.values().map(Server::language).collect();
         languages.sort();
         let count = languages.len();
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
         for path in texts {
             let language = seen.see::<Text>(path).and_then(|text| text.language);
-            assert!(
-                language.is_none_or(|it| languages.contains(&it) != state.deferred.contains(&it)),
-                "нет сервера {path:?}"
-            );
+            let Some(language) = language.filter(|_| state.no_server.is_none()) else {
+                continue;
+            };
+            let custom = &seen.see::<Tools>(&()).unwrap().servers;
+            let Some(entry) = registry::entry(language.module(), custom) else {
+                continue;
+            };
+            let first = Language::TABLE[entry.modules[0]].0;
+            if !state.absent.contains(&entry.name) {
+                let up = languages.contains(&first) != state.deferred.contains(&first);
+                assert!(up, "нет сервера {path:?}");
+            }
         }
     }
 
@@ -855,7 +1038,7 @@ impl Harness {
             .state()
             .services
             .values()
-            .map(|it| it.language)
+            .map(Server::language)
             .collect()
     }
 
@@ -868,33 +1051,130 @@ impl Harness {
         self.world.state().started
     }
 
+    /// Замечания к строкам нынешнего текста.
     pub fn problems(&self, name: &str, lines: &[usize]) {
         let path = self.path(name);
-        let revision = self.see::<Text>(&path).unwrap().revision();
-        let lines = lines
-            .iter()
-            .map(|line| (*line, format!("замечание {line}")))
-            .collect();
-        let signal = ServerSignal::Problems {
-            path,
+        let revision = Some(self.see::<Text>(&path).unwrap().revision());
+        let problems = lines.iter().map(|&line| {
+            let start = pepe_core::Cursor { line, column: 0 };
+
+            Problem {
+                start,
+                end: start,
+                error: true,
+                message: format!("замечание {line}"),
+                code: None,
+            }
+        });
+        let problems = problems.collect();
+        self.signal(|| ServerSignal::Problems {
+            path: path.clone(),
             revision,
-            lines,
-        };
-        self.world
-            .state()
-            .services
-            .values()
-            .next()
-            .unwrap()
-            .feed
-            .send(signal);
+            problems: Vec::clone(&problems),
+        });
     }
 
-    /// Все серверы готовы и зовутся `name`.
-    pub fn servers_ready(&self, name: &str) {
+    /// Строки и слова опубликованных замечаний к файлу.
+    pub fn noted(&self, name: &str) -> Vec<(usize, String)> {
+        let problems = self.see::<Problems>(&self.path(name));
+        let all = problems.into_iter().flat_map(ProblemsView::iter);
+
+        all.map(|(start, _, it)| (start.line, it.message.clone()))
+            .collect()
+    }
+
+    /// Строение открытого файла: ревизия и слова.
+    pub fn outline(&self, name: &str) -> Option<(u64, String)> {
+        let shape = self.see::<Outline>(&self.path(name))?;
+
+        Some((shape.revision, outline(&shape.symbols).to_owned()))
+    }
+
+    /// Этих программ, грамматик и серверов на машине нет.
+    pub fn absent(&self, names: &[&str]) {
+        self.world.state().absent = names.iter().map(|&name| name.into()).collect();
+    }
+
+    /// Чем кончится следующая установка.
+    pub fn install_ends(&self, how: Installed) {
+        self.world.state().install = how;
+    }
+
+    /// Поставленное с прошлого вызова.
+    pub fn installs(&self) -> Vec<Missing> {
+        std::mem::take(&mut self.world.state().installs)
+    }
+
+    /// Сколько раз проверено окружение.
+    pub fn surveys(&self) -> usize {
+        self.world.state().surveys
+    }
+
+    /// Положенное в буфер обмена и открытое браузером с прошлого вызова.
+    pub fn clipboard(&self) -> Vec<String> {
+        std::mem::take(&mut self.world.state().clipboard)
+    }
+
+    /// Команда сервера не находится и почему.
+    pub fn no_server(&self, why: Option<&str>) {
+        self.world.state().no_server = why.map(Into::into);
+    }
+
+    /// Чьи команды искались.
+    pub fn provided(&self) -> Vec<String> {
+        self.world.state().provided.clone()
+    }
+
+    pub fn starts(&self) -> Vec<Start> {
+        self.world.state().starts.clone()
+    }
+
+    /// Правки серверам с прошлого вызова: диапазоном ли каждая.
+    pub fn ranges(&self) -> Vec<bool> {
+        std::mem::take(&mut self.world.state().ranges)
+    }
+
+    /// Сервер языка упал при запуске: общая сверка его не ждёт.
+    pub fn fallen(&self, language: Language) {
+        self.world.state().deferred.insert(language);
+    }
+
+    /// Другая команда сервера Python, языки прежние.
+    pub fn other_command(&mut self, command: &str) {
+        self.world.state().deferred.remove(&Language::Python);
+        self.exec.send(ConfigMsg::Settings(scene(command)));
+    }
+
+    /// Все серверы говорят сами.
+    pub fn signal(&self, said: impl Fn() -> ServerSignal) {
         for server in self.world.state().services.values() {
-            server.feed.send(ServerSignal::Ready(name.into()));
+            server.feed.send(said());
         }
+    }
+
+    /// Серверы на приветствие отвечают сообщением `said`; `None` - молчат.
+    pub fn greeting(&self, said: Option<Value>) {
+        self.world.state().abilities = said;
+    }
+
+    /// Все серверы ответили на приветствие.
+    pub fn servers_ready(&self) {
+        self.signal(|| ServerSignal::greeted(&mut able()));
+    }
+
+    /// На вопрос `method` сервер отвечает `said`.
+    pub fn answers(&self, method: &str, said: Result<Value, &str>) {
+        let replies = &mut self.world.state().replies;
+        replies.retain(|(on, _)| on != method);
+        replies.push((method.into(), said.map_err(Into::into)));
+    }
+
+    /// Вопросы серверам методом `method` с прошлого вызова.
+    pub fn heard(&self, method: &str) -> Vec<Value> {
+        let heard = &mut self.world.state().heard;
+        let asked = heard.extract_if(.., |(on, _)| on == method);
+
+        asked.map(|(_, params)| params).collect()
     }
 
     /// Процессы всех серверов кончились сами.
@@ -902,7 +1182,7 @@ impl Harness {
         let state = &mut *self.world.state();
         for server in state.services.values() {
             if state.now - server.since < Duration::from_secs(60) {
-                state.deferred.insert(server.language);
+                state.deferred.insert(server.language());
             }
             server.feed.send(ServerSignal::Lost);
         }

@@ -498,6 +498,7 @@ fn line_tells_about_the_shown_text() {
         fs::create_dir_all(h.path("один/два")).unwrap();
         fs::rename(h.path("a.rs"), h.path("один/два/a.rs")).unwrap();
         let name = "один/два/a.rs";
+        h.greeting(None);
         h.open(name, false);
         let path = "один / два / a.rs";
         assert_eq!(shown(h), [path, "Rust", "UTF-8", "CRLF · Таб", "1:1"]);
@@ -515,9 +516,9 @@ fn line_tells_about_the_shown_text() {
         assert_eq!(shown(h)[3..], ["CRLF · 4", "2:8"], "широкий знак - две");
 
         let ready = |h: &mut Harness| {
-            h.servers_ready("rust-analyzer");
+            h.servers_ready();
             while h.exec.arrive() {}
-            assert_eq!(shown(h)[1], "Rust · rust-analyzer");
+            assert_eq!(shown(h)[1], "Rust · rust");
         };
         ready(h);
         h.exec.send(ConfigMsg::Flip(Language::Rust));
@@ -527,6 +528,9 @@ fn line_tells_about_the_shown_text() {
         ready(h);
         h.servers_die();
         h.settle();
+        let notice = h.notice().map(|(text, _)| text.to_owned());
+        assert!(notice.unwrap().contains("Ctrl+B"));
+        h.key("Esc");
         assert_eq!(shown(h)[1], "Rust");
 
         let decor = TextDecorations {
@@ -584,7 +588,7 @@ fn line_is_drawn_as_before() {
                     ..window(2.0 * WIDTH, HEIGHT)
                 });
                 h.open("a.rs", false);
-                h.servers_ready("ra");
+                h.servers_ready();
                 while h.exec.arrive() {}
                 let problems = Arc::new(vec![(0, 0, 1, true), (0, 1, 2, false)]);
                 let decor = TextDecorations {
@@ -612,7 +616,7 @@ fn line_is_drawn_as_before() {
                 let mut points = vec![0; width * HEIGHT as usize];
                 h.exec.raster(&mut points, (width, HEIGHT as usize));
                 let ours = &points[place.top * width..];
-                let items = ["Rust · ra", "UTF-8", "LF · 4"].map(String::from);
+                let items = ["Rust · rust", "UTF-8", "LF · 4"].map(String::from);
                 let status = Status {
                     path: "a.rs",
                     problems: (1, 1),
@@ -641,7 +645,16 @@ fn line_is_drawn_as_before() {
 /// Каждый знак зажигает работа или ждёт своей задачи.
 #[test]
 fn every_sign_is_lit_or_awaited() {
-    let lit = [Sign::Opening, Sign::Saving];
+    let lit = [
+        Sign::Opening,
+        Sign::Saving,
+        Sign::Defining,
+        Sign::Providing,
+        Sign::Indexing,
+        Sign::Referencing,
+        Sign::CheckingEnvironment,
+        Sign::Installing,
+    ];
     let awaited = UNLIT.iter().flat_map(|(_, signs)| signs.iter().copied());
     let mut known: Vec<String> = lit
         .into_iter()

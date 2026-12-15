@@ -1,5 +1,7 @@
 //! Итог работы, который пришёл не вовремя: чтение, запись, сверка, ответ сервера, выход.
 
+use pepe_core::Cursor;
+
 use super::{
     harness::{Harness, both},
     probes::{Note, WitnessMsg},
@@ -7,7 +9,7 @@ use super::{
 use crate::{
     exec::{view::AreaId, work::Lane},
     panes::view::Shown,
-    servers::{msg::Kind, view::Outline},
+    servers::msg::Kind,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -169,7 +171,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
 fn waiting_question_is_withdrawn_from_the_service() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Outline));
+        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
         h.key("x");
         h.exec.send(WitnessMsg::Cancel);
         h.wait(300);
@@ -294,7 +296,8 @@ fn save_asked_while_writing_writes_the_latest_text() {
 fn question_asked_by_the_change_is_answered_about_the_changed_text() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Hover((0, 0))));
+        h.exec
+            .send(WitnessMsg::Ask(Kind::Info(Cursor { line: 0, column: 0 })));
         h.key("x");
         h.settle();
         h.key("y");
@@ -358,23 +361,19 @@ fn hover_inside_the_pause_sends_the_text_first_and_the_pause_is_over() {
 fn question_about_the_file_waits_for_the_pause() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Outline));
-        let former = h.see::<Outline>(&h.path("a.rs")).unwrap().clone();
+        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
+        let former = h.outline("a.rs");
         h.notes();
         h.key("x");
         h.settle();
         assert!(h.notes().is_empty());
         assert_eq!(answers(h), []);
-        assert_eq!(h.see::<Outline>(&h.path("a.rs")), Some(&former));
+        assert_eq!(h.outline("a.rs"), former);
         h.wait(300);
         h.settle();
         assert_eq!(answers(h), [Some("7 байт".into())]);
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
-        let outline = h.see::<Outline>(&h.path("a.rs")).unwrap();
-        assert_eq!(
-            (outline.revision, outline.text.as_deref()),
-            (revision, Some("7 байт"))
-        );
+        assert_eq!(h.outline("a.rs"), Some((revision, "7 байт".into())));
     });
 }
 
