@@ -518,6 +518,18 @@ mod player {
         }
     }
 
+    /// Размер кода у редактора соседнего теста не меняет кадры этого.
+    #[test]
+    fn code_size_is_not_shared_with_neighbours() {
+        let usual = crate::paint::line_height(1.0);
+        let neighbour = crate::infra::guard::spawn("соседний тест", || {
+            crate::paint::Painter::new().set_code_zoom(2.0);
+            crate::paint::line_height(1.0)
+        });
+        assert_eq!(neighbour.join().expect("сосед"), 2 * usual);
+        assert_eq!(crate::paint::line_height(1.0), usual);
+    }
+
     /// Два прогона подряд и прогон в другом каталоге дают одни и те же байты.
     #[test]
     fn replay_is_the_same_twice_and_elsewhere() {
@@ -552,10 +564,11 @@ mod player {
         let frame = Frame::read(&out.join("первый/меню"), "выбор").expect("кадр прочитан");
         assert!(frame.points.len() == 900 * 500 && frame.list.len() > 20);
         for (name, _) in &places[1..] {
-            for (ours, theirs) in first.iter().zip(bytes(name)) {
-                assert!(*ours == theirs, "{name}: другой {}", ours.0.display());
+            if first != bytes(name) {
+                let told = pepe_replay::compare(&out.join("первый"), &out.join(name), &[]);
+                let told = told.expect("итоги прочитаны").lines.join("\n");
+                panic!("{name} прогон разошёлся с первым:\n{told}");
             }
-            assert_eq!(first.len(), bytes(name).len(), "{name}");
         }
     }
 }
