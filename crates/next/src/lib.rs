@@ -10,6 +10,7 @@ pub mod exec;
 pub mod file_ops;
 pub mod guard;
 pub mod hints;
+pub mod history;
 pub mod layout;
 mod list;
 pub mod panes;

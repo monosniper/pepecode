@@ -21,7 +21,7 @@ pub use head::{Head, HeadSpot, footer_height};
 
 /// Место значка в строке и промежуток после значка или стрелки.
 const ICON: f32 = 16.0;
-pub(in crate::paint) const GAP: f32 = 6.0;
+pub(crate) const GAP: f32 = 6.0;
 /// Отступ имени от правого края строки дерева.
 const NAME_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.

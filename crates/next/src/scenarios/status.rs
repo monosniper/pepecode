@@ -27,7 +27,7 @@ use crate::{
     list::UNLIT,
     panes::view::Shown,
     status::{msg::StatusMsg, view::STATUS},
-    texts::msg::{How, TextsMsg},
+    texts::msg::{Cause, How, TextsMsg},
 };
 
 /// Кадр знака.
@@ -254,7 +254,11 @@ fn jump_clears_the_message() {
             h.open("a.txt", false);
             show(h, "сказано");
             let (path, at) = (h.path("a.txt"), (1, 0));
-            h.exec.send(TextsMsg::Go { path, at });
+            h.exec.send(TextsMsg::Go {
+                path,
+                at,
+                cause: Cause::Quiet,
+            });
             assert_eq!(h.notice(), None);
 
             show(h, "сказано");
@@ -539,6 +543,7 @@ fn line_tells_about_the_shown_text() {
         h.exec.send(TextsMsg::Go {
             path: h.path(name),
             at: (1, 5),
+            cause: Cause::Quiet,
         });
         assert_eq!(shown(h)[3..], ["CRLF · 4", "2:8"], "широкий знак - две");
 

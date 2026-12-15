@@ -205,7 +205,7 @@ impl Component for Status {
                     self.hush(cx);
                 }
             }
-            Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
+            Event::Texts(TextsEvent::Jumped { to: Some(_), .. }) => self.hush(cx),
             Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
                 self.say(NOTICE.into(), Tone::Error, cx);
             }

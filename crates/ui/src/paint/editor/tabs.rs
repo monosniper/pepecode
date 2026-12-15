@@ -17,10 +17,10 @@ const TABS_TOP: f32 = 6.0;
 pub const TAB_ROWS: usize = 3;
 /// Вкладка при масштабе 1: высота (стоит на нижней кромке ряда высотой `size-head`), отступы
 /// слева и справа, место знака закрытия; между значком типа, именем и знаком закрытия - `GAP`.
-const TAB: f32 = 30.0;
-const TAB_LEFT: f32 = 12.0;
-const TAB_RIGHT: f32 = 4.0;
-const CLOSE: f32 = 18.0;
+pub(crate) const TAB: f32 = 30.0;
+pub(crate) const TAB_LEFT: f32 = 12.0;
+pub(crate) const TAB_RIGHT: f32 = 4.0;
+pub(crate) const CLOSE: f32 = 18.0;
 
 /// Высота рядов вкладок: над верхним рядом отступ, ряды стоят вплотную.
 pub(in crate::paint) fn tabs_height(scale: f32, rows: usize) -> usize {

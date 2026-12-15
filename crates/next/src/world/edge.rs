@@ -3,11 +3,15 @@
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::files::disk::save;
+use pepe_lib::{
+    files::disk::save,
+    infra::clipboard::{Clipboard, Link},
+};
 
 use super::{
     DiskStamp, Highlighting, Language, Note, ParseResult, Request, ServerReply, ServerSignal, Wake,
@@ -23,6 +27,7 @@ pub struct Edge {
     highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
+    clipboard: Mutex<Clipboard>,
 }
 
 impl Edge {
@@ -37,6 +42,7 @@ impl Edge {
             highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
             serving: Serving::new(wake, locate),
+            clipboard: Mutex::default(),
         }
     }
 
@@ -44,6 +50,17 @@ impl Edge {
     #[cfg(test)]
     pub(super) fn overflow(&self) {
         self.watching.overflow();
+    }
+
+    fn clipboard(&self) -> MutexGuard<'_, Clipboard> {
+        self.clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Буфер обмена для окна: дисплей и остановка.
+    pub(super) fn board(&self) -> Link {
+        self.clipboard().link()
     }
 
     /// Окно закрыто: процессы редактора не переживают.
@@ -75,6 +92,10 @@ impl World for Edge {
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
         self.highlighting.parse(request, installed)
+    }
+
+    fn copy(&self, text: String) {
+        self.clipboard().copy(text);
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {

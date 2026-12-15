@@ -32,7 +32,7 @@ use crate::{
     layout::view::PROMPT,
     panes::view::{Shown, text_area},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{Cause, How, TextsMsg},
         view::{Caret, Text},
     },
 };
@@ -74,6 +74,8 @@ pub struct Search {
     line: Tracked<Line>,
     window: Tracked<Peek>,
     peeked: Tracked<Peeked>,
+    /// По найденному уже шагали: уход с места, где начали искать, - в истории.
+    stepped: bool,
 }
 
 feeds! { Search {
@@ -217,9 +219,10 @@ fn found(text: &Snapshot, what: &str, from: (usize, usize), back: bool) -> Optio
 
 /// Файл `path` - во вкладку.
 fn open(path: PathBuf, cx: &mut Cx<Search>) {
-    let (at, show) = (None, true);
+    let (at, show, cause) = (None, true, Cause::Chosen);
     let how = How {
         show,
+        cause,
         ..How::default()
     };
     cx.to(TextsMsg::Open { path, at, how });
@@ -235,11 +238,12 @@ impl Search {
                 origin,
             };
             self.line.insert((), line, cx);
+            self.stepped = false;
         }
         cx.focus(PROMPT);
     }
 
-    fn step(&self, back: bool, cx: &mut Cx<Self>) {
+    fn step(&mut self, back: bool, cx: &mut Cx<Self>) {
         let line = self.line.get(&()).filter(|it| it.kind == Kind::Find);
         let active = cx.see::<Shown>(&()).and_then(|shown| shown.active());
         let (Some(line), Some(path)) = (line.filter(|it| !it.field.text().is_empty()), active)
@@ -251,8 +255,10 @@ impl Search {
             && let from = (caret.cursor.line, caret.cursor.column)
             && let Some(at) = found(&text.snapshot, line.field.text(), from, back)
         {
-            let path = path.clone();
-            cx.to(TextsMsg::Go { path, at });
+            let (path, first) = (path.clone(), !self.stepped);
+            self.stepped = true;
+            let cause = Cause::Found { first };
+            cx.to(TextsMsg::Go { path, at, cause });
         }
     }
 

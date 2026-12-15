@@ -3,6 +3,8 @@
 use pepe_lib::editor::scroll::{PINCH_STEP, WheelInput, ZOOM_LINES};
 use winit::event::TouchPhase;
 
+use super::scroll;
+
 #[derive(Debug, Default)]
 pub struct Zoom {
     /// Путь колеса в строках, ещё не набравший на шаг.
@@ -11,12 +13,11 @@ pub struct Zoom {
     pinch: f64,
 }
 
-/// Целые шаги по `unit` в накопленном `path`; остаток остаётся.
+/// Целые шаги, если набрались.
 fn steps(path: &mut f64, unit: f64) -> Option<i32> {
-    let steps = (*path / unit).trunc();
-    *path -= steps * unit;
+    let steps = scroll::steps(path, unit) as i32;
 
-    (steps != 0.0).then_some(steps as i32)
+    (steps != 0).then_some(steps)
 }
 
 impl Zoom {

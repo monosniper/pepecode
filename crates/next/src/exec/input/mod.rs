@@ -22,6 +22,8 @@ pub enum Act {
     Key(K),
     /// Меню текста.
     TextMenu,
+    /// Меню вкладки.
+    TabMenu,
     MainMenu,
     Quit,
 }
@@ -49,6 +51,18 @@ pub enum Source {
     Maximize,
     /// Граница панели файлов, шапка окошка.
     Grip,
+    /// Граница между панелями редактора.
+    PaneGrip,
+    /// Вкладка полосы левой или правой панели; `cross` - её знак закрытия.
+    Tab {
+        right: bool,
+        index: usize,
+        cross: bool,
+    },
+    /// Кнопка действия в пустом редакторе.
+    Empty(K),
+    /// Знак в пустом редакторе.
+    Logo,
     /// Край окна.
     Edge(ResizeDirection),
     /// Сообщение строки статуса, которое открывает журнал.
@@ -112,6 +126,13 @@ impl Default for Under {
             beyond: false,
             tip: None,
         }
+    }
+}
+
+impl Act {
+    /// Меню встаёт под точкой нажатия: открывает его владелец области, ему и доставка.
+    fn pointed(self) -> bool {
+        self == Act::TabMenu
     }
 }
 

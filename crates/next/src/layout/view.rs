@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pepe_ui::picture::Picture;
+use pepe_ui::{draw::Area, picture::Picture};
 
 use crate::exec::{
     Key, One, Part,
@@ -43,8 +43,10 @@ pub const LABEL: AreaRef = AreaRef {
 /// Как поделено окно.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SplitView {
-    /// Ширина панели файлов до масштабирования.
+    /// Ширина панели файлов до масштабирования; ноль - её нет.
     pub panel: f32,
+    /// Доля левой из двух панелей редактора.
+    pub share: f32,
 }
 
 pub struct Split;
@@ -53,6 +55,26 @@ impl Key for Split {
     type Pub = One<super::Layout>;
     type Id = ();
     type Value = SplitView;
+}
+
+/// Части окна между заголовком и строкой статуса; чего нет - нулевой ширины.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoomsView {
+    pub panel: Area,
+    /// Полоска спрятанной панели файлов.
+    pub rail: Area,
+    /// Левая и правая панели редактора.
+    pub columns: [Area; 2],
+    /// Зазор за панелью файлов и зазор между панелями редактора: за них тянут границы.
+    pub gaps: [Option<Area>; 2],
+}
+
+pub struct Rooms;
+
+impl Key for Rooms {
+    type Pub = One<super::Layout>;
+    type Id = ();
+    type Value = RoomsView;
 }
 
 /// Рама вокруг островов: углы листов поверх текста.

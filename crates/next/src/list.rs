@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use pepe_core::Snapshot;
+use pepe_lib::editor::tabs::{CloseAction, PathForm};
 
 pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
@@ -14,6 +15,7 @@ use crate::{
         view::{AreaRef, Origin, StandingId},
     },
     guard::msg::GuardMsg,
+    history::msg::HistoryMsg,
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
@@ -28,6 +30,7 @@ macro_rules! components {
             Layout: layout = crate::layout::Layout;
             Panes: panes = crate::panes::Panes;
             Texts: texts = crate::texts::Texts;
+            History: history = crate::history::History;
             Disk: disk = crate::disk::Disk;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
@@ -60,6 +63,7 @@ macro_rules! events {
     ($into:ident) => {
         $into! {
             Texts = crate::texts::msg::TextsEvent;
+            Panes = crate::panes::msg::PanesEvent;
             Disk = crate::disk::msg::DiskEvent;
             FileOps = crate::file_ops::msg::FileOpsEvent;
             Parse = crate::parse::msg::ParseEvent;
@@ -86,9 +90,13 @@ macro_rules! families {
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
             Split: split = crate::layout::view::Split;
+            Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
+            Tabs: tabs = crate::panes::view::Tabs;
+            Islands: islands = crate::panes::view::Islands;
+            Landing: landing = crate::panes::view::Landing;
             Text: text = crate::texts::view::Text;
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
@@ -124,6 +132,12 @@ pub enum AreaId {
     /// Рама вокруг островов.
     Edges,
     Editor,
+    /// Полоса вкладок левой или правой панели.
+    Strip {
+        right: bool,
+    },
+    /// Протягиваемая вкладка.
+    Ghost,
     Text(PathBuf),
     Prompt,
     /// Окошко предпросмотра файла.
@@ -220,22 +234,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     (10, &[K::CompletionInsert]),
     (11, &[K::EditCopy, K::EditCut, K::EditPaste, K::ViewWrap]),
     (
-        12,
-        &[
-            K::TabsPrev,
-            K::TabsClosePane,
-            K::TabsCloseOthers,
-            K::TabsCloseRight,
-            K::TabsToLeftPane,
-            K::TabsToRightPane,
-            K::PathCopy,
-            K::PathCopyFromRoot,
-            K::PathCopyName,
-            K::NavBack,
-            K::NavForward,
-        ],
-    ),
-    (
         14,
         &[
             K::FindProject,
@@ -303,12 +301,25 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
         Act::MainMenu | Act::TextMenu => return Some(menu(origin).into()),
+        Act::TabMenu => return None,
         Act::Key(key) => key,
     };
+    let close = |action| PanesMsg::Close(action).into();
+    let copy = |form| PanesMsg::CopyPath(form).into();
 
     Some(match key {
         K::FileSave => PanesMsg::SaveShown.into(),
-        K::TabsClose => PanesMsg::CloseShown.into(),
+        K::TabsClose => close(CloseAction::This),
+        K::TabsCloseOthers => close(CloseAction::Others),
+        K::TabsCloseRight => close(CloseAction::Right),
+        K::TabsClosePane => close(CloseAction::All),
+        K::TabsToLeftPane => PanesMsg::Carry { right: false }.into(),
+        K::TabsToRightPane => PanesMsg::Carry { right: true }.into(),
+        K::PathCopy => copy(PathForm::Full),
+        K::PathCopyFromRoot => copy(PathForm::FromRoot),
+        K::PathCopyName => copy(PathForm::Name),
+        K::NavBack => HistoryMsg::Step { back: true }.into(),
+        K::NavForward => HistoryMsg::Step { back: false }.into(),
         K::CommonCancel => SearchMsg::Cancel.into(),
         K::FindNext => SearchMsg::Step { back: false }.into(),
         K::FindPrev => SearchMsg::Step { back: true }.into(),
@@ -316,7 +327,8 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::FindFile => SearchMsg::File(origin).into(),
         K::PaneLeft => PanesMsg::Side { right: false }.into(),
         K::PaneRight => PanesMsg::Side { right: true }.into(),
-        K::TabsNext => PanesMsg::Next.into(),
+        K::TabsNext => PanesMsg::Cycle(1).into(),
+        K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         _ => return None,
     })

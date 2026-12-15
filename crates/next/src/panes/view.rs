@@ -1,18 +1,23 @@
 use std::path::PathBuf;
 
-use pepe_ui::{
-    draw::{Area, Scale},
-    paint::{Island, halves},
-};
+use pepe_ui::paint::Island;
 
 use crate::exec::{
     Key, One, Part,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaRef, Rect},
 };
 
 /// Область текста файла `path`.
 pub fn text_area(path: PathBuf) -> AreaRef {
     AreaRef::new(Part::Texts, AreaId::Text(path))
+}
+
+/// Полоса вкладок левой или правой (`right`) панели.
+pub const fn strip(right: bool) -> AreaRef {
+    AreaRef {
+        part: Part::Panes,
+        area: AreaId::Strip { right },
+    }
 }
 
 /// Показанное в левой и правой панели.
@@ -29,30 +34,54 @@ impl ShownView {
     }
 }
 
-/// Доля левой панели.
-const SHARE: f32 = 0.5;
-
-/// Острова левой и правой панели в области редактора `editor`; правого нет, пока в нём ничего не
-/// показано.
-pub fn islands(editor: Area, shown: Option<&ShownView>, scale: Scale) -> [Option<Island>; 2] {
-    let rows = 1;
-    if shown.is_none_or(|it| it.shown[1].is_none()) {
-        return [Some(Island::new(editor, scale.ui, rows)), None];
-    }
-    let (left, (from, right)) = halves(editor.width, scale.ui, SHARE);
-    let area = |from: usize, width: usize| Area {
-        left: editor.left + from,
-        width,
-        ..editor
-    };
-
-    [area(0, left), area(from, right)].map(|area| Some(Island::new(area, scale.ui, rows)))
-}
-
 pub struct Shown;
 
 impl Key for Shown {
     type Pub = One<super::Panes>;
     type Id = ();
     type Value = ShownView;
+}
+
+/// Вкладки панелей по порядку и верхний видимый ряд каждой полосы.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabsView {
+    pub rows: [Vec<PathBuf>; 2],
+    pub tops: [usize; 2],
+}
+
+pub struct Tabs;
+
+impl Key for Tabs {
+    type Pub = One<super::Panes>;
+    type Id = ();
+    type Value = TabsView;
+}
+
+/// Острова левой и правой панели: полоса вкладок, лист, текст; правого нет, пока в нём ничего не
+/// показано.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IslandsView(pub [Option<Island>; 2]);
+
+impl IslandsView {
+    /// Листы островов.
+    pub fn sheets(&self) -> impl Iterator<Item = pepe_ui::draw::Area> {
+        self.0.into_iter().flatten().map(|island| island.sheet)
+    }
+}
+
+pub struct Islands;
+
+impl Key for Islands {
+    type Pub = One<super::Panes>;
+    type Id = ();
+    type Value = IslandsView;
+}
+
+/// Место новой панели, если протягиваемую вкладку бросят сейчас.
+pub struct Landing;
+
+impl Key for Landing {
+    type Pub = One<super::Panes>;
+    type Id = ();
+    type Value = Option<Rect>;
 }

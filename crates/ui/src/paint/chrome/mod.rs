@@ -4,4 +4,4 @@ pub(super) mod form;
 pub(crate) mod modal;
 pub(super) mod status;
 pub(super) mod title;
-pub(super) mod welcome;
+pub(crate) mod welcome;

@@ -363,8 +363,8 @@ impl Exec {
             self.run();
         }
         match act {
-            Some(act) => self.route(act, under.source, area),
-            None => self.deliver_press((area, under), at, button),
+            Some(act) if !act.pointed() => self.route(act, under.source, area),
+            _ => self.deliver_press((area, under), at, button),
         }
     }
 

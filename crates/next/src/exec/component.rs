@@ -145,6 +145,8 @@ pub(super) enum Step {
     /// Компоненту захваченный указатель не нужен.
     LetGo(Part),
     Window(WindowOp),
+    /// Текст - в буфер обмена.
+    Copy(String),
     /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: AskId,
@@ -293,6 +295,12 @@ impl<'a, C: Component> Cx<'a, C> {
     pub fn window(&mut self, op: WindowOp) {
         fuse::tick();
         self.out.steps.push(Step::Window(op));
+    }
+
+    /// Текст - в буфер обмена: его ждать не надо, а прежнее чтение буфера запись не обгонит.
+    pub fn copy(&mut self, text: String) {
+        fuse::tick();
+        self.out.steps.push(Step::Copy(text));
     }
 
     /// Действия не сделать: причина - пользователю.

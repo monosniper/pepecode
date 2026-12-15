@@ -1,3 +1,3 @@
 //! Панель файлов.
 
-pub(super) mod tree;
+pub(crate) mod tree;

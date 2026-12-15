@@ -26,13 +26,16 @@ use crate::{
         Part, WindowOp,
         input::{Button, Mods},
         place_of,
-        view::{Point, Rect, Window, WindowView, Working},
+        view::{EDITOR, Point, Rect, Window, WindowView, Working},
         work::{Lane, Taken},
     },
-    panes::view::{Shown, text_area},
+    panes::view::Shown,
     popup::msg::Ask,
     status::view::STATUS,
-    texts::view::{Caret, Text},
+    texts::{
+        msg::{Cause, How, TextsMsg},
+        view::{Caret, Text},
+    },
 };
 
 /// Все записи.
@@ -51,7 +54,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
-    (ALL, Field("буфер"), "П11", "буфера обмена нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
     (
         ALL,
@@ -61,22 +63,10 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
-        "вкладки-две-панели",
-        Till("начало"),
-        "П12",
-        "вкладки не тянутся, панели не делятся",
-    ),
-    (
         "текст-правка",
         Till("клавиша Ctrl+V"),
         "П11",
         "буфера обмена нет",
-    ),
-    (
-        "текст-свёртки",
-        Till("щелчок 860 118"),
-        "П12",
-        "вкладок нет",
     ),
     (
         "текст-широкие-знаки",
@@ -156,14 +146,13 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие места вокруг текста: панель файлов, вкладки, знак проверки окружения с левого края
+/// Чужие места вокруг текста: панель файлов, знак проверки окружения с левого края
 /// `sign` строки статуса.
-fn around(text: Rect, sign: f64, window: WindowView) -> [Wait; 3] {
+fn around(editor: Rect, sign: f64, window: WindowView) -> [Wait; 2] {
     let head = 38.0 * window.scale;
-    let below = text.y + text.height;
+    let below = editor.y + editor.height;
     let places = [
-        ((0.0, head, text.x, below), "П8", "панели файлов нет"),
-        ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
+        ((0.0, head, editor.x, below), "П8", "панели файлов нет"),
         (
             (sign, below, sign + 90.0 * window.scale, window.height),
             "П9",
@@ -229,6 +218,7 @@ fn part(name: &str) -> Part {
     match name {
         "тексты" => Part::Texts,
         "вкладки" => Part::Panes,
+        "история" => Part::History,
         "закрытие" => Part::Guard,
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
@@ -269,6 +259,43 @@ struct Player {
     asked: Vec<String>,
 }
 
+/// Вкладки прошлого сеанса: файлы по порядку, правые - в правой панели, показанные показаны.
+fn session(h: &mut Harness, lines: &str) {
+    let mut last = [None, None];
+    for line in lines.lines() {
+        let (aside, name) = match line.split_once(" <проект>/") {
+            Some(("tab", name)) => (false, name),
+            Some(("side", name)) => (h.exec.rows()[1].is_empty(), name),
+            Some(("other", name)) => {
+                last[0] = Some(name);
+                continue;
+            }
+            Some(("shown", name)) => {
+                last[1] = Some(name);
+                continue;
+            }
+            _ if line == "share 0.5" => continue,
+            _ => panic!("строки сеанса `{line}` исполнить нечем"),
+        };
+        show(h, name, aside);
+    }
+    for name in last.into_iter().flatten() {
+        show(h, name, false);
+    }
+}
+
+fn show(h: &mut Harness, name: &str, aside: bool) {
+    let how = How {
+        aside,
+        show: true,
+        cause: Cause::Quiet,
+        ..How::default()
+    };
+    let (path, at) = (h.path(name), None);
+    h.exec.send(TextsMsg::Open { path, at, how });
+    h.settle();
+}
+
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
 fn play(name: &str, record: &Record, place: &Path, out: &Path) {
     let mut out = Outcome::new(out).expect("каталог итога");
@@ -289,7 +316,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.text(), player.sign(), player.window()));
+        waits.extend(around(player.editor(), player.sign(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -343,12 +370,7 @@ impl Player {
         harness.exec.system_fonts(&fonts);
         // До первого движения main считает указатель в углу окна.
         harness.exec.pointer(Point::default());
-        for line in record.session.lines() {
-            match line.split_once(" <проект>/") {
-                Some(("tab" | "shown", name)) => harness.open(name, false),
-                _ => panic!("строки сеанса `{line}` исполнить нечем"),
-            }
-        }
+        session(&mut harness, &record.session);
 
         Player {
             harness,
@@ -360,12 +382,9 @@ impl Player {
         }
     }
 
-    /// Место показанного текста.
-    fn text(&self) -> Rect {
-        let h = &self.harness;
-        let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
-
-        place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
+    /// Место редактора.
+    fn editor(&self) -> Rect {
+        place_of(&self.harness.exec, &EDITOR).expect("место")
     }
 
     /// Левый край знака работы: за путём.
@@ -654,6 +673,8 @@ impl Player {
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));
+        let copied = h.copied().unwrap_or_default();
+        seen.push(("буфер".into(), format!("{copied:?}")));
         seen.push(("выход".into(), h.exec.closed().to_string()));
         seen.push(("указатель".into(), h.exec.cursor().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));
