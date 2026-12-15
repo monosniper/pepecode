@@ -4,8 +4,9 @@ use std::path::Path;
 
 use super::{Modal, Popup, msg::Question};
 use crate::chrome::popup::menu::Menu;
-use crate::chrome::popup::modal::{View, save_label};
+use crate::chrome::popup::modal::View;
 use crate::infra::util::{folder, name};
+use pepe_lib::popup::save_label;
 
 impl Popup {
     pub(crate) fn menu(&self) -> Option<&Menu> {
