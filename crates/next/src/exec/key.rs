@@ -57,7 +57,7 @@ pub trait Key: Sized + 'static {
     type Value: PartialEq + Debug;
 }
 
-/// Место семейства в опубликованном; выводит `families!`.
+/// Место семейства в опубликованном; выводит `list::families!`.
 pub trait Stored: Key {
     fn table(published: &Published) -> &Table<Self>;
     fn key(id: &Self::Id) -> KeyRef;
@@ -107,7 +107,7 @@ impl<K: Key> Table<K> {
     }
 }
 
-macro_rules! families {
+macro_rules! declare {
     ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum Family { $($(#[$on])? $name,)+ }
@@ -194,30 +194,7 @@ macro_rules! families {
     };
 }
 
-families! {
-    Window: window = super::view::Window;
-    Project: project = super::view::Project;
-    Stack: stack = super::view::Stack;
-    Area: area = super::view::Area;
-    Place: place = super::view::Place;
-    Wants: wants = super::view::Wants;
-    Standing: standing = super::view::Standing;
-    Languages: languages = crate::config::view::Languages;
-    Shown: shown = crate::panes::view::Shown;
-    Text: text = crate::texts::view::Text;
-    Viewport: viewport = crate::texts::view::Viewport;
-    Caret: caret = crate::texts::view::Caret;
-    Journal: journal = crate::texts::view::Journal;
-    Writing: writing = crate::disk::view::Writing;
-    Problems: problems = crate::servers::view::Problems;
-    Outline: outline = crate::servers::view::Outline;
-    Hover: hover = crate::hints::view::Hover;
-    Prompt: prompt = crate::search::view::Prompt;
-    Dialog: dialog = crate::popup::view::Dialog;
-    #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
-    #[cfg(test)] Note: note = crate::scenarios::probes::Note;
-    #[cfg(test)] Has: has = crate::scenarios::probes::Has;
-}
+crate::list::families!(declare);
 
 impl Published {
     /// Номер последней публикации: сменился - что-то опубликовано.

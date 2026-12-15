@@ -9,9 +9,9 @@ use crate::{
         input::{Cursor, Input},
         view::{AreaId, AreaRef, Point, Rect},
     },
-    layout::FRAME,
+    layout::view::FRAME,
     panes::view::Shown,
-    search::{PREVIEW, msg::SearchMsg},
+    search::{msg::SearchMsg, view::PREVIEW},
     texts::view::{Caret, Viewport},
 };
 

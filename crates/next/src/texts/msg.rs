@@ -7,18 +7,24 @@ use crate::{exec::work::Answer, world::DiskStamp};
 pub type Loaded = Result<(Buffer, Option<DiskStamp>), String>;
 
 /// Как показать открытый файл.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct How {
-    /// В правой панели.
+    /// В соседней панели.
     pub aside: bool,
     /// Показать вкладку.
     pub show: bool,
+    /// Только ради предпросмотра: закроется вместе с ним.
+    pub peek: bool,
 }
 
 #[derive(Debug)]
 pub enum TextsMsg {
-    /// Открыть файл; читаемому - показать его иначе.
-    Open { path: PathBuf, how: How },
+    /// Открыть файл, курсор - на место `at` (строка, символ); читаемому - показать его иначе.
+    Open {
+        path: PathBuf,
+        at: Option<(usize, usize)>,
+        how: How,
+    },
     Loaded {
         path: PathBuf,
         answer: Answer<Loaded>,
@@ -27,17 +33,16 @@ pub enum TextsMsg {
     Close { paths: Vec<PathBuf> },
     /// Закрыть вместе с правками.
     Drop { paths: Vec<PathBuf> },
-    /// Текст с диска вместо текста `revision`; с `force` - и вместо правок, сделанных после неё.
+    /// Текст с диска вместо текста `revision`.
     Reload {
         path: PathBuf,
         revision: u64,
         buffer: Buffer,
         stamp: Option<DiskStamp>,
-        force: bool,
     },
     /// Записать; с `over` - и поверх чужих перемен на диске.
     Save { paths: Vec<PathBuf>, over: bool },
-    /// Состояние `state` текста `revision` записано, отметка файла - `stamp`.
+    /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
     Saved {
         path: PathBuf,
         revision: u64,

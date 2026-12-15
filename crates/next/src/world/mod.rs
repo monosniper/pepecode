@@ -6,13 +6,33 @@ use std::{
     time::{Instant, SystemTime},
 };
 
-use pepe_core::{Buffer, Snapshot};
+use pepe_core::{Buffer, Encoding, Snapshot};
 
-use crate::{
-    config::view::Language,
-    exec::work::{Feed, Later, RequestId, SubId},
-    servers::{msg::ServerSignal, view::ServerReply},
-};
+use crate::exec::work::{Feed, Later, RequestId, SubId};
+
+/// Язык, для которого есть модуль; в каком языке путь, говорит `config`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Language {
+    Rust,
+    Python,
+}
+
+/// Ответ сервера языка; `None` - сказать нечего.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServerReply(pub Option<String>);
+
+/// Что прислал процесс сервера сам.
+#[derive(Debug)]
+pub enum ServerSignal {
+    /// Замечания к тексту `revision`: строка и текст.
+    Problems {
+        path: PathBuf,
+        revision: u64,
+        lines: Vec<(usize, String)>,
+    },
+    /// Процесс кончился.
+    Lost,
+}
 
 /// Время правки и размер файла: по ним видно, что он изменился.
 pub type DiskStamp = (Option<SystemTime>, u64);
@@ -37,9 +57,16 @@ pub trait World: Send + Sync {
     fn fonts(&self) -> &Fonts;
 
     fn stamp(&self, path: &Path) -> Option<DiskStamp>;
-    /// Текст файла и его отметка, снятая до чтения.
-    fn read(&self, path: &Path) -> io::Result<(Buffer, Option<DiskStamp>)>;
+    /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
+    /// чтения.
+    fn read(
+        &self,
+        path: &Path,
+        wanted: Option<Encoding>,
+    ) -> io::Result<(Buffer, Option<DiskStamp>)>;
     fn write(&self, snapshot: &Snapshot) -> io::Result<Option<DiskStamp>>;
+    /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
+    fn rescue(&self, root: &Path, text: &Snapshot);
     /// Слежка за каталогом: пути, которые сменились.
     fn watch(&self, root: PathBuf, feed: Feed<Vec<PathBuf>>);
 

@@ -66,13 +66,14 @@ fn file_left_and_opened_again_while_read_is_opened_once() {
 #[test]
 fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
     both(FILES, |h| {
+        h.open("b.rs", false);
         h.ask_open("a.rs", false);
         let read = h.start();
         h.ask_open("a.rs", true);
         assert!(h.start().is_empty(), "читается");
         h.finish(read);
         h.settle();
-        assert_eq!(h.reads(), 1);
+        assert_eq!(h.reads(), 2);
         let shown = h.see::<Shown>(&()).unwrap();
         assert_eq!(
             (shown.right, &shown.shown[1]),
@@ -96,7 +97,6 @@ fn text_from_disk_for_a_former_revision_is_dropped() {
             revision,
             buffer,
             stamp,
-            force: false,
         });
         assert_eq!(h.text("a.rs"), "xalpha\n");
     });
@@ -391,10 +391,7 @@ fn long_answer_does_not_hold_the_next_edit() {
         assert_eq!(h.notes(), ["change a.rs"], "ответ ещё не пришёл");
         assert_eq!(h.hint(), None);
         h.reply();
-        assert!(
-            h.hint().unwrap().starts_with("alpha"),
-            "место сдвинуто по журналу"
-        );
+        assert_eq!(h.hint(), None, "набор снял и вопрос");
     });
 }
 

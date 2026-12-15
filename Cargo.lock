@@ -1682,6 +1682,7 @@ name = "pepe-next"
 version = "0.0.0"
 dependencies = [
  "pepe-core",
+ "pepe-ui",
 ]
 
 [[package]]

@@ -10,6 +10,7 @@ use super::{
     input::{Act, Context, Source},
     key::{ByExec, Key, Many, Owned},
 };
+pub use crate::list::AreaId;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
@@ -50,23 +51,6 @@ impl Rect {
 
         Rect::new(self.x + x, self.y + y, width, height)
     }
-}
-
-/// Область у своего владельца.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AreaId {
-    Root,
-    Frame,
-    Editor,
-    Text(PathBuf),
-    Prompt,
-    /// Окошко предпросмотра файла.
-    Preview,
-    Modal,
-    Menu,
-    /// Окошко стоящего вопроса.
-    Standing(StandingId),
-    Tip,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

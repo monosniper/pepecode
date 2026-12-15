@@ -9,21 +9,21 @@ const CHUNK: usize = 64;
 const CHUNKS: usize = 64;
 
 #[derive(Clone, Debug, Default)]
-pub struct JournalView {
+pub(super) struct Chain {
     full: VecDeque<Arc<[Change]>>,
     last: Vec<Change>,
     revision: u64,
 }
 
-impl PartialEq for JournalView {
+impl PartialEq for Chain {
     fn eq(&self, other: &Self) -> bool {
         self.revision == other.revision
     }
 }
 
-impl JournalView {
+impl Chain {
     pub(super) fn new(revision: u64) -> Self {
-        JournalView {
+        Chain {
             revision,
             ..Self::default()
         }
@@ -45,12 +45,12 @@ impl JournalView {
 
     /// Сколько правок журнал помнит.
     #[cfg(test)]
-    pub fn remembered(&self) -> usize {
+    pub(super) fn remembered(&self) -> usize {
         self.full.len() * CHUNK + self.last.len()
     }
 
     /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.
-    pub fn since(&self, revision: u64) -> Option<Vec<Change>> {
+    pub(super) fn since(&self, revision: u64) -> Option<Vec<Change>> {
         if revision == self.revision {
             return Some(Vec::new());
         }
@@ -82,7 +82,7 @@ mod tests {
             utf16: 0,
             chars: 0,
         };
-        let mut journal = JournalView::new(0);
+        let mut journal = Chain::new(0);
         for from in 0..10_000 {
             let change = Change {
                 from,

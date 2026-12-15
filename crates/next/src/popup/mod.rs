@@ -5,6 +5,8 @@ pub mod view;
 
 use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
+use pepe_ui::keys;
+
 use crate::{
     exec::{
         AskId, Asker, Component, Cx, Display, Family, KeyRef, Part, Reader, Reply, Seen, Service,
@@ -51,7 +53,10 @@ pub struct Popup {
 }
 
 /// Строки меню.
-const ROWS: [(&str, Act); 2] = [("Отменить", Act::Undo), ("Найти", Act::Find)];
+const ROWS: [(keys::Act, Act); 2] = [
+    (keys::Act::EditUndo, Act::Undo),
+    (keys::Act::FindInFile, Act::Find),
+];
 
 const ACTS: &[Act] = &[Act::Left, Act::Right, Act::Enter, Act::Cancel];
 
@@ -130,7 +135,7 @@ impl View<Place> for Modal {
 
 impl View<Dialog> for Menu {
     fn view(&self, (): &(), _: &mut Reader) -> DialogView {
-        let options = ROWS.map(|(name, _)| name.to_owned()).into();
+        let options = ROWS.map(|(name, _)| name.name().to_owned()).into();
 
         DialogView {
             title: String::new(),

@@ -2,22 +2,28 @@
 
 use std::path::PathBuf;
 
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Change, Cursor, Snapshot};
 
-pub use super::journal::JournalView;
+use super::journal::Chain;
 use crate::{
     config::view::Language,
     exec::{
         Key, One, Reader,
         view::{Glide, Point},
     },
-    panes::text_area,
+    panes::view::text_area,
     world::DiskStamp,
 };
 
 #[derive(Clone, Debug)]
 pub struct TextView {
     pub snapshot: Snapshot,
+    /// Номер открытия: первая ревизия. Не меняется до закрытия, как бы файл ни звался.
+    pub opened: u64,
+    /// Состояние текста в его истории правок.
+    pub state: u64,
+    /// Открыт только ради предпросмотра.
+    pub temporary: bool,
     /// Есть несохранённые правки.
     pub dirty: bool,
     /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
@@ -34,9 +40,10 @@ impl TextView {
 /// Содержимое сравнивается по ревизии.
 impl PartialEq for TextView {
     fn eq(&self, other: &Self) -> bool {
-        let rest = |it: &Self| (it.revision(), it.dirty, it.disk, it.language);
+        let content = |it: &Self| (it.revision(), it.opened, it.state, it.snapshot.encoding());
+        let rest = |it: &Self| (it.dirty, it.temporary, it.disk, it.language);
 
-        rest(self) == rest(other) && self.snapshot.encoding() == other.snapshot.encoding()
+        content(self) == content(other) && rest(self) == rest(other)
     }
 }
 
@@ -95,6 +102,22 @@ pub fn beneath(
 pub struct CaretView {
     pub cursor: Cursor,
     pub selection: Option<(Cursor, Cursor)>,
+}
+
+/// Последние правки текста.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JournalView(pub(super) Chain);
+
+impl JournalView {
+    /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.
+    pub fn since(&self, revision: u64) -> Option<Vec<Change>> {
+        self.0.since(revision)
+    }
+
+    #[cfg(test)]
+    pub fn remembered(&self) -> usize {
+        self.0.remembered()
+    }
 }
 
 pub struct Text;

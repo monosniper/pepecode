@@ -7,26 +7,25 @@ use std::{path::PathBuf, time::Instant};
 
 use crate::{
     exec::{
-        Component, Cx, Display, Event, Family, KeyRef, Part, Reader, Reply, Seen, Tracked, View,
-        feeds,
+        Action, Component, Cx, Display, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply,
+        Seen, Tracked, View, feeds,
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
         work::{Answer, Slot},
     },
-    follow,
     servers::{
         Servers,
         msg::{Kind, Question},
     },
     texts::{
         msg::TextsEvent,
-        view::{Journal, Text, Viewport, beneath},
+        view::{Text, Viewport, beneath},
     },
 };
 use msg::{HintsMsg, Word};
 use view::{Hover, HoverView};
 
 /// Место вопроса о слове.
-const ASKED: Slot = Slot::new("слово под указателем");
+const ASKED: Slot = Slot::new("hover");
 
 const TIP: AreaRef = AreaRef {
     part: Part::Hints,
@@ -42,15 +41,6 @@ pub struct Hints {
 
 struct Tip {
     view: HoverView,
-    /// Ревизия текста и версия видимого, при которых подсказка показана.
-    shown: (Option<u64>, Option<u64>),
-}
-
-/// Нынешние ревизия текста и версия видимого файла `path`.
-fn current(path: &PathBuf, cx: &Cx<Hints>) -> (Option<u64>, Option<u64>) {
-    let revision = cx.see::<Text>(path).map(|text| text.revision());
-
-    (revision, cx.seen().version::<Viewport>(path))
 }
 
 feeds! { Hints {
@@ -92,11 +82,10 @@ impl Hints {
         let word = at.and_then(|(path, (line, column))| {
             let text = cx.see::<Text>(path)?;
             let (start, _) = text.snapshot.word_at(*line, *column)?;
-            let (path, revision) = (path.clone(), text.revision());
-
             Some(Word {
-                path,
-                revision,
+                path: path.clone(),
+                revision: text.revision(),
+                viewport: cx.seen().version::<Viewport>(path),
                 line: *line,
                 column: start,
             })
@@ -132,52 +121,46 @@ impl Component for Hints {
     type Msg = HintsMsg;
     type Event = crate::exec::Never;
 
-    /// Ответ о слове; текст с вопроса сменился - место сдвинуто по журналу.
+    /// Ответ - только о слове, которое сейчас под указателем.
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
-        let HintsMsg::Answered(word, Reply::Answered(answer)) = msg else {
+        let HintsMsg::Answered(word, answer) = msg;
+        let Reply::Answered(Answer::Cached(reply) | Answer::Fresh(reply)) = answer else {
             return;
         };
-        let (Answer::Cached(reply) | Answer::Fresh(reply)) = answer else {
+        if self.word.as_ref() != Some(&word) {
             return;
-        };
-        let moves = cx
-            .see::<Journal>(&word.path)
-            .and_then(|it| it.since(word.revision));
-        let at = moves.and_then(|moves| follow::moved((word.line, word.column), &moves));
-        match at.zip(reply.0) {
-            Some((at, text)) => {
-                let view = HoverView {
-                    path: word.path,
-                    at,
-                    text,
-                };
-                let shown = current(&view.path, cx);
-                self.tip.insert((), Tip { view, shown }, cx);
+        }
+        match reply.0 {
+            Some(text) => {
+                let (path, at) = (word.path, (word.line, word.column));
+                let view = HoverView { path, at, text };
+                self.tip.insert((), Tip { view }, cx);
             }
             None => _ = self.tip.remove(&(), cx),
         }
     }
 
+    /// Клавиша снимает и подсказку, и вопрос.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        if let Event::Texts(TextsEvent::Pointed(at)) = event {
-            self.point(at.as_ref(), cx);
+        match event {
+            Event::Texts(TextsEvent::Pointed(at)) => self.point(at.as_ref(), cx),
+            Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
+            _ => {}
         }
     }
 
-    /// Правка, прокрутка и закрытие снимают показанную подсказку; вопрос ждёт ответа, пока
-    /// файл открыт.
+    /// Правка, прокрутка и закрытие снимают и подсказку, и вопрос.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         let (KeyRef::Text(path) | KeyRef::Viewport(path)) = key else {
             return;
         };
-        let now = current(path, cx);
-        if now.0.is_none() && self.word.as_ref().is_some_and(|word| word.path == *path) {
+        let revision = cx.see::<Text>(path).map(|text| text.revision());
+        let viewport = cx.seen().version::<Viewport>(path);
+        let stale = |word: &Word| {
+            word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
+        };
+        if self.word.as_ref().is_some_and(stale) {
             self.clear(cx);
-        }
-        let stale = |tip: &Tip| tip.view.path == *path && tip.shown != now;
-        if self.tip.get(&()).is_some_and(stale) {
-            self.tip.remove(&(), cx);
-            self.word = None;
         }
     }
 

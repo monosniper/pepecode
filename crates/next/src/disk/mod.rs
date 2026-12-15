@@ -1,4 +1,4 @@
-//! Файлы открытых текстов на диске: отметки, чужие перемены, запись, вопросы о перемене.
+//! Файлы открытых текстов на диске: чужие перемены, запись, вопросы о перемене.
 
 pub mod msg;
 pub mod view;
@@ -9,14 +9,20 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_core::Snapshot;
+use pepe_ui::text::{Text as Label, t};
+
 use crate::{
     exec::{
-        Component, Cx, Due, Family, KeyRef, Part, Reader, Tracked, View, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, KeyRef, Part, Reader, Tracked, View, feeds,
         input::Input,
         view::{AreaId, Project, Standing, StandingView},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
-    texts::{msg::TextsMsg, view::Text},
+    texts::{
+        msg::TextsMsg,
+        view::{Text, TextView},
+    },
     world::{DiskStamp, World},
 };
 use msg::{Check, DiskEvent, DiskMsg, Written};
@@ -25,22 +31,33 @@ use view::Writing;
 /// Сколько после записи файла его перемены считаются своими.
 const OWN: Duration = Duration::from_secs(2);
 
-/// Запись файла; просили ещё одну - после этой, поверх чужих перемен или нет.
-struct Pending {
-    again: Option<bool>,
-}
+const SWEEP_DEADLINE: &str = "полная сверка";
 
-#[derive(Clone, Copy, PartialEq)]
-enum What {
-    Changed,
-    Gone,
+/// Запись файла.
+struct Pending {
+    revision: u64,
 }
 
 /// Вопрос о файле.
 struct Asked {
-    what: What,
+    /// Отметка, которую увидела последняя сверка; `None` - файла нет.
+    seen: Option<DiskStamp>,
     /// Ревизия текста, вместо которого читается файл с диска.
     taking: Option<u64>,
+}
+
+/// Содержимое текста: снимок и номер состояния в истории правок.
+#[derive(Clone)]
+struct Content {
+    snapshot: Snapshot,
+    state: u64,
+}
+
+/// Своя запись файла.
+struct Own {
+    at: Instant,
+    /// Последнее записанное; закрытый или перечитанный текст его не помнит.
+    last: Option<Content>,
 }
 
 #[derive(Default)]
@@ -49,11 +66,10 @@ pub struct Disk {
     /// Вопросы о переменах, по одному на путь.
     asked: Tracked<Asked>,
     writing_now: Tracked<Pending>,
-    /// Файлы, которые писал редактор, и когда.
-    own: HashMap<PathBuf, Instant>,
+    own: HashMap<PathBuf, Own>,
     /// Отметки, с которыми файл прочесть не удалось.
     unread: HashMap<PathBuf, DiskStamp>,
-    /// Полная сверка после сброса.
+    /// Срок полной сверки.
     sweep: Option<Instant>,
 }
 
@@ -63,21 +79,49 @@ feeds! { Disk {
 } }
 
 impl View<Writing> for Pending {
-    fn view(&self, _: &PathBuf, _: &mut Reader) {}
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> u64 {
+        self.revision
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Choice {
+    /// Записать свой текст поверх.
+    Mine,
+    Take,
+    Close,
+}
+
+/// Варианты вопроса: файла нет (`gone`), в тексте правки (`dirty`).
+fn choices(gone: bool, dirty: bool) -> &'static [(Choice, Label)] {
+    match (gone, dirty) {
+        (false, _) => &[
+            (Choice::Mine, Label::WriteMine),
+            (Choice::Take, Label::TakeFromDisk),
+        ],
+        (true, true) => &[
+            (Choice::Mine, Label::SaveAgain),
+            (Choice::Close, Label::CloseTab),
+        ],
+        (true, false) => &[(Choice::Close, Label::CloseTab)],
+    }
 }
 
 impl View<Standing> for Asked {
-    fn view(&self, path: &PathBuf, _: &mut Reader) -> StandingView {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> StandingView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let (what, options) = match self.what {
-            What::Changed => ("изменился на диске", ["Записать мой", "Взять с диска"]),
-            What::Gone => ("удалён с диска", ["Сохранить снова", "Закрыть вкладку"]),
+        let gone = self.seen.is_none();
+        let title = match gone {
+            true => Label::FileDeletedFromDisk,
+            false => Label::FileChangedOnDisk,
         };
+        let dirty = seen.see::<Text>(path).is_some_and(|text| text.dirty);
+        let choices = choices(gone, dirty);
 
         StandingView {
-            title: format!("{name} {what}"),
-            options: options.map(String::from).into(),
-            primary: 1,
+            title: format!("{}: {name}", t(title)),
+            options: choices.iter().map(|(_, label)| t(*label).into()).collect(),
+            primary: choices.len() - 1,
             shown: path.clone(),
         }
     }
@@ -93,35 +137,45 @@ impl Stream for Watch {
     }
 }
 
-/// Сверка файла `path` с отметкой `known`; `read` - прочитать изменённый, если с этой отметкой
-/// (`unread`) его ещё не пробовали.
-fn check(
-    world: &dyn World,
-    path: &Path,
-    known: Option<DiskStamp>,
-    unread: Option<DiskStamp>,
-    read: bool,
-) -> Check {
-    match world.stamp(path) {
-        None => Check::Gone,
-        Some(stamp) if Some(stamp) == known => Check::Same,
-        Some(stamp) if !read => Check::Changed { stamp, text: None },
-        Some(stamp) if Some(stamp) == unread => Check::Unread(stamp),
-        Some(stamp) => match world.read(path) {
-            Ok((text, read)) => Check::Changed {
-                stamp: read.unwrap_or(stamp),
-                text: Some(text),
-            },
-            Err(_) => Check::Unread(stamp),
+/// Читает файл и сравнивает с `contents`.
+fn compare(world: &dyn World, path: &Path, contents: &[Content]) -> Check {
+    let Some(stamp) = world.stamp(path) else {
+        return Check::Gone;
+    };
+    let wanted = contents.first().map(|it| it.snapshot.encoding());
+    let Ok((buffer, read)) = world.read(path, wanted) else {
+        return Check::Unread(stamp);
+    };
+    let stamp = read.unwrap_or(stamp);
+    let mut ours = contents.iter();
+    match ours.find(|it| buffer.same_as(&it.snapshot)) {
+        Some(Content { snapshot, state }) => Check::Ours {
+            revision: snapshot.revision(),
+            state: *state,
+            stamp,
         },
+        None => Check::Other { buffer, stamp },
     }
 }
 
-/// Место сверки файла.
-const CHECK: &str = "сверка с диском";
+/// Места работ о файле.
+const CHECK: &str = "check";
+const TAKE: &str = "take";
 
 impl Disk {
-    /// Сверяет открытый файл с диском; пишущийся сверит конец записи.
+    /// Нынешний текст и последнее записанное файла.
+    fn contents(&self, path: &PathBuf, text: &TextView) -> Vec<Content> {
+        let now = Content {
+            snapshot: text.snapshot.clone(),
+            state: text.state,
+        };
+        let own = self.own.get(path).and_then(|own| own.last.clone());
+
+        [now].into_iter().chain(own).collect()
+    }
+
+    /// Сверяет открытый файл с диском; пишущийся сверит конец записи. Файл, который с этой
+    /// отметкой не прочесть, снова не читается.
     fn check(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.see::<Text>(path) else {
             return;
@@ -130,27 +184,28 @@ impl Disk {
             return;
         }
         let (known, unread) = (text.disk, self.unread.get(path).copied());
-        let (file, clean, revision) = (path.clone(), !text.dirty, text.revision());
-        let query = Query::new(Lane::Reads, move |world| {
-            check(world, &file, known, unread, clean)
+        let (contents, revision) = (self.contents(path, text), text.revision());
+        let (path, file) = (path.clone(), path.clone());
+        let slot = Slot::of(CHECK, &path);
+        let query = Query::new(Lane::Reads, move |world| match world.stamp(&file) {
+            stamp if stamp == known => Check::Same(stamp),
+            Some(stamp) if Some(stamp) == unread => Check::Unread(stamp),
+            _ => compare(world, &file, &contents),
         });
-        let path = path.clone();
-        cx.query(query.at(Slot::of(CHECK, &path)), move |answer| {
-            let path = path.clone();
-
-            DiskMsg::Checked {
-                path,
-                revision,
-                answer,
-            }
+        cx.query(query.at(slot), move |answer| DiskMsg::Checked {
+            path: path.clone(),
+            revision,
+            answer,
         });
     }
 
     /// Пути сменились: о чужих - событие; сверка открытых.
     fn seen(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        self.own.retain(|_, at| cx.now - *at < OWN);
-        let foreign = paths.iter().filter(|path| !self.own.contains_key(*path));
-        let foreign: Vec<PathBuf> = foreign.cloned().collect();
+        let now = cx.now;
+        let recent = |own: &Own| now - own.at < OWN;
+        self.own.retain(|_, own| recent(own) || own.last.is_some());
+        let foreign = |path: &&PathBuf| !self.own.get(*path).is_some_and(recent);
+        let foreign: Vec<PathBuf> = paths.iter().filter(foreign).cloned().collect();
         if !foreign.is_empty() {
             cx.emit(DiskEvent::Changed {
                 paths: foreign,
@@ -162,94 +217,133 @@ impl Disk {
         }
     }
 
-    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли.
-    fn checked(&mut self, path: PathBuf, revision: u64, check: Check, cx: &mut Cx<Self>) {
+    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли. `take` -
+    /// пользователь велел взять прочитанное.
+    fn checked(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        check: Check,
+        take: bool,
+        cx: &mut Cx<Self>,
+    ) {
         let Some(text) = cx.see::<Text>(&path) else {
             return;
         };
         if self.writing_now.get(&path).is_some() {
             return;
         }
-        let held = text.dirty || self.asked.get(&path).is_some();
-        match check {
-            Check::Same => _ = self.asked.remove(&path, cx),
-            Check::Gone if text.disk.is_none() => {}
-            Check::Gone => self.ask(path, What::Gone, cx),
-            Check::Changed { stamp, .. } if Some(stamp) == text.disk => {}
-            Check::Changed { .. } | Check::Unread(_) if held => {
-                self.ask(path, What::Changed, cx);
+        let seen = match &check {
+            Check::Same(stamp) => *stamp,
+            Check::Gone => None,
+            Check::Ours { stamp, .. } | Check::Other { stamp, .. } | Check::Unread(stamp) => {
+                Some(*stamp)
             }
-            Check::Changed {
+        };
+        if seen == text.disk {
+            self.asked.remove(&path, cx);
+            return;
+        }
+        if let Some(asked) = self.asked.get_mut(&path, cx) {
+            asked.seen = seen;
+        }
+        match check {
+            // Текст с тех пор взял другую отметку.
+            Check::Same(_) => self.check(&path, cx),
+            Check::Gone => self.ask(path, seen, cx),
+            Check::Ours {
+                revision,
+                state,
                 stamp,
-                text: Some(buffer),
-            } => {
-                let current = text.revision() == revision;
+            } => cx.to(TextsMsg::Saved {
+                path,
+                revision,
+                state,
+                stamp: Some(stamp),
+            }),
+            Check::Other { .. } if text.dirty && !take => self.ask(path, seen, cx),
+            Check::Other { buffer, stamp } => {
+                if text.revision() != revision {
+                    return self.check(&path, cx);
+                }
+                // История правок записанного с перечитыванием кончается.
+                if let Some(own) = self.own.get_mut(&path) {
+                    own.last = None;
+                }
                 cx.to(TextsMsg::Reload {
-                    path: path.clone(),
+                    path,
                     revision,
                     buffer,
                     stamp: Some(stamp),
-                    force: false,
                 });
-                if !current {
-                    self.check(&path, cx);
+            }
+            Check::Unread(stamp) => {
+                self.unread.insert(path.clone(), stamp);
+                match text.dirty {
+                    true => self.ask(path, seen, cx),
+                    false => _ = self.asked.remove(&path, cx),
                 }
             }
-            // Текст не читался из-за правок, а их уже нет.
-            Check::Changed { text: None, .. } => self.check(&path, cx),
-            Check::Unread(stamp) => _ = self.unread.insert(path, stamp),
         }
     }
 
-    fn ask(&mut self, path: PathBuf, what: What, cx: &mut Cx<Self>) {
-        match self.asked.get_mut(&path, cx) {
-            Some(asked) => asked.what = what,
-            None => {
-                let taking = None;
-                self.asked.insert(path, Asked { what, taking }, cx);
-            }
+    /// Вопрос о файле есть.
+    fn ask(&mut self, path: PathBuf, seen: Option<DiskStamp>, cx: &mut Cx<Self>) {
+        if self.asked.get(&path).is_none() {
+            let taking = None;
+            self.asked.insert(path, Asked { seen, taking }, cx);
         }
     }
 
-    /// Читает файл, чтобы заменить им правленый текст; вопрос стоит до ответа.
+    /// Читает файл, чтобы заменить им текст; вопрос стоит, пока текст не взял прочитанное.
     fn take(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        let revision = cx.see::<Text>(&path).map(|text| text.revision());
-        let (Some(asked), Some(revision)) = (self.asked.get_mut(&path, cx), revision) else {
+        let Some(text) = cx.see::<Text>(&path) else {
+            return;
+        };
+        let (contents, revision) = (self.contents(&path, text), text.revision());
+        let Some(asked) = self.asked.get_mut(&path, cx) else {
             return;
         };
         asked.taking = Some(revision);
         let file = path.clone();
-        let query = Query::new(Lane::Reads, move |world| {
-            world.read(&file).map_err(|error| error.to_string())
-        });
-        cx.query(query, move |answer| {
-            let path = path.clone();
-
-            DiskMsg::Taken {
-                path,
-                revision,
-                answer,
-            }
+        let slot = Slot::of(TAKE, &path);
+        let query = Query::new(Lane::Reads, move |world| compare(world, &file, &contents));
+        cx.query(query.at(slot), move |answer| DiskMsg::Taken {
+            path: path.clone(),
+            revision,
+            answer,
         });
     }
 
-    /// Запись снимка; файл уже пишется - нынешний текст ляжет после.
-    fn write(&mut self, snapshot: pepe_core::Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
-        let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
-        if let Some(Pending { again }) = self.writing_now.get_mut(&path, cx) {
-            *again = Some(over || *again == Some(true));
-            return;
+    /// Прочитанного вместо текста никто не ждёт.
+    fn forget_taking(&mut self, cx: &mut Cx<Self>) {
+        for path in self.asked.ids() {
+            if let Some(asked) = self.asked.get_mut(&path, cx) {
+                asked.taking = None;
+            }
         }
-        self.own.insert(path.clone(), cx.now);
+    }
+
+    /// Запись снимка. Отметка на диске не та, что знает текст, - чужое не затирается, если там
+    /// не прежняя своя запись.
+    fn write(&mut self, snapshot: Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
+        let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
+        let last = Some(Content {
+            snapshot: snapshot.clone(),
+            state,
+        });
+        let own = Own { at: cx.now, last };
+        let before = self.own.insert(path.clone(), own).and_then(|it| it.last);
         self.writing_now
-            .insert(path.clone(), Pending { again: None }, cx);
+            .insert(path.clone(), Pending { revision }, cx);
         let known = cx
             .see::<Text>(&path)
             .and_then(|text| text.disk)
             .filter(|_| !over);
         let file = path.clone();
         let query = Query::new(Lane::Writes, move |world| {
-            if known.is_some() && world.stamp(&file) != known {
+            let ours = || matches!(compare(world, &file, before.as_slice()), Check::Ours { .. });
+            if known.is_some() && world.stamp(&file) != known && !ours() {
                 return Written::Refused;
             }
 
@@ -257,7 +351,7 @@ impl Disk {
                 .write(&snapshot)
                 .map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
         });
-        cx.query(query.keep(), move |answer| DiskMsg::Written {
+        cx.query(query, move |answer| DiskMsg::Written {
             path: path.clone(),
             revision,
             state,
@@ -265,20 +359,52 @@ impl Disk {
         });
     }
 
-    /// Запись кончилась: отметка - тексту, затем сверка с тем, что сменилось за время записи.
-    fn written(&mut self, path: PathBuf, saved: Option<TextsMsg>, cx: &mut Cx<Self>) {
-        self.own.insert(path.clone(), cx.now);
-        let again = self.writing_now.remove(&path, cx).and_then(|it| it.again);
-        let failed = saved.is_none();
-        if let Some(saved) = saved {
-            cx.to(saved);
-            if let Some(over) = again {
-                let paths = vec![path.clone()];
-                cx.to(TextsMsg::Save { paths, over });
-            }
+    /// Итог записи: отметка - тексту, отказ - всем; запись кончится, когда они это получат.
+    fn written(
+        &mut self,
+        path: PathBuf,
+        revision: u64,
+        state: u64,
+        answer: Answer<Written>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Some(own) = self.own.get_mut(&path) {
+            own.at = cx.now;
         }
-        cx.emit(DiskEvent::Written { failed });
-        cx.to(DiskMsg::Check(path));
+        let failed = match answer {
+            Answer::Fresh(Written::Done(stamp)) => {
+                let path = path.clone();
+                cx.to(TextsMsg::Saved {
+                    path,
+                    revision,
+                    state,
+                    stamp,
+                });
+
+                false
+            }
+            _ => true,
+        };
+        let ended = DiskMsg::Ended {
+            path: path.clone(),
+            revision,
+        };
+        if failed {
+            cx.emit(DiskEvent::Written { path, failed });
+            cx.to(ended);
+        } else {
+            cx.to(ended);
+            cx.emit(DiskEvent::Written { path, failed });
+        }
+    }
+
+    /// Запись кончилась, если не начата следующая; затем сверка с тем, что сменилось за её время.
+    fn ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
+        let this = |it: &Pending| it.revision == revision;
+        if self.writing_now.get(&path).is_some_and(this) {
+            self.writing_now.remove(&path, cx);
+        }
+        self.check(&path, cx);
     }
 }
 
@@ -291,13 +417,15 @@ impl Component for Disk {
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
             DiskMsg::Seen(paths) => self.seen(paths, cx),
-            DiskMsg::Check(path) => self.check(&path, cx),
             DiskMsg::Checked {
                 path,
                 revision,
-                answer: Answer::Fresh(check),
-            } => self.checked(path, revision, check, cx),
-            DiskMsg::Checked { .. } => {}
+                answer,
+            } => {
+                if let Answer::Fresh(check) = answer {
+                    self.checked(path, revision, check, false, cx);
+                }
+            }
             DiskMsg::Write {
                 snapshot,
                 state,
@@ -308,37 +436,30 @@ impl Component for Disk {
                 revision,
                 state,
                 answer,
-            } => {
-                let saved = match answer {
-                    Answer::Fresh(Written::Done(stamp)) => Some(TextsMsg::Saved {
-                        path: path.clone(),
-                        revision,
-                        state,
-                        stamp,
-                    }),
-                    _ => None,
-                };
-                self.written(path, saved, cx);
-            }
+            } => self.written(path, revision, state, answer, cx),
+            DiskMsg::Ended { path, revision } => self.ended(path, revision, cx),
             DiskMsg::Taken {
                 path,
                 revision,
-                answer: Answer::Fresh(Ok((buffer, stamp))),
+                answer,
             } => {
                 let asked = self.asked.get(&path);
-                if asked.is_some_and(|asked| asked.taking == Some(revision)) {
-                    self.asked.remove(&path, cx);
+                if asked.is_some_and(|asked| asked.taking == Some(revision))
+                    && let Answer::Fresh(check) = answer
+                {
+                    self.checked(path, revision, check, true, cx);
                 }
-                cx.to(TextsMsg::Reload {
-                    path,
-                    revision,
-                    buffer,
-                    stamp,
-                    force: true,
-                });
             }
-            DiskMsg::Taken { .. } => {}
         }
+    }
+
+    /// Сброшенный `Texts` мог не получить итог: полная сверка.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        let Event::Exec(ExecEvent::Failed(Part::Texts)) = event else {
+            return;
+        };
+        self.sweep = Some(cx.now);
+        self.forget_taking(cx);
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
@@ -353,9 +474,18 @@ impl Component for Disk {
                     });
                 }
             }
-            KeyRef::Text(path) if cx.see::<Text>(path).is_none() => {
-                self.unread.remove(path);
-                self.asked.remove(path, cx);
+            KeyRef::Text(path) => {
+                let text = cx.see::<Text>(path);
+                let solved = |asked: &Asked| text.is_none_or(|text| text.disk == asked.seen);
+                if self.asked.get(path).is_some_and(solved) {
+                    self.asked.remove(path, cx);
+                }
+                if text.is_none() {
+                    self.unread.remove(path);
+                    if let Some(own) = self.own.get_mut(path) {
+                        own.last = None;
+                    }
+                }
             }
             _ => {}
         }
@@ -369,19 +499,22 @@ impl Component for Disk {
         else {
             return;
         };
-        let Some(what) = self.asked.get(&path).map(|asked| asked.what) else {
+        let (Some(asked), Some(text)) = (self.asked.get(&path), cx.see::<Text>(&path)) else {
             return;
         };
-        match (what, choice) {
-            (_, 0) => {
+        let choices = choices(asked.seen.is_none(), text.dirty);
+        match choices.get(choice) {
+            Some((Choice::Mine, _)) => {
+                cx.cancel(Slot::of(TAKE, &path));
                 self.asked.remove(&path, cx);
                 cx.to(TextsMsg::Save {
                     paths: vec![path],
                     over: true,
                 });
             }
-            (What::Changed, _) => self.take(path, cx),
-            (What::Gone, _) => cx.to(TextsMsg::Drop { paths: vec![path] }),
+            Some((Choice::Take, _)) => self.take(path, cx),
+            Some((Choice::Close, _)) => cx.to(TextsMsg::Drop { paths: vec![path] }),
+            None => {}
         }
     }
 
@@ -389,7 +522,7 @@ impl Component for Disk {
         self.sweep.map(|at| Due {
             at,
             frames: false,
-            why: "полная сверка",
+            why: SWEEP_DEADLINE,
         })
     }
 
@@ -405,8 +538,7 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы и чьи записи свои остаются; перемены упавшей пачки потеряны - полная
-    /// сверка.
+    /// Слежка, вопросы и свои записи остаются; перемены упавшей пачки потеряны - полная сверка.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
             watch: self.watch.take(),
@@ -415,5 +547,6 @@ impl Component for Disk {
             sweep: Some(cx.now),
             ..Disk::default()
         };
+        self.forget_taking(cx);
     }
 }

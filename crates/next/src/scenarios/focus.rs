@@ -9,7 +9,7 @@ use crate::{
         input::Button,
         view::{AreaId, EDITOR},
     },
-    layout::PROMPT,
+    layout::view::PROMPT,
     search::view::Prompt,
     texts::view::Caret,
 };

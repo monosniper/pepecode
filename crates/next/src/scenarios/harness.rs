@@ -11,8 +11,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Snapshot};
+use pepe_core::{Buffer, Encoding, Snapshot};
 
+use super::probes::WitnessMsg;
 use crate::{
     config::view::Language,
     disk::view::Writing,
@@ -24,13 +25,13 @@ use crate::{
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
-    panes::{text_area, view::Shown},
-    servers::{msg::ServerSignal, view::ServerReply},
+    panes::view::{Shown, text_area},
+    popup::view::Dialog,
     texts::{
         msg::{How, TextsMsg},
         view::Text,
     },
-    world::{DiskStamp, Fonts, Note, World},
+    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, World},
 };
 
 pub const CELL: f64 = 10.0;
@@ -70,6 +71,8 @@ struct State {
 
 pub struct Fake {
     dir: PathBuf,
+    /// Каталог состояния: спасённое.
+    saved: PathBuf,
     fonts: Fonts,
     state: Mutex<State>,
 }
@@ -118,11 +121,21 @@ impl World for Fake {
         Some((file.modified().ok(), file.len()))
     }
 
-    fn read(&self, path: &Path) -> io::Result<(Buffer, Option<DiskStamp>)> {
+    fn read(
+        &self,
+        path: &Path,
+        wanted: Option<Encoding>,
+    ) -> io::Result<(Buffer, Option<DiskStamp>)> {
         self.state().reads += 1;
         let stamp = self.stamp(path);
 
-        Ok((Buffer::open(path)?, stamp))
+        Ok((Buffer::open_in(path, wanted)?, stamp))
+    }
+
+    fn rescue(&self, root: &Path, text: &Snapshot) {
+        let dir = self.saved.join(root.file_name().unwrap());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<Option<DiskStamp>> {
@@ -230,6 +243,7 @@ impl State {
 impl Drop for Fake {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_dir_all(&self.saved);
     }
 }
 
@@ -297,6 +311,7 @@ impl Harness {
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
+            saved: dir.with_extension("state"),
             fonts,
             state: Mutex::new(state),
         });
@@ -332,6 +347,22 @@ impl Harness {
         };
         let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
+        for (path, opened) in self.exec.tabs() {
+            assert_eq!(seen.see::<Text>(&path).unwrap().opened, opened, "{path:?}");
+        }
+        let peeked = |path: &PathBuf| {
+            let mut places = seen.ids::<Place>();
+            let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+
+            places.any(|id| id.area == text_area(path.clone()) && over(&id))
+        };
+        for path in &texts {
+            let temporary = seen.see::<Text>(path).unwrap().temporary;
+            assert!(
+                !temporary || peeked(path),
+                "временный без предпросмотра {path:?}"
+            );
+        }
         let shown = seen.see::<Shown>(&()).unwrap().shown.iter().flatten();
         for path in shown {
             assert!(texts.contains(path), "показан закрытый {path:?}");
@@ -433,11 +464,22 @@ impl Harness {
         }
     }
 
-    /// Просьба открыть файл в левой панели, в правой - с `aside`.
+    /// Просьба открыть файл в панели клавиш, в соседней - с `aside`.
     pub fn ask_open(&mut self, name: &str, aside: bool) {
-        let (path, show) = (self.path(name), true);
-        let how = How { aside, show };
-        self.exec.send(TextsMsg::Open { path, how });
+        let (path, at) = (self.path(name), None);
+        let how = How {
+            aside,
+            show: true,
+            peek: false,
+        };
+        self.exec.send(TextsMsg::Open { path, at, how });
+    }
+
+    /// Файл или папка переехали: на диске, затем событием.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        let (old, new) = (self.path(old), self.path(new));
+        fs::rename(&old, &new).unwrap();
+        self.exec.send(WitnessMsg::Moved { old, new });
     }
 
     /// Файл открыт, всё начатое кончено.
@@ -582,6 +624,13 @@ impl Harness {
         self.settle();
     }
 
+    /// Текст файла в каталоге восстановления.
+    pub fn rescued(&self, name: &str) -> Option<String> {
+        let dir = self.world.saved.join(self.world.dir.file_name()?);
+
+        fs::read_to_string(dir.join(name)).ok()
+    }
+
     pub fn on_disk(&self, name: &str) -> String {
         fs::read_to_string(self.path(name)).unwrap()
     }
@@ -650,6 +699,13 @@ impl Harness {
             .send(signal);
     }
 
+    /// Процессы всех серверов кончились сами.
+    pub fn servers_die(&self) {
+        for server in self.world.state().services.values() {
+            server.feed.send(ServerSignal::Lost);
+        }
+    }
+
     pub fn hint(&self) -> Option<String> {
         self.see::<Hover>(&()).map(|hover| hover.text.clone())
     }
@@ -673,6 +729,12 @@ impl Harness {
 
     pub fn questions(&self) -> usize {
         self.exec.seen().ids::<Standing>().count()
+    }
+
+    /// Заголовок открытого окошка вопроса.
+    pub fn title(&self) -> Option<String> {
+        self.see::<Dialog>(&AreaId::Modal)
+            .map(|dialog| dialog.title.clone())
     }
 
     /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.

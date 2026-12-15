@@ -8,8 +8,6 @@ use crate::{exec::work::Answer, world::DiskStamp};
 pub enum DiskMsg {
     /// Слежка: пути сменились.
     Seen(Vec<PathBuf>),
-    /// Сверить открытый файл с диском.
-    Check(PathBuf),
     /// Итог сверки текста `revision`.
     Checked {
         path: PathBuf,
@@ -28,25 +26,34 @@ pub enum DiskMsg {
         state: u64,
         answer: Answer<Written>,
     },
-    /// Текст с диска вместо своего `revision`.
+    /// Итог записи `revision` текстом уже получен.
+    Ended { path: PathBuf, revision: u64 },
+    /// Прочитано с диска, чтобы взять вместо текста `revision`.
     Taken {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<(Buffer, Option<DiskStamp>), String>>,
+        answer: Answer<Check>,
     },
 }
 
-/// Итог сверки файла с известной отметкой.
+/// Что на диске против текста и его последней записи.
 #[derive(Debug)]
 pub enum Check {
-    Same,
+    /// Отметка та же, что знает текст.
+    Same(Option<DiskStamp>),
     Gone,
-    /// Изменён; текст прочитан, если во вкладке не было правок.
-    Changed {
+    /// Содержимое - состояние `state` текста `revision`: нынешнего или последнего записанного.
+    Ours {
+        revision: u64,
+        state: u64,
         stamp: DiskStamp,
-        text: Option<Buffer>,
     },
-    /// Изменён, но не читается.
+    /// Чужое.
+    Other {
+        buffer: Buffer,
+        stamp: DiskStamp,
+    },
+    /// Не читается.
     Unread(DiskStamp),
 }
 
@@ -63,5 +70,5 @@ pub enum DiskEvent {
     /// Файлы сменились не нами; `all` - какие, неизвестно.
     Changed { paths: Vec<PathBuf>, all: bool },
     /// Запись файла кончилась.
-    Written { failed: bool },
+    Written { path: PathBuf, failed: bool },
 }

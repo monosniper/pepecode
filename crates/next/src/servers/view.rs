@@ -4,10 +4,6 @@ use std::{path::PathBuf, sync::Arc};
 
 use crate::exec::{Key, One};
 
-/// Ответ сервера; `None` - сказать нечего.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ServerReply(pub Option<String>);
-
 /// Замечания к нынешнему тексту файла: номера строк рядом с общими текстами.
 #[derive(Clone, Debug)]
 pub struct ProblemsView {

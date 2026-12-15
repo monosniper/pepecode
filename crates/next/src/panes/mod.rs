@@ -1,9 +1,10 @@
 //! Панели и вкладки: что показано и кто в редакторе принимает клавиши.
 
 pub mod msg;
+mod sides;
 pub mod view;
 
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use crate::{
     exec::{
@@ -16,31 +17,20 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
 };
 use msg::PanesMsg;
-use view::{Shown, ShownView};
+use sides::Sides;
+use view::{Shown, ShownView, text_area};
 
-/// Показанное в панелях и активная панель.
-#[derive(Default)]
-struct Sides {
-    shown: [Option<PathBuf>; 2],
-    right: bool,
-}
-
-/// Вкладка файла.
+/// Вкладка файла; место её в ряду - у панелей.
 struct Tab {
-    right: bool,
-    /// Место в ряду.
-    at: u64,
+    /// Какое это открытие файла: по нему вкладка узнаёт переименованный текст.
+    opened: u64,
+    /// Поставлена туда, куда просили.
+    placed: bool,
 }
 
 pub struct Panes {
     sides: Tracked<Sides>,
     tabs: Tracked<Tab>,
-    next: u64,
-}
-
-/// Область текста файла `path`.
-pub fn text_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(Part::Texts, AreaId::Text(path))
 }
 
 feeds! { Panes {
@@ -52,12 +42,6 @@ feeds! { Panes {
         Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: EDITOR }),
     }
 } }
-
-impl Sides {
-    fn active(&self) -> Option<&PathBuf> {
-        self.shown[usize::from(self.right)].as_ref()
-    }
-}
 
 impl View<Shown> for Sides {
     fn view(&self, (): &(), _: &mut Reader) -> ShownView {
@@ -86,17 +70,17 @@ impl View<Place> for Tab {
         let Some(sides) = seen.see::<Shown>(&()) else {
             return PlaceView::default();
         };
-        if sides.shown[usize::from(self.right)].as_ref() != Some(path) {
+        let is = |shown: &Option<PathBuf>| shown.as_ref() == Some(path);
+        let Some(side) = sides.shown.iter().position(is) else {
             return PlaceView::default();
-        }
+        };
         let width = if sides.shown[1].is_some() {
             area.width / 2.0
         } else {
             area.width
         };
-        let x = if self.right { area.x + width } else { area.x };
 
-        Rect::new(x, area.y, width, area.height).into()
+        Rect::new(area.x + side as f64 * width, area.y, width, area.height).into()
     }
 }
 
@@ -105,71 +89,78 @@ impl Default for Panes {
         Panes {
             sides: Tracked::starting([((), Sides::default())]),
             tabs: Tracked::default(),
-            next: 0,
         }
     }
 }
 
 impl Panes {
-    /// Вкладка есть, пока есть текст; появившаяся - в активной панели.
-    fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        match cx.see::<Text>(path) {
-            None => self.close(path, cx),
-            Some(_) if self.tabs.get(path).is_none() => {
-                self.next += 1;
-                let (at, right) = (self.next, self.right());
-                self.tabs.insert(path.clone(), Tab { right, at }, cx);
-            }
-            Some(_) => {}
-        }
-    }
-
-    fn right(&self) -> bool {
-        self.sides.get(&()).is_some_and(|sides| sides.right)
-    }
-
-    /// Показывает вкладку вместе с переходом клавиш в её панель.
-    fn show(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        let Some(right) = self.tabs.get(&path).map(|tab| tab.right) else {
-            return;
-        };
-        if let Some(sides) = self.sides.get_mut(&(), cx) {
-            sides.shown[usize::from(right)] = Some(path);
-            sides.right = right;
-        }
-    }
-
-    /// Вкладки панели по порядку.
-    fn row(&self, right: bool) -> Vec<PathBuf> {
-        let mut row: Vec<_> = self
+    /// Вкладки - по открытым текстам: закрытого нет, переименованного - под новым именем на
+    /// прежнем месте, появившегося - заведена.
+    fn follow(&mut self, cx: &mut Cx<Self>) {
+        let texts: BTreeMap<u64, &PathBuf> = cx
+            .ids::<Text>()
+            .filter_map(|path| Some((cx.see::<Text>(path)?.opened, path)))
+            .collect();
+        let mut stale: Vec<(PathBuf, Option<&PathBuf>)> = self
             .tabs
             .iter()
-            .filter(|(_, tab)| tab.right == right)
+            .map(|(path, tab)| (path.clone(), texts.get(&tab.opened).copied()))
+            .filter(|(path, now)| *now != Some(path))
             .collect();
-        row.sort_by_key(|(_, tab)| tab.at);
-
-        row.into_iter().map(|(path, _)| path.clone()).collect()
-    }
-
-    fn close(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(tab) = self.tabs.get(path) else {
-            return;
-        };
-        let right = tab.right;
-        let row = self.row(right);
-        let at = row.iter().position(|it| it == path).unwrap_or(0);
-        let next = row
-            .get(at + 1)
-            .or_else(|| at.checked_sub(1).and_then(|at| row.get(at)));
-        // Вкладка убрана последней: оборванное закрытие повторяется целиком.
-        if let Some(sides) = self.sides.get_mut(&(), cx) {
-            let shown = &mut sides.shown[usize::from(right)];
-            if shown.as_ref() == Some(path) {
-                *shown = next.cloned();
-                sides.right &= sides.shown[1].is_some();
+        // Закрытые прежде: их имя мог занять переименованный.
+        stale.sort_by_key(|(_, now)| now.is_some());
+        for (path, now) in stale {
+            // Вкладка - после места в ряду: оборванное сводится заново целиком.
+            if let Some(sides) = self.sides.get_mut(&(), cx) {
+                match now {
+                    Some(now) => sides.rename(&path, now),
+                    None => sides.close(&path),
+                }
+            }
+            match now {
+                Some(now) => _ = self.tabs.rename(&path, now.clone(), cx),
+                None => _ = self.tabs.remove(&path, cx),
             }
         }
-        self.tabs.remove(path, cx);
+        for (opened, path) in texts {
+            if self.tabs.get(path).is_some() {
+                continue;
+            }
+            if let Some(sides) = self.sides.get_mut(&(), cx) {
+                sides.add(path.clone());
+            }
+            let placed = false;
+            self.tabs.insert(path.clone(), Tab { opened, placed }, cx);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opened(&self) -> Vec<(PathBuf, u64)> {
+        let tabs = self.tabs.iter();
+
+        tabs.map(|(path, tab)| (path.clone(), tab.opened)).collect()
+    }
+
+    fn put(&mut self, path: PathBuf, aside: bool, show: bool, cx: &mut Cx<Self>) {
+        let Some(placed) = self.tabs.get(&path).map(|tab| tab.placed) else {
+            return;
+        };
+        if let Some(sides) = self.sides.get_mut(&(), cx) {
+            match placed {
+                false => sides.put(&path, aside),
+                true if aside => sides.carry(&path),
+                true => {}
+            }
+            if show {
+                sides.show(&path);
+            }
+        }
+        if !placed && let Some(tab) = self.tabs.get_mut(&path, cx) {
+            tab.placed = true;
+        }
+        if show {
+            cx.focus(EDITOR);
+        }
     }
 }
 
@@ -181,20 +172,7 @@ impl Component for Panes {
 
     fn handle(&mut self, msg: PanesMsg, cx: &mut Cx<Self>) {
         match msg {
-            PanesMsg::Put { path, aside, show } => {
-                self.follow(&path, cx);
-                if let Some(tab) = self.tabs.get_mut(&path, cx) {
-                    tab.right = aside;
-                }
-                if show {
-                    self.show(path, cx);
-                    cx.focus(EDITOR);
-                }
-            }
-            PanesMsg::Show(path) => {
-                self.show(path, cx);
-                cx.focus(EDITOR);
-            }
+            PanesMsg::Put { path, aside, show } => self.put(path, aside, show, cx),
             PanesMsg::CloseShown => {
                 let shown = self.sides.get(&()).and_then(|sides| sides.active());
                 if let Some(path) = shown {
@@ -204,18 +182,15 @@ impl Component for Panes {
             }
             PanesMsg::Side { right } => {
                 if let Some(sides) = self.sides.get_mut(&(), cx) {
-                    sides.right = right && sides.shown[1].is_some();
+                    sides.select(right);
                 }
                 cx.focus(EDITOR);
             }
             PanesMsg::Next => {
-                let Some(sides) = self.sides.get(&()) else {
-                    return;
-                };
-                let row = self.row(sides.right);
-                let at = row.iter().position(|path| Some(path) == sides.active());
-                if let Some(path) = at.and_then(|at| row.get((at + 1) % row.len())) {
-                    self.show(path.clone(), cx);
+                if let Some(sides) = self.sides.get_mut(&(), cx)
+                    && let Some(path) = sides.next()
+                {
+                    sides.show(&path);
                 }
                 cx.focus(EDITOR);
             }
@@ -233,13 +208,13 @@ impl Component for Panes {
         else {
             return;
         };
-        self.show(path, cx);
+        if let Some(sides) = self.sides.get_mut(&(), cx) {
+            sides.show(&path);
+        }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        if let KeyRef::Text(path) = key {
-            self.follow(path, cx);
-        }
+    fn changed(&mut self, _: &KeyRef, cx: &mut Cx<Self>) {
+        self.follow(cx);
     }
 
     /// Вкладки и показанное остаются.
@@ -247,7 +222,6 @@ impl Component for Panes {
         *self = Panes {
             sides: std::mem::take(&mut self.sides),
             tabs: std::mem::take(&mut self.tabs),
-            next: self.next,
         };
     }
 }

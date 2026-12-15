@@ -11,6 +11,9 @@ pub(super) fn call<R>(_: Part, _: At, run: impl FnOnce() -> R) -> R {
 #[cfg(not(test))]
 pub(super) fn tick() {}
 
+#[cfg(not(test))]
+pub(super) fn point(_: Part, _: At) {}
+
 #[cfg(test)]
 pub use armed::*;
 
@@ -83,6 +86,16 @@ mod armed {
         match LEFT.get() {
             Some(1) => blow(),
             left => LEFT.set(left.map(|left| left - 1)),
+        }
+    }
+
+    /// Именованная точка посреди доставки.
+    pub(in crate::exec) fn point(part: Part, at: At) {
+        if let Some(bomb) = BOMB.get().filter(|it| (it.part, it.at) == (part, at)) {
+            let call = CALLS.replace(CALLS.get() + 1);
+            if (call, 0) == (bomb.call, bomb.step) {
+                blow();
+            }
         }
     }
 

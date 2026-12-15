@@ -1,6 +1,7 @@
 //! Раскладка окна: корень, рамка и места детей корня.
 
 pub mod msg;
+pub mod view;
 
 use std::time::Instant;
 
@@ -13,18 +14,10 @@ use crate::exec::{
     },
 };
 use msg::LayoutMsg;
+use view::{FRAME, PROMPT};
 
 /// Ширина кнопки рамки.
 const BUTTON: f64 = 40.0;
-
-pub const FRAME: AreaRef = AreaRef {
-    part: Part::Layout,
-    area: AreaId::Frame,
-};
-pub const PROMPT: AreaRef = AreaRef {
-    part: Part::Search,
-    area: AreaId::Prompt,
-};
 
 /// Своя область.
 struct Zone {

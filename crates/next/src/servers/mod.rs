@@ -19,17 +19,24 @@ use crate::{
     },
     follow,
     texts::view::{Journal, Text, TextView},
-    world::{Note, World},
+    world::{Note, ServerReply, ServerSignal, World},
 };
-use msg::{Kind, Question, ServerSignal, ServersMsg};
-use view::{Outline, OutlineView, Problems, ProblemsView, ServerReply};
+use msg::{Kind, Question, ServersMsg};
+use view::{Outline, OutlineView, Problems, ProblemsView};
 
 /// Пауза набора, после которой правка уходит серверу.
 const TYPING: Duration = Duration::from_millis(300);
 
+/// Сервер, проживший меньше, после остановки поднимает только следующая правка: он падает при
+/// запуске.
+const SHORT_LIFE: Duration = Duration::from_secs(60);
+
+const TYPING_DEADLINE: &str = "пауза набора";
+
 /// Процесс сервера и тексты, которые он знает.
 struct Server {
     sub: Sub,
+    started: Instant,
     docs: BTreeMap<PathBuf, Told>,
 }
 
@@ -51,6 +58,8 @@ struct Shape(OutlineView);
 #[derive(Default)]
 pub struct Servers {
     services: BTreeMap<Language, Server>,
+    /// Тексты сервера, который упал при запуске: с ними он снова не поднимается.
+    fell: BTreeMap<PathBuf, u64>,
     /// Правленые тексты и когда их отправить.
     due: BTreeMap<PathBuf, Instant>,
     /// Вопросы о файле, которые ждут отправки его текста.
@@ -92,6 +101,7 @@ impl Server {
 
         Server {
             sub,
+            started: cx.now,
             docs: BTreeMap::new(),
         }
     }
@@ -156,7 +166,7 @@ impl Servers {
         service.note(touch, note, cx);
         let shape = service.query(path, Kind::Outline);
         let file = path.clone();
-        cx.query(shape.at(Slot::of("строение", path)), move |answer| {
+        cx.query(shape.at(Slot::of("outline", path)), move |answer| {
             let path = file.clone();
 
             ServersMsg::Outlined {
@@ -218,17 +228,49 @@ impl Servers {
 
     fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.due.remove(path);
+        self.fell.remove(path);
         self.refuse(path, cx);
         self.problems.remove(path, cx);
         self.outlines.remove(path, cx);
     }
 
+    /// Процесс кончился сам: замечания его файлов забыты; живший долго поднят снова.
+    fn lost(&mut self, language: Language, cx: &mut Cx<Self>) {
+        let Some(service) = self.services.remove(&language) else {
+            return;
+        };
+        for path in service.docs.keys() {
+            self.problems.remove(path, cx);
+        }
+        if cx.now - service.started < SHORT_LIFE {
+            let docs = service.docs.into_iter();
+            self.fell
+                .extend(docs.map(|(path, told)| (path, told.revision)));
+            return;
+        }
+        self.raise(language, cx);
+    }
+
+    /// Поднимает сервер, он получает тексты всех открытых файлов языка.
+    fn raise(&mut self, language: Language, cx: &mut Cx<Self>) {
+        let server = Server::new(language, cx);
+        self.services.insert(language, server);
+        for path in cx.ids::<Text>() {
+            if cx.see::<Text>(path).and_then(|text| text.language) == Some(language) {
+                self.fell.remove(path);
+                self.told(path, cx);
+            }
+        }
+    }
+
     /// Новый для сервера текст уходит сразу, правка - после паузы набора.
     fn prepare(&mut self, path: &PathBuf, language: Language, text: &TextView, cx: &mut Cx<Self>) {
-        let service = self
-            .services
-            .entry(language)
-            .or_insert_with(|| Server::new(language, cx));
+        let Some(service) = self.services.get(&language) else {
+            if self.fell.get(path) != Some(&text.revision()) {
+                self.raise(language, cx);
+            }
+            return;
+        };
         match service.docs.get(path) {
             None => _ = self.told(path, cx),
             Some(told) if told.revision == text.revision() => _ = self.due.remove(path),
@@ -270,9 +312,7 @@ impl Component for Servers {
         match msg {
             ServersMsg::Ask(question, asker) => self.ask(question, asker, cx),
             ServersMsg::Withdrawn(id) => self.waiting.retain(|(_, asker)| asker.id() != id),
-            ServersMsg::Signal(language, ServerSignal::Lost) => {
-                self.services.remove(&language);
-            }
+            ServersMsg::Signal(language, ServerSignal::Lost) => self.lost(language, cx),
             ServersMsg::Signal(
                 _,
                 ServerSignal::Problems {
@@ -351,7 +391,7 @@ impl Component for Servers {
         Some(Due {
             at: *self.due.values().min()?,
             frames: false,
-            why: "пауза набора",
+            why: TYPING_DEADLINE,
         })
     }
 

@@ -14,26 +14,36 @@ use std::{
 use pepe_core::{Command, Motion};
 
 use crate::{
-    disk::msg::DiskMsg,
+    disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Display, Due, Family, KeyRef, Part, Seen, Tracked, feeds,
+        Component, Cx, Display, Due, Event, Family, KeyRef, Part, Seen, Tracked, feeds,
         input::{Act, Button, Cursor, Input, Source, Under},
-        view::{Area, AreaId, AreaRef, Origin, PlaceId, Point, Project, Rect, Standing},
+        view::{Area, AreaId, AreaRef, Origin, Place, PlaceId, Point, Project, Rect, Standing},
         work::{Answer, Lane, Query, Slot},
     },
+    file_ops::msg::FileOpsEvent,
+    follow::moved_path,
     guard::msg::GuardMsg,
-    panes::{msg::PanesMsg, text_area},
+    panes::{msg::PanesMsg, view::text_area},
     popup::msg::PopupMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
-use open::Open;
+use open::{Again, Open};
 use view::{Caret, Journal, Text, Viewport};
+
+const GLIDE_DEADLINE: &str = "доезд прокрутки";
 
 #[derive(Default)]
 pub struct Texts {
     open: Tracked<Open>,
-    /// Читаемые файлы и как их показать.
-    opening: HashMap<PathBuf, How>,
+    /// Читаемые файлы.
+    opening: HashMap<PathBuf, Opening>,
+}
+
+/// Куда поставить курсор прочитанного файла и как его показать.
+struct Opening {
+    at: Option<(usize, usize)>,
+    how: How,
 }
 
 feeds! { Texts {
@@ -105,36 +115,74 @@ impl Texts {
         }
         let page = Self::page(path, cx);
         if let Some(open) = self.open.get_mut(path, cx) {
+            let before = open.editor().buffer().revision();
             open.stop(cx.now);
             open.apply(command);
             open.reveal(page);
+            open.temporary &= open.editor().buffer().revision() == before;
         }
     }
 
+    fn go(&mut self, path: &PathBuf, (line, column): (usize, usize), cx: &mut Cx<Self>) {
+        let cursor = pepe_core::Cursor { line, column };
+        let select = false;
+        self.run(path, Command::Place { cursor, select }, cx);
+    }
+
+    /// Запись нынешнего текста; файл уже пишется - ещё раз после неё.
     fn save(&mut self, path: &PathBuf, over: bool, cx: &mut Cx<Self>) {
-        if let Some(open) = self.open.get_mut(path, cx) {
-            let (state, snapshot) = (open.editor().state(), open.editor_mut().snapshot());
-            cx.to(DiskMsg::Write {
-                snapshot,
-                state,
-                over,
-            });
+        let during = cx.seen().version::<Writing>(path);
+        let Some(open) = self.open.get_mut(path, cx) else {
+            return;
+        };
+        open.again = during.map(|during| Again {
+            over: over || open.again.is_some_and(|again| again.over),
+            during,
+        });
+        if during.is_none() {
+            open.write(over, cx);
         }
     }
 
-    /// Открывает файл: второго чтения читаемого нет.
-    fn read(&mut self, path: PathBuf, how: How, cx: &mut Cx<Self>) {
-        if self.open.get(&path).is_some() {
-            return cx.to(PanesMsg::Show(path));
+    /// Запись файла кончилась, а просили ещё раз, - пишется; просьба снята, когда видно, что
+    /// следующая запись началась.
+    fn save_again(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let Some(again) = self.open.get(path).and_then(|open| open.again) else {
+            return;
+        };
+        let writing = cx.seen().version::<Writing>(path);
+        if writing == Some(again.during) {
+            return;
         }
-        if self.opening.insert(path.clone(), how).is_some() {
+        if let Some(open) = self.open.get_mut(path, cx) {
+            match writing {
+                Some(_) => open.again = None,
+                None => open.write(again.over, cx),
+            }
+        }
+    }
+
+    /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ничего не меняет.
+    fn read(&mut self, path: PathBuf, at: Option<(usize, usize)>, how: How, cx: &mut Cx<Self>) {
+        let known = self.open.get(&path).is_some() || self.opening.contains_key(&path);
+        if known && how.peek {
+            return;
+        }
+        if self.open.get(&path).is_some() {
+            return self.show(path, Opening { at, how }, cx);
+        }
+        if self
+            .opening
+            .insert(path.clone(), Opening { at, how })
+            .is_some()
+        {
             return;
         }
         let file = path.clone();
         let read = Query::new(Lane::Reads, move |world| {
-            world.read(&file).map_err(|error| error.to_string())
+            world.read(&file, None).map_err(|error| error.to_string())
         });
-        let read = read.at(Slot::of("открытие", &path));
+        let read = read.at(Slot::of("open", &path));
         cx.query(read, move |answer| {
             let path = path.clone();
 
@@ -144,13 +192,50 @@ impl Texts {
 
     /// Файл прочитан; не ждали - итог отброшен.
     fn loaded(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
-        let Some(How { aside, show }) = self.opening.remove(&path) else {
+        let Some(opening) = self.opening.remove(&path) else {
             return;
         };
         if let Answer::Fresh(Ok((buffer, stamp))) = answer {
-            self.open.insert(path.clone(), Open::new(buffer, stamp), cx);
+            let open = Open::new(buffer, stamp, opening.how.peek);
+            self.open.insert(path.clone(), open, cx);
             self.lay(&path, cx);
-            cx.to(PanesMsg::Put { path, aside, show });
+            self.show(path, opening, cx);
+        }
+    }
+
+    /// Открытый файл - на место в нём и во вкладку.
+    fn show(&mut self, path: PathBuf, Opening { at, how }: Opening, cx: &mut Cx<Self>) {
+        if let Some(open) = self.open.get_mut(&path, cx) {
+            open.temporary &= how.peek;
+        }
+        if let Some(at) = at {
+            self.go(&path, at, cx);
+        }
+        let How { aside, show, .. } = how;
+        cx.to(PanesMsg::Put { path, aside, show });
+    }
+
+    /// Предпросмотра у файла нет: открытое только ради него закрыто, чтение отменено.
+    fn unpeek(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let opening = self.opening.get(path).is_some_and(|it| it.how.peek);
+        if !opening && !self.open.get(path).is_some_and(|open| open.temporary) {
+            return;
+        }
+        let area = text_area(path.clone());
+        let peeked =
+            |id: &&PlaceId| id.area == area && cx.see::<Place>(id).is_some_and(|place| place.over);
+        if cx.ids::<Place>().find(peeked).is_none() {
+            self.drop_all(std::slice::from_ref(path), cx);
+        }
+    }
+
+    /// Файл или папка `old` переехали в `new`.
+    fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+        let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved_path(path, old, new)?));
+        for (from, to) in self.open.iter().filter_map(moves).collect::<Vec<_>>() {
+            if let Some(open) = self.open.rename(&from, to.clone(), cx) {
+                open.apply(Command::Retarget(to));
+            }
         }
     }
 
@@ -192,13 +277,13 @@ impl Texts {
 
 impl Component for Texts {
     const PART: Part = Part::Texts;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Place];
+    const WATCHES: &'static [Family] = &[Family::Project, Family::Place, Family::Writing];
     type Msg = TextsMsg;
     type Event = TextsEvent;
 
     fn handle(&mut self, msg: TextsMsg, cx: &mut Cx<Self>) {
         match msg {
-            TextsMsg::Open { path, how } => self.read(path, how, cx),
+            TextsMsg::Open { path, at, how } => self.read(path, at, how, cx),
             TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),
             TextsMsg::Drop { paths } => self.drop_all(&paths, cx),
@@ -207,12 +292,8 @@ impl Component for Texts {
                 revision,
                 buffer,
                 stamp,
-                force,
             } => {
-                let same = |open: &Open| match force {
-                    true => open.owns(revision),
-                    false => open.editor().buffer().revision() == revision,
-                };
+                let same = |open: &Open| open.editor().buffer().revision() == revision;
                 if self.open.get(&path).is_some_and(same)
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
@@ -235,19 +316,26 @@ impl Component for Texts {
                     open.synced(Command::Saved(state), stamp);
                 }
             }
-            TextsMsg::Go {
-                path,
-                at: (line, column),
-            } => {
-                let cursor = pepe_core::Cursor { line, column };
-                let select = false;
-                self.run(&path, Command::Place { cursor, select }, cx);
-            }
+            TextsMsg::Go { path, at } => self.go(&path, at, cx),
         }
     }
 
-    /// Текст получил место: перенос по его ширине, курсор на экране. Проект другой: файлы
-    /// прежнего не открываются.
+    /// Отказ записи снимает просьбу записать ещё раз; переехавший файл - тот же текст.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Disk(DiskEvent::Written { path, failed: true }) => {
+                if let Some(open) = self.open.get_mut(path, cx) {
+                    open.again = None;
+                }
+            }
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new, cx),
+            _ => {}
+        }
+    }
+
+    /// Место текста другое: перенос по его ширине, курсор на экране; предпросмотра нет - нет и
+    /// открытого ради него. Запись кончилась - просили ли ещё раз. Проект другой: файлы прежнего
+    /// не открываются.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Place(PlaceId {
@@ -257,7 +345,11 @@ impl Component for Texts {
                         area: AreaId::Text(path),
                     },
                 ..
-            }) => self.lay(path, cx),
+            }) => {
+                self.lay(path, cx);
+                self.unpeek(path, cx);
+            }
+            KeyRef::Writing(path) => self.save_again(path, cx),
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
                 self.opening
@@ -351,7 +443,7 @@ impl Component for Texts {
         Some(Due {
             at,
             frames: true,
-            why: "доезд прокрутки",
+            why: GLIDE_DEADLINE,
         })
     }
 

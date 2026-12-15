@@ -1,6 +1,19 @@
-//! Места в тексте вслед за правками.
+//! Своё вслед за чужим: места в тексте - за правками, пути - за переездом.
+
+use std::path::{Path, PathBuf};
 
 use pepe_core::Change;
+
+/// Путь `path` после переезда `old` в `new`; `None` - он не под `old`.
+pub fn moved_path(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+    let rest = path.strip_prefix(old).ok()?;
+
+    // У самого `old` остатка нет, а `join` пустого дописал бы черту.
+    Some(match rest.as_os_str().is_empty() {
+        true => new.to_owned(),
+        false => new.join(rest),
+    })
+}
 
 /// Строка `line` после правок `moves`; `None` - начало строки заменено.
 pub fn moved_line(line: usize, moves: &[Change]) -> Option<usize> {

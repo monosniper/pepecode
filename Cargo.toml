@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "tools/arch"]
+# Сборка без `--workspace` - нынешний редактор: `crates/next` собирают проверки.
+default-members = ["crates/core", "crates/pepe", "crates/ui", "tools/arch"]
 
 [workspace.package]
 edition = "2024"

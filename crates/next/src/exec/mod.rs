@@ -21,7 +21,7 @@ use std::{
 };
 
 pub use ask::{AskId, Asker, Reply, Service};
-pub use component::{Component, Cx, Display, Due, Event, ExecEvent, Msg, Never, Part};
+pub use component::{Action, Component, Cx, Display, Due, Event, ExecEvent, Msg, Never, Part};
 pub use key::{Family, Key, KeyRef, Many, One, Permits, Published, Reader, Seen, Stored, Value};
 pub(crate) use tracked::feeds;
 pub use tracked::{Publishes, Tracked, Unit, View};
@@ -36,7 +36,7 @@ use work::{Arrival, Finished, Taken, WorkOp, Works};
 /// Шагов стека за одно событие; больше - круг сообщений.
 const STEPS: usize = 100_000;
 
-/// Столько паник одного компонента за `SPAN` - череда: выход.
+/// Столько паник за `SPAN` - череда: выход.
 const PANICS: usize = 3;
 const SPAN: Duration = Duration::from_secs(10);
 
@@ -52,6 +52,8 @@ pub enum At {
     Under,
     Paint,
     Due,
+    /// Подписка заказана, её значение ещё не в состоянии.
+    Subscribed,
 }
 
 impl At {
@@ -65,6 +67,7 @@ impl At {
         At::Under,
         At::Paint,
         At::Due,
+        At::Subscribed,
     ];
 }
 
@@ -94,7 +97,8 @@ pub struct Exec {
     now: Instant,
     /// Последний выданный номер запроса, вопроса, подписки.
     number: u64,
-    fallen: Vec<(Instant, Part)>,
+    /// Когда падали за `SPAN`.
+    fallen: Vec<Instant>,
     /// Просили выйти: ввода нет, начатое доходит до конца.
     leaving: bool,
     /// Череда паник: стек не исполняется.
@@ -386,10 +390,11 @@ impl Exec {
         let mut steps = 0;
         while let Some(step) = self.stack.pop() {
             steps += 1;
-            assert!(
-                steps < STEPS,
-                "больше {STEPS} шагов за событие: круг сообщений"
-            );
+            if steps > STEPS {
+                steps = 0;
+                self.circled();
+                continue;
+            }
             self.step(step);
         }
     }
@@ -491,38 +496,59 @@ impl Exec {
     /// Заказанное - полосам сразу, затем публикация; сменившееся - наблюдателям, за ним шаги.
     fn commit(&mut self, out: Out) {
         self.number = out.next;
-        let mut steps = out.steps;
-        for op in out.works {
+        self.order_works(out.works, out.steps);
+        self.publish(out.touched, Vec::new());
+    }
+
+    /// Заказанное - полосам, шаги - на стек.
+    fn order_works(&mut self, works: impl IntoIterator<Item = WorkOp>, mut steps: Vec<Step>) {
+        for op in works {
             self.works.apply(op, &*self.world, &mut steps);
         }
         self.works.end_dropped(&*self.world, &mut steps);
         for step in steps.into_iter().rev() {
             self.push(step);
         }
-        self.publish(out.touched, Vec::new());
     }
 
-    /// Компонент упал: сброс, его запросы и вопросы сняты, подписки открыты по живым `Sub`, всё
-    /// опубликованное заново, `changed` по живому и оборванному.
+    /// Компонент упал: сброс и публикация всего его, правки в каталог восстановления; затем его
+    /// запросы и вопросы сняты, подписки открыты по живым `Sub`, `changed` по живому и
+    /// оборванному.
     fn fall(&mut self, part: Part, torn: Torn) {
         if self.exiting {
             return;
         }
-        self.fallen.retain(|(at, _)| self.now - *at < SPAN);
-        self.fallen.push((self.now, part));
-        let times = self.fallen.iter().filter(|(_, it)| *it == part).count();
+        let panics = self.panicked();
         let mut out = Out::new(self.number);
-        if times >= PANICS || !self.call(part, Delivery::Reset, &mut out) {
-            // ponytail: череда - только выход; аварийное сохранение - с переносом в pepe.
-            self.stack.clear();
-            self.exiting = true;
-            return;
+        let mut whole = panics <= PANICS && self.call(part, Delivery::Reset, &mut out);
+        self.number = out.next;
+        let below = self.stack.len();
+        if whole {
+            self.parts
+                .keys(part, &mut |key| _ = out.touched.insert(key));
+            out.touched.extend(self.published.of(part));
+            self.publish(std::mem::take(&mut out.touched), Vec::new());
+            whole = !self.exiting;
         }
+        self.rescue();
+        if panics >= PANICS || !whole {
+            return self.give_up();
+        }
+        // Сменившееся при публикации наблюдатели получают раньше остального.
+        let changed = self.stack.split_off(below);
         self.push(Step::Event(Event::Exec(ExecEvent::Failed(part))));
         for step in self.works.forget(part, &*self.world) {
             self.push(step);
         }
-        let mut keys = torn.keys;
+        self.catch_up(part, torn.keys);
+        let opens = torn.opens.into_iter().map(WorkOp::Open);
+        self.order_works(opens.chain(out.works), out.steps);
+        self.stack.extend(changed);
+    }
+
+    /// `changed` компоненту по живым экземплярам и по `torn`.
+    fn catch_up(&mut self, part: Part, torn: Vec<KeyRef>) {
+        let mut keys = torn;
         for &family in Family::ALL {
             keys.extend(self.published.all(family));
         }
@@ -532,13 +558,42 @@ impl Exec {
         if !keys.is_empty() {
             self.push(Step::Catchup(part, keys));
         }
-        let ordered = std::mem::take(&mut out.works);
-        out.works = torn.opens.into_iter().map(WorkOp::Open).collect();
-        out.works.extend(ordered);
-        self.parts
-            .keys(part, &mut |key| _ = out.touched.insert(key));
-        out.touched.extend(self.published.of(part));
-        self.commit(out);
+    }
+
+    /// Круг сообщений: остаток стека брошен, счёт - как у паники, всем - `changed` по живому.
+    fn circled(&mut self) {
+        self.stack.clear();
+        self.rescue();
+        if self.panicked() >= PANICS {
+            return self.give_up();
+        }
+        for part in self.order().into_iter().rev() {
+            self.catch_up(part, Vec::new());
+        }
+    }
+
+    /// Которая это паника за `SPAN`, чьи бы они ни были.
+    fn panicked(&mut self) -> usize {
+        self.fallen.retain(|at| self.now - *at < SPAN);
+        self.fallen.push(self.now);
+
+        self.fallen.len()
+    }
+
+    /// Правленые тексты - в каталог восстановления, по последнему опубликованному.
+    fn rescue(&self) {
+        let Some(root) = self.see::<view::Project>(&()) else {
+            return;
+        };
+        for text in crate::list::edited(&self.seen()) {
+            self.world.rescue(root, text);
+        }
+    }
+
+    /// Череда паник или упавший сброс: выход, стек не исполняется.
+    fn give_up(&mut self) {
+        self.stack.clear();
+        self.exiting = true;
     }
 }
 
@@ -553,6 +608,11 @@ impl Exec {
         self.now
     }
 
+    /// Вкладки: файл и открытие, за которым вкладка следует.
+    pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
+        self.parts.tabs()
+    }
+
     /// Открытые у исполнителя подписки.
     pub fn subs(&self) -> Vec<work::SubId> {
         self.works.subs()
@@ -564,10 +624,7 @@ impl Exec {
         let before = self.published.last();
         self.begin();
         for &part in parts {
-            let families = Family::ALL.iter();
-            let mut keys: Vec<KeyRef> = families.flat_map(|&it| self.published.all(it)).collect();
-            keys.retain(|key| component::watches(part, key));
-            self.push(Step::Catchup(part, keys));
+            self.catch_up(part, Vec::new());
             self.run();
         }
 

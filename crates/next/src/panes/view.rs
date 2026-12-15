@@ -1,6 +1,14 @@
 use std::path::PathBuf;
 
-use crate::exec::{Key, One};
+use crate::exec::{
+    Key, One, Part,
+    view::{AreaId, AreaRef},
+};
+
+/// Область текста файла `path`.
+pub fn text_area(path: PathBuf) -> AreaRef {
+    AreaRef::new(Part::Texts, AreaId::Text(path))
+}
 
 /// Показанное в левой и правой панели.
 #[derive(Clone, Debug, PartialEq)]

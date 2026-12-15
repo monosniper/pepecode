@@ -105,8 +105,10 @@ impl StackState {
         }
     }
 
-    /// Порядок и фокус по опубликованным областям.
-    pub(super) fn recompute(&mut self, seen: &Seen) -> StackView {
+    /// Порядок и фокус по опубликованным областям и прежняя строка ввода, если появилась другая:
+    /// открыта одна.
+    pub(super) fn recompute(&mut self, seen: &Seen) -> (StackView, Vec<AreaRef>) {
+        let last = self.next;
         let live: Vec<&AreaRef> = seen
             .ids::<Area>()
             .filter(|area| alive(seen, area))
@@ -131,6 +133,18 @@ impl StackState {
             self.top = back.cloned().unwrap_or(EDITOR);
         }
         self.back.retain(|area, _| self.opened.contains_key(area));
+        let line = |area: &AreaRef| {
+            let view = seen.see::<Area>(area);
+
+            view.is_some_and(|view| view.kind == AreaKind::Line)
+        };
+        let mut lines: Vec<(&AreaRef, &u64)> =
+            self.opened.iter().filter(|(area, _)| line(area)).collect();
+        lines.sort_by_key(|(_, number)| **number);
+        let newest = lines.pop().filter(|(_, number)| **number > last);
+        let former = newest.map_or(Vec::new(), |_| {
+            lines.into_iter().map(|(area, _)| area.clone()).collect()
+        });
 
         // Ребёнок выше родителя, остальное - по уровню и номеру открытия.
         let place = |area: &AreaRef| {
@@ -144,11 +158,13 @@ impl StackState {
         let mut order: Vec<&AreaRef> = self.opened.keys().collect();
         order.sort_by_cached_key(|area| std::cmp::Reverse(place(area)));
 
-        StackView {
+        let view = StackView {
             order: order.into_iter().cloned().collect(),
             top: self.top.clone(),
             focus: self.leaf(seen),
-        }
+        };
+
+        (view, former)
     }
 
     /// Спуск от `top` по выборам контейнеров, пока ребёнок виден.

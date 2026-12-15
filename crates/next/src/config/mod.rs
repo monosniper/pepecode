@@ -44,7 +44,7 @@ impl Component for Config {
     fn handle(&mut self, msg: ConfigMsg, cx: &mut Cx<Self>) {
         let ConfigMsg::Flip(language) = msg;
         if let Some(modules) = self.modules.get_mut(&(), cx) {
-            modules.on.flip(language);
+            modules.on = modules.on.flipped(language);
         }
     }
 

@@ -1,12 +1,13 @@
 //! Стадия ввода: таблицы клавиш и контекстов, попадание, путь от сырого события до доставки.
 
 use super::{
-    Exec, Msg,
-    component::{Event, ExecEvent, Step},
+    Exec,
+    component::{Action, Event, ExecEvent, Step},
     key::Seen,
     stack,
     view::{Area, AreaKind, AreaRef, AreaView, Point, Stack, StandingId},
 };
+use crate::list::home;
 
 /// Действие.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +92,16 @@ impl Default for Under {
 pub enum Button {
     Left,
     Right,
+}
+
+impl Under {
+    /// Действие кнопки `button`.
+    fn act(&self, button: Button) -> Option<Act> {
+        match button {
+            Button::Left => self.act,
+            Button::Right => self.menu,
+        }
+    }
 }
 
 /// Ввод в область.
@@ -235,34 +246,6 @@ impl Context {
     }
 }
 
-/// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло.
-fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
-    use crate::{
-        guard::msg::GuardMsg, panes::msg::PanesMsg, popup::msg::PopupMsg, search::msg::SearchMsg,
-    };
-    let origin = super::view::Origin { act, source };
-
-    Some(match act {
-        Act::Quit => GuardMsg::Quit.into(),
-        Act::CloseTab => PanesMsg::CloseShown.into(),
-        Act::Cancel => SearchMsg::Cancel.into(),
-        Act::FindNext => SearchMsg::Step { back: false }.into(),
-        Act::FindPrev => SearchMsg::Step { back: true }.into(),
-        Act::Find => SearchMsg::Find(origin).into(),
-        Act::OpenFile => SearchMsg::File(origin).into(),
-        Act::PanelLeft => PanesMsg::Side { right: false }.into(),
-        Act::PanelRight => PanesMsg::Side { right: true }.into(),
-        Act::NextTab => PanesMsg::Next.into(),
-        Act::MainMenu | Act::TextMenu => PopupMsg::Menu {
-            origin,
-            at,
-            anchor: None,
-        }
-        .into(),
-        _ => return None,
-    })
-}
-
 /// Состояние ввода.
 #[derive(Default)]
 pub(super) struct Pointing {
@@ -320,7 +303,7 @@ impl Exec {
             return;
         }
         self.begin();
-        self.acted();
+        self.acted(Action::Key);
         self.press_key(stroke, text);
         self.finish();
     }
@@ -332,7 +315,7 @@ impl Exec {
         }
         self.begin();
         self.pointing.at = Some(at);
-        self.acted();
+        self.acted(Action::Press);
         self.press_at(at, button);
         self.finish();
     }
@@ -356,7 +339,7 @@ impl Exec {
         }
         self.begin();
         self.pointing.at = Some(at);
-        self.acted();
+        self.acted(Action::Wheel);
         if let Some((area, _)) = self.hit(at) {
             self.push(Step::Input(area, Input::Wheel { lines }));
         }
@@ -373,8 +356,8 @@ impl Exec {
         self.finish();
     }
 
-    fn acted(&mut self) {
-        self.push(Step::Event(Event::Exec(ExecEvent::Acted)));
+    fn acted(&mut self, action: Action) {
+        self.push(Step::Event(Event::Exec(ExecEvent::Acted(action))));
         self.run();
     }
 
@@ -460,10 +443,7 @@ impl Exec {
         let Some((area, under)) = self.hit(at) else {
             return;
         };
-        let act = match button {
-            Button::Left => under.act,
-            Button::Right => under.menu,
-        };
+        let act = under.act(button);
         if let Some(act) = act
             && let Some(open) = self.opened_by(act, under.source)
         {
@@ -478,9 +458,14 @@ impl Exec {
             }
             return;
         }
-        if !passes || !self.covers(&area, at) {
+        if !passes {
             return;
         }
+        // Закрытое могло сдвинуть области: под точкой - нынешняя.
+        let Some((area, under)) = self.hit(at) else {
+            return;
+        };
+        let act = under.act(button);
         if let Some(area) = self.takes_keys(&area) {
             let pointer = button == Button::Left;
             self.push(Step::Focus { area, pointer });

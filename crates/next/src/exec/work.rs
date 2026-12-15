@@ -11,7 +11,7 @@ use super::{
     ask::AskId,
     component::{Step, withdrawn},
 };
-use crate::world::World;
+use crate::world::{ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -126,7 +126,7 @@ impl<V> Query<V> {
         Query {
             lane,
             slot: None,
-            keep: false,
+            keep: lane == Lane::Writes,
             job,
             recall: None,
         }
@@ -139,7 +139,8 @@ impl<V> Query<V> {
         }
     }
 
-    /// Окно не закрывается, пока работа не кончилась.
+    /// Работа меняет мир: сброс хозяина её не снимает, окно ждёт её конца. У полосы записи -
+    /// всегда.
     pub fn keep(self) -> Self {
         Query { keep: true, ..self }
     }
@@ -268,7 +269,7 @@ impl<V> Memory<V> {
 /// Память полос по типу ответа; у процесса - пока жива его подписка.
 #[derive(Default)]
 pub struct Caches {
-    server: BTreeMap<SubId, Memory<crate::servers::view::ServerReply>>,
+    server: BTreeMap<SubId, Memory<ServerReply>>,
 }
 
 impl Caches {
@@ -285,7 +286,7 @@ pub trait Cached: Clone + PartialEq + Send + 'static {
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
 }
 
-impl Cached for crate::servers::view::ServerReply {
+impl Cached for ServerReply {
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
         match lane {
             Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
@@ -508,6 +509,7 @@ struct Request {
     lane: Lane,
     slot: Option<Slot>,
     lost: Box<dyn FnOnce() -> Msg + Send>,
+    keep: bool,
     /// Вопрос ушёл процессу.
     sent: bool,
 }
@@ -666,6 +668,7 @@ impl Works {
             lane,
             slot,
             lost,
+            keep,
             sent: false,
         };
         self.table.insert(id, request);
@@ -704,9 +707,10 @@ impl Works {
         }
     }
 
-    /// Хозяин сброшен: его запросы и вопросы сняты, вопросам к нему - `Gone`.
+    /// Хозяин сброшен: его запросы, кроме меняющих мир, и вопросы сняты, вопросам к нему -
+    /// `Gone`.
     pub(super) fn forget(&mut self, part: Part, world: &dyn World) -> Vec<Step> {
-        self.drop_requests(|it| it.owner == part, world);
+        self.drop_requests(|it| it.owner == part && !it.keep, world);
         let closed = self
             .asks
             .extract_if(.., |_, it| it.owner == part || it.service == part);

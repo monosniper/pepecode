@@ -3,20 +3,13 @@
 use std::{collections::BTreeSet, path::Path};
 
 use crate::exec::{Key, One};
+pub use crate::world::Language;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Language {
-    Rust,
-    Python,
-}
-
-impl Language {
-    fn of(path: &Path) -> Option<Language> {
-        match path.extension()?.to_str()? {
-            "rs" => Some(Language::Rust),
-            "py" => Some(Language::Python),
-            _ => None,
-        }
+fn language_of(path: &Path) -> Option<Language> {
+    match path.extension()?.to_str()? {
+        "rs" => Some(Language::Rust),
+        "py" => Some(Language::Python),
+        _ => None,
     }
 }
 
@@ -28,10 +21,14 @@ impl LanguagesView {
         LanguagesView(on.into_iter().collect())
     }
 
-    pub(super) fn flip(&mut self, language: Language) {
-        if !self.0.remove(&language) {
-            self.0.insert(language);
+    /// Те же модули, а `language` - наоборот.
+    pub(super) fn flipped(&self, language: Language) -> Self {
+        let mut on = self.0.clone();
+        if !on.remove(&language) {
+            on.insert(language);
         }
+
+        LanguagesView(on)
     }
 
     pub fn has(&self, language: Language) -> bool {
@@ -40,7 +37,7 @@ impl LanguagesView {
 
     /// Язык файла `path`; модуль выключен - языка нет.
     pub fn of(&self, path: &Path) -> Option<Language> {
-        Language::of(path).filter(|&language| self.has(language))
+        language_of(path).filter(|&language| self.has(language))
     }
 }
 

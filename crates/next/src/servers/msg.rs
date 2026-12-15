@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use super::view::ServerReply;
 use crate::{
     config::view::Language,
     exec::{AskId, Asker, work::Answer},
+    world::{ServerReply, ServerSignal},
 };
 
 /// Вопрос о тексте файла `revision`.
@@ -33,17 +33,4 @@ pub enum ServersMsg {
     Ask(Question, Asker<super::Servers>),
     /// Вопрос снят спросившим.
     Withdrawn(AskId),
-}
-
-/// Что прислал процесс сервера сам.
-#[derive(Debug)]
-pub enum ServerSignal {
-    /// Замечания к тексту `revision`: строка и текст.
-    Problems {
-        path: PathBuf,
-        revision: u64,
-        lines: Vec<(usize, String)>,
-    },
-    /// Процесс кончился.
-    Lost,
 }

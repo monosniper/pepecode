@@ -14,4 +14,6 @@ pub enum SearchMsg {
     Step { back: bool },
     /// Окошко предпросмотра файла.
     Peek(PathBuf),
+    /// Предпросмотр закрыт.
+    Leave,
 }

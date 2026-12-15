@@ -1,4 +1,13 @@
-use crate::exec::{Key, One};
+use crate::exec::{
+    Key, One, Part,
+    view::{AreaId, AreaRef},
+};
+
+/// Окошко предпросмотра.
+pub const PREVIEW: AreaRef = AreaRef {
+    part: Part::Search,
+    area: AreaId::Preview,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {

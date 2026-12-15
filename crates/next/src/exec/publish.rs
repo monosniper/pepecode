@@ -9,8 +9,9 @@ use super::{
     At, Exec,
     component::{Step, Torn},
     fuse,
+    input::Input,
     key::{Family, KeyRef, Put, Read, Reader, Stored, Value},
-    view::{Area, Place},
+    view::{Area, AreaRef, Place, StackView},
 };
 
 /// Пересчётов одного экземпляра за публикацию; больше - круг видов.
@@ -62,6 +63,8 @@ struct Round {
     changed: BTreeSet<KeyRef>,
     times: BTreeMap<KeyRef, usize>,
     stack: bool,
+    /// Строки ввода, вместо которых появилась другая.
+    lines: Vec<AreaRef>,
 }
 
 impl Exec {
@@ -111,11 +114,15 @@ impl Exec {
             if !std::mem::take(&mut round.stack) {
                 break;
             }
-            let view = self.stack_view();
+            let (view, lines) = self.stack_view();
+            round.lines.extend(lines);
             self.put(&KeyRef::Stack(()), Some(Value::Stack(view)), &mut round);
         }
         if !round.changed.is_empty() {
             self.push(Step::Changed(round.changed.into_iter().collect()));
+        }
+        for line in round.lines {
+            self.push(Step::Input(line, Input::Close));
         }
         for part in fallen {
             self.fall(part, Torn::default());
@@ -124,11 +131,11 @@ impl Exec {
 
     /// `Stack` после выбора верхнего уровня.
     pub(super) fn republish_stack(&mut self) {
-        let view = self.stack_view();
+        let (view, _) = self.stack_view();
         self.publish([], vec![(KeyRef::Stack(()), Value::Stack(view))]);
     }
 
-    fn stack_view(&mut self) -> super::view::StackView {
+    fn stack_view(&mut self) -> (StackView, Vec<AreaRef>) {
         let fonts = self.world.fonts();
         let seen = super::Seen {
             published: &self.published,

@@ -8,9 +8,8 @@ use crate::{
         view::Point,
         work::Lane,
     },
-    hints::view::Hover,
-    layout::FRAME,
-    servers::view::Outline,
+    layout::view::FRAME,
+    servers::view::{Outline, Problems},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -211,16 +210,16 @@ fn file_changed_while_closed_has_no_saved_answer() {
     });
 }
 
+/// Замечания к прежнему тексту стоят у своих строк.
 #[test]
-fn late_answer_is_moved_by_the_journal() {
+fn late_problems_are_moved_by_the_journal() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.point("a.rs", 1, 0);
-        let flying = h.start();
+        h.problems("a.rs", &[1]);
         h.key("Enter");
-        h.finish(flying);
         h.settle();
-        assert_eq!(h.see::<Hover>(&()).unwrap().at, (2, 0));
+        let problems = h.see::<Problems>(&h.path("a.rs")).unwrap();
+        assert_eq!(problems.iter().next(), Some((2, "замечание 1")));
     });
 }
 

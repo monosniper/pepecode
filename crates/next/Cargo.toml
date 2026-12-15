@@ -5,6 +5,7 @@ license.workspace = true
 
 [dependencies]
 pepe-core = { path = "../core" }
+pepe-ui = { path = "../ui" }
 
 [dev-dependencies]
 pepe-core = { path = "../core", features = ["local-revisions"] }

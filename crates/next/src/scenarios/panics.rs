@@ -12,7 +12,7 @@ use crate::{
         input::Button,
         view::{AreaId, Point},
     },
-    layout::PROMPT,
+    layout::view::PROMPT,
     search::view::Prompt,
     servers::msg::Kind,
     texts::{
@@ -43,7 +43,7 @@ fn sane(h: &mut Harness, text: &str) {
 }
 
 /// Что делает сценарий: сначала без бомбы, затем с ней.
-type Way = (fn(&mut Harness), fn(&mut Harness));
+pub type Way = (fn(&mut Harness), fn(&mut Harness));
 
 fn nothing(_: &mut Harness) {}
 
@@ -163,6 +163,12 @@ fn fallen_disk(h: &mut Harness) {
     h.assert_fell();
 }
 
+fn other_project(h: &mut Harness) {
+    let root = h.path("другой");
+    std::fs::create_dir_all(&root).unwrap();
+    h.exec.project(root);
+}
+
 fn two_sides(h: &mut Harness) {
     h.open("a.rs", false);
     h.open("b.rs", true);
@@ -207,9 +213,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
 
-        (Part::Config | Part::Layout | Part::Search | Part::Guard, At::Changed) => {
-            return Err(NO_WATCH);
-        }
+        (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
+        (Part::Guard, At::Changed) => (edited, closing),
         (Part::Panes | Part::Texts | Part::Servers, At::Changed) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
         (Part::Hints, At::Changed) => (hinted, letter),
@@ -253,6 +258,9 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Hints, At::Paint) => (text, pointing),
         (Part::Search, At::Paint) => (text, search),
         (Part::Popup, At::Paint) => (edited, quitting),
+        (Part::Disk, At::Subscribed) => (text, other_project),
+        (Part::Servers, At::Subscribed) => (nothing, opening),
+        (_, At::Subscribed) => return Err("подписок нет"),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
 }
@@ -284,7 +292,7 @@ fn whole(h: &mut Harness, name: &str) {
 }
 
 /// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
-fn sweep(part: Part, at: At, (setup, act): Way, after: impl Fn(&mut Harness, &str)) -> usize {
+pub fn sweep(part: Part, at: At, (setup, act): Way, after: impl Fn(&mut Harness, &str)) -> usize {
     let mut fell = 0;
     for reversed in [false, true] {
         for call in 0.. {
@@ -373,6 +381,7 @@ every_call! {
     every_owner_survives_a_panic_in_under: Under,
     every_owner_survives_a_panic_in_paint: Paint,
     every_owner_survives_a_panic_in_next_deadline: Due,
+    every_owner_survives_a_panic_before_the_sub_is_kept: Subscribed,
 }
 
 #[test]
@@ -556,6 +565,20 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
     });
 }
 
+/// Слежка заказана, а её значение до поля не дошло: край о ней не знает.
+#[test]
+fn watch_ordered_and_not_kept_is_never_opened() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(FILES, reversed);
+        h.panic_at(Part::Disk, At::Subscribed, 0);
+        h.exec.start();
+        h.assert_fell();
+        h.settle();
+        h.check();
+        assert_eq!(h.watches(), 1);
+    }
+}
+
 /// Слежка заказана и записана в поле, а доставка упала до, между и после.
 #[test]
 fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
@@ -584,12 +607,7 @@ fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
 /// Общая сверка `whole` требует ровно одну слежку - за нынешним корнем.
 #[test]
 fn changed_root_moves_the_watch_wherever_disk_falls() {
-    let other: fn(&mut Harness) = |h| {
-        let root = h.path("другой");
-        std::fs::create_dir_all(&root).unwrap();
-        h.exec.project(root);
-    };
-    assert!(sweep(Part::Disk, At::Changed, (text, other), whole) > 3);
+    assert!(sweep(Part::Disk, At::Changed, (text, other_project), whole) > 3);
 }
 
 #[test]
@@ -685,26 +703,43 @@ fn file_is_opened_again_after_the_fallen_opening() {
 
 /// Оборванное возвращают сброшенному, и он падает на нём снова.
 #[test]
-fn second_panic_in_a_row_is_survived_and_the_third_is_the_exit() {
-    for times in [2, 3] {
+fn second_panic_in_a_row_is_survived() {
+    both(FILES, |h| {
+        text(h);
+        h.ask_open("b.rs", false);
+        let read = h.start();
+        fuse::arm(Some(Bomb {
+            part: Part::Panes,
+            at: At::Changed,
+            call: 0,
+            step: 0,
+            times: 2,
+        }));
+        h.finish(read);
+        h.assert_fell();
+        h.settle();
+        assert!(!h.exec.closed());
+        let before = h.text("a.rs");
+        h.key("z");
+        assert_eq!(h.text("a.rs"), before, "клавиши у b.rs");
+    });
+}
+
+/// Счёт паник общий: три за десять секунд - выход, чьи бы они ни были.
+#[test]
+fn third_panic_of_anyone_is_the_exit() {
+    for (pause, exits) in [(0, true), (6_000, false)] {
         both(FILES, |h| {
             text(h);
-            h.ask_open("b.rs", false);
-            let read = h.start();
-            fuse::arm(Some(Bomb {
-                part: Part::Panes,
-                at: At::Changed,
-                call: 0,
-                step: 0,
-                times,
-            }));
-            h.finish(read);
-            h.assert_fell();
+            for part in [Part::Search, Part::Hints, Part::Servers] {
+                assert!(!h.exec.closed());
+                h.wait(pause);
+                h.panic_at(part, At::On, 0);
+                h.key("Left");
+                h.assert_fell();
+            }
             h.settle();
-            assert_eq!(h.exec.closed(), times == 3);
-            let before = h.text("a.rs");
-            h.key("z");
-            assert_eq!(h.text("a.rs"), before, "клавиши у b.rs или окна нет");
+            assert_eq!(h.exec.closed(), exits);
         });
     }
 }
@@ -724,7 +759,6 @@ fn press_works_after_the_owner_of_the_window_fell() {
 
 /// Сброс `Disk` выбросил итог записи, а файл ею уже сменён.
 #[test]
-#[ignore = "вопрос В12: сброс Disk забывает, что файл сменён своей записью"]
 fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
     both(FILES, |h| {
         edited(h);

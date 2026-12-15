@@ -68,10 +68,17 @@ impl From<Never> for Event {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Action {
+    Key,
+    Press,
+    Wheel,
+}
+
 #[derive(Debug)]
 pub enum ExecEvent {
-    /// Действие пользователя: клавиша, нажатие, колесо.
-    Acted,
+    /// Действие пользователя.
+    Acted(Action),
     Failed(Part),
 }
 
@@ -263,8 +270,7 @@ impl<'a, C: Component> Cx<'a, C> {
         fuse::tick();
         let (sub, open) = Sub::open(self.out.number(), stream, move |it| item(it).into());
         self.out.works.push(WorkOp::Open(open));
-        // Подписка заказана, а её значение ещё не в состоянии.
-        fuse::tick();
+        fuse::point(C::PART, At::Subscribed);
 
         sub
     }
@@ -352,7 +358,7 @@ impl Delivery<'_> {
     }
 }
 
-macro_rules! components {
+macro_rules! declare {
     ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum Part { $($(#[$on])? $name,)+ }
@@ -452,46 +458,45 @@ macro_rules! components {
     };
 }
 
-components! {
-    Config: config = crate::config::Config;
-    Layout: layout = crate::layout::Layout;
-    Panes: panes = crate::panes::Panes;
-    Texts: texts = crate::texts::Texts;
-    Disk: disk = crate::disk::Disk;
-    Servers: servers = crate::servers::Servers;
-    Hints: hints = crate::hints::Hints;
-    Search: search = crate::search::Search;
-    Popup: popup = crate::popup::Popup;
-    Guard: guard = crate::guard::Guard;
-    #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
-    #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
-}
+crate::list::components!(declare);
 
-/// События всех владельцев.
-#[derive(Debug)]
-pub enum Event {
-    Exec(ExecEvent),
-    Texts(crate::texts::msg::TextsEvent),
-    Disk(crate::disk::msg::DiskEvent),
-}
-
-impl From<crate::texts::msg::TextsEvent> for Event {
-    fn from(event: crate::texts::msg::TextsEvent) -> Event {
-        Event::Texts(event)
+#[cfg(test)]
+impl Parts {
+    /// Вкладки: файл и открытие, за которым вкладка следует.
+    pub(super) fn tabs(&self) -> Vec<(std::path::PathBuf, u64)> {
+        self.panes.opened()
     }
 }
 
-impl From<crate::disk::msg::DiskEvent> for Event {
-    fn from(event: crate::disk::msg::DiskEvent) -> Event {
-        Event::Disk(event)
-    }
+macro_rules! declare_events {
+    ($($name:ident = $path:path;)+) => {
+        /// События всех владельцев.
+        #[derive(Debug)]
+        pub enum Event {
+            Exec(ExecEvent),
+            $($name($path),)+
+        }
+
+        $(impl From<$path> for Event {
+            fn from(event: $path) -> Event {
+                Event::$name(event)
+            }
+        })+
+    };
 }
 
-/// Вопрос `id` к службе `part` снят; `None` - это не служба.
-pub(super) fn withdrawn(part: Part, id: AskId) -> Option<Msg> {
-    match part {
-        Part::Popup => Some(crate::popup::Popup::withdrawn(id).into()),
-        Part::Servers => Some(crate::servers::Servers::withdrawn(id).into()),
-        _ => None,
-    }
+crate::list::events!(declare_events);
+
+macro_rules! declare_services {
+    ($($name:ident = $path:path;)+) => {
+        /// Вопрос `id` к службе `part` снят; `None` - это не служба.
+        pub(super) fn withdrawn(part: Part, id: AskId) -> Option<Msg> {
+            match part {
+                $(Part::$name => Some(<$path as Service>::withdrawn(id).into()),)+
+                _ => None,
+            }
+        }
+    };
 }
+
+crate::list::services!(declare_services);

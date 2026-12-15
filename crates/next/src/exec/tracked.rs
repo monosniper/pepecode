@@ -46,6 +46,11 @@ impl<T: Unit> Tracked<T> {
         self.0.get(id)
     }
 
+    /// Id всех единиц - копией: перебор с правкой.
+    pub fn ids(&self) -> Vec<T::Id> {
+        self.0.keys().cloned().collect()
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&T::Id, &T)> {
         self.0.iter()
     }
@@ -71,6 +76,16 @@ impl<T: Unit> Tracked<T> {
         T::feeds(id, &mut |key| cx.touch(key));
 
         Some(unit)
+    }
+
+    /// Та же единица под id `new`; прежняя единица `new` выброшена. `None` - единицы `old` нет.
+    pub fn rename(&mut self, old: &T::Id, new: T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
+        fuse::tick();
+        let unit = self.0.remove(old)?;
+        T::feeds(old, &mut |key| cx.touch(key));
+        T::feeds(&new, &mut |key| cx.touch(key));
+
+        Some(self.0.entry(new).insert_entry(unit).into_mut())
     }
 }
 

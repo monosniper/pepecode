@@ -16,6 +16,15 @@ pub struct Question {
     pub cancel: usize,
 }
 
+impl PopupMsg {
+    /// Меню у области `at` без места текста.
+    pub fn menu(origin: Origin, at: AreaRef) -> Self {
+        let anchor = None;
+
+        PopupMsg::Menu { origin, at, anchor }
+    }
+}
+
 #[derive(Debug)]
 pub enum PopupMsg {
     Ask(Question, Asker<super::Popup>),

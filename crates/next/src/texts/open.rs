@@ -4,17 +4,20 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Cursor, Editor};
 
-use super::view::{
-    Caret, CaretView, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView,
+use super::{
+    Texts,
+    journal::Chain,
+    view::{Caret, CaretView, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView},
 };
 use crate::{
     config::view::Languages,
+    disk::msg::DiskMsg,
     exec::{
-        Reader, View,
+        Cx, Reader, View,
         input::{Act, Context},
         view::{Area, AreaKind, AreaView, Glide, Keys, Point, Rect},
     },
-    panes::text_area,
+    panes::view::text_area,
     world::{DiskStamp, Fonts},
 };
 
@@ -35,35 +38,45 @@ const ACTS: &[Act] = &[
     Act::Fixes,
 ];
 
-pub struct Open {
+pub(super) struct Open {
     editor: Editor,
     /// Добавка к верху текста, в рядах; начинается в пределах текста.
     glide: Option<Glide>,
     disk: Option<DiskStamp>,
-    journal: JournalView,
+    journal: Chain,
     /// Первая ревизия: у прежних открытий файла все меньше.
-    born: u64,
+    opened: u64,
+    /// Открыт только ради предпросмотра.
+    pub(super) temporary: bool,
+    pub(super) again: Option<Again>,
+}
+
+/// Просьба записать ещё раз, пока файл пишется.
+#[derive(Clone, Copy)]
+pub(super) struct Again {
+    /// Поверх чужого.
+    pub(super) over: bool,
+    /// Версия `Writing`, при которой просили: другая - другая запись.
+    pub(super) during: u64,
 }
 
 impl Open {
-    pub(super) fn new(buffer: Buffer, disk: Option<DiskStamp>) -> Self {
-        let born = buffer.revision();
+    pub(super) fn new(buffer: Buffer, disk: Option<DiskStamp>, temporary: bool) -> Self {
+        let opened = buffer.revision();
 
         Open {
             editor: Editor::new(buffer),
             glide: None,
             disk,
-            journal: JournalView::new(born),
-            born,
+            journal: Chain::new(opened),
+            opened,
+            temporary,
+            again: None,
         }
     }
 
     pub(super) fn editor(&self) -> &Editor {
         &self.editor
-    }
-
-    pub(super) fn editor_mut(&mut self) -> &mut Editor {
-        &mut self.editor
     }
 
     pub(super) fn glide(&self) -> Option<Glide> {
@@ -72,7 +85,7 @@ impl Open {
 
     /// Этому ли открытию файла принадлежит `revision`.
     pub(super) fn owns(&self, revision: u64) -> bool {
-        revision >= self.born
+        revision >= self.opened
     }
 
     /// Доезд прерван на нарисованном в `now`.
@@ -80,6 +93,16 @@ impl Open {
         if let Some(glide) = self.glide.take() {
             self.editor.apply(Command::Scroll(glide.left(now)));
         }
+    }
+
+    /// Нынешний текст - на диск.
+    pub(super) fn write(&mut self, over: bool, cx: &mut Cx<Texts>) {
+        let (state, snapshot) = (self.editor.state(), self.editor.snapshot());
+        cx.to(DiskMsg::Write {
+            snapshot,
+            state,
+            over,
+        });
     }
 
     /// Содержимое, которое при отметке `disk` совпадало с файлом.
@@ -108,7 +131,7 @@ impl Open {
         }
         match buffer.changes_since(before) {
             Some(changes) => self.journal.push(changes.copied(), after),
-            None => self.journal = JournalView::new(after),
+            None => self.journal = Chain::new(after),
         }
     }
 
@@ -197,6 +220,9 @@ impl View<Text> for Open {
         let snapshot = self.editor.buffer().snapshot();
 
         TextView {
+            opened: self.opened,
+            state: self.editor.state(),
+            temporary: self.temporary,
             dirty: self.editor.is_dirty(),
             disk: self.disk,
             language: seen
@@ -232,7 +258,7 @@ impl View<Caret> for Open {
 
 impl View<Journal> for Open {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> JournalView {
-        self.journal.clone()
+        JournalView(self.journal.clone())
     }
 }
 
