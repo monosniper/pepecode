@@ -105,8 +105,9 @@ mod tests {
             let language = ["phpantom_lsp", "rust-analyzer"].contains(&name);
             (!language).then(|| PathBuf::from("/bin").join(name))
         };
-        let servers =
-            crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
+        let servers = pepe_lib::lsp::registry::entries(
+            &pepe_lib::config::settings::Settings::default().servers,
+        );
 
         environment::check_environment("claude", &servers, look, |_| false, Path::new("/d"))
     }

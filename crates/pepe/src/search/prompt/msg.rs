@@ -6,9 +6,9 @@ use pepe_core::Cursor;
 use pepe_ui::keys::{Act, Mods};
 
 use crate::app::ask::{Asker, Message, Ticket};
-use crate::editor::pointer::msg::WheelInput;
 use crate::search::prompt::Prompt;
 use crate::text::{Text, t};
+use pepe_lib::editor::scroll::WheelInput;
 
 /// Сообщение строке ввода.
 #[derive(Debug)]

@@ -1,4 +1,4 @@
-//! Модель кода: файлы трёх крейтов, дерево модулей, объявления, `use` и разрешение путей.
+//! Модель кода: файлы крейтов, дерево модулей, объявления, `use` и разрешение путей.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -10,16 +10,18 @@ use syn::{Attribute, Item, UseTree};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Krate {
     Pepe,
+    Lib,
     Core,
     Ui,
 }
 
 impl Krate {
-    pub const ALL: [Krate; 3] = [Krate::Pepe, Krate::Core, Krate::Ui];
+    pub const ALL: [Krate; 4] = [Krate::Pepe, Krate::Lib, Krate::Core, Krate::Ui];
 
     pub fn name(self) -> &'static str {
         match self {
             Krate::Pepe => "pepe",
+            Krate::Lib => "pepe_lib",
             Krate::Core => "pepe_core",
             Krate::Ui => "pepe_ui",
         }
@@ -28,6 +30,7 @@ impl Krate {
     pub fn dir(self) -> &'static str {
         match self {
             Krate::Pepe => "crates/pepe/src",
+            Krate::Lib => "crates/lib/src",
             Krate::Core => "crates/core/src",
             Krate::Ui => "crates/ui/src",
         }
@@ -73,7 +76,7 @@ pub struct Uses {
 /// Чем оказался путь.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Res {
-    /// Объявление в одном из трёх крейтов: крейт, модуль, имя.
+    /// Объявление в одном из крейтов: крейт, модуль, имя.
     Local(Krate, String, String),
     /// `std`, `core`, `alloc`, прелюдия, примитив.
     Std(String),
@@ -142,6 +145,7 @@ pub fn line(span: Span) -> usize {
     span.start().line
 }
 
+/// Код только для тестов: `#[test]`, `cfg(test)`, `cfg(feature = "tests")` у `pepe-lib`.
 pub fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|a| {
         let path = a.path();
@@ -151,7 +155,12 @@ pub fn is_test(attrs: &[Attribute]) -> bool {
         if !path.is_ident("cfg") {
             return false;
         }
+        let feature = |m: syn::MetaNameValue| {
+            m.path.is_ident("feature")
+                && matches!(&m.value, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Str(s) if s.value() == "tests"))
+        };
         a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test")
+            || a.parse_args::<syn::MetaNameValue>().is_ok_and(feature)
     })
 }
 
@@ -330,6 +339,7 @@ impl Model {
             "std" | "core" | "alloc" => {
                 return Res::Std(segs.last().cloned().unwrap_or_default());
             }
+            "pepe_lib" => return self.walk(Krate::Lib, String::new(), rest, depth),
             "pepe_core" => return self.walk(Krate::Core, String::new(), rest, depth),
             "pepe_ui" => return self.walk(Krate::Ui, String::new(), rest, depth),
             _ => {}
@@ -424,6 +434,14 @@ impl Model {
             .iter()
             .enumerate()
             .filter(|(_, f)| f.krate == Krate::Pepe)
+    }
+
+    /// Код редактора вне `pepe-ui` и `pepe-core`: `pepe` и его чистая часть `pepe-lib`.
+    pub fn code(&self) -> impl Iterator<Item = (usize, &File)> {
+        self.files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| matches!(f.krate, Krate::Pepe | Krate::Lib))
     }
 
     /// Строки файла вне тестов: до первого `#[cfg(test)] mod .. { }`; файл-тест - 0.

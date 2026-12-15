@@ -24,18 +24,14 @@ use crate::files::file_ops::{
     FileOps,
     msg::{FileOpsAnswer, FileOpsMsg},
 };
-use crate::files::{
-    Files,
-    file_moves::{SCROLL_STEP, drop_dir},
-    files_panel::SEEK_LEAD,
-    msg::FilesMsg,
-};
+use crate::files::{Files, file_moves::SCROLL_STEP, files_panel::SEEK_LEAD, msg::FilesMsg};
 use crate::frame::derive::{Geometry, tree_page};
 use crate::keymap::msg::Gesture;
 use crate::layout::msg::LayoutMsg;
 use crate::paint::{self, HeadSpot, Target, Zone};
 use crate::search::prompt::msg::PromptMsg;
 use crate::text::{Phrase, Text, t};
+use pepe_lib::files::file_moves::drop_dir;
 
 /// Что делать после клавиши в дереве.
 #[derive(Debug, PartialEq)]

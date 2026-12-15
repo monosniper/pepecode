@@ -34,7 +34,7 @@ pub(crate) const FEW: usize = crate::paint::POPUP_ROWS;
 /// Номера символов `text`, совпавших с набранным `filter` (общий нечёткий поиск);
 /// `None` - не подходит.
 pub(crate) fn letters(text: &str, filter: &str) -> Option<Vec<usize>> {
-    crate::search::fuzzy::find(filter, text).map(|found| found.letters())
+    pepe_lib::search::fuzzy::find(filter, text).map(|found| found.letters())
 }
 
 /// Всплывающий список у точки редактора.

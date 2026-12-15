@@ -8,9 +8,9 @@ use pepe_ui::{keys::Mods, paint::DocBlock};
 use crate::app::Place;
 use crate::app::ask::{Asker, By, Message, Ticket};
 use crate::editor::Texts;
-use crate::files::disk::msg::Stamp;
 use crate::guard::msg::Scope;
 use crate::lang::syntax::Language;
+use pepe_lib::{files::disk::save::Stamp, session::places::Placement};
 
 /// Сообщение открытым текстам.
 #[derive(Debug)]
@@ -364,17 +364,6 @@ impl TextsMsg {
             scroll,
         }
     }
-}
-
-/// Место в файле: курсоры (второй край выделения и курсор, главный - последним), верх области
-/// местом текста и долей ряда, сдвиг вправо в ширинах символа, свёрнутые строки (первая и
-/// последняя скрытая).
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Placement {
-    pub(crate) carets: Vec<(Cursor, Cursor)>,
-    pub(crate) top: (Cursor, f64),
-    pub(crate) left: f64,
-    pub(crate) folds: Vec<(usize, usize)>,
 }
 
 /// Курсор показанного текста: путь и номер текста, основной курсор и его выделение, видимые

@@ -620,7 +620,11 @@ fn join(names: &[&String]) -> String {
     }
 }
 
+/// Данные сообщений из `pepe-lib` - как из `msg`: компонентов в нём нет.
 fn allowed_use(ctx: &Ctx, file: &File, path: &[String]) -> bool {
+    if path.first().is_some_and(|first| first == "pepe_lib") {
+        return true;
+    }
     let Some(abs) = absolute(file, path) else {
         return false;
     };

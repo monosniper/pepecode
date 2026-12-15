@@ -6,12 +6,13 @@ use std::sync::Arc;
 use super::{ReadOnlyOwners, Scene, Sheet};
 use crate::{
     app::frame::paint_views,
-    chrome::{popup::Popup, popup::menu},
+    chrome::popup::{Popup, menu},
     lang::hints::hover,
     paint::{self, Painter},
     search::finders::paint_finders,
-    viewers::{self, Viewers, msg::Preview},
+    viewers::{self, Viewers},
 };
+use pepe_lib::viewers::preview::Preview;
 
 /// Редактор: под окошком поиска по проекту - вкладка, показанная до него, иначе показанная.
 pub(super) fn editor(

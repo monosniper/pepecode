@@ -311,10 +311,11 @@ mod tests {
     use crate::app::harness::{Harness, Scene, Step, scenario};
     use crate::app::{App, Event, Msg};
     use crate::chrome::busy::msg::BackgroundWork;
-    use crate::lsp::registry;
     use crate::paint::ModalSpot;
-    use crate::viewers::msg::{Format, ViewersMsg};
+    use crate::viewers::msg::ViewersMsg;
     use msg::NeedMsg;
+    use pepe_lib::lsp::registry;
+    use pepe_lib::viewers::archive::Format;
     use std::path::Path;
     use std::{sync::mpsc::Receiver, time::Duration};
 
@@ -323,7 +324,7 @@ mod tests {
         let look =
             |name: &str| (!absent.contains(&name)).then(|| PathBuf::from("/usr/bin").join(name));
         let grammar = |path: &Path| path.extension().is_some_and(|extension| extension == "so");
-        let servers = registry::entries(&crate::config::settings::Settings::default().servers);
+        let servers = registry::entries(&pepe_lib::config::settings::Settings::default().servers);
         let needs =
             environment::check_environment("claude", &servers, look, grammar, Path::new("/d"));
         // Поток проверки машины отвечает в очередь событий теста, её никто не читает.

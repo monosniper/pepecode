@@ -11,9 +11,10 @@ use std::{
 
 use pepe_core::{Query, Snapshot};
 
-use super::{BIG, Grep, Line};
+use super::{Grep, Line};
 use crate::search::msg::ReplaceResult;
 use crate::text::Phrase;
+use pepe_lib::search::project_search::BIG;
 
 impl Grep {
     /// Найденная строка `line` в списке; при замене шаблоном `with` на месте найденного -
@@ -105,7 +106,7 @@ pub(crate) fn replace_files(
         }
         let write =
             |writer: &mut dyn std::io::Write| encoding.write(std::iter::once(&*text), writer);
-        match crate::files::disk::save::replace(&path, write) {
+        match pepe_lib::files::disk::save::replace(&path, write) {
             Ok(()) => replaced.written.push(count),
             Err(error) => (replaced.failed).push(format!("{}: {error}", file.display())),
         }
@@ -164,8 +165,8 @@ mod tests {
     fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
         let root = crate::infra::util::TempDir::new("replace-cp1251");
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
-        let encoded = |text| crate::files::disk::encodings::tests::encoded(text, cp1251);
-        let sample = crate::files::disk::encodings::tests::SAMPLE;
+        let encoded = |text| pepe_lib::files::disk::encodings::tests::encoded(text, cp1251);
+        let sample = pepe_lib::files::disk::encodings::tests::SAMPLE;
         fs::write(root.join("a.txt"), encoded(sample)).unwrap();
         let query = Query::new("булок", Flags::default()).unwrap();
         let files = [PathBuf::from("a.txt")];

@@ -105,7 +105,7 @@ impl Hints {
         let revision = text.revision();
         let docs = &mut self.known_entry(path.to_owned()).docs;
         if docs.revision != Some(revision) {
-            docs.blocks = Arc::new(crate::lang::hints::docs::blocks(text));
+            docs.blocks = Arc::new(pepe_lib::lang::hints::docs::blocks(text));
             docs.revision = Some(revision);
         }
         let key = (room.0, room.1.to_bits(), zoom, revision);

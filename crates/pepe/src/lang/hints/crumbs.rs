@@ -53,7 +53,7 @@ fn symbol(name: String, range: Range, text: &Snapshot) -> Symbol {
         let line = at.line as usize;
         let units = at.character as usize;
         let column = match line < text.line_count() {
-            true => crate::lsp::column(&text.line(line), units),
+            true => pepe_lib::lsp::column(&text.line(line), units),
             false => units,
         };
 
@@ -168,7 +168,7 @@ mod tests {
     }
 
     fn read(answer: Value, buffer: &pepe_core::Buffer) -> Vec<Symbol> {
-        let parsed = crate::lsp::parse::<lsp_types::request::DocumentSymbolRequest>(answer);
+        let parsed = pepe_lib::lsp::parse::<lsp_types::request::DocumentSymbolRequest>(answer);
 
         symbols(parsed.flatten(), &buffer.snapshot())
     }

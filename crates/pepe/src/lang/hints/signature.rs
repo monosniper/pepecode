@@ -175,8 +175,8 @@ fn parameter(label: &str, value: &ParameterInformation) -> Option<Range<usize>> 
         ParameterLabel::LabelOffsets([start, end]) => {
             let count = label.chars().count();
             let (start, end) = (
-                crate::lsp::column(label, *start as usize),
-                crate::lsp::column(label, *end as usize),
+                pepe_lib::lsp::column(label, *start as usize),
+                pepe_lib::lsp::column(label, *end as usize),
             );
 
             (start <= end && end <= count).then_some(start..end)
@@ -193,7 +193,7 @@ mod tests {
     use serde_json::{Value, json};
 
     fn help(answer: Value) -> Option<SignatureHelp> {
-        crate::lsp::parse::<lsp_types::request::SignatureHelpRequest>(answer).flatten()
+        pepe_lib::lsp::parse::<lsp_types::request::SignatureHelpRequest>(answer).flatten()
     }
 
     /// Параметр называет строка подписи или пара границ UTF-16, текущий - ответ целиком или

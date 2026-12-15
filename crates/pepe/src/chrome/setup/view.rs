@@ -3,8 +3,8 @@
 
 use super::Setup;
 use crate::chrome::setup::settings_dialog::KEYS;
-use crate::config::settings::Settings;
 use crate::paint::KeysView;
+use pepe_lib::config::settings::Settings;
 
 impl Setup {
     /// Открыт экран настроек.

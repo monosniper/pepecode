@@ -14,10 +14,9 @@ use crate::files::disk::{
 };
 use crate::text::{Phrase, Text, t};
 use msg::{ConfigMsg, SettingsDiff};
-use settings::Settings;
+use pepe_lib::config::settings::{self, Settings};
 
 pub(crate) mod msg;
-pub(crate) mod settings;
 mod view;
 
 /// Поток чтения файла настроек после сброса.

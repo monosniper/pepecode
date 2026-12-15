@@ -1,27 +1,14 @@
 //! Сообщения `Disk`: отметки диска открытых файлов, очередь записей (тексты и файл настроек),
 //! вопрос о перемене на диске и перечитывание, меню кодировки; ответ записи настроек.
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    time::SystemTime,
-};
+use std::path::PathBuf;
 
 use pepe_core::{Buffer, Snapshot};
+use pepe_lib::files::disk::save::{SaveError, Stamp};
 use pepe_ui::keys::Act;
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::files::disk::Disk;
-
-/// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
-pub(crate) type Stamp = (Option<SystemTime>, u64);
-
-/// Отметка файла `path` на диске; `None` - файла нет или он не читается.
-pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
-    let file = fs::metadata(path).ok()?;
-
-    Some((file.modified().ok(), file.len()))
-}
 
 /// Сообщение открытым файлам против диска.
 #[derive(Debug)]
@@ -89,16 +76,6 @@ impl Message for DiskMsg {
 pub(crate) enum DiskAnswer {
     /// Файл настроек записан: его новый текст, или ошибка.
     SettingsWritten(Result<String, String>),
-}
-
-/// Почему файл не записан.
-#[derive(Debug, PartialEq)]
-pub(crate) enum SaveError {
-    /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
-    Changed,
-    /// Знака нет в кодировке файла: запись потеряла бы его.
-    Unencodable(char),
-    Failed(String),
 }
 
 /// Пачка событий диска, разобранная для редактора.

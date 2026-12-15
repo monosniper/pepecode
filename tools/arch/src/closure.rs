@@ -338,7 +338,7 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         let Some(place) = ctx.frozen.places.get(&tname) else {
             continue;
         };
-        let Some(file) = ctx.model.by_rel(&format!("crates/pepe/src/{place}")) else {
+        let Some(file) = ctx.model.by_rel(&crate::rel_of(place)) else {
             continue;
         };
         let key = (Krate::Pepe, file.module.clone(), tname.clone());

@@ -9,8 +9,10 @@ use std::{
 
 use pepe_core::{Cursor, Snapshot};
 
-use crate::lang::{diag::msg::Problem, syntax::follow::moved};
-use crate::{lsp, paint::Start};
+use crate::lang::syntax::follow::moved;
+use crate::paint::Start;
+use pepe_lib::lang::diag::Problem;
+use pepe_lib::lsp;
 
 impl crate::lang::diag::Diag {
     /// Сводит замечания файлов `files` по копиям текстов; список файлов с замечаниями

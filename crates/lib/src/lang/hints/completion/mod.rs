@@ -1,0 +1,115 @@
+//! Варианты дополнения: слова и фразы файла (`words`), ответ сервера (`server`), вставка (`insert`).
+
+use std::path::PathBuf;
+
+use lsp_types::CompletionItemKind as K;
+use pepe_core::{Cursor, is_word};
+
+pub mod insert;
+pub mod server;
+pub mod words;
+
+/// Вариант дополнения.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub label: String,
+    pub hint: String,
+    /// Текст, по которому вариант сравнивается с набранным.
+    pub filter: String,
+    /// Что встаёт вместо набранного начала слова.
+    pub text: String,
+    /// Где встаёт курсор после вставки: от и до (выделение) в символах от начала `text`.
+    pub caret: Option<(usize, usize)>,
+    /// Колонка, с которой заменяется набранное, если сервер назвал её сам.
+    pub from: Option<usize>,
+    /// Ключевое слово: после него ставится пробел.
+    pub keyword: bool,
+    /// Фраза кода, развёрнутая из сокращения.
+    pub phrase: bool,
+    /// Вид по языковому серверу; у слов файла его нет.
+    pub kind: Option<K>,
+    /// Правки в других местах файла (импорт класса): начало, конец и текст.
+    pub edits: Vec<(Cursor, Cursor, String)>,
+}
+
+/// Список дополнения у `Popup`: файл, строка, начало слова, варианты по порядку строк.
+#[derive(Debug)]
+pub struct Completing {
+    pub file: PathBuf,
+    pub line: usize,
+    pub start: usize,
+    pub items: Vec<Item>,
+}
+
+/// Колонка конца слова, в котором стоит колонка `column` строки `line`.
+fn word_end(line: &str, column: usize) -> usize {
+    column
+        + line
+            .chars()
+            .skip(column)
+            .take_while(|&sign| is_word(sign))
+            .count()
+}
+
+/// Место `at` после правки `edit` (начало, конец и новый текст), которая кончается не позже
+/// него; правка после места его не сдвигает.
+fn moved(at: Cursor, (start, end, text): &(Cursor, Cursor, String)) -> Cursor {
+    if (at.line, at.column) < (end.line, end.column) {
+        return at;
+    }
+    let after = shifted(*start, text);
+    match at.line == end.line {
+        true => Cursor {
+            line: after.line,
+            column: after.column + at.column - end.column,
+        },
+        false => Cursor {
+            line: at.line + after.line - end.line,
+            column: at.column,
+        },
+    }
+}
+
+/// Место после вставки текста `text` в место `at`.
+pub fn shifted(at: Cursor, text: &str) -> Cursor {
+    match text.rsplit_once('\n') {
+        Some((head, tail)) => Cursor {
+            line: at.line + head.matches('\n').count() + 1,
+            column: tail.chars().count(),
+        },
+        None => Cursor {
+            line: at.line,
+            column: at.column + text.chars().count(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edits_before_the_word_move_it_and_edits_after_do_not() {
+        let at = |line, column| Cursor { line, column };
+        let edit = |start, end, text: &str| (start, end, text.to_owned());
+        let word = at(5, 8);
+        // Импорт строкой выше: слово уходит на строку ниже.
+        assert_eq!(moved(word, &edit(at(2, 0), at(2, 0), "use A;\n")), at(6, 8));
+        // Удалены две строки выше.
+        assert_eq!(moved(word, &edit(at(1, 0), at(3, 0), "")), at(3, 8));
+        // Вставка в той же строке перед словом.
+        assert_eq!(moved(word, &edit(at(5, 0), at(5, 2), "abcd")), at(5, 10));
+        // Вставка прямо перед словом.
+        assert_eq!(moved(word, &edit(at(5, 8), at(5, 8), "$")), at(5, 9));
+        // Правка после слова.
+        assert_eq!(moved(word, &edit(at(5, 9), at(5, 9), "()")), word);
+        assert_eq!(moved(word, &edit(at(7, 0), at(7, 0), "x\n")), word);
+    }
+
+    #[test]
+    fn word_end_takes_the_rest_of_the_word() {
+        assert_eq!(word_end("$this->rev", 10), 10);
+        assert_eq!(word_end("$this->revoked();", 10), 14);
+        assert_eq!(word_end("строка", 2), 6);
+    }
+}

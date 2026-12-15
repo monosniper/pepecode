@@ -291,7 +291,7 @@ impl Prompt {
             return false;
         }
         if matches!(line.ask, PromptKind::Branch | PromptKind::Checkout) {
-            let query = crate::search::fuzzy::Query::new(&line.field.text);
+            let query = pepe_lib::search::fuzzy::Query::new(&line.field.text);
             for hit in &mut hits {
                 hit.letters = (query.find(&hit.label)).map_or(Vec::new(), |found| found.letters());
             }

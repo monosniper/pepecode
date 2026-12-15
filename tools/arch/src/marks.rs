@@ -47,7 +47,7 @@ fn marks(ctx: &Ctx, found: &mut Found) {
     let mut lines: BTreeMap<String, (usize, String)> = BTreeMap::new();
     let mut cells_used = BTreeSet::new();
     let mut statics_used = BTreeSet::new();
-    for (_, file) in ctx.model.pepe() {
+    for (_, file) in ctx.model.code() {
         let mut v = Statics(Vec::new());
         walk(&file.ast.items, file.test, &mut |item, test| {
             if !test && !matches!(item, Item::Mod(_)) {
@@ -64,7 +64,7 @@ fn marks(ctx: &Ctx, found: &mut Found) {
             }
         }
     }
-    for (_, file) in ctx.model.pepe() {
+    for (_, file) in ctx.model.code() {
         let owner = ctx.owner(file);
         let key = match &owner {
             Owner::Component(_, path) => Some(path.clone()),
@@ -267,6 +267,10 @@ fn mutable(ty: &syn::Type) -> bool {
 
 /// Импорт нейтрального модуля: только нейтральные и `msg` компонентов.
 fn neutral_import(ctx: &Ctx, file: &File, path: &[String]) -> Option<String> {
+    // Компонентов в `pepe-lib` нет: чужое он не импортирует по границе крейтов.
+    if file.krate == Krate::Lib {
+        return None;
+    }
     let abs = absolute(file, path)?;
     let local = abs.join("/");
     let shown = path.join("::");

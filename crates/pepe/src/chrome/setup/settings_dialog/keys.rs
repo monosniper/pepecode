@@ -6,9 +6,9 @@
 use pepe_ui::keys::{Act, Context, Group, KeyName, Mods, Stroke};
 
 use crate::editor::input_field::Field;
-use crate::keymap::{self, Bindings, Refusal};
-use crate::search::fuzzy;
 use crate::text::{Phrase, Text, t};
+use pepe_lib::keymap::{self, Bindings, Refusal};
+use pepe_lib::search::fuzzy;
 
 /// Сегменты списка: все, изменённые, с ошибками в файле.
 pub(crate) const ALL: usize = 0;
@@ -592,7 +592,7 @@ pub(crate) fn changed(keymap: &Bindings) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::settings::parse;
+    use pepe_lib::config::settings::parse;
     use pepe_ui::keys::KeyName::*;
 
     fn ctrl(letter: u8) -> Stroke {

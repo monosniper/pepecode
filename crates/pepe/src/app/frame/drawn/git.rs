@@ -18,7 +18,7 @@ use crate::paint::drawn::{self, Drawn, Kind, Place};
 use crate::vcs::msg::{VcsEvent, VcsMsg};
 
 fn git(dir: &Path, arguments: &[&str]) {
-    crate::vcs::git::run(dir, arguments, LOCAL).unwrap();
+    pepe_lib::vcs::git::run(dir, arguments, LOCAL).unwrap();
 }
 
 /// Репозиторий в `dir` с одним коммитом файлов `files`.

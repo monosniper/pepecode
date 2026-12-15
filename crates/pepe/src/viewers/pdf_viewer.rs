@@ -9,12 +9,9 @@ use std::{
 
 use crate::{
     editor::scroll::List,
-    viewers::{
-        msg::Job,
-        pdf::{self, Document},
-        picture::Picture,
-    },
+    viewers::{msg::Job, pdf::Document},
 };
+use pepe_lib::viewers::picture::Picture;
 
 /// Наибольшая ширина страницы на экране, в пикселях.
 pub(crate) const WIDEST: f32 = 1400.0;
@@ -66,7 +63,7 @@ pub(crate) fn placed(
 ) -> Arc<Vec<(usize, usize)>> {
     match laid.key == key && !laid.placed.is_empty() {
         true => Arc::clone(&laid.placed),
-        false => Arc::new(pdf::layout(pages, key.0, key.1)),
+        false => Arc::new(pepe_lib::viewers::pdf::layout(pages, key.0, key.1)),
     }
 }
 

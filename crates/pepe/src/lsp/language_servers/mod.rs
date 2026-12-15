@@ -13,7 +13,10 @@ use pepe_core::{Change, Cursor};
 
 use crate::text::{Text, t};
 use crate::{
-    app::{Answer, Cx, Fact, Fx, Part, ask::Asker, ask::Ticket},
+    app::{
+        Answer, Cx, Fact, Fx, Part,
+        ask::{Asker, Ticket},
+    },
     chrome::{
         busy::msg::{BackgroundWork, BusyMsg},
         need::{
@@ -22,14 +25,13 @@ use crate::{
         },
     },
     editor::texts::msg::{Doc, Held},
-    lang::hints::msg::Call,
-    lang::syntax::Language,
+    lang::{hints::msg::Call, syntax::Language},
     lsp::{
-        self, Server,
+        Server,
         msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, ServersMsg, Why, WordSpan},
-        registry,
     },
 };
+use pepe_lib::lsp::{self, registry};
 
 pub(crate) mod answers;
 mod asks;

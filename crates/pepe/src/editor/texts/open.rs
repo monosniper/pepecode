@@ -11,18 +11,19 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use crate::app::ask::PartAnswer;
 use crate::app::{Cx, Fact, Fx, Layer, Layers, Part};
-use crate::chrome::busy::msg::BackgroundWork;
-use crate::chrome::busy::msg::BusyMsg;
+use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::commands::{follow_cursor, reveal};
 use crate::editor::jump::landing_top;
 use crate::editor::panes::msg::{Keys, PanesMsg, PanesResume};
 use crate::editor::texts::{Opening, Texts, msg};
-use crate::files::disk::msg::{DiskMsg, Stamp, stamp};
+use crate::files::disk::msg::DiskMsg;
 use crate::history::msg::HistoryMsg;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
-use msg::{Aim, CaretCause, How, Placement, TextsMsg, TextsResume, TextsState};
+use msg::{Aim, CaretCause, How, TextsMsg, TextsResume, TextsState};
+use pepe_lib::files::disk::save::{Stamp, stamp};
+use pepe_lib::session::places::Placement;
 
 impl Texts {
     /// Показать файл `path`: уход с показанного - в историю (`how.record`), клавиши - редактору
@@ -329,7 +330,7 @@ impl Texts {
             return;
         };
         let at = |cursor: Cursor| match aim.utf16 {
-            true => crate::lsp::cursor(editor.buffer(), cursor.line, cursor.column),
+            true => pepe_lib::lsp::cursor(editor.buffer(), cursor.line, cursor.column),
             false => cursor,
         };
         let (start, end) = (at(aim.start), aim.end.map(at));

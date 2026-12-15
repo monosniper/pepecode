@@ -15,10 +15,10 @@ use crate::text::{Phrase, Text, t};
 use crate::viewers::ViewKind;
 use crate::{
     files::disk::msg::{DiskCheck, DiskEventBatch, DiskMsg, ReloadedText},
-    files::disk::save::{self, Stamp, stamp},
     paint::{Focus, Role},
     platform::Change,
 };
+use pepe_lib::files::disk::save::{self, Stamp, stamp};
 
 /// Что случилось на диске с файлом вкладки, пока редактор о нём не спросил.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,7 +131,7 @@ pub(crate) fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Dis
             save::is_temporary(name)
                 || name
                     .as_encoded_bytes()
-                    .starts_with(crate::lang::diag::msg::COPY.as_bytes())
+                    .starts_with(pepe_lib::lang::diag::COPY.as_bytes())
         });
         if transient {
             continue;

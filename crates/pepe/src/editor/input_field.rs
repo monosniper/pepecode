@@ -5,7 +5,7 @@ use pepe_core::is_word;
 
 use pepe_ui::keys::{Act, Mods};
 
-use crate::search::fuzzy::byte;
+use pepe_lib::search::fuzzy::byte;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -367,9 +367,10 @@ mod tests {
 
     /// Нажатие `stroke` в поле строки ввода, как его видит раскладка по умолчанию.
     fn key(field: &mut Field, stroke: &str) -> KeyOutcome {
-        let pressed = crate::keymap::pressed::press::pressed(stroke);
-        let act = (pressed.stroke())
-            .and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &[Context::Prompt]));
+        let pressed = pepe_lib::keymap::pressed::press::pressed(stroke);
+        let act = (pressed.stroke()).and_then(|stroke| {
+            pepe_lib::keymap::Bindings::default().find(stroke, &[Context::Prompt])
+        });
         field.key(act, pressed.text.as_deref(), pressed.mods)
     }
 

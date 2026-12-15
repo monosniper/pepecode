@@ -4,13 +4,13 @@ use pepe_ui::keys::Act;
 
 use super::{CHECKS, CONNECTIONS, LANGUAGES, RowAction, THEMES, VIEW, at_ends, rows::script};
 use crate::{
-    config::settings::Settings,
     lang::syntax::{Class, Language},
     lsp::language_servers::Servers,
     paint::{self, Control, Field},
     text::{Phrase, Text, t},
     theme::{self, Theme},
 };
+use pepe_lib::config::settings::Settings;
 
 /// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab.
 /// Действия строк от него не зависят: `Setup` берёт их без чужого.
@@ -175,14 +175,14 @@ fn languages(
 ) -> Vec<Field<RowAction>> {
     let switch = |module: usize| {
         let on = now.languages[module];
-        let served = crate::lsp::registry::has_server(module, &now.servers);
+        let served = pepe_lib::lsp::registry::has_server(module, &now.servers);
         let state = lsp.map_or("", |lsp| lsp.language_state(module, on, served));
         let name = Language::MODULES[module];
 
         row(name, state, Control::Tile(on), RowAction::Language(module))
     };
     let (served, plain): (Vec<usize>, Vec<usize>) = (0..Language::MODULES.len())
-        .partition(|&module| crate::lsp::registry::has_server(module, &now.servers));
+        .partition(|&module| pepe_lib::lsp::registry::has_server(module, &now.servers));
     let mut rows = vec![group(t(Text::WithServer), t(Text::WithServerNote))];
     rows.extend(served.into_iter().map(switch));
     rows.push(group(t(Text::HighlightOnly), ""));

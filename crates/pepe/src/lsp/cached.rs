@@ -129,7 +129,7 @@ mod tests {
 
     /// Вопрос об использованиях места `from` показанного файла; номер вопроса, номер сервера и
     /// ответил ли кэш.
-    fn ask_usages(app: &mut crate::app::App, command: &crate::lsp::Program) -> (u64, u64, bool) {
+    fn ask_usages(app: &mut crate::app::App, command: &pepe_lib::lsp::Program) -> (u64, u64, bool) {
         use crate::lsp::language_servers::{PendingRequest, Places};
         let from = Some(pepe_core::Cursor { line: 1, column: 9 });
         let (method, at) = (Places::References, None);
@@ -153,7 +153,7 @@ mod tests {
             let file = app.parts.panes[0].to_owned();
             let at = |line: usize| {
                 let place = json!({"line": line, "character": 0});
-                json!({"uri": super::super::uri(&file), "range": {"start": place, "end": place}})
+                json!({"uri": pepe_lib::lsp::uri(&file), "range": {"start": place, "end": place}})
             };
             let lines = |app: &crate::app::App| {
                 let all = &app.parts.popup.menu().unwrap().all;

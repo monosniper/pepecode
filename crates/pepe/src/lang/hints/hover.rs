@@ -281,7 +281,7 @@ mod tests {
     }
 
     fn hover(answer: serde_json::Value) -> Hover {
-        crate::lsp::parse::<lsp_types::request::HoverRequest>(answer)
+        pepe_lib::lsp::parse::<lsp_types::request::HoverRequest>(answer)
             .flatten()
             .unwrap()
     }

@@ -17,11 +17,12 @@ use crate::{
     lang::syntax::follow::{self, moved_line},
     text::{Text, t},
     vcs::{
-        Lines, Vcs, git,
+        Lines, Vcs,
         msg::{VcsEvent, VcsMsg},
     },
     viewers::ViewKind,
 };
+use pepe_lib::vcs::git;
 
 impl Lines {
     /// Строки едут вслед за правками копии `held`.

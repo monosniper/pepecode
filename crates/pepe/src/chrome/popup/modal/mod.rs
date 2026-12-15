@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use pepe_ui::keys::Act;
 
 use crate::chrome::popup::msg::Question;
-use crate::files::file_ops::msg::Transfer;
 use crate::paint::{self, Focus, Role};
 use crate::text::{Phrase, Text, t};
+use pepe_lib::files::file_moves::Transfer;
 
 /// Кнопки окошка несохранённых правок.
 const DISCARD: usize = 0;
@@ -324,7 +324,7 @@ pub(crate) fn unencodable(path: &Path, sign: char, encoding: pepe_core::Encoding
 }
 
 /// Несохранённые правки `found`, найденные после сбоя: восстановить или отбросить.
-pub(crate) fn rescued(found: &[crate::session::msg::RescuedFile]) -> Question {
+pub(crate) fn rescued(found: &[pepe_lib::session::rescue_files::RescuedFile]) -> Question {
     let names: Vec<String> = (found.iter())
         .map(|rescued| crate::infra::util::name(&rescued.path))
         .collect();

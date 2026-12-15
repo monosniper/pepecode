@@ -18,7 +18,6 @@ use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Keep, Layer, Layers, Part, Reply};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
-use crate::editor::pointer::msg::WheelInput;
 use crate::editor::texts::msg::{Aim, How, On, ScrollAfter, TextsMsg};
 use crate::frame::derive::finder_page;
 use crate::infra::answers::Key;
@@ -26,11 +25,13 @@ use crate::lang::parse::msg::ParseMsg;
 use crate::lang::syntax::Colors;
 use crate::search::Search;
 use crate::search::msg::{ReplaceResult, SearchKind, SearchMsg, SearchResults};
-use crate::search::project_search::{Entry, flow::Typed, replace::replace_files, scan};
+use crate::search::project_search::{Entry, flow::Typed, replace::replace_files};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
 use crate::text::{Phrase, Text, t};
 use crate::viewers::ViewKind;
+use pepe_lib::editor::scroll::WheelInput;
+use pepe_lib::search::project_search::scan;
 
 /// Имя срока в трассе.
 const TYPING_DEADLINE: &str = "набор";

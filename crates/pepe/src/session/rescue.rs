@@ -12,10 +12,10 @@ use crate::editor::texts::msg::{How, TextsMsg};
 use crate::paint::Focus;
 use crate::session::{
     menu::Asked,
-    msg::{Rescue, RescuedFile, SessionMsg},
-    rescue_files,
+    msg::{Rescue, SessionMsg},
     state::Session,
 };
+use pepe_lib::session::rescue_files::{self, RescuedFile};
 
 /// Поток поиска сохранённого после сбоя.
 const RESCUE_THREAD: &str = "поиск спасённого";

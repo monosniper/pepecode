@@ -357,7 +357,7 @@ mod tables;
 fn code_enums(model: &Model) -> BTreeMap<String, Vec<String>> {
     let mut out = BTreeMap::new();
     for (key, def) in &model.defs {
-        if !matches!(key.0, Krate::Pepe | Krate::Ui) {
+        if !matches!(key.0, Krate::Pepe | Krate::Lib | Krate::Ui) {
             continue;
         }
         if let DefItem::Enum(e) = &def.item {

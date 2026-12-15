@@ -5,7 +5,6 @@ mod menu;
 pub(crate) mod msg;
 pub(crate) mod places;
 pub(crate) mod rescue;
-pub(crate) mod rescue_files;
 pub(crate) mod state;
 pub(crate) mod welcome;
 
@@ -102,7 +101,7 @@ fn rewrite(store: &Path, change: impl FnOnce(&[u8]) -> Vec<u8>) -> io::Result<()
         fs::create_dir_all(directory)?;
     }
 
-    crate::files::disk::save::replace(store, |writer| writer.write_all(&change(&listed)))
+    pepe_lib::files::disk::save::replace(store, |writer| writer.write_all(&change(&listed)))
 }
 
 /// Список недавних проектов без `root`.
