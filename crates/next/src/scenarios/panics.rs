@@ -721,3 +721,22 @@ fn press_works_after_the_owner_of_the_window_fell() {
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 2);
     });
 }
+
+/// Сброс `Disk` выбросил итог записи, а файл ею уже сменён.
+#[test]
+#[ignore = "вопрос В12: сброс Disk забывает, что файл сменён своей записью"]
+fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        let written = h.start();
+        h.panic_at(Part::Disk, At::On, 0);
+        h.key("Down");
+        h.assert_fell();
+        h.finish(written);
+        h.wait(0);
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.questions(), 0, "спрошено о своей записи");
+    });
+}
