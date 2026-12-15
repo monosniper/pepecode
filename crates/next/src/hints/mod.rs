@@ -5,10 +5,12 @@ pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
+use pepe_ui::draw::{Display, Face, Look};
+
 use crate::{
     exec::{
-        Action, Component, Cx, Display, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply,
-        Seen, Tracked, View, feeds,
+        Action, Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply, Seen,
+        Tracked, View, feeds,
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
         work::{Answer, Slot},
     },
@@ -69,10 +71,10 @@ impl View<Place> for Tip {
         let Some((at, _)) = beneath(&self.view.path, self.view.at, seen) else {
             return PlaceView::default();
         };
-        let fonts = seen.fonts();
-        let width = self.view.text.chars().count() as f64 * fonts.cell;
+        let look = seen.look();
+        let width = seen.fonts().width(Face::Code, &self.view.text, look.scale);
 
-        Rect::new(at.x, at.y, width, fonts.line).into()
+        Rect::new(at.x, at.y, width.into(), look.line() as f64).into()
     }
 }
 
@@ -164,9 +166,26 @@ impl Component for Hints {
         }
     }
 
-    fn paint(&self, _: &AreaId, rect: Rect, _: Instant, _: &Seen, out: &mut Display) {
+    fn paint(
+        &self,
+        _: &AreaId,
+        rect: Rect,
+        _: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
         if let Some(tip) = self.tip.get(&()) {
-            out.push((rect, tip.view.text.clone()));
+            let line = seen.fonts().lay(Face::Code, &tip.view.text, look.scale);
+            out.part(rect.area(), |out| {
+                out.fill(
+                    (0.0, rect.width as f32),
+                    0,
+                    rect.area().height,
+                    look.theme.raised,
+                );
+                out.text(&line, (0.0, 0), look.theme.text);
+            });
         }
     }
 

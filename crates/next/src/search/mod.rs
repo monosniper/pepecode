@@ -8,9 +8,11 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::Snapshot;
 use pepe_ui::text::{Text as Label, t};
 
+use pepe_ui::draw::{Display, Face, Look};
+
 use crate::{
     exec::{
-        Component, Cx, Display, Family, Part, Reader, Seen, Tracked, View, feeds,
+        Component, Cx, Family, Part, Reader, Seen, Tracked, View, feeds,
         input::{Act, Context, Cursor, Input, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
@@ -84,7 +86,7 @@ impl View<Area> for Line {
 
 impl View<Wants> for Line {
     fn view(&self, (): &(), seen: &mut Reader) -> f64 {
-        seen.fonts().line
+        seen.look().line() as f64
     }
 }
 
@@ -145,7 +147,7 @@ impl View<Place> for Peeked {
                 height,
             },
             head,
-        ) = (place.rect, seen.fonts().line);
+        ) = (place.rect, seen.look().line() as f64);
 
         PlaceView {
             over,
@@ -305,12 +307,29 @@ impl Component for Search {
         }
     }
 
-    fn paint(&self, area: &AreaId, rect: Rect, _: Instant, _: &Seen, out: &mut Display) {
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        _: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
         let text = match area {
             AreaId::Preview => t(Label::FindFile),
             _ => self.line.get(&()).map_or("", |line| &line.text),
         };
-        out.push((rect, text.to_owned()));
+        let line = seen.fonts().lay(Face::Code, text, look.scale);
+        out.part(rect.area(), |out| {
+            out.fill(
+                (0.0, rect.width as f32),
+                0,
+                rect.area().height,
+                look.theme.raised,
+            );
+            out.text(&line, (0.0, 0), look.theme.text);
+        });
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {

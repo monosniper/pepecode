@@ -15,7 +15,8 @@ use pepe_ui::text::{Text as Label, t};
 
 use crate::{
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, KeyRef, Part, Reader, Tracked, View, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
+        View, feeds,
         input::Input,
         view::{AreaId, Project, Standing, StandingView, Window},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
@@ -571,10 +572,10 @@ impl Component for Disk {
         }
     }
 
-    fn next_deadline(&self, _: Instant) -> Option<Due> {
+    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
         self.sweep.map(|at| Due {
             at,
-            frames: false,
+            frames: Frames::No,
             why: SWEEP_DEADLINE,
         })
     }

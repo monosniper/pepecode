@@ -1,7 +1,7 @@
 //! Свои каталоги рядом с каталогами рабочего редактора; первый запуск копирует из тех настройки
 //! и недавние проекты.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use pepe_lib::{
     files::disk::save::replace,
@@ -13,37 +13,39 @@ use pepe_lib::{
 const NAME: &str = "pepe-next";
 
 /// Каталоги настроек и состояния.
-type Dirs<'a> = (&'a Path, &'a Path);
+#[derive(Debug, PartialEq)]
+pub struct Dirs {
+    pub config: PathBuf,
+    pub state: PathBuf,
+}
 
-/// Файлы: имя и лежит ли он в каталоге настроек.
-const FILES: [(&str, bool); 2] = [("recent", false), ("settings.conf", true)];
+/// Свои каталоги; первый запуск берёт в них файлы рабочего редактора.
+pub fn dirs() -> Option<Dirs> {
+    let working = Dirs {
+        config: platform::config()?,
+        state: platform::state()?,
+    };
+    let own = Dirs {
+        config: working.config.with_file_name(NAME),
+        state: working.state.with_file_name(NAME),
+    };
+    adopt(&working, &own);
 
-/// Свой каталог состояния; первый запуск берёт файлы рабочего редактора.
-pub fn dirs() -> Option<PathBuf> {
-    let (settings, state) = (platform::config()?, platform::state()?);
-    let own = |dir: &Path| dir.with_file_name(NAME);
-    let (config, kept) = (own(&settings), own(&state));
-    adopt((&settings, &state), (&config, &kept));
-
-    Some(kept)
+    Some(own)
 }
 
 /// Берёт в каталоги `own` файлы каталогов `from`, если своего каталога настроек ещё нет. Чужое
 /// только читается.
-fn adopt(from: Dirs, own: Dirs) {
-    if own.0.exists() {
+fn adopt(from: &Dirs, own: &Dirs) {
+    if own.config.exists() {
         return;
     }
-    for (name, config) in FILES {
-        let dir = |(settings, state): Dirs<'_>| match config {
-            true => settings.join(name),
-            false => state.join(name),
-        };
+    let files = |dirs: &Dirs| [dirs.state.join("recent"), dirs.config.join("settings.conf")];
+    for (from, path) in files(from).into_iter().zip(files(own)) {
         // Нет файла - и копировать нечего.
-        let Ok(bytes) = read_regular(&dir(from), STATE) else {
+        let Ok(bytes) = read_regular(&from, STATE) else {
             continue;
         };
-        let path = dir(own);
         let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
         let copied = made.and_then(|()| replace(&path, |writer| writer.write_all(&bytes)));
         if let Err(error) = copied {
@@ -51,58 +53,62 @@ fn adopt(from: Dirs, own: Dirs) {
         }
     }
     // Настроек у рабочего редактора может не быть: первый запуск всё равно один.
-    if let Err(error) = std::fs::create_dir_all(own.0) {
-        log!("не создан {}: {error}", own.0.display());
+    if let Err(error) = std::fs::create_dir_all(&own.config) {
+        log!("не создан {}: {error}", own.config.display());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, path::Path};
 
     use pepe_lib::infra::util::TempDir;
 
     use super::*;
 
+    fn under(home: &Path, name: &str) -> Dirs {
+        Dirs {
+            config: home.join("config").join(name),
+            state: home.join("state").join(name),
+        }
+    }
+
     #[test]
     fn first_start_without_settings_is_still_the_only_one() {
         let home = TempDir::new("adopt-bare");
-        let (from, own) = (home.join("from"), home.join("own"));
-        let run = || adopt((&from, &from), (&own, &own));
-        run();
-        fs::create_dir_all(&from).unwrap();
-        fs::write(from.join("recent"), "/p\n").unwrap();
-        run();
-        assert!(!own.join("recent").exists());
+        let (from, own) = (under(&home, "pepe"), under(&home, "pepe-next"));
+        adopt(&from, &own);
+        fs::create_dir_all(&from.state).unwrap();
+        fs::write(from.state.join("recent"), "/p\n").unwrap();
+        adopt(&from, &own);
+        assert!(!own.state.join("recent").exists());
     }
 
     #[test]
     fn first_start_copies_settings_and_recent_and_the_next_one_nothing() {
         let home = TempDir::new("adopt");
-        let (main, own) = ((home.join("c/pepe"), home.join("s/pepe")), {
-            (home.join("c/next"), home.join("s/next"))
-        });
-        let run = || adopt((&main.0, &main.1), (&own.0, &own.1));
+        let (from, own) = (under(&home, "pepe"), under(&home, "pepe-next"));
         for (dir, name, text) in [
-            (&main.0, "settings.conf", "theme = forest\n"),
-            (&main.1, "recent", "/p\n"),
+            (&from.config, "settings.conf", "theme = forest\n"),
+            (&from.state, "recent", "/p\n"),
         ] {
             fs::create_dir_all(dir).unwrap();
             fs::write(dir.join(name), text).unwrap();
-            pepe_lib::platform::set_mode(&dir.join(name), 0o400).unwrap();
         }
         let read = |path: &Path| fs::read_to_string(path).unwrap();
-        run();
-        assert_eq!(read(&own.0.join("settings.conf")), "theme = forest\n");
-        assert_eq!(read(&own.1.join("recent")), "/p\n");
+        adopt(&from, &own);
+        assert_eq!(read(&own.config.join("settings.conf")), "theme = forest\n");
+        assert_eq!(read(&own.state.join("recent")), "/p\n");
 
-        // Своё после первого запуска чужим не заменяется.
-        fs::write(own.0.join("settings.conf"), "theme = light\n").unwrap();
-        fs::remove_file(own.1.join("recent")).unwrap();
-        run();
-        assert_eq!(read(&own.0.join("settings.conf")), "theme = light\n");
-        assert!(!own.1.join("recent").exists());
-        assert_eq!(read(&main.0.join("settings.conf")), "theme = forest\n");
-        assert_eq!(fs::read_dir(&main.0).unwrap().count(), 1);
+        // Своё после первого запуска чужим не заменяется, чужое не тронуто.
+        fs::write(own.config.join("settings.conf"), "theme = light\n").unwrap();
+        fs::remove_file(own.state.join("recent")).unwrap();
+        adopt(&from, &own);
+        assert_eq!(read(&own.config.join("settings.conf")), "theme = light\n");
+        assert!(!own.state.join("recent").exists());
+        assert_eq!(read(&from.config.join("settings.conf")), "theme = forest\n");
+        for dir in [&from.config, &from.state] {
+            assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+        }
     }
 }

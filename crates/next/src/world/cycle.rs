@@ -109,13 +109,14 @@ impl Cycle {
         }
     }
 
-    /// Событие окна, кроме клавиш и перерисовки.
-    pub(super) fn event(&mut self, event: &WindowEvent) {
+    /// Событие окна, кроме клавиш и перерисовки; `maximized` - развёрнуто ли окно.
+    pub(super) fn event(&mut self, event: &WindowEvent, maximized: bool) {
         match event {
             WindowEvent::CloseRequested => self.exec.close_requested(),
             WindowEvent::Resized(size) => self.look(WindowView {
                 width: f64::from(size.width),
                 height: f64::from(size.height),
+                maximized,
                 ..self.view
             }),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.look(WindowView {
@@ -145,7 +146,7 @@ impl Cycle {
                 self.exec.press(self.at, button);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                let line = self.world.fonts().line;
+                let line = self.exec.seen().look().line() as f64;
                 match wheel_of(*delta, *phase, line) {
                     WheelInput::Push(lines) | WheelInput::Drag(lines) => {
                         self.exec.wheel(self.at, lines);

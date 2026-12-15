@@ -1,4 +1,4 @@
-//! Край: часы, файлы и слежка, процессы серверов языка, мерка шрифта.
+//! Край: часы, файлы и слежка, процессы серверов языка.
 
 mod cycle;
 mod edge;
@@ -6,6 +6,9 @@ mod files;
 mod first;
 mod lanes;
 mod launch;
+#[cfg(test)]
+#[path = "../scenarios/edge.rs"]
+mod scenarios;
 mod serve;
 mod watch;
 mod window;
@@ -21,7 +24,7 @@ use pepe_core::{Buffer, Encoding, Snapshot};
 pub use pepe_lib::{files::disk::save::Stamp as DiskStamp, lang::syntax::Language};
 
 pub use edge::Edge;
-pub use first::dirs;
+pub use first::{Dirs, dirs};
 pub use launch::Launch;
 pub use window::run;
 
@@ -55,13 +58,6 @@ pub enum Watched {
     Lost,
 }
 
-/// Мерка моноширинного текста.
-#[derive(Clone, Copy, Debug)]
-pub struct Fonts {
-    pub cell: f64,
-    pub line: f64,
-}
-
 /// Уведомление серверу языка.
 #[derive(Debug)]
 pub enum Note {
@@ -72,7 +68,6 @@ pub enum Note {
 
 pub trait World: Send + Sync {
     fn now(&self) -> Instant;
-    fn fonts(&self) -> &Fonts;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;

@@ -45,6 +45,19 @@ impl Rect {
             && (self.y..self.y + self.height).contains(&at.y)
     }
 
+    /// Область списка рисования: целые точки. Половина точки - вверх, как у рядов текста: их сдвиг
+    /// округлён вниз, и окошко у строки едет вместе с ней.
+    pub fn area(&self) -> pepe_ui::draw::Area {
+        let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
+
+        pepe_ui::draw::Area {
+            left: whole(self.x),
+            top: whole(self.y),
+            width: whole(self.width),
+            height: whole(self.height),
+        }
+    }
+
     /// Прямоугольник `width` на `height` посередине этого.
     pub fn middle(&self, width: f64, height: f64) -> Rect {
         let (x, y) = ((self.width - width) / 2.0, (self.height - height) / 2.0);
@@ -275,22 +288,10 @@ impl Key for Standing {
 pub struct WindowView {
     pub width: f64,
     pub height: f64,
-    /// Масштаб экрана.
+    /// Масштаб окна от системы.
     pub scale: f64,
-    /// Клавиши у окна.
+    pub maximized: bool,
     pub focused: bool,
-}
-
-impl WindowView {
-    /// Окно с клавишами на экране без масштаба.
-    pub fn new(width: f64, height: f64) -> Self {
-        WindowView {
-            width,
-            height,
-            scale: 1.0,
-            focused: true,
-        }
-    }
 }
 
 pub struct Window;

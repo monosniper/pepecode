@@ -50,3 +50,50 @@ pub(super) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
         Err(error) => log!("не спасён {}: {error}", text.path().display()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use pepe_core::{Command, Editor};
+    use pepe_lib::{files::disk::save, infra::util::TempDir, platform::set_mode};
+
+    use super::*;
+
+    #[test]
+    fn absent_file_is_not_the_same_as_an_unknown_one() {
+        let dir = TempDir::new("stamps");
+        fs::write(dir.join("a"), "текст").unwrap();
+        assert_eq!(stamp(&dir.join("a")).unwrap().unwrap().1, 10);
+        assert_eq!(stamp(&dir.join("b")).unwrap(), None);
+        assert_eq!(stamp(&dir.join("a/b")).unwrap(), None, "на пути файл");
+        let closed = dir.join("closed");
+        fs::create_dir(&closed).unwrap();
+        fs::write(closed.join("a"), "").unwrap();
+        set_mode(&closed, 0).unwrap();
+        let unknown = (stamp(&closed.join("a")), stamp(&closed.join("b")));
+        set_mode(&closed, 0o700).unwrap();
+        for unknown in [unknown.0, unknown.1] {
+            let error = unknown.unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        }
+    }
+
+    #[test]
+    fn only_a_regular_file_is_read() {
+        let dir = TempDir::new("reads");
+        let missing = read(&dir.join("a"), None).unwrap_err();
+        assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+        assert!(read(&dir, None).is_err());
+        assert!(read(Path::new("/dev/zero"), None).is_err());
+    }
+
+    #[test]
+    fn stamp_of_the_write_is_the_stamp_of_the_file() {
+        let dir = TempDir::new("written");
+        let path = dir.join("a");
+        fs::write(&path, "раз").unwrap();
+        let mut editor = Editor::new(read(&path, None).unwrap().0);
+        editor.apply(Command::Type("!".into()));
+        let written = save::write(&editor.snapshot()).unwrap();
+        assert_eq!(stamp(&path).unwrap(), Some(written));
+    }
+}

@@ -63,9 +63,13 @@ struct Talk {
 
 type Talks = Arc<Mutex<BTreeMap<SubId, Talk>>>;
 
+/// Ищет команду сервера языка.
+pub(super) type Locate = fn(Language) -> Result<Vec<OsString>, String>;
+
 pub(super) struct Serving {
     talks: Talks,
     wake: Wake,
+    locate: Locate,
 }
 
 fn lock(talks: &Mutex<BTreeMap<SubId, Talk>>) -> MutexGuard<'_, BTreeMap<SubId, Talk>> {
@@ -196,7 +200,7 @@ fn outline(result: Value) -> Option<String> {
 }
 
 /// Команда сервера языка, если он стоит: ставит его не край.
-fn command(language: Language) -> Result<Vec<OsString>, String> {
+pub(super) fn locate(language: Language) -> Result<Vec<OsString>, String> {
     let custom = vec![registry::Custom::default(); Language::MODULES.len()];
     let entry = registry::entry(language.module(), &custom).ok_or(t(Text::EmptyServerCommand))?;
     let home = platform::home().unwrap_or_default();
@@ -207,25 +211,16 @@ fn command(language: Language) -> Result<Vec<OsString>, String> {
 }
 
 impl Serving {
-    pub(super) fn new(wake: Wake) -> Self {
+    pub(super) fn new(wake: Wake, locate: Locate) -> Self {
         Serving {
             talks: Talks::default(),
             wake,
+            locate,
         }
     }
 
-    pub(super) fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>) {
-        self.start(root, language, feed, move || command(language));
-    }
-
     /// Поток сервера: запуск, чтение до конца его вывода; как бы он ни кончился - `Lost`.
-    fn start(
-        &self,
-        root: &Path,
-        language: Language,
-        feed: Feed<ServerSignal>,
-        command: impl FnOnce() -> Result<Vec<OsString>, String> + Send + 'static,
-    ) {
+    pub(super) fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>) {
         let (letters, queue) = mpsc::channel();
         let talk = Talk {
             language,
@@ -237,9 +232,10 @@ impl Serving {
         };
         lock(&self.talks).insert(feed.id(), talk);
         let (talks, wake, root) = (self.talks.clone(), self.wake.clone(), root.to_owned());
+        let locate = self.locate;
         guard::spawn("сервер языка", move || {
             let listen = || {
-                let command = command()?;
+                let command = locate(language)?;
 
                 listen(&command, &root, (&talks, queue), (&feed, &wake))
             };

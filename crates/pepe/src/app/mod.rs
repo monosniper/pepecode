@@ -301,7 +301,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
         None => (projects::last(platform::state().as_deref()), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
-    let (settings, problems) = settings::load();
+    let (settings, problems) = settings::load(settings::path().as_deref());
     for problem in &problems {
         log!("{problem}");
     }

@@ -10,13 +10,13 @@ use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::files::disk::save;
 
 use super::{
-    DiskStamp, Fonts, Language, Note, ServerReply, ServerSignal, Wake, Watched, World, files,
-    serve::Serving, watch::Watching,
+    DiskStamp, Language, Note, ServerReply, ServerSignal, Wake, Watched, World, files,
+    serve::{Locate, Serving, locate},
+    watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
 pub struct Edge {
-    fonts: Fonts,
     /// Каталог состояния.
     state: Option<PathBuf>,
     watching: Watching,
@@ -24,13 +24,23 @@ pub struct Edge {
 }
 
 impl Edge {
-    pub fn new(fonts: Fonts, state: Option<PathBuf>, wake: Wake) -> Self {
+    pub fn new(state: Option<PathBuf>, wake: Wake) -> Self {
+        Edge::with(state, wake, locate)
+    }
+
+    /// Край, который ищет серверы языка через `locate`.
+    pub(super) fn with(state: Option<PathBuf>, wake: Wake, locate: Locate) -> Self {
         Edge {
-            fonts,
             state,
             watching: Watching::new(wake.clone()),
-            serving: Serving::new(wake),
+            serving: Serving::new(wake, locate),
         }
+    }
+
+    /// Ядро потеряло часть событий слежки.
+    #[cfg(test)]
+    pub(super) fn overflow(&self) {
+        self.watching.overflow();
     }
 
     /// Окно закрыто: процессы редактора не переживают.
@@ -42,10 +52,6 @@ impl Edge {
 impl World for Edge {
     fn now(&self) -> Instant {
         Instant::now()
-    }
-
-    fn fonts(&self) -> &Fonts {
-        &self.fonts
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {

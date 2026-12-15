@@ -150,6 +150,12 @@ impl Watching {
         state.arm(false);
     }
 
+    #[cfg(test)]
+    pub(super) fn overflow(&self) {
+        let batch = Ok((Vec::new(), true));
+        assert!(receive(&Arc::downgrade(&self.state), &self.wake, batch).is_ok());
+    }
+
     pub(super) fn stop(&self, id: SubId) {
         let mut state = lock(&self.state);
         if state.watches.remove(&id).is_some() {

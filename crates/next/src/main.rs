@@ -7,16 +7,18 @@ extern crate pepe_lib;
 use std::{env, process::ExitCode};
 
 use pepe_lib::{
+    config::settings,
     infra::{guard, log},
     session::projects,
 };
 use pepe_next::{
+    config::msg::ConfigMsg,
     texts::msg::{How, TextsMsg},
     world::{self, Launch},
 };
 
 fn main() -> ExitCode {
-    let state = world::dirs();
+    let (config, state) = world::dirs().map(|dirs| (dirs.config, dirs.state)).unzip();
     log::start(state.clone());
     guard::install();
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
@@ -28,7 +30,13 @@ fn main() -> ExitCode {
         }
     };
     log!("запуск {}: {launch:?}", env!("CARGO_PKG_VERSION"));
+    let file = config.map(|config| config.join("settings.conf"));
+    let (settings, problems) = settings::load(file.as_deref());
+    for problem in &problems {
+        log!("{problem}");
+    }
     let run = world::run(launch.root, state, |exec| {
+        exec.send(ConfigMsg::Settings(Box::new(settings)));
         if let Some(path) = launch.file {
             let how = How {
                 show: true,

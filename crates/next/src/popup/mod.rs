@@ -7,10 +7,12 @@ use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
 use pepe_ui::keys;
 
+use pepe_ui::draw::{Display, Face, Look};
+
 use crate::{
     exec::{
-        AskId, Asker, Component, Cx, Display, Family, KeyRef, Part, Reader, Reply, Seen, Service,
-        Tracked, View, feeds,
+        AskId, Asker, Component, Cx, Family, KeyRef, Part, Reader, Reply, Seen, Service, Tracked,
+        View, feeds,
         input::{Act, Button, Context, Cursor, Input, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
@@ -87,15 +89,13 @@ feeds! { Popup {
 
 /// Окошко посередине окна на `rows` строк.
 fn middle(rows: usize, seen: &mut Reader) -> PlaceView {
-    let fonts = seen.fonts();
+    let line = seen.look().line() as f64;
     let window = seen.see::<Window>(&());
     let window = window.map_or(Rect::default(), |it| {
         Rect::new(0.0, 0.0, it.width, it.height)
     });
 
-    window
-        .middle(window.width / 2.0, rows as f64 * fonts.line)
-        .into()
+    window.middle(window.width / 2.0, rows as f64 * line).into()
 }
 
 fn overlay(context: Context, dismiss: bool, passes: bool) -> AreaView {
@@ -157,11 +157,9 @@ impl View<Area> for Menu {
 impl View<Place> for Menu {
     /// Под своим местом текста, пока оно видно, и едет с ним; без места - под рамкой окна.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let fonts = seen.fonts();
-        let corner = Point {
-            x: 0.0,
-            y: fonts.line,
-        };
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let line = look.line() as f64;
+        let corner = Point { x: 0.0, y: line };
         let (at, slide) = match &self.anchor {
             None => (corner, None),
             Some((path, at)) => match beneath(path, *at, seen) {
@@ -169,7 +167,10 @@ impl View<Place> for Menu {
                 None => return PlaceView::default(),
             },
         };
-        let (width, height) = (12.0 * fonts.cell, (ROWS.len() + 1) as f64 * fonts.line);
+        let (width, height) = (
+            12.0 * f64::from(fonts.cell(look.scale)),
+            (ROWS.len() + 1) as f64 * line,
+        );
 
         PlaceView {
             rect: Rect::new(at.x, at.y, width, height),
@@ -332,7 +333,7 @@ impl Popup {
 /// Вариант окошка под точкой: первая строка - заголовок.
 fn option_at(area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<usize> {
     let (_, place) = seen.place(&own(area.clone()))?;
-    let row = ((at.y - place.at(now).y) / seen.fonts().line) as usize;
+    let row = ((at.y - place.at(now).y) / seen.look().line() as f64) as usize;
     let options = seen.see::<Dialog>(area)?.options.len();
 
     row.checked_sub(1).filter(|&row| row < options)
@@ -417,11 +418,35 @@ impl Component for Popup {
         })
     }
 
-    fn paint(&self, area: &AreaId, rect: Rect, _: Instant, seen: &Seen, out: &mut Display) {
-        if let Some(dialog) = seen.see::<Dialog>(area) {
-            out.push((rect, dialog.title.clone()));
-            out.extend(dialog.options.iter().map(|option| (rect, option.clone())));
-        }
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        _: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
+        let Some(dialog) = seen.see::<Dialog>(area) else {
+            return;
+        };
+        let texts = std::iter::once(&dialog.title).chain(&dialog.options);
+        out.part(rect.area(), |out| {
+            out.fill(
+                (0.0, rect.width as f32),
+                0,
+                rect.area().height,
+                look.theme.raised,
+            );
+            for (row, text) in texts.enumerate() {
+                let line = seen.fonts().lay(Face::Code, text, look.scale);
+                let color = match row.checked_sub(1) == Some(dialog.chosen) {
+                    true => look.theme.accent,
+                    false => look.theme.text,
+                };
+                out.text(&line, (0.0, (row * look.line()) as i32), color);
+            }
+        });
     }
 
     /// Окошки стоящих вопросов выводятся из опубликованного заново.

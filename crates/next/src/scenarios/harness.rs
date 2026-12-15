@@ -12,6 +12,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_ui::draw::Display;
 
 use super::probes::WitnessMsg;
 use crate::{
@@ -22,7 +23,8 @@ use crate::{
         fuse::{self, Bomb},
         input::{Button, KeyName, Stroke},
         view::{
-            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing, WindowView,
+            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
+            WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
@@ -33,10 +35,9 @@ use crate::{
         msg::{How, TextsMsg},
         view::Text,
     },
-    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, Watched, World},
+    world::{DiskStamp, Note, ServerReply, ServerSignal, Watched, World},
 };
 
-pub const CELL: f64 = 10.0;
 pub const LINE: f64 = 20.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
@@ -80,7 +81,6 @@ pub struct Fake {
     dir: PathBuf,
     /// Каталог состояния: спасённое.
     saved: PathBuf,
-    fonts: Fonts,
     state: Mutex<State>,
 }
 
@@ -120,10 +120,6 @@ fn stamp(file: &fs::Metadata) -> DiskStamp {
 impl World for Fake {
     fn now(&self) -> Instant {
         self.state().now
-    }
-
-    fn fonts(&self) -> &Fonts {
-        &self.fonts
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
@@ -273,6 +269,29 @@ pub struct Harness {
 }
 
 /// Компоненты редактора, без пробных.
+pub fn window(width: f64, height: f64) -> WindowView {
+    WindowView {
+        width,
+        height,
+        scale: 1.0,
+        maximized: false,
+        focused: false,
+    }
+}
+
+/// Строки списка: прямоугольник и текст.
+pub fn lines(list: &Display) -> Vec<(Rect, String)> {
+    let texts = list.texts().into_iter();
+
+    texts
+        .map(|it| {
+            let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), LINE);
+
+            (rect, it.text.to_owned())
+        })
+        .collect()
+}
+
 pub fn owners() -> impl Iterator<Item = Part> {
     let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
 
@@ -324,17 +343,12 @@ impl Harness {
             vanish: false,
             mark: "",
         };
-        let fonts = Fonts {
-            cell: CELL,
-            line: LINE,
-        };
         let world = Arc::new(Fake {
             dir: dir.clone(),
             saved: dir.with_extension("state"),
-            fonts,
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, WindowView::new(WIDTH, HEIGHT), reversed);
+        let exec = Exec::new(world.clone(), dir, window(WIDTH, HEIGHT), reversed);
 
         Harness {
             exec,
@@ -420,6 +434,16 @@ impl Harness {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.world.dir.join(name)
+    }
+
+    /// Размер окна.
+    pub fn resize(&mut self, width: f64, height: f64) {
+        self.exec.window(window(width, height));
+    }
+
+    /// Строки, нарисованные в первом месте области: прямоугольник ряда и текст.
+    pub fn rows(&self, area: &AreaRef) -> Vec<(Rect, String)> {
+        self.exec.drawn(area).next().map(lines).unwrap_or_default()
     }
 
     pub fn text_area(&self, name: &str) -> AreaRef {
@@ -569,8 +593,11 @@ impl Harness {
         let place = crate::exec::place_of(&self.exec, area).unwrap();
         assert!(!place.is_empty(), "область {area:?} скрыта");
 
+        let seen = self.exec.seen();
+        let width = f64::from(seen.fonts().cell(seen.look().scale));
+
         Point {
-            x: place.x + (cell as f64 + 0.5) * CELL,
+            x: place.x + (cell as f64 + 0.5) * width,
             y: place.y + (row as f64 + 0.5) * LINE,
         }
     }

@@ -4,11 +4,17 @@ use std::{
     error::Error,
     num::NonZeroU32,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{self, Receiver},
+    },
 };
 
-use pepe_lib::{infra::guard, keymap::pressed::Pressed};
-use pepe_ui::text::{Text, t};
+use pepe_lib::{infra::guard, keymap::pressed::Pressed, platform};
+use pepe_ui::{
+    draw::FontBase,
+    text::{Text, t},
+};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -18,7 +24,7 @@ use winit::{
     window::{CursorIcon, Window, WindowId},
 };
 
-use super::{Edge, Fonts, Wake, cycle::Cycle};
+use super::{Edge, Wake, cycle::Cycle};
 use crate::exec::{Exec, input::Cursor, view::WindowView};
 
 type Failure = Box<dyn Error>;
@@ -32,6 +38,8 @@ struct Desk<F> {
     wake: Wake,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     cycle: Option<Cycle>,
+    /// Шрифты системы, когда собраны.
+    fonts: Receiver<FontBase>,
     failed: Option<Failure>,
 }
 
@@ -68,6 +76,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
             width: f64::from(size.width),
             height: f64::from(size.height),
             scale: window.scale_factor(),
+            maximized: window.is_maximized(),
             focused: window.has_focus(),
         };
         let context = Context::new(event_loop.owned_display_handle())?;
@@ -97,6 +106,8 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         surface.window().pre_present_notify();
         let mut buffer = surface.buffer_mut()?;
         buffer.fill(0);
+        let size = (size.width as usize, size.height as usize);
+        cycle.exec.raster(&mut buffer, size);
         buffer.present()?;
 
         Ok(())
@@ -152,7 +163,13 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
         self.guarded(event_loop, |desk| {
-            desk.cycle.iter_mut().for_each(Cycle::news);
+            let Some(cycle) = &mut desk.cycle else {
+                return Ok(());
+            };
+            cycle.news();
+            if let Ok(base) = desk.fonts.try_recv() {
+                cycle.exec.system_fonts(&base);
+            }
 
             Ok(())
         });
@@ -170,7 +187,10 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
                         cycle.key(&Pressed::new(&event, cycle.mods()));
                     }
                 }
-                event => cycle.event(&event),
+                event => {
+                    let window = desk.surface.as_ref().map(Surface::window);
+                    cycle.event(&event, window.is_some_and(Window::is_maximized));
+                }
             }
 
             Ok(())
@@ -204,17 +224,22 @@ pub fn run(
         // Цикла нет: будить некого.
         let _ = proxy.send_event(());
     });
-    let fonts = Fonts {
-        cell: 8.0,
-        line: 20.0,
-    };
+    // Запасные шрифты (эмодзи, CJK) собираются в фоне: до них такие знаки - заглушкой.
+    let (found, fonts) = mpsc::channel();
+    let woke = wake.clone();
+    guard::spawn("шрифты системы", move || {
+        // Цикла нет: шрифты не нужны.
+        let _ = found.send(platform::system_fonts());
+        woke();
+    });
     let mut desk = Desk {
         root,
         begin: Some(begin),
-        edge: Arc::new(Edge::new(fonts, state, wake.clone())),
+        edge: Arc::new(Edge::new(state, wake.clone())),
         wake,
         surface: None,
         cycle: None,
+        fonts,
         failed: None,
     };
     let ran = event_loop.run_app(&mut desk);

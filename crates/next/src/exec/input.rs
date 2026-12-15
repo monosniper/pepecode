@@ -556,7 +556,7 @@ impl Exec {
         };
         let seen = Seen {
             published: &self.published,
-            fonts: self.world.fonts(),
+            fonts: &self.fonts,
         };
         self.stack_state.choose(top, pointer, &seen);
         self.republish_stack();

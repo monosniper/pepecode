@@ -26,25 +26,10 @@ impl Painter {
         };
         let track = bar_left(width, scale);
         let hair = (track + size(1.0, scale)).min(width);
-        for y in 0..height {
-            for pixel in &mut canvas.row(y)[track..hair] {
-                *pixel = blend(*pixel, theme.hair, alpha);
-            }
-        }
-        let (left, right) = thumb_columns(width, scale);
+        canvas.veil((track, hair), (0, height), theme.hair, alpha);
         let (top, bottom) = (top as usize, (top + length) as usize);
-        let radius = (right - left) as f32 / 2.0;
-        for y in top..bottom {
-            // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
-            let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
-            let rise = (radius - depth).max(0.0);
-            for (x, pixel) in canvas.row(y)[left..right].iter_mut().enumerate() {
-                let run = x as f32 + 0.5 - radius;
-                // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
-                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-                *pixel = blend(*pixel, theme.thumb, (alpha * (cover * 256.0) as u32) >> 8);
-            }
-        }
+        let columns = thumb_columns(width, scale);
+        canvas.pill(columns, (top, bottom - top), theme.thumb, alpha);
     }
 
     /// Рисует у правого края отметку строки курсора и отметки строк с ошибками и
