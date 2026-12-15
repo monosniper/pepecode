@@ -405,3 +405,291 @@ impl Pane<'_> {
         out.text(&line, (left, top), look.theme.dim);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    //! Текст нарисован так же, как `Painter`: точка в точку, на одном и том же редакторе.
+
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    };
+
+    use pepe_core::{Buffer, Command, Cursor, Editor, Inlay};
+    use pepe_ui::{
+        draw::{
+            Area, Display, DocBlock, Fonts, Look, MethodSign, Raster, Scale, Start,
+            TextDecorations, doc,
+        },
+        keys::Labels,
+        paint::{Canvas, Painter},
+        semantic::Token,
+        syntax::{Class, Place},
+        theme::Theme,
+    };
+
+    use super::{Pane, Sheet};
+
+    const SIZE: (usize, usize) = (620, 340);
+    const TEXT: &str = "fn main() {\n    let имя = \"строка\";\n\tтаб\tвнутри\n    a漢e\u{301}🙂b\n\n\
+        /// Описание `кода` и **слова**.\n///\n/// - пункт\n/// ```\n/// let a = 1;\n/// ```\n\
+        fn other(value: u32) -> u32 {\n    value + 1\n}\nпоследняя строка подлиннее, чтобы её \
+        хватило на два-три ряда переноса в узкой области текста и ещё немного за её правый край\n";
+
+    fn at(line: usize, column: usize) -> Cursor {
+        Cursor { line, column }
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "текст теста - с диска")]
+    fn editor(text: &str) -> Editor {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("pepe-next-paint-{}-{number}.txt", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, text).unwrap();
+        let buffer = Buffer::open(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        Editor::new(buffer)
+    }
+
+    /// Всё оформление сразу.
+    fn decor() -> TextDecorations {
+        let (keyword, string) = (Class(0), Class(1));
+        let spans = |line: usize| match line {
+            0 => vec![(0, 2, keyword), (3, 7, Class(3))],
+            1 => vec![(4, 7, keyword), (17, 31, string)],
+            11 => vec![(0, 2, keyword), (16, 19, Class(4))],
+            _ => Vec::new(),
+        };
+        let problem = |line: usize, error| Start {
+            line,
+            error,
+            text: "замечание".into(),
+        };
+        let sign = |line: usize, up| MethodSign {
+            line,
+            up,
+            inherited: up,
+            tip: "знак".into(),
+        };
+
+        TextDecorations {
+            tints: Some(Arc::new((0..15).map(|line| spans(line).into()).collect())),
+            tokens: Some(
+                vec![Token {
+                    line: 1,
+                    start: 8,
+                    length: 3,
+                    class: Class(6),
+                }]
+                .into(),
+            ),
+            marks: Arc::new(vec![(0, 3, 7), (11, 3, 8), (14, 10, 16)]),
+            foldable: Arc::new(vec![(0, 2), (11, 13)]),
+            contracts: Arc::new(vec![Place { line: 2, column: 1 }]),
+            method_signs: Arc::new(vec![sign(0, true), sign(11, false)]),
+            link: Some((12, 4, 9)),
+            problems: Arc::new(vec![(1, 8, 11, true), (3, 4, 99, false), (14, 70, 90, true)]),
+            starts: Arc::new(vec![problem(1, true), problem(3, false), problem(14, true)]),
+            note: Some((13, "Автор, вчера: сообщение коммита подлиннее ширины области".into())),
+            changed: Arc::new(vec![2, 12]),
+            docs: Arc::new(vec![DocBlock {
+                head: 5,
+                last: 10,
+                text: "Описание `кода` и **слова** со [ссылкой](http://a).\n\n- пункт\n\n```\nlet a = 1;\n```"
+                    .into(),
+            }]),
+        }
+    }
+
+    struct View {
+        theme: Theme,
+        scale: Scale,
+        caret: bool,
+        bar: u32,
+    }
+
+    /// Расхождения кадра нашего рисования и `Painter`.
+    fn same(editor: &Editor, decor: &TextDecorations, view: &View, name: &str) {
+        let View { theme, scale, .. } = *view;
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: SIZE.0,
+            height: SIZE.1,
+        };
+        let look = Look {
+            theme,
+            scale,
+            keys: Labels::NONE,
+        };
+        let fonts = Fonts::new();
+        let corner = (editor.left(), editor.top());
+        let pane = Pane {
+            sheet: Sheet::new(editor, corner, (&look, &fonts), area.width),
+            decor,
+            caret: view.caret,
+            bar: Some(view.bar),
+        };
+        let (mut list, mut ours) = (Display::default(), vec![0; SIZE.0 * SIZE.1]);
+        pane.paint(area, &mut list);
+        Raster::default().draw(&list, (&look, &fonts), &mut ours, SIZE);
+
+        let (mut painter, mut theirs) = (Painter::new(), vec![0; SIZE.0 * SIZE.1]);
+        painter.set_theme(theme);
+        painter.set_code_zoom(scale.code);
+        let mut canvas = Canvas::new(&mut theirs, SIZE.0, area);
+        let parts = (Some(editor), decor, None, None);
+        painter.pane(&mut canvas, scale.ui, parts, view.caret);
+        if view.bar > 0 {
+            painter.bar(&mut canvas, scale.ui, editor, view.bar);
+        }
+        painter.marks(&mut canvas, scale.ui, editor, decor);
+
+        let off: Vec<(usize, usize)> = (0..ours.len())
+            .filter(|&at| ours[at] != theirs[at])
+            .map(|at| (at % SIZE.0, at / SIZE.0))
+            .collect();
+        let (xs, ys) = (off.iter().map(|it| it.0), off.iter().map(|it| it.1));
+        assert!(
+            off.is_empty(),
+            "{name}, {scale:?}: разошлось {}, x {:?}..{:?}, y {:?}..{:?}",
+            off.len(),
+            xs.clone().min(),
+            xs.max(),
+            ys.clone().min(),
+            ys.max(),
+        );
+    }
+
+    /// На всех масштабах, в тёмной и светлой теме.
+    fn everywhere(
+        name: &str,
+        text: &str,
+        decor: &TextDecorations,
+        change: impl Fn(&mut Editor, f32),
+    ) {
+        for (ui, code) in [(1.0, 1.0), (1.5, 1.0), (2.0, 1.0), (1.25, 1.4)] {
+            for theme in [Theme::DARK, Theme::named("light").unwrap()] {
+                let mut editor = editor(text);
+                let scale = Scale { ui, code };
+                change(&mut editor, Fonts::new().cell(scale));
+                let view = View {
+                    theme,
+                    scale,
+                    caret: true,
+                    bar: 170,
+                };
+                same(&editor, decor, &view, name);
+            }
+        }
+    }
+
+    #[test]
+    fn plain_text_is_drawn_as_before() {
+        let none = TextDecorations::default();
+        everywhere("простой", TEXT, &none, |_, _| {});
+        everywhere("дробный верх", TEXT, &none, |editor, _| {
+            editor.apply(Command::Scroll(2.37));
+        });
+        everywhere("сдвиг вбок", TEXT, &none, |editor, _| {
+            editor.apply(Command::Shift(5.3));
+        });
+        let long = format!("{}\n{}", "a漢\tслово ".repeat(60), "x".repeat(400));
+        everywhere("далеко вбок", &long, &none, |editor, _| {
+            editor.apply(Command::Shift(150.6));
+        });
+        everywhere(
+            "номера шире",
+            &"строка\n".repeat(1200),
+            &none,
+            |editor, _| {
+                editor.apply(Command::Scroll(1100.5));
+            },
+        );
+    }
+
+    #[test]
+    fn wrapped_text_is_drawn_as_before() {
+        everywhere("перенос", TEXT, &decor(), |editor, cell| {
+            editor.apply(Command::Wrap((400.0 / cell) as usize));
+            let carets = vec![(at(14, 20), at(14, 70)), (at(1, 2), at(3, 5))];
+            editor.apply(Command::Carets(carets));
+            editor.apply(Command::Scroll(3.5));
+        });
+    }
+
+    #[test]
+    fn selections_and_carets_are_drawn_as_before() {
+        let none = TextDecorations::default();
+        everywhere("выделение", TEXT, &none, |editor, _| {
+            editor.apply(Command::Carets(vec![
+                (at(0, 3), at(0, 7)),
+                (at(1, 6), at(4, 0)),
+                (at(6, 2), at(6, 2)),
+            ]));
+        });
+    }
+
+    #[test]
+    fn decorated_text_is_drawn_as_before() {
+        everywhere("оформление", TEXT, &decor(), |_, _| {});
+        everywhere("свёртка", TEXT, &decor(), |editor, _| {
+            editor.apply(Command::Fold(0, 2));
+            editor.apply(Command::Fold(11, 13));
+        });
+        let note = TextDecorations {
+            note: Some((0, "подпись свёрнутой строки".into())),
+            ..decor()
+        };
+        everywhere(
+            "подпись у свёрнутого",
+            TEXT,
+            &note,
+            |editor, _| {
+                editor.apply(Command::Fold(0, 2));
+            },
+        );
+        everywhere("подсказки", TEXT, &decor(), |editor, _| {
+            let inlay = |line, column, label: &str| Inlay {
+                at: at(line, column),
+                label: label.into(),
+            };
+            editor.apply(Command::Inlays(vec![
+                inlay(1, 8, "name:"),
+                inlay(3, 5, "w:"),
+                inlay(12, 4, "value:"),
+                inlay(12, 12, "n:"),
+            ]));
+            editor.apply(Command::Place {
+                cursor: at(12, 12),
+                select: false,
+            });
+        });
+    }
+
+    #[test]
+    fn rendered_doc_is_drawn_as_before() {
+        for (ui, code) in [(1.0, 1.0), (1.5, 1.0), (2.0, 1.2)] {
+            let (decor, mut editor, fonts) = (decor(), editor(TEXT), Fonts::new());
+            let (scale, block) = (Scale { ui, code }, &decor.docs[0]);
+            let rows = doc::rows(&editor, block, SIZE.0, (scale, &fonts));
+            let mut painter = Painter::new();
+            painter.set_code_zoom(code);
+            assert_eq!(rows, painter.doc_rows(&editor, block, SIZE.0, ui));
+            let (head, last) = (block.head, block.last);
+            editor.apply(Command::Tall { head, last, rows });
+            for top in [0.0, 2.4, 4.0] {
+                editor.apply(Command::Scroll(top));
+                let view = View {
+                    theme: Theme::DARK,
+                    scale,
+                    caret: false,
+                    bar: 0,
+                };
+                same(&editor, &decor, &view, "докблок");
+            }
+        }
+    }
+}
