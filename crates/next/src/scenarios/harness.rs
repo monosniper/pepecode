@@ -12,11 +12,12 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_lib::config::settings::Settings;
 use pepe_ui::draw::Display;
 
 use super::probes::WitnessMsg;
 use crate::{
-    config::view::Language,
+    config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
     exec::{
         At, Exec, Part, Stored,
@@ -33,7 +34,7 @@ use crate::{
     popup::view::Dialog,
     texts::{
         msg::{How, TextsMsg},
-        view::Text,
+        view::{Text, Viewport},
     },
     world::{DiskStamp, Note, ServerReply, ServerSignal, Watched, World},
 };
@@ -282,8 +283,14 @@ fn window(width: f64, height: f64) -> WindowView {
 /// Строки списка: прямоугольник и текст.
 pub fn lines(list: &Display) -> Vec<(Rect, String)> {
     let texts = list.texts().into_iter();
+    // Номер строки рисуется тем же начертанием, что и код, но приглушённым или цветом курсора.
+    let numbers = [
+        pepe_ui::draw::USUAL.theme.dim,
+        pepe_ui::draw::USUAL.theme.accent,
+    ];
 
     texts
+        .filter(|it| !numbers.contains(&it.color) || !it.text.chars().all(|it| it.is_ascii_digit()))
         .map(|it| {
             let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), LINE);
 
@@ -434,6 +441,14 @@ impl Harness {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.world.dir.join(name)
+    }
+
+    /// Настройки по умолчанию с правкой `change`.
+    pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = Box::new(Settings::default());
+        change(&mut settings);
+        self.exec.send(ConfigMsg::Settings(settings));
+        self.settle();
     }
 
     /// Размер окна.
@@ -595,9 +610,15 @@ impl Harness {
 
         let seen = self.exec.seen();
         let width = f64::from(seen.fonts().cell(seen.look().scale));
+        let left = match &area.area {
+            AreaId::Text(path) => seen
+                .see::<Viewport>(path)
+                .map_or(0.0, |it| it.grid.gutter.into()),
+            _ => 0.0,
+        };
 
         Point {
-            x: place.x + (cell as f64 + 0.5) * width,
+            x: place.x + left + (cell as f64 + 0.25) * width,
             y: place.y + (row as f64 + 0.5) * LINE,
         }
     }

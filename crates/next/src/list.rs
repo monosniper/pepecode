@@ -75,12 +75,14 @@ macro_rules! families {
             Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
             Style: style = crate::config::view::Style;
+            Wraps: wraps = crate::config::view::Wraps;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Text: text = crate::texts::view::Text;
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
+            Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;

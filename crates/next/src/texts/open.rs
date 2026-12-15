@@ -6,11 +6,12 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use super::{
     Texts,
+    grid::Sheet,
     journal::Chain,
-    view::{Caret, CaretView, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView},
+    view::{Caret, CaretView, Journal, JournalView, Text, TextView, Viewport, ViewportView},
 };
 use crate::{
-    config::view::Languages,
+    config::view::{Languages, Wraps},
     disk::msg::DiskMsg,
     exec::{
         Cx, Reader, Seen, View,
@@ -171,41 +172,29 @@ impl Open {
         self.editor.top() + self.glide.map_or(0.0, |glide| glide.left(now))
     }
 
-    /// Ряд экрана `row`.
-    fn row(&self, row: usize) -> Row {
-        let line = self.editor.line_at(row);
-        let breaks = self.editor.breaks(line);
-        let piece = (row - self.editor.row_of(line)).min(breaks.len());
-        let start = piece.checked_sub(1).map_or(0, |at| breaks[at]);
-        let end = breaks.get(piece).copied();
-
-        Row {
-            line,
-            start,
-            end: end.unwrap_or_else(|| self.editor.buffer().line_len(line)),
-        }
-    }
-
-    /// Ряды области высотой `height` с рядом `top` вверху.
-    pub(super) fn rows(&self, top: f64, height: f64, line: usize) -> impl Iterator<Item = Row> {
-        let first = top.floor() as usize;
-        let last = (top + height / line as f64).ceil() as usize;
-
-        (first..last.min(self.editor.rows())).map(|row| self.row(row))
-    }
-
-    /// Место текста под точкой `at` области `place` в `now`.
+    /// Граница символов под точкой `at` области `place` в `now`.
     pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
-        let look = seen.look();
-        let cell = f64::from(seen.fonts().cell(look.scale));
-        let row = self.drawn(now) + (at.y - place.y) / look.line() as f64;
-        let row = self.row((row.max(0.0) as usize).min(self.editor.rows() - 1));
-        let cell = ((at.x - place.x) / cell + self.editor.left()).max(0.0) as usize;
+        self.sheet(place, seen).boundary(at, place, self.drawn(now))
+    }
 
-        Cursor {
-            line: row.line,
-            column: (row.start + cell).min(row.end),
+    /// Символ под точкой `at` области `place` в `now`.
+    pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+        self.sheet(place, seen).sign(at, place, self.drawn(now))
+    }
+
+    /// Ширина переноса в области `place`: ячейка справа остаётся курсору в конце ряда; ноль -
+    /// строки не переносятся.
+    pub(super) fn columns(&self, place: Rect, seen: &Seen) -> usize {
+        match seen.see::<Wraps>(&()) {
+            Some(true) => (self.sheet(place, seen).grid.columns(place.width) - 1).max(1),
+            _ => 0,
         }
+    }
+
+    pub(super) fn sheet<'a>(&'a self, place: Rect, seen: &Seen<'a>) -> Sheet<'a> {
+        let width = place.area().width;
+
+        Sheet::new(&self.editor, (seen.look(), seen.fonts()), width)
     }
 }
 
@@ -231,15 +220,17 @@ impl View<Text> for Open {
 impl View<Viewport> for Open {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewportView {
         let place = seen.place(&text_area(path.clone()));
-        let height = place.map_or(0.0, |(_, place)| place.rect.height);
+        let area = place
+            .map_or(Rect::default(), |(_, place)| place.rect)
+            .area();
+        let sheet = Sheet::new(&self.editor, (seen.look(), seen.fonts()), area.width);
 
         ViewportView {
             top: self.editor.top(),
             left: self.editor.left(),
             glide: self.glide,
-            rows: self
-                .rows(self.editor.top(), height, seen.look().line())
-                .collect(),
+            rows: sheet.rows(self.editor.top(), area.height),
+            grid: sheet.grid,
         }
     }
 }

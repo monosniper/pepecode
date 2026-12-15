@@ -53,6 +53,15 @@ impl Key for Style {
     type Value = Arc<Look>;
 }
 
+/// Переносятся ли строки текстов по ширине.
+pub struct Wraps;
+
+impl Key for Wraps {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = bool;
+}
+
 pub struct Languages;
 
 impl Key for Languages {

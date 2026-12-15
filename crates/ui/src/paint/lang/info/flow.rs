@@ -16,19 +16,19 @@ pub(super) struct CodeLine {
 
 /// Цвета описания: обычный и полужирный текст, подложка кода в строке.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::paint) struct InfoColors {
-    pub(in crate::paint) plain: u32,
-    pub(in crate::paint) strong: u32,
-    pub(in crate::paint) fill: u32,
+pub(crate) struct InfoColors {
+    pub(crate) plain: u32,
+    pub(crate) strong: u32,
+    pub(crate) fill: u32,
 }
 
 /// Кусок строки описания: текст, вид, начертание и левый край от начала строки.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::paint) struct Piece {
-    pub(in crate::paint) text: String,
-    pub(in crate::paint) look: Look,
-    pub(in crate::paint) face: Face,
-    pub(in crate::paint) x: f32,
+pub(crate) struct Piece {
+    pub(crate) text: String,
+    pub(crate) look: Look,
+    pub(crate) face: Face,
+    pub(crate) x: f32,
 }
 
 /// Строки блока описания, набираемые по словам: левый край и правая граница набора.
@@ -65,7 +65,39 @@ impl WrapMargins {
     }
 }
 
+/// Ширина текста начертанием при масштабе.
+type Width<'a> = &'a mut dyn FnMut(Face, &str, f32) -> f32;
+
+/// Набор описаний по мерке текста.
+pub(crate) struct Setter<'a>(pub(crate) Width<'a>);
+
 impl Painter {
+    pub(super) fn wrap_measured(
+        &mut self,
+        face: Face,
+        text: &str,
+        room: f32,
+        scale: f32,
+    ) -> Vec<String> {
+        Setter(&mut |face, text, scale| self.measure(face, text, scale))
+            .wrap_measured(face, text, room, scale)
+    }
+
+    pub(super) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
+        Setter(&mut |face, text, scale| self.measure(face, text, scale)).wrap_code(row, room, scale)
+    }
+
+    pub(crate) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
+        Setter(&mut |face, text, scale| self.measure(face, text, scale))
+            .lay_doc(source, room, scale)
+    }
+}
+
+impl Setter<'_> {
+    fn measure(&mut self, face: Face, text: &str, scale: f32) -> f32 {
+        (self.0)(face, text, scale)
+    }
+
     /// Переносит `text` начертанием `face` по словам на строки не шире `room`: ширины слов
     /// измерены; слово шире строки переносится по символам.
     pub(super) fn wrap_measured(
@@ -272,7 +304,7 @@ impl Painter {
     /// строки таблицы - первая ячейка колонкой по самой широкой в таблице, остальные правее
     /// неё; слова по измеренной ширине, слово шире строки - по знакам. Строка заголовка
     /// таблицы без текста пропускается.
-    pub(in crate::paint) fn lay_blocks(
+    pub(crate) fn lay_blocks(
         &mut self,
         source: &str,
         room: f32,
@@ -362,12 +394,7 @@ impl Painter {
 
     /// Раскладывает описание `source` (Markdown) на строки не шире `room`: блоки через
     /// пустую строку, пункты списка и строки таблицы подряд.
-    pub(in crate::paint) fn lay_doc(
-        &mut self,
-        source: &str,
-        room: f32,
-        scale: f32,
-    ) -> Vec<Vec<Piece>> {
+    pub(crate) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
         let mut lines: Vec<Vec<Piece>> = Vec::new();
         let mut was_tight = false;
         for (kind, block) in self.lay_blocks(source, room, scale, CARD) {

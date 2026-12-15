@@ -255,6 +255,7 @@ fn targets_of_one_area_get_leave_and_enter() {
 fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
     let long = "слово ".repeat(10);
     both(&[("a.rs", &long), ("b.rs", &long)], |h| {
+        h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
         let rows = |h: &Harness, name: &str| {

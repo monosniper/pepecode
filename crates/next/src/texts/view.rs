@@ -1,14 +1,15 @@
 //! Опубликованное о тексте: снимок, видимое, курсор, журнал правок.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Change, Cursor, Snapshot};
+use pepe_ui::draw::{Line, TextDecorations};
 
 use super::journal::Chain;
 use crate::{
     config::view::Language,
     exec::{
-        Key, One, Reader,
+        Key, Many, One, Part, Reader, Seen,
         view::{Glide, Point},
     },
     panes::view::text_area,
@@ -59,11 +60,48 @@ impl PartialEq for TextView {
 }
 
 /// Ряд экрана: строка и символы от начала до конца.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub line: usize,
+    /// Который это ряд строки.
+    pub piece: usize,
     pub start: usize,
     pub end: usize,
+    /// Последний ли это ряд строки.
+    pub last: bool,
+    /// Верх от верха области текста.
+    pub top: i32,
+    /// Отступ продолжения перенесённой строки.
+    pub lead: f32,
+    /// Разложенные символы строки: от `from` до `to`.
+    pub from: usize,
+    pub to: usize,
+    /// Место символа `from` от начала ряда.
+    pub before: f32,
+    pub laid: Arc<Line>,
+}
+
+impl Row {
+    /// Граница символа `column` от начала ряда; для символа вне окна - ближайший край окна.
+    pub fn stop(&self, column: usize) -> f32 {
+        let stops = self.laid.stops();
+        let within = column.saturating_sub(self.from).min(stops.len() - 1);
+
+        self.before + stops[within]
+    }
+}
+
+/// Колонки области текста.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grid {
+    /// Ширина символа.
+    pub cell: f32,
+    /// Левый край текста: ширина колонок номеров и знаков.
+    pub gutter: f32,
+    /// Сдвиг текста влево в целых точках.
+    pub shift: f32,
+    /// Высота ряда.
+    pub line: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,18 +109,24 @@ pub struct ViewportView {
     /// Верх в рядах; нарисован - с добавкой доезда.
     pub top: f64,
     pub left: f64,
+    pub grid: Grid,
     pub glide: Option<Glide>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
 }
 
 impl ViewportView {
-    /// Номер видимого ряда и колонка в нём у места текста.
-    pub fn find(&self, (line, column): (usize, usize)) -> Option<(usize, usize)> {
-        let has = |row: &Row| row.line == line && (row.start..=row.end).contains(&column);
-        let at = self.rows.iter().position(has)?;
+    /// Левый верхний угол символа от угла области текста; `None` - его не видно.
+    pub fn find(&self, (line, column): (usize, usize)) -> Option<Point> {
+        let ends = |row: &Row| column < row.end || row.last && column == row.end;
+        let has = |row: &&Row| row.line == line && row.start <= column && ends(row);
+        let row = self.rows.iter().find(has)?;
+        let Grid { gutter, shift, .. } = self.grid;
 
-        Some((at, column - self.rows[at].start))
+        Some(Point {
+            x: (gutter + row.lead - shift + row.stop(column)).into(),
+            y: row.top.into(),
+        })
     }
 }
 
@@ -94,13 +138,11 @@ pub fn beneath(
 ) -> Option<(Point, Option<Glide>)> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
-    let (row, column) = view.find(at)?;
-    let look = seen.look();
-    let (cell, line) = (f64::from(seen.fonts().cell(look.scale)), look.line() as f64);
-    let down = row as f64 + 1.0 - view.top.fract();
+    let spot = view.find(at)?;
+    let line = view.grid.line as f64;
     let point = Point {
-        x: place.rect.x + (column as f64 - view.left) * cell,
-        y: place.rect.y + down * line,
+        x: place.rect.x + spot.x,
+        y: place.rect.y + spot.y + line,
     };
     let slide = |glide: Glide| Glide {
         shift: -glide.shift * line,
@@ -130,6 +172,24 @@ impl JournalView {
     pub fn remembered(&self) -> usize {
         self.0.remembered()
     }
+}
+
+/// Оформление текста `PathBuf` от владельца `Part`: подсветка, замечания, найденное, знаки, подпись
+/// строки. `Texts` рисует опубликованное всеми и не знает, чьё оно.
+pub struct Decor;
+
+impl Key for Decor {
+    type Pub = Many;
+    type Id = (Part, PathBuf);
+    type Value = TextDecorations;
+}
+
+/// Всё оформление текста `path`.
+pub(super) fn decor(path: &PathBuf, seen: &Seen) -> TextDecorations {
+    let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
+
+    own.filter_map(|id| seen.see::<Decor>(id))
+        .fold(TextDecorations::default(), TextDecorations::or)
 }
 
 pub struct Text;

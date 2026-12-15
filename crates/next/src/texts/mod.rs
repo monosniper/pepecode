@@ -1,5 +1,6 @@
 //! Открытые тексты: правки, курсор, перенос, прокрутка.
 
+mod grid;
 mod journal;
 pub mod msg;
 mod open;
@@ -31,7 +32,8 @@ use crate::{
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Open};
-use view::{Caret, Journal, Text, Viewport};
+use paint::Pane;
+use view::{Caret, Journal, Text, Viewport, decor};
 
 const GLIDE_DEADLINE: &str = "доезд прокрутки";
 
@@ -101,12 +103,11 @@ impl Texts {
         let Some(place) = Self::place(path, cx) else {
             return;
         };
-        let width = (place.width / f64::from(cx.fonts().cell(cx.look().scale))).floor() as usize;
-        if self
-            .open
-            .get(path)
-            .is_some_and(|open| open.editor().wrap_width() != width)
-        {
+        let Some(open) = self.open.get(path) else {
+            return;
+        };
+        let width = open.columns(place, &cx.seen());
+        if open.editor().wrap_width() != width {
             self.run(path, Command::Wrap(width), cx);
         }
     }
@@ -117,11 +118,15 @@ impl Texts {
         if command.changes_text() && held(cx) {
             return;
         }
-        let page = Self::page(path, cx);
+        let (page, place) = (Self::page(path, cx), Self::place(path, cx));
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
             open.stop(cx.now);
             open.apply(command);
+            // Ширина колонки номеров - от числа строк.
+            if let Some(place) = place {
+                open.apply(Command::Wrap(open.columns(place, &cx.seen())));
+            }
             open.reveal(page);
             open.temporary &= open.editor().buffer().revision() == before;
         }
@@ -281,7 +286,13 @@ impl Texts {
 
 impl Component for Texts {
     const PART: Part = Part::Texts;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Place, Family::Writing];
+    const WATCHES: &'static [Family] = &[
+        Family::Project,
+        Family::Place,
+        Family::Style,
+        Family::Wraps,
+        Family::Writing,
+    ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
 
@@ -353,6 +364,12 @@ impl Component for Texts {
                 self.lay(path, cx);
                 self.unpeek(path, cx);
             }
+            KeyRef::Style(()) | KeyRef::Wraps(()) => {
+                let paths: Vec<PathBuf> = self.open.iter().map(|(path, _)| path.clone()).collect();
+                for path in &paths {
+                    self.lay(path, cx);
+                }
+            }
             KeyRef::Writing(path) => self.save_again(path, cx),
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
@@ -403,7 +420,9 @@ impl Component for Texts {
                 }
             }
             Input::Moved { at } => {
-                let at = self.open.get(path).and_then(|open| locate(open, at, cx));
+                let at = self.open.get(path).and_then(|open| {
+                    Some(open.sign(at, Self::place(path, cx)?, cx.now, &cx.seen()))
+                });
                 let at = at.map(|at| (path.clone(), (at.line, at.column)));
                 cx.emit(TextsEvent::Pointed(at));
             }
@@ -432,7 +451,7 @@ impl Component for Texts {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        _: &Look,
         seen: &Seen,
         out: &mut Display,
     ) {
@@ -440,7 +459,13 @@ impl Component for Texts {
             return;
         };
         if let Some(open) = self.open.get(path) {
-            open.paint(rect, now, look, seen, out);
+            let pane = Pane {
+                sheet: open.sheet(rect, seen),
+                decor: &decor(path, seen),
+                top: open.drawn(now),
+                caret: true,
+            };
+            pane.paint(rect.area(), out);
         }
     }
 

@@ -9,15 +9,15 @@ use pepe_core::{Cursor, Editor};
 
 use crate::{picture::Picture, syntax::Colors, theme::Theme};
 
-mod chrome;
+pub(crate) mod chrome;
 mod code_zoom;
 #[cfg(any(test, feature = "drawn"))]
 pub mod drawn;
-mod editor;
+pub(crate) mod editor;
 mod files;
 pub(crate) mod glyphs;
 pub(crate) mod kit;
-mod lang;
+pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
 mod search;
@@ -96,14 +96,14 @@ const LINE_HEIGHT: f32 = 20.0;
 /// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
 /// статуса (`size-statusbar`), ряд вкладок и подвал панели (`size-head`).
 const ROW: f32 = 24.0;
-const STATUS: f32 = 24.0;
+pub(crate) const STATUS: f32 = 24.0;
 const HEAD: f32 = 36.0;
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
 /// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
-const FILL_HOVER: u32 = 0x0d;
-const FILL_SELECTED: u32 = 0x1c;
-const FILL_ACTIVE: u32 = 0x29;
+pub const FILL_HOVER: u32 = 0x0d;
+pub const FILL_SELECTED: u32 = 0x1c;
+pub const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
 fn on_frame(theme: &Theme, alpha: u32) -> u32 {
@@ -233,18 +233,18 @@ impl Face {
 const TAB_WIDTH: u16 = pepe_core::TAB_WIDTH as u16;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
-const CURSOR_WIDTH: f32 = 2.0;
+pub const CURSOR_WIDTH: f32 = 2.0;
 /// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
 const INLINE: f32 = 20.0;
 const FIELD_PAD: f32 = 6.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Меньше стольких символов места - подпись строки не рисуется.
-const NOTE_MIN: f32 = 12.0;
+pub const NOTE_MIN: f32 = 12.0;
 
 /// Оформление текста файла по его состоянию: цвета подсветки, вхождения поиска, знаки свёртки
 /// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TextDecorations {
     pub tints: Option<Arc<Colors>>,
     /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
@@ -270,6 +270,57 @@ pub struct TextDecorations {
     /// Докблоки, которые показываются оформленными, по порядку: у первой строки каждого знак
     /// переключения вида, а свёрнутый высокой строкой рисуется оформленным.
     pub docs: Arc<Vec<DocBlock>>,
+}
+
+impl TextDecorations {
+    /// Своё и чужое вместе: по каждому виду оформления - своё, если оно есть.
+    pub fn or(self, other: &TextDecorations) -> Self {
+        fn list<T>(own: Arc<Vec<T>>, other: &Arc<Vec<T>>) -> Arc<Vec<T>> {
+            match own.is_empty() {
+                true => Arc::clone(other),
+                false => own,
+            }
+        }
+
+        TextDecorations {
+            tints: self.tints.or_else(|| other.tints.clone()),
+            tokens: self.tokens.or_else(|| other.tokens.clone()),
+            marks: list(self.marks, &other.marks),
+            foldable: list(self.foldable, &other.foldable),
+            contracts: list(self.contracts, &other.contracts),
+            method_signs: list(self.method_signs, &other.method_signs),
+            link: self.link.or(other.link),
+            problems: list(self.problems, &other.problems),
+            starts: list(self.starts, &other.starts),
+            note: self.note.or_else(|| other.note.clone()),
+            changed: list(self.changed, &other.changed),
+            docs: list(self.docs, &other.docs),
+        }
+    }
+}
+
+/// Большое сравнивается по адресу: тот же список - то же оформление.
+impl PartialEq for TextDecorations {
+    fn eq(&self, other: &Self) -> bool {
+        fn same<T: ?Sized>(own: &Option<Arc<T>>, other: &Option<Arc<T>>) -> bool {
+            match (own, other) {
+                (Some(own), Some(other)) => Arc::ptr_eq(own, other),
+                (own, other) => own.is_none() && other.is_none(),
+            }
+        }
+
+        same(&self.tints, &other.tints)
+            && same(&self.tokens, &other.tokens)
+            && Arc::ptr_eq(&self.marks, &other.marks)
+            && Arc::ptr_eq(&self.foldable, &other.foldable)
+            && Arc::ptr_eq(&self.contracts, &other.contracts)
+            && Arc::ptr_eq(&self.method_signs, &other.method_signs)
+            && Arc::ptr_eq(&self.problems, &other.problems)
+            && Arc::ptr_eq(&self.starts, &other.starts)
+            && Arc::ptr_eq(&self.changed, &other.changed)
+            && Arc::ptr_eq(&self.docs, &other.docs)
+            && (self.link, &self.note) == (other.link, &other.note)
+    }
 }
 
 /// Строка, с которой начинаются замечания: среди них есть ошибка, их тексты через точку.

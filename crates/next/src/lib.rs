@@ -17,4 +17,5 @@ mod scenarios;
 pub mod search;
 pub mod servers;
 pub mod texts;
+pub mod widget;
 pub mod world;

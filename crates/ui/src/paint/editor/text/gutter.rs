@@ -9,11 +9,11 @@ use crate::paint::{
 /// Колонки слева от текста при масштабе 1: номера (не уже `NUMBERS`, номер прижат к правому
 /// краю с отступом), знак реализаций, git-полоса, знак свёртки, отступ текста.
 const NUMBERS: f32 = 44.0;
-const NUMBER_PAD: f32 = 2.0;
-pub(in crate::paint) const MARK: f32 = 18.0;
-pub(in crate::paint) const GIT: f32 = 8.0;
-pub(in crate::paint) const FOLD: f32 = 14.0;
-pub(in crate::paint) const TEXT_PAD: f32 = 6.0;
+pub const NUMBER_PAD: f32 = 2.0;
+pub const MARK: f32 = 18.0;
+pub const GIT: f32 = 8.0;
+pub const FOLD: f32 = 14.0;
+pub const TEXT_PAD: f32 = 6.0;
 
 /// Знак у метода: вверх - к методу родителя (интерфейса или класса), вниз - к наследникам,
 /// которые его переопределяют; синий - есть наследование классов, зелёный - только
@@ -41,12 +41,12 @@ fn numbers(digits: usize, scale: f32, cell: f32) -> f32 {
 }
 
 /// Левый край текста: ширина колонок номеров и знаков.
-pub(in crate::paint) fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
+pub fn gutter_width(digits: usize, scale: f32, cell: f32) -> f32 {
     numbers(digits, scale, cell) + (MARK + GIT + FOLD + TEXT_PAD) * scale
 }
 
 /// Число цифр в номерах строк редактора.
-pub(in crate::paint) fn digits(editor: &Editor) -> usize {
+pub fn digits(editor: &Editor) -> usize {
     editor.buffer().line_count().ilog10() as usize + 1
 }
 
@@ -54,7 +54,7 @@ pub(in crate::paint) fn digits(editor: &Editor) -> usize {
 /// (у строки курсора - цветом `accent`, слева черта), знак перехода между интерфейсом и
 /// реализацией и знак свёртки (вниз - развёрнуто, вправо - свёрнуто); `lit` - знак строки под
 /// указателем. У рядов продолжения перенесённой строки номера и знаков нет.
-pub(in crate::paint) fn margin(
+pub(crate) fn margin(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     at: &VisibleRow,
@@ -161,7 +161,7 @@ impl Painter {
     }
 
     /// Левый край текста, при котором разложены строки.
-    pub(in crate::paint) fn laid_gutter(&self) -> f32 {
+    pub(crate) fn laid_gutter(&self) -> f32 {
         let (_, scale, digits, cell) = self.rows_for;
 
         gutter_width(digits, scale, cell)
