@@ -501,6 +501,11 @@ fn search_line_is_edited_as_a_field() {
         h.exec.release(cell(h, 4.0), Button::Left);
         assert_eq!(typed(h).selection, Some((1, 4)));
         h.pass(std::time::Duration::from_secs(1));
+        // Подряд, но в разных местах - не двойное.
+        h.tap(cell(h, 1.0), Button::Left, 1);
+        h.tap(cell(h, 4.0), Button::Left, 1);
+        assert_eq!((typed(h).caret, typed(h).selection), (Some(4), None));
+        h.pass(std::time::Duration::from_secs(1));
         h.tap(cell(h, 3.0), Button::Left, 2);
         assert_eq!(typed(h).selection, Some((2, 5)));
         h.key("Delete");

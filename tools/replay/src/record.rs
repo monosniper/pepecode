@@ -48,6 +48,8 @@
 //! диск перенести a.txt b.txt
 //! фокус нет                    `фокус есть`
 //! закрыть                      закрыть окно
+//! окошко в-корзину             окошко-вопрос main с этим именем; прежнее исчезает вместе с `Popup`
+//! меню места                   меню с данными main с этим именем, так же
 //! упал тексты                  часть редактора упала и сброшена; имена сводит обвязка
 //! кадр имя                     точки и список нарисованного в итог
 //! ```
@@ -157,6 +159,8 @@ pub enum Step {
     Focus(bool),
     Close,
     Fall(String),
+    Window(String),
+    Menu(String),
     Frame(String),
 }
 
@@ -338,6 +342,8 @@ fn step(line: &Line) -> Result<Step, String> {
         "фокус" if rest == "есть" => Step::Focus(true),
         "фокус" if rest == "нет" => Step::Focus(false),
         "закрыть" if rest.is_empty() => Step::Close,
+        "окошко" if !rest.is_empty() => Step::Window(rest.to_owned()),
+        "меню" if !rest.is_empty() => Step::Menu(rest.to_owned()),
         "упал" if !rest.is_empty() => Step::Fall(rest.to_owned()),
         "кадр" if !rest.is_empty() && !rest.contains(['/', ' ', '.']) => {
             Step::Frame(rest.to_owned())

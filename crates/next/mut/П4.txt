@@ -46,7 +46,7 @@
 
 # 4.9 порога начала нет
 @ exec/input/pointer.rs
--held.moved |= held.grab == Grab::Hold || path > far;
+-held.moved |= held.grab != Grab::Carry || path > far;
 +held.moved |= path >= 0.0 * far;
 
 # 4.10 порог не растёт с масштабом

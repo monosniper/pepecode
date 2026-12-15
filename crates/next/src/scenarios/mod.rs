@@ -20,3 +20,4 @@ mod rules;
 mod scroll;
 mod status;
 mod typing;
+mod windows;

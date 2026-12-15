@@ -213,8 +213,10 @@ mod tests {
         field.cut_out();
         assert_eq!(field.text(), " два");
         // Пока писали в буфер, выделение сняли: стирать нечего.
+        key(&mut field, "End");
         field.cut_out();
         assert_eq!(field.text(), " два");
+        key(&mut field, "Home");
         assert_eq!(field.act(Act::EditPaste), Outcome::Paste);
         field.paste("  пять \nшесть\n");
         assert_eq!(field.text(), "пять два");

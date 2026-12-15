@@ -15,7 +15,11 @@ use pepe_replay::{
 use pepe_ui::paint::{FontBase, Status, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{Harness, mods};
+use super::{
+    harness::{Harness, mods},
+    probes::WitnessMsg,
+    windows,
+};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
@@ -26,6 +30,7 @@ use crate::{
         work::{Lane, Taken},
     },
     panes::view::{Shown, text_area},
+    popup::msg::Ask,
     status::view::STATUS,
     texts::view::{Caret, Text},
 };
@@ -467,6 +472,17 @@ impl Player {
                 self.harness.exec.window(WindowView { focused, ..window });
             }
             Step::Close => h.exec.close_requested(),
+            Step::Window(name) => {
+                h.exec.fell(Part::Popup);
+                let question = windows::window(name, &h.path(""));
+                h.exec
+                    .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
+            }
+            Step::Menu(name) => {
+                h.exec.fell(Part::Popup);
+                let listing = windows::listing(name, &h.path(""));
+                h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
+            }
             Step::Fall(name) => h.exec.fell(part(name)),
             Step::Work(Some(_)) | Step::Lost(_) | Step::Replies | Step::Said(_) => {
                 panic!("шаг исполнить нечем: {step:?}")

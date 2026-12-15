@@ -179,6 +179,7 @@
 
 # 6.30 не последний ответ снимает вопрос
 @ exec/mod.rs
+             Step::Updated { id, msg } => {
 -                if self.works.asking(id) {
 +                if self.works.answered(id) {
 
@@ -214,8 +215,9 @@
 
 # 6.37 флажок снят - файл всё равно пишется
 @ guard/mod.rs
--        let on = |known: &u64| self.rows.iter().zip(checks).any(|(row, &on)| on && row == known);
-+        let on = |known: &u64| self.rows.iter().zip(checks).any(|(row, _)| row == known);
+                 .zip(checks)
+-                .any(|(row, &on)| on && row == known)
++                .any(|(row, _)| row == known)
 
 # 6.38 поле: Shift не выделяет
 @ widget/field.rs
@@ -229,8 +231,9 @@
 
 # 6.40 поле: вставляются все строки
 @ widget/field.rs
--        self.0.insert(text.lines().next().unwrap_or_default().trim());
-+        self.0.insert(text.trim());
+         self.0
+-            .insert(text.lines().next().unwrap_or_default().trim());
++            .insert(text.trim());
 
 # 6.41 список: строк меньше, а верх прежний
 @ widget/list.rs
