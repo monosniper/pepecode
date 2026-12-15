@@ -391,6 +391,9 @@ fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
         // Колесо листает, выбора не двигая, и нажимается то, что нарисовано.
         let over = h.label(&MENU, "строка 5");
         h.wheel(over, 2.0);
+        h.wait(40);
+        let way = over.y - h.label(&MENU, "строка 9").y + 4.0 * 24.0;
+        assert!(way > 10.0 && way < 6.0 * 24.0 - 10.0, "едет: {way}");
         h.wait(2000);
         assert_eq!((menu(h).picked, menu(h).top), (15, 7.0));
         h.click_label(&MENU, "строка 8");

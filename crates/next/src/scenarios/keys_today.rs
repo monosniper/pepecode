@@ -197,6 +197,9 @@ const PAGES: &[K] = &[
     K::CaretPageDownSelect,
 ];
 
+/// Переключатели строки поиска: с Ctrl нажатие не о них.
+const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
+
 type Fields = BTreeMap<String, String>;
 
 /// Строит окно в состоянии; что в нём читает нажатие - контексты по порядку.
@@ -419,7 +422,13 @@ fn check(name: &str) {
             build(&mut h);
             let now = outcome(&mut h, stroke);
             let mut was = today.get(&*stroke.file_name()).cloned().unwrap_or_default();
-            let act = reads.iter().find_map(|chain| keys.find(stroke, chain));
+            let ctrl = stroke.mods.has(Mods::CTRL);
+            let read = |chain| {
+                let act = keys.find(stroke, chain);
+
+                act.filter(|act| !(ctrl && SWITCHES.contains(act)))
+            };
+            let act = reads.iter().find_map(|chain| read(chain));
             if act.is_some_and(|act| PAGES.contains(&act)) {
                 assert_eq!(was, Fields::new());
                 continue;

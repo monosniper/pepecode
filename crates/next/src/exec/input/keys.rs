@@ -50,7 +50,7 @@ fn strays(act: K, mods: Mods) -> bool {
     match act {
         K::CodeSizeReset | K::PaneLeft | K::PaneRight => shift,
         K::ViewWrap => ctrl || shift,
-        K::CaretSelectNext | K::CaretDropLast => ctrl,
+        K::CaretSelectNext | K::CaretDropLast | K::FindCase | K::FindWord | K::FindRegex => ctrl,
         _ => false,
     }
 }
