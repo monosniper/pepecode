@@ -32,6 +32,8 @@ pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
 pub use launch::Launch;
+#[cfg(test)]
+pub(crate) use window::title;
 pub use window::{Late, Then, run};
 
 use crate::exec::work::{Feed, Later, RequestId, SubId};

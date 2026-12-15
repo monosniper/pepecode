@@ -73,6 +73,7 @@ fn selection_is_dragged_until_the_button_is_up() {
         assert_eq!(h.exec.cursor(), Cursor::Text, "вид прежний");
         h.exec.pointer(to);
         h.exec.release(to, Button::Left);
+        assert_eq!(h.exec.cursor(), Cursor::Text);
         let whole = selected(h, "a.txt");
         assert_eq!(whole, Some((at(0, 2), at(1, 5))));
         h.exec.pointer(from);
@@ -221,6 +222,51 @@ fn text_rolls_sideways_to_the_end_of_the_longest_line() {
         h.wait(16);
         assert!(left(h) < end);
         h.exec.release(Point { x: area.x, y }, Button::Left);
+    });
+}
+
+/// Полоса прокрутки справа и знаки свёртки слева протяжке за край не мешают.
+#[test]
+fn text_rolls_sideways_under_the_bar_and_the_signs() {
+    let text = format!("{}\n", "ш".repeat(200)).repeat(100);
+    both(&[("a.txt", &text)], |h| {
+        h.open("a.txt", false);
+        let (path, area) = (h.path("a.txt"), place(h, "a.txt"));
+        let decor = TextDecorations {
+            foldable: Arc::new(vec![(0, 5)]),
+            ..TextDecorations::default()
+        };
+        h.exec.send(WitnessMsg::Decor(path, Box::new(decor)));
+        let left = |h: &Harness| h.see::<Viewport>(&h.path("a.txt")).unwrap().left;
+        h.exec.pointer(cell(h, "a.txt", 0, 2));
+        h.exec.press(cell(h, "a.txt", 0, 2), Button::Left);
+        let y = area.y + 5.0;
+        h.exec.pointer(Point {
+            x: area.x + area.width - 2.0,
+            y,
+        });
+        for _ in 0..250 {
+            h.wait(16);
+        }
+        assert!(left(h) > 40.0);
+        for x in 45..85 {
+            let before = left(h);
+            h.exec.pointer(Point {
+                x: area.x + f64::from(x),
+                y,
+            });
+            h.wait(16);
+            assert!(left(h) < before, "{x}");
+        }
+        // Отпущен над полосой: она под указателем.
+        let bar = Point {
+            x: area.x + area.width - 2.0,
+            y,
+        };
+        h.exec.pointer(bar);
+        assert_eq!(h.exec.cursor(), Cursor::Text);
+        h.exec.release(bar, Button::Left);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
     });
 }
 

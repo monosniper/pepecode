@@ -48,7 +48,7 @@ struct Desk<F> {
 }
 
 /// Заголовок окна проекта `root`.
-fn title(root: &Path) -> String {
+pub(crate) fn title(root: &Path) -> String {
     match root.file_name() {
         Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
         None => "PepeCode".into(),

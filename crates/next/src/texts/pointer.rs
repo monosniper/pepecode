@@ -154,6 +154,14 @@ impl Texts {
             return text;
         }
         let place = place.at(now);
+        // Пока выделение ведут, полоса и знаки под указателем ни при чём.
+        if seen.grabbed(&area) == Some(Source::Text) {
+            return Under {
+                cursor: Pointer::Text,
+                beyond: open.beyond(at, place, now, seen),
+                ..text
+            };
+        }
         let hand = |source| Under {
             source,
             cursor: Pointer::Pointer,
@@ -190,12 +198,10 @@ impl Texts {
             };
         }
         let spot = open.locate(at, place, now, seen);
-        let pulled = seen.grabbed(&area) == Some(Source::Text);
 
         Under {
             cursor: Pointer::Text,
             spot: (spot.line, spot.column),
-            beyond: pulled && open.beyond(at, place, now, seen),
             ..text
         }
     }

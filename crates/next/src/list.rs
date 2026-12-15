@@ -286,6 +286,15 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     (23, &[K::ProjectOpen]),
 ];
 
+/// Места, чьё нажатие ждёт своей задачи: её номер.
+pub(crate) fn later_place(source: Source) -> Option<u8> {
+    match source {
+        Source::Encoding => Some(13),
+        Source::Sign(_) => Some(17),
+        _ => None,
+    }
+}
+
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области, и у ждущих в `LATER`.
 pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {

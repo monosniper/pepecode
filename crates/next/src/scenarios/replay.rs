@@ -10,9 +10,9 @@ use pepe_lib::{
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, At, Field, Job, Shot, Step as Till},
+    What::{self, Field, Job, Shot, Step as Till},
 };
-use pepe_ui::paint::{FontBase, Status, drawn};
+use pepe_ui::paint::{FONT_SIZE, FontBase, Status, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -21,7 +21,7 @@ use super::{
     windows,
 };
 use crate::{
-    config::msg::ConfigMsg,
+    config::{msg::ConfigMsg, view::Style},
     exec::{
         Part, WindowOp,
         input::{Button, Mods},
@@ -52,14 +52,37 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Field("буфер"), "П11", "буфера обмена нет"),
-    (ALL, At("окно", "начало"), "П23", "заголовка окна нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
+    (
+        ALL,
+        Job("запись настроек"),
+        "П21",
+        "файл настроек не пишется",
+    ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
         "вкладки-две-панели",
         Till("начало"),
         "П12",
         "вкладки не тянутся, панели не делятся",
+    ),
+    (
+        "текст-правка",
+        Till("клавиша Ctrl+V"),
+        "П11",
+        "буфера обмена нет",
+    ),
+    (
+        "текст-свёртки",
+        Till("щелчок 860 118"),
+        "П12",
+        "вкладок нет",
+    ),
+    (
+        "текст-широкие-знаки",
+        Till("клавиша Alt+Z"),
+        "П11",
+        "переключателя переноса нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
     ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
@@ -82,6 +105,18 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
+    ),
+    (
+        "указатель-выделение",
+        Till("нажать 450 160 право"),
+        "П11",
+        "состава меню текста нет",
+    ),
+    (
+        "указатель-ползунок",
+        What::Place([210, 476, 310, 500]),
+        "П21",
+        "знака записи настроек нет",
     ),
     (
         "язык-markdown",
@@ -271,6 +306,7 @@ impl Player {
             maximized: false,
             focused: true,
         };
+        let title = crate::world::title(&root);
         let mut harness = Harness::of(root, window, false);
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
@@ -296,7 +332,7 @@ impl Player {
             held: Mods::NONE,
             at: None,
             size: (record.width as usize, record.height as usize),
-            asked: Vec::new(),
+            asked: vec![format!("заголовок {title:?}")],
         }
     }
 
@@ -319,6 +355,15 @@ impl Player {
 
     fn window(&self) -> WindowView {
         *self.harness.see::<Window>(&()).expect("окно")
+    }
+
+    /// Масштаб интерфейса и размер кода в пунктах; масштаба картинки нет.
+    fn sizes(&self) -> String {
+        let style = self.harness.see::<Style>(&()).expect("вид");
+        let zoom = style.scale.ui / self.window().scale as f32;
+        let code = (style.scale.code * zoom * FONT_SIZE * 10.0).round() / 10.0;
+
+        format!("{:?}", (zoom, code, None::<f32>))
     }
 
     fn go(&mut self, at: (f64, f64)) -> Point {
@@ -581,6 +626,7 @@ impl Player {
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
+        seen.push(("масштаб".into(), self.sizes()));
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));
