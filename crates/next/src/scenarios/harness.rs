@@ -12,8 +12,11 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::config::settings::Settings;
-use pepe_ui::draw::Display;
+use pepe_lib::{
+    config::settings::Settings,
+    keymap::pressed::{Pressed, press},
+};
+use pepe_ui::{draw::Display, keys::Mods};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
@@ -23,7 +26,7 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::{Button, KeyName, Stroke},
+        input::Button,
         view::{
             AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
             WindowView,
@@ -319,6 +322,26 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
+/// Кнопка закрытия окна в списке действий.
+pub const CLOSE: &str = "закрыть";
+
+/// Нажатие по имени: знак набирается, остальное - сочетание на раскладке US.
+pub fn pressed(name: &str) -> Pressed {
+    match name.chars().count() {
+        1 => press::text(name),
+        _ => press::pressed(name),
+    }
+}
+
+/// Модификаторы по именам через плюс.
+pub fn mods(names: &str) -> Mods {
+    let held = Mods::NAMES
+        .iter()
+        .filter(|(_, name)| names.split('+').any(|it| it == *name));
+
+    held.fold(Mods::NONE, |all, (one, _)| all.with(*one))
+}
+
 /// Точка области: ряд и ячейка.
 pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
     let place = crate::exec::place_of(exec, area).unwrap();
@@ -578,7 +601,7 @@ impl Harness {
 
     /// Файл открыт строкой "открыть файл".
     pub fn open_typed(&mut self, name: &str) {
-        self.key("Ctrl+O");
+        self.key("Ctrl+Shift+N");
         for letter in name.chars() {
             self.key(&letter.to_string());
         }
@@ -606,32 +629,19 @@ impl Harness {
 
     /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
     pub fn key(&mut self, name: &str) {
-        let (mut stroke, mut rest) = (Stroke::default(), name);
-        while let Some((before, after)) = rest.split_once('+').filter(|(it, _)| !it.is_empty()) {
-            stroke.ctrl |= before == "Ctrl";
-            stroke.shift |= before == "Shift";
-            stroke.alt |= before == "Alt";
-            rest = after;
-        }
-        let sign = rest.chars().next().unwrap().to_ascii_lowercase();
-        stroke.key = match rest {
-            "Enter" => KeyName::Enter,
-            "Tab" => KeyName::Tab,
-            "Esc" => KeyName::Esc,
-            "Backspace" => KeyName::Backspace,
-            "Left" => KeyName::Left,
-            "Right" => KeyName::Right,
-            "Up" => KeyName::Up,
-            "Down" => KeyName::Down,
-            "PageDown" => KeyName::PageDown,
-            "F3" => KeyName::F(3),
-            _ if rest.chars().count() > 1 => panic!("клавиши {name} нет"),
-            _ => sign
-                .to_digit(10)
-                .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
-        };
-        let typed = rest.chars().count() == 1 && !stroke.ctrl && !stroke.alt;
-        self.exec.key(stroke, typed.then_some(rest));
+        self.exec.key(&pressed(name));
+    }
+
+    /// Нажатие, которое повторяет удержание клавиши.
+    pub fn repeat(&mut self, name: &str) {
+        let mut press = pressed(name);
+        press.repeat = true;
+        self.exec.key(&press);
+    }
+
+    /// Зажатые модификаторы: "Ctrl+Shift"; пусто - отпущены.
+    pub fn hold(&mut self, names: &str) {
+        self.exec.modifiers(mods(names));
     }
 
     /// Верх области текста `name`.
@@ -649,13 +659,34 @@ impl Harness {
         self.press(at, Button::Left);
     }
 
-    /// Нажатие; повторное в той же точке - не двойное: между ними проходит время.
+    /// Щелчок; повторный в той же точке - не двойной: между ними проходит время.
     pub fn press(&mut self, at: Point, button: Button) {
         if self.pressed == Some(at) {
             self.pass(Duration::from_secs(1));
         }
         self.pressed = Some(at);
-        self.exec.press(at, button);
+        self.tap(at, button, 1);
+    }
+
+    /// `times` щелчков подряд.
+    pub fn tap(&mut self, at: Point, button: Button, times: usize) {
+        for _ in 0..times {
+            self.exec.press(at, button);
+            self.exec.release(at, button);
+        }
+    }
+
+    /// Клавиша или кнопка окна `CLOSE`.
+    pub fn act(&mut self, name: &str) {
+        match name {
+            CLOSE => self.quit(),
+            key => self.key(key),
+        }
+    }
+
+    /// Просьба закрыть окно.
+    pub fn quit(&mut self) {
+        self.exec.close_requested();
     }
 
     /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
@@ -689,7 +720,7 @@ impl Harness {
     pub fn close_button(&mut self) {
         self.press(
             Point {
-                x: WIDTH - 5.0,
+                x: WIDTH - 16.0,
                 y: HEAD,
             },
             Button::Left,

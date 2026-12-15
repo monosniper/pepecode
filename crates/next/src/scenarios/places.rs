@@ -6,7 +6,7 @@ use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
     exec::{
         Part,
-        input::{Cursor, Input},
+        input::{Cursor, Input, Source},
         view::{AreaId, AreaRef, Point, Rect, WindowView},
     },
     layout::view::FRAME,
@@ -228,8 +228,8 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
             y: HEIGHT / 2.0 + 1.0,
         });
         assert_eq!(h.exec.cursor(), Cursor::Text);
-        h.key("Ctrl+Q");
-        assert_eq!(h.exec.cursor(), Cursor::Hand, "кнопка окошка");
+        h.quit();
+        assert_eq!(h.exec.cursor(), Cursor::Pointer, "кнопка окошка");
         h.key("Esc");
         assert_eq!(h.exec.cursor(), Cursor::Text);
     });
@@ -251,7 +251,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
         for _ in 0..9 {
             let menu = menu_by_its_line(h);
             let expected = if menu.has(at) {
-                Cursor::Hand
+                Cursor::Pointer
             } else {
                 Cursor::Text
             };
@@ -259,7 +259,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
             seen.push(expected);
             h.wait(20);
         }
-        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Hand));
+        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Pointer));
     });
 }
 
@@ -271,7 +271,7 @@ fn targets_of_one_area_get_leave_and_enter() {
         h.exec.counts = Default::default();
         h.exec.pointer(frame(6.0));
         let inputs = |h: &Harness| -> Vec<Input> {
-            let edge = |it: &Input| matches!(it, Input::Enter | Input::Leave);
+            let edge = |it: &Input| matches!(it, Input::Enter(_) | Input::Leave(_));
             let of = h
                 .exec
                 .counts
@@ -282,8 +282,14 @@ fn targets_of_one_area_get_leave_and_enter() {
             of.map(|(_, it)| it.clone()).filter(edge).collect()
         };
         assert_eq!(inputs(h), [], "цель та же");
-        h.exec.pointer(frame(WIDTH - 5.0));
-        assert_eq!(inputs(h), [Input::Leave, Input::Enter]);
+        h.exec.pointer(frame(WIDTH - 16.0));
+        assert_eq!(
+            inputs(h),
+            [
+                Input::Leave(Source::MenuButton),
+                Input::Enter(Source::CloseButton)
+            ]
+        );
     });
 }
 

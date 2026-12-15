@@ -6,7 +6,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_ui::draw::TextDecorations;
+use pepe_ui::{draw::TextDecorations, text::Text as Label};
 
 use crate::{
     config::view::Language,
@@ -14,7 +14,7 @@ use crate::{
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
         Tracked, View, feeds,
-        input::{Act, Context, Cursor, Input, Source, Under},
+        input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
         },
@@ -100,6 +100,8 @@ pub struct NoteView {
     pub chosen: Vec<Reply<usize>>,
     /// Чужие перемены на диске.
     pub changes: usize,
+    /// Отказы по порядку.
+    pub refused: Vec<Label>,
 }
 
 pub struct Note;
@@ -347,7 +349,7 @@ impl View<Area> for Line {
                 text: true,
             }),
             take: true,
-            acts: &[Act::Cancel],
+            acts: &[K::CommonCancel],
             ..AreaView::plain(AreaKind::Line)
         }
     }
@@ -468,6 +470,11 @@ impl Component for Witness {
                     note.marks.push(mark);
                 }
             }
+            Event::Exec(ExecEvent::Refused(why)) => {
+                if let Some(note) = self.note(cx) {
+                    note.refused.push(*why);
+                }
+            }
             Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
                 cx.to(WitnessMsg::Now);
             }
@@ -502,19 +509,30 @@ impl Component for Witness {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        if let (AreaId::Prompt, Input::Close | Input::Act(Act::Cancel, _)) = (area, input) {
+        // Область дерева несут.
+        if let (
+            AreaId::Root,
+            Input::Pointer {
+                button: Button::Left,
+                ..
+            },
+        ) = (area, &input)
+        {
+            cx.grab(Grab::Carry);
+        }
+        if let (AreaId::Prompt, Input::Close | Input::Act(K::CommonCancel, _)) = (area, input) {
             self.line.remove(&(), cx);
         }
     }
 
     /// Левая и правая половины области - разные цели.
-    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Under {
-        Under {
-            act: None,
+    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
+        Some(Under {
             menu: Some(Act::TextMenu),
             source: Source::Row(usize::from(at.x >= 750.0)),
-            cursor: Cursor::Hand,
-        }
+            cursor: Cursor::Pointer,
+            ..Under::default()
+        })
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {

@@ -1291,6 +1291,12 @@ mod bench {
             self.rig.as_mut().expect("прогон").recording = recording;
         }
 
+        /// Окно стало размером `width` на `height`.
+        pub fn resize(&mut self, width: u32, height: u32) {
+            let screen = &mut self.rig.as_mut().expect("прогон").screen;
+            (screen.width, screen.height) = (width, height);
+        }
+
         /// Модификаторы `mods` зажаты: сменились - корень `fact(Цикл, "Modifiers")`.
         fn hold_mods(&mut self, mods: Mods) {
             if self.view::<crate::editor::pointer::Mouse>().mods() != mods {

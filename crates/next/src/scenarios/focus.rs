@@ -105,11 +105,11 @@ fn save_question_holds_the_keys_and_the_window_button_still_works() {
     both(TWO, |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.key("y");
         h.key("Ctrl+Z");
-        h.key("Ctrl+O");
+        h.key("Ctrl+Shift+N");
         assert_eq!(h.text("a.rs"), "xa\n");
         assert!(h.see::<Prompt>(&()).is_none(), "Ctrl+O не действует");
         h.click(&h.text_area("a.rs"), 1, 0);
@@ -352,7 +352,7 @@ fn esc_under_a_window_leaves_the_search_line() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+F");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.key("Esc");
         assert!(!h.popup(AreaId::Modal));

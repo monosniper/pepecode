@@ -7,13 +7,12 @@ use std::{
 };
 
 use pepe_lib::keymap::pressed::{self, Pressed};
-use pepe_ui::keys::{self, Mods};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use super::{Wake, World, lanes::Lanes};
 use crate::exec::{
-    Exec,
-    input::{Button, Cursor, KeyName, Stroke},
+    Exec, WindowOp,
+    input::{Button, Cursor, Mods},
     view::{Point, WindowView},
 };
 
@@ -32,6 +31,8 @@ pub(super) struct Asks {
     pub(super) redraw: bool,
     /// Сменившийся вид курсора.
     pub(super) cursor: Option<Cursor>,
+    /// Перенос, размер и кнопки окна.
+    pub(super) window: Vec<WindowOp>,
     pub(super) exit: bool,
 }
 
@@ -49,43 +50,6 @@ pub(super) struct Cycle {
     shown: usize,
     /// Время последнего пробуждения исполнителя.
     woken: Option<Instant>,
-}
-
-/// Сочетание клавиш нажатия.
-fn stroke(pressed: &Pressed) -> Stroke {
-    let key = match pressed.stroke().map(|stroke| stroke.key) {
-        Some(keys::KeyName::Letter(letter)) => {
-            KeyName::Letter(char::from(letter.to_ascii_lowercase()))
-        }
-        Some(keys::KeyName::Digit(digit)) => KeyName::Digit(digit),
-        Some(keys::KeyName::F(number)) => KeyName::F(number),
-        Some(keys::KeyName::Enter) => KeyName::Enter,
-        Some(keys::KeyName::Tab) => KeyName::Tab,
-        Some(keys::KeyName::Esc) => KeyName::Esc,
-        Some(keys::KeyName::Backspace) => KeyName::Backspace,
-        Some(keys::KeyName::Left) => KeyName::Left,
-        Some(keys::KeyName::Right) => KeyName::Right,
-        Some(keys::KeyName::Up) => KeyName::Up,
-        Some(keys::KeyName::Down) => KeyName::Down,
-        Some(keys::KeyName::PageDown) => KeyName::PageDown,
-        _ => KeyName::Other,
-    };
-
-    Stroke {
-        ctrl: pressed.mods.has(Mods::CTRL),
-        alt: pressed.mods.has(Mods::ALT),
-        shift: pressed.mods.has(Mods::SHIFT),
-        key,
-    }
-}
-
-/// Набранный нажатием текст: без Ctrl, Alt и Super и без управляющих знаков.
-fn typed(pressed: &Pressed) -> Option<&str> {
-    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-    let plain = !held.into_iter().any(|it| pressed.mods.has(it));
-    let text = pressed.text.as_deref();
-
-    text.filter(|text| plain && !text.chars().any(char::is_control))
 }
 
 impl Cycle {
@@ -124,27 +88,36 @@ impl Cycle {
                 focused: *focused,
                 ..self.view
             }),
-            WindowEvent::ModifiersChanged(mods) => self.mods = pressed::mods(mods.state()),
+            WindowEvent::ModifiersChanged(mods) => {
+                self.mods = pressed::mods(mods.state());
+                self.exec.modifiers(self.mods);
+            }
             WindowEvent::CursorMoved { position, .. } => self.point(Point {
                 x: position.x,
                 y: position.y,
             }),
-            WindowEvent::CursorLeft { .. } => self.point(OUTSIDE),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button,
-                ..
-            } => {
+            WindowEvent::CursorLeft { .. } => {
+                self.at = OUTSIDE;
+                self.exec.pointer_left();
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
                 let button = match button {
                     MouseButton::Left => Button::Left,
                     MouseButton::Right => Button::Right,
-                    _ => return,
+                    MouseButton::Middle => Button::Middle,
+                    MouseButton::Back => Button::Back,
+                    MouseButton::Forward => Button::Forward,
+                    MouseButton::Other(_) => return,
                 };
-                self.exec.press(self.at, button);
+                match state {
+                    ElementState::Pressed => self.exec.press(self.at, button),
+                    ElementState::Released => self.exec.release(self.at, button),
+                }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 self.exec.wheel(self.at, *delta, *phase);
             }
+            WindowEvent::PinchGesture { delta, phase, .. } => self.exec.pinch(*delta, *phase),
             _ => {}
         }
     }
@@ -166,9 +139,7 @@ impl Cycle {
     }
 
     pub(super) fn key(&mut self, pressed: &Pressed) {
-        if !pressed.is_modifier() {
-            self.exec.key(stroke(pressed), typed(pressed));
-        }
+        self.exec.key(pressed);
     }
 
     /// Разбудили: итоги работ и пришедшее само - исполнителю.
@@ -219,6 +190,7 @@ impl Cycle {
             until,
             redraw: self.exec.moving() || self.exec.frames() != self.shown,
             cursor,
+            window: self.exec.take_window(),
             exit: self.exec.closed(),
         }
     }

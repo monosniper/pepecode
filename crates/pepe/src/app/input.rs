@@ -25,6 +25,29 @@ impl App {
         self.input(None, MouseMsg::Moved { at, layers }.into());
     }
 
+    /// Указатель ушёл из окна. Композитор может снять захват указателя, не прислав отпускание
+    /// кнопки.
+    pub(crate) fn pointer_left(&mut self) {
+        // Указатель вне окна: после кадра под ним ничего нет; протяжки кончились там,
+        // где он был последним.
+        let last = self.parts.mouse.window();
+        self.parts
+            .mouse
+            .moved_to(winit::dpi::PhysicalPosition::new(-1.0, -1.0));
+        if self.parts.mouse.take_tab_press() {
+            let cancel = crate::editor::panes::msg::TabDragStep::Cancel;
+            self.send(crate::editor::panes::msg::PanesMsg::DragTab(cancel));
+        }
+        self.send(crate::files::msg::FilesMsg::CancelDrag);
+        self.release((last.x, last.y), Button::Left);
+        self.hover(false);
+        // Подсветка гаснет, когда указатель ушёл из окна.
+        if self.parts.mouse.forget_hot() {
+            self.painter.hover(self.parts.mouse.hovered_target());
+            self.redraw();
+        }
+    }
+
     /// Колесо или тачпад сдвинулись на `delta` в фазе `phase`.
     pub(crate) fn roll(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         let delta = match delta {

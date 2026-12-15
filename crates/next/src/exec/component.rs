@@ -6,14 +6,17 @@ use super::{
     At,
     ask::{AskId, Asker, Reply, Service},
     fuse,
-    input::{Act, Input, Source, Under},
+    input::{Act, Grab, Input, ResizeDirection, Source, Under},
     key::{Family, KeyRef, Seen, Stored},
     tracked::Publishes,
     view::{AreaId, AreaRef, Point, Rect, StandingId},
     work::{Answer, Asked, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp},
 };
 use crate::world::World;
-use pepe_ui::draw::{Display, Fonts, Look};
+use pepe_ui::{
+    draw::{Display, Fonts, Look},
+    text::Text,
+};
 
 /// Срок владельца.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,8 +55,9 @@ pub trait Component: Publishes + Sized + 'static {
 
     fn deadline(&mut self, _cx: &mut Cx<Self>) {}
 
-    fn under(&self, _area: &AreaId, _at: Point, _now: Instant, _seen: &Seen) -> Under {
-        Under::default()
+    /// Что под точкой места области; `None` - точка мимо неё, ищется ниже.
+    fn under(&self, _area: &AreaId, _at: Point, _now: Instant, _seen: &Seen) -> Option<Under> {
+        Some(Under::default())
     }
 
     /// Нарисованное области в месте `rect` окна; у области с несколькими местами - по разу на
@@ -98,7 +102,21 @@ pub enum Action {
 pub enum ExecEvent {
     /// Действие пользователя.
     Acted(Action),
+    /// Действия не сделать: почему.
+    Refused(Text),
     Failed(Part),
+}
+
+/// Просьба к окну.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowOp {
+    /// Окно идёт за указателем, пока кнопка зажата.
+    DragMove,
+    /// Край окна идёт за указателем.
+    DragResize(ResizeDirection),
+    Minimize,
+    /// Развернуть или вернуть прежний размер.
+    ToggleMaximize,
 }
 
 /// Шаг стека исполнителя.
@@ -120,6 +138,11 @@ pub(super) enum Step {
         choice: usize,
     },
     Act(Act, Source, AreaRef),
+    /// Нажатая область компонента захватывает указатель.
+    Grab(Part, Grab),
+    /// Компоненту захваченный указатель не нужен.
+    LetGo(Part),
+    Window(WindowOp),
     /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: AskId,
@@ -246,6 +269,31 @@ impl<'a, C: Component> Cx<'a, C> {
     pub fn act(&mut self, act: Act, source: Source, at: AreaRef) {
         fuse::tick();
         self.out.steps.push(Step::Act(act, source, at));
+    }
+
+    /// Нажатая область захватывает указатель до отпускания: зовётся в доставке нажатия.
+    pub fn grab(&mut self, grab: Grab) {
+        fuse::tick();
+        self.out.steps.push(Step::Grab(C::PART, grab));
+    }
+
+    /// Захваченный указатель больше не нужен: шагов протяжки и отпускания не будет.
+    pub fn let_go(&mut self) {
+        fuse::tick();
+        self.out.steps.push(Step::LetGo(C::PART));
+    }
+
+    pub fn window(&mut self, op: WindowOp) {
+        fuse::tick();
+        self.out.steps.push(Step::Window(op));
+    }
+
+    /// Действия не сделать: причина - пользователю.
+    pub fn refuse(&mut self, why: Text) {
+        fuse::tick();
+        self.out
+            .steps
+            .push(Step::Event(Event::Exec(ExecEvent::Refused(why))));
     }
 
     pub fn choose(&mut self, key: StandingId, choice: usize) {
@@ -438,7 +486,7 @@ macro_rules! declare {
                 }
             }
 
-            pub(super) fn under(&self, area: &AreaRef, at: Point, now: Instant, seen: &Seen) -> Under {
+            pub(super) fn under(&self, area: &AreaRef, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
                 match area.part {
                     $($(#[$on])? Part::$name => self.$field.under(&area.area, at, now, seen),)+
                 }

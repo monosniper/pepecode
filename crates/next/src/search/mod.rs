@@ -13,7 +13,7 @@ use pepe_ui::draw::{Display, Face, Look};
 use crate::{
     exec::{
         Component, Cx, Family, Part, Reader, Seen, Tracked, View, feeds,
-        input::{Act, Context, Cursor, Input, Under},
+        input::{Context, Cursor, Input, K, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
             Point, Project, Rect, Slide, Wants, Window,
@@ -76,8 +76,19 @@ impl View<Area> for Line {
             }),
             take: true,
             acts: match self.kind {
-                Kind::Find => &[Act::Cancel, Act::Backspace, Act::Find],
-                Kind::File => &[Act::Cancel, Act::Backspace, Act::Find, Act::Enter],
+                Kind::Find => &[
+                    K::CommonCancel,
+                    K::EditBackspace,
+                    K::FindInFile,
+                    K::FindNext,
+                    K::FindPrev,
+                ],
+                Kind::File => &[
+                    K::CommonCancel,
+                    K::EditBackspace,
+                    K::FindInFile,
+                    K::ListAccept,
+                ],
             },
             ..AreaView::plain(AreaKind::Line)
         }
@@ -109,7 +120,7 @@ impl View<Area> for Peek {
             }),
             take: true,
             active: self.inside.then(|| text_area(self.path.clone())),
-            acts: &[Act::Cancel, Act::Enter],
+            acts: &[K::CommonCancel, K::ListAccept],
             ..AreaView::plain(AreaKind::Line)
         }
     }
@@ -273,10 +284,10 @@ impl Component for Search {
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(Act::Cancel, _) | Input::Close if *area == AreaId::Preview => {
+            Input::Act(K::CommonCancel, _) | Input::Close if *area == AreaId::Preview => {
                 self.peek(None, cx);
             }
-            Input::Act(Act::Enter, _) if *area == AreaId::Preview => self.choose(cx),
+            Input::Act(K::ListAccept, _) if *area == AreaId::Preview => self.choose(cx),
             Input::Activate(_) => {
                 if let Some(window) = self.window.get_mut(&(), cx) {
                     window.inside = true;
@@ -287,24 +298,25 @@ impl Component for Search {
                     line.text.push_str(&text);
                 }
             }
-            Input::Act(Act::Backspace, _) => {
+            Input::Act(act @ (K::FindNext | K::FindPrev), _) => self.step(act == K::FindPrev, cx),
+            Input::Act(K::EditBackspace, _) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.text.pop();
                 }
             }
-            Input::Act(Act::Enter, _) => self.enter(cx),
-            Input::Act(Act::Cancel | Act::Find, _) | Input::Close => {
+            Input::Act(K::ListAccept, _) => self.enter(cx),
+            Input::Act(K::CommonCancel | K::FindInFile, _) | Input::Close => {
                 self.line.remove(&(), cx);
             }
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Under {
-        Under {
+    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Option<Under> {
+        Some(Under {
             cursor: Cursor::Text,
             ..Under::default()
-        }
+        })
     }
 
     fn paint(

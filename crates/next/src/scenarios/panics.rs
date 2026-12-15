@@ -1,7 +1,7 @@
 //! Паника в любом месте любого вызова кода компонента.
 
 use super::{
-    harness::{Harness, both, owners},
+    harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
 };
 use crate::{
@@ -79,7 +79,7 @@ fn resize(h: &mut Harness) {
 }
 
 fn search(h: &mut Harness) {
-    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+O", "Esc"] {
+    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "Esc"] {
         h.key(key);
     }
 }
@@ -95,14 +95,14 @@ fn over_line(h: &mut Harness) {
 }
 
 fn quitting(h: &mut Harness) {
-    for key in ["Ctrl+Q", "Right", "Left", "Esc"] {
-        h.key(key);
+    for key in [CLOSE, "Right", "Left", "Esc"] {
+        h.act(key);
     }
 }
 
 fn asked(h: &mut Harness) {
     edited(h);
-    h.key("Ctrl+Q");
+    h.quit();
 }
 
 /// Указатель над окошком посреди окна.
@@ -478,12 +478,12 @@ fn panic_of_the_popup_is_a_refusal_for_the_asker() {
     let fell = sweep(
         Part::Popup,
         At::Handle,
-        (edited, |h| h.key("Ctrl+Q")),
+        (edited, |h| h.quit()),
         |h, name| {
             h.settle();
             assert!(!h.popup(AreaId::Modal) && !h.exec.closed(), "{name}");
             sane(h, "xalpha\n");
-            h.key("Ctrl+Q");
+            h.quit();
             assert!(h.popup(AreaId::Modal), "следующее окошко открывается");
         },
     );

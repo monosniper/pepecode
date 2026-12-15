@@ -31,7 +31,7 @@ impl Elevation {
     }
 
     /// Скругление поверхности `rect` при масштабе `scale`.
-    fn radius_of(self, rect: Rect, scale: f32) -> f32 {
+    pub(crate) fn radius_of(self, rect: Rect, scale: f32) -> f32 {
         match self {
             Elevation::Round => rect.height as f32 / 2.0,
             _ => self.radius() * scale,
@@ -52,7 +52,7 @@ impl Elevation {
 }
 
 /// Доли поверх `raised`: верхний свет (`shadow-toplight`), черта (`line-hair`).
-const TOPLIGHT: u32 = 0x21;
+pub(crate) const TOPLIGHT: u32 = 0x21;
 const HAIR: u32 = 0x17;
 /// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
 const LIGHT_SHADOW: u32 = 0x2a2014;
@@ -65,6 +65,17 @@ const SHADOWS: usize = 4;
 pub(in crate::paint) fn anchor(
     scale: f32,
     at: (f64, f64),
+    place: (f32, usize),
+    area: Area,
+    space: (i32, f32),
+) -> Rect {
+    anchor_by(crate::paint::line_height(scale), at, place, area, space)
+}
+
+/// То же при строке с точкой высотой `line`.
+pub(crate) fn anchor_by(
+    line: usize,
+    at: (f64, f64),
     (width, height): (f32, usize),
     area: Area,
     (away, margin): (i32, f32),
@@ -74,7 +85,7 @@ pub(in crate::paint) fn anchor(
         .min(room - margin)
         .max(margin.min(room).max(0.0));
     let below = at.1 as i32 + away;
-    let line = crate::paint::line_height(scale) as i32;
+    let line = line as i32;
     let top = match below + height as i32 <= area.height as i32 {
         true => below,
         false => (at.1 as i32 - line - height as i32 - away).max(0),

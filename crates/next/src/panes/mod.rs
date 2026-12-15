@@ -127,6 +127,11 @@ impl Panes {
         }
     }
 
+    /// Файл активной панели.
+    fn shown(&self) -> Option<PathBuf> {
+        self.sides.get(&())?.active().cloned()
+    }
+
     #[cfg(test)]
     pub(crate) fn opened(&self) -> Vec<(PathBuf, u64)> {
         let tabs = self.tabs.iter();
@@ -173,10 +178,14 @@ impl Component for Panes {
         match msg {
             PanesMsg::Put { path, aside, show } => self.put(path, aside, show, cx),
             PanesMsg::CloseShown => {
-                let shown = self.sides.get(&()).and_then(|sides| sides.active());
-                if let Some(path) = shown {
-                    let paths = vec![path.clone()];
-                    cx.to(TextsMsg::Close { paths });
+                if let Some(path) = self.shown() {
+                    cx.to(TextsMsg::Close { paths: vec![path] });
+                }
+            }
+            PanesMsg::SaveShown => {
+                if let Some(path) = self.shown() {
+                    let (paths, over) = (vec![path], false);
+                    cx.to(TextsMsg::Save { paths, over });
                 }
             }
             PanesMsg::Side { right } => {

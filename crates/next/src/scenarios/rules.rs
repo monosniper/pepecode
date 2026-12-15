@@ -3,7 +3,7 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::{
-    harness::{Harness, both},
+    harness::{CLOSE, Harness, both},
     panics::sweep,
     probes::{LINE_AREA, Note, SCREEN, TREE, WitnessMsg},
 };
@@ -152,7 +152,7 @@ fn window_stays_when_its_write_was_lost() {
     for part in [Part::Disk, Part::Texts] {
         both(FILES, |h| {
             edited(h);
-            h.key("Ctrl+Q");
+            h.quit();
             h.panic_at(part, At::Handle, 0);
             h.key("Enter");
             h.assert_fell();
@@ -406,7 +406,7 @@ fn end_of_the_former_write_leaves_the_next_one() {
         h.key("Ctrl+S");
         h.finish(first);
         assert!(h.see::<Writing>(&h.path("a.rs")).is_some());
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(!h.popup(AreaId::Modal), "правки уже пишутся");
         h.settle();
         assert!(h.exec.closed());
@@ -785,7 +785,7 @@ fn question_about_saved_texts_is_taken_off() {
 fn question_about_the_text_written_by_another_is_taken_off() {
     both(FILES, |h| {
         edited(h);
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.change_on_disk("a.rs", "xalpha\n");
         assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
@@ -796,16 +796,16 @@ fn question_about_the_text_written_by_another_is_taken_off() {
 /// Файл под вопросом переименован: "Сохранить" пишет его под новым именем.
 #[test]
 fn renamed_text_under_the_question_is_saved() {
-    for key in ["Ctrl+Q", "Ctrl+W"] {
+    for key in [CLOSE, "Ctrl+W"] {
         both(FILES, |h| {
             edited(h);
-            h.key(key);
+            h.act(key);
             h.rename("a.rs", "d.rs");
             assert!(h.popup(AreaId::Modal));
             h.key("Enter");
             h.settle();
             assert_eq!(h.on_disk("d.rs"), "xalpha\n");
-            assert_eq!(h.exec.closed(), key == "Ctrl+Q");
+            assert_eq!(h.exec.closed(), key == CLOSE);
             assert_eq!(h.text("d.rs") == "<закрыт>", key == "Ctrl+W");
         });
     }
@@ -822,7 +822,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
         let taken = h.start();
         h.open("b.rs", false);
         h.key("y");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.finish(taken);
         h.change_on_disk("b.rs", &h.text("b.rs"));
@@ -913,7 +913,7 @@ fn window_of_the_same_asker_replaces_the_former() {
         both(FILES, |h| {
             edited(h);
             if waiting {
-                h.key("Ctrl+Q");
+                h.quit();
             }
             h.exec.send(WitnessMsg::Window);
             h.exec.send(WitnessMsg::OtherWindow);
@@ -933,7 +933,7 @@ fn window_of_the_same_asker_replaces_the_former() {
 fn waiting_window_taken_off_is_never_shown() {
     both(FILES, |h| {
         edited(h);
-        h.key("Ctrl+Q");
+        h.quit();
         h.exec.send(WitnessMsg::Window);
         h.exec.send(WitnessMsg::CloseWindow);
         h.key("Esc");
@@ -1268,7 +1268,7 @@ fn window_waits_for_the_renamed_text() {
     for written_first in [false, true] {
         both(FILES, |h| {
             edited(h);
-            h.key("Ctrl+Q");
+            h.quit();
             h.key("Enter");
             let first = if written_first { h.start() } else { Vec::new() };
             h.rename("a.rs", "d.rs");

@@ -5,15 +5,13 @@ pub mod view;
 
 use std::{collections::VecDeque, path::PathBuf, time::Instant};
 
-use pepe_ui::keys;
-
 use pepe_ui::draw::{Display, Face, Look};
 
 use crate::{
     exec::{
         AskId, Asker, Component, Cx, Family, KeyRef, Part, Reader, Reply, Seen, Service, Tracked,
         View, feeds,
-        input::{Act, Button, Context, Cursor, Input, Source, Under},
+        input::{Act, Button, Context, Cursor, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
             Point, Rect, Slide, Standing, StandingId, Window,
@@ -55,12 +53,19 @@ pub struct Popup {
 }
 
 /// Строки меню.
-const ROWS: [(keys::Act, Act); 2] = [
-    (keys::Act::EditUndo, Act::Undo),
-    (keys::Act::FindInFile, Act::Find),
-];
+const ROWS: [K; 2] = [K::EditUndo, K::FindInFile];
 
-const ACTS: &[Act] = &[Act::Left, Act::Right, Act::Enter, Act::Cancel];
+const ACTS: &[K] = &[
+    K::ChoicePrev,
+    K::ListUp,
+    K::FocusPrev,
+    K::ChoiceNext,
+    K::ListDown,
+    K::FocusNext,
+    K::ListAccept,
+    K::ButtonPress,
+    K::CommonCancel,
+];
 
 fn own(area: AreaId) -> AreaRef {
     AreaRef::new(Part::Popup, area)
@@ -135,7 +140,7 @@ impl View<Place> for Modal {
 
 impl View<Dialog> for Menu {
     fn view(&self, (): &(), _: &mut Reader) -> DialogView {
-        let options = ROWS.map(|(name, _)| name.name().to_owned()).into();
+        let options = ROWS.map(|act| act.name().to_owned()).into();
 
         DialogView {
             title: String::new(),
@@ -277,7 +282,7 @@ impl Popup {
             }
             AreaId::Menu => {
                 if let Some(menu) = self.menu.remove(&(), cx) {
-                    cx.act(ROWS[choice].1, Source::Row(choice), menu.at);
+                    cx.act(Act::Key(ROWS[choice]), Source::Row(choice), menu.at);
                 }
             }
             AreaId::Standing(key) => cx.choose(key.clone(), choice),
@@ -285,15 +290,15 @@ impl Popup {
         }
     }
 
-    fn act(&mut self, area: &AreaId, act: Act, cx: &mut Cx<Self>) {
+    fn act(&mut self, area: &AreaId, act: K, cx: &mut Cx<Self>) {
         let Some(dialog) = cx.see::<Dialog>(area) else {
             return;
         };
         let (len, chosen) = (dialog.options.len(), dialog.chosen);
         let moved = match act {
-            Act::Left => (chosen + len - 1) % len,
-            Act::Right => (chosen + 1) % len,
-            Act::Enter => return self.choose(area, chosen, cx),
+            K::ChoicePrev | K::ListUp | K::FocusPrev => (chosen + len - 1) % len,
+            K::ChoiceNext | K::ListDown | K::FocusNext => (chosen + 1) % len,
+            K::ListAccept | K::ButtonPress => return self.choose(area, chosen, cx),
             _ => return self.cancel(area, cx),
         };
         match area {
@@ -410,10 +415,14 @@ impl Component for Popup {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Under {
-        option_at(area, at, now, seen).map_or(Under::default(), |choice| Under {
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let Some(choice) = option_at(area, at, now, seen) else {
+            return Some(Under::default());
+        };
+
+        Some(Under {
             source: Source::Choice(choice),
-            cursor: Cursor::Hand,
+            cursor: Cursor::Pointer,
             ..Under::default()
         })
     }

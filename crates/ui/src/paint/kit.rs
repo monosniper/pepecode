@@ -33,12 +33,12 @@ mod list;
 pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, squiggle};
-pub(in crate::paint) use chip::CHIP;
+pub(crate) use chip::{CHIP, CHIP_GAP, CHIP_PAD};
 pub use field::{FieldSpot, Input};
 pub(in crate::paint) use field::{FieldState, Frame};
 pub use float::Elevation;
 pub(in crate::paint) use float::anchor;
-pub(crate) use float::{Shadows, dark};
+pub(crate) use float::{Shadows, TOPLIGHT, anchor_by, dark};
 pub(in crate::paint) use hits::Role;
 pub use hits::{
     BarButton, EmptyItem, FindButton, Hits, PointerHit, SearchToggle, Target, Tip, WelcomeSpot,

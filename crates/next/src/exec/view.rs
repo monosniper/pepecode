@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use super::{
     Part,
-    input::{Act, Context, Source},
+    input::{Act, Context, K, Mods, Source, Tip as Told},
     key::{ByExec, Key, Many, Owned},
 };
 pub use crate::list::AreaId;
@@ -123,7 +123,7 @@ pub enum AreaKind {
         passes: bool,
     },
     Tip,
-    /// Рисуется поверх обычных областей и под остальными, ввода не берёт: рама.
+    /// Рисуется поверх обычных областей и под остальными: рама.
     Cover,
 }
 
@@ -150,7 +150,8 @@ pub struct AreaView {
     pub take: bool,
     /// Какой ребёнок контейнера принимает клавиши.
     pub active: Option<AreaRef>,
-    pub acts: &'static [Act],
+    /// Действия раскладки, которые область берёт сейчас.
+    pub acts: &'static [K],
 }
 
 impl AreaView {
@@ -297,6 +298,41 @@ impl Key for Window {
     type Pub = ByExec;
     type Id = ();
     type Value = WindowView;
+}
+
+/// Что под указателем и что он захватил: область и место в ней.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HotView {
+    pub over: Option<(AreaRef, Source)>,
+    pub held: Option<(AreaRef, Source)>,
+}
+
+pub struct Hot;
+
+impl Key for Hot {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = HotView;
+}
+
+/// Подсказка места под указателем; `None` - её нет.
+pub type TipView = Option<Told>;
+
+pub struct Tip;
+
+impl Key for Tip {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = TipView;
+}
+
+/// Зажатые модификаторы.
+pub struct Held;
+
+impl Key for Held {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = Mods;
 }
 
 /// Корень проекта.

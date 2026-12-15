@@ -2,11 +2,13 @@
 //! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`pressed`).
 
 mod defaults;
+mod edit;
 pub mod pressed;
 
 pub use defaults::{
     Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
 };
+pub use edit::{Gesture, edit};
 
 #[cfg(test)]
 mod tests {

@@ -18,6 +18,11 @@ pub const VELOCITY_DECAY: f64 = 0.04;
 /// Остаток доезда в строках, меньше которого движение завершается.
 pub const REST_END: f64 = 0.02;
 
+/// Путь колеса или пальцев в строках на один пункт кегля.
+pub const ZOOM_LINES: f64 = 3.0;
+/// Доля щипка на один пункт кегля.
+pub const PINCH_STEP: f64 = 0.08;
+
 /// Сколько полоса прокрутки видна после прокрутки и за сколько затем гаснет.
 pub const BAR_HOLD: Duration = Duration::from_secs(1);
 pub const BAR_FADE: Duration = Duration::from_millis(200);

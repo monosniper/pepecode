@@ -4,7 +4,10 @@
 
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
-use pepe_lib::config::settings;
+use pepe_lib::{
+    config::settings,
+    keymap::pressed::{Pressed, press},
+};
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
     What::{self, At, Field, Job, Shot, Step as Till},
@@ -12,12 +15,12 @@ use pepe_replay::{
 use pepe_ui::paint::{FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::Harness;
+use super::harness::{Harness, mods};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
-        Part,
-        input::{Button, Cursor},
+        Part, WindowOp,
+        input::{Button, Mods},
         place_of,
         view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView},
         work::{Lane, Taken},
@@ -48,8 +51,7 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Field("буфер"), "П11", "буфера обмена нет"),
-    (ALL, Field("окно"), "П23", "заголовка окна нет"),
-    (ALL, At("указатель", "начало"), "П4", "краёв окна нет"),
+    (ALL, At("окно", "начало"), "П23", "заголовка окна нет"),
     (ALL, Job("подсветка"), "П5", "разбора нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
@@ -95,13 +97,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "ответов сервера из записи нет",
     ),
     ("поиск-файла", Till("начало"), "П14", "поиска файла нет"),
-    ("текст-правка", Till("клавиша End"), "П4", "клавиши нет"),
-    (
-        "текст-прокрутка",
-        Till("клавиша Ctrl+End"),
-        "П4",
-        "клавиши нет",
-    ),
     (
         "текст-прокрутка-с-переносом",
         Till("начало"),
@@ -113,18 +108,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("указатель 722 220"),
         "П11",
         "свёрток нет",
-    ),
-    (
-        "текст-широкие-знаки",
-        Till("клавиша Shift+Right"),
-        "П4",
-        "сочетания нет",
-    ),
-    (
-        "текст-широкие-знаки-x2",
-        Till("клавиша Ctrl+Alt+Down"),
-        "П4",
-        "сочетания нет",
     ),
 ];
 
@@ -178,6 +161,26 @@ fn job(taken: &Taken) -> Option<&'static str> {
     }
 }
 
+fn finger(button: Finger) -> Button {
+    match button {
+        Finger::Left => Button::Left,
+        Finger::Right => Button::Right,
+        Finger::Middle => Button::Middle,
+        Finger::Back => Button::Back,
+        Finger::Forward => Button::Forward,
+    }
+}
+
+/// Просьба к окну словами main.
+fn words(op: WindowOp) -> String {
+    match op {
+        WindowOp::DragResize(side) => format!("протяжка края {side:?}"),
+        WindowOp::DragMove => "перенос окна".into(),
+        WindowOp::Minimize => "свернуть".into(),
+        WindowOp::ToggleMaximize => "развернуть или вернуть".into(),
+    }
+}
+
 /// Часть редактора, которая падает на шаге `упал`.
 fn part(name: &str) -> Part {
     match name {
@@ -213,9 +216,13 @@ struct Player {
     harness: Harness,
     /// Взятые работы: ждут шага `работа`.
     jobs: Vec<Taken>,
+    /// Модификаторы шага `держать`.
+    held: Mods,
     /// Точка указателя; `None` - в окне его ещё не было.
     at: Option<(f64, f64)>,
     size: (usize, usize),
+    /// Просьбы к окну на последнем шаге.
+    asked: Vec<String>,
 }
 
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
@@ -289,6 +296,8 @@ impl Player {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         harness.exec.system_fonts(&fonts);
+        // До первого движения main считает указатель в углу окна.
+        harness.exec.pointer(Point::default());
         for line in record.session.lines() {
             match line.split_once(" <проект>/") {
                 Some(("tab" | "shown", name)) => harness.open(name, false),
@@ -299,8 +308,10 @@ impl Player {
         Player {
             harness,
             jobs: Vec::new(),
+            held: Mods::NONE,
             at: None,
             size: (record.width as usize, record.height as usize),
+            asked: Vec::new(),
         }
     }
 
@@ -325,49 +336,102 @@ impl Player {
         Point { x, y }
     }
 
-    fn press(&mut self, at: (f64, f64), button: Finger, mods: &str) {
-        assert!(mods.is_empty(), "нажатия с {mods} нет");
-        let at = self.go(at);
-        let button = match button {
-            Finger::Left => Button::Left,
-            Finger::Right => Button::Right,
-            _ => panic!("кнопки {button:?} нет"),
-        };
-        self.harness.exec.press(at, button);
+    /// Событие `work` с зажатыми `names`: до него они нажаты, после - отпущены.
+    fn held(&mut self, names: &str, work: impl FnOnce(&mut Harness)) {
+        let (held, all) = (self.held, self.held.with(mods(names)));
+        if all != held {
+            self.harness.exec.modifiers(all);
+        }
+        work(&mut self.harness);
+        if all != held {
+            self.harness.exec.modifiers(held);
+        }
+    }
+
+    fn key(&mut self, mut press: Pressed) {
+        press.mods = press.mods.with(self.held);
+        self.harness.exec.modifiers(press.mods);
+        self.harness.exec.key(&press);
+        self.harness.exec.modifiers(self.held);
     }
 
     fn roll(&mut self, at: (f64, f64), (delta, phase): (MouseScrollDelta, TouchPhase), mods: &str) {
-        assert!(mods.is_empty(), "колеса с {mods} нет");
         let at = self.go(at);
-        self.harness.exec.wheel(at, delta, phase);
+        self.held(mods, |h| h.exec.wheel(at, delta, phase));
+    }
+
+    /// Время идёт по срокам исполнителя, пока ничего не едет; кадр доезда - один, в конце.
+    fn wait(&mut self, time: Duration) {
+        let h = &mut self.harness;
+        let end = h.exec.now() + time;
+        while let Some(at) = h.exec.sleep_until().filter(|at| *at <= end)
+            && at > h.exec.now()
+        {
+            h.pass(at - h.exec.now());
+        }
+        h.pass(end - h.exec.now());
     }
 
     fn step(&mut self, step: &Step) {
         let h = &mut self.harness;
         match step {
-            Step::Key { stroke, russian } => {
-                assert!(!russian, "русской раскладки нет");
-                h.key(stroke);
-            }
+            Step::Key { stroke, russian } => self.key(match russian {
+                true => press::pressed_ru(stroke),
+                false => press::pressed(stroke),
+            }),
             Step::Type(text) => {
                 for sign in text.chars() {
                     match sign {
-                        '\n' => h.key("Enter"),
-                        '\t' => h.key("Tab"),
-                        sign => h.key(&sign.to_string()),
+                        '\n' => self.key(press::pressed("Enter")),
+                        '\t' => self.key(press::pressed("Tab")),
+                        sign => self.harness.exec.key(&press::text(&sign.to_string())),
                     }
                 }
             }
             Step::Move(at) => _ = self.go(*at),
-            Step::Press { at, button, mods } => self.press(*at, *button, mods),
+            Step::Press { at, button, mods } => {
+                let at = self.go(*at);
+                self.held(mods, |h| h.exec.press(at, finger(*button)));
+            }
+            Step::Release { at, button } => {
+                let at = self.go(*at);
+                self.harness.exec.release(at, finger(*button));
+            }
+            Step::Hold(names) => {
+                self.held = mods(names);
+                self.harness.exec.modifiers(self.held);
+            }
+            Step::Pinch { at, by } => {
+                self.go(*at);
+                let phase = match by {
+                    Some(_) => TouchPhase::Moved,
+                    None => TouchPhase::Ended,
+                };
+                self.harness.exec.pinch(by.unwrap_or_default(), phase);
+            }
+            Step::Leave => {
+                self.at = None;
+                h.exec.pointer_left();
+            }
+            Step::Resize(width, height) => {
+                self.size = (*width as usize, *height as usize);
+                let window = WindowView {
+                    width: (*width).into(),
+                    height: (*height).into(),
+                    ..self.window()
+                };
+                self.harness.exec.window(window);
+            }
             Step::Click {
                 at,
                 button,
                 mods,
                 times,
             } => {
+                let at = self.go(*at);
                 for _ in 0..*times {
-                    self.press(*at, *button, mods);
+                    self.held(mods, |h| h.exec.press(at, finger(*button)));
+                    self.harness.exec.release(at, finger(*button));
                 }
             }
             Step::Wheel {
@@ -387,7 +451,7 @@ impl Player {
                 };
                 self.roll(*at, (delta, phase), mods);
             }
-            Step::Time(millis) => h.pass(Duration::from_millis(*millis)),
+            Step::Time(millis) => self.wait(Duration::from_millis(*millis)),
             Step::Work(None) => self.work(),
             Step::Write { path, text } => {
                 let file = h.path(path);
@@ -415,16 +479,15 @@ impl Player {
             }
             Step::Close => h.exec.close_requested(),
             Step::Fall(name) => h.exec.fell(part(name)),
-            Step::Hold(_)
-            | Step::Release { .. }
-            | Step::Work(Some(_))
-            | Step::Lost(_)
-            | Step::Replies
-            | Step::Said(_) => panic!("шаг исполнить нечем: {step:?}"),
+            Step::Work(Some(_)) | Step::Lost(_) | Step::Replies | Step::Said(_) => {
+                panic!("шаг исполнить нечем: {step:?}")
+            }
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         let taken = self.harness.exec.take_works();
         self.jobs.extend(taken);
+        let asked = self.harness.exec.take_window();
+        self.asked = asked.into_iter().map(words).collect();
     }
 
     /// Слежка за диском сообщила о переменах.
@@ -510,12 +573,8 @@ impl Player {
         }
         seen.push(("вопрос".into(), self.question()));
         seen.push(("выход".into(), h.exec.closed().to_string()));
-        let cursor = match h.exec.cursor() {
-            Cursor::Arrow => "default",
-            Cursor::Text => "text",
-            Cursor::Hand => "pointer",
-        };
-        seen.push(("указатель".into(), cursor.into()));
+        seen.push(("указатель".into(), h.exec.cursor().name().into()));
+        seen.push(("окно".into(), self.asked.join(", ")));
         let jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
