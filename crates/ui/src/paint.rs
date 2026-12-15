@@ -580,7 +580,7 @@ pub(super) mod tests {
     }
 
     /// Область во весь кадр шириной `width`.
-    pub(super) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
+    pub(crate) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
         let height = pixels.len() / width;
         let area = Area {
             left: 0,

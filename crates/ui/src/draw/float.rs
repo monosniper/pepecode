@@ -152,7 +152,8 @@ mod tests {
         list: impl Fn(&mut Display, &Look, &Fonts),
     ) {
         let (width, height) = SIZE;
-        for (ui, theme) in [(1.0, Theme::DARK), (1.5, Theme::LIGHT), (2.0, Theme::DARK)] {
+        let light = Theme::named("light").unwrap();
+        for (ui, theme) in [(1.0, Theme::DARK), (1.5, light), (2.0, Theme::DARK)] {
             let look = Look {
                 theme,
                 scale: Scale { ui, code: 1.0 },
@@ -176,7 +177,7 @@ mod tests {
     }
 
     #[test]
-    fn border_and_its_width_are_drawn_as_before() {
+    fn border_and_its_width_are_drawn_as_by_the_painter() {
         let gap = Area {
             left: 40,
             top: 10,
