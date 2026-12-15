@@ -2,11 +2,11 @@
 
 use crate::{
     app::App,
-    keymap::msg::Gesture,
     paint::{Target, Zone},
     search::msg::SearchMsg,
     search::prompt::msg::PromptMsg,
 };
+use pepe_lib::keymap::Gesture;
 
 impl App {
     /// Нажатие при открытом окошке поиска по проекту мимо его кнопок и предпросмотра: строка

@@ -4,7 +4,8 @@ use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
 use super::{
     Component, Part, fuse,
-    view::{AreaRef, FIRST, Place, PlaceId, PlaceView},
+    input::{Mods, Source},
+    view::{AreaRef, FIRST, Held, Hot, Place, PlaceId, PlaceView},
 };
 use crate::list::Style;
 use pepe_ui::draw::{Fonts, Look, USUAL};
@@ -239,6 +240,25 @@ impl<'a> Seen<'a> {
         self.see::<Style>(&()).map_or(&USUAL, |look| look)
     }
 
+    /// Место области `area` под указателем.
+    pub fn hot(&self, area: &AreaRef) -> Option<Source> {
+        let (over, source) = self.see::<Hot>(&())?.over.as_ref()?;
+
+        (over == area).then_some(*source)
+    }
+
+    /// Место области `area`, за которое её держит указатель.
+    pub fn grabbed(&self, area: &AreaRef) -> Option<Source> {
+        let (held, source) = self.see::<Hot>(&())?.held.as_ref()?;
+
+        (held == area).then_some(*source)
+    }
+
+    /// Зажаты ли модификаторы `mods`.
+    pub fn held(&self, mods: Mods) -> bool {
+        self.see::<Held>(&()).is_some_and(|held| held.has(mods))
+    }
+
     /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
     pub fn place(&self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
         fuse::tick();
@@ -278,6 +298,11 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Чтение без записи: для того, что уже прочитано через `self`.
+    pub fn seen(&self) -> Seen<'a> {
+        self.seen
+    }
+
     pub fn see<K: Stored>(&mut self, id: &K::Id) -> Option<&'a K::Value> {
         self.reads.push(Read::One(K::key(id)));
 

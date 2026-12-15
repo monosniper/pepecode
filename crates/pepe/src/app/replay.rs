@@ -6,14 +6,21 @@ mod player {
     use std::{fs, path::Path, time::Duration};
 
     use pepe_replay::{Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step};
-    use pepe_ui::keys::Mods;
+    use pepe_ui::keys::{Act, Mods};
     use winit::event::{MouseScrollDelta, TouchPhase};
 
+    use crate::app::ask::ask;
     use crate::app::component::{Has, Screen};
     use crate::app::harness::{Button, Harness, Order, Part, Scene, fake::Replies};
     use crate::app::{App, ChromeEvent, Event};
-    use crate::paint::{FontBase, drawn};
-    use pepe_lib::keymap::pressed::press;
+    use crate::chrome::popup::{
+        Popup, modal,
+        msg::{Anchor, Item, MenuView, PopupMsg, RowSign},
+    };
+    use crate::lsp::language_servers::Places;
+    use crate::paint::{Focus, FontBase, drawn};
+    use pepe_lib::files::file_moves::{CollisionPolicy, Job, Transfer};
+    use pepe_lib::{keymap::pressed::press, session::rescue_files::RescuedFile};
 
     /// Исполнение одной записи.
     struct Player {
@@ -287,6 +294,23 @@ mod player {
                     };
                     self.held(mods(names), |app| app.roll(delta, phase));
                 }
+                Step::Pinch { at, by } => {
+                    self.go(*at);
+                    let phase = match by {
+                        Some(_) => TouchPhase::Moved,
+                        None => TouchPhase::Ended,
+                    };
+                    self.event(|app| app.pinch(by.unwrap_or_default(), phase));
+                }
+                Step::Leave => {
+                    self.at = None;
+                    self.event(App::pointer_left);
+                }
+                Step::Resize(width, height) => {
+                    self.size = (*width as usize, *height as usize);
+                    self.harness.resize(*width, *height);
+                    self.draw();
+                }
                 Step::Time(millis) => {
                     self.harness.advance(Duration::from_millis(*millis));
                     self.draw();
@@ -340,8 +364,155 @@ mod player {
                     self.harness.fall(part(name));
                     self.draw();
                 }
+                Step::Window(name) => self.window(name),
+                Step::Menu(name) => self.menu(name),
                 Step::Frame(_) => unreachable!("кадр берёт `play`"),
             }
+        }
+
+        /// Окошко-вопрос `name`; спросивший ответа не ждёт, поэтому прежнее снимает сброс `Popup`.
+        fn window(&mut self, name: &str) {
+            self.harness.fall(Part::Popup);
+            let path = |name: &str| self.harness.path(name);
+            let latin = pepe_core::Encoding::named("windows-1251").expect("кодировка");
+            let moved = |name: &str| Job {
+                from: path(name),
+                to: path("папка").join(name),
+                take: CollisionPolicy::Taken,
+            };
+            let found = |name: &str| RescuedFile {
+                path: path(name),
+                text: String::new(),
+            };
+            let [package, claude, terminal] = crate::chrome::need::samples();
+            let (question, button) = match name {
+                "закрыть-файлы" => (
+                    modal::unsaved(false, &[path("a.txt"), path("папка/b.php")]),
+                    2,
+                ),
+                "закрыть-окно" => (modal::unsaved(true, &[path("a.txt")]), 2),
+                "файл-в-корзину" => (modal::trash(&path("a.txt"), false), 1),
+                "папку-в-корзину" => (modal::trash(&path("папка"), true), 1),
+                "место-занято" => {
+                    let jobs = vec![moved("a.txt"), moved("b.php")];
+
+                    (modal::taken(&Transfer { copy: true, jobs }), 2)
+                }
+                "одно-место-занято" => {
+                    let jobs = vec![moved("a.txt")];
+
+                    (modal::taken(&Transfer { copy: false, jobs }), 2)
+                }
+                "перечитать" => (modal::reread(&path("a.txt"), latin), 1),
+                "знака-нет" => (modal::unencodable(&path("a.txt"), 'й', latin), 1),
+                "после-сбоя" => (modal::rescued(&[found("a.txt"), found("b.php")]), 1),
+                "сброс-сочетаний" => (modal::reset_keys(3), 1),
+                "пакет" => (package, 1),
+                "ссылка" => (claude, 1),
+                "терминал" => (terminal, 0),
+                _ => panic!("окошка `{name}` нет"),
+            };
+            let (_, asker) = ask::<Popup>(Part::Guard, 1);
+            let (question, focus) = (Box::new(question), Focus::Button(button));
+            self.harness.send(
+                Part::Guard,
+                PopupMsg::Ask {
+                    question,
+                    focus,
+                    asker,
+                },
+            );
+            self.draw();
+        }
+
+        /// Меню с данными `name`: прежнее снимает сброс `Popup`.
+        fn menu(&mut self, name: &str) {
+            self.harness.fall(Part::Popup);
+            let acts = [Act::ProjectOpen, Act::TabsClose, Act::FindInFile];
+            let [open, close, find] =
+                (self.harness).with_app(|app| acts.map(|act| app.painter.key(act).to_owned()));
+            let sub = |sub: &str, item| Item {
+                sub: sub.into(),
+                ..item
+            };
+            let signed = |sign, item| Item {
+                sign: Some(sign),
+                ..item
+            };
+            let usage = |line: usize, kinds| {
+                let code = "    let имя = открыть(имя);";
+                let place = Some((self.harness.path("b.rs"), line));
+
+                Item {
+                    kinds,
+                    place,
+                    code: Some((Vec::new(), (8, 11), Default::default())),
+                    ..sub(&format!("b.rs:{}", line + 1), Item::plain(code, ""))
+                }
+            };
+            let under = MenuView {
+                at: Anchor::Text(pepe_core::Cursor { line: 1, column: 2 }),
+                over_window: false,
+                ..MenuView::window((0.0, 0.0))
+            };
+            let (menu, items) = match name {
+                "проекты" => {
+                    let recent = |name| Item {
+                        forget: true,
+                        ..sub("~/code", signed(RowSign::Folder, Item::plain(name, "")))
+                    };
+                    let open = Item::plain("Открыть папку", open);
+                    let items = vec![
+                        recent("alpha"),
+                        recent("beta"),
+                        signed(RowSign::FolderOpen, open),
+                    ];
+                    let tall = MenuView::window((60.0, 38.0));
+
+                    (MenuView { tall: true, ..tall }, items)
+                }
+                "вкладка" => {
+                    let items = vec![
+                        Item::plain("Закрыть", close),
+                        Item::plain("Найти в файле", find),
+                        Item::plain("Без сочетания", ""),
+                    ];
+
+                    (MenuView::window((890.0, 490.0)), items)
+                }
+                "кодировки" => {
+                    let plain = |at| Item::plain(format!("Кодировка {at}"), "");
+                    let mut items: Vec<_> = (0..40).map(plain).collect();
+                    items[30].sign = Some(RowSign::Check);
+
+                    (MenuView::window((300.0, 100.0)), items)
+                }
+                "исправления" => {
+                    let fix = |text| signed(RowSign::Fix, Item::plain(text, ""));
+
+                    (under, vec![fix("Добавить точку с запятой"), fix("Убрать")])
+                }
+                "определения" => {
+                    let places = Some((Places::Definition, "имя".into()));
+
+                    (MenuView { places, ..under }, vec![usage(1, 0), usage(7, 0)])
+                }
+                "использования" => {
+                    let menu = MenuView {
+                        places: Some((Places::References, "имя".into())),
+                        filter: Some(1 << 6),
+                        ..under
+                    };
+                    let items = vec![usage(1, 1 << 6), usage(7, 1 << 5), usage(9, 1 | 1 << 5)];
+
+                    (menu, items)
+                }
+                _ => panic!("меню `{name}` нет"),
+            };
+            let (_, asker) = ask::<Popup>(Part::Guard, 1);
+            self.harness
+                .send(Part::Guard, PopupMsg::Show { menu, items, asker });
+            self.draw();
         }
 
         /// Слежка за диском сообщила о переменах.

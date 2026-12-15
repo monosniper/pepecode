@@ -19,16 +19,19 @@ use pepe_ui::{
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
-        View, feeds,
+        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen,
+        Tracked, View, feeds,
         input::{Button, Cursor, Input, Source, Under},
-        view::{Activity, ActivityView, Area, AreaId, AreaKind, AreaView, Point, Rect, Working},
+        view::{
+            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Hot, Point, Rect,
+            Working,
+        },
     },
     guard::view::Quitting,
     parse::msg::ParseEvent,
     texts::msg::{How, TextsEvent, TextsMsg},
 };
-use bar::{Bar, Spot};
+use bar::Bar;
 use msg::StatusMsg;
 use view::{Notice, NoticeView, STATUS};
 
@@ -163,6 +166,22 @@ impl Status {
     }
 }
 
+/// Достаётся ли действие открытому окошку или меню: сообщения оно не снимает.
+fn to_popup(action: &Action, seen: &Seen) -> bool {
+    let part = Part::Popup;
+    let open = |area| seen.see::<Area>(&AreaRef { part, area }).is_some();
+    let over = || {
+        let hot = seen.see::<Hot>(&()).and_then(|hot| hot.over.as_ref());
+
+        hot.is_some_and(|(area, _)| area.part == part)
+    };
+
+    match action {
+        Action::Press => over(),
+        _ => open(AreaId::Modal) || open(AreaId::Menu),
+    }
+}
+
 impl Component for Status {
     const PART: Part = Part::Status;
     const WATCHES: &'static [Family] = &[Family::Writing, Family::Working, Family::Activity];
@@ -180,14 +199,17 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => {
+            Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press))) => {
                 self.pressed = cx.see::<Notice>(&()).cloned().flatten();
-                self.hush(cx);
+                if !to_popup(action, &cx.seen()) {
+                    self.hush(cx);
+                }
             }
             Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
             Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
                 self.say(NOTICE.into(), Tone::Error, cx);
             }
+            Event::Exec(ExecEvent::Refused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
             Event::Parse(ParseEvent::Failed(text)) => self.say(text.clone(), Tone::Error, cx),
             Event::Disk(DiskEvent::Written {
                 failure: Some(text),
@@ -224,7 +246,7 @@ impl Component for Status {
         };
         let bar = Bar::new(place.rect.area(), self.pressed.as_ref(), None, &seen);
         let spot = bar.under(at);
-        if let (Some(Spot::Notice), Some(path)) = (spot, self.journal.clone()) {
+        if let (Some(Source::Notice), Some(path)) = (spot, self.journal.clone()) {
             let how = How {
                 show: true,
                 ..How::default()
@@ -237,18 +259,18 @@ impl Component for Status {
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Under {
+    fn under(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
         let place = seen.place(&STATUS).map(|(_, place)| place.rect);
         let spot = place.and_then(|rect| self.bar(rect, now, seen).under(at));
 
-        match spot {
-            Some(_) => Under {
-                cursor: Cursor::Hand,
-                source: Source::Nowhere,
+        Some(match spot {
+            Some(source) => Under {
+                cursor: Cursor::Pointer,
+                source,
                 ..Under::default()
             },
             None => Under::default(),
-        }
+        })
     }
 
     fn paint(

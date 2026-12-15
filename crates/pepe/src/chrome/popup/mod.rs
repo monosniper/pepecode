@@ -10,17 +10,17 @@ mod view;
 
 use std::collections::VecDeque;
 
+use pepe_lib::popup::{ModalAction, key, label};
 use pepe_ui::keys::Act;
 use winit::dpi::PhysicalPosition;
 
 use crate::app::ask::{Asker, Ticket};
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::popup::menu::{Kind, Menu, keys::MenuStep};
-use crate::chrome::popup::modal::{ModalAction, drag::pulled, key};
+use crate::chrome::popup::modal::drag::pulled;
 use crate::editor::pointer::Clicks;
 use crate::keymap::msg::KeymapMsg;
 use crate::paint::{self, Focus, ModalSpot};
-use crate::text::{Text, t};
 use msg::{Item, MenuKey, PopupAnswer, PopupMsg, Question, RowSign};
 
 /// Всплывающий список и что о нём помнится до закрытия редактора.
@@ -414,31 +414,9 @@ fn answer_dismissed(modal: Modal, fx: &mut Fx<Popup>) {
     fx.answer(modal.asker, PopupAnswer::Dismissed);
 }
 
-/// Строка меню действия `act`: подпись и клавиша действия раскладки, которое оно повторяет;
-/// `on` - переключатель включён.
+/// Строка меню действия `act`; `on` - переключатель включён.
 fn item(act: Act, on: bool, cx: &Cx) -> Item {
-    let (text, key) = match act {
-        Act::ViewWrap if on => (t(Text::NoWrapLines), act),
-        Act::ViewWrap => (t(Text::WrapLines), act),
-        Act::GitBlame => ("Git Blame", act),
-        Act::EditCut => (t(Text::Cut), act),
-        Act::EditCopy => (t(Text::Copy), act),
-        Act::EditPaste => (t(Text::Paste), act),
-        Act::DocsRaw => (t(Text::DocsAsText), act),
-        Act::DocsRendered => (t(Text::DocsRendered), act),
-        Act::CaretSelectNext => (t(Text::SelectNextOccurrence), act),
-        Act::CaretSelectEvery => (t(Text::SelectEveryOccurrence), act),
-        Act::CaretSingle => (t(Text::SingleCaret), Act::CommonCancel),
-        Act::ListOpenAside => (t(Text::OpenInOtherPane), act),
-        Act::TreeNewFile => (t(Text::NewFile), act),
-        Act::TreeNewFolder => (t(Text::NewFolder), act),
-        Act::TreeRename => (t(Text::Rename), act),
-        Act::TreeDelete => (t(Text::Delete), act),
-        Act::PathCopy => (t(Text::CopyPath), act),
-        Act::PathCopyFromRoot => (t(Text::CopyPathFromRoot), act),
-        Act::PathCopyName => (t(Text::CopyName), act),
-        _ => (act.name(), act),
-    };
+    let (text, key) = label(act, on);
 
     Item::plain(text, cx.measure.key(key))
 }

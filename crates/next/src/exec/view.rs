@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use super::{
     Part,
-    input::{Act, Context, Source},
+    input::{Act, Context, K, Mods, Source, Tip as Told},
     key::{ByExec, Key, Many, Owned},
 };
 pub use crate::list::{AreaId, Sign};
@@ -123,7 +123,7 @@ pub enum AreaKind {
         passes: bool,
     },
     Tip,
-    /// Рисуется поверх обычных областей и под остальными, ввода не берёт: рама.
+    /// Рисуется поверх обычных областей и под остальными: рама.
     Cover,
 }
 
@@ -132,6 +132,8 @@ pub struct Keys {
     pub context: Context,
     /// Принимает набор текста.
     pub text: bool,
+    /// Видит нажатия, которых не берёт (`Input::Passed`).
+    pub passing: bool,
 }
 
 /// Каким действием и откуда открыта область.
@@ -150,7 +152,8 @@ pub struct AreaView {
     pub take: bool,
     /// Какой ребёнок контейнера принимает клавиши.
     pub active: Option<AreaRef>,
-    pub acts: &'static [Act],
+    /// Действия раскладки, которые область берёт сейчас.
+    pub acts: &'static [K],
 }
 
 impl AreaView {
@@ -205,15 +208,29 @@ pub struct PlaceView {
     pub over: bool,
     /// Едет вместе с текстом.
     pub slide: Slide,
+    pub pinned: Option<Pinned>,
+}
+
+/// Место, которое держат края: без них его левый край был бы в `left`, с ними он не выходит из
+/// `within`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pinned {
+    pub left: f64,
+    pub within: (f64, f64),
 }
 
 impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
         let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now));
+        let across = left(self.slide.across);
+        let x = match self.pinned {
+            Some(Pinned { left, within }) => (left + across).clamp(within.0, within.1),
+            None => self.rect.x + across,
+        };
 
         Rect {
-            x: self.rect.x + left(self.slide.across),
+            x,
             y: self.rect.y + left(self.slide.down),
             ..self.rect
         }
@@ -263,9 +280,12 @@ impl Owned for StandingId {
 }
 
 /// Вопрос, который ждёт решения, пока не разрешён факт.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StandingView {
     pub title: String,
+    /// Имя плашкой в начале пояснения.
+    pub name: String,
+    pub text: String,
     pub options: Vec<String>,
     /// Выбранный сначала вариант.
     pub primary: usize,
@@ -297,6 +317,41 @@ impl Key for Window {
     type Pub = ByExec;
     type Id = ();
     type Value = WindowView;
+}
+
+/// Что под указателем и что он захватил: область и место в ней.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HotView {
+    pub over: Option<(AreaRef, Source)>,
+    pub held: Option<(AreaRef, Source)>,
+}
+
+pub struct Hot;
+
+impl Key for Hot {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = HotView;
+}
+
+/// Подсказка места под указателем; `None` - её нет.
+pub type TipView = Option<Told>;
+
+pub struct Tip;
+
+impl Key for Tip {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = TipView;
+}
+
+/// Зажатые модификаторы.
+pub struct Held;
+
+impl Key for Held {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = Mods;
 }
 
 /// Корень проекта.

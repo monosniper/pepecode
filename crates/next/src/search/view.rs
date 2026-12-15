@@ -19,6 +19,9 @@ pub enum Kind {
 pub struct PromptView {
     pub kind: Kind,
     pub text: String,
+    /// Курсор и выделение поля, в символах.
+    pub caret: Option<usize>,
+    pub selection: Option<(usize, usize)>,
 }
 
 /// Открытая строка ввода.

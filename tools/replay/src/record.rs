@@ -27,11 +27,14 @@
 //! набрать "fo\n"               знаки по одному, как с клавиатуры
 //! держать Ctrl                 модификаторы до следующего `держать`; `держать -` - отпустить
 //! указатель 10 20              движение в точку
+//! указатель ушёл               из окна: отпускания кнопки не будет
 //! нажать 10 20 [право] [Ctrl]  движение, если указатель не там, и нажатие кнопки
 //! отпустить 10 20 [право]
 //! щелчок 10 20 [право] [Ctrl] [дважды|трижды]
 //! колесо 10 20 вниз 3 [Ctrl]   щелчки колеса: вниз, вверх, влево, вправо
 //! тачпад 10 20 0 -15.5         сдвиг пальцев в пикселях; `тачпад 10 20 конец` - оторваны
+//! щипок 10 20 0.08             доля щипка: больше нуля - пальцы разводят; `конец` - оторваны
+//! размер окна 800x600          окно стало такого размера
 //! время 16                     мс; кадр - один, в конце
 //!                              main двигает доезд кадром: его конец, полоса и мигание после
 //!                              него считаются от кадра, поэтому до сверки их - два шага
@@ -45,6 +48,9 @@
 //! диск перенести a.txt b.txt
 //! фокус нет                    `фокус есть`
 //! закрыть                      закрыть окно
+//! окошко в-корзину             окошко-вопрос main с этим именем; прежнее снимает сброс `Popup`,
+//!                              а частые сбросы закрывают окно: между шагами - больше 10 с
+//! меню места                   меню с данными main с этим именем, так же
 //! упал тексты                  часть редактора упала и сброшена; имена сводит обвязка
 //! кадр имя                     точки и список нарисованного в итог
 //! ```
@@ -130,6 +136,14 @@ pub enum Step {
         by: Option<Point>,
         mods: String,
     },
+    /// Доля щипка; `None` - пальцы оторваны.
+    Pinch {
+        at: Point,
+        by: Option<f64>,
+    },
+    /// Указатель ушёл из окна.
+    Leave,
+    Resize(u32, u32),
     Time(u64),
     /// Вся работа или первая с этим именем.
     Work(Option<String>),
@@ -146,6 +160,8 @@ pub enum Step {
     Focus(bool),
     Close,
     Fall(String),
+    Window(String),
+    Menu(String),
     Frame(String),
 }
 
@@ -279,6 +295,25 @@ fn step(line: &Line) -> Result<Step, String> {
         "набрать" => Step::Type(quoted(rest)?),
         "держать" if rest == "-" => Step::Hold(String::new()),
         "держать" => Step::Hold(mods(rest).ok_or("надо: держать Ctrl+Shift или -")?),
+        "указатель" if rest == "ушёл" => Step::Leave,
+        "размер" => {
+            let size = rest
+                .strip_prefix("окна ")
+                .ok_or("надо: размер окна 800x600")?;
+            let (width, height) = size.split_once('x').ok_or("размер - 800x600")?;
+
+            Step::Resize(number(width)?, number(height)?)
+        }
+        "щипок" => match words[..] {
+            [x, y, by] => Step::Pinch {
+                at: (number(x)?, number(y)?),
+                by: match by {
+                    "конец" => None,
+                    by => Some(number(by)?),
+                },
+            },
+            _ => return Err("надо: щипок 10 20 0.08".into()),
+        },
         "указатель" | "нажать" | "отпустить" | "щелчок" | "колесо" | "тачпад" =>
         {
             return pointer(word, &words);
@@ -308,6 +343,8 @@ fn step(line: &Line) -> Result<Step, String> {
         "фокус" if rest == "есть" => Step::Focus(true),
         "фокус" if rest == "нет" => Step::Focus(false),
         "закрыть" if rest.is_empty() => Step::Close,
+        "окошко" if !rest.is_empty() => Step::Window(rest.to_owned()),
+        "меню" if !rest.is_empty() => Step::Menu(rest.to_owned()),
         "упал" if !rest.is_empty() => Step::Fall(rest.to_owned()),
         "кадр" if !rest.is_empty() && !rest.contains(['/', ' ', '.']) => {
             Step::Frame(rest.to_owned())
@@ -477,6 +514,10 @@ mod tests {
 щелчок 10 20.5 право Ctrl+Shift дважды
 колесо 1 2 вниз 3
 тачпад 1 2 конец
+щипок 1 2 -0.08
+щипок 1 2 конец
+указатель ушёл
+размер окна 800x600
 диск записать c.txt
     три
 работа "чтение файла"
@@ -507,8 +548,11 @@ mod tests {
         assert!(matches!(steps[3], Step::Wheel { along: -3.0, .. }));
         assert!(matches!(steps[4], Step::Touch { by: None, .. }));
         let (path, text) = file("c.txt", "три\n");
-        assert_eq!(steps[5], Step::Write { path, text });
-        assert_eq!(steps[6], Step::Work(Some("чтение файла".into())));
+        let pinch = |by| Step::Pinch { at: (1.0, 2.0), by };
+        assert_eq!(steps[5..7], [pinch(Some(-0.08)), pinch(None)]);
+        assert_eq!(steps[7..9], [Step::Leave, Step::Resize(800, 600)]);
+        assert_eq!(steps[9], Step::Write { path, text });
+        assert_eq!(steps[10], Step::Work(Some("чтение файла".into())));
     }
 
     #[test]
@@ -523,6 +567,7 @@ mod tests {
                 "строка 2: у `клавиша` нет текста",
             ),
             ("клавиша A\n", "строка 1: в обстановке нет"),
+            ("---\nразмер окна 800\n", "строка 2: размер - 800x600"),
             ("git\n", "нет строки ---"),
         ] {
             let told = parse(text).unwrap_err();

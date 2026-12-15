@@ -3,10 +3,10 @@
 use crate::{
     app::{App, screen},
     frame::derive,
-    keymap::msg::Gesture,
     lang::{hints::msg::HintsMsg, nav::msg::NavMsg},
     paint,
 };
+use pepe_lib::keymap::Gesture;
 
 impl App {
     /// Указатель двинулся или сменились модификаторы: место под ним - переходам (ссылка под

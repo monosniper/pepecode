@@ -2,11 +2,13 @@
 
 use std::time::Duration;
 
+use pepe_ui::text::{Text, t};
+
 use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
     exec::{
         Part,
-        input::{Cursor, Input},
+        input::{Cursor, Input, Source},
         view::{AreaId, AreaRef, Point, Rect, WindowView},
     },
     layout::view::FRAME,
@@ -18,6 +20,11 @@ use crate::{
 const MENU: AreaRef = AreaRef {
     part: Part::Popup,
     area: AreaId::Menu,
+};
+
+const MODAL: AreaRef = AreaRef {
+    part: Part::Popup,
+    area: AreaId::Modal,
 };
 
 /// Двести строк "0", "1", ...
@@ -142,6 +149,9 @@ fn menu_at_the_caret(h: &mut Harness) {
     assert!(h.popup(AreaId::Menu));
 }
 
+/// От верха меню до первой подписи.
+const TOP: f64 = 8.0;
+
 /// Нарисованное меню; строка курсора - прямо над ним.
 fn menu_by_its_line(h: &Harness) -> Rect {
     let menu = h.rows(&MENU).first().expect("меню нет").0;
@@ -151,7 +161,10 @@ fn menu_by_its_line(h: &Harness) -> Rect {
         .iter()
         .find(|(_, text)| text == "x11")
         .expect("строки нет");
-    assert!((menu.y - line.y - LINE).abs() < 1e-6, "{menu:?} {line:?}");
+    assert!(
+        (menu.y - line.y - LINE - TOP).abs() < 1e-6,
+        "{menu:?} {line:?}"
+    );
 
     crate::exec::place_of(&h.exec, &MENU).unwrap()
 }
@@ -178,13 +191,13 @@ fn menu_keeps_to_its_line_to_a_point() {
 
             menu - row.expect("строки нет").0.y
         };
-        assert_eq!(together(h), 25.0);
+        assert_eq!(together(h), 1.25 * (LINE + TOP));
         h.wheel(at, 1.0);
         let top = |h: &Harness| h.rows(&MENU)[0].0.y;
         let start = top(h);
         for _ in 0..40 {
             h.pass(Duration::from_millis(7));
-            assert_eq!(together(h), 25.0);
+            assert_eq!(together(h), 1.25 * (LINE + TOP));
         }
         assert!(top(h) < start - 50.0, "меню ехало");
     });
@@ -207,12 +220,7 @@ fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
         h.wait(20);
         let menu = menu_by_its_line(h);
         assert!(menu.y < before.y - LINE, "ещё едет");
-        // Вторая строка окошка - "Отменить".
-        let at = Point {
-            x: menu.x + 1.0,
-            y: menu.y + 1.5 * LINE,
-        };
-        h.press(at, crate::exec::input::Button::Left);
+        h.click_label(&MENU, "Отменить");
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(h.text("a.rs"), lines());
     });
@@ -228,8 +236,13 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
             y: HEIGHT / 2.0 + 1.0,
         });
         assert_eq!(h.exec.cursor(), Cursor::Text);
-        h.key("Ctrl+Q");
-        assert_eq!(h.exec.cursor(), Cursor::Hand, "кнопка окошка");
+        h.quit();
+        let button = h.label(&MODAL, t(Text::Cancel));
+        h.key("Esc");
+        h.exec.pointer(button);
+        assert_eq!(h.exec.cursor(), Cursor::Text);
+        h.quit();
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.key("Esc");
         assert_eq!(h.exec.cursor(), Cursor::Text);
     });
@@ -250,8 +263,14 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
         let mut seen = Vec::new();
         for _ in 0..9 {
             let menu = menu_by_its_line(h);
-            let expected = if menu.has(at) {
-                Cursor::Hand
+            // Строки - внутри отступа сверху и снизу.
+            let inside = [-4.0, 4.0]
+                .iter()
+                .all(|by| menu.has(Point { y: at.y + by, ..at }));
+            let expected = if inside {
+                Cursor::Pointer
+            } else if menu.has(at) {
+                Cursor::Default
             } else {
                 Cursor::Text
             };
@@ -259,7 +278,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
             seen.push(expected);
             h.wait(20);
         }
-        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Hand));
+        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Pointer));
     });
 }
 
@@ -271,7 +290,7 @@ fn targets_of_one_area_get_leave_and_enter() {
         h.exec.counts = Default::default();
         h.exec.pointer(frame(6.0));
         let inputs = |h: &Harness| -> Vec<Input> {
-            let edge = |it: &Input| matches!(it, Input::Enter | Input::Leave);
+            let edge = |it: &Input| matches!(it, Input::Enter(_) | Input::Leave(_));
             let of = h
                 .exec
                 .counts
@@ -282,8 +301,14 @@ fn targets_of_one_area_get_leave_and_enter() {
             of.map(|(_, it)| it.clone()).filter(edge).collect()
         };
         assert_eq!(inputs(h), [], "цель та же");
-        h.exec.pointer(frame(WIDTH - 5.0));
-        assert_eq!(inputs(h), [Input::Leave, Input::Enter]);
+        h.exec.pointer(frame(WIDTH - 16.0));
+        assert_eq!(
+            inputs(h),
+            [
+                Input::Leave(Source::MenuButton),
+                Input::Enter(Source::CloseButton)
+            ]
+        );
     });
 }
 

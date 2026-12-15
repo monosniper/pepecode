@@ -9,15 +9,15 @@ use super::{Canvas, Icon, Size, Target, Tip, blend, hits::Role};
 use crate::paint::{FILL_HOVER, Face, Painter, Rect, size};
 
 /// Высота плашки, её поля и скругление при масштабе 1.
-pub(in crate::paint) const KEY_CHIP: f32 = 24.0;
-const PAD: f32 = 8.0;
-const RADIUS: f32 = 4.0;
+pub const KEY_CHIP: f32 = 24.0;
+pub(crate) const PAD: f32 = 8.0;
+pub(crate) const RADIUS: f32 = 4.0;
 /// Место крестика справа, промежуток до него и поле за ним.
-const CROSS: f32 = 16.0;
-const CROSS_GAP: f32 = 4.0;
-const CROSS_PAD: f32 = 4.0;
+pub(crate) const CROSS: f32 = 16.0;
+pub(crate) const CROSS_GAP: f32 = 4.0;
+pub(crate) const CROSS_PAD: f32 = 4.0;
 /// Промежуток между значком предупреждения и подписью.
-const SIGN_GAP: f32 = 4.0;
+pub(crate) const SIGN_GAP: f32 = 4.0;
 
 /// Вид плашки сочетания.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub enum ChipLook {
 /// Плашка для отрисовки: подпись, вид, левый край и верх, поверхность под ней, что она в
 /// карте кадра (`None` - не нажимается), её крестик (`None` - плашку не удаляют) и подсказка
 /// у перекрытой.
-pub(in crate::paint) struct KeyChip<'a> {
+pub(crate) struct KeyChip<'a> {
     pub(crate) label: &'a str,
     pub(crate) look: ChipLook,
     pub(crate) at: (f32, i32),
@@ -49,7 +49,7 @@ pub(in crate::paint) struct KeyChip<'a> {
 
 impl Painter {
     /// Ширина плашки с подписью `label` вида `look`; `removable` - с местом под крестик.
-    pub(in crate::paint) fn key_chip_width(
+    pub(crate) fn key_chip_width(
         &mut self,
         (label, look): (&str, ChipLook),
         removable: bool,
@@ -68,12 +68,7 @@ impl Painter {
     }
 
     /// Рисует плашку `chip` и оставляет её в карте кадра; возвращает её ширину.
-    pub(in crate::paint) fn key_chip(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        chip: KeyChip,
-    ) -> f32 {
+    pub(crate) fn key_chip(&mut self, canvas: &mut Canvas, scale: f32, chip: KeyChip) -> f32 {
         let theme = self.theme;
         let look = chip.look;
         let removable = chip.remove.is_some();

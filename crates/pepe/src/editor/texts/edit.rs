@@ -5,6 +5,8 @@ use std::path::Path;
 
 use pepe_core::{Command, Cursor, Editor, Snapshot};
 
+use pepe_lib::keymap::Gesture;
+
 use crate::{
     app::{Cx, Fx, Place},
     chrome::notice::msg::NoticeMsg,
@@ -13,7 +15,6 @@ use crate::{
         texts::Texts,
         texts::msg::{CaretCause, Edge, On, ScrollAfter, TextsMsg},
     },
-    keymap::msg::Gesture,
     paint,
     text::{Text, t},
 };

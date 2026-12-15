@@ -84,6 +84,13 @@ pub enum Item {
         height: usize,
         lift: Elevation,
     },
+    /// Затемнение всей области, кроме поверхности возвышения `lift`.
+    Scrim {
+        edges: (f32, f32),
+        top: i32,
+        height: usize,
+        lift: Elevation,
+    },
     /// Точки 0xAARRGGBB по строкам шириной `width`.
     Picture {
         pixels: Arc<[u32]>,

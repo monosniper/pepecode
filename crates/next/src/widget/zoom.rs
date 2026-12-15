@@ -1,0 +1,71 @@
+//! Размер кода колесом с Ctrl и щипком: путь копится до целого шага.
+
+use pepe_lib::editor::scroll::{PINCH_STEP, WheelInput, ZOOM_LINES};
+use winit::event::TouchPhase;
+
+#[derive(Debug, Default)]
+pub struct Zoom {
+    /// Путь колеса в строках, ещё не набравший на шаг.
+    wheel: f64,
+    /// Доля щипка, ещё не набравшая на шаг.
+    pinch: f64,
+}
+
+/// Целые шаги по `unit` в накопленном `path`; остаток остаётся.
+fn steps(path: &mut f64, unit: f64) -> Option<i32> {
+    let steps = (*path / unit).trunc();
+    *path -= steps * unit;
+
+    (steps != 0.0).then_some(steps as i32)
+}
+
+impl Zoom {
+    /// Колесо: щелчок - шаг, пальцы копят; от себя - крупнее.
+    pub fn wheel(&mut self, wheel: WheelInput) -> Option<i32> {
+        match wheel {
+            WheelInput::Push(lines) => self.wheel -= lines.signum() * ZOOM_LINES,
+            WheelInput::Drag(lines) => self.wheel -= lines,
+            WheelInput::Release => self.wheel = 0.0,
+        }
+
+        steps(&mut self.wheel, ZOOM_LINES)
+    }
+
+    pub fn pinch(&mut self, delta: f64, phase: TouchPhase) -> Option<i32> {
+        match phase {
+            TouchPhase::Moved => self.pinch += delta,
+            _ => self.pinch = 0.0,
+        }
+
+        steps(&mut self.pinch, PINCH_STEP)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_is_gathered_into_steps_and_forgotten_with_the_fingers() {
+        let mut zoom = Zoom::default();
+        assert_eq!(zoom.wheel(WheelInput::Push(-9.0)), Some(1), "щелчок - шаг");
+        assert_eq!(zoom.wheel(WheelInput::Push(3.0)), Some(-1));
+        assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), None);
+        assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), Some(-1));
+        assert_eq!(
+            zoom.wheel(WheelInput::Drag(-4.5)),
+            Some(1),
+            "остаток - в счёт"
+        );
+        zoom.wheel(WheelInput::Drag(2.5));
+        assert_eq!(zoom.wheel(WheelInput::Release), None);
+        assert_eq!(zoom.wheel(WheelInput::Drag(2.5)), None);
+
+        assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), None);
+        assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), Some(1));
+        assert_eq!(zoom.pinch(-0.2, TouchPhase::Moved), Some(-2));
+        zoom.pinch(0.07, TouchPhase::Moved);
+        assert_eq!(zoom.pinch(0.0, TouchPhase::Ended), None);
+        assert_eq!(zoom.pinch(0.07, TouchPhase::Moved), None);
+    }
+}

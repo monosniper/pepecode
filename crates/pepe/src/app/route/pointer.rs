@@ -13,13 +13,13 @@ use crate::{
     editor::pointer::commands::Sizing,
     editor::texts::msg::TextsMsg,
     frame::derive::{self, layout},
-    keymap::msg::Gesture,
     layout::msg::{LayoutMsg, Sizing as Border},
     paint,
     paint::Zone,
     search::{msg::SearchMsg, prompt::msg::PromptMsg},
     viewers::msg::{ViewTarget, ViewersMsg},
 };
+use pepe_lib::keymap::Gesture;
 
 impl App {
     /// Показанная вкладка панели под указателем: над другой панелью - её, иначе - вкладка с

@@ -58,7 +58,7 @@ fn p02_save_on_quit_writes_the_deleted_file() {
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
         h.settle();
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.key("Enter");
         h.settle();
@@ -97,7 +97,7 @@ fn p04_edit_since_the_save_is_asked_about_on_quit() {
         h.key("Ctrl+S");
         let first = h.start();
         h.key("y");
-        h.key("Ctrl+Q");
+        h.quit();
         h.finish(first);
         h.settle();
         assert!(!h.exec.closed() && h.popup(AreaId::Modal));
@@ -119,7 +119,7 @@ fn p05_refusal_of_one_of_two_keeps_the_window() {
         h.key("y");
         edited(h);
         h.rewrite("a.rs", "чужое\n");
-        h.key("Ctrl+Q");
+        h.quit();
         h.key("Enter");
         h.settle();
         assert_eq!(
@@ -141,7 +141,7 @@ fn p06_window_does_not_close_long_after_the_refusal() {
     both(FILES, |h| {
         edited(h);
         h.rewrite("a.rs", "чужое\n");
-        h.key("Ctrl+Q");
+        h.quit();
         h.key("Enter");
         h.settle();
         h.change_on_disk("a.rs", "xalpha\n");
@@ -311,7 +311,7 @@ fn p16_fallen_write_is_a_refusal() {
         h.key("§");
         h.key("Ctrl+S");
         h.settle();
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(
             h.popup(AreaId::Modal) && h.dirty("a.rs"),
             "запись не кончилась"

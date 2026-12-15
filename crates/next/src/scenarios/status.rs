@@ -6,6 +6,7 @@ use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
     draw::{Area, TextDecorations},
     paint::{Canvas, Job, Painter, STATUS as HEIGHT_OF, Status, Tone, size},
+    text::{Text as Label, t},
     theme::Theme,
 };
 
@@ -230,11 +231,10 @@ fn message_lives_until_the_next_act() {
         h.change_on_disk("a.txt", "с диска\n");
         assert_eq!(h.notice().unwrap().0, "сказано");
         assert_eq!(shown(h)[1], "сказано");
+        h.wheel(h.at(&area, 0, 0), 1.0);
+        assert_eq!(h.notice().unwrap().0, "сказано", "колесо");
 
-        let acts: [&dyn Fn(&mut Harness); 3] =
-            [&|h| h.key("Down"), &|h| h.click(&area, 0, 0), &|h| {
-                h.wheel(h.at(&area, 0, 0), 1.0)
-            }];
+        let acts: [&dyn Fn(&mut Harness); 2] = [&|h| h.key("Down"), &|h| h.click(&area, 0, 0)];
         for act in acts {
             show(h, "сказано");
             act(h);
@@ -472,10 +472,10 @@ fn failure_leads_to_the_journal() {
 
             let path = middle(h, "a.txt");
             h.exec.pointer(path);
-            assert_eq!(h.exec.cursor(), Cursor::Arrow);
+            assert_eq!(h.exec.cursor(), Cursor::Default);
             let at = middle(h, NOTICE);
             h.exec.pointer(at);
-            assert_eq!(h.exec.cursor(), Cursor::Hand);
+            assert_eq!(h.exec.cursor(), Cursor::Pointer);
             h.press(at, crate::exec::input::Button::Left);
             h.settle();
             let shown = h.see::<Shown>(&()).unwrap();
@@ -485,9 +485,37 @@ fn failure_leads_to_the_journal() {
             // Прочие сообщения не нажимаются.
             show(h, "сказано");
             h.exec.pointer(middle(h, "сказано"));
-            assert_eq!(h.exec.cursor(), Cursor::Arrow);
+            assert_eq!(h.exec.cursor(), Cursor::Default);
         },
     );
+}
+
+/// Действия не сделать: причина - в строке.
+#[test]
+fn refusal_is_told_in_the_line() {
+    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+        h.open("a.txt", false);
+        h.ask_open("b.txt", true);
+        h.key("x");
+        let why = t(Label::EditWhileOpening);
+        assert_eq!(h.notice(), Some((why, Tone::Plain)));
+    });
+}
+
+/// Кодировка нажимается: подложка и рука, пока указатель на ней.
+#[test]
+fn encoding_is_lit_under_the_pointer() {
+    both(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        let drawn = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS).next().unwrap());
+        let rest = drawn(h);
+        let at = middle(h, "UTF-8");
+        h.exec.pointer(at);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_ne!(drawn(h), rest);
+        h.exec.pointer(Point { x: at.x, y: 200.0 });
+        assert_eq!(drawn(h), rest);
+    });
 }
 
 #[test]

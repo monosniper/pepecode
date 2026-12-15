@@ -3,7 +3,10 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Cursor, Editor};
-use pepe_lib::editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of};
+use pepe_lib::{
+    editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
+    keymap::Gesture,
+};
 use pepe_ui::paint::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -18,29 +21,60 @@ use crate::{
     disk::msg::DiskMsg,
     exec::{
         Cx, Reader, Seen, View,
-        input::{Act, Context},
+        input::{Context, K},
         view::{Area, AreaKind, AreaView, Keys, Point, Rect},
     },
     panes::view::text_area,
-    widget::scroll::{Scroll, Span},
+    widget::scroll::{Bar, Scroll, Span},
     world::DiskStamp,
 };
 
 /// Действия текста; первое - только при нескольких курсорах.
-const ACTS: &[Act] = &[
-    Act::Cancel,
-    Act::Enter,
-    Act::Left,
-    Act::Right,
-    Act::Up,
-    Act::Down,
-    Act::PageDown,
-    Act::Backspace,
-    Act::Undo,
-    Act::Redo,
-    Act::Save,
-    Act::SelectNext,
-    Act::Fixes,
+const ACTS: &[K] = &[
+    K::CommonCancel,
+    K::FileSave,
+    K::CodeFixes,
+    K::EditNewline,
+    K::EditIndent,
+    K::EditUnindent,
+    K::EditBackspace,
+    K::EditDelete,
+    K::EditDeleteWordLeft,
+    K::EditDeleteWordRight,
+    K::EditDuplicate,
+    K::EditUndo,
+    K::EditRedo,
+    K::EditSelectAll,
+    K::CaretLeft,
+    K::CaretRight,
+    K::CaretUp,
+    K::CaretDown,
+    K::CaretWordLeft,
+    K::CaretWordRight,
+    K::CaretLineStart,
+    K::CaretLineEnd,
+    K::CaretFileStart,
+    K::CaretFileEnd,
+    K::CaretPageUp,
+    K::CaretPageDown,
+    K::CaretLeftSelect,
+    K::CaretRightSelect,
+    K::CaretUpSelect,
+    K::CaretDownSelect,
+    K::CaretWordLeftSelect,
+    K::CaretWordRightSelect,
+    K::CaretLineStartSelect,
+    K::CaretLineEndSelect,
+    K::CaretFileStartSelect,
+    K::CaretFileEndSelect,
+    K::CaretPageUpSelect,
+    K::CaretPageDownSelect,
+    K::CaretSelectNext,
+    K::CaretDropLast,
+    K::CaretSelectEvery,
+    K::CaretAddAbove,
+    K::CaretAddBelow,
+    K::CaretSingle,
 ];
 
 pub(super) struct Open {
@@ -260,7 +294,36 @@ impl Open {
         (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
-    /// Колесо над текстом в области `place`; пальцы ведут по той оси, по которой
+    /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; доезды прерваны.
+    pub(super) fn nudge(&mut self, (across, down): (f64, f64), columns: f64, now: Instant) {
+        let (cells, rows) = (self.cells_span(columns), self.rows_span());
+        let mut shift = (0.0, 0.0);
+        if across != 0.0 {
+            shift.0 = self.across.nudge(across, cells, now);
+        }
+        if down != 0.0 {
+            shift.1 = self.down.nudge(down, rows, now);
+        }
+        self.shift(shift);
+    }
+
+    /// Ползунок полосы `bar` ведут на высоте `y` области; `None` - отпущен.
+    pub(super) fn drag_bar(&mut self, y: Option<f64>, bar: Bar, now: Instant) {
+        match y {
+            Some(y) => {
+                let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
+                self.shift((0.0, rows));
+            }
+            None => self.down.release_bar(),
+        }
+    }
+
+    /// Указатель встал на полосу прокрутки или сошёл с неё.
+    pub(super) fn hover_bar(&mut self, hovered: bool, now: Instant) {
+        self.down.hover_bar(hovered, now);
+    }
+
+    /// Колесо над текстом в области `place`; с Shift - вбок; пальцы ведут по той оси, по которой
     /// сдвинулись дальше.
     pub(super) fn wheel(
         &mut self,
@@ -271,6 +334,12 @@ impl Open {
     ) {
         let grid = self.sheet(place, now, seen).grid;
         let columns = grid.columns(place.area().width);
+        let delta = match delta {
+            MouseScrollDelta::LineDelta(across, along) if seen.held(Gesture::Sideways.mods()) => {
+                MouseScrollDelta::LineDelta(across + along, 0.0)
+            }
+            delta => delta,
+        };
         let cells = match delta {
             MouseScrollDelta::LineDelta(0.0, _) => None,
             MouseScrollDelta::LineDelta(across, _) => {
@@ -293,7 +362,7 @@ impl Open {
 
     /// Видимость полосы прокрутки.
     pub(super) fn bar(&self, now: Instant) -> u32 {
-        self.down.bar(false, now)
+        self.down.bar(now)
     }
 
     /// Когда текст стоит: после последнего доезда.
@@ -421,6 +490,7 @@ impl View<Area> for Open {
             keys: Some(Keys {
                 context: Context::Editor,
                 text: true,
+                passing: false,
             }),
             acts: if self.many() { ACTS } else { &ACTS[1..] },
             ..AreaView::plain(AreaKind::Pane)

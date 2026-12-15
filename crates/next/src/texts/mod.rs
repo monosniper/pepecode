@@ -5,6 +5,7 @@ mod journal;
 pub mod msg;
 mod open;
 mod paint;
+mod pointer;
 pub mod view;
 
 use std::{
@@ -15,22 +16,27 @@ use std::{
 
 use pepe_core::{Command, Motion};
 use pepe_lib::{
-    editor::blink::{caret, turn},
+    editor::{
+        blink::{caret, turn},
+        scroll::wheel_of,
+    },
     infra::util::moved,
+    keymap::{Gesture, edit},
 };
 use pepe_ui::{
     draw::{Display, Look},
-    text::Phrase,
+    text::{Phrase, Text as Label},
 };
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
-        input::{Act, Button, Cursor, Input, Source, Under},
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Seen, Tracked, View,
+        feeds,
+        input::{Act, Button, Context, Input, K, Source, Under},
         view::{
-            Area, AreaId, AreaRef, Origin, Place, PlaceId, PlaceView, Point, Project, Rect, Sign,
-            Stack, Standing, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Origin, Place, PlaceId,
+            PlaceView, Point, Project, Rect, Sign, Stack, Standing, Window,
         },
         work::{Answer, Lane, Query, Slot},
     },
@@ -40,13 +46,15 @@ use crate::{
         msg::PanesMsg,
         view::{Shown, text_area},
     },
-    popup::msg::PopupMsg,
+    popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
+
+use crate::widget::zoom::Zoom;
 
 /// Место чтения открываемого файла.
 fn opening_slot(path: &Path) -> Slot {
@@ -61,9 +69,15 @@ pub struct Texts {
     open: Tracked<Open>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
+    /// Есть, пока читается хоть один.
+    waits: Tracked<Waits>,
+    zoom: Zoom,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
 }
+
+/// Слой клавиш, пока файл открывается.
+struct Waits;
 
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
@@ -79,7 +93,40 @@ feeds! { Texts {
         Journal(path),
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
     }
+    waits: Waits[id: ()] => {
+        Area(OPENING),
+        Place(PlaceId { area: OPENING, by: OPENING }),
+    }
 } }
+
+const OPENING: AreaRef = AreaRef {
+    part: Part::Texts,
+    area: AreaId::Opening,
+};
+
+impl View<Area> for Waits {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        let (dismiss, passes) = (false, true);
+
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Opening,
+                text: false,
+                passing: false,
+            }),
+            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+        }
+    }
+}
+
+impl View<Place> for Waits {
+    /// Над редактором; указателя не берёт.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let editor = seen.place(&EDITOR);
+
+        editor.map_or(PlaceView::default(), |(_, place)| place.rect.into())
+    }
+}
 
 /// Место текста, в котором рисуется курсор: предпросмотр поверх вкладок, если клавиши в нём, без
 /// предпросмотра - вкладка активной панели.
@@ -111,27 +158,22 @@ fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
     Some(Typed { path, over: false })
 }
 
-/// Команда текста по действию.
-fn command(act: Act, page: f64) -> Option<Command> {
-    let motion = |motion| Command::Move {
-        motion,
-        select: false,
-    };
+/// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
+fn command(act: K, page: f64) -> Option<(Command, Follow)> {
+    let turn = |lines: f64, select| {
+        let motion = Motion::Lines(lines as isize);
 
-    Some(match act {
-        Act::Enter => Command::NewLine,
-        Act::Left => motion(Motion::Left),
-        Act::Right => motion(Motion::Right),
-        Act::Up => motion(Motion::Lines(-1)),
-        Act::Down => motion(Motion::Lines(1)),
-        Act::PageDown => motion(Motion::Lines(page.max(1.0) as isize)),
-        Act::Backspace => Command::Delete(Motion::Left),
-        Act::Undo => Command::Undo,
-        Act::Redo => Command::Redo,
-        Act::SelectNext => Command::SelectNext,
-        Act::Cancel => Command::SingleCaret,
-        _ => return None,
-    })
+        Some((Command::Move { motion, select }, Follow::Page(lines)))
+    };
+    match act {
+        K::CommonCancel => Some((Command::SingleCaret, Follow::Reveal)),
+        K::CaretPageUp => turn(-page, false),
+        K::CaretPageDown => turn(page, false),
+        K::CaretPageUpSelect => turn(-page, true),
+        K::CaretPageDownSelect => turn(page, true),
+        K::EditSelectAll => Some((Command::SelectAll, Follow::Stay)),
+        _ => Some((edit(act, false)?, Follow::Reveal)),
+    }
 }
 
 impl Texts {
@@ -176,7 +218,7 @@ impl Texts {
     fn run(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
         let held = |cx: &Cx<Self>| cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
         if command.changes_text() && held(cx) {
-            return;
+            return cx.refuse(Label::EditNotEditable);
         }
         let place = Self::place(path, cx);
         if let Some(open) = self.open.get_mut(path, cx) {
@@ -190,6 +232,23 @@ impl Texts {
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
+        }
+    }
+
+    /// Команда от клавиши: курсор ушёл из-под указателя, протяжка выделения прервана.
+    fn typed(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
+        if cx.seen().grabbed(&text_area(path.clone())) == Some(Source::Text) {
+            cx.let_go();
+        }
+        self.run(path, command, follow, cx);
+    }
+
+    /// Слой открытия стоит, пока что-то читается.
+    fn wait(&mut self, cx: &mut Cx<Self>) {
+        match (self.opening.is_empty(), self.waits.get(&()).is_some()) {
+            (false, false) => _ = self.waits.insert((), Waits, cx),
+            (true, true) => _ = self.waits.remove(&(), cx),
+            _ => {}
         }
     }
 
@@ -249,6 +308,7 @@ impl Texts {
         {
             return;
         }
+        self.wait(cx);
         let file = path.clone();
         let read = Query::new(Lane::Reads, move |world| {
             let read = world.read(&file, None);
@@ -268,6 +328,7 @@ impl Texts {
         let Some(opening) = self.opening.remove(&path) else {
             return;
         };
+        self.wait(cx);
         let (buffer, stamp) = match answer {
             Answer::Fresh(Ok(read)) => read,
             Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
@@ -338,6 +399,14 @@ impl Texts {
                 cx.cancel(opening_slot(path));
             }
             self.open.remove(path, cx);
+        }
+        self.wait(cx);
+    }
+
+    /// Указатель встал на полосу прокрутки или сошёл с неё.
+    fn hover_bar(&mut self, path: &PathBuf, hovered: bool, cx: &mut Cx<Self>) {
+        if let Some(open) = self.open.get_mut(path, cx) {
+            open.hover_bar(hovered, cx.now);
         }
     }
 
@@ -466,6 +535,7 @@ impl Component for Texts {
                 for (path, _) in self.opening.extract_if(foreign) {
                     cx.cancel(opening_slot(&path));
                 }
+                self.wait(cx);
             }
             _ => {}
         }
@@ -475,54 +545,59 @@ impl Component for Texts {
         let AreaId::Text(path) = area else {
             return;
         };
-        let locate = |open: &Open, at: Point, cx: &Cx<Self>| {
-            Some(open.locate(at, Self::place(path, cx)?, cx.now, &cx.seen()))
-        };
         match input {
-            Input::Text(text) => self.run(path, Command::Type(text), Follow::Reveal, cx),
-            Input::Act(Act::Save, _) => self.save(path, false, cx),
-            Input::Act(act @ Act::Fixes, source) => {
-                let cursor = self.open.get(path).map(|open| open.editor().cursor());
+            Input::Text(text) => self.typed(path, Command::Type(text), Follow::Reveal, cx),
+            Input::Act(K::FileSave, _) => self.save(path, false, cx),
+            Input::Act(act @ K::CodeFixes, source) => {
+                let act = Act::Key(act);
+                let Some(open) = self.open.get(path) else {
+                    return;
+                };
+                let cursor = open.editor().cursor();
                 cx.to(PopupMsg::Menu {
                     origin: Origin { act, source },
                     at: text_area(path.clone()),
-                    anchor: cursor.map(|it| (path.clone(), (it.line, it.column))),
+                    anchor: Anchor::Text(path.clone(), (cursor.line, cursor.column)),
+                    acts: vec![K::EditUndo, K::FindInFile],
+                    on: Vec::new(),
                 });
             }
             Input::Act(act, _) => {
                 let page = self.room(path, cx).map_or(1.0, |room| room.page);
-                let follow = match act {
-                    Act::PageDown => Follow::Page(page),
-                    _ => Follow::Reveal,
-                };
-                if let Some(command) = command(act, page) {
-                    self.run(path, command, follow, cx);
+                if let Some((command, follow)) = command(act, page) {
+                    self.typed(path, command, follow, cx);
                 }
             }
             Input::Pointer {
                 at,
                 button: Button::Left,
+                source,
                 clicks,
-            } => {
-                let cursor = self.open.get(path).and_then(|open| locate(open, at, cx));
-                let Some(cursor) = cursor else {
-                    return;
-                };
-                let select = false;
-                let (command, follow) = match clicks {
-                    1 => (Command::Place { cursor, select }, Follow::Stay),
-                    _ => (Command::SelectWord(cursor), Follow::Reveal),
-                };
-                self.run(path, command, follow, cx);
-            }
+            } => self.press(path, at, (source, clicks), cx),
+            Input::Drag { at, source, pull } => self.drag(path, at, (source, pull), cx),
+            Input::Drop {
+                source: Source::Scrollbar,
+                ..
+            } => self.thumb(path, None, cx),
             Input::Moved { at } => {
-                let at = self.open.get(path).and_then(|open| {
+                let over = cx.seen().hot(&text_area(path.clone())) == Some(Source::Text);
+                let at = self.open.get(path).filter(|_| over).and_then(|open| {
                     Some(open.sign(at, Self::place(path, cx)?, cx.now, &cx.seen()))
                 });
                 let at = at.map(|at| (path.clone(), (at.line, at.column)));
                 cx.emit(TextsEvent::Pointed(at));
             }
-            Input::Leave => cx.emit(TextsEvent::Pointed(None)),
+            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+            Input::Leave(source) => {
+                if source == Source::Scrollbar {
+                    self.hover_bar(path, false, cx);
+                }
+                cx.emit(TextsEvent::Pointed(None));
+            }
+            Input::Wheel { delta, phase } if cx.seen().held(Gesture::CodeSize.mods()) => {
+                let line = cx.look().line() as f64;
+                Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
+            }
             Input::Wheel { delta, phase } => {
                 let place = Self::place(path, cx);
                 let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
@@ -531,16 +606,15 @@ impl Component for Texts {
                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
                 self.stop(Some(path), cx);
             }
+            Input::Pinch { delta, phase } => Self::zoom(self.zoom.pinch(delta, phase), cx),
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Under {
-        Under {
-            act: None,
-            menu: Some(Act::TextMenu),
-            source: Source::Text,
-            cursor: Cursor::Text,
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        match area {
+            AreaId::Text(path) => Some(self.point_at(path, at, now, seen)),
+            _ => None,
         }
     }
 
@@ -563,11 +637,13 @@ impl Component for Texts {
                 over: (seen.place(&text_area(path.clone()))).is_some_and(|(_, place)| over(place)),
             };
             let typed = typed(seen).is_some_and(|typed| typed == here);
+            let area = text_area(path.clone());
             let pane = Pane {
                 sheet: open.sheet(rect, now, seen),
                 decor: &decor(path, seen),
                 caret: typed && self.blink(open, now, seen).is_none_or(|blink| blink.0),
                 bar: (typed && !here.over).then(|| open.bar(now)),
+                hot: seen.hot(&area).filter(|_| typed),
             };
             pane.paint(rect.area(), out);
         }

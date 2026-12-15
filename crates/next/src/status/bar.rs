@@ -2,16 +2,20 @@
 
 use pepe_lib::infra::{guard::NOTICE, util::relative};
 use pepe_ui::{
-    draw::{Area, Display, Face, Fonts, Icon, Item, Look, Size, code::FILL_ACTIVE},
+    draw::{
+        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        code::{FILL_ACTIVE, FILL_HOVER},
+    },
     paint::{Status as Sizes, Tone},
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::view::NoticeView;
+use super::view::{NoticeView, STATUS};
 use crate::{
     config::view::Language,
     exec::{
         Seen,
+        input::Source,
         view::{ActivityView, Point, Project, Sign},
     },
     panes::view::Shown,
@@ -20,16 +24,8 @@ use crate::{
     texts::view::{Caret, CaretView, Text, TextView, decor},
 };
 
-/// Нажимаемое в строке.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Spot {
-    /// Сообщение о внутренней ошибке.
-    Notice,
-    Encoding,
-}
-
 /// Место нажимаемого в строке: края, верх и высота.
-type Hit = (Spot, (f32, f32), (i32, usize));
+type Hit = (Source, (f32, f32), (i32, usize));
 
 /// Пункты показанного текста справа.
 #[derive(Default)]
@@ -51,6 +47,8 @@ pub(super) struct Bar<'a> {
     notice: Option<&'a NoticeView>,
     /// Знак работы и кадр его вращения.
     job: Option<(ActivityView, usize)>,
+    /// Место строки под указателем.
+    hot: Option<Source>,
     look: &'a Look,
     fonts: &'a Fonts,
 }
@@ -170,6 +168,7 @@ impl<'a> Bar<'a> {
             about: About::shown(seen).unwrap_or_default(),
             notice,
             job,
+            hot: seen.hot(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
         }
@@ -180,7 +179,7 @@ impl<'a> Bar<'a> {
     }
 
     /// Нажимаемое под точкой окна.
-    pub(super) fn under(&self, at: Point) -> Option<Spot> {
+    pub(super) fn under(&self, at: Point) -> Option<Source> {
         let x = at.x as f32 - self.area.left as f32;
         let y = at.y - self.area.top as f64;
         let places = self.draw(&mut Display::default());
@@ -243,7 +242,7 @@ impl<'a> Bar<'a> {
                 left += self.icon(out, sign, left, color) + 6.0 * ui;
             }
             left += self.write(out, Face::Caption, text, left, color);
-            link = (text == NOTICE).then_some((Spot::Notice, (start, left), (0, height)));
+            link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
             left += gap;
         }
         if let Some((lit, turn)) = self.job {
@@ -291,13 +290,19 @@ impl<'a> Bar<'a> {
         for (index, item) in about.items.iter().enumerate().rev() {
             let width = measure(item);
             right -= Sizes::GAP * scale.ui + width;
+            let mut color = theme.muted;
             if about.encoding == Some(index) {
                 let (pad, tall) = (Sizes::ITEM_PAD * scale.ui, scale.size(Sizes::ITEM));
                 let top = (height as i32 - tall as i32) / 2;
                 let edges = (right - pad, right + width + pad);
-                encoding = Some((Spot::Encoding, edges, (top, tall)));
+                if self.hot == Some(Source::Encoding) {
+                    let radius = 4.0 * scale.ui;
+                    out.round(edges, (top, tall), radius, self.look.on_frame(FILL_HOVER));
+                    color = theme.text;
+                }
+                encoding = Some((Source::Encoding, edges, (top, tall)));
             }
-            self.write(out, Face::Caption, item, right, theme.muted);
+            self.write(out, Face::Caption, item, right, color);
             if index == 0 && about.served {
                 let side = scale.size(6.0);
                 let dot = right - 6.0 * scale.ui - side as f32;

@@ -8,9 +8,8 @@ use pepe_ui::{
     draw::{
         Area, Display, Face, Icon, Item, Size, TextDecorations, Tint,
         code::{
-            CURSOR_WIDTH, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK, NOTE_MIN,
-            NUMBER_PAD, PLATE_PAD, TEXT_PAD, fold_badge_right, folded_more, folded_span, note_left,
-            within,
+            CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK,
+            NOTE_MIN, NUMBER_PAD, PLATE_PAD, TEXT_PAD, folded_more, folded_span, note_left, within,
         },
         doc,
     },
@@ -18,9 +17,12 @@ use pepe_ui::{
 };
 
 use super::{grid::Sheet, view::Row};
-use crate::widget::{
-    bar::{self, Mark},
-    scroll::Bar,
+use crate::{
+    exec::input::Source,
+    widget::{
+        bar::{self, Mark},
+        scroll::Bar,
+    },
 };
 
 /// Область текста, из которой рисуют.
@@ -31,6 +33,8 @@ pub(super) struct Pane<'a> {
     pub(super) caret: bool,
     /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
     pub(super) bar: Option<u32>,
+    /// Знак или плашка под указателем.
+    pub(super) hot: Option<Source>,
 }
 
 impl Pane<'_> {
@@ -165,17 +169,14 @@ impl Pane<'_> {
             out.fill((grid.gutter, width), top, height, theme.changed);
         }
         if let Some(more) = more {
-            let indent = (row.laid.text().chars()).take_while(|sign| sign.is_whitespace());
-            let left = self.stop(row, row.from + indent.count()) - PLATE_PAD * ui;
-            let right = fold_badge_right(self.stop(row, usize::MAX), grid.cell, more, ui);
+            let edges = self.sheet.plate(row, more);
+            let fill = match self.hot == Some(Source::Plate(row.line)) {
+                true => FILL_ACTIVE,
+                false => FILL_SELECTED,
+            };
             let inset = look.scale.size(1.0);
             let place = (top + inset as i32, height - 2 * inset);
-            out.round(
-                (left, right),
-                place,
-                PLATE_PAD * ui,
-                look.on_text(FILL_SELECTED),
-            );
+            out.round(edges, place, PLATE_PAD * ui, look.on_text(fill));
         }
         let marks = &self.decor.marks;
         let first = marks.partition_point(|mark| mark.0 < row.line);
@@ -315,7 +316,16 @@ impl Pane<'_> {
         let number = (self.sheet.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = column - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
-        let mut sign = |icon, size: Size, left: f32, room: f32, color| {
+        let lit = [Source::Fold(line), Source::Sign(line)]
+            .map(Some)
+            .contains(&self.hot);
+        // Знак под указателем - на подложке, цветом текста.
+        let mut sign = |icon, size: Size, left: f32, room: f32, mut color| {
+            if lit {
+                let edges = (left, left + room * ui);
+                out.round(edges, (row.top, grid.line), 4.0 * ui, theme.active);
+                color = theme.text;
+            }
             let left = left + (room * ui - scale.icon(size)) / 2.0;
             out.icon(
                 icon,
@@ -422,13 +432,14 @@ mod tests {
             TextDecorations, USUAL, doc,
         },
         keys::Labels,
-        paint::{Canvas, Painter},
+        paint::{Canvas, Painter, Target},
         semantic::Token,
         syntax::{Class, Place},
         theme::Theme,
     };
 
     use super::{Pane, Sheet};
+    use crate::exec::input::Source;
     use crate::exec::view::{Point, Rect};
 
     const SIZE: (usize, usize) = (620, 340);
@@ -509,6 +520,8 @@ mod tests {
         scale: Scale,
         caret: bool,
         bar: u32,
+        /// Что под указателем, у нас и у `Painter`.
+        hot: Option<(Source, Target)>,
     }
 
     /// Расхождения кадра нашего рисования и `Painter`.
@@ -532,6 +545,7 @@ mod tests {
             decor,
             caret: view.caret,
             bar: Some(view.bar),
+            hot: view.hot.map(|(source, _)| source),
         };
         let (mut list, mut ours) = (Display::default(), vec![0; SIZE.0 * SIZE.1]);
         pane.paint(area, &mut list);
@@ -540,6 +554,7 @@ mod tests {
         let (mut painter, mut theirs) = (Painter::new(), vec![0; SIZE.0 * SIZE.1]);
         painter.set_theme(theme);
         painter.set_code_zoom(scale.code);
+        painter.hover(view.hot.map_or(Target::Nothing, |(_, target)| target));
         let mut canvas = Canvas::new(&mut theirs, SIZE.0, area);
         let parts = (Some(editor), decor, None, None);
         painter.pane(&mut canvas, scale.ui, parts, view.caret);
@@ -581,6 +596,7 @@ mod tests {
                     scale,
                     caret: true,
                     bar: 170,
+                    hot: None,
                 };
                 same(&editor, decor, &view, name);
             }
@@ -670,6 +686,30 @@ mod tests {
         });
     }
 
+    #[test]
+    fn mark_under_the_pointer_is_lit_as_before() {
+        let mut editor = editor(TEXT);
+        editor.apply(Command::Fold(0, 2));
+        let decor = decor();
+        let signs = decor.contracts.iter().map(|mark| mark.line);
+        let signs = signs.map(|line| (Source::Sign(line), Target::Sign(line)));
+        let marks = [
+            (Source::Fold(0), Target::Fold(0, 2)),
+            (Source::Fold(11), Target::Fold(11, 13)),
+            (Source::Plate(0), Target::Plate(0, 2)),
+        ];
+        for hot in signs.chain(marks).map(Some) {
+            let view = View {
+                theme: Theme::DARK,
+                scale: Scale { ui: 1.5, code: 1.0 },
+                caret: true,
+                bar: 0,
+                hot,
+            };
+            same(&editor, &decor, &view, &format!("{hot:?}"));
+        }
+    }
+
     /// Граница и символ под каждой точкой - те же, что находит `Painter` в своём кадре.
     fn located(editor: &Editor, name: &str) {
         let (look, fonts) = (&USUAL, Fonts::new());
@@ -750,6 +790,7 @@ mod tests {
                     scale,
                     caret: false,
                     bar: 0,
+                    hot: None,
                 };
                 same(&editor, &decor, &view, "докблок");
             }

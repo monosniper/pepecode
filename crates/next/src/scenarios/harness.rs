@@ -12,8 +12,15 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::config::settings::Settings;
-use pepe_ui::{draw::Display, paint::Tone};
+use pepe_lib::{
+    config::settings::Settings,
+    keymap::pressed::{Pressed, press},
+};
+use pepe_ui::{
+    draw::{Display, Raster},
+    keys::Mods,
+    paint::{Focus, Tone},
+};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
@@ -23,7 +30,7 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::{Button, KeyName, Stroke},
+        input::Button,
         view::{
             AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
             WindowView,
@@ -32,7 +39,7 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::{Shown, text_area},
-    popup::view::Dialog,
+    popup::view::{Dialog, Listed},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
@@ -356,6 +363,26 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
+/// Кнопка закрытия окна в списке действий.
+pub const CLOSE: &str = "закрыть";
+
+/// Нажатие по имени: знак набирается, остальное - сочетание на раскладке US.
+pub fn pressed(name: &str) -> Pressed {
+    match name.chars().count() {
+        1 => press::text(name),
+        _ => press::pressed(name),
+    }
+}
+
+/// Модификаторы по именам через плюс.
+pub fn mods(names: &str) -> Mods {
+    let held = Mods::NAMES
+        .iter()
+        .filter(|(_, name)| names.split('+').any(|it| it == *name));
+
+    held.fold(Mods::NONE, |all, (one, _)| all.with(*one))
+}
+
 /// Точка области: ряд и ячейка.
 pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
     let place = crate::exec::place_of(exec, area).unwrap();
@@ -393,7 +420,9 @@ impl Harness {
         let dir = std::env::temp_dir().join(name);
         fs::create_dir_all(&dir).unwrap();
         for (name, text) in files {
-            fs::write(dir.join(name), text).unwrap();
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
         }
 
         Harness::of(dir, window(WIDTH, HEIGHT), reversed)
@@ -619,7 +648,7 @@ impl Harness {
 
     /// Файл открыт строкой "открыть файл".
     pub fn open_typed(&mut self, name: &str) {
-        self.key("Ctrl+O");
+        self.key("Ctrl+Shift+N");
         for letter in name.chars() {
             self.key(&letter.to_string());
         }
@@ -647,32 +676,19 @@ impl Harness {
 
     /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
     pub fn key(&mut self, name: &str) {
-        let (mut stroke, mut rest) = (Stroke::default(), name);
-        while let Some((before, after)) = rest.split_once('+').filter(|(it, _)| !it.is_empty()) {
-            stroke.ctrl |= before == "Ctrl";
-            stroke.shift |= before == "Shift";
-            stroke.alt |= before == "Alt";
-            rest = after;
-        }
-        let sign = rest.chars().next().unwrap().to_ascii_lowercase();
-        stroke.key = match rest {
-            "Enter" => KeyName::Enter,
-            "Tab" => KeyName::Tab,
-            "Esc" => KeyName::Esc,
-            "Backspace" => KeyName::Backspace,
-            "Left" => KeyName::Left,
-            "Right" => KeyName::Right,
-            "Up" => KeyName::Up,
-            "Down" => KeyName::Down,
-            "PageDown" => KeyName::PageDown,
-            "F3" => KeyName::F(3),
-            _ if rest.chars().count() > 1 => panic!("клавиши {name} нет"),
-            _ => sign
-                .to_digit(10)
-                .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
-        };
-        let typed = rest.chars().count() == 1 && !stroke.ctrl && !stroke.alt;
-        self.exec.key(stroke, typed.then_some(rest));
+        self.exec.key(&pressed(name));
+    }
+
+    /// Нажатие, которое повторяет удержание клавиши.
+    pub fn repeat(&mut self, name: &str) {
+        let mut press = pressed(name);
+        press.repeat = true;
+        self.exec.key(&press);
+    }
+
+    /// Зажатые модификаторы: "Ctrl+Shift"; пусто - отпущены.
+    pub fn hold(&mut self, names: &str) {
+        self.exec.modifiers(mods(names));
     }
 
     /// Верх области текста `name`.
@@ -685,18 +701,65 @@ impl Harness {
         spot(&self.exec, area, row, cell)
     }
 
+    /// Середина подписи `text`, нарисованной в области.
+    pub fn label(&self, area: &AreaRef, text: &str) -> Point {
+        let rows = self.rows(area);
+        let found = rows.iter().find(|(_, label)| label == text);
+        let (
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            _,
+        ) = found.unwrap_or_else(|| panic!("{text}: {rows:?}"));
+
+        Point {
+            x: x + width / 2.0,
+            y: y + height / 2.0,
+        }
+    }
+
+    /// Щелчок по подписи `text` области.
+    pub fn click_label(&mut self, area: &AreaRef, text: &str) {
+        let at = self.label(area, text);
+        self.press(at, Button::Left);
+    }
+
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
         let at = self.at(area, row, cell);
         self.press(at, Button::Left);
     }
 
-    /// Нажатие; повторное в той же точке - не двойное: между ними проходит время.
+    /// Щелчок; повторный в той же точке - не двойной: между ними проходит время.
     pub fn press(&mut self, at: Point, button: Button) {
         if self.pressed == Some(at) {
             self.pass(Duration::from_secs(1));
         }
         self.pressed = Some(at);
-        self.exec.press(at, button);
+        self.tap(at, button, 1);
+    }
+
+    /// `times` щелчков подряд.
+    pub fn tap(&mut self, at: Point, button: Button, times: usize) {
+        for _ in 0..times {
+            self.exec.press(at, button);
+            self.exec.release(at, button);
+        }
+    }
+
+    /// Клавиша или кнопка окна `CLOSE`.
+    pub fn act(&mut self, name: &str) {
+        match name {
+            CLOSE => self.quit(),
+            key => self.key(key),
+        }
+    }
+
+    /// Просьба закрыть окно.
+    pub fn quit(&mut self) {
+        self.exec.close_requested();
     }
 
     /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
@@ -730,7 +793,7 @@ impl Harness {
     pub fn close_button(&mut self) {
         self.press(
             Point {
-                x: WIDTH - 5.0,
+                x: WIDTH - 16.0,
                 y: HEAD,
             },
             Button::Left,
@@ -944,6 +1007,48 @@ impl Harness {
     pub fn title(&self) -> Option<String> {
         self.see::<Dialog>(&AreaId::Modal)
             .map(|dialog| dialog.title.clone())
+    }
+
+    /// Меню, окошко и видимый вопрос о диске словами эталонов main; чего нет - пусто.
+    pub fn popups(&self) -> [(&'static str, String); 3] {
+        let menu = self.see::<Listed>(&()).map(|menu| {
+            let first = menu.items.first().map_or("", |item| &item.text);
+            let (count, at, typed) = (menu.shown.len(), menu.picked, &menu.typed);
+
+            format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
+        });
+        let modal = self.see::<Dialog>(&AreaId::Modal).map(|dialog| {
+            let checks: Vec<bool> = dialog.checks.iter().map(|(.., on)| *on).collect();
+
+            format!("{:?} {:?} {checks:?}", dialog.title, dialog.focus)
+        });
+        let order = &self.see::<Stack>(&()).expect("области").order;
+        let question = order.iter().find_map(|area| match &area.area {
+            AreaId::Standing(key) => {
+                self.see::<Standing>(key)?;
+                self.see::<Dialog>(&area.area)
+            }
+            _ => None,
+        });
+        let question = question.map(|it| match it.focus {
+            Focus::Button(at) => format!("{:?} кнопка {at}", it.title),
+            Focus::Row(_) => panic!("строк у вопроса о файле нет"),
+        });
+
+        [("меню", menu), ("окошко", modal), ("вопрос", question)]
+            .map(|(name, words)| (name, words.unwrap_or_default()))
+    }
+
+    /// Кадр в точках.
+    pub fn pixels(&self) -> Vec<u32> {
+        let size = (WIDTH as usize, HEIGHT as usize);
+        let (mut pixels, mut raster) = (vec![0; size.0 * size.1], Raster::default());
+        for list in self.exec.frame() {
+            let by = (&pepe_ui::draw::USUAL, self.exec.seen().fonts());
+            raster.draw(list, by, &mut pixels, size);
+        }
+
+        pixels
     }
 
     /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
