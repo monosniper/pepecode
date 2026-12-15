@@ -165,7 +165,7 @@ fn menu_keeps_to_its_line_to_a_point() {
             ..harness::window(WIDTH, 2.0 * HEIGHT)
         });
         h.open("a.rs", false);
-        let at = h.at(&h.text_area("a.rs"), 10, 2);
+        let at = h.at(&h.text_area("a.rs"), 2, 30);
         // 61,5 точки: ряды и окошко округляются в одну сторону.
         h.touch(at, Some((0.0, -41.0)));
         h.click(&h.text_area("a.rs"), 8, 0);
@@ -180,10 +180,13 @@ fn menu_keeps_to_its_line_to_a_point() {
         };
         assert_eq!(together(h), 25.0);
         h.wheel(at, 1.0);
+        let top = |h: &Harness| h.rows(&MENU)[0].0.y;
+        let start = top(h);
         for _ in 0..40 {
             h.pass(Duration::from_millis(7));
             assert_eq!(together(h), 25.0);
         }
+        assert!(top(h) < start - 50.0, "меню ехало");
     });
 }
 
