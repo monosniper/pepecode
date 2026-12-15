@@ -15,6 +15,7 @@ use crate::{
     layout::view::PROMPT,
     search::view::Prompt,
     servers::msg::Kind,
+    status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text, Viewport},
@@ -96,6 +97,12 @@ fn over_line(h: &mut Harness) {
 
 fn quitting(h: &mut Harness) {
     for key in ["Ctrl+Q", "Right", "Left", "Esc"] {
+        h.key(key);
+    }
+}
+
+fn quitting_after_save(h: &mut Harness) {
+    for key in ["Ctrl+S", "Ctrl+Q", "Down"] {
         h.key(key);
     }
 }
@@ -199,6 +206,30 @@ fn dropping(h: &mut Harness) {
     h.settle();
 }
 
+/// Отказ записи сказан, знак горит.
+fn failing(h: &mut Harness) {
+    edited(h);
+    h.no_writes(true);
+    h.key("Ctrl+S");
+    h.settle();
+    h.no_writes(false);
+    h.exec.send(StatusMsg::Show("сказано".into()));
+}
+
+fn speaking(h: &mut Harness) {
+    h.exec.send(StatusMsg::Fail("отказ".into()));
+}
+
+/// Указатель и нажатие в строке статуса.
+fn over_status(h: &mut Harness) {
+    let at = Point {
+        x: 20.0,
+        y: super::harness::HEIGHT - 5.0,
+    };
+    h.exec.pointer(at);
+    h.press(at, Button::Left);
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -219,10 +250,11 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Search, At::Handle) => (text, search),
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
+        (Part::Status, At::Handle) => (failing, speaking),
 
         (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
-        (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::Changed) => {
+        (Part::Panes | Part::Texts | Part::Servers | Part::Parse | Part::Status, At::Changed) => {
             (nothing, opening)
         }
         (Part::Disk, At::Changed) => (held, dropping),
@@ -233,6 +265,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             return Err(NO_AREA);
         }
         (Part::Layout, At::Input) => (text, frame),
+        (Part::Status, At::Input | At::Under) => (failing, over_status),
+        (Part::Status, At::View | At::Paint) => (failing, speaking),
         (Part::Panes, At::Input) => (two_sides, other_side),
         (Part::Texts, At::Input) => (text, letter),
         (Part::Disk, At::Input) => (held, enter),
@@ -245,9 +279,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Texts, At::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
         }
+        (Part::Status, At::Deadline) => {
+            return Err("срок - только кадр знака, доставлять ему нечего");
+        }
         (_, At::Deadline) => return Err(NO_DEADLINE),
 
-        (Part::Guard, At::View) => return Err("ничего не публикует"),
+        (Part::Guard, At::View) => (edited, quitting_after_save),
         (Part::Config, At::View) => (text, language),
         (Part::Layout, At::View) => (text, resize),
         (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::View) => (nothing, opening),

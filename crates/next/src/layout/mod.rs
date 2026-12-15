@@ -20,7 +20,10 @@ use crate::exec::{
         Project, ROOT, Rect, Wants, Window,
     },
 };
-use crate::panes::view::{Shown, islands};
+use crate::{
+    panes::view::{Shown, islands},
+    status::view::STATUS,
+};
 use msg::LayoutMsg;
 use title::Head;
 use view::{EDGES, FRAME, Favicon, FaviconView, PROMPT};
@@ -74,12 +77,14 @@ impl View<Place> for Slot {
         let line = seen.see::<Wants>(&PROMPT).copied().unwrap_or(0.0);
         let (_, (left, room)) = paint::room(width as usize, scale.ui, PANEL);
         let (left, room) = (left as f64, room as f64);
+        let status = (scale.size(paint::STATUS) as f64).min((height - head).max(0.0));
         // Между заголовком и строкой статуса.
-        let middle = (height - head - scale.size(paint::STATUS) as f64).max(0.0);
+        let middle = (height - head - status).max(0.0);
         let rect = match area {
             area if *area == ROOT => Rect::new(0.0, 0.0, width, height),
             area if *area == FRAME => Rect::new(0.0, 0.0, width, head),
             area if *area == PROMPT => Rect::new(left, head, room, line),
+            area if *area == STATUS => Rect::new(0.0, height - status, width, status),
             area if *area == EDGES => Rect::new(0.0, head, width, middle),
             _ => Rect::new(left, head + line, room, (middle - line).max(0.0)),
         };
@@ -101,7 +106,9 @@ impl Default for Layout {
                 (AreaId::Edges, Zone { view: edges }),
             ]),
             favicon: Tracked::default(),
-            slots: Tracked::starting([ROOT, FRAME, PROMPT, EDITOR, EDGES].map(|area| (area, Slot))),
+            slots: Tracked::starting(
+                [ROOT, FRAME, PROMPT, EDITOR, EDGES, STATUS].map(|area| (area, Slot)),
+            ),
         }
     }
 }

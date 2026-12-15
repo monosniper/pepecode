@@ -10,7 +10,7 @@ use pepe_lib::editor::{
 };
 use pepe_ui::{
     draw::{Item, TextDecorations},
-    paint::{Area, Canvas, Heading, Layout, Painter, PaneSplit, layout},
+    paint::{Area, Canvas, Heading, Layout, Painter, PaneSplit, Status, layout},
     picture::Picture,
     theme::Theme,
 };
@@ -73,6 +73,23 @@ fn picture() -> Picture {
     }
 }
 
+/// Строка статуса main; части, которых нет у `status`, пусты.
+pub fn line<'a>(items: &'a [String], position: &'a str) -> Status<'a> {
+    Status {
+        path: "",
+        problems: (0, 0),
+        text: "",
+        notice: None,
+        notice_link: false,
+        job: None,
+        input: None,
+        items,
+        encoding: None,
+        served: false,
+        position,
+    }
+}
+
 /// Кадр main: рама, тексты левой и правой панели (клавиши у правой, если она есть), заголовок.
 fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32) -> Vec<u32> {
     let mut points = vec![theme.chrome; SIZE.0 * SIZE.1];
@@ -100,6 +117,23 @@ fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32)
     }
     let root = h.path("");
     let project = root.file_name().unwrap().to_string_lossy().into_owned();
+    let at = editor.cursor();
+    let items = ["UTF-8".to_owned(), "LF · 4".to_owned()];
+    let position = format!("{}:{}", at.line + 1, editor.cell_column(at) + 1);
+    let name = editor
+        .buffer()
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy();
+    let status = Status {
+        path: &name,
+        encoding: Some(0),
+        ..line(&items, &position)
+    };
+    canvas(own.status, &mut |canvas| {
+        painter.status(canvas, scale, &status);
+    });
     let heading = Heading {
         project: &project,
         branch: "",
@@ -121,7 +155,7 @@ fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32)
     points
 }
 
-fn same(ours: &[u32], theirs: &[u32], name: &str) {
+pub fn same(ours: &[u32], theirs: &[u32], name: &str) {
     let off: Vec<(usize, usize)> = (0..ours.len())
         .filter(|&at| ours[at] != theirs[at])
         .map(|at| (at % SIZE.0, at / SIZE.0))
@@ -407,6 +441,8 @@ fn favicon_outlives_the_fall_of_the_layout() {
         h.panic_at(Part::Layout, At::Under, 0);
         h.exec.pointer(Point { x: 300.0, y: 19.0 });
         h.assert_fell();
+        // Сообщение о сбое гаснет с действием.
+        h.key("Esc");
         assert!(frame(h) == before);
     });
 }

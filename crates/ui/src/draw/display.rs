@@ -48,6 +48,15 @@ pub enum Item {
         toward: (f32, f32),
         color: u32,
     },
+    /// Дуга кольца: доля оборота `sweep` от доли `from` сверху по часовой.
+    Ring {
+        center: (f32, f32),
+        radius: f32,
+        thick: f32,
+        from: f32,
+        sweep: f32,
+        color: u32,
+    },
     /// Волна от края до края над нижним краем `bottom`.
     Wave {
         edges: (f32, f32),

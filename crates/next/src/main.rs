@@ -16,6 +16,7 @@ use pepe_lib::{
 use pepe_next::{
     config::msg::ConfigMsg,
     layout::msg::LayoutMsg,
+    status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
     world::{self, Late, Launch, Then},
 };
@@ -63,8 +64,15 @@ fn main() -> ExitCode {
     for problem in &problems {
         log!("{problem}");
     }
+    let journal = state.as_ref().map(|state| state.join("pepe.log"));
     let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
+        if let Some(problem) = problems.into_iter().next() {
+            exec.send(StatusMsg::Show(problem));
+        }
+        if let Some(path) = journal {
+            exec.send(StatusMsg::Journal(path));
+        }
         if let Some(path) = launch.file {
             let how = How {
                 show: true,

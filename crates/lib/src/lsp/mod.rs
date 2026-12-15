@@ -36,6 +36,17 @@ pub fn shown(command: &[OsString]) -> String {
     words.join(" ")
 }
 
+/// Имя языкового сервера по команде запуска: имя файла последнего слова не ключа.
+pub fn server_name(command: &[OsString]) -> Option<String> {
+    let word = command
+        .iter()
+        .rev()
+        .find(|word| !word.to_string_lossy().starts_with('-'))?;
+    let name = Path::new(word).file_name()?;
+
+    Some(name.to_string_lossy().into_owned())
+}
+
 /// Ответ `result` на запрос `R`; `None` - ответ не по протоколу, он уходит в журнал.
 pub fn parse<R: Request>(result: Value) -> Option<R::Result> {
     serde_json::from_value(result)
