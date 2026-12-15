@@ -252,3 +252,19 @@
 @ search/mod.rs
 -            spot: (0, sign),
 +            spot: (0, sign * 0),
+
+# 6.46 шапка отвечает на второй щелчок по кнопке рядом
+@ popup/mod.rs
+-                spot: (usize::from(spot == Some(ModalSpot::Head)), 0),
+
+# 6.47 пока шапку ведут, указатель - прежний
+@ exec/input/pointer.rs
+-            Grab::Shove => true,
++            Grab::Shove => false,
+
+# 6.48 найденное под именами файлов: показывается строка по номеру найденного
+@ widget/list.rs
+     pub fn mark(&mut self, row: usize) {
+         self.picked = row;
++        self.at = row as f64;
+     }

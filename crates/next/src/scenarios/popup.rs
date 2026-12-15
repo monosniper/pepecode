@@ -229,8 +229,13 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         let middle = place(h);
         let head = at(middle.x + 150.0, middle.y + 8.0);
         let moved = |by: f64| at(head.x + by, head.y + by);
+        // Щелчок по строке перед нажатием на шапку - не первый из двух.
+        h.click_label(&MODAL, "вторая");
         h.exec.press(head, Button::Left);
+        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         h.exec.pointer(moved(20.0));
+        assert_eq!(place(h).x, middle.x + 20.0);
+        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         h.exec.pointer(moved(30.0));
         assert_eq!((place(h).x, place(h).y), (middle.x + 30.0, middle.y + 30.0));
         // За краем упирается и возвращается сразу, а не на тот же путь.
@@ -242,6 +247,7 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         let left = place(h);
         h.exec.pointer(moved(0.0));
         assert_eq!(place(h), left, "отпущено");
+        assert_ne!(h.exec.cursor(), Cursor::Grabbing);
         // Двойное нажатие возвращает посреди окна.
         h.pass(std::time::Duration::from_secs(1));
         let head = at(left.x + 150.0, left.y + 8.0);

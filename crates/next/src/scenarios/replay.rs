@@ -10,7 +10,7 @@ use pepe_lib::{
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, At, Field, Job, Step as Till},
+    What::{self, At, Field, Job, Shot, Step as Till},
 };
 use pepe_ui::paint::{FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -58,6 +58,8 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "вкладки не тянутся, панели не делятся",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
+    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
+    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
     (
         "меню",
         Till("начало"),

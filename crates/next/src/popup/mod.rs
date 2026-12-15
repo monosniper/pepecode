@@ -405,7 +405,7 @@ impl Popup {
             Source::Grip => {
                 if let Some(dialogue) = self.dialogue(area, cx) {
                     dialogue.take(at, clicks);
-                    cx.grab(Grab::Hold);
+                    cx.grab(Grab::Shove);
                 }
             }
             _ => {}
@@ -638,14 +638,19 @@ impl Component for Popup {
             let spot =
                 view.with(|dialog| measured(look, fonts, |pen| place.under(pen, dialog, point)));
 
-            return Some(spot.map_or(Under::default(), |spot| Under {
-                source: modal_source(spot),
-                cursor: match spot {
-                    ModalSpot::Head => Cursor::Grab,
-                    _ => Cursor::Pointer,
-                },
+            let cursor = match spot {
+                None => Cursor::Default,
+                Some(ModalSpot::Head) => Cursor::Grab,
+                Some(_) => Cursor::Pointer,
+            };
+
+            return Some(Under {
+                source: spot.map_or(Source::Nowhere, modal_source),
+                cursor,
+                // Нажатия подряд по шапке - свои, а не вместе с кнопками.
+                spot: (usize::from(spot == Some(ModalSpot::Head)), 0),
                 ..Under::default()
-            }));
+            });
         }
         let rect = seen.place(&own(AreaId::Menu))?.1.at(now);
         let found = self.listed((rect, now), (look, seen), |list, place, room| {

@@ -84,7 +84,18 @@ impl List {
     /// Выбрана строка `row`, за последней - последняя; она видна, доезд прерван.
     pub fn choose(&mut self, row: usize, rows: Rows, now: Instant) {
         self.picked = row.min(rows.shape().0.saturating_sub(1));
-        let (edges, view) = rows.place(self.picked);
+        self.show(self.picked, rows, now);
+    }
+
+    /// Выбрана строка `row`, список стоит: по ней щёлкнули, или её место среди нарисованных -
+    /// другое (найденное под именем файла), и его показывает `show`.
+    pub fn mark(&mut self, row: usize) {
+        self.picked = row;
+    }
+
+    /// Строка `row` видна, доезд прерван.
+    pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
+        let (edges, view) = rows.place(row);
         self.at += self.scroll.show(edges, view, self.at, now);
         self.at = self.at.min(rows.last());
     }
@@ -220,6 +231,26 @@ mod tests {
         assert_eq!(list.drawn(late), 30.0);
         walk(&mut list, Act::ListDown, ROWS, late);
         assert_eq!((list.picked(), list.drawn(late)), (1, 1.0));
+    }
+
+    /// Найденное под именами файлов: шагают по найденному, показывают нарисованную строку.
+    #[test]
+    fn choice_may_stand_at_another_row_than_it_is_drawn() {
+        let (now, mut list) = (Instant::now(), List::default());
+        let (found, drawn) = (
+            Rows::Even {
+                count: 30,
+                page: 10,
+            },
+            ROWS,
+        );
+        let picked = list
+            .step(Act::ListPageDown, found, false, |_| false)
+            .unwrap();
+        list.mark(picked);
+        assert_eq!((list.picked(), list.drawn(now)), (10, 0.0));
+        list.show(picked + 3, drawn, now);
+        assert_eq!((list.picked(), list.drawn(now)), (10, 4.0));
     }
 
     #[test]

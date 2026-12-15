@@ -223,7 +223,7 @@ impl Exec {
             return;
         };
         let path = (at.x - held.from.x).hypot(at.y - held.from.y);
-        held.moved |= held.grab == Grab::Hold || path > far;
+        held.moved |= held.grab != Grab::Carry || path > far;
         if held.moved {
             self.pull(at, None);
         }
@@ -492,7 +492,11 @@ impl Exec {
         let due = self.pointing.tips.due(place, self.now);
         self.pointing.tip_at = due.filter(|at| *at > self.now);
         let held = self.pointing.grabbed.as_ref();
-        let carried = held.is_some_and(|it| it.grab == Grab::Carry && it.moved);
+        let carried = held.is_some_and(|it| match it.grab {
+            Grab::Hold => false,
+            Grab::Shove => true,
+            Grab::Carry => it.moved,
+        });
         let held = held.map(|it| (it.area.clone(), it.source));
         match held {
             _ if carried => self.pointing.cursor = Cursor::Grabbing,
