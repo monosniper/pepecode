@@ -67,7 +67,10 @@ fn opening(h: &mut Harness) {
 
 fn frame(h: &mut Harness) {
     for x in [5.0, 400.0] {
-        h.exec.pointer(Point { x, y: 5.0 });
+        h.exec.pointer(Point {
+            x,
+            y: super::harness::HEAD,
+        });
     }
 }
 
@@ -88,7 +91,7 @@ fn line(h: &mut Harness) {
 
 /// Указатель над строкой ввода под рамкой.
 fn over_line(h: &mut Harness) {
-    h.exec.pointer(Point { x: 50.0, y: 30.0 });
+    h.exec.pointer(Point { x: 300.0, y: 45.0 });
 }
 
 fn quitting(h: &mut Harness) {
@@ -253,7 +256,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         }
         (Part::Layout, At::Under) => (text, frame),
         (Part::Panes, At::Under) => (nothing, |h| {
-            h.exec.pointer(Point { x: 5.0, y: 25.0 });
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
         (Part::Texts, At::Under) => (text, pointing),

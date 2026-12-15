@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::harness::{self, HEIGHT, Harness, LINE, WIDTH, both};
+use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
     exec::{
         Part,
@@ -45,7 +45,10 @@ fn scroll(h: &mut Harness, clicks: f32) {
 /// Нарисованный верх - опубликованный.
 fn settled(h: &Harness) {
     let (rect, text) = first(h);
-    assert_eq!((rect.y, text), (LINE, (top(h) as usize).to_string()));
+    assert_eq!(
+        (rect.y, text),
+        (h.top("a.rs"), (top(h) as usize).to_string())
+    );
 }
 
 #[test]
@@ -57,7 +60,7 @@ fn file_shortened_after_the_glide_is_drawn_from_its_top() {
         settled(h);
         h.change_on_disk("a.rs", "0\n1\n2\n");
         assert!(top(h) < 4.0);
-        assert_eq!(first(h).0.y, LINE);
+        assert_eq!(first(h).0.y, h.top("a.rs"));
     });
 }
 
@@ -74,7 +77,7 @@ fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
             first(h);
             h.wait(20);
         }
-        assert_eq!(first(h).0.y, LINE);
+        assert_eq!(first(h).0.y, h.top("a.rs"));
     });
 }
 
@@ -229,7 +232,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
 #[test]
 fn targets_of_one_area_get_leave_and_enter() {
     both(&[], |h| {
-        let frame = |x| Point { x, y: 5.0 };
+        let frame = |x| Point { x, y: HEAD };
         h.exec.pointer(frame(5.0));
         h.exec.counts = Default::default();
         h.exec.pointer(frame(6.0));
@@ -252,7 +255,7 @@ fn targets_of_one_area_get_leave_and_enter() {
 
 #[test]
 fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
-    let long = "слово ".repeat(10);
+    let long = "слово ".repeat(8);
     both(&[("a.rs", &long), ("b.rs", &long)], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);

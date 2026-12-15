@@ -60,7 +60,7 @@ const SAMPLES: usize = 4;
 /// Картинка, уменьшенная до `width` x `height`: каждый пиксель - среднее по своему участку
 /// исходной картинки (не больше `SAMPLES` проб по стороне) с учётом прозрачности. Пиксели
 /// 0xAARRGGBB.
-pub(crate) fn shrink(picture: &Picture, (width, height): (usize, usize)) -> Vec<u32> {
+pub fn shrink(picture: &Picture, (width, height): (usize, usize)) -> Vec<u32> {
     let span = |at: usize, of: usize, to: usize| {
         let range = at * of / to..((at + 1) * of / to).max(at * of / to + 1);
         let step = range.len().div_ceil(SAMPLES).max(1);

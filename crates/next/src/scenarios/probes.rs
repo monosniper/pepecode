@@ -311,7 +311,7 @@ impl View<Place> for Drawer {
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
         let menu = AreaRef::new(Part::Popup, AreaId::Menu);
         let y = match seen.see::<Area>(&menu) {
-            Some(_) => 40.0,
+            Some(_) => 80.0,
             None => 300.0,
         };
 

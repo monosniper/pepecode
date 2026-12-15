@@ -428,7 +428,12 @@ impl Exec {
 
     /// Под точкой ли область в `now`.
     fn covers(&self, area: &AreaRef, at: Point) -> bool {
-        let place = self.seen().place(area);
+        let seen = self.seen();
+        let cover = |view: &AreaView| view.kind == AreaKind::Cover;
+        if seen.see::<Area>(area).is_some_and(cover) {
+            return false;
+        }
+        let place = seen.place(area);
 
         place.is_some_and(|(_, place)| place.at(self.now).has(at))
     }

@@ -68,6 +68,11 @@ impl Look {
         blend(self.theme.background, self.theme.text, alpha)
     }
 
+    /// Подложка на раме: `text` долей `alpha` из 255.
+    pub fn on_frame(&self, alpha: u32) -> u32 {
+        blend(self.theme.chrome, self.theme.text, alpha)
+    }
+
     /// Высота строки кода.
     pub fn line(&self) -> usize {
         self.scale.line(Face::Code)

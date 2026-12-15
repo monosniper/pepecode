@@ -1,7 +1,7 @@
 //! Колонки, отступы и подписи строки кода - общие с `paint`.
 
 pub use crate::paint::{
-    CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, NOTE_MIN,
+    CURSOR_WIDTH, FILL_ACTIVE, FILL_HOVER, FILL_SELECTED, NOTE_MIN,
     editor::text::{
         folded_span,
         gutter::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD, digits, gutter_width},

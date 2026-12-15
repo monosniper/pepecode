@@ -76,6 +76,7 @@ macro_rules! families {
             Standing: standing = crate::exec::view::Standing;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            Favicon: favicon = crate::layout::view::Favicon;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Text: text = crate::texts::view::Text;
@@ -102,6 +103,8 @@ pub(crate) use families;
 pub enum AreaId {
     Root,
     Frame,
+    /// Рама вокруг островов.
+    Edges,
     Editor,
     Text(PathBuf),
     Prompt,
