@@ -1,0 +1,12 @@
+[package]
+name = "pepe-replay"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
+
+[[bin]]
+name = "frame-diff"
+path = "src/main.rs"

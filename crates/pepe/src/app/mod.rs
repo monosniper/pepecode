@@ -11,6 +11,8 @@ pub(crate) mod harness;
 mod input;
 mod measure;
 mod parts;
+#[cfg(test)]
+mod replay;
 mod requests;
 mod route;
 mod state;

@@ -1,14 +1,12 @@
 //! Маршрутизация мыши: нажатие, отпускание и движение мимо строк `Mouse`, что под указателем.
 
-use std::time::Instant;
-
 use winit::{
     dpi::PhysicalPosition,
     window::{CursorIcon, ResizeDirection},
 };
 
 use crate::{
-    app::{App, screen},
+    app::{App, WindowOp, clock, effect::Effect, screen},
     chrome::popup::msg::PopupMsg,
     chrome::setup::msg::{HeadDrag, SetupMsg},
     editor::panes::msg::{Keys, PanesMsg, Pick},
@@ -83,7 +81,7 @@ impl App {
         }
         // Открытый список: строка или шапка под указателем - ему, нажатие мимо закрывает его и
         // достаётся тому, что под указателем.
-        if self.parts.popup.menu().is_some() && self.surface.is_some() {
+        if self.parts.popup.menu().is_some() && screen(&self.surface).is_some() {
             match self.parts.mouse.hovered_target() {
                 paint::Target::Popup(spot) => {
                     let aside = Gesture::Aside.held(self.parts.mouse.mods());
@@ -152,7 +150,7 @@ impl App {
 
     /// Нажатие по зоне окна; `false` - нажатие в тексте редактора.
     fn zone_press(&mut self) -> bool {
-        let now = Instant::now();
+        let now = clock();
         match self.parts.mouse.zone() {
             Zone::Edge(direction) => self.resize_window(direction),
             // Всплывающая поверхность вкладки "Клавиши" - часть экрана настроек.
@@ -253,23 +251,17 @@ impl App {
 
     /// Нажатие у края окна: композитор меняет размер окна, пока кнопка зажата.
     pub(crate) fn resize_window(&mut self, direction: ResizeDirection) {
-        if let Some(surface) = &self.surface
-            && let Err(error) = surface.window().drag_resize_window(direction)
-        {
-            log!("размер окна не меняется: {error}");
-        }
+        self.execute(Effect::Window(WindowOp::DragResize(direction)));
     }
 
     /// Нажатие в заголовке: кнопка окна срабатывает; двойное нажатие разворачивает окно или
     /// возвращает прежний размер, одиночное начинает перенос окна.
     pub(crate) fn title_press(&mut self, button: Option<paint::Button>) {
-        let Some(surface) = &self.surface else {
+        if screen(&self.surface).is_none() {
             return;
-        };
-        let window = surface.window();
-        let now = Instant::now();
-        let double = self.parts.mouse.title_press(now);
-        match button {
+        }
+        let double = self.parts.mouse.title_press(clock());
+        let op = match button {
             Some(paint::Button::Project) => {
                 let at = (self.parts.mouse.window().x, self.parts.mouse.window().y);
                 return self.send(crate::session::msg::SessionMsg::ProjectMenu { at });
@@ -278,28 +270,24 @@ impl App {
                 let checkout = crate::search::prompt::msg::PromptKind::Checkout;
                 return self.send(crate::vcs::msg::VcsMsg::Prompt(checkout));
             }
-            Some(paint::Button::Minimize) => window.set_minimized(true),
-            Some(paint::Button::Maximize) => window.set_maximized(!window.is_maximized()),
-            Some(paint::Button::Close) => self.close_window(),
-            None if double => {
-                window.set_maximized(!window.is_maximized());
+            Some(paint::Button::Minimize) => WindowOp::Minimize,
+            Some(paint::Button::Close) => {
+                self.close_window();
+                return self.redraw();
             }
-            None => {
-                if let Err(error) = window.drag_window() {
-                    log!("окно не переносится: {error}");
-                }
-            }
-        }
+            Some(paint::Button::Maximize) => WindowOp::ToggleMaximize,
+            None if double => WindowOp::ToggleMaximize,
+            None => WindowOp::DragMove,
+        };
+        self.execute(Effect::Window(op));
         self.redraw();
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё: она видна, пока он на ней.
     pub(crate) fn hover(&mut self, hovered: bool) {
-        if self.parts.mouse.hover_bar(hovered)
-            && let Some(surface) = &self.surface
-        {
-            self.parts.texts.bar_touched(Instant::now());
-            surface.window().request_redraw();
+        if self.parts.mouse.hover_bar(hovered) && screen(&self.surface).is_some() {
+            self.parts.texts.bar_touched(clock());
+            self.redraw();
         }
     }
 

@@ -2,10 +2,7 @@
 //! вопрос с задержкой после записи, изменений на диске и в `.git` (подряд идущие сливаются
 //! в один); разбор вывода - `pepe_lib::vcs::status`.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use pepe_ui::git_status::GitStatuses;
 
@@ -27,7 +24,7 @@ impl super::Vcs {
     /// назначен. Окно просмотра ветки берёт состояния от ревизии просмотра.
     pub(super) fn status_soon(&mut self) {
         if self.has_project() && self.base.is_none() {
-            (self.status_due).get_or_insert(Instant::now() + DELAY);
+            (self.status_due).get_or_insert(crate::app::clock() + DELAY);
         }
     }
 

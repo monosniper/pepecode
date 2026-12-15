@@ -1611,6 +1611,7 @@ dependencies = [
  "lsp-types",
  "pepe-core",
  "pepe-lib",
+ "pepe-replay",
  "pepe-ui",
  "png",
  "serde_json",
@@ -1690,6 +1691,13 @@ dependencies = [
  "zippa-db-tree-sitter",
  "zune-core",
  "zune-jpeg",
+]
+
+[[package]]
+name = "pepe-replay"
+version = "0.0.0"
+dependencies = [
+ "flate2",
 ]
 
 [[package]]

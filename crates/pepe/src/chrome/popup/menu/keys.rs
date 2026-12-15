@@ -87,8 +87,7 @@ impl Popup {
             return false;
         };
         let count = menu.count();
-        menu.scroll
-            .wheel(wheel, std::time::Instant::now(), count, FEW)
+        menu.scroll.wheel(wheel, crate::app::clock(), count, FEW)
     }
 
     /// Шаг доезда прокрутки открытого списка; `true` - ещё едет.
