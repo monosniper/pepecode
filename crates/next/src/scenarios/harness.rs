@@ -740,8 +740,13 @@ impl Harness {
         self.press(Point { x: 5.0, y: HEAD }, Button::Left);
     }
 
-    pub fn pass(&mut self, time: Duration) {
+    /// Часы края ушли вперёд, исполнителя не будят.
+    pub fn tick(&self, time: Duration) {
         self.world.state().now += time;
+    }
+
+    pub fn pass(&mut self, time: Duration) {
+        self.tick(time);
         self.exec.wake();
     }
 
