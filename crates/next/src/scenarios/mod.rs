@@ -3,7 +3,7 @@
 mod acceptance;
 mod cost;
 mod focus;
-mod harness;
+pub mod harness;
 mod hover;
 mod panics;
 mod places;

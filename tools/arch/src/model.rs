@@ -199,7 +199,10 @@ pub fn sources(roots: &[PathBuf], dir: &str) -> BTreeMap<String, PathBuf> {
             for entry in entries.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    stack.push(path);
+                    // Список рисования - часть `crates/next`: её проверяет `next`.
+                    if !path.ends_with("crates/ui/src/draw") {
+                        stack.push(path);
+                    }
                 } else if path.extension().is_some_and(|e| e == "rs") {
                     let rel = path.strip_prefix(root).unwrap_or(&path);
                     out.insert(rel.to_string_lossy().replace('\\', "/"), path.clone());

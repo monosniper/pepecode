@@ -164,7 +164,7 @@ impl World for Fake {
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
+    fn serve(&self, _: &Path, language: Language, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
         let docs = BTreeMap::new();
@@ -270,7 +270,7 @@ pub struct Harness {
     pressed: Option<Point>,
 }
 
-fn window(width: f64, height: f64) -> WindowView {
+pub fn window(width: f64, height: f64) -> WindowView {
     WindowView {
         width,
         height,
@@ -313,6 +313,26 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
         let mut h = Harness::new(files, reversed);
         scenario(&mut h);
         h.check();
+    }
+}
+
+/// Точка области: ряд и ячейка.
+pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
+    let place = crate::exec::place_of(exec, area).unwrap();
+    assert!(!place.is_empty(), "область {area:?} скрыта");
+
+    let seen = exec.seen();
+    let width = f64::from(seen.fonts().cell(seen.look().scale));
+    let left = match &area.area {
+        AreaId::Text(path) => seen
+            .see::<Viewport>(path)
+            .map_or(0.0, |it| it.grid.gutter.into()),
+        _ => 0.0,
+    };
+
+    Point {
+        x: place.x + left + (cell as f64 + 0.25) * width,
+        y: place.y + (row as f64 + 0.5) * LINE,
     }
 }
 
@@ -613,22 +633,7 @@ impl Harness {
 
     /// Точка области: ряд и ячейка.
     pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
-        let place = crate::exec::place_of(&self.exec, area).unwrap();
-        assert!(!place.is_empty(), "область {area:?} скрыта");
-
-        let seen = self.exec.seen();
-        let width = f64::from(seen.fonts().cell(seen.look().scale));
-        let left = match &area.area {
-            AreaId::Text(path) => seen
-                .see::<Viewport>(path)
-                .map_or(0.0, |it| it.grid.gutter.into()),
-            _ => 0.0,
-        };
-
-        Point {
-            x: place.x + left + (cell as f64 + 0.25) * width,
-            y: place.y + (row as f64 + 0.5) * LINE,
-        }
+        spot(&self.exec, area, row, cell)
     }
 
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {

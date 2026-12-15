@@ -1,0 +1,33 @@
+import json, os, sys
+open('starts', 'a').write(str(os.getpid()) + '\n')
+def send(message):
+    body = json.dumps(dict(message, jsonrpc='2.0')).encode()
+    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
+    sys.stdout.buffer.flush()
+while True:
+    length = 0
+    while (line := sys.stdin.buffer.readline().strip()):
+        length = int(line.split(b':')[1])
+    if not length:
+        break
+    message = json.loads(sys.stdin.buffer.read(length))
+    method, params = message.get('method'), message.get('params', {})
+    if method == 'initialize':
+        send({'id': message['id'], 'result': {'capabilities': {}}})
+        send({'id': 1, 'method': 'workspace/configuration', 'params': {'items': [{}]}})
+    elif method in ('textDocument/didOpen', 'textDocument/didChange'):
+        doc = params['textDocument']
+        text = doc['text'] if 'text' in doc else params['contentChanges'][0]['text']
+        if 'умри' in text:
+            sys.exit(1)
+        zero = {'line': 0, 'character': 0}
+        for version, said in ((doc['version'] + 1, 'чужая версия'), (doc['version'], text.strip())):
+            send({'method': 'textDocument/publishDiagnostics', 'params': {
+                'uri': doc['uri'], 'version': version,
+                'diagnostics': [{'range': {'start': zero, 'end': zero}, 'message': said}]}})
+    elif method == 'textDocument/hover':
+        at = params['position']
+        said = 'место %d:%d' % (at['line'], at['character'])
+        send({'id': message['id'], 'result': {'contents': said}})
+    elif 'id' in message and method:
+        send({'id': message['id'], 'result': None})

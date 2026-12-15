@@ -239,13 +239,13 @@ fn bar_goes_out_after_the_scroll() {
         h.open("a.rs", false);
         assert!(h.exec.sleep_until().is_none());
         h.touch(over(h, "a.rs"), Some((0.0, -40.0)));
-        h.exec.counts = Default::default();
+        let before = h.exec.frames();
         h.wait(900);
-        assert_eq!(h.exec.counts.frames, 0, "полоса ещё видна целиком");
+        assert_eq!(h.exec.frames() - before, 0, "полоса ещё видна целиком");
         h.wait(150);
-        assert_eq!(h.exec.counts.frames, 1, "гаснет");
+        assert_eq!(h.exec.frames() - before, 1, "гаснет");
         h.wait(200);
-        assert_eq!(h.exec.counts.frames, 2, "погасла");
+        assert_eq!(h.exec.frames() - before, 2, "погасла");
         assert!(h.exec.sleep_until().is_none());
     });
 }

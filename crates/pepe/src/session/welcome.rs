@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use pepe_lib::session::projects::session_name;
 use pepe_ui::keys::Act;
 
 use crate::app::{Cx, Event, Fx, ProjectEvent, WindowOp};
@@ -16,7 +17,7 @@ use crate::{
         Recent,
         msg::SessionMsg,
         recent,
-        state::{Session, resume, session_name},
+        state::{Session, resume},
     },
 };
 

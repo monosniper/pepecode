@@ -106,9 +106,9 @@ fn last_frame_of_the_glide_shows_its_end() {
         assert_ne!(first(h).1, "9");
         h.wait(500);
         settled(h);
-        h.exec.counts = Default::default();
+        let frames = h.exec.frames();
         h.wait(500);
-        assert_eq!(h.exec.counts.frames, 0, "дальше кадров нет");
+        assert_eq!(h.exec.frames(), frames, "дальше кадров нет");
     });
 }
 
