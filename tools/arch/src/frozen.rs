@@ -530,7 +530,6 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К7", "crates/lib/src/infra/guard.rs", 1),
     ("К7", "crates/lib/src/infra/log.rs", 1),
     ("К7", "crates/lib/src/lang/syntax/mod.rs", 1),
-    ("К7", "crates/pepe/src/editor/input_field.rs", 1),
     ("К7", "crates/pepe/src/editor/jump.rs", 1),
     ("К7", "crates/pepe/src/editor/keys/carets.rs", 1),
     ("К7", "crates/pepe/src/editor/keys/mod.rs", 1),
