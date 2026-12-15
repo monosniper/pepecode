@@ -44,7 +44,7 @@ use crate::text::{Text, t};
 use crate::{files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed, session};
 #[cfg(test)]
 use crate::{layout::Layout, search::Search, vcs::Vcs};
-use pepe_lib::{config::settings, keymap::pressed::Pressed};
+use pepe_lib::{config::settings, keymap::pressed::Pressed, platform, session::projects};
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
@@ -298,7 +298,7 @@ pub fn run(path: Option<PathBuf>, base: Option<String>, label: Option<String>) -
             }
         }
         // Запуск без пути открывает проект, с которым работали последним.
-        None => (session::last(), None),
+        None => (projects::last(platform::state().as_deref()), None),
     };
     // Настройки читаются до создания окна: первый кадр рисуется уже в выбранной теме.
     let (settings, problems) = settings::load();

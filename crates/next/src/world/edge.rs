@@ -1,0 +1,95 @@
+//! Настоящий край: часы, диск, слежка и процессы этой машины.
+
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_lib::files::disk::save;
+
+use super::{
+    DiskStamp, Fonts, Language, Note, ServerReply, ServerSignal, Wake, Watched, World, files,
+    serve::Serving, watch::Watching,
+};
+use crate::exec::work::{Feed, Later, RequestId, SubId};
+
+pub struct Edge {
+    fonts: Fonts,
+    /// Каталог состояния.
+    state: Option<PathBuf>,
+    watching: Watching,
+    serving: Serving,
+}
+
+impl Edge {
+    pub fn new(fonts: Fonts, state: Option<PathBuf>, wake: Wake) -> Self {
+        Edge {
+            fonts,
+            state,
+            watching: Watching::new(wake.clone()),
+            serving: Serving::new(wake),
+        }
+    }
+
+    /// Окно закрыто: процессы редактора не переживают.
+    pub fn close(&self) {
+        self.serving.close();
+    }
+}
+
+impl World for Edge {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
+        files::stamp(path)
+    }
+
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+        files::read(path, wanted)
+    }
+
+    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
+        save::write(snapshot)
+    }
+
+    fn rescue(&self, root: &Path, text: &Snapshot) {
+        files::rescue(self.state.as_deref(), root, text);
+    }
+
+    fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
+        self.watching.watch(root, feed);
+    }
+
+    fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>) {
+        self.serving.serve(root, language, feed);
+    }
+
+    fn note(&self, server: SubId, note: Note) {
+        self.serving.note(server, note);
+    }
+
+    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>) {
+        self.serving.hover(server, path, at, answer);
+    }
+
+    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
+        self.serving.outline(server, path, answer);
+    }
+
+    fn withdraw(&self, server: SubId, request: RequestId) {
+        self.serving.withdraw(server, request);
+    }
+
+    fn stop(&self, id: SubId) {
+        self.watching.stop(id);
+        self.serving.stop(id);
+    }
+}

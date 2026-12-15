@@ -81,7 +81,6 @@ pub struct Counts {
     pub deliveries: BTreeMap<Part, usize>,
     /// Ввод в области по порядку.
     pub inputs: Vec<(AreaRef, Input)>,
-    pub frames: usize,
 }
 
 pub struct Exec {
@@ -108,6 +107,7 @@ pub struct Exec {
     /// В прошлом такте что-то ехало.
     was_gliding: bool,
     frame: Vec<(AreaRef, Display)>,
+    frames: usize,
     #[cfg(test)]
     pub counts: Counts,
     /// Порядок получателей обратный.
@@ -116,15 +116,11 @@ pub struct Exec {
 
 /// Запуск и внешние события.
 impl Exec {
-    pub fn new(world: Arc<dyn World>, root: PathBuf, size: (f64, f64), reversed: bool) -> Self {
+    pub fn new(world: Arc<dyn World>, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         let (sender, arrivals) = mpsc::channel();
         let now = world.now();
-        let (width, height) = size;
         let mut published = Published::new();
-        published.put(
-            &KeyRef::Window(()),
-            Some(Value::Window(WindowView { width, height })),
-        );
+        published.put(&KeyRef::Window(()), Some(Value::Window(window)));
         published.put(&KeyRef::Project(()), Some(Value::Project(root)));
 
         Exec {
@@ -145,6 +141,7 @@ impl Exec {
             painted: None,
             was_gliding: false,
             frame: Vec::new(),
+            frames: 0,
             #[cfg(test)]
             counts: Counts::default(),
             reversed,
@@ -163,13 +160,10 @@ impl Exec {
         self.finish();
     }
 
-    pub fn resize(&mut self, width: f64, height: f64) {
+    /// Сменились размер, масштаб или фокус окна.
+    pub fn window(&mut self, window: WindowView) {
         self.begin();
-        let window = (
-            KeyRef::Window(()),
-            Value::Window(WindowView { width, height }),
-        );
-        self.publish([], vec![window]);
+        self.publish([], vec![(KeyRef::Window(()), Value::Window(window))]);
         self.finish();
     }
 
@@ -241,6 +235,22 @@ impl Exec {
         }
     }
 
+    /// Упал код вне компонентов: правки - в каталог восстановления, череда паник - выход.
+    pub fn stumbled(&mut self) {
+        self.begin();
+        self.rescue();
+        if self.panicked() >= PANICS {
+            self.give_up();
+        }
+    }
+
+    /// Окна больше нет: правки - в каталог восстановления, выход.
+    pub fn abandon(&mut self) {
+        self.begin();
+        self.rescue();
+        self.give_up();
+    }
+
     /// Работы, которые полосы готовы отдать.
     pub fn take_works(&mut self) -> Vec<Taken> {
         self.works.take()
@@ -267,6 +277,26 @@ impl Exec {
         self.frame.iter().filter(of).map(|(_, list)| list)
     }
 
+    /// Нарисованное снизу вверх.
+    pub fn frame(&self) -> impl Iterator<Item = &Display> {
+        self.frame.iter().map(|(_, list)| list)
+    }
+
+    /// Сколько кадров нарисовано.
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Едет ли что-то: нужен кадр за кадром.
+    pub fn moving(&self) -> bool {
+        self.was_gliding
+    }
+
+    /// Время последнего такта.
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
     pub fn cursor(&self) -> Cursor {
         self.pointing.cursor
     }
@@ -274,6 +304,11 @@ impl Exec {
     /// Окно закрыто: просили выйти или череда паник, и начатые записи кончились.
     pub fn closed(&self) -> bool {
         (self.leaving || self.exiting) && !self.works.keeping()
+    }
+
+    /// Выход - из-за череды паник.
+    pub fn crashed(&self) -> bool {
+        self.exiting
     }
 
     /// Берёт ли исполнитель ввод.
@@ -310,10 +345,7 @@ impl Exec {
 
     fn paint(&mut self) {
         self.painted = Some(self.published.last());
-        #[cfg(test)]
-        {
-            self.counts.frames += 1;
-        }
+        self.frames += 1;
         let layers = self
             .see::<view::Stack>(&())
             .map(|stack| stack::layers(&self.seen(), stack, self.now));
@@ -614,8 +646,8 @@ pub fn place_of(exec: &Exec, area: &AreaRef) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
-    pub fn now(&self) -> Instant {
-        self.now
+    pub fn resize(&mut self, width: f64, height: f64) {
+        self.window(WindowView::new(width, height));
     }
 
     /// Вкладки: файл и открытие, за которым вкладка следует.

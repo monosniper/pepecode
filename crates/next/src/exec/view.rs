@@ -275,6 +275,22 @@ impl Key for Standing {
 pub struct WindowView {
     pub width: f64,
     pub height: f64,
+    /// Масштаб экрана.
+    pub scale: f64,
+    /// Клавиши у окна.
+    pub focused: bool,
+}
+
+impl WindowView {
+    /// Окно с клавишами на экране без масштаба.
+    pub fn new(width: f64, height: f64) -> Self {
+        WindowView {
+            width,
+            height,
+            scale: 1.0,
+            focused: true,
+        }
+    }
 }
 
 pub struct Window;

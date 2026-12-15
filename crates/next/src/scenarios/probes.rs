@@ -1,6 +1,10 @@
 //! Пробные компоненты: то, чего не показать на настоящих.
 
-use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use crate::{
     config::view::Language,
@@ -199,7 +203,7 @@ impl Stream for Serve {
     type Item = ServerSignal;
 
     fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
-        world.serve(Language::Python, feed);
+        world.serve(Path::new(""), Language::Python, feed);
     }
 }
 

@@ -165,10 +165,10 @@ fn vanished_instance_asks_for_a_frame() {
         h.rewrite("a.rs", "чужое");
         h.key("Ctrl+S");
         let refused = h.start();
-        h.exec.counts = Default::default();
+        let frames = h.exec.frames();
         h.finish(refused);
         assert!(h.see::<Writing>(&h.path("a.rs")).is_none());
-        assert_eq!(h.exec.counts.frames, 1);
+        assert_eq!(h.exec.frames(), frames + 1);
     });
 }
 

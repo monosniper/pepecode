@@ -40,7 +40,7 @@ fn main() -> ExitCode {
     {
         return measure::run();
     }
-    infra::log::start();
+    infra::log::start(platform::state());
     infra::guard::install();
     let mut arguments = env::args_os().skip(1);
     let (path, base, label) = (arguments.next(), arguments.next(), arguments.next());

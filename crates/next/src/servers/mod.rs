@@ -17,6 +17,7 @@ use crate::{
     exec::{
         AskId, Asker, Component, Cx, Due, Event, Family, KeyRef, Part, Reader, Reply, Service,
         Tracked, View, feeds,
+        view::Project,
         work::{About, Answer, Feed, Query, Slot, Stream, Sub, Touch},
     },
     texts::view::{Journal, Text, TextView},
@@ -85,19 +86,24 @@ impl View<Outline> for Shape {
     }
 }
 
-struct Serve(Language);
+struct Serve {
+    root: PathBuf,
+    language: Language,
+}
 
 impl Stream for Serve {
     type Item = ServerSignal;
 
     fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
-        world.serve(self.0, feed);
+        world.serve(&self.root, self.language, feed);
     }
 }
 
 impl Server {
     fn new(language: Language, cx: &mut Cx<Servers>) -> Self {
-        let sub = cx.subscribe(Serve(language), move |it| ServersMsg::Signal(language, it));
+        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let serve = Serve { root, language };
+        let sub = cx.subscribe(serve, move |it| ServersMsg::Signal(language, it));
 
         Server {
             sub,

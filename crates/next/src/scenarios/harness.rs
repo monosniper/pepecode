@@ -21,7 +21,9 @@ use crate::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
         input::{Button, KeyName, Stroke},
-        view::{AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing},
+        view::{
+            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing, WindowView,
+        },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
@@ -164,7 +166,7 @@ impl World for Fake {
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
+    fn serve(&self, _: &Path, language: Language, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
         let docs = BTreeMap::new();
@@ -332,7 +334,7 @@ impl Harness {
             fonts,
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, (WIDTH, HEIGHT), reversed);
+        let exec = Exec::new(world.clone(), dir, WindowView::new(WIDTH, HEIGHT), reversed);
 
         Harness {
             exec,
