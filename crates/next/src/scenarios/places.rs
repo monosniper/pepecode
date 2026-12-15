@@ -1,0 +1,294 @@
+//! Места: доезд прокрутки, оверлей у места текста, два места одного текста, наведение на кадре.
+
+use std::time::Duration;
+
+use super::harness::{HEIGHT, Harness, LINE, WIDTH, both};
+use crate::{
+    exec::{
+        Part,
+        input::{Cursor, Input},
+        view::{AreaId, AreaRef, Point, Rect},
+    },
+    layout::view::FRAME,
+    panes::view::Shown,
+    search::{msg::SearchMsg, view::PREVIEW},
+    texts::view::{Caret, Viewport},
+};
+
+const MENU: AreaRef = AreaRef {
+    part: Part::Popup,
+    area: AreaId::Menu,
+};
+
+/// Двести строк "0", "1", ...
+fn lines() -> String {
+    (0..200).map(|at| format!("{at}\n")).collect()
+}
+
+/// Первый нарисованный ряд текста `a.rs`.
+fn first(h: &Harness) -> (Rect, String) {
+    let area = h.text_area("a.rs");
+    let drawn = h.exec.drawn(&area).next().expect("область не нарисована");
+
+    drawn.first().expect("пустой экран").clone()
+}
+
+fn top(h: &Harness) -> f64 {
+    h.see::<Viewport>(&h.path("a.rs")).unwrap().top
+}
+
+fn scroll(h: &mut Harness, lines: f64) {
+    let at = h.at(&h.text_area("a.rs"), 10, 20);
+    h.exec.wheel(at, lines);
+}
+
+/// Нарисованный верх - опубликованный.
+fn settled(h: &Harness) {
+    let (rect, text) = first(h);
+    assert_eq!((rect.y, text), (LINE, (top(h) as usize).to_string()));
+}
+
+#[test]
+fn file_shortened_after_the_glide_is_drawn_from_its_top() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        scroll(h, 100.0);
+        h.wait(1000);
+        settled(h);
+        h.change_on_disk("a.rs", "0\n1\n2\n");
+        assert!(top(h) < 4.0);
+        assert_eq!(first(h).0.y, LINE);
+    });
+}
+
+#[test]
+fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        scroll(h, 100.0);
+        h.wait(1000);
+        scroll(h, -90.0);
+        h.wait(20);
+        h.change_on_disk("a.rs", "0\n1\n2\n");
+        for _ in 0..10 {
+            first(h);
+            h.wait(20);
+        }
+        assert_eq!(first(h).0.y, LINE);
+    });
+}
+
+#[test]
+fn edit_in_the_middle_of_the_glide_stops_it_where_it_is_drawn() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        scroll(h, 10.0);
+        h.wait(30);
+        let at = h.at(&h.text_area("a.rs"), 5, 0);
+        h.exec.press(at, crate::exec::input::Button::Left);
+        let before = first(h);
+        assert!(top(h) > before.1.parse::<f64>().unwrap() + 1.0, "едет");
+        h.key("x");
+        assert_eq!(first(h), before);
+        assert!(
+            h.exec.sleep_until().is_none_or(|at| at > h.exec.now()),
+            "кадров не ждут"
+        );
+        h.wait(1000);
+        assert_eq!(first(h), before);
+    });
+}
+
+#[test]
+fn last_frame_of_the_glide_shows_its_end() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        scroll(h, 10.0);
+        h.wait(80);
+        assert_ne!(first(h).1, "10");
+        h.wait(500);
+        settled(h);
+        h.exec.counts = Default::default();
+        h.wait(500);
+        assert_eq!(h.exec.counts.frames, 0, "дальше кадров нет");
+    });
+}
+
+#[test]
+fn wheel_over_another_text_stops_the_former_glide() {
+    both(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        h.open("b.rs", true);
+        scroll(h, 10.0);
+        h.wait(30);
+        let before = first(h);
+        let other = h.at(&h.text_area("b.rs"), 3, 3);
+        h.exec.wheel(other, 10.0);
+        assert_eq!(first(h), before);
+        h.wait(60);
+        assert_eq!(first(h), before);
+    });
+}
+
+/// Меню у курсора на строке 10, верх текста - 5.
+fn menu_at_the_caret(h: &mut Harness) {
+    h.open("a.rs", false);
+    scroll(h, 5.0);
+    h.wait(1000);
+    h.click(&h.text_area("a.rs"), 5, 0);
+    h.key("x");
+    h.key("Alt+Enter");
+    assert!(h.popup(AreaId::Menu));
+}
+
+/// Нарисованное меню; строка курсора - прямо над ним.
+fn menu_by_its_line(h: &Harness) -> Rect {
+    let menu = h.exec.drawn(&MENU).next().expect("меню нет")[0].0;
+    let area = h.text_area("a.rs");
+    let mut rows = h.exec.drawn(&area).next().unwrap().iter();
+    let (line, _) = rows.find(|(_, text)| text == "x10").expect("строки нет");
+    assert!((menu.y - line.y - LINE).abs() < 1e-6, "{menu:?} {line:?}");
+
+    menu
+}
+
+#[test]
+fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
+    both(&[("a.rs", &lines())], |h| {
+        menu_at_the_caret(h);
+        let before = menu_by_its_line(h);
+        scroll(h, 3.0);
+        for _ in 0..5 {
+            menu_by_its_line(h);
+            h.wait(40);
+        }
+        let after = menu_by_its_line(h);
+        assert!((before.y - after.y - 3.0 * LINE).abs() < 1e-6);
+
+        scroll(h, -3.0);
+        h.wait(20);
+        let menu = menu_by_its_line(h);
+        assert!(menu.y < before.y - LINE, "ещё едет");
+        // Вторая строка окошка - "Отменить".
+        let at = Point {
+            x: menu.x + 1.0,
+            y: menu.y + 1.5 * LINE,
+        };
+        h.press(at, crate::exec::input::Button::Left);
+        assert!(!h.popup(AreaId::Menu));
+        assert_eq!(h.text("a.rs"), lines());
+    });
+}
+
+#[test]
+fn pointer_is_rechecked_when_a_window_opens_under_it() {
+    both(&[("a.rs", "a\n")], |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.exec.pointer(Point {
+            x: WIDTH / 2.0,
+            y: HEIGHT / 2.0 + 1.0,
+        });
+        assert_eq!(h.exec.cursor(), Cursor::Text);
+        h.key("Ctrl+Q");
+        assert_eq!(h.exec.cursor(), Cursor::Hand, "кнопка окошка");
+        h.key("Esc");
+        assert_eq!(h.exec.cursor(), Cursor::Text);
+    });
+}
+
+#[test]
+fn pointer_is_rechecked_on_every_frame_of_the_glide() {
+    both(&[("a.rs", &lines())], |h| {
+        menu_at_the_caret(h);
+        let menu = menu_by_its_line(h);
+        let at = Point {
+            x: menu.x + 1.0,
+            y: menu.y + menu.height + 10.0,
+        };
+        // Меню наезжает на неподвижный указатель.
+        h.exec.wheel(at, -2.0);
+        assert_eq!(h.exec.cursor(), Cursor::Text);
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            let menu = menu_by_its_line(h);
+            let expected = if menu.has(at) {
+                Cursor::Hand
+            } else {
+                Cursor::Text
+            };
+            assert_eq!(h.exec.cursor(), expected, "{menu:?}");
+            seen.push(expected);
+            h.wait(20);
+        }
+        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Hand));
+    });
+}
+
+#[test]
+fn targets_of_one_area_get_leave_and_enter() {
+    both(&[], |h| {
+        let frame = |x| Point { x, y: 5.0 };
+        h.exec.pointer(frame(5.0));
+        h.exec.counts = Default::default();
+        h.exec.pointer(frame(6.0));
+        let inputs = |h: &Harness| -> Vec<Input> {
+            let edge = |it: &Input| matches!(it, Input::Enter | Input::Leave);
+            let of = h
+                .exec
+                .counts
+                .inputs
+                .iter()
+                .filter(|(area, _)| *area == FRAME);
+
+            of.map(|(_, it)| it.clone()).filter(edge).collect()
+        };
+        assert_eq!(inputs(h), [], "цель та же");
+        h.exec.pointer(frame(WIDTH - 5.0));
+        assert_eq!(inputs(h), [Input::Leave, Input::Enter]);
+    });
+}
+
+#[test]
+fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
+    let long = "слово ".repeat(10);
+    both(&[("a.rs", &long), ("b.rs", &long)], |h| {
+        h.open("a.rs", false);
+        let area = h.text_area("a.rs");
+        let rows = |h: &Harness, name: &str| {
+            let path = h.path(name);
+
+            h.see::<Viewport>(&path).unwrap().rows.len()
+        };
+        assert_eq!(rows(h, "a.rs"), 1);
+        h.exec.send(SearchMsg::Peek(h.path("a.rs")));
+        h.settle();
+        assert_eq!(rows(h, "a.rs"), 2, "перенос по предпросмотру");
+        let drawn: Vec<_> = h.exec.drawn(&area).cloned().collect();
+        assert_eq!(drawn.len(), 2);
+        assert!(drawn.iter().all(|list| !list.is_empty()));
+        assert_ne!(drawn[0][0].0, drawn[1][0].0);
+        assert_eq!(h.focus(), PREVIEW);
+
+        // Нажатие в предпросмотре - по его переносу, клавиши - тексту в нём.
+        h.click(&area, 1, 2);
+        let column = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column;
+        assert!(column > 30, "{column}");
+        assert_eq!(h.focus(), area);
+        h.key("Esc");
+        assert!(!h.visible(&PREVIEW));
+        assert_eq!((rows(h, "a.rs"), h.focus()), (1, area.clone()));
+        assert_eq!(h.exec.drawn(&area).count(), 1);
+
+        // Файла нет во вкладке панели: показан только в предпросмотре.
+        h.exec.send(SearchMsg::Peek(h.path("b.rs")));
+        h.settle();
+        assert_eq!(rows(h, "b.rs"), 2);
+        assert_eq!(h.exec.drawn(&h.text_area("b.rs")).count(), 1);
+        let shown = h.see::<Shown>(&()).unwrap().active().cloned();
+        assert_eq!(shown, Some(h.path("a.rs")));
+        h.key("Esc");
+        assert!(!h.visible(&h.text_area("b.rs")));
+        h.pass(Duration::ZERO);
+    });
+}

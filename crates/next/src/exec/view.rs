@@ -1,0 +1,313 @@
+//! Ключи исполнителя и семейства многих публикующих: области, места, стоящие вопросы.
+
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+use super::{
+    Part,
+    input::{Act, Context, Source},
+    key::{ByExec, Key, Many, Owned},
+};
+pub use crate::list::AreaId;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.width <= 0.0 || self.height <= 0.0
+    }
+
+    pub fn has(&self, at: Point) -> bool {
+        (self.x..self.x + self.width).contains(&at.x)
+            && (self.y..self.y + self.height).contains(&at.y)
+    }
+
+    /// Прямоугольник `width` на `height` посередине этого.
+    pub fn middle(&self, width: f64, height: f64) -> Rect {
+        let (x, y) = ((self.width - width) / 2.0, (self.height - height) / 2.0);
+
+        Rect::new(self.x + x, self.y + y, width, height)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct AreaRef {
+    pub part: Part,
+    pub area: AreaId,
+}
+
+impl AreaRef {
+    pub fn new(part: Part, area: AreaId) -> Self {
+        AreaRef { part, area }
+    }
+}
+
+impl Owned for AreaRef {
+    fn part(&self) -> Part {
+        self.part
+    }
+}
+
+/// Корень дерева областей: окно.
+pub const ROOT: AreaRef = AreaRef {
+    part: Part::Layout,
+    area: AreaId::Root,
+};
+
+/// Наименьшая по порядку: с неё начинается перебор мест области.
+pub(super) const FIRST: AreaRef = AreaRef {
+    part: Part::ALL[0],
+    area: AreaId::Root,
+};
+
+/// Область редактора: сюда клавиши возвращаются, когда некуда больше.
+pub const EDITOR: AreaRef = AreaRef {
+    part: Part::Panes,
+    area: AreaId::Editor,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AreaKind {
+    /// Рамка окна: выше всех оверлеев, модальность её не держит.
+    Frame,
+    Pane,
+    /// Строка ввода.
+    Line,
+    Overlay {
+        /// Нажатие мимо закрывает.
+        dismiss: bool,
+        /// Нажатие мимо идёт дальше.
+        passes: bool,
+    },
+    Tip,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keys {
+    pub context: Context,
+    /// Принимает набор текста.
+    pub text: bool,
+}
+
+/// Каким действием и откуда открыта область.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Origin {
+    pub act: Act,
+    pub source: Source,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AreaView {
+    pub kind: AreaKind,
+    pub origin: Option<Origin>,
+    pub keys: Option<Keys>,
+    /// Появившись, область берёт клавиши.
+    pub take: bool,
+    /// Какой ребёнок контейнера принимает клавиши.
+    pub active: Option<AreaRef>,
+    pub acts: &'static [Act],
+}
+
+impl AreaView {
+    /// Область `kind` без клавиш.
+    pub fn plain(kind: AreaKind) -> Self {
+        AreaView {
+            kind,
+            origin: None,
+            keys: None,
+            take: false,
+            active: None,
+            acts: &[],
+        }
+    }
+}
+
+pub struct Area;
+
+impl Key for Area {
+    type Pub = Many;
+    type Id = AreaRef;
+    type Value = AreaView;
+}
+
+/// Доезд: убывающая добавка к месту.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glide {
+    pub shift: f64,
+    pub start: Instant,
+}
+
+impl Glide {
+    const SPAN: Duration = Duration::from_millis(160);
+
+    pub fn end(&self) -> Instant {
+        self.start + Self::SPAN
+    }
+
+    /// Добавка в `now`; после конца - ноль.
+    pub fn left(&self, now: Instant) -> f64 {
+        let part = now.saturating_duration_since(self.start).as_secs_f64();
+        let left = 1.0 - (part / Self::SPAN.as_secs_f64()).min(1.0);
+
+        self.shift * left * left
+    }
+}
+
+/// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PlaceId {
+    pub area: AreaRef,
+    pub by: AreaRef,
+}
+
+impl PlaceId {
+    /// Область ставит себя сама.
+    pub fn own(area: AreaRef) -> Self {
+        let by = area.clone();
+
+        PlaceId { area, by }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaceView {
+    pub rect: Rect,
+    /// Место поверх остальных мест той же области.
+    pub over: bool,
+    /// Едет вместе с текстом, в точках по вертикали.
+    pub slide: Option<Glide>,
+}
+
+impl PlaceView {
+    /// Прямоугольник в `now`.
+    pub fn at(&self, now: Instant) -> Rect {
+        let y = self.rect.y + self.slide.map_or(0.0, |slide| slide.left(now));
+
+        Rect { y, ..self.rect }
+    }
+}
+
+impl From<Rect> for PlaceView {
+    fn from(rect: Rect) -> Self {
+        PlaceView {
+            rect,
+            ..Self::default()
+        }
+    }
+}
+
+/// Место области.
+pub struct Place;
+
+impl Key for Place {
+    type Pub = Many;
+    type Id = PlaceId;
+    type Value = PlaceView;
+}
+
+impl Owned for PlaceId {
+    fn part(&self) -> Part {
+        self.by.part
+    }
+}
+
+/// Желаемая высота области по её содержимому.
+pub struct Wants;
+
+impl Key for Wants {
+    type Pub = Many;
+    type Id = AreaRef;
+    type Value = f64;
+}
+
+/// Стоящий вопрос владельца `Part` о пути.
+pub type StandingId = (Part, PathBuf);
+
+impl Owned for StandingId {
+    fn part(&self) -> Part {
+        self.0
+    }
+}
+
+/// Вопрос, который ждёт решения, пока не разрешён факт.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StandingView {
+    pub title: String,
+    pub options: Vec<String>,
+    /// Выбранный сначала вариант.
+    pub primary: usize,
+    /// Виден, пока в активной панели показан этот файл.
+    pub shown: PathBuf,
+}
+
+pub struct Standing;
+
+impl Key for Standing {
+    type Pub = Many;
+    type Id = StandingId;
+    type Value = StandingView;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WindowView {
+    pub width: f64,
+    pub height: f64,
+}
+
+pub struct Window;
+
+impl Key for Window {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = WindowView;
+}
+
+/// Корень проекта.
+pub struct Project;
+
+impl Key for Project {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = PathBuf;
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StackView {
+    /// Видимые области сверху вниз.
+    pub order: Vec<AreaRef>,
+    /// Выбранный ребёнок корня.
+    pub top: AreaRef,
+    /// Лист спуска от `top`.
+    pub focus: AreaRef,
+}
+
+pub struct Stack;
+
+impl Key for Stack {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = StackView;
+}

@@ -1,0 +1,319 @@
+//! Строка поиска над редактором и предпросмотр файла.
+
+pub mod msg;
+pub mod view;
+
+use std::{path::PathBuf, time::Instant};
+
+use pepe_core::Snapshot;
+use pepe_ui::text::{Text as Label, t};
+
+use crate::{
+    exec::{
+        Component, Cx, Display, Family, Part, Reader, Seen, Tracked, View, feeds,
+        input::{Act, Context, Cursor, Input, Under},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
+            Point, Project, Rect, Wants, Window,
+        },
+    },
+    layout::view::PROMPT,
+    panes::view::{Shown, text_area},
+    texts::{
+        msg::{How, TextsMsg},
+        view::{Caret, Text},
+    },
+};
+use msg::SearchMsg;
+use view::{Kind, PREVIEW, Prompt, PromptView};
+
+struct Line {
+    kind: Kind,
+    text: String,
+    origin: Origin,
+}
+
+#[derive(Default)]
+pub struct Search {
+    line: Tracked<Line>,
+    window: Tracked<Peek>,
+    peeked: Tracked<Peeked>,
+}
+
+feeds! { Search {
+    line: Line[id: ()] => {
+        Prompt(id),
+        Area(AreaRef { part: Part::Search, area: AreaId::Prompt }),
+        Wants(AreaRef { part: Part::Search, area: AreaId::Prompt }),
+    }
+    window: Peek[id: ()] => {
+        Area(AreaRef { part: Part::Search, area: AreaId::Preview }),
+        Place(PlaceId { area: PREVIEW, by: PREVIEW }),
+    }
+    peeked: Peeked[path: PathBuf] => {
+        Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: PREVIEW }),
+    }
+} }
+
+impl View<Prompt> for Line {
+    fn view(&self, (): &(), _: &mut Reader) -> PromptView {
+        PromptView {
+            kind: self.kind,
+            text: self.text.clone(),
+        }
+    }
+}
+
+impl View<Area> for Line {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView {
+            origin: Some(self.origin.clone()),
+            keys: Some(Keys {
+                context: Context::Prompt,
+                text: true,
+            }),
+            take: true,
+            acts: match self.kind {
+                Kind::Find => &[Act::Cancel, Act::Backspace, Act::Find],
+                Kind::File => &[Act::Cancel, Act::Backspace, Act::Find, Act::Enter],
+            },
+            ..AreaView::plain(AreaKind::Line)
+        }
+    }
+}
+
+impl View<Wants> for Line {
+    fn view(&self, (): &(), seen: &mut Reader) -> f64 {
+        seen.fonts().line
+    }
+}
+
+/// Окошко предпросмотра: даёт место тексту файла поверх места во вкладке.
+struct Peek {
+    path: PathBuf,
+    /// Клавиши у текста, а не у самого окошка.
+    inside: bool,
+}
+
+/// Файл в предпросмотре.
+struct Peeked;
+
+impl View<Area> for Peek {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Prompt,
+                text: false,
+            }),
+            take: true,
+            active: self.inside.then(|| text_area(self.path.clone())),
+            acts: &[Act::Cancel, Act::Enter],
+            ..AreaView::plain(AreaKind::Line)
+        }
+    }
+}
+
+/// Левая нижняя четверть окна.
+impl View<Place> for Peek {
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let Some(window) = seen.see::<Window>(&()) else {
+            return PlaceView::default();
+        };
+        let (width, height) = (window.width / 2.0, window.height / 2.0);
+
+        Rect::new(0.0, height, width, height).into()
+    }
+}
+
+/// Под заголовком окошка.
+impl View<Place> for Peeked {
+    fn view(&self, _: &PathBuf, seen: &mut Reader) -> PlaceView {
+        let over = true;
+        let Some((_, place)) = seen.place(&PREVIEW) else {
+            let rect = Rect::default();
+            return PlaceView {
+                rect,
+                over,
+                slide: None,
+            };
+        };
+        let (
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            head,
+        ) = (place.rect, seen.fonts().line);
+
+        PlaceView {
+            over,
+            ..Rect::new(x, y + head, width, height - head).into()
+        }
+    }
+}
+
+/// Найденное `what` в `text` за местом `from` или перед ним; с края - с другого края.
+// ponytail: проход по всему тексту на каждый шаг; с переносом Search - его готовый список.
+fn found(text: &Snapshot, what: &str, from: (usize, usize), back: bool) -> Option<(usize, usize)> {
+    let mut all = Vec::new();
+    for at in 0..text.line_count() {
+        let line = text.line(at);
+        let column = |(byte, _): (usize, &str)| (at, line[..byte].chars().count());
+        all.extend(line.match_indices(what).map(column));
+    }
+    let next = match back {
+        true => all.iter().rfind(|it| **it < from).or(all.last()),
+        false => all.iter().find(|it| **it > from).or(all.first()),
+    };
+
+    next.copied()
+}
+
+/// Файл `path` - во вкладку.
+fn open(path: PathBuf, cx: &mut Cx<Search>) {
+    let (at, show) = (None, true);
+    let how = How {
+        show,
+        ..How::default()
+    };
+    cx.to(TextsMsg::Open { path, at, how });
+}
+
+impl Search {
+    fn open(&mut self, kind: Kind, origin: Origin, cx: &mut Cx<Self>) {
+        if self.line.get(&()).is_none_or(|line| line.kind != kind) {
+            let text = String::new();
+            self.line.insert((), Line { kind, text, origin }, cx);
+        }
+        cx.focus(PROMPT);
+    }
+
+    fn step(&self, back: bool, cx: &mut Cx<Self>) {
+        let line = self.line.get(&()).filter(|it| it.kind == Kind::Find);
+        let active = cx.see::<Shown>(&()).and_then(|shown| shown.active());
+        let (Some(line), Some(path)) = (line.filter(|it| !it.text.is_empty()), active) else {
+            return;
+        };
+        let (text, caret) = (cx.see::<Text>(path), cx.see::<Caret>(path));
+        if let Some((text, caret)) = text.zip(caret)
+            && let from = (caret.cursor.line, caret.cursor.column)
+            && let Some(at) = found(&text.snapshot, &line.text, from, back)
+        {
+            let path = path.clone();
+            cx.to(TextsMsg::Go { path, at });
+        }
+    }
+
+    /// Предпросмотр показывает файл `path` или закрыт.
+    fn peek(&mut self, path: Option<PathBuf>, cx: &mut Cx<Self>) {
+        for old in self
+            .peeked
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>()
+        {
+            self.peeked.remove(&old, cx);
+        }
+        self.window.remove(&(), cx);
+        if let Some(path) = path {
+            let window = Peek {
+                path: path.clone(),
+                inside: false,
+            };
+            self.window.insert((), window, cx);
+            self.peeked.insert(path.clone(), Peeked, cx);
+            let (at, peek) = (None, true);
+            let how = How {
+                peek,
+                ..How::default()
+            };
+            cx.to(TextsMsg::Open { path, at, how });
+        }
+    }
+
+    /// Файл предпросмотра - во вкладку; предпросмотр закрывается, когда `Texts` об этом знает.
+    fn choose(&mut self, cx: &mut Cx<Self>) {
+        if let Some(window) = self.window.get(&()) {
+            open(window.path.clone(), cx);
+            cx.to(SearchMsg::Leave);
+        }
+    }
+
+    /// Открывает файл проекта, чьё имя набрано в строке.
+    fn enter(&mut self, cx: &mut Cx<Self>) {
+        let Some(line) = self.line.remove(&(), cx) else {
+            return;
+        };
+        if let Some(root) = cx.see::<Project>(&()) {
+            open(root.join(line.text), cx);
+        }
+    }
+}
+
+impl Component for Search {
+    const PART: Part = Part::Search;
+    const WATCHES: &'static [Family] = &[];
+    type Msg = SearchMsg;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: SearchMsg, cx: &mut Cx<Self>) {
+        match msg {
+            SearchMsg::Find(origin) => self.open(Kind::Find, origin, cx),
+            SearchMsg::File(origin) => self.open(Kind::File, origin, cx),
+            SearchMsg::Cancel => _ = self.line.remove(&(), cx),
+            SearchMsg::Step { back } => self.step(back, cx),
+            SearchMsg::Peek(path) => self.peek(Some(path), cx),
+            SearchMsg::Leave => self.peek(None, cx),
+        }
+    }
+
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match input {
+            Input::Act(Act::Cancel, _) | Input::Close if *area == AreaId::Preview => {
+                self.peek(None, cx);
+            }
+            Input::Act(Act::Enter, _) if *area == AreaId::Preview => self.choose(cx),
+            Input::Activate(_) => {
+                if let Some(window) = self.window.get_mut(&(), cx) {
+                    window.inside = true;
+                }
+            }
+            Input::Text(text) => {
+                if let Some(line) = self.line.get_mut(&(), cx) {
+                    line.text.push_str(&text);
+                }
+            }
+            Input::Act(Act::Backspace, _) => {
+                if let Some(line) = self.line.get_mut(&(), cx) {
+                    line.text.pop();
+                }
+            }
+            Input::Act(Act::Enter, _) => self.enter(cx),
+            Input::Act(Act::Cancel | Act::Find, _) | Input::Close => {
+                self.line.remove(&(), cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Under {
+        Under {
+            cursor: Cursor::Text,
+            ..Under::default()
+        }
+    }
+
+    fn paint(&self, area: &AreaId, rect: Rect, _: Instant, _: &Seen, out: &mut Display) {
+        let text = match area {
+            AreaId::Preview => t(Label::FindFile),
+            _ => self.line.get(&()).map_or("", |line| &line.text),
+        };
+        out.push((rect, text.to_owned()));
+    }
+
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Search::default();
+    }
+}

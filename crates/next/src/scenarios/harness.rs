@@ -1,0 +1,798 @@
+//! Обвязка: настоящий исполнитель, подложный край, сырой ввод.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use pepe_core::{Buffer, Encoding, Snapshot};
+
+use super::probes::WitnessMsg;
+use crate::{
+    config::view::Language,
+    disk::view::Writing,
+    exec::{
+        At, Exec, Part, Stored,
+        fuse::{self, Bomb},
+        input::{Button, KeyName, Stroke},
+        view::{AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing},
+        work::{Feed, Finished, Later, RequestId, SubId},
+    },
+    hints::view::Hover,
+    panes::view::{Shown, text_area},
+    popup::view::Dialog,
+    texts::{
+        msg::{How, TextsMsg},
+        view::Text,
+    },
+    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, Watched, World},
+};
+
+pub const CELL: f64 = 10.0;
+pub const LINE: f64 = 20.0;
+pub const WIDTH: f64 = 800.0;
+pub const HEIGHT: f64 = 400.0;
+
+struct Server {
+    language: Language,
+    since: Instant,
+    docs: BTreeMap<PathBuf, Snapshot>,
+    feed: Feed<ServerSignal>,
+}
+
+/// Ответ сервера, посчитанный и ещё не посланный.
+struct Held {
+    id: RequestId,
+    send: Box<dyn FnOnce() + Send>,
+}
+
+struct State {
+    now: Instant,
+    watches: BTreeMap<SubId, (PathBuf, Feed<Watched>)>,
+    services: BTreeMap<SubId, Server>,
+    held: Vec<Held>,
+    /// Снятые вопросы, ответ на которые ещё держался.
+    withdrawn: usize,
+    /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
+    notes: Vec<String>,
+    started: usize,
+    /// Языки, чей сервер упал при запуске: его не поднимает ничто.
+    deferred: BTreeSet<Language>,
+    /// Сколько слежек открыто за всё время.
+    watched: usize,
+    asked: usize,
+    reads: usize,
+    /// Файл исчезнет перед следующим чтением.
+    vanish: bool,
+    /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
+    mark: &'static str,
+}
+
+pub struct Fake {
+    dir: PathBuf,
+    /// Каталог состояния: спасённое.
+    saved: PathBuf,
+    fonts: Fonts,
+    state: Mutex<State>,
+}
+
+impl Fake {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state
+            .lock()
+            .unwrap_or_else(|broken| broken.into_inner())
+    }
+
+    /// Байт во всём, что знает сервер: открытые им тексты и остальное с диска.
+    fn known(&self, server: SubId) -> u64 {
+        let state = self.state();
+        let docs = state.services.get(&server).map(|service| &service.docs);
+        let size = |path: &PathBuf| match docs.and_then(|docs| docs.get(path)) {
+            Some(doc) => doc.len_bytes() as u64,
+            None => fs::metadata(path).map_or(0, |file| file.len()),
+        };
+
+        files(&self.dir).iter().map(size).sum()
+    }
+}
+
+fn files(dir: &Path) -> Vec<PathBuf> {
+    fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .collect()
+}
+
+fn stamp(file: &fs::Metadata) -> DiskStamp {
+    (file.modified().ok(), file.len())
+}
+
+impl World for Fake {
+    fn now(&self) -> Instant {
+        self.state().now
+    }
+
+    fn fonts(&self) -> &Fonts {
+        &self.fonts
+    }
+
+    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
+        match fs::metadata(path) {
+            Ok(file) => Ok(Some(stamp(&file))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+        let mut state = self.state();
+        state.reads += 1;
+        if std::mem::take(&mut state.vanish) {
+            fs::remove_file(path)?;
+        }
+        drop(state);
+        let stamp = stamp(&fs::metadata(path)?);
+
+        Ok((Buffer::open_in(path, wanted)?, stamp))
+    }
+
+    fn rescue(&self, root: &Path, text: &Snapshot) {
+        let dir = self.saved.join(root.file_name().unwrap());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
+    }
+
+    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
+        assert!(!snapshot.text().contains('§'), "запись упала");
+        let file = fs::File::create(snapshot.path())?;
+        snapshot.write_to(&file)?;
+
+        Ok(stamp(&file.metadata()?))
+    }
+
+    fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
+        let mut state = self.state();
+        state.watched += 1;
+        state.watches.insert(feed.id(), (root, feed));
+    }
+
+    fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
+        let mut state = self.state();
+        state.started += 1;
+        let docs = BTreeMap::new();
+        let server = Server {
+            language,
+            since: state.now,
+            docs,
+            feed: feed.clone(),
+        };
+        state.services.insert(feed.id(), server);
+    }
+
+    fn note(&self, server: SubId, note: Note) {
+        let mut state = self.state();
+        let (what, path) = match &note {
+            Note::Open(doc) => ("open", doc.path()),
+            Note::Change(doc) => ("change", doc.path()),
+            Note::Close(path) => ("close", &**path),
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        state.notes.push(format!("{what} {name}"));
+        let Some(service) = state.services.get_mut(&server) else {
+            return;
+        };
+        match note {
+            Note::Open(doc) => {
+                let path = doc.path().to_owned();
+                assert!(service.docs.insert(path, doc).is_none(), "второй didOpen");
+            }
+            Note::Change(doc) => {
+                let path = doc.path().to_owned();
+                let known = service.docs.insert(path, doc);
+                assert!(known.is_some(), "didChange закрытого");
+            }
+            Note::Close(path) => {
+                assert!(service.docs.remove(&path).is_some(), "didClose закрытого");
+            }
+        }
+    }
+
+    /// Слово и сколько байт во всём проекте видит сервер.
+    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>) {
+        let known = self.known(server);
+        let mut state = self.state();
+        state.asked += 1;
+        let mark = state.mark;
+        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
+        let text = doc.and_then(|doc| {
+            let (start, end) = doc.word_at(at.0, at.1)?;
+            let line = doc.line(at.0);
+            let word: String = line.chars().skip(start).take(end - start).collect();
+
+            Some(format!("{word}{mark} {known}"))
+        });
+        state.hold(answer, text);
+    }
+
+    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
+        let mut state = self.state();
+        let mark = state.mark;
+        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
+        let text = doc.map(|doc| format!("{} байт{mark}", doc.len_bytes()));
+        state.hold(answer, text);
+    }
+
+    fn withdraw(&self, _: SubId, request: RequestId) {
+        let mut state = self.state();
+        let before = state.held.len();
+        state.held.retain(|held| held.id != request);
+        state.withdrawn += before - state.held.len();
+    }
+
+    fn stop(&self, id: SubId) {
+        let mut state = self.state();
+        assert!(
+            state.services.remove(&id).is_some() | state.watches.remove(&id).is_some(),
+            "погашено неоткрытое"
+        );
+    }
+}
+
+impl State {
+    fn hold(&mut self, answer: Later<ServerReply>, text: Option<String>) {
+        self.held.push(Held {
+            id: answer.id(),
+            send: Box::new(move || answer.send(ServerReply(text))),
+        });
+    }
+}
+
+impl Drop for Fake {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+        let _ = fs::remove_dir_all(&self.saved);
+    }
+}
+
+pub struct Harness {
+    pub exec: Exec,
+    pub world: Arc<Fake>,
+    reversed: bool,
+    /// Точка прошлого нажатия.
+    pressed: Option<Point>,
+}
+
+/// Компоненты редактора, без пробных.
+pub fn owners() -> impl Iterator<Item = Part> {
+    let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
+
+    Part::ALL.iter().copied().filter(move |part| !probe(part))
+}
+
+/// Сценарий в двух порядках получателей и итогов работы; после него - общая сверка.
+pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let mut h = Harness::new(files, reversed);
+        scenario(&mut h);
+        h.check();
+    }
+}
+
+impl Harness {
+    pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
+        let mut h = Harness::unstarted(files, reversed);
+        h.exec.start();
+        h.settle();
+
+        h
+    }
+
+    /// Окно ещё не открыто.
+    pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        fuse::arm(None);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("pepe-next-{}-{number}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for (name, text) in files {
+            fs::write(dir.join(name), text).unwrap();
+        }
+        let state = State {
+            now: Instant::now(),
+            watches: BTreeMap::new(),
+            services: BTreeMap::new(),
+            held: Vec::new(),
+            withdrawn: 0,
+            notes: Vec::new(),
+            started: 0,
+            deferred: BTreeSet::new(),
+            watched: 0,
+            asked: 0,
+            reads: 0,
+            vanish: false,
+            mark: "",
+        };
+        let fonts = Fonts {
+            cell: CELL,
+            line: LINE,
+        };
+        let world = Arc::new(Fake {
+            dir: dir.clone(),
+            saved: dir.with_extension("state"),
+            fonts,
+            state: Mutex::new(state),
+        });
+        let exec = Exec::new(world.clone(), dir, (WIDTH, HEIGHT), reversed);
+
+        Harness {
+            exec,
+            world,
+            reversed,
+            pressed: None,
+        }
+    }
+
+    /// Правда одна у всех: вкладки и тексты, вопросы и тексты, подписки у исполнителя и у края;
+    /// `changed` повторяем.
+    pub fn check(&mut self) {
+        self.settle();
+        if self.exec.closed() {
+            return;
+        }
+        let parts: Vec<Part> = owners().collect();
+        assert!(
+            self.exec.repeats(&parts),
+            "повтор changed сменил опубликованное"
+        );
+        self.settle();
+
+        let seen = self.exec.seen();
+        let texts: BTreeSet<&PathBuf> = seen.ids::<Text>().collect();
+        let tab = |id: &PlaceId| match &id.area.area {
+            AreaId::Text(path) if id.by == EDITOR => Some(path.clone()),
+            _ => None,
+        };
+        let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
+        assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
+        for (path, opened) in self.exec.tabs() {
+            assert_eq!(seen.see::<Text>(&path).unwrap().opened, opened, "{path:?}");
+        }
+        let peeked = |path: &PathBuf| {
+            let mut places = seen.ids::<Place>();
+            let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+
+            places.any(|id| id.area == text_area(path.clone()) && over(&id))
+        };
+        for path in &texts {
+            let temporary = seen.see::<Text>(path).unwrap().temporary;
+            assert!(
+                !temporary || peeked(path),
+                "временный без предпросмотра {path:?}"
+            );
+        }
+        let shown = seen.see::<Shown>(&()).unwrap().shown.iter().flatten();
+        for path in shown {
+            assert!(texts.contains(path), "показан закрытый {path:?}");
+        }
+        for (_, path) in seen.ids::<Standing>() {
+            assert!(texts.contains(path), "вопрос о закрытом {path:?}");
+        }
+        assert!(
+            seen.ids::<Writing>().next().is_none(),
+            "запись не кончилась"
+        );
+
+        let state = self.world.state();
+        let opened: BTreeSet<SubId> = state
+            .watches
+            .keys()
+            .chain(state.services.keys())
+            .copied()
+            .collect();
+        assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        let roots: Vec<&PathBuf> = state.watches.values().map(|(root, _)| root).collect();
+        assert_eq!(roots, [seen.see::<Project>(&()).unwrap()], "слежка");
+        let mut languages: Vec<Language> = state.services.values().map(|it| it.language).collect();
+        languages.sort();
+        let count = languages.len();
+        languages.dedup();
+        assert_eq!(languages.len(), count, "серверов языка больше одного");
+        for path in texts {
+            let language = seen.see::<Text>(path).and_then(|text| text.language);
+            assert!(
+                language.is_none_or(|it| languages.contains(&it) != state.deferred.contains(&it)),
+                "нет сервера {path:?}"
+            );
+        }
+    }
+
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.world.dir.join(name)
+    }
+
+    pub fn text_area(&self, name: &str) -> AreaRef {
+        text_area(self.path(name))
+    }
+
+    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`.
+    pub fn work(&mut self) {
+        loop {
+            let finished = self.start();
+            let idle = finished.is_empty();
+            self.finish(finished);
+            if !self.exec.arrive() && idle {
+                return;
+            }
+        }
+    }
+
+    /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.
+    pub fn reply(&mut self) -> bool {
+        let any = self.release();
+        self.work();
+
+        any
+    }
+
+    /// Ответы сервера доставлены, полосы стоят.
+    pub fn release(&mut self) -> bool {
+        let mut held = std::mem::take(&mut self.world.state().held);
+        if self.reversed {
+            held.reverse();
+        }
+        let any = !held.is_empty();
+        held.into_iter().for_each(|held| (held.send)());
+        while self.exec.arrive() {}
+
+        any
+    }
+
+    /// Всё начатое до тишины.
+    pub fn settle(&mut self) {
+        self.work();
+        while self.reply() {}
+    }
+
+    /// Работы полос исполнены, итоги ещё не доставлены.
+    pub fn start(&mut self) -> Vec<Finished> {
+        self.exec
+            .take_works()
+            .into_iter()
+            .map(|work| work.run(&*self.world))
+            .collect()
+    }
+
+    pub fn finish(&mut self, mut finished: Vec<Finished>) {
+        if self.reversed {
+            finished.reverse();
+        }
+        for done in finished {
+            self.exec.done(done);
+        }
+    }
+
+    /// Просьба открыть файл в панели клавиш, в соседней - с `aside`.
+    pub fn ask_open(&mut self, name: &str, aside: bool) {
+        let (path, at) = (self.path(name), None);
+        let how = How {
+            aside,
+            show: true,
+            peek: false,
+        };
+        self.exec.send(TextsMsg::Open { path, at, how });
+    }
+
+    /// Файл или папка переехали: на диске, затем событием.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        let (old, new) = (self.path(old), self.path(new));
+        fs::rename(&old, &new).unwrap();
+        self.exec.send(WitnessMsg::Moved { old, new });
+    }
+
+    /// Файл открыт, всё начатое кончено.
+    pub fn open(&mut self, name: &str, aside: bool) {
+        self.ask_open(name, aside);
+        self.settle();
+    }
+
+    /// Файл открыт строкой "открыть файл".
+    pub fn open_typed(&mut self, name: &str) {
+        self.key("Ctrl+O");
+        for letter in name.chars() {
+            self.key(&letter.to_string());
+        }
+        self.key("Enter");
+    }
+
+    pub fn close(&mut self, name: &str) {
+        let paths = vec![self.path(name)];
+        self.exec.send(TextsMsg::Close { paths });
+    }
+
+    pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&K::Value> {
+        self.exec.see::<K>(id)
+    }
+
+    pub fn text(&self, name: &str) -> String {
+        self.see::<Text>(&self.path(name))
+            .map_or("<закрыт>".into(), |it| it.snapshot.text())
+    }
+
+    pub fn dirty(&self, name: &str) -> bool {
+        self.see::<Text>(&self.path(name))
+            .is_some_and(|text| text.dirty)
+    }
+
+    /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
+    pub fn key(&mut self, name: &str) {
+        let (mut stroke, mut rest) = (Stroke::default(), name);
+        while let Some((before, after)) = rest.split_once('+').filter(|(it, _)| !it.is_empty()) {
+            stroke.ctrl |= before == "Ctrl";
+            stroke.shift |= before == "Shift";
+            stroke.alt |= before == "Alt";
+            rest = after;
+        }
+        let sign = rest.chars().next().unwrap().to_ascii_lowercase();
+        stroke.key = match rest {
+            "Enter" => KeyName::Enter,
+            "Tab" => KeyName::Tab,
+            "Esc" => KeyName::Esc,
+            "Backspace" => KeyName::Backspace,
+            "Left" => KeyName::Left,
+            "Right" => KeyName::Right,
+            "Up" => KeyName::Up,
+            "Down" => KeyName::Down,
+            "PageDown" => KeyName::PageDown,
+            "F3" => KeyName::F(3),
+            _ => sign
+                .to_digit(10)
+                .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
+        };
+        let typed = rest.chars().count() == 1 && !stroke.ctrl && !stroke.alt;
+        self.exec.key(stroke, typed.then_some(rest));
+    }
+
+    /// Точка области: ряд и ячейка.
+    pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
+        let place = crate::exec::place_of(&self.exec, area).unwrap();
+        assert!(!place.is_empty(), "область {area:?} скрыта");
+
+        Point {
+            x: place.x + (cell as f64 + 0.5) * CELL,
+            y: place.y + (row as f64 + 0.5) * LINE,
+        }
+    }
+
+    pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
+        let at = self.at(area, row, cell);
+        self.press(at, Button::Left);
+    }
+
+    /// Нажатие; повторное в той же точке - не двойное: между ними проходит время.
+    pub fn press(&mut self, at: Point, button: Button) {
+        if self.pressed == Some(at) {
+            self.pass(Duration::from_secs(1));
+        }
+        self.pressed = Some(at);
+        self.exec.press(at, button);
+    }
+
+    /// Указатель над местом текста.
+    pub fn point(&mut self, name: &str, row: usize, cell: usize) {
+        let at = self.at(&self.text_area(name), row, cell);
+        self.exec.pointer(at);
+    }
+
+    pub fn close_button(&mut self) {
+        self.press(
+            Point {
+                x: WIDTH - 5.0,
+                y: 5.0,
+            },
+            Button::Left,
+        );
+    }
+
+    pub fn menu_button(&mut self) {
+        self.press(Point { x: 5.0, y: 5.0 }, Button::Left);
+    }
+
+    pub fn pass(&mut self, time: Duration) {
+        self.world.state().now += time;
+        self.exec.wake();
+    }
+
+    /// Прошло `ms` миллисекунд.
+    pub fn wait(&mut self, ms: u64) {
+        self.pass(Duration::from_millis(ms));
+    }
+
+    /// Файл сменили снаружи, слежка ещё молчит.
+    pub fn rewrite(&self, name: &str, text: &str) {
+        fs::write(self.path(name), text).unwrap();
+    }
+
+    /// Слежка сказала о переменах.
+    pub fn watched(&mut self, names: &[&str]) {
+        let paths = names.iter().map(|name| self.path(name)).collect();
+        self.watch_says(Watched::Paths(paths));
+    }
+
+    /// Слежка потеряла часть событий.
+    pub fn watch_lost(&mut self) {
+        self.watch_says(Watched::Lost);
+    }
+
+    fn watch_says(&mut self, what: Watched) {
+        let watches = self
+            .world
+            .state()
+            .watches
+            .values()
+            .map(|(_, feed)| feed.clone())
+            .collect::<Vec<_>>();
+        watches.iter().for_each(|feed| feed.send(what.clone()));
+    }
+
+    /// Следующее чтение файла не застанет: он исчез после взятия отметки.
+    pub fn vanish_on_read(&mut self) {
+        self.world.state().vanish = true;
+    }
+
+    pub fn change_on_disk(&mut self, name: &str, text: &str) {
+        self.rewrite(name, text);
+        self.watched(&[name]);
+        self.settle();
+    }
+
+    /// Текст файла в каталоге восстановления.
+    pub fn rescued(&self, name: &str) -> Option<String> {
+        let root = self.see::<Project>(&())?;
+        let dir = self.world.saved.join(root.file_name()?);
+
+        fs::read_to_string(dir.join(name)).ok()
+    }
+
+    pub fn on_disk(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    /// Уведомления серверам с прошлого вызова.
+    pub fn notes(&self) -> Vec<String> {
+        std::mem::take(&mut self.world.state().notes)
+    }
+
+    /// Сколько вопросов снято, пока сервер держал ответ.
+    pub fn withdrawn(&self) -> usize {
+        self.world.state().withdrawn
+    }
+
+    /// Сколько раз прочитаны файлы.
+    pub fn reads(&self) -> usize {
+        self.world.state().reads
+    }
+
+    pub fn mark(&self, mark: &'static str) {
+        self.world.state().mark = mark;
+    }
+
+    /// Сколько раз серверы спрошены о слове.
+    pub fn asked(&self) -> usize {
+        self.world.state().asked
+    }
+
+    pub fn servers(&self) -> Vec<Language> {
+        self.world
+            .state()
+            .services
+            .values()
+            .map(|it| it.language)
+            .collect()
+    }
+
+    /// Сколько слежек открыто за всё время.
+    pub fn watches(&self) -> usize {
+        self.world.state().watched
+    }
+
+    pub fn started(&self) -> usize {
+        self.world.state().started
+    }
+
+    pub fn problems(&self, name: &str, lines: &[usize]) {
+        let path = self.path(name);
+        let revision = self.see::<Text>(&path).unwrap().revision();
+        let lines = lines
+            .iter()
+            .map(|line| (*line, format!("замечание {line}")))
+            .collect();
+        let signal = ServerSignal::Problems {
+            path,
+            revision,
+            lines,
+        };
+        self.world
+            .state()
+            .services
+            .values()
+            .next()
+            .unwrap()
+            .feed
+            .send(signal);
+    }
+
+    /// Процессы всех серверов кончились сами.
+    pub fn servers_die(&self) {
+        let state = &mut *self.world.state();
+        for server in state.services.values() {
+            if state.now - server.since < Duration::from_secs(60) {
+                state.deferred.insert(server.language);
+            }
+            server.feed.send(ServerSignal::Lost);
+        }
+    }
+
+    pub fn hint(&self) -> Option<String> {
+        self.see::<Hover>(&()).map(|hover| hover.text.clone())
+    }
+
+    pub fn focus(&self) -> AreaRef {
+        self.see::<Stack>(&()).unwrap().focus.clone()
+    }
+
+    pub fn visible(&self, area: &AreaRef) -> bool {
+        self.see::<Stack>(&()).unwrap().order.contains(area)
+    }
+
+    pub fn popup(&self, area: AreaId) -> bool {
+        self.visible(&AreaRef::new(Part::Popup, area))
+    }
+
+    /// Окошко вопроса о диске у файла `name`.
+    pub fn question(&self, name: &str) -> AreaRef {
+        AreaRef::new(Part::Popup, AreaId::Standing((Part::Disk, self.path(name))))
+    }
+
+    pub fn questions(&self) -> usize {
+        self.exec.seen().ids::<Standing>().count()
+    }
+
+    /// Заголовок открытого окошка вопроса.
+    pub fn title(&self) -> Option<String> {
+        self.see::<Dialog>(&AreaId::Modal)
+            .map(|dialog| dialog.title.clone())
+    }
+
+    /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
+    pub fn panic_at(&mut self, part: Part, at: At, step: usize) {
+        fuse::arm(Some(Bomb {
+            part,
+            at,
+            call: 0,
+            step,
+            times: 1,
+        }));
+    }
+
+    pub fn assert_fell(&self) {
+        assert_eq!(fuse::armed(), None, "паника не случилась");
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.assert_fell();
+        }
+    }
+}

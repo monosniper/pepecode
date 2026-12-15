@@ -1,0 +1,776 @@
+//! Паника в любом месте любого вызова кода компонента.
+
+use super::{
+    harness::{Harness, both, owners},
+    probes::{Has, Note, WitnessMsg},
+};
+use crate::{
+    config::{msg::ConfigMsg, view::Language},
+    exec::{
+        At, Part,
+        fuse::{self, Bomb},
+        input::Button,
+        view::{AreaId, Point},
+    },
+    layout::view::PROMPT,
+    search::view::Prompt,
+    servers::msg::Kind,
+    texts::{
+        msg::TextsMsg,
+        view::{Caret, Text, Viewport},
+    },
+};
+
+const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
+
+/// Опубликованное согласовано с текстом, правка и отмена работают.
+fn sane(h: &mut Harness, text: &str) {
+    let path = h.path("a.rs");
+    assert_eq!(h.text("a.rs"), text);
+    let line = h.see::<Caret>(&path).unwrap().cursor.line;
+    assert!(line < h.see::<Text>(&path).unwrap().snapshot.line_count());
+    assert!(!h.see::<Viewport>(&path).unwrap().rows.is_empty());
+    assert_eq!(h.focus(), h.text_area("a.rs"));
+    // Щелчок кончает набор: отмена снимает только следующую букву.
+    h.click(&h.text_area("a.rs"), 0, 0);
+    h.key("z");
+    assert_ne!(h.text("a.rs"), text);
+    h.key("Ctrl+Z");
+    assert_eq!(h.text("a.rs"), text);
+    let area = h.text_area("a.rs");
+    let drawn = h.exec.drawn(&area).next().unwrap();
+    assert_eq!(drawn[0].1, text.lines().next().unwrap());
+}
+
+/// Что делает сценарий: сначала без бомбы, затем с ней.
+pub type Way = (fn(&mut Harness), fn(&mut Harness));
+
+fn nothing(_: &mut Harness) {}
+
+fn text(h: &mut Harness) {
+    h.open("a.rs", false);
+}
+
+fn edited(h: &mut Harness) {
+    text(h);
+    h.key("x");
+}
+
+fn letter(h: &mut Harness) {
+    h.key("x");
+    h.settle();
+}
+
+fn opening(h: &mut Harness) {
+    h.ask_open("a.rs", false);
+    h.settle();
+}
+
+fn frame(h: &mut Harness) {
+    for x in [5.0, 400.0] {
+        h.exec.pointer(Point { x, y: 5.0 });
+    }
+}
+
+fn resize(h: &mut Harness) {
+    h.exec.resize(600.0, 300.0);
+}
+
+fn search(h: &mut Harness) {
+    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+O", "Esc"] {
+        h.key(key);
+    }
+}
+
+fn line(h: &mut Harness) {
+    text(h);
+    h.key("Ctrl+F");
+}
+
+/// Указатель над строкой ввода под рамкой.
+fn over_line(h: &mut Harness) {
+    h.exec.pointer(Point { x: 50.0, y: 30.0 });
+}
+
+fn quitting(h: &mut Harness) {
+    for key in ["Ctrl+Q", "Right", "Left", "Esc"] {
+        h.key(key);
+    }
+}
+
+fn asked(h: &mut Harness) {
+    edited(h);
+    h.key("Ctrl+Q");
+}
+
+/// Указатель над окошком посреди окна.
+fn over_window(h: &mut Harness) {
+    h.exec.pointer(Point { x: 400.0, y: 201.0 });
+}
+
+fn saving(h: &mut Harness) {
+    h.key("Ctrl+S");
+    h.settle();
+}
+
+fn foreign(h: &mut Harness) {
+    h.change_on_disk("a.rs", "с диска\n");
+}
+
+fn held(h: &mut Harness) {
+    edited(h);
+    foreign(h);
+}
+
+fn enter(h: &mut Harness) {
+    h.key("Enter");
+    h.settle();
+}
+
+fn pointing(h: &mut Harness) {
+    h.exec.pointer(Point { x: 5.0, y: 25.0 });
+    h.settle();
+}
+
+fn hinted(h: &mut Harness) {
+    text(h);
+    pointing(h);
+}
+
+/// Указатель ушёл со слова на подсказку под ним.
+fn over_tip(h: &mut Harness) {
+    h.exec.pointer(Point { x: 5.0, y: 45.0 });
+    h.settle();
+}
+
+fn pause(h: &mut Harness) {
+    h.wait(300);
+    h.settle();
+}
+
+fn language(h: &mut Harness) {
+    for _ in 0..2 {
+        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.settle();
+    }
+}
+
+/// `Disk` сброшен: полная сверка ждёт своего срока.
+fn fallen_disk(h: &mut Harness) {
+    text(h);
+    h.panic_at(Part::Disk, At::On, 0);
+    h.key("Down");
+    h.assert_fell();
+}
+
+fn other_project(h: &mut Harness) {
+    let root = h.path("другой");
+    std::fs::create_dir_all(&root).unwrap();
+    h.exec.project(root);
+}
+
+fn two_sides(h: &mut Harness) {
+    h.open("a.rs", false);
+    h.open("b.rs", true);
+}
+
+fn other_side(h: &mut Harness) {
+    h.click(&h.text_area("a.rs"), 0, 0);
+}
+
+fn closing(h: &mut Harness) {
+    for key in ["Ctrl+W", "Enter"] {
+        h.key(key);
+        h.settle();
+    }
+}
+
+/// Вкладка закрыта без сохранения.
+fn dropping(h: &mut Harness) {
+    for key in ["Ctrl+W", "Right", "Enter"] {
+        h.key(key);
+    }
+    h.settle();
+}
+
+/// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
+fn way(part: Part, at: At) -> Result<Way, &'static str> {
+    const NO_AREA: &str = "областей нет";
+    const NO_DEADLINE: &str = "своего срока нет";
+    const NO_WATCH: &str = "ни за чем не следит";
+
+    Ok(match (part, at) {
+        // Событие рассылается всем, срок спрашивают у всех.
+        (_, At::On) => (edited, saving),
+        (_, At::Due) => (text, letter),
+
+        (Part::Layout, At::Handle) => return Err("сообщений нет"),
+        (Part::Config, At::Handle) => (text, language),
+        (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
+        (Part::Disk, At::Handle) => (edited, saving),
+        (Part::Servers | Part::Hints, At::Handle) => (edited, pointing),
+        (Part::Search, At::Handle) => (text, search),
+        (Part::Popup, At::Handle) => (edited, quitting),
+        (Part::Guard, At::Handle) => (edited, closing),
+
+        (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
+        (Part::Guard, At::Changed) => (edited, closing),
+        (Part::Panes | Part::Texts | Part::Servers, At::Changed) => (nothing, opening),
+        (Part::Disk, At::Changed) => (held, dropping),
+        (Part::Hints, At::Changed) => (hinted, letter),
+        (Part::Popup, At::Changed) => (edited, foreign),
+
+        (Part::Config | Part::Servers | Part::Guard, At::Input) => return Err(NO_AREA),
+        (Part::Layout, At::Input) => (text, frame),
+        (Part::Panes, At::Input) => (two_sides, other_side),
+        (Part::Texts, At::Input) => (text, letter),
+        (Part::Disk, At::Input) => (held, enter),
+        (Part::Hints, At::Input) => (hinted, over_tip),
+        (Part::Search, At::Input) => (text, search),
+        (Part::Popup, At::Input) => (edited, quitting),
+
+        (Part::Disk, At::Deadline) => (fallen_disk, pause),
+        (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Texts, At::Deadline) => {
+            return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
+        }
+        (_, At::Deadline) => return Err(NO_DEADLINE),
+
+        (Part::Guard, At::View) => return Err("ничего не публикует"),
+        (Part::Config, At::View) => (text, language),
+        (Part::Layout, At::View) => (text, resize),
+        (Part::Panes | Part::Texts | Part::Servers, At::View) => (nothing, opening),
+        (Part::Disk, At::View) => (edited, foreign),
+        (Part::Hints, At::View) => (text, pointing),
+        (Part::Search, At::View) => (text, search),
+        (Part::Popup, At::View) => (edited, quitting),
+
+        (Part::Config | Part::Disk | Part::Servers | Part::Guard, At::Under | At::Paint) => {
+            return Err(NO_AREA);
+        }
+        (Part::Layout, At::Under) => (text, frame),
+        (Part::Panes, At::Under) => (nothing, pointing),
+        (Part::Texts, At::Under) => (text, pointing),
+        (Part::Hints, At::Under) => (hinted, over_tip),
+        (Part::Search, At::Under) => (line, over_line),
+        (Part::Popup, At::Under) => (asked, over_window),
+        (Part::Layout | Part::Panes | Part::Texts, At::Paint) => (text, letter),
+        (Part::Hints, At::Paint) => (text, pointing),
+        (Part::Search, At::Paint) => (text, search),
+        (Part::Popup, At::Paint) => (edited, quitting),
+        (Part::Disk, At::Subscribed) => (text, other_project),
+        (Part::Servers, At::Subscribed) => (nothing, opening),
+        (_, At::Subscribed) => return Err("подписок нет"),
+        (Part::Echo | Part::Witness, _) => return Err("пробный"),
+    })
+}
+
+/// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.
+fn whole(h: &mut Harness, name: &str) {
+    h.settle();
+    h.wait(20_000);
+    h.check();
+    assert!(!h.exec.closed(), "{name}");
+    for _ in 0..3 {
+        h.key("Esc");
+    }
+    if h.questions() > 0 {
+        h.open("a.rs", false);
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.questions(), 0, "{name}");
+    }
+    h.open("a.rs", false);
+    h.click(&h.text_area("a.rs"), 0, 0);
+    assert_eq!(h.focus(), h.text_area("a.rs"), "{name}");
+    let before = h.text("a.rs");
+    h.key("z");
+    assert_eq!(h.text("a.rs"), format!("z{before}"), "{name}");
+    h.key("Ctrl+Z");
+    assert_eq!(h.text("a.rs"), before, "{name}");
+    h.check();
+}
+
+/// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
+pub fn sweep(part: Part, at: At, (setup, act): Way, after: impl Fn(&mut Harness, &str)) -> usize {
+    let mut fell = 0;
+    for reversed in [false, true] {
+        for call in 0.. {
+            let mut step = 0;
+            loop {
+                pepe_core::local_revisions(1);
+                let mut h = Harness::new(FILES, reversed);
+                setup(&mut h);
+                let times = 1;
+                fuse::arm(Some(Bomb {
+                    part,
+                    at,
+                    call,
+                    step,
+                    times,
+                }));
+                act(&mut h);
+                if fuse::armed().is_some() {
+                    fuse::arm(None);
+                    break;
+                }
+                after(
+                    &mut h,
+                    &format!("{part:?}.{at:?} вызов {call} точка {step}"),
+                );
+                (fell, step) = (fell + 1, step + 1);
+            }
+            if step == 0 {
+                break;
+            }
+        }
+    }
+
+    fell
+}
+
+fn every_owner_survives(at: At) {
+    for part in owners() {
+        match way(part, at) {
+            Ok(way) => {
+                let fell = sweep(part, at, way, whole);
+                println!("{part:?}.{at:?}: {fell}");
+                assert!(fell > 0, "{part:?}.{at:?}: паника не случилась");
+            }
+            Err(why) => {
+                for other in owners() {
+                    let Ok((setup, act)) = way(other, at) else {
+                        continue;
+                    };
+                    let mut h = Harness::new(FILES, false);
+                    setup(&mut h);
+                    h.panic_at(part, at, 0);
+                    act(&mut h);
+                    assert!(
+                        fuse::armed().is_some(),
+                        "{part:?}.{at:?} бывает, а сказано: {why}"
+                    );
+                    fuse::arm(None);
+                }
+            }
+        }
+    }
+}
+
+macro_rules! every_call {
+    ($($name:ident: $at:ident),+ $(,)?) => {
+        $(#[test]
+        fn $name() {
+            every_owner_survives(At::$at);
+        })+
+
+        #[test]
+        fn every_call_is_swept() {
+            assert_eq!([$(At::$at),+], At::ALL);
+        }
+    };
+}
+
+every_call! {
+    every_owner_survives_a_panic_in_handle: Handle,
+    every_owner_survives_a_panic_in_on: On,
+    every_owner_survives_a_panic_in_changed: Changed,
+    every_owner_survives_a_panic_in_input: Input,
+    every_owner_survives_a_panic_in_deadline: Deadline,
+    every_owner_survives_a_panic_in_view: View,
+    every_owner_survives_a_panic_in_under: Under,
+    every_owner_survives_a_panic_in_paint: Paint,
+    every_owner_survives_a_panic_in_next_deadline: Due,
+    every_owner_survives_a_panic_before_the_sub_is_kept: Subscribed,
+}
+
+#[test]
+fn texts_keep_the_edit_made_before_the_panic() {
+    let fell = sweep(Part::Texts, At::Input, (text, letter), |h, name| {
+        let text = h.text("a.rs");
+        assert!(["alpha\n", "xalpha\n"].contains(&&*text), "{name}");
+        sane(h, &text);
+        // Правка упавшей доставки - в истории.
+        h.key("Ctrl+Z");
+        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
+    });
+    assert!(fell > 4, "{fell}");
+}
+
+/// Между паникой вида и сбросом опубликованное прежнее: вид соседа исчезновения не видел.
+#[test]
+fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
+    fn watched(h: &mut Harness) {
+        text(h);
+        h.key("Ctrl+F");
+        h.click(&h.text_area("a.rs"), 0, 0);
+        h.exec.send(WitnessMsg::Has(h.path("a.rs")));
+    }
+    let version = std::cell::Cell::new(None);
+    let has = |h: &Harness| h.exec.seen().version::<Has>(&h.path("a.rs"));
+    let mut h = Harness::new(FILES, false);
+    watched(&mut h);
+    let before = h.exec.seen().version::<Text>(&h.path("a.rs"));
+    h.key("x");
+    assert_ne!(h.exec.seen().version::<Text>(&h.path("a.rs")), before);
+    version.set(has(&h));
+    let fell = sweep(
+        Part::Texts,
+        At::View,
+        (watched, |h| h.key("x")),
+        |h, name| {
+            assert_eq!(has(h), version.get(), "{name}");
+            sane(h, "xalpha\n");
+            assert!(h.see::<Prompt>(&()).is_some(), "остальные целы");
+        },
+    );
+    assert!(fell > 4, "{fell}");
+}
+
+#[test]
+fn panic_in_under_cancels_this_press_only() {
+    both(FILES, |h| {
+        text(h);
+        h.panic_at(Part::Texts, At::Under, 0);
+        h.click(&h.text_area("a.rs"), 0, 3);
+        h.assert_fell();
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 0);
+        h.click(&h.text_area("a.rs"), 0, 3);
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 3);
+        sane(h, "alpha\n");
+    });
+}
+
+#[test]
+fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
+    both(FILES, |h| {
+        text(h);
+        h.panic_at(Part::Texts, At::Paint, 0);
+        h.key("x");
+        h.assert_fell();
+        assert_eq!(
+            h.exec.drawn(&h.text_area("a.rs")).count(),
+            1,
+            "кадр целый сразу"
+        );
+        sane(h, "xalpha\n");
+        h.key("Ctrl+F");
+        h.panic_at(Part::Search, At::Paint, 0);
+        h.key("f");
+        h.assert_fell();
+        assert!(h.see::<Prompt>(&()).is_none(), "сброшен");
+        assert!(!h.visible(&PROMPT));
+        sane(h, "xalpha\n");
+    });
+}
+
+#[test]
+fn panic_of_the_popup_is_a_refusal_for_the_asker() {
+    let fell = sweep(
+        Part::Popup,
+        At::Handle,
+        (edited, |h| h.key("Ctrl+Q")),
+        |h, name| {
+            h.settle();
+            assert!(!h.popup(AreaId::Modal) && !h.exec.closed(), "{name}");
+            sane(h, "xalpha\n");
+            h.key("Ctrl+Q");
+            assert!(h.popup(AreaId::Modal), "следующее окошко открывается");
+        },
+    );
+    assert!(fell > 0);
+}
+
+/// Вопрос заказан, но службе ещё не доставлен: спросивший упал на виде, который им же тронут.
+#[test]
+fn question_of_the_fallen_asker_does_not_reach_the_service() {
+    both(FILES, |h| {
+        text(h);
+        h.panic_at(Part::Witness, At::View, 0);
+        h.exec.send(WitnessMsg::Window);
+        h.assert_fell();
+        assert!(!h.popup(AreaId::Modal));
+        h.exec.send(WitnessMsg::Window);
+        assert!(h.popup(AreaId::Modal), "без паники окошко открыто");
+        h.key("Enter");
+    });
+}
+
+#[test]
+fn reset_of_the_asker_takes_its_question_off() {
+    both(FILES, |h| {
+        asked(h);
+        h.panic_at(Part::Guard, At::On, 0);
+        h.key("Left");
+        h.assert_fell();
+        assert!(!h.popup(AreaId::Modal));
+        sane(h, "xalpha\n");
+    });
+}
+
+#[test]
+fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
+    both(FILES, |h| {
+        for name in ["c.rs", "b.rs", "a.rs"] {
+            h.open(name, false);
+            h.key("x");
+        }
+        for name in ["a.rs", "b.rs", "c.rs"] {
+            h.change_on_disk(name, "с диска");
+        }
+        assert_eq!(h.questions(), 3);
+        h.panic_at(Part::Disk, At::Handle, 0);
+        h.change_on_disk("a.rs", "с диска 2");
+        h.assert_fell();
+        assert_eq!(h.questions(), 3);
+        assert!(h.visible(&h.question("a.rs")));
+        h.panic_at(Part::Popup, At::Input, 0);
+        h.key("Left");
+        h.assert_fell();
+        assert_eq!(h.questions(), 3);
+        assert!(h.visible(&h.question("a.rs")));
+        enter(h);
+        assert_eq!((h.questions(), h.text("a.rs")), (2, "с диска 2".into()));
+    });
+}
+
+#[test]
+fn watch_survives_the_reset_and_lost_changes_are_checked() {
+    let foreign: fn(&mut Harness) = |h| h.change_on_disk("a.rs", "один\n");
+    let fell = sweep(Part::Disk, At::Handle, (text, foreign), |h, name| {
+        // Доставка упала вместе с заказанной сверкой: полная сверка по сроку.
+        h.wait(0);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "один\n", "{name}");
+        h.change_on_disk("a.rs", "два\n");
+        assert_eq!(h.text("a.rs"), "два\n", "{name}");
+    });
+    assert!(fell > 0);
+}
+
+#[test]
+fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.open("b.rs", false);
+        assert_eq!(h.started(), 1);
+        h.panic_at(Part::Servers, At::Changed, 0);
+        h.key("x");
+        h.assert_fell();
+        h.settle();
+        assert_eq!((h.started(), h.servers().len()), (2, 1));
+        h.point("b.rs", 0, 1);
+        h.settle();
+        assert!(h.hint().unwrap().starts_with("xbeta"));
+    });
+}
+
+/// Слежка заказана, а её значение до поля не дошло: край о ней не знает.
+#[test]
+fn watch_ordered_and_not_kept_is_never_opened() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(FILES, reversed);
+        h.panic_at(Part::Disk, At::Subscribed, 0);
+        h.exec.start();
+        h.assert_fell();
+        h.settle();
+        h.check();
+        assert_eq!(h.watches(), 1);
+    }
+}
+
+/// Слежка заказана и записана в поле, а доставка упала до, между и после.
+#[test]
+fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
+    for reversed in [false, true] {
+        let mut step = 0;
+        loop {
+            let mut h = Harness::unstarted(FILES, reversed);
+            h.panic_at(Part::Disk, At::Changed, step);
+            h.exec.start();
+            if fuse::armed().is_some() {
+                fuse::arm(None);
+                break;
+            }
+            h.settle();
+            h.check();
+            text(&mut h);
+            h.change_on_disk("a.rs", "один\n");
+            assert_eq!(h.text("a.rs"), "один\n", "точка {step}");
+            assert_eq!(h.watches(), 1, "край не знал о заказанной и брошенной");
+            step += 1;
+        }
+        assert!(step > 3, "{step}");
+    }
+}
+
+/// Общая сверка `whole` требует ровно одну слежку - за нынешним корнем.
+#[test]
+fn changed_root_moves_the_watch_wherever_disk_falls() {
+    assert!(sweep(Part::Disk, At::Changed, (text, other_project), whole) > 3);
+}
+
+#[test]
+fn tabs_follow_the_texts_wherever_panes_falls() {
+    for at in [At::Handle, At::Changed] {
+        let close: fn(&mut Harness) = |h| {
+            h.close("b.rs");
+            h.settle();
+        };
+        for way in [
+            (nothing as fn(&mut Harness), opening as fn(&mut Harness)),
+            (two_sides, close),
+        ] {
+            let fell = sweep(Part::Panes, at, way, |h, name| {
+                h.check();
+                whole(h, name);
+            });
+            assert!(fell > 0 || at == At::Handle);
+        }
+    }
+}
+
+/// Закрыты сразу два текста под вопросом: вторая половина доставки не потеряна.
+#[test]
+fn question_of_a_closed_file_does_not_return_with_it() {
+    fn two_held(h: &mut Harness) {
+        for name in ["b.rs", "a.rs"] {
+            h.open(name, false);
+            h.key("x");
+            h.change_on_disk(name, "с диска\n");
+        }
+        assert_eq!(h.questions(), 2);
+    }
+    let close: fn(&mut Harness) = |h| {
+        let paths = ["a.rs", "b.rs"].map(|name| h.path(name)).into();
+        h.exec.send(TextsMsg::Drop { paths });
+    };
+    let fell = sweep(Part::Disk, At::Changed, (two_held, close), |h, name| {
+        h.settle();
+        h.wait(1000);
+        h.settle();
+        for file in ["a.rs", "b.rs"] {
+            h.open(file, false);
+            assert_eq!((h.questions(), h.dirty(file)), (0, false), "{name}");
+        }
+    });
+    assert!(fell > 8, "{fell}");
+}
+
+/// Вопрос снят, а перечитывание пропало вместе с доставкой.
+#[test]
+fn file_taken_from_disk_is_taken_or_asked_about_again() {
+    let fell = sweep(Part::Disk, At::Handle, (held, enter), |h, name| {
+        h.settle();
+        h.wait(0);
+        h.settle();
+        let taken = h.text("a.rs") == "с диска\n";
+        assert_eq!(h.questions(), usize::from(!taken), "{name}");
+    });
+    assert!(fell > 2, "{fell}");
+}
+
+/// Текст отправлен, вопрос передан, - и между ними.
+#[test]
+fn question_to_the_fallen_servers_is_refused_and_the_process_is_one() {
+    fn asking(h: &mut Harness) {
+        text(h);
+        h.exec.send(WitnessMsg::Ask(Kind::Hover((0, 0))));
+    }
+    let fell = sweep(Part::Servers, At::Handle, (asking, letter), |h, name| {
+        h.settle();
+        assert_eq!(h.see::<Note>(&()).unwrap().answers.len(), 1, "{name}");
+        assert_eq!(h.servers(), [Language::Rust], "{name}");
+        h.point("a.rs", 0, 0);
+        h.settle();
+        assert!(h.hint().unwrap().starts_with("xalpha"), "{name}");
+    });
+    assert!(fell > 3, "{fell}");
+}
+
+/// "Читаю" записано, а чтение пропало.
+#[test]
+fn file_is_opened_again_after_the_fallen_opening() {
+    let ask: fn(&mut Harness) = |h| h.ask_open("a.rs", false);
+    let fell = sweep(Part::Texts, At::Handle, (nothing, ask), |h, name| {
+        h.settle();
+        h.ask_open("a.rs", false);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "alpha\n", "{name}");
+    });
+    assert!(fell > 1, "{fell}");
+}
+
+/// Оборванное возвращают сброшенному, и он падает на нём снова.
+#[test]
+fn second_panic_in_a_row_is_survived() {
+    both(FILES, |h| {
+        text(h);
+        h.ask_open("b.rs", false);
+        let read = h.start();
+        fuse::arm(Some(Bomb {
+            part: Part::Panes,
+            at: At::Changed,
+            call: 0,
+            step: 0,
+            times: 2,
+        }));
+        h.finish(read);
+        h.assert_fell();
+        h.settle();
+        assert!(!h.exec.closed());
+        let before = h.text("a.rs");
+        h.key("z");
+        assert_eq!(h.text("a.rs"), before, "клавиши у b.rs");
+    });
+}
+
+/// Счёт паник общий: три за десять секунд - выход, чьи бы они ни были.
+#[test]
+fn third_panic_of_anyone_is_the_exit() {
+    for (pause, exits) in [(0, true), (6_000, false)] {
+        both(FILES, |h| {
+            text(h);
+            for part in [Part::Search, Part::Hints, Part::Servers] {
+                assert!(!h.exec.closed());
+                h.wait(pause);
+                h.panic_at(part, At::On, 0);
+                h.key("Left");
+                h.assert_fell();
+            }
+            h.settle();
+            assert_eq!(h.exec.closed(), exits);
+        });
+    }
+}
+
+#[test]
+fn press_works_after_the_owner_of_the_window_fell() {
+    both(FILES, |h| {
+        asked(h);
+        h.panic_at(Part::Popup, At::Paint, 0);
+        h.key("Right");
+        h.assert_fell();
+        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        h.press(h.at(&h.text_area("a.rs"), 0, 2), Button::Left);
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 2);
+    });
+}
+
+/// Сброс `Disk` выбросил итог записи, а файл ею уже сменён.
+#[test]
+fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        let written = h.start();
+        h.panic_at(Part::Disk, At::On, 0);
+        h.key("Down");
+        h.assert_fell();
+        h.finish(written);
+        h.wait(0);
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.questions(), 0, "спрошено о своей записи");
+    });
+}

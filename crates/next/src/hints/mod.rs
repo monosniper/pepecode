@@ -1,0 +1,176 @@
+//! Подсказка о слове под указателем.
+
+pub mod msg;
+pub mod view;
+
+use std::{path::PathBuf, time::Instant};
+
+use crate::{
+    exec::{
+        Action, Component, Cx, Display, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply,
+        Seen, Tracked, View, feeds,
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
+        work::{Answer, Slot},
+    },
+    servers::{
+        Servers,
+        msg::{Kind, Question},
+    },
+    texts::{
+        msg::TextsEvent,
+        view::{Text, Viewport, beneath},
+    },
+};
+use msg::{HintsMsg, Word};
+use view::{Hover, HoverView};
+
+/// Место вопроса о слове.
+const ASKED: Slot = Slot::new("hover");
+
+const TIP: AreaRef = AreaRef {
+    part: Part::Hints,
+    area: AreaId::Tip,
+};
+
+#[derive(Default)]
+pub struct Hints {
+    /// Слово под указателем.
+    word: Option<Word>,
+    tip: Tracked<Tip>,
+}
+
+struct Tip {
+    view: HoverView,
+}
+
+feeds! { Hints {
+    tip: Tip[id: ()] => {
+        Hover(id),
+        Area(TIP),
+        Place(PlaceId { area: TIP, by: TIP }),
+    }
+} }
+
+impl View<Hover> for Tip {
+    fn view(&self, (): &(), _: &mut Reader) -> HoverView {
+        self.view.clone()
+    }
+}
+
+impl View<Area> for Tip {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView::plain(AreaKind::Tip)
+    }
+}
+
+impl View<Place> for Tip {
+    /// Под словом, пока оно видно. Прокрутка подсказку снимает: с текстом она не едет.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let Some((at, _)) = beneath(&self.view.path, self.view.at, seen) else {
+            return PlaceView::default();
+        };
+        let fonts = seen.fonts();
+        let width = self.view.text.chars().count() as f64 * fonts.cell;
+
+        Rect::new(at.x, at.y, width, fonts.line).into()
+    }
+}
+
+impl Hints {
+    /// Слово под указателем другое: подсказка прежнего снята, о новом - вопрос.
+    fn point(&mut self, at: Option<&(PathBuf, (usize, usize))>, cx: &mut Cx<Self>) {
+        let word = at.and_then(|(path, (line, column))| {
+            let text = cx.see::<Text>(path)?;
+            let (start, _) = text.snapshot.word_at(*line, *column)?;
+            Some(Word {
+                path: path.clone(),
+                revision: text.revision(),
+                viewport: cx.seen().version::<Viewport>(path),
+                line: *line,
+                column: start,
+            })
+        });
+        if word == self.word {
+            return;
+        }
+        let Some(word) = word else {
+            return self.clear(cx);
+        };
+        self.tip.remove(&(), cx);
+        self.word = Some(word.clone());
+        let question = Question {
+            path: word.path.clone(),
+            revision: word.revision,
+            kind: Kind::Hover((word.line, word.column)),
+        };
+        cx.ask::<Servers>(question, ASKED, move |answer| {
+            HintsMsg::Answered(word.clone(), answer)
+        });
+    }
+
+    fn clear(&mut self, cx: &mut Cx<Self>) {
+        cx.cancel(ASKED);
+        self.word = None;
+        self.tip.remove(&(), cx);
+    }
+}
+
+impl Component for Hints {
+    const PART: Part = Part::Hints;
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Viewport];
+    type Msg = HintsMsg;
+    type Event = crate::exec::Never;
+
+    /// Ответ - только о слове, которое сейчас под указателем.
+    fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
+        let HintsMsg::Answered(word, answer) = msg;
+        let Reply::Answered(Answer::Cached(reply) | Answer::Fresh(reply)) = answer else {
+            return;
+        };
+        if self.word.as_ref() != Some(&word) {
+            return;
+        }
+        match reply.0 {
+            Some(text) => {
+                let (path, at) = (word.path, (word.line, word.column));
+                let view = HoverView { path, at, text };
+                self.tip.insert((), Tip { view }, cx);
+            }
+            None => _ = self.tip.remove(&(), cx),
+        }
+    }
+
+    /// Клавиша снимает и подсказку, и вопрос.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Texts(TextsEvent::Pointed(at)) => self.point(at.as_ref(), cx),
+            Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
+            _ => {}
+        }
+    }
+
+    /// Правка, прокрутка и закрытие снимают и подсказку, и вопрос.
+    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        let (KeyRef::Text(path) | KeyRef::Viewport(path)) = key else {
+            return;
+        };
+        let revision = cx.see::<Text>(path).map(|text| text.revision());
+        let viewport = cx.seen().version::<Viewport>(path);
+        let stale = |word: &Word| {
+            word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
+        };
+        if self.word.as_ref().is_some_and(stale) {
+            self.clear(cx);
+        }
+    }
+
+    fn paint(&self, _: &AreaId, rect: Rect, _: Instant, _: &Seen, out: &mut Display) {
+        if let Some(tip) = self.tip.get(&()) {
+            out.push((rect, tip.view.text.clone()));
+        }
+    }
+
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Hints::default();
+    }
+}
