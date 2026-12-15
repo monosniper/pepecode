@@ -287,6 +287,23 @@ mod player {
                     };
                     self.held(mods(names), |app| app.roll(delta, phase));
                 }
+                Step::Pinch { at, by } => {
+                    self.go(*at);
+                    let phase = match by {
+                        Some(_) => TouchPhase::Moved,
+                        None => TouchPhase::Ended,
+                    };
+                    self.event(|app| app.pinch(by.unwrap_or_default(), phase));
+                }
+                Step::Leave => {
+                    self.at = None;
+                    self.event(App::pointer_left);
+                }
+                Step::Resize(width, height) => {
+                    self.size = (*width as usize, *height as usize);
+                    self.harness.resize(*width, *height);
+                    self.draw();
+                }
                 Step::Time(millis) => {
                     self.harness.advance(Duration::from_millis(*millis));
                     self.draw();

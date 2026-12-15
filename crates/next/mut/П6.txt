@@ -1,0 +1,254 @@
+# 6.01 вторая просьба того же спрашивающего встаёт в очередь
+@ popup/mod.rs
+             Some(open) if !same(open) => match self.waiting.iter().position(same) {
+-                Some(at) => Some(std::mem::replace(&mut self.waiting[at], modal)),
+-                None => {
++                _ => {
+                     self.waiting.push_back(modal);
+
+# 6.02 окошко другого спрашивающего вытесняет первое
+@ popup/mod.rs
+-            Some(open) if !same(open) => match self.waiting.iter().position(same) {
++            Some(open) if !same(open) && false => match self.waiting.iter().position(same) {
+
+# 6.03 Delete в меню без крестиков молчит
+@ popup/menu.rs
+-            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].forget) {
++            K::RecentForget => match picked.filter(|&item| forgets && self.items[item].forget) {
+
+# 6.04 серый пункт выбирается: меню закрыто, причины нет
+@ popup/mod.rs
+-                false => cx.refuse(Text::NotNow),
++                false => cx.act(Act::Key(acts[item]), Source::Row(item), at),
+
+# 6.05 сдвиг окошка переживает закрытие
+@ popup/modal.rs
+     focus: Option<Focus>,
+-    shift: (f32, f32),
++    pub(super) shift: (f32, f32),
+@ popup/mod.rs
+     modal: Tracked<Modal>,
++    kept: (f32, f32),
+     waiting: VecDeque<Modal>,
+@ popup/mod.rs
+         let done = self.modal.remove(&(), cx);
++        if let Some(done) = &done {
++            self.kept = done.of.shift;
++        }
+@ popup/mod.rs
+-                let of = Dialogue::new(None);
++                let mut of = Dialogue::new(None);
++                of.shift = self.kept;
+
+# 6.06 за краем окна сдвиг копится
+@ popup/modal.rs
+-        self.shift = moved.lay((look, fonts), window).shift;
++        let _ = (moved, look, fonts, window);
++        self.shift = shift;
+
+# 6.07 двойное нажатие на шапку не возвращает окошко
+@ popup/modal.rs
+-            (self.held, self.shift) = (None, (0.0, 0.0));
++            self.held = None;
+
+# 6.08 отпущенная шапка едет за указателем
+@ popup/modal.rs
+     pub(super) fn drop(&mut self) {
+-        self.held = None;
++        let _ = &mut self.held;
+     }
+@ popup/mod.rs
+-            Input::Drag { at, .. } => self.pull(area, at, cx),
++            Input::Drag { at, .. } | Input::Moved { at } => self.pull(area, at, cx),
+
+# 6.09 окошко оставляет открытое меню
+@ popup/mod.rs
+             _ => {
+-                self.close(cx);
+ 
+                 self.modal.insert((), modal, cx)
+
+# 6.10 закрытое меню спросившему не отвечает
+@ popup/mod.rs
+-            cx.answer(asker, Reply::Withdrawn);
++            let _ = asker;
+
+# 6.11 снятый спросившим вопрос оставляет меню
+@ popup/mod.rs
+-        if self.menu.get(&()).is_some_and(asked) {
++        if self.menu.get(&()).is_some_and(asked) && false {
+
+# 6.12 Enter на строке с флажком нажимает основную кнопку
+@ popup/modal.rs
+-            ModalAction::Stay => {}
++            ModalAction::Stay if act == K::ListAccept => return Step::Press(view.buttons.len() - 1),
++            ModalAction::Stay => {}
+
+# 6.13 флажки ответа - какими были при открытии
+@ popup/modal.rs
+-            ModalAction::Toggle(row) => checks[row].1 ^= true,
++            ModalAction::Toggle(_) => {}
+
+# 6.14 надпись "Сохранить" отметок не слушает
+@ popup/modal.rs
+-        *label = save_label(exit, &question.checks);
++        *label = save_label(exit, &[(String::new(), true)]);
+
+# 6.15 выбранный сначала отказ нарисован основной кнопкой
+@ popup/modal.rs
+-        true if only || question.cancel != Some(at) => Role::Primary,
++        true => Role::Primary,
+
+# 6.16 единственная кнопка - не основная, если она отказ
+@ popup/modal.rs
+-        true if only || question.cancel != Some(at) => Role::Primary,
++        true if question.cancel != Some(at) => Role::Primary,
+@ popup/modal.rs
+-    let only = question.options.len() == 1;
+
+# 6.17 после ответа на вопрос о файле выбранной остаётся нажатая кнопка
+@ popup/modal.rs
+     pub(super) fn answered(&mut self) {
+-        self.focus = None;
++        let _ = &mut self.focus;
+     }
+
+# 6.18 номер выбранной строки - среди видимых
+@ popup/menu.rs
+-        let picked = self.shown.get(self.list.picked()).map(|row| row.item);
++        let picked = self.shown.get(self.list.picked()).map(|_| self.list.picked());
+
+# 6.19 щелчок выбирает строку по номеру среди видимых
+@ popup/menu.rs
+-        self.shown.get(row).map(|shown| shown.item)
++        self.shown.get(row).map(|_| row)
+
+# 6.20 пустое после набора меню закрывает любая клавиша
+@ popup/menu.rs
+-        match self.shown.is_empty() {
++        match self.shown.is_empty() && false {
+
+# 6.21 меню открыто не на нынешнем значении
+@ popup/menu.rs
+-        if let Some(row) = self.shown.iter().position(checked) {
++        if let Some(row) = self.shown.iter().position(checked).filter(|_| false) {
+
+# 6.22 строк стало меньше: выбор сброшен на первую
+@ popup/menu.rs
+-        let row = kept.flatten().unwrap_or(picked);
++        let _ = picked;
++        let row = kept.flatten().unwrap_or(0);
+
+# 6.23 замена строк забывает место в файле
+@ popup/menu.rs
+-        let row = kept.flatten().unwrap_or(picked);
++        let _ = kept;
++        let row = picked;
+
+# 6.24 цифра в списке использований набирается
+@ popup/menu.rs
+-        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGES.len()), self.hidden()) {
++        if let (Some(bit), true) = (digit, false) {
+
+# 6.25 набранное ищется только в тексте строки
+@ popup/menu.rs
+-                None => text().or_else(sub),
++                None => text(),
+
+# 6.26 Shift соседнюю панель не выбирает
+@ popup/mod.rs
+-        let shift = cx.see::<Held>(&()).is_some_and(|mods| mods.has(Mods::SHIFT));
++        let shift = cx.see::<Held>(&()).is_some_and(|mods| mods.has(Mods::ALT));
+
+# 6.27 чужие строки встают в открытое меню
+@ popup/mod.rs
+-                if self.menu.get(&()).is_some_and(asked)
++                let _ = asked;
++                if self.menu.get(&()).is_some()
+
+# 6.28 меню закрывает и одиночный модификатор
+@ exec/input/keys.rs
+-                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
++                _ if keys.passing => Some((None, to(Input::Passed))),
+
+# 6.29 нажатие, которого в меню нет, меню не закрывает
+@ exec/input/keys.rs
+-                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
+
+# 6.30 не последний ответ снимает вопрос
+@ exec/mod.rs
+-                if self.works.asking(id) {
++                if self.works.answered(id) {
+
+# 6.31 окошко рисуется под заголовком окна
+@ exec/stack.rs
+-        FRAME => COVER,
++        FRAME => FRAME,
+
+# 6.32 меню у края окна едет за своим местом за край
+@ exec/view.rs
+-            Some(Pinned { left, within }) => (left + across).clamp(within.0, within.1),
++            Some(Pinned { .. }) => self.rect.x + across,
+
+# 6.33 меню теряет долю точки своего места
+@ popup/mod.rs
+-        rect.y += at.1.fract();
++        rect.y += 0.0;
+
+# 6.34 меню рисуется без доезда
+@ popup/mod.rs
+-        Some(view.with((at, menu.drawn(now)), look, |list| {
++        Some(view.with((at, view.top), look, |list| {
+
+# 6.35 меню не просит кадров доезда
+@ popup/mod.rs
+-        let at = self.menu.get(&())?.due(now)?;
++        let at = self.menu.get(&())?.due(now).filter(|_| false)?;
+
+# 6.36 кнопка под указателем не подсвечена
+@ popup/mod.rs
+-    (*over == own(area.clone())).then_some(*source)
++    (*over == own(area.clone())).then_some(*source).filter(|_| false)
+
+# 6.37 флажок снят - файл всё равно пишется
+@ guard/mod.rs
+-        let on = |known: &u64| self.rows.iter().zip(checks).any(|(row, &on)| on && row == known);
++        let on = |known: &u64| self.rows.iter().zip(checks).any(|(row, _)| row == known);
+
+# 6.38 поле: Shift не выделяет
+@ widget/field.rs
+-        let mods = if select { Mods::SHIFT } else { Mods::NONE };
++        let mods = if select { Mods::NONE } else { Mods::NONE };
+
+# 6.39 поле: вырезанное стирается и без выделения
+@ widget/field.rs
+-        if self.0.selection().is_some() {
++        if !self.0.text.is_empty() {
+
+# 6.40 поле: вставляются все строки
+@ widget/field.rs
+-        self.0.insert(text.lines().next().unwrap_or_default().trim());
++        self.0.insert(text.trim());
+
+# 6.41 список: строк меньше, а верх прежний
+@ widget/list.rs
+-        self.at = self.at.min(rows.last());
+
+# 6.42 список: разная высота листается строками
+@ widget/list.rs
+-            Rows::Uneven { .. } => wheel_of(delta, phase, line).times(line),
++            Rows::Uneven { .. } => wheel_of(delta, phase, line),
+
+# 6.43 список: под указателем - строка без доезда
+@ widget/list.rs
+-        visible_rows(self.drawn(now), row, height, count)
++        visible_rows(self.at.floor(), row, height, count)
+
+# 6.44 строка поиска: протяжка не выделяет
+@ search/mod.rs
+-            Input::Drag { at, .. } => self.point(at, cx, Field::pull),
+
+# 6.45 строка поиска: нажатия подряд в разных местах - одно место
+@ search/mod.rs
+-            spot: (0, sign),
++            spot: (0, sign * 0),

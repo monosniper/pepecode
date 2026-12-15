@@ -70,7 +70,7 @@ fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
         let taken = h.start();
-        h.key("Ctrl+Q");
+        h.quit();
         h.finish(taken);
         h.settle();
         assert!(h.popup(AreaId::Modal) && !h.dirty("a.rs"));
@@ -274,7 +274,7 @@ fn s16_one_refused_of_three_keeps_the_window() {
             h.key("x");
         }
         h.rewrite("b.rs", "чужое в b\n");
-        h.key("Ctrl+Q");
+        h.quit();
         h.key("Enter");
         h.settle();
         assert!(!h.exec.closed());

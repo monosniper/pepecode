@@ -4,7 +4,7 @@ use super::harness::{Harness, both};
 use crate::{
     exec::{
         At, Part,
-        input::{Button, Input},
+        input::{Button, Input, Source},
         view::Point,
         work::Lane,
     },
@@ -95,9 +95,14 @@ fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
         assert_eq!(h.withdrawn(), 1);
         h.settle();
         assert_eq!(h.hint(), None);
-        let left = (h.text_area("a.rs"), Input::Leave);
+        let left = (h.text_area("a.rs"), Input::Leave(Source::Text));
         assert!(h.exec.counts.inputs.contains(&left));
-        assert!(h.exec.counts.inputs.contains(&(FRAME, Input::Enter)));
+        assert!(
+            h.exec
+                .counts
+                .inputs
+                .contains(&(FRAME, Input::Enter(Source::Nowhere)))
+        );
     });
 }
 

@@ -1,7 +1,7 @@
 //! Итог работы, который пришёл не вовремя: чтение, запись, сверка, ответ сервера, выход.
 
 use super::{
-    harness::{Harness, both},
+    harness::{CLOSE, Harness, both},
     probes::{Note, WitnessMsg},
 };
 use crate::{
@@ -281,7 +281,7 @@ fn save_asked_while_writing_writes_the_latest_text() {
         let first = h.start();
         h.key("y");
         h.key("Ctrl+S");
-        h.key("Ctrl+Q");
+        h.quit();
         h.finish(first);
         assert!(!h.exec.closed(), "вторая запись впереди");
         h.settle();
@@ -401,7 +401,7 @@ fn quit_right_after_the_save_waits_for_it() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(!h.popup(AreaId::Modal), "правки уже пишутся");
         assert!(!h.exec.closed());
         h.settle();
@@ -416,7 +416,7 @@ fn action_after_the_quit_keeps_the_window() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        h.key("Ctrl+Q");
+        h.quit();
         h.key("Left");
         h.settle();
         assert!(!h.exec.closed());
@@ -425,13 +425,13 @@ fn action_after_the_quit_keeps_the_window() {
 
 #[test]
 fn refused_write_keeps_the_window_and_the_tab() {
-    for act in ["Ctrl+Q", "Ctrl+W"] {
+    for act in [CLOSE, "Ctrl+W"] {
         both(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             h.rewrite("a.rs", "чужое\n");
             h.key("Ctrl+S");
-            h.key(act);
+            h.act(act);
             h.settle();
             assert!(!h.exec.closed());
             assert_eq!(h.text("a.rs"), "xalpha\n");
@@ -465,7 +465,7 @@ fn exit_lets_the_rest_of_the_receivers_finish() {
         let trace = h.path("след.txt");
         h.exec.send(WitnessMsg::Write(trace.clone()));
         h.key("x");
-        h.key("Ctrl+Q");
+        h.quit();
         h.key("Enter");
         let write = h.start();
         h.finish(write);

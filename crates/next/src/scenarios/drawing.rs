@@ -375,18 +375,14 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
 
             h.exec.cursor()
         };
-        for (x, y) in [(773.0, 19.0), (795.0, 19.0), (759.0, 19.0), (5.0, 6.0)] {
-            assert_eq!(over(x, y), Pointer::Hand, "{x} {y}");
+        for (x, y) in [(773.0, 19.0), (794.0, 19.0), (759.0, 19.0), (5.0, 6.0)] {
+            assert_eq!(over(x, y), Pointer::Pointer, "{x} {y}");
         }
-        for (x, y) in [
-            (766.0, 19.0),
-            (784.0, 5.0),
-            (798.0, 19.0),
-            (5.0, 3.0),
-            (2.0, 19.0),
-        ] {
-            assert_eq!(over(x, y), Pointer::Arrow, "{x} {y}");
+        for (x, y) in [(766.0, 19.0), (784.0, 6.0), (300.0, 19.0)] {
+            assert_eq!(over(x, y), Pointer::Default, "{x} {y}");
         }
+        // Край окна - поверх кнопок.
+        assert_eq!(over(795.0, 19.0), Pointer::EResize);
         h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
         assert!(!h.exec.closed());
         h.close_button();

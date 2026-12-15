@@ -1,0 +1,517 @@
+//! Каждое сочетание в состояниях окна - против эталона main (`crates/pepe/src/keymap/today.txt`):
+//! те же поля, что `App::observed`. Чего у редактора ещё нет - в `LATER` (действие целиком) и
+//! `PARTS` (часть итога); у ждущего действия итога нет вовсе.
+
+use std::collections::BTreeMap;
+
+use pepe_lib::keymap::{Bindings, pressed::press::of};
+use pepe_ui::{
+    keys::{Act as K, Context, KeyName, Mods, Stroke},
+    text::{Text as Label, t},
+};
+
+use super::{
+    harness::Harness,
+    probes::{Note, WitnessMsg},
+};
+use crate::{
+    exec::{
+        Reply,
+        input::{Act, Source},
+        view::{Area, EDITOR, Origin, Point},
+        work::Lane,
+    },
+    guard::msg::GuardMsg,
+    list::{LATER, home},
+    panes::view::Shown,
+    popup::{
+        msg::{Anchor, Ask, Item, Listing, Picked, PopupMsg},
+        view::Listed,
+    },
+    texts::{
+        msg::TextsMsg,
+        view::{Caret, Text},
+    },
+};
+
+const TODAY: &str = include_str!("../../../pepe/src/keymap/today.txt");
+
+const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
+
+/// Часть итога, которой ещё нет: состояние (пусто - любое), действия (пусто - любые), поле,
+/// задача и чего нет.
+const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
+    ("", &[], "статус", 7, "строки статуса нет"),
+    ("", &[], "работа", 7, "знака работы нет"),
+    ("", &[], "строка", 14, "строка поиска - упрощённая"),
+    (
+        "",
+        &[],
+        "поиск в файле",
+        14,
+        "список найденного не строится",
+    ),
+    ("", &[], "запись настроек", 21, "файл настроек не пишется"),
+    (
+        "редактор",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "курсоры",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск в файле",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск в файле",
+        &[K::FindWord],
+        "вкладки",
+        4,
+        "Ctrl+Alt+W закрывает вкладку",
+    ),
+    (
+        "поиск в файле",
+        &[K::FindWord],
+        "текст",
+        4,
+        "Ctrl+Alt+W закрывает вкладку",
+    ),
+    (
+        "поиск в файле",
+        &[K::FindWord],
+        "курсоры",
+        4,
+        "Ctrl+Alt+W закрывает вкладку",
+    ),
+    ("", &[K::CodeFixes], "меню", 15, "исправления - упрощённые"),
+    (
+        "вопрос о файле",
+        &[K::ListAccept],
+        "меню",
+        15,
+        "исправления - упрощённые",
+    ),
+    (
+        "меню текста",
+        &[K::ListAccept, K::ListOpenAside],
+        "авторы",
+        18,
+        "git нет",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "вкладки",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "текст",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "курсоры",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "дерево",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "чтение каталога",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "поиск спасённого",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "чтение сеанса",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "текущая ветка",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "состояния файлов",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "поиск в файле",
+        &[
+            K::FindNext,
+            K::FindPrev,
+            K::ListUp,
+            K::ListDown,
+            K::ListAccept,
+            K::ListOpenAside,
+        ],
+        "курсоры",
+        14,
+        "найденное не выделяется",
+    ),
+];
+
+/// Страница: эталон снят с main без окна, и она не листается. Её ход - в записях
+/// `replay/текст-*`.
+const PAGES: &[K] = &[
+    K::CaretPageUp,
+    K::CaretPageDown,
+    K::CaretPageUpSelect,
+    K::CaretPageDownSelect,
+];
+
+type Fields = BTreeMap<String, String>;
+
+/// Строит окно в состоянии; что в нём читает нажатие - контексты по порядку.
+type State = (
+    &'static str,
+    fn(&mut Harness),
+    &'static [&'static [Context]],
+);
+
+const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
+
+const STATES: [State; 7] = [
+    ("редактор", editor, EDITOR_READS),
+    (
+        "курсоры",
+        |h| {
+            editor(h);
+            h.key("Ctrl+Alt+Down");
+        },
+        EDITOR_READS,
+    ),
+    (
+        "поиск в файле",
+        |h| {
+            editor(h);
+            for key in ["Ctrl+F", "f", "o", "o"] {
+                h.key(key);
+            }
+        },
+        &[&[Context::Prompt], &[Context::Global]],
+    ),
+    (
+        "окошко",
+        |h| {
+            editor(h);
+            h.key("X");
+            let path = h.path("a.txt");
+            h.exec.send(GuardMsg::Close(vec![path]));
+        },
+        &[&[Context::Modal]],
+    ),
+    (
+        "вопрос о файле",
+        |h| {
+            editor(h);
+            h.key("X");
+            std::fs::remove_file(h.path("a.txt")).unwrap();
+            h.watched(&["a.txt"]);
+            h.work();
+            assert_eq!(h.questions(), 1);
+        },
+        &[&[Context::Question], &[Context::Editor, Context::Global]],
+    ),
+    ("меню текста", text_menu, &[&[Context::Menu]]),
+    (
+        "меню проектов",
+        |h| {
+            let open = Item {
+                key: Some(K::ProjectOpen),
+                text: t(Label::OpenFolder).into(),
+                ..Item::default()
+            };
+            h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(Listing {
+                origin: None,
+                anchor: Anchor::Point(Point::default()),
+                items: vec![project("r1"), project("r2"), open],
+                tall: true,
+                places: None,
+            }))));
+        },
+        &[&[Context::Menu]],
+    ),
+];
+
+fn project(name: &str) -> Item {
+    Item {
+        text: name.into(),
+        forget: true,
+        ..Item::default()
+    }
+}
+
+/// Меню правой кнопки у одного курсора без выделения: состав - дело `Texts` (П11).
+fn text_menu(h: &mut Harness) {
+    editor(h);
+    h.exec.send(PopupMsg::Menu {
+        origin: Origin {
+            act: Act::TextMenu,
+            source: Source::Text,
+        },
+        at: h.text_area("a.txt"),
+        anchor: Anchor::Point(Point::default()),
+        acts: vec![
+            K::GitBlame,
+            K::EditPaste,
+            K::CaretSelectNext,
+            K::CaretSelectEvery,
+            K::ViewWrap,
+        ],
+        on: Vec::new(),
+    });
+}
+
+fn editor(h: &mut Harness) {
+    h.open("a.txt", false);
+    let (path, at) = (h.path("a.txt"), (1, 4));
+    h.exec.send(TextsMsg::Go { path, at });
+}
+
+/// Вкладки, текст и курсоры показанного.
+fn observed(h: &Harness) -> Fields {
+    let shown = h.see::<Shown>(&()).expect("панели");
+    let active = shown.active();
+    let tabs = h.exec.rows().concat().into_iter().map(|path| {
+        let name = path
+            .file_name()
+            .expect("имя")
+            .to_string_lossy()
+            .into_owned();
+        let dirty = h.see::<Text>(&path).is_some_and(|text| text.dirty);
+        let signs = [(Some(&path) == active, "*"), (dirty, "+")];
+        let signs = signs
+            .into_iter()
+            .filter_map(|(on, sign)| on.then_some(sign));
+
+        name + &signs.collect::<String>()
+    });
+    let text = active.and_then(|path| h.see::<Text>(path));
+    let text = text.map(|text| format!("{:?}", text.snapshot.text()));
+    let at = |it: pepe_core::Cursor| format!("{}:{}", it.line, it.column);
+    let carets = active.and_then(|path| h.see::<Caret>(path)).map(|caret| {
+        let carets = caret.carets.iter().map(|&(from, to)| match from == to {
+            true => at(from),
+            false => format!("{}-{}", at(from), at(to)),
+        });
+
+        carets.collect::<Vec<_>>().join(" ")
+    });
+
+    let popups = h.popups().map(|(name, words)| (name.to_owned(), words));
+    let mut fields = Fields::from([
+        ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
+        ("текст".into(), text.unwrap_or_default()),
+        ("курсоры".into(), carets.unwrap_or_default()),
+    ]);
+    fields.extend(popups);
+
+    fields
+}
+
+/// Что сменило нажатие: поля и начатые работы, работа - своим полем.
+fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
+    let before = observed(h);
+    h.exec.key(&of(stroke));
+    let note = h.see::<Note>(&());
+    if let Some(Reply::Answered(Picked::Forget(row))) = note.and_then(|it| it.chosen.last()) {
+        let mut rest = h.see::<Listed>(&()).expect("меню").items.to_vec();
+        rest.remove(*row);
+        h.exec.send(WitnessMsg::Reload(rest));
+    }
+    let after = observed(h);
+    let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
+    let mut changed: Fields = changed.collect();
+    for work in h.exec.take_works() {
+        let name = match work.lane() {
+            Lane::Writes => "запись файлов",
+            Lane::Server(_) => continue,
+            lane => panic!("{lane:?}: работы нет в эталоне"),
+        };
+        changed.insert(name.into(), String::new());
+        h.exec.done(work.run(&*h.world));
+    }
+
+    changed
+}
+
+/// Строка эталона по полям; `потоки` - по полю на работу.
+fn fields(line: &str) -> Fields {
+    let mut fields = Fields::new();
+    for field in line.split("; ") {
+        match field.split_once(": ") {
+            Some(("потоки", names)) => {
+                fields.extend(names.split(", ").map(|it| (it.to_owned(), String::new())));
+            }
+            Some((name, value)) => _ = fields.insert(name.into(), value.into()),
+            None => {
+                let (name, _) = field.split_once(':').expect("поле эталона");
+                fields.insert(name.into(), String::new());
+            }
+        }
+    }
+
+    fields
+}
+
+fn later(act: K) -> Option<u8> {
+    let later = LATER.iter().find(|(_, acts)| acts.contains(&act));
+
+    later.map(|(task, _)| *task)
+}
+
+/// Сочетания состояния `name` - как в main.
+fn check(name: &str) {
+    let keys = Bindings::default();
+    let (mut differ, mut waited) = (Vec::new(), BTreeMap::<u8, usize>::new());
+    let files = [("a.txt", TEXT)];
+    let state = STATES.iter().find(|(of, ..)| *of == name);
+    let (_, build, reads) = state.expect("состояние");
+    {
+        let state = format!("{name} | ");
+        let today = TODAY.lines().filter_map(|line| line.strip_prefix(&state));
+        let today: BTreeMap<&str, Fields> = today
+            .map(|line| line.split_once(" | ").expect("строка эталона"))
+            .map(|(stroke, rest)| (stroke, fields(rest)))
+            .collect();
+        assert!(today.len() > 90, "{name}");
+        let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
+        for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
+            let mut h = Harness::new(&files, false);
+            build(&mut h);
+            let now = outcome(&mut h, stroke);
+            let mut was = today.get(&*stroke.file_name()).cloned().unwrap_or_default();
+            let act = reads.iter().find_map(|chain| keys.find(stroke, chain));
+            if act.is_some_and(|act| PAGES.contains(&act)) {
+                assert_eq!(was, Fields::new());
+                continue;
+            }
+            if let Some(task) = act.and_then(later) {
+                *waited.entry(task).or_default() += 1;
+                was.clear();
+            }
+            for (at, acts, field, task, _) in PARTS {
+                let of = acts.is_empty() || act.is_some_and(|act| acts.contains(&act));
+                let here = at.is_empty() || *at == name;
+                if here && of && was.remove(*field).is_some() {
+                    *waited.entry(*task).or_default() += 1;
+                }
+            }
+            let waits = |field: &str| {
+                PARTS.iter().any(|(at, acts, part, ..)| {
+                    *part == field
+                        && (at.is_empty() || *at == name)
+                        && act.is_some_and(|act| acts.contains(&act))
+                })
+            };
+            let now: Fields = now.into_iter().filter(|(field, _)| !waits(field)).collect();
+            if now != was {
+                differ.push(format!(
+                    "{name} | {} | {now:?}\n  main: {was:?}",
+                    stroke.file_name()
+                ));
+            }
+        }
+    }
+    println!("ждёт по задачам: {waited:?}");
+    assert!(
+        differ.is_empty(),
+        "расхождений с main {}:\n{}",
+        differ.len(),
+        differ.join("\n")
+    );
+}
+
+macro_rules! states {
+    ($($test:ident = $name:literal;)*) => {
+        $(#[test]
+        fn $test() {
+            check($name);
+        })*
+
+        #[test]
+        fn every_state_is_checked() {
+            let names = STATES.map(|(name, ..)| name);
+            assert_eq!(names, [$($name),*]);
+        }
+    };
+}
+
+states! {
+    editor_today = "редактор";
+    carets_today = "курсоры";
+    find_today = "поиск в файле";
+    window_today = "окошко";
+    question_today = "вопрос о файле";
+    text_menu_today = "меню текста";
+    projects_menu_today = "меню проектов";
+}
+
+/// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
+#[test]
+fn every_act_has_one_owner() {
+    /// Действия, которые берут окошки и меню.
+    const POPUP: &[K] = &[
+        K::ChoicePrev,
+        K::ChoiceNext,
+        K::FocusNext,
+        K::FocusPrev,
+        K::ListUp,
+        K::ListDown,
+        K::ListPageUp,
+        K::ListPageDown,
+        K::ListFirst,
+        K::ListLast,
+        K::ListAccept,
+        K::ListOpenAside,
+        K::RecentForget,
+        K::UsagesFilter,
+        K::ButtonPress,
+    ];
+    let mut h = Harness::new(&[("a.txt", "a")], false);
+    h.open("a.txt", false);
+    let acts = h.see::<Area>(&h.text_area("a.txt")).expect("область").acts;
+    for &act in K::ALL {
+        let home = home(Act::Key(act), Source::Keyboard, EDITOR).is_some();
+        let owned = acts.contains(&act) || POPUP.contains(&act) || home;
+        assert!(owned != later(act).is_some(), "{act:?}");
+    }
+}

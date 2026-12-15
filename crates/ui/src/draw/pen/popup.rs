@@ -144,11 +144,12 @@ impl PopupPlace {
         (x + title.width() + pen.ui(NAME_GAP), edge)
     }
 
-    /// Что под точкой `at`; `pen` - чем список нарисован.
-    pub fn under(&self, pen: &Pen, view: &PopupView, at: (f64, f64)) -> Option<PopupSpot> {
-        let hit = |&filter: &Rect| self.part(filter).contains(at);
-        if let Some(filter) = self.filters.iter().position(hit) {
-            return Some(PopupSpot::Filter(filter));
+    /// Что под точкой `at` и его место; `pen` - чем список нарисован.
+    pub fn under(&self, pen: &Pen, view: &PopupView, at: (f64, f64)) -> Option<(PopupSpot, Rect)> {
+        let mut filters = self.filters.iter().map(|&filter| self.part(filter));
+        if let Some((index, filter)) = filters.by_ref().enumerate().find(|(_, it)| it.contains(at))
+        {
+            return Some((PopupSpot::Filter(index), filter));
         }
         if let PopupKind::Places { title, name, .. } = view.look {
             let (from, edge) = self.head(pen, title);
@@ -160,7 +161,7 @@ impl PopupPlace {
                 height: pen.look.scale.size(HEAD),
             };
             if pen.width(Face::Mono, name) > edge - from && head.contains(at) {
-                return Some(PopupSpot::Name);
+                return Some((PopupSpot::Name, head));
             }
         }
         let (row, height) = self.rows();
@@ -170,20 +171,17 @@ impl PopupPlace {
             ..self.rect
         };
         let mut rows = visible_rows(view.scrolled, row, height, view.rows.len());
-        let (index, y) = rows.find(|&(_, y)| {
-            let line = Rect {
-                top: strip.top + y,
-                height: row,
-                ..strip
-            };
+        let line = |y: i32| Rect {
+            top: strip.top + y,
+            height: row,
+            ..strip
+        };
+        let (index, y) = rows.find(|&(_, y)| strip.contains(at) && line(y).contains(at))?;
+        let forget = self.forget(self.fill(y), pen);
 
-            strip.contains(at) && line.contains(at)
-        })?;
-        let forget = view.rows[index].forget && self.forget(self.fill(y), pen).contains(at);
-
-        Some(match forget {
-            true => PopupSpot::Forget(index),
-            false => PopupSpot::Row(index),
+        Some(match view.rows[index].forget && forget.contains(at) {
+            true => (PopupSpot::Forget(index), forget),
+            false => (PopupSpot::Row(index), line(y)),
         })
     }
 
@@ -644,7 +642,7 @@ mod tests {
                 ..whole()
             },
         );
-        let under = |x: f64, y: f64| place.under(&pen, &view, (x, y));
+        let under = |x: f64, y: f64| place.under(&pen, &view, (x, y)).map(|(spot, _)| spot);
         let right = f64::from(place.rect.right());
         assert_eq!(under(50.0, 10.0), Some(PopupSpot::Name));
         assert_eq!(under(right - 10.0, 10.0), Some(PopupSpot::Filter(1)));

@@ -1,49 +1,46 @@
-//! Окошки вопросов и меню.
+//! Окошки вопросов и меню: очередь, что под указателем, клавиши, рисование. Вид окошка - `modal`,
+//! строки меню - `menu`.
 
+mod menu;
+mod modal;
 pub mod msg;
 pub mod view;
 
-use std::{collections::VecDeque, path::PathBuf, time::Instant};
+use std::{collections::VecDeque, path::Path, time::Instant};
 
-use pepe_ui::keys;
-
-use pepe_ui::draw::{Display, Face, Look};
+use pepe_ui::{
+    draw::{
+        self, Area as Field, Display, Fonts, Look,
+        pen::{Pen, PopupPlace},
+    },
+    keys::{Act as K, Mods},
+    paint::{ModalSpot, PopupSpot},
+    text::{Text, t},
+};
 
 use crate::{
     exec::{
-        AskId, Asker, Component, Cx, Family, KeyRef, Part, Reader, Reply, Seen, Service, Tracked,
-        View, feeds,
-        input::{Act, Button, Context, Cursor, Input, Source, Under},
+        AskId, Asker, Component, Cx, Due, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
+        Service, Tracked, View, feeds,
+        input::{Act, Button, Context, Cursor, Grab, Input, Source, Tip, TipText, Under, offers},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
-            Point, Rect, Slide, Standing, StandingId, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Hot, Keys, Pinned, Place, PlaceId,
+            PlaceView, Point, Project, Rect, Slide, Standing, StandingId, Window,
         },
     },
-    panes::view::Shown,
+    panes::view::{Shown, text_area},
     texts::view::beneath,
 };
-use msg::{PopupMsg, Question};
-use view::{Dialog, DialogView};
+use menu::{Kind, Menu, USAGES};
+use modal::Dialogue;
+use msg::{Anchor, Ask, Picked, PopupMsg, Question};
+use view::{Dialog, DialogView, Listed, MenuView};
 
-/// Открытое окошко вопроса.
+/// Открытое или ждущее окошко вопроса.
 struct Modal {
     question: Question,
-    chosen: usize,
+    of: Dialogue,
     asker: Asker<Popup>,
-}
-
-struct Menu {
-    origin: Origin,
-    /// Область, у которой меню открыто.
-    at: AreaRef,
-    anchor: Option<(PathBuf, (usize, usize))>,
-    chosen: usize,
-}
-
-/// Окошко стоящего вопроса: своего в нём - выбранная кнопка; `None` - основная.
-#[derive(Default)]
-struct Stand {
-    chosen: Option<usize>,
 }
 
 #[derive(Default)]
@@ -51,16 +48,29 @@ pub struct Popup {
     modal: Tracked<Modal>,
     waiting: VecDeque<Modal>,
     menu: Tracked<Menu>,
-    stands: Tracked<Stand>,
+    /// Окошки стоящих вопросов: своего в них - выбранная кнопка и сдвиг.
+    stands: Tracked<Dialogue>,
 }
 
-/// Строки меню.
-const ROWS: [(keys::Act, Act); 2] = [
-    (keys::Act::EditUndo, Act::Undo),
-    (keys::Act::FindInFile, Act::Find),
-];
+/// Срок доезда меню.
+const GLIDE_DEADLINE: &str = "доезд меню";
 
-const ACTS: &[Act] = &[Act::Left, Act::Right, Act::Enter, Act::Cancel];
+/// Действия окошка.
+const ACTS: &[K] = &[
+    K::ListUp,
+    K::ListDown,
+    K::ListPageUp,
+    K::ListPageDown,
+    K::ListFirst,
+    K::ListLast,
+    K::ListAccept,
+    K::ChoicePrev,
+    K::ChoiceNext,
+    K::FocusPrev,
+    K::FocusNext,
+    K::ButtonPress,
+    K::CommonCancel,
+];
 
 fn own(area: AreaId) -> AreaRef {
     AreaRef::new(Part::Popup, area)
@@ -74,12 +84,12 @@ feeds! { Popup {
             = PlaceId::own(own(AreaId::Modal)),
     }
     menu: Menu[id: ()] => {
-        Dialog(AreaId::Menu),
+        Listed(id),
         Area(AreaRef { part: Part::Popup, area: AreaId::Menu }),
         Place(PlaceId { area: AreaRef { part: Part::Popup, area: AreaId::Menu }, .. })
             = PlaceId::own(own(AreaId::Menu)),
     }
-    stands: Stand[key: StandingId] => {
+    stands: Dialogue[key: StandingId] => {
         Dialog(AreaId::Standing(key)),
         Area(AreaRef { part: Part::Popup, area: AreaId::Standing(key) }),
         Place(PlaceId { area: AreaRef { part: Part::Popup, area: AreaId::Standing(key) }, .. })
@@ -87,145 +97,163 @@ feeds! { Popup {
     }
 } }
 
-/// Окошко посередине окна на `rows` строк.
-fn middle(rows: usize, seen: &mut Reader) -> PlaceView {
-    let line = seen.look().line() as f64;
-    let window = seen.see::<Window>(&());
-    let window = window.map_or(Rect::default(), |it| {
-        Rect::new(0.0, 0.0, it.width, it.height)
-    });
-
-    window.middle(window.width / 2.0, rows as f64 * line).into()
-}
-
-fn overlay(context: Context, dismiss: bool, passes: bool) -> AreaView {
+fn overlay(context: Context, acts: &'static [K], (dismiss, passes): (bool, bool)) -> AreaView {
     AreaView {
         keys: Some(Keys {
             context,
-            text: false,
+            text: context == Context::Menu,
+            passing: context == Context::Menu,
         }),
-        acts: ACTS,
+        acts,
         ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
     }
 }
 
-impl View<Dialog> for Modal {
-    fn view(&self, (): &(), _: &mut Reader) -> DialogView {
-        let Question { title, options, .. } = self.question.clone();
+/// Окно целиком.
+fn window(seen: &Seen) -> Field {
+    let window = seen.see::<Window>(&());
 
-        DialogView {
-            title,
-            options,
-            chosen: self.chosen,
-        }
+    let window = window.map_or(Rect::default(), |it| {
+        Rect::new(0.0, 0.0, it.width, it.height)
+    });
+
+    window.area()
+}
+
+fn spot(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
+    let (left, top) = (f64::from(rect.left), f64::from(rect.top));
+
+    Rect::new(x + left, y + top, f64::from(rect.width), rect.height as f64)
+}
+
+/// Место окошка `view` в окне.
+fn middle(view: &DialogView, seen: &mut Reader) -> PlaceView {
+    seen.see::<Window>(&());
+    let by = (seen.look(), seen.fonts());
+
+    spot(view.lay(by, window(&seen.seen())).rect, (0.0, 0.0)).into()
+}
+
+impl View<Dialog> for Modal {
+    fn view(&self, (): &(), seen: &mut Reader) -> DialogView {
+        let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
+
+        modal::question(&self.question, &self.of, (root, seen.look()))
     }
 }
 
 impl View<Area> for Modal {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        overlay(Context::Modal, false, false)
+        overlay(Context::Modal, ACTS, (false, false))
     }
 }
 
 impl View<Place> for Modal {
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        middle(self.question.options.len() + 1, seen)
+        let view = View::<Dialog>::view(self, &(), seen);
+
+        middle(&view, seen)
     }
 }
 
-impl View<Dialog> for Menu {
-    fn view(&self, (): &(), _: &mut Reader) -> DialogView {
-        let options = ROWS.map(|(name, _)| name.name().to_owned()).into();
+impl View<Dialog> for Dialogue {
+    fn view(&self, key: &StandingId, seen: &mut Reader) -> DialogView {
+        let asked = seen.see::<Standing>(key).cloned().unwrap_or_default();
 
-        DialogView {
-            title: String::new(),
-            options,
-            chosen: self.chosen,
+        modal::standing(&asked, self)
+    }
+}
+
+impl View<Area> for Dialogue {
+    fn view(&self, _: &StandingId, _: &mut Reader) -> AreaView {
+        overlay(Context::Question, ACTS, (false, false))
+    }
+}
+
+impl View<Place> for Dialogue {
+    /// Спрятано, пока файл вопроса не показан в активной панели.
+    fn view(&self, key: &StandingId, seen: &mut Reader) -> PlaceView {
+        let asked = seen.see::<Standing>(key);
+        let active = seen.see::<Shown>(&()).and_then(|shown| shown.active());
+        if asked.is_none_or(|asked| active != Some(&asked.shown)) {
+            return PlaceView::default();
         }
+        let view = View::<Dialog>::view(self, key, seen);
+
+        middle(&view, seen)
+    }
+}
+
+impl View<Listed> for Menu {
+    fn view(&self, (): &(), seen: &mut Reader) -> MenuView {
+        self.view(|act, at| !offers(seen, act, at))
     }
 }
 
 impl View<Area> for Menu {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         AreaView {
-            origin: Some(self.origin.clone()),
-            ..overlay(Context::Menu, true, true)
+            origin: self.origin.clone(),
+            ..overlay(Context::Menu, menu::ACTS, (true, true))
+        }
+    }
+}
+
+/// Область, в которой стоит меню: у места текста - его, иначе всё окно.
+fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
+    match anchor {
+        Anchor::Point(_) => Some(window(seen)),
+        Anchor::Text(path, _) => {
+            let (_, place) = seen.place(&text_area(path.clone()))?;
+
+            Some(place.rect.area())
         }
     }
 }
 
 impl View<Place> for Menu {
-    /// Под своим местом текста, пока оно видно, и едет с ним; без места - под рамкой окна.
+    /// Под своим местом текста, пока оно видно, и едет с ним.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let line = look.line() as f64;
-        let corner = Point { x: 0.0, y: line };
         let (at, slide) = match &self.anchor {
-            None => (corner, Slide::default()),
-            Some((path, at)) => match beneath(path, *at, seen) {
+            Anchor::Point(at) => {
+                seen.see::<Window>(&());
+                (*at, Slide::default())
+            }
+            Anchor::Text(path, at) => match beneath(path, *at, seen) {
                 Some(found) => found,
                 None => return PlaceView::default(),
             },
         };
-        let (width, height) = (
-            12.0 * f64::from(fonts.cell(look.scale)),
-            (ROWS.len() + 1) as f64 * line,
-        );
+        let Some(room) = room(&self.anchor, &seen.seen()) else {
+            return PlaceView::default();
+        };
+        let view = View::<Listed>::view(self, &(), seen);
+        let by = (seen.look(), seen.fonts());
+        let corner = (room.left as f64, room.top as f64);
+        let at = (at.x - corner.0, at.y - corner.1);
+        let place = view.with((at, 0.0), by.0, |it| PopupPlace::new(by, it, room));
+
+        let mut rect = spot(place.rect, corner);
+        rect.y += at.1.fract();
+        let last = (corner.0 + room.width as f64 - rect.width).max(corner.0);
 
         PlaceView {
-            rect: Rect::new(at.x, at.y, width, height),
             slide,
-            over: false,
+            pinned: Some(Pinned {
+                left: corner.0 + at.0,
+                within: (corner.0, last),
+            }),
+            ..rect.into()
         }
-    }
-}
-
-impl View<Dialog> for Stand {
-    fn view(&self, key: &StandingId, seen: &mut Reader) -> DialogView {
-        let Some(asked) = seen.see::<Standing>(key) else {
-            return DialogView {
-                title: String::new(),
-                options: Vec::new(),
-                chosen: 0,
-            };
-        };
-        let (title, options) = (asked.title.clone(), asked.options.clone());
-
-        DialogView {
-            title,
-            options,
-            chosen: self.chosen.unwrap_or(asked.primary),
-        }
-    }
-}
-
-impl View<Area> for Stand {
-    fn view(&self, _: &StandingId, _: &mut Reader) -> AreaView {
-        overlay(Context::Question, false, true)
-    }
-}
-
-impl View<Place> for Stand {
-    /// Спрятано, пока файл вопроса не показан в активной панели.
-    fn view(&self, key: &StandingId, seen: &mut Reader) -> PlaceView {
-        let Some(asked) = seen.see::<Standing>(key) else {
-            return PlaceView::default();
-        };
-        let active = seen.see::<Shown>(&()).and_then(|shown| shown.active());
-        if active != Some(&asked.shown) {
-            return PlaceView::default();
-        }
-
-        middle(asked.options.len() + 1, seen)
     }
 }
 
 impl Service for Popup {
-    type Question = Question;
-    type Reply = usize;
+    type Question = Ask;
+    type Reply = Picked;
 
-    fn asked(question: Question, asker: Asker<Popup>) -> PopupMsg {
-        PopupMsg::Ask(question, asker)
+    fn asked(ask: Ask, asker: Asker<Popup>) -> PopupMsg {
+        PopupMsg::Ask(ask, asker)
     }
 
     fn withdrawn(id: AskId) -> PopupMsg {
@@ -233,6 +261,7 @@ impl Service for Popup {
     }
 }
 
+/// Открытие и закрытие.
 impl Popup {
     /// Вопрос того же спрашивающего заменяет его открытый или ждущий, другого - ждёт.
     fn ask(&mut self, modal: Modal, cx: &mut Cx<Self>) {
@@ -247,7 +276,7 @@ impl Popup {
                 }
             },
             _ => {
-                self.menu.remove(&(), cx);
+                self.close(cx);
 
                 self.modal.insert((), modal, cx)
             }
@@ -261,82 +290,266 @@ impl Popup {
     fn next(&mut self, cx: &mut Cx<Self>) -> Option<Modal> {
         let done = self.modal.remove(&(), cx);
         if let Some(modal) = self.waiting.pop_front() {
+            self.close(cx);
             self.modal.insert((), modal, cx);
         }
 
         done
     }
 
-    /// Вариант `choice` окошка `area`.
-    fn choose(&mut self, area: &AreaId, choice: usize, cx: &mut Cx<Self>) {
-        match area {
-            AreaId::Modal => {
-                if let Some(modal) = self.next(cx) {
-                    cx.answer(modal.asker, Reply::Answered(choice));
-                }
-            }
-            AreaId::Menu => {
-                if let Some(menu) = self.menu.remove(&(), cx) {
-                    cx.act(ROWS[choice].1, Source::Row(choice), menu.at);
-                }
-            }
-            AreaId::Standing(key) => cx.choose(key.clone(), choice),
-            _ => {}
+    /// Меню вместо открытого.
+    fn open(&mut self, mut menu: Menu, cx: &mut Cx<Self>) {
+        self.close(cx);
+        menu.opened(cx.now);
+        self.menu.insert((), menu, cx);
+    }
+
+    /// Меню закрыто без выбора.
+    fn close(&mut self, cx: &mut Cx<Self>) {
+        if let Some(menu) = self.menu.remove(&(), cx)
+            && let Kind::Asked(asker) = menu.kind
+        {
+            cx.answer(asker, Reply::Withdrawn);
         }
     }
 
-    fn act(&mut self, area: &AreaId, act: Act, cx: &mut Cx<Self>) {
-        let Some(dialog) = cx.see::<Dialog>(area) else {
-            return;
-        };
-        let (len, chosen) = (dialog.options.len(), dialog.chosen);
-        let moved = match act {
-            Act::Left => (chosen + len - 1) % len,
-            Act::Right => (chosen + 1) % len,
-            Act::Enter => return self.choose(area, chosen, cx),
-            _ => return self.cancel(area, cx),
-        };
-        match area {
-            AreaId::Modal => {
-                if let Some(modal) = self.modal.get_mut(&(), cx) {
-                    modal.chosen = moved;
-                }
-            }
-            AreaId::Menu => {
-                if let Some(menu) = self.menu.get_mut(&(), cx) {
-                    menu.chosen = moved;
-                }
-            }
-            AreaId::Standing(key) => {
-                if let Some(stand) = self.stands.get_mut(key, cx) {
-                    stand.chosen = Some(moved);
-                }
-            }
-            _ => {}
+    fn withdrawn(&mut self, id: AskId, cx: &mut Cx<Self>) {
+        self.waiting.retain(|modal| modal.asker.id() != id);
+        let asked = |menu: &Menu| matches!(&menu.kind, Kind::Asked(asker) if asker.id() == id);
+        if self.menu.get(&()).is_some_and(asked) {
+            self.menu.remove(&(), cx);
         }
-    }
-
-    /// Esc: у окошка - его вариант отказа, меню закрыто, вопрос о файле остаётся.
-    fn cancel(&mut self, area: &AreaId, cx: &mut Cx<Self>) {
-        match area {
-            AreaId::Modal => {
-                if let Some(cancel) = self.modal.get(&()).map(|modal| modal.question.cancel) {
-                    self.choose(area, cancel, cx);
-                }
-            }
-            AreaId::Menu => _ = self.menu.remove(&(), cx),
-            _ => {}
+        if (self.modal.get(&())).is_some_and(|modal| modal.asker.id() == id) {
+            self.next(cx);
         }
     }
 }
 
-/// Вариант окошка под точкой: первая строка - заголовок.
-fn option_at(area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<usize> {
-    let (_, place) = seen.place(&own(area.clone()))?;
-    let row = ((at.y - place.at(now).y) / seen.look().line() as f64) as usize;
-    let options = seen.see::<Dialog>(area)?.options.len();
+/// Окошки вопросов.
+impl Popup {
+    /// Выбран вариант `option` окошка `area`.
+    fn press(&mut self, area: &AreaId, option: usize, cx: &mut Cx<Self>) {
+        match area {
+            AreaId::Modal => {
+                if let Some(modal) = self.next(cx) {
+                    let checks = modal.question.checks.iter().map(|(_, on)| *on);
+                    let checks = checks.collect();
+                    let picked = Picked::Option { option, checks };
+                    cx.answer(modal.asker, Reply::Answered(picked));
+                }
+            }
+            AreaId::Standing(key) => {
+                // Вопрос стоит, пока решение не исполнено: выбрана снова основная.
+                if let Some(stand) = self.stands.get_mut(key, cx) {
+                    stand.answered();
+                }
+                cx.choose(key.clone(), option);
+            }
+            _ => {}
+        }
+    }
 
-    row.checked_sub(1).filter(|&row| row < options)
+    fn dialogue(&mut self, area: &AreaId, cx: &mut Cx<Self>) -> Option<&mut Dialogue> {
+        match area {
+            AreaId::Modal => self.modal.get_mut(&(), cx).map(|modal| &mut modal.of),
+            AreaId::Standing(key) => self.stands.get_mut(key, cx),
+            _ => None,
+        }
+    }
+
+    fn act(&mut self, area: &AreaId, act: K, cx: &mut Cx<Self>) {
+        let Some(view) = cx.see::<Dialog>(area) else {
+            return;
+        };
+        let step = match area {
+            AreaId::Modal => self.modal.get_mut(&(), cx).map(|modal| {
+                let Question { cancel, checks, .. } = &mut modal.question;
+
+                modal.of.act(act, (view, *cancel), checks)
+            }),
+            AreaId::Standing(key) => {
+                let stand = self.stands.get_mut(key, cx);
+
+                stand.map(|stand| stand.act(act, (view, None), &mut []))
+            }
+            _ => None,
+        };
+        if let Some(modal::Step::Press(option)) = step {
+            self.press(area, option, cx);
+        }
+    }
+
+    /// Нажато место `source` окошка `area`.
+    fn pointed(
+        &mut self,
+        area: &AreaId,
+        (at, source, clicks): (Point, Source, usize),
+        cx: &mut Cx<Self>,
+    ) {
+        match source {
+            Source::Choice(option) => self.press(area, option, cx),
+            Source::Check(row) => {
+                if let Some(modal) = self.modal.get_mut(&(), cx) {
+                    modal.question.checks[row].1 ^= true;
+                }
+            }
+            Source::CloseButton => {
+                let cancel = self.modal.get(&()).and_then(|modal| modal.question.cancel);
+                if let Some(cancel) = cancel {
+                    return self.press(area, cancel, cx);
+                }
+                if let Some(modal) = self.next(cx) {
+                    cx.answer(modal.asker, Reply::Withdrawn);
+                }
+            }
+            Source::Grip => {
+                if let Some(dialogue) = self.dialogue(area, cx) {
+                    dialogue.take(at, clicks);
+                    cx.grab(Grab::Hold);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn pull(&mut self, area: &AreaId, at: Point, cx: &mut Cx<Self>) {
+        let (view, by) = (cx.see::<Dialog>(area), (cx.look(), cx.fonts()));
+        let window = window(&cx.seen());
+        if let Some((dialogue, view)) = self.dialogue(area, cx).zip(view) {
+            dialogue.pull(at, view, by, window);
+        }
+    }
+}
+
+/// Меню.
+impl Popup {
+    /// Что меню просит сделать после ввода.
+    fn step(&mut self, step: Option<menu::Step>, cx: &mut Cx<Self>) {
+        let asker = self.menu.get(&()).map(|menu| &menu.kind);
+        match step {
+            None | Some(menu::Step::Stay) => {}
+            Some(menu::Step::Close) => self.close(cx),
+            Some(menu::Step::Choose { item, aside }) => self.choose(item, aside, cx),
+            Some(menu::Step::Forget(item)) => {
+                if let Some(Kind::Asked(asker)) = asker {
+                    cx.update(asker, Picked::Forget(item));
+                }
+            }
+            Some(menu::Step::Filter(bit)) => {
+                if let Some(Kind::Asked(asker)) = asker {
+                    cx.update(asker, Picked::Filter(bit));
+                }
+            }
+        }
+    }
+
+    /// Выбрана строка `item`: меню закрыто, действие - его области, с данными - ответ.
+    fn choose(&mut self, item: usize, aside: bool, cx: &mut Cx<Self>) {
+        let off = cx.see::<Listed>(&()).is_some_and(|view| view.is_off(item));
+        let Some(menu) = self.menu.remove(&(), cx) else {
+            return;
+        };
+        match menu.kind {
+            Kind::Acts { acts, at } => match !off {
+                true => cx.act(Act::Key(acts[item]), Source::Row(item), at),
+                false => cx.refuse(Text::NotNow),
+            },
+            Kind::Asked(asker) => {
+                cx.answer(asker, Reply::Answered(Picked::Item { item, aside }));
+            }
+        }
+    }
+
+    fn menu_input(&mut self, input: Input, cx: &mut Cx<Self>) {
+        let shift = cx
+            .see::<Held>(&())
+            .is_some_and(|mods| mods.has(Mods::SHIFT));
+        let (line, now) = (cx.look().line(), cx.now);
+        let Some(menu) = self.menu.get_mut(&(), cx) else {
+            return;
+        };
+        let step = match input {
+            Input::Act(act, _) => menu.act(act, shift, now),
+            Input::Text(text) => menu.typed(&text),
+            Input::Passed => menu.passed(),
+            Input::Close => menu::Step::Close,
+            Input::Wheel { delta, phase } => {
+                menu.wheel((delta, phase), line, now);
+
+                menu::Step::Stay
+            }
+            Input::Pointer {
+                button: Button::Left,
+                source,
+                ..
+            } => match source {
+                Source::Row(row) => {
+                    menu.item(row)
+                        .map_or(menu::Step::Stay, |item| menu::Step::Choose {
+                            item,
+                            aside: shift,
+                        })
+                }
+                Source::Forget(row) => menu.item(row).map_or(menu::Step::Stay, menu::Step::Forget),
+                Source::Filter(bit) => menu.filter(bit),
+                _ => menu::Step::Stay,
+            },
+            _ => menu::Step::Stay,
+        };
+        self.step(Some(step), cx);
+    }
+
+    /// Список с нарисованным верхом в `now` и его место в `rect` окна.
+    fn listed<R>(
+        &self,
+        (rect, now): (Rect, Instant),
+        (look, seen): (&Look, &Seen),
+        using: impl FnOnce(&pepe_ui::paint::PopupView, PopupPlace, Field) -> R,
+    ) -> Option<R> {
+        let (menu, view) = (self.menu.get(&())?, seen.see::<Listed>(&())?);
+        let room = room(&menu.anchor, seen)?;
+        let at = (rect.x - room.left as f64, rect.y - room.top as f64);
+
+        Some(view.with((at, menu.drawn(now)), look, |list| {
+            let mut place = PopupPlace::new((look, seen.fonts()), list, room);
+            place.rect.left = at.0 as f32;
+            place.rect.top = (at.1 - 0.5).ceil() as i32;
+
+            using(list, place, room)
+        }))
+    }
+}
+
+/// Чем нарисовано: мерка без рисунка.
+fn measured<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
+    let out = &mut Display::default();
+
+    using(&Pen { out, look, fonts })
+}
+
+fn modal_source(spot: ModalSpot) -> Source {
+    match spot {
+        ModalSpot::Button(option) => Source::Choice(option),
+        ModalSpot::Check(row) => Source::Check(row),
+        ModalSpot::Close => Source::CloseButton,
+        ModalSpot::Head => Source::Grip,
+    }
+}
+
+fn menu_source(spot: PopupSpot) -> Source {
+    match spot {
+        PopupSpot::Row(row) => Source::Row(row),
+        PopupSpot::Filter(bit) => Source::Filter(bit),
+        PopupSpot::Forget(row) => Source::Forget(row),
+        PopupSpot::Name => Source::Name,
+    }
+}
+
+/// Место области `area` под указателем.
+fn lit(area: &AreaId, seen: &Seen) -> Option<Source> {
+    let (over, source) = seen.see::<Hot>(&())?.over.as_ref()?;
+
+    (*over == own(area.clone())).then_some(*source)
 }
 
 impl Component for Popup {
@@ -347,35 +560,36 @@ impl Component for Popup {
 
     fn handle(&mut self, msg: PopupMsg, cx: &mut Cx<Self>) {
         match msg {
-            PopupMsg::Ask(question, asker) => {
-                let chosen = question.primary;
+            PopupMsg::Ask(Ask::Question(question), asker) => {
+                let of = Dialogue::new(None);
                 self.ask(
                     Modal {
                         question,
-                        chosen,
+                        of,
                         asker,
                     },
                     cx,
                 );
             }
-            PopupMsg::Withdrawn(id) => {
-                self.waiting.retain(|modal| modal.asker.id() != id);
-                if self
-                    .modal
-                    .get(&())
-                    .is_some_and(|modal| modal.asker.id() == id)
-                {
-                    self.next(cx);
-                }
+            PopupMsg::Ask(Ask::Menu(listing), asker) => {
+                self.open(Menu::new(listing, Kind::Asked(asker)), cx);
             }
-            PopupMsg::Menu { origin, at, anchor } => {
-                let menu = Menu {
-                    origin,
-                    at,
-                    anchor,
-                    chosen: 0,
-                };
-                self.menu.insert((), menu, cx);
+            PopupMsg::Withdrawn(id) => self.withdrawn(id, cx),
+            PopupMsg::Menu {
+                origin,
+                at,
+                anchor,
+                acts,
+                on,
+            } => self.open(Menu::acts((acts, &on), (origin, at), anchor), cx),
+            PopupMsg::Reload { owner, items } => {
+                let now = cx.now;
+                let asked = |menu: &Menu| matches!(&menu.kind, Kind::Asked(asker) if asker.owner() == owner);
+                if self.menu.get(&()).is_some_and(asked)
+                    && let Some(menu) = self.menu.get_mut(&(), cx)
+                {
+                    menu.reload(items, now);
+                }
             }
         }
     }
@@ -387,33 +601,89 @@ impl Component for Popup {
         match cx.see::<Standing>(key) {
             None => _ = self.stands.remove(key, cx),
             Some(_) if self.stands.get(key).is_none() => {
-                self.stands.insert(key.clone(), Stand::default(), cx);
+                self.stands.insert(key.clone(), Dialogue::new(None), cx);
             }
             Some(_) => {}
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if *area == AreaId::Menu {
+            return self.menu_input(input, cx);
+        }
         match input {
             Input::Act(act, _) => self.act(area, act, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
-                ..
-            } => {
-                if let Some(choice) = option_at(area, at, cx.now, &cx.seen()) {
-                    self.choose(area, choice, cx);
+                source,
+                clicks,
+            } => self.pointed(area, (at, source, clicks), cx),
+            Input::Drag { at, .. } => self.pull(area, at, cx),
+            Input::Drop { .. } | Input::Cancel(_) => {
+                if let Some(dialogue) = self.dialogue(area, cx) {
+                    dialogue.drop();
                 }
             }
-            Input::Close => self.cancel(area, cx),
             _ => {}
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Under {
-        option_at(area, at, now, seen).map_or(Under::default(), |choice| Under {
-            source: Source::Choice(choice),
-            cursor: Cursor::Hand,
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let point = (at.x, at.y);
+        if *area != AreaId::Menu {
+            let view = seen.see::<Dialog>(area)?;
+            let place = view.lay((look, fonts), window(seen));
+            let spot =
+                view.with(|dialog| measured(look, fonts, |pen| place.under(pen, dialog, point)));
+
+            return Some(spot.map_or(Under::default(), |spot| Under {
+                source: modal_source(spot),
+                cursor: match spot {
+                    ModalSpot::Head => Cursor::Grab,
+                    _ => Cursor::Pointer,
+                },
+                ..Under::default()
+            }));
+        }
+        let rect = seen.place(&own(AreaId::Menu))?.1.at(now);
+        let found = self.listed((rect, now), (look, seen), |list, place, room| {
+            let corner = (room.left as f64, room.top as f64);
+            let point = (point.0 - corner.0, point.1 - corner.1);
+            let found = measured(look, fonts, |pen| place.under(pen, list, point));
+
+            found.map(|(found, at)| (found, spot(at, corner)))
+        });
+        let Some((found, spot)) = found? else {
+            return Some(Under::default());
+        };
+        let name = || {
+            seen.see::<Listed>(&())?
+                .places
+                .as_ref()
+                .map(|it| it.name.as_str().into())
+        };
+        let text = match found {
+            PopupSpot::Row(_) => None,
+            PopupSpot::Name => name().map(TipText::Text),
+            PopupSpot::Filter(bit) => Some(TipText::Button {
+                name: USAGES[bit].1,
+                act: None,
+            }),
+            PopupSpot::Forget(_) => Some(TipText::Button {
+                name: t(Text::ForgetRecent),
+                act: Some(K::RecentForget),
+            }),
+        };
+
+        Some(Under {
+            source: menu_source(found),
+            cursor: match found {
+                PopupSpot::Name => Cursor::Default,
+                _ => Cursor::Pointer,
+            },
+            tip: text.map(|text| Tip { text, spot }),
             ..Under::default()
         })
     }
@@ -422,31 +692,46 @@ impl Component for Popup {
         &self,
         area: &AreaId,
         rect: Rect,
-        _: Instant,
+        now: Instant,
         look: &Look,
         seen: &Seen,
         out: &mut Display,
     ) {
-        let Some(dialog) = seen.see::<Dialog>(area) else {
+        let (fonts, lit) = (seen.fonts(), lit(area, seen));
+        let mut pen = Pen { out, look, fonts };
+        if *area == AreaId::Menu {
+            self.listed((rect, now), (look, seen), |list, place, room| {
+                let rows = (0..list.rows.len()).map(PopupSpot::Row);
+                let forgets = (0..list.rows.len()).map(PopupSpot::Forget);
+                let mut spots = rows
+                    .chain(forgets)
+                    .chain((0..USAGES.len()).map(PopupSpot::Filter));
+                let lit = spots.find(|&spot| Some(menu_source(spot)) == lit);
+                pen.part(room, |pen| place.paint(pen, list, lit));
+            });
+            return;
+        }
+        let Some(view) = seen.see::<Dialog>(area) else {
             return;
         };
-        let texts = std::iter::once(&dialog.title).chain(&dialog.options);
-        out.part(rect.area(), |out| {
-            out.fill(
-                (0.0, rect.width as f32),
-                0,
-                rect.area().height,
-                look.theme.raised,
-            );
-            for (row, text) in texts.enumerate() {
-                let line = seen.fonts().lay(Face::Code, text, look.scale);
-                let color = match row.checked_sub(1) == Some(dialog.chosen) {
-                    true => look.theme.accent,
-                    false => look.theme.text,
-                };
-                out.text(&line, (0.0, (row * look.line()) as i32), color);
-            }
+        let place = view.lay((look, fonts), window(seen));
+        view.with(|dialog| {
+            let buttons = (0..dialog.buttons.len()).map(ModalSpot::Button);
+            let checks = (0..dialog.checks.len()).map(ModalSpot::Check);
+            let mut spots = buttons.chain(checks).chain([ModalSpot::Close]);
+            let lit = spots.find(|&spot| Some(modal_source(spot)) == lit);
+            place.paint(&mut pen, dialog, lit);
         });
+    }
+
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+        let at = self.menu.get(&())?.due(now)?;
+
+        Some(Due {
+            at,
+            frames: Frames::Until,
+            why: GLIDE_DEADLINE,
+        })
     }
 
     /// Окошки стоящих вопросов выводятся из опубликованного заново.

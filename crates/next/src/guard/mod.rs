@@ -4,15 +4,15 @@ pub mod msg;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use pepe_ui::{
-    keys,
-    text::{Text as Label, t},
-};
+use pepe_ui::text::{Text as Label, t};
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reply, feeds, work::Slot},
-    popup::{Popup, msg::Question},
+    popup::{
+        Popup,
+        msg::{Ask, Choice, Picked, Question},
+    },
     texts::{msg::TextsMsg, view::Text},
 };
 use msg::GuardMsg;
@@ -33,8 +33,7 @@ pub struct Guard {
     quitting: Option<Quit>,
     /// Вкладки, которые закроются после записи.
     closing: Waiting,
-    /// Файлы открытого вопроса.
-    asked: Option<Waiting>,
+    asked: Option<Asked>,
 }
 
 feeds! { Guard {} }
@@ -42,21 +41,55 @@ feeds! { Guard {} }
 /// Место вопроса о правках.
 const ASKED: Slot = Slot::new("unsaved");
 
-const SAVE: usize = 0;
-const DROP: usize = 1;
+/// Варианты вопроса; надпись "Сохранить" - по отмеченным строкам.
+const DROP: usize = 0;
+const CANCEL: usize = 1;
+const SAVE: usize = 2;
 
-fn question(title: Label) -> Question {
-    let options = [
-        keys::Act::FileSave.name(),
-        t(Label::DontSave),
-        t(Label::Cancel),
-    ];
+/// Вопрос о правках в `files`: закрыть окно (`exit`) или вкладки.
+fn question(exit: bool, files: &Waiting) -> Ask {
+    let title = match exit {
+        true => Label::SaveBeforeQuit,
+        false => Label::SaveBeforeClose,
+    };
+    let row = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
 
-    Question {
+    Ask::Question(Question {
         title: t(title).into(),
-        options: options.map(String::from).into(),
+        text: t(Label::UnsavedWillBeLost).into(),
+        checks: files.keys().map(row).collect(),
+        paths: true,
+        options: vec![
+            Choice::danger(t(Label::DontSave)),
+            Choice::new(t(Label::Cancel)),
+            Choice::new(""),
+        ],
         primary: SAVE,
-        cancel: 2,
+        cancel: Some(CANCEL),
+        save: Some((SAVE, exit)),
+        ..Question::default()
+    })
+}
+
+/// Файлы открытого вопроса.
+struct Asked {
+    waiting: Waiting,
+    /// Ревизии его строк: по ним флажок находит свой файл и после переименования.
+    rows: Vec<u64>,
+}
+
+impl Asked {
+    /// Отмеченные и прочие файлы ответа.
+    fn split(self, checks: &[bool]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let on = |known: &u64| {
+            self.rows
+                .iter()
+                .zip(checks)
+                .any(|(row, &on)| on && row == known)
+        };
+        let (on, off): (Waiting, Waiting) = self.waiting.into_iter().partition(|(_, it)| on(it));
+
+        (on.into_keys().collect(), off.into_keys().collect())
     }
 }
 
@@ -100,8 +133,7 @@ impl Guard {
         if dirty.is_empty() {
             return cx.exit();
         }
-        self.asked = Some(Self::waiting(dirty, cx));
-        let question = question(Label::SaveBeforeQuit);
+        let question = self.asked(true, dirty, cx);
         cx.ask::<Popup>(question, ASKED, GuardMsg::QuitAnswered);
     }
 
@@ -113,9 +145,18 @@ impl Guard {
         if asked.is_empty() {
             return;
         }
-        self.asked = Some(Self::waiting(asked, cx));
-        let question = question(Label::SaveBeforeClose);
+        let question = self.asked(false, asked, cx);
         cx.ask::<Popup>(question, ASKED, GuardMsg::CloseAnswered);
+    }
+
+    /// Вопрос о файлах `paths` открывается.
+    fn asked(&mut self, exit: bool, paths: Vec<PathBuf>, cx: &Cx<Self>) -> Ask {
+        let waiting = Self::waiting(paths, cx);
+        let question = question(exit, &waiting);
+        let rows = waiting.values().copied().collect();
+        self.asked = Some(Asked { waiting, rows });
+
+        question
     }
 
     fn waiting(paths: Vec<PathBuf>, cx: &Cx<Self>) -> Waiting {
@@ -149,7 +190,7 @@ impl Guard {
         if !paths.is_empty() {
             cx.to(TextsMsg::Drop { paths });
         }
-        let Some(asked) = &mut self.asked else {
+        let Some(Asked { waiting: asked, .. }) = &mut self.asked else {
             return;
         };
         *asked = follow(std::mem::take(asked), cx);
@@ -176,34 +217,44 @@ impl Component for Guard {
             GuardMsg::Quit => self.quit(cx),
             GuardMsg::Close(paths) => self.close(paths, cx),
             GuardMsg::QuitAnswered(answer) => {
-                let Some(waiting) = self.asked.take() else {
+                let Some(asked) = self.asked.take() else {
                     return;
                 };
                 match answer {
-                    Reply::Answered(SAVE) => {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
                         let over = false;
-                        let paths: Vec<PathBuf> = waiting.into_keys().collect();
+                        let (paths, _) = asked.split(&checks);
                         self.quitting = Some(Quit::Confirmed(Self::waiting(paths.clone(), cx)));
                         cx.to(TextsMsg::Save { paths, over });
                         self.settle(cx);
                     }
-                    Reply::Answered(DROP) => cx.exit(),
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => cx.exit(),
                     _ => {}
                 }
             }
             GuardMsg::CloseAnswered(answer) => {
-                let Some(waiting) = self.asked.take() else {
+                let Some(asked) = self.asked.take() else {
                     return;
                 };
-                let paths: Vec<PathBuf> = waiting.into_keys().collect();
                 match answer {
-                    Reply::Answered(SAVE) => {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
                         let over = false;
-                        let save = paths.clone();
-                        cx.to(TextsMsg::Save { paths: save, over });
-                        self.close_written(paths, cx);
+                        let (save, paths) = asked.split(&checks);
+                        cx.to(TextsMsg::Drop { paths });
+                        let paths = save.clone();
+                        cx.to(TextsMsg::Save { paths, over });
+                        self.close_written(save, cx);
                     }
-                    Reply::Answered(DROP) => cx.to(TextsMsg::Drop { paths }),
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => {
+                        let paths = asked.waiting.into_keys().collect();
+                        cx.to(TextsMsg::Drop { paths });
+                    }
                     _ => {}
                 }
             }

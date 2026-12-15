@@ -34,7 +34,7 @@ pub use button::{CHECK, Fill};
 pub(crate) use button::{Ghost, Solid};
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, squiggle};
-pub(crate) use chip::CHIP;
+pub(crate) use chip::{CHIP, CHIP_GAP, CHIP_PAD};
 pub(crate) use field::FieldState;
 pub use field::{FieldSpot, Frame, Input};
 pub use float::Elevation;
