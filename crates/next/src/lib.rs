@@ -9,6 +9,8 @@ pub mod hints;
 pub mod layout;
 pub mod panes;
 pub mod popup;
+#[cfg(test)]
+mod scenarios;
 pub mod search;
 pub mod servers;
 pub mod texts;
