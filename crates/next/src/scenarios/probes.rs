@@ -21,6 +21,10 @@ use crate::{
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
     file_ops::msg::FileOpsEvent,
+    parse::{
+        Parse,
+        msg::{FileTint, ParseEvent, Question as TintQuestion},
+    },
     popup::{Popup, msg::Question as PopupQuestion},
     servers::{
         Servers,
@@ -102,6 +106,10 @@ pub struct NoteView {
     pub changes: usize,
     /// Отказы по порядку.
     pub refused: Vec<Label>,
+    /// Цвета кусков файла: ответы по порядку.
+    pub tints: Vec<Reply<FileTint>>,
+    /// Отказы подсветки.
+    pub failures: Vec<String>,
 }
 
 pub struct Note;
@@ -166,6 +174,9 @@ pub enum WitnessMsg {
     CircleOnWritten,
     /// Оформить текст.
     Decor(PathBuf, Box<TextDecorations>),
+    /// Спросить цвета кусков файла.
+    Tint(TintQuestion),
+    Tinted(Reply<FileTint>),
     /// Свой сервер.
     Serve,
     Signal,
@@ -425,6 +436,15 @@ impl Component for Witness {
             WitnessMsg::Line => _ = self.line.insert((), Line, cx),
             WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
             WitnessMsg::Decor(path, decor) => _ = self.paints.insert(path, Paints(*decor), cx),
+            WitnessMsg::Tint(question) => {
+                let slot = Slot::of("куски", &question.path);
+                cx.ask::<Parse>(question, slot, WitnessMsg::Tinted);
+            }
+            WitnessMsg::Tinted(reply) => {
+                if let Some(note) = self.note(cx) {
+                    note.tints.push(reply);
+                }
+            }
             WitnessMsg::Circle => {
                 cx.to(WitnessMsg::Nothing);
                 cx.to(WitnessMsg::Nothing);
@@ -464,6 +484,11 @@ impl Component for Witness {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
+            Event::Parse(ParseEvent::Failed(error)) => {
+                if let Some(note) = self.note(cx) {
+                    note.failures.push(error.clone());
+                }
+            }
             Event::Exec(ExecEvent::Acted(_)) => {
                 let mark = cx.see::<Mark>(&()).copied();
                 if let Some(note) = self.note(cx) {

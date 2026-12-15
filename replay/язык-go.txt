@@ -1,0 +1,38 @@
+# Цвета языка go: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.go
+    package main
+
+    import "fmt"
+
+    // Shape - фигура.
+    type Shape interface {
+    	Area(side int) float64
+    }
+
+    type Square struct {
+    	name string `json:"name"`
+    }
+
+    func (s *Square) Area(side int) float64 {
+    	const many = 2.5
+    	for i := 0; i < side; i++ {
+    		go fmt.Println("раз", 'a', nil)
+    	}
+    	return float64(side) * many
+    }
+сеанс
+    tab <проект>/a.go
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

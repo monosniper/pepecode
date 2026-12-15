@@ -1,0 +1,36 @@
+# Цвета языка java: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.java
+    package a.b;
+
+    import java.util.List;
+
+    /** Фигура. */
+    public interface Shape {
+        double area(int side);
+    }
+
+    @Deprecated
+    final class Square implements Shape {
+        private static final String NAME = "квадрат";
+
+        // площадь
+        public double area(int side) {
+            return this.many(side) * 2.5 + (side > 1 ? 'a' : 0x1F);
+        }
+    }
+сеанс
+    tab <проект>/a.java
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

@@ -1,0 +1,32 @@
+# Цвета языка po: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.po
+    # переводы
+    msgid ""
+    msgstr "Language: ru\n"
+
+    #: a.php:10
+    #, php-format
+    msgid "%d apple"
+    msgid_plural "%d apples"
+    msgstr[0] "%d яблоко"
+    msgstr[1] "%d яблока"
+
+    msgctxt "меню"
+    msgid "Open"
+    msgstr "Открыть"
+сеанс
+    tab <проект>/a.po
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

@@ -92,7 +92,7 @@ fn view(
         row(
             t(Text::CodeSize),
             &Phrase::CodeSizeNote {
-                wheel: &crate::keymap::msg::Gesture::CodeSize.mods(),
+                wheel: &pepe_lib::keymap::Gesture::CodeSize.mods(),
                 reset: &keys(Act::CodeSizeReset),
             }
             .to_string(),

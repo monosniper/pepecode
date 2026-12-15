@@ -1,0 +1,39 @@
+# Цвета языка php: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.php
+    <?php
+    namespace App;
+
+    interface Shape
+    {
+        public function area(int $side): float;
+    }
+
+    // площадь
+    final class Square implements Shape
+    {
+        private const NAME = 'квадрат';
+
+        public function area(int $side): float
+        {
+            return $side * 2.5 + strlen(self::NAME) . "{$side} шт";
+        }
+    }
+    ?>
+    <p class="a">да</p>
+    <script>let x = 1;</script>
+сеанс
+    tab <проект>/a.php
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

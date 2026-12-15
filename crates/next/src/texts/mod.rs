@@ -458,6 +458,9 @@ impl Component for Texts {
                 }
             }
             TextsMsg::Go { path, at } => self.go(&path, at, cx),
+            TextsMsg::Fold { path, head, last } => {
+                self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
+            }
         }
     }
 

@@ -10,7 +10,8 @@ use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::files::disk::save;
 
 use super::{
-    DiskStamp, Language, Note, ServerReply, ServerSignal, Wake, Watched, World, files,
+    DiskStamp, Highlighting, Language, Note, ParseResult, Request, ServerReply, ServerSignal, Wake,
+    Watched, World, files,
     serve::{Locate, Serving, locate},
     watch::Watching,
 };
@@ -19,6 +20,7 @@ use crate::exec::work::{Feed, Later, RequestId, SubId};
 pub struct Edge {
     /// Каталог состояния.
     state: Option<PathBuf>,
+    highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
 }
@@ -32,6 +34,7 @@ impl Edge {
     pub(super) fn with(state: Option<PathBuf>, wake: Wake, locate: Locate) -> Self {
         Edge {
             state,
+            highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
             serving: Serving::new(wake, locate),
         }
@@ -68,6 +71,10 @@ impl World for Edge {
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
         files::rescue(self.state.as_deref(), root, text);
+    }
+
+    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
+        self.highlighting.parse(request, installed)
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {

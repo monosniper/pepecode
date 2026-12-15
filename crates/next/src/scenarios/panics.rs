@@ -214,6 +214,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Config, At::Handle) => (text, language),
         (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
         (Part::Disk, At::Handle) => (edited, saving),
+        (Part::Parse, At::Handle) => (text, letter),
         (Part::Servers | Part::Hints, At::Handle) => (edited, pointing),
         (Part::Search, At::Handle) => (text, search),
         (Part::Popup, At::Handle) => (edited, quitting),
@@ -221,12 +222,16 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
-        (Part::Panes | Part::Texts | Part::Servers, At::Changed) => (nothing, opening),
+        (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::Changed) => {
+            (nothing, opening)
+        }
         (Part::Disk, At::Changed) => (held, dropping),
         (Part::Hints, At::Changed) => (hinted, letter),
         (Part::Popup, At::Changed) => (edited, foreign),
 
-        (Part::Config | Part::Servers | Part::Guard, At::Input) => return Err(NO_AREA),
+        (Part::Config | Part::Servers | Part::Guard | Part::Parse, At::Input) => {
+            return Err(NO_AREA);
+        }
         (Part::Layout, At::Input) => (text, frame),
         (Part::Panes, At::Input) => (two_sides, other_side),
         (Part::Texts, At::Input) => (text, letter),
@@ -245,13 +250,16 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::View) => return Err("ничего не публикует"),
         (Part::Config, At::View) => (text, language),
         (Part::Layout, At::View) => (text, resize),
-        (Part::Panes | Part::Texts | Part::Servers, At::View) => (nothing, opening),
+        (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::View) => (nothing, opening),
         (Part::Disk, At::View) => (edited, foreign),
         (Part::Hints, At::View) => (text, pointing),
         (Part::Search, At::View) => (text, search),
         (Part::Popup, At::View) => (edited, quitting),
 
-        (Part::Config | Part::Disk | Part::Servers | Part::Guard, At::Under | At::Paint) => {
+        (
+            Part::Config | Part::Disk | Part::Servers | Part::Guard | Part::Parse,
+            At::Under | At::Paint,
+        ) => {
             return Err(NO_AREA);
         }
         (Part::Layout, At::Under) => (text, frame),

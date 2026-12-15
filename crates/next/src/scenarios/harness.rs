@@ -5,7 +5,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard,
+        Arc, LazyLock, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -40,7 +40,10 @@ use crate::{
         msg::{How, TextsMsg},
         view::{Text, Viewport},
     },
-    world::{DiskStamp, Note, ServerReply, ServerSignal, Watched, World},
+    world::{
+        DiskStamp, Highlighting, Note, ParseResult, Request, ServerReply, ServerSignal, Watched,
+        World,
+    },
 };
 
 pub const LINE: f64 = 20.0;
@@ -80,6 +83,10 @@ struct State {
     reads: usize,
     /// Файл исчезнет перед следующим чтением.
     vanish: bool,
+    /// Язык, чьей грамматики нет, и установка, с которой её не нашли.
+    missing: Option<(Language, Option<u64>)>,
+    /// Разобранные тексты по порядку.
+    parsed: Vec<String>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
 }
@@ -161,6 +168,24 @@ impl World for Fake {
         snapshot.write_to(&file)?;
 
         Ok(stamp(&file.metadata()?))
+    }
+
+    /// Грамматики общие у всех сценариев: готовить их долго.
+    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
+        static HIGHLIGHTING: LazyLock<Highlighting> = LazyLock::new(Highlighting::default);
+        let name = request.text.path().file_name().unwrap().to_string_lossy();
+        assert!(!request.text.text().contains('¶'), "разбор упал");
+        let mut state = self.state();
+        state.parsed.push(name.into_owned());
+        if let Some((language, tried)) = &mut state.missing
+            && *language == request.language
+            && *tried.get_or_insert(installed) == installed
+        {
+            return Err("грамматики нет".into());
+        }
+        drop(state);
+
+        HIGHLIGHTING.parse(request, 0)
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -401,6 +426,8 @@ impl Harness {
             asked: 0,
             reads: 0,
             vanish: false,
+            missing: None,
+            parsed: Vec::new(),
             mark: "",
         };
         let world = Arc::new(Fake {
@@ -804,6 +831,16 @@ impl Harness {
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
         self.world.state().reads
+    }
+
+    /// Грамматики языка нет, пока её не поставят.
+    pub fn no_grammar(&self, language: Language) {
+        self.world.state().missing = Some((language, None));
+    }
+
+    /// Тексты, разобранные с прошлого вызова, по порядку.
+    pub fn parsed(&self) -> Vec<String> {
+        std::mem::take(&mut self.world.state().parsed)
     }
 
     pub fn mark(&self, mark: &'static str) {

@@ -15,6 +15,7 @@ use pepe_ui::draw::{
 use super::{
     Texts,
     grid::Sheet,
+    msg::TextsMsg,
     open::{Follow, Open},
     typed,
     view::{Row, decor},
@@ -256,13 +257,14 @@ impl Texts {
     }
 
     /// Свёртка строки `line` сделана или раскрыта.
-    fn flip(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+    fn flip(&self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
         };
         let sheet = open.sheet(place, cx.now, &cx.seen());
         if let Some((head, last)) = fold_at(&sheet, &decor(path, &cx.seen()), line) {
-            self.run(path, Command::Fold(head, last), Follow::Stay, cx);
+            let path = path.clone();
+            cx.to(TextsMsg::Fold { path, head, last });
         }
     }
 

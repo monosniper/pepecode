@@ -1,0 +1,37 @@
+# Цвета языка ruby: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.rb
+    require 'set'
+
+    # фигура
+    module Shapes
+      class Square < Base
+        attr_reader :name
+        MANY = 2.5
+
+        def initialize(name, side: 1)
+          @name = name
+          @all = [1, nil, true]
+        end
+
+        def area
+          return "#{@name} раз" unless @all.empty?
+          @all.map { |one| one.to_i ** 2 }
+        end
+      end
+    end
+сеанс
+    tab <проект>/a.rb
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

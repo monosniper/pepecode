@@ -1,6 +1,5 @@
 //! Сообщения `Keymap`: нажатие клавиши со слоями и действие, выбранное не клавишей.
 
-pub(crate) use pepe_lib::keymap::Gesture;
 use pepe_ui::keys::{Act, Context, Mods, Stroke};
 
 use crate::app::{
