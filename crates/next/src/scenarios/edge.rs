@@ -36,7 +36,7 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::spot,
+    scenarios::harness::{Harness, spot},
     servers::view::{Outline, Problems},
     texts::{
         msg::{How, TextsMsg},
@@ -119,6 +119,28 @@ fn plain(name: &str, file: (&str, &str)) -> Rig {
     })
 }
 
+/// Цикл проекта обвязки с подложным краем: диск не ждёт, часы стоят. Файл `name` открыт.
+fn faked(h: &Harness, name: &str) -> Rig {
+    let (wake, woken) = wake();
+    let mut rig = Rig {
+        cycle: Cycle::new(h.world.clone(), h.path(""), view(), wake),
+        woken,
+        visible: true,
+        home: TempDir::new("edge-faked"),
+    };
+    let (path, how) = (h.path(name), How::default());
+    rig.cycle.exec.send(TextsMsg::Open {
+        path: path.clone(),
+        at: None,
+        how: How { show: true, ..how },
+    });
+    rig.until("файл открыт", |exec| {
+        exec.see::<Text>(&path).is_some()
+    });
+
+    rig
+}
+
 impl Rig {
     fn path(&self, name: &str) -> PathBuf {
         self.home.join("p").join(name)
@@ -140,8 +162,12 @@ impl Rig {
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Exec) -> bool) {
-        let start = Instant::now();
+        let mut start = Instant::now();
         while !done(&self.cycle.exec) {
+            // Запись ждёт диска столько, сколько он занят другими.
+            if self.cycle.exec.seen().ids::<Writing>().next().is_some() {
+                start = Instant::now();
+            }
             assert!(start.elapsed() < LIMIT, "не дождались: {what}");
             self.turn(Duration::from_secs(1));
         }
@@ -347,25 +373,8 @@ fn closed_directory_is_not_a_deleted_file() {
 
 #[test]
 fn fallen_lane_thread_fails_its_work_only() {
-    use crate::scenarios::harness::{Harness, window};
-
     let h = Harness::new(&[("a.txt", "раз")], false);
-    let (wake, woken) = wake();
-    let mut rig = Rig {
-        cycle: Cycle::new(h.world.clone(), h.path(""), window(800.0, 400.0), wake),
-        woken,
-        visible: true,
-        home: TempDir::new("edge-fallen"),
-    };
-    let (path, how) = (h.path("a.txt"), How::default());
-    rig.cycle.exec.send(TextsMsg::Open {
-        path: path.clone(),
-        at: None,
-        how: How { show: true, ..how },
-    });
-    rig.until("файл открыт", |exec| {
-        exec.see::<Text>(&path).is_some()
-    });
+    let (mut rig, path) = (faked(&h, "a.txt"), h.path("a.txt"));
     let written = |exec: &Exec| exec.see::<Writing>(&path).is_none();
     // Запись такого знака у подложного края падает.
     rig.type_in("§");
@@ -415,10 +424,11 @@ fn lost_window_waits_for_the_write_and_rescues_the_rest() {
 
 #[test]
 fn third_panic_outside_components_closes_the_window() {
-    let mut rig = plain("edge-череда", ("a.txt", "раз"));
+    let h = Harness::new(&[("a.txt", "раз")], false);
+    let mut rig = faked(&h, "a.txt");
     rig.type_in("!");
     rig.cycle.exec.stumbled();
-    assert_eq!(rescued(&rig), ["!раз"]);
+    assert_eq!(h.rescued("a.txt").as_deref(), Some("!раз"));
     rig.cycle.exec.stumbled();
     assert!(!rig.turn(Duration::ZERO).exit);
     rig.cycle.exec.stumbled();
@@ -626,7 +636,9 @@ fn server_dead_at_once_is_not_raised_again() {
         assert!(start.elapsed() < LIMIT, "не запущен");
         rig.turn(Duration::from_millis(50));
     }
-    rig.calm();
+    // Конец процесса и решение, поднимать ли сервер снова, - один такт.
+    rig.until("подписка мёртвого снята", |exec| {
+        exec.subs().len() < 2
+    });
     assert_eq!(rig.on_disk("starts").lines().count(), 1);
-    assert!(rig.cycle.exec.subs().len() < 2, "подписка мёртвого снята");
 }
