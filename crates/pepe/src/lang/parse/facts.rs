@@ -16,7 +16,6 @@ use crate::{
         parse::{
             Parse,
             msg::ParseMsg,
-            semantic_tokens::Token,
             text_analysis::{TextFacts, Tokens},
         },
         syntax::{self, Language, ParseResult, Request, follow},
@@ -24,6 +23,7 @@ use crate::{
     text::{Text, t},
     viewers::ViewKind,
 };
+use pepe_lib::lang::semantic_tokens::Token;
 
 impl Parse {
     /// Копия открытого текста: разбор.

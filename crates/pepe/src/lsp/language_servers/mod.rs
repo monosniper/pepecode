@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
+use lsp_types::{CancelParams, NumberOrString, notification::Cancel};
 use pepe_core::{Change, Cursor};
 
 use crate::text::{Text, t};
@@ -31,9 +31,14 @@ use crate::{
         msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, ServersMsg, Why, WordSpan},
     },
 };
-use pepe_lib::lsp::{self, registry};
+pub(crate) use pepe_lib::lsp::Places;
+use pepe_lib::lsp::{
+    self,
+    abilities::ServerCapabilities,
+    indexing::{Indexing, ProgressUpdate},
+    registry,
+};
 
-pub(crate) mod answers;
 mod asks;
 pub(crate) mod lifecycle;
 mod places;
@@ -90,133 +95,10 @@ pub(crate) struct Service {
     pub(crate) started: Instant,
 }
 
-/// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
-#[derive(Debug, Default)]
-pub(crate) struct ServerCapabilities {
-    /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
-    pub(crate) sync: Option<sync::PositionEncoding>,
-    /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
-    pub(crate) signature: Option<Vec<char>>,
-    /// Сервер отдаёт структуру файла (`documentSymbol`).
-    pub(crate) symbols: bool,
-    /// Сервер отдаёт действия у места (`codeAction`).
-    pub(crate) actions: bool,
-    /// Сервер отдаёт подсказки в коде (`inlayHint`).
-    pub(crate) inlays: bool,
-    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов знаки.
-    pub(crate) hierarchy: bool,
-}
-
-impl ServerCapabilities {
-    /// Возможности, объявленные сервером в ответе на `initialize`.
-    pub(crate) fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
-        let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
-            (provider.trigger_characters.iter().flatten())
-                .filter_map(|it| it.chars().next())
-                .collect()
-        });
-        let actions = match capabilities.code_action_provider {
-            Some(lsp_types::CodeActionProviderCapability::Simple(offered)) => offered,
-            Some(lsp_types::CodeActionProviderCapability::Options(_)) => true,
-            None => false,
-        };
-
-        Self {
-            sync: sync::incremental(capabilities),
-            signature,
-            symbols: matches!(
-                capabilities.document_symbol_provider,
-                Some(OneOf::Left(true) | OneOf::Right(_))
-            ),
-            actions,
-            inlays: matches!(
-                capabilities.inlay_hint_provider,
-                Some(OneOf::Left(true) | OneOf::Right(_))
-            ),
-            hierarchy: false,
-        }
-    }
-}
-
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
 pub(crate) const SHORT_LIFE: Duration = Duration::from_secs(60);
 /// Пауза набора, после которой правка уходит языковому серверу.
 pub(crate) const TYPING: Duration = Duration::from_millis(300);
-
-/// Работы сервера (индексация проекта) по его уведомлениям `$/progress`.
-#[derive(Debug, Default)]
-pub(crate) struct Indexing {
-    /// Сколько работ сервер начал и не закончил.
-    working: usize,
-    /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
-    /// без которого ответ был бы по неполному индексу. Следующие работы (полная индексация
-    /// ради поиска использований) идут минутами, и вопросы их не ждут.
-    scanned: bool,
-    /// Доля сделанного у каждой идущей работы по её метке: работ бывает несколько сразу, и
-    /// подпись показывает их среднее, а не долю той, что сообщила последней.
-    shares: HashMap<String, u64>,
-}
-
-/// Что уведомление сделало с работами сервера.
-#[derive(Debug, PartialEq)]
-pub(crate) enum ProgressUpdate {
-    /// Работа началась или закончилась.
-    Changed,
-    /// Ход работы: меняется только доля сделанного.
-    Report,
-    /// Уведомление не о работе.
-    Other,
-}
-
-impl Indexing {
-    /// Сервер занят работой.
-    pub(crate) fn busy(&self) -> bool {
-        self.working > 0
-    }
-
-    /// Доля сделанного всех идущих работ: среднее по работам, назвавшим свою долю.
-    pub(crate) fn share(&self) -> Option<u64> {
-        let count = self.shares.len() as u64;
-        (count > 0).then(|| self.shares.values().sum::<u64>() / count)
-    }
-
-    /// Запоминает долю `done` работы с меткой `token` (`kind` - вид уведомления); законченная
-    /// работа забывается.
-    pub(crate) fn note_share(
-        &mut self,
-        kind: Option<&lsp::Progress>,
-        token: String,
-        done: Option<u64>,
-    ) {
-        match (kind, done) {
-            (Some(lsp::Progress::End), _) => {
-                self.shares.remove(&token);
-            }
-            (Some(_), Some(done)) => {
-                self.shares.insert(token, done.min(100));
-            }
-            _ => {}
-        }
-        if self.working == 0 {
-            self.shares.clear();
-        }
-    }
-
-    /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
-    pub(crate) fn note(&mut self, progress: Option<lsp::Progress>) -> ProgressUpdate {
-        match progress {
-            Some(lsp::Progress::Begin) => self.working += 1,
-            Some(lsp::Progress::End) => {
-                self.working = self.working.saturating_sub(1);
-                self.scanned = true;
-            }
-            Some(lsp::Progress::Report) => return ProgressUpdate::Report,
-            None => return ProgressUpdate::Other,
-        }
-
-        ProgressUpdate::Changed
-    }
-}
 
 impl Service {
     /// Вопросы к серверу пока придержаны: он ещё не закончил первый скан проекта.
@@ -247,14 +129,6 @@ impl Service {
             self.server.notify::<Cancel>(params, None);
         }
     }
-}
-
-/// Какие места кода спрашиваются у сервера.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Places {
-    Definition,
-    Implementation,
-    References,
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -629,34 +503,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn abilities_are_read_from_the_initialize_answer() {
-        let of = |capabilities: serde_json::Value| {
-            let answer = serde_json::json!({"capabilities": capabilities});
-            let answer = lsp::parse::<lsp_types::request::Initialize>(answer).unwrap();
-
-            ServerCapabilities::of(&answer.capabilities)
-        };
-        let abilities = of(serde_json::json!({
-            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
-            "documentSymbolProvider": {"label": "x"},
-            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
-            "inlayHintProvider": {"resolveProvider": false},
-        }));
-        assert_eq!(abilities.signature, Some(vec!['(', ',']));
-        assert!(abilities.symbols && abilities.sync.is_none());
-        assert!(abilities.actions && abilities.inlays);
-        let bare = of(serde_json::json!({
-            "documentSymbolProvider": false,
-            "codeActionProvider": false,
-            "inlayHintProvider": {"documentSelector": null},
-        }));
-        assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
-        assert!(bare.inlays, "параметры регистрации - тоже согласие");
-        let simple = of(serde_json::json!({"codeActionProvider": true, "inlayHintProvider": true}));
-        assert!(simple.actions && simple.inlays);
-    }
-
-    #[test]
     fn edit_reaches_the_server_after_the_typing_pause() {
         let (mut h, _) = serving(
             &[("typed.php", "<?php\n")],
@@ -670,34 +516,6 @@ pub(crate) mod tests {
         assert_eq!(due(&h), 1, "пауза набора не кончилась");
         h.advance(TYPING);
         assert_eq!(due(&h), 0);
-    }
-}
-
-#[cfg(test)]
-mod indexing_tests {
-    use super::*;
-
-    #[test]
-    fn share_of_several_works_is_their_average_not_the_last_report() {
-        let mut indexing = Indexing::default();
-        let begin = Some(&lsp::Progress::Begin);
-        let report = Some(&lsp::Progress::Report);
-        indexing.note(Some(lsp::Progress::Begin));
-        indexing.note_share(begin, "a".into(), Some(10));
-        indexing.note(Some(lsp::Progress::Begin));
-        indexing.note_share(begin, "b".into(), Some(90));
-        assert_eq!(indexing.share(), Some(50));
-        // Отчёты двух работ вперемешку не дёргают подпись туда-обратно.
-        indexing.note_share(report, "a".into(), Some(20));
-        assert_eq!(indexing.share(), Some(55));
-        indexing.note_share(report, "b".into(), Some(91));
-        assert_eq!(indexing.share(), Some(55));
-        indexing.note(Some(lsp::Progress::End));
-        indexing.note_share(Some(&lsp::Progress::End), "b".into(), None);
-        assert_eq!(indexing.share(), Some(20));
-        indexing.note(Some(lsp::Progress::End));
-        indexing.note_share(Some(&lsp::Progress::End), "a".into(), None);
-        assert_eq!(indexing.share(), None);
     }
 }
 

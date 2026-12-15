@@ -3,10 +3,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::app::ask::{Message, Ticket};
-use crate::lang::{
-    parse::semantic_tokens::Token,
-    syntax::{Colors, ParseResult},
-};
+use crate::lang::syntax::{Colors, ParseResult};
+use pepe_lib::lang::semantic_tokens::Token;
 
 /// Сообщение `Parse`: ответы о тексте файла с номером, цвета кусков кода файлов.
 #[derive(Debug)]

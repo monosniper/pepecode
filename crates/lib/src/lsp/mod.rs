@@ -1,8 +1,13 @@
 //! Протокол языкового сервера (LSP): кадры сообщений, адреса файлов, перевод колонок, места и ход
 //! работы из ответов; параметры запуска (`initialize`) и реестр серверов (`registry`).
 
+pub mod abilities;
+pub mod indexing;
 pub mod initialize;
+pub mod problems;
+mod questions;
 pub mod registry;
+pub mod sync;
 
 use std::{
     ffi::OsString,
@@ -19,6 +24,8 @@ use lsp_types::{
 };
 use pepe_core::{Buffer, Cursor};
 use serde_json::Value;
+
+pub use questions::{Call, Places, places};
 
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;
