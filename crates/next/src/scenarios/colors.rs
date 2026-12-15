@@ -269,7 +269,10 @@ fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
         h.open("a.rs", false);
         h.key("¶");
         h.settle();
-        assert_eq!(h.see::<Note>(&()).unwrap().failures.len(), 1);
+        h.key("Ctrl+S");
+        h.settle();
+        let failures = h.see::<Note>(&()).unwrap().failures.len();
+        assert_eq!(failures, 1, "запись его не повторяет");
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();
