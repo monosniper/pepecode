@@ -1,0 +1,10 @@
+[package]
+name = "pepe-next"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pepe-core = { path = "../core" }
+
+[dev-dependencies]
+pepe-core = { path = "../core", features = ["local-revisions"] }
