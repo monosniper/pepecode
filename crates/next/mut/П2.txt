@@ -641,7 +641,7 @@
 
 # 3.19 круг сообщений правок не спасает
 @ exec/mod.rs
- fn circled(&mut self) {
+ fn circled(&mut self, circle: Vec<Step>) {
 -self.rescue();
 
 # 3.20 паника правок не спасает

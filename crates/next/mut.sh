@@ -95,7 +95,8 @@ def tests():
 
 
 os.makedirs(copy, exist_ok=True)
-subprocess.run(['rsync', '-a', '--delete', '--exclude', '/target', '--exclude', '/.git',
+# Время файлов - своё: с прежним временем cargo счёл бы свежей сборку с последней поломкой.
+subprocess.run(['rsync', '-a', '--no-times', '--checksum', '--delete', '--exclude', '/target', '--exclude', '/.git',
                 root + '/', copy + '/'], check=True)
 state, what = tests()
 if state != 'ok':
