@@ -5,7 +5,7 @@ use crate::{
     app::{App, component::Has, screen},
     chat::Talk,
     chrome::notice::Notice,
-    frame::status::{StatusLine, server_name},
+    frame::status::StatusLine,
     paint::Tone,
     text::{CountNoun, Phrase, Text, t},
 };
@@ -134,8 +134,8 @@ impl App {
     fn language_item(&self) -> Option<(String, bool)> {
         let language = crate::frame::derive::language(&self.parts, self.parts.panes.active())?;
         let servers = Has::<crate::lsp::language_servers::Servers>::part(&self.parts);
-        let server =
-            (servers.ready_command(language.module())).and_then(|command| server_name(command));
+        let server = (servers.ready_command(language.module()))
+            .and_then(|command| pepe_lib::lsp::server_name(command));
         let served = server.is_some();
         let item = match server {
             Some(server) => format!("{} · {server}", language.title()),

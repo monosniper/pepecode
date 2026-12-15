@@ -13,7 +13,7 @@ use std::{
 
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::config::settings::Settings;
-use pepe_ui::draw::Display;
+use pepe_ui::{draw::Display, paint::Tone};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
@@ -33,6 +33,7 @@ use crate::{
     hints::view::Hover,
     panes::view::{Shown, text_area},
     popup::view::Dialog,
+    status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
         view::{Text, Viewport},
@@ -78,6 +79,10 @@ struct State {
     watched: usize,
     asked: usize,
     reads: usize,
+    /// Записи отказывают.
+    no_writes: bool,
+    /// Чтения отказывают.
+    no_reads: bool,
     /// Файл исчезнет перед следующим чтением.
     vanish: bool,
     /// Язык, чьей грамматики нет, и установка, с которой её не нашли.
@@ -147,6 +152,9 @@ impl World for Fake {
         if std::mem::take(&mut state.vanish) {
             fs::remove_file(path)?;
         }
+        if state.no_reads {
+            return Err(io::Error::other("нет прав"));
+        }
         drop(state);
         let stamp = stamp(&fs::metadata(path)?);
 
@@ -161,6 +169,9 @@ impl World for Fake {
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
+        if self.state().no_writes {
+            return Err(io::Error::other("нет прав"));
+        }
         let file = fs::File::create(snapshot.path())?;
         snapshot.write_to(&file)?;
 
@@ -402,6 +413,8 @@ impl Harness {
             watched: 0,
             asked: 0,
             reads: 0,
+            no_writes: false,
+            no_reads: false,
             vanish: false,
             missing: None,
             parsed: Vec::new(),
@@ -769,6 +782,16 @@ impl Harness {
         self.world.state().vanish = true;
     }
 
+    /// Запись файлов отказывает (`off`) или удаётся.
+    pub fn no_writes(&self, off: bool) {
+        self.world.state().no_writes = off;
+    }
+
+    /// Чтение файлов отказывает (`off`) или удаётся; отметки видны.
+    pub fn no_reads(&self, off: bool) {
+        self.world.state().no_reads = off;
+    }
+
     pub fn change_on_disk(&mut self, name: &str, text: &str) {
         self.rewrite(name, text);
         self.watched(&[name]);
@@ -861,6 +884,13 @@ impl Harness {
             .send(signal);
     }
 
+    /// Все серверы готовы и зовутся `name`.
+    pub fn servers_ready(&self, name: &str) {
+        for server in self.world.state().services.values() {
+            server.feed.send(ServerSignal::Ready(name.into()));
+        }
+    }
+
     /// Процессы всех серверов кончились сами.
     pub fn servers_die(&self) {
         let state = &mut *self.world.state();
@@ -870,6 +900,13 @@ impl Harness {
             }
             server.feed.send(ServerSignal::Lost);
         }
+    }
+
+    /// Сообщение строки статуса.
+    pub fn notice(&self) -> Option<(&str, Tone)> {
+        let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
+
+        Some((&notice.text, notice.tone))
     }
 
     pub fn hint(&self) -> Option<String> {

@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Weak, mpsc::Sender},
+    time::Instant,
 };
 
 use super::{
@@ -11,6 +12,7 @@ use super::{
     ask::AskId,
     component::{Step, withdrawn},
 };
+pub use crate::list::Sign;
 use crate::world::{FileColors, ServerReply, World};
 
 /// Очередь работ.
@@ -120,6 +122,7 @@ pub struct Query<V> {
     lane: Lane,
     slot: Option<Slot>,
     keep: bool,
+    sign: Option<Sign>,
     job: Job<V>,
     recall: Option<Recall<V>>,
 }
@@ -152,6 +155,7 @@ impl<V> Query<V> {
             lane,
             slot: None,
             keep: lane == Lane::Writes,
+            sign: None,
             job,
             recall: None,
         }
@@ -168,6 +172,14 @@ impl<V> Query<V> {
     /// всегда.
     pub fn keep(self) -> Self {
         Query { keep: true, ..self }
+    }
+
+    /// Пока работа не кончена и не отменена, горит знак `sign`.
+    pub fn sign(self, sign: Sign) -> Self {
+        Query {
+            sign: Some(sign),
+            ..self
+        }
     }
 
     /// Ответ на `question` о `about` помнит полоса.
@@ -346,6 +358,7 @@ pub struct Start {
     lane: Lane,
     slot: Option<Slot>,
     keep: bool,
+    sign: Option<Sign>,
     begin: Begin,
     /// Отказ хозяину.
     lost: Box<dyn FnOnce() -> Msg + Send>,
@@ -357,6 +370,7 @@ impl Start {
             lane,
             slot,
             keep,
+            sign,
             job,
             recall,
         } = query;
@@ -405,6 +419,7 @@ impl Start {
             lane,
             slot,
             keep,
+            sign,
             begin,
             lost: Box::new(move || lost(Answer::Failed)),
         }
@@ -545,6 +560,8 @@ struct Request {
     slot: Option<Slot>,
     lost: Box<dyn FnOnce() -> Msg + Send>,
     keep: bool,
+    /// Знак и с какого времени он горит.
+    sign: Option<(Sign, Instant)>,
     /// Работа взята из полосы.
     taken: bool,
     /// Вопрос ушёл процессу.
@@ -712,6 +729,7 @@ impl Works {
             lane,
             slot,
             keep,
+            sign,
             begin,
             lost,
         } = start;
@@ -730,6 +748,7 @@ impl Works {
             slot,
             lost,
             keep,
+            sign: sign.map(|sign| (sign, world.now())),
             taken: false,
             sent: false,
         };
@@ -853,6 +872,18 @@ impl Works {
         }
 
         taken
+    }
+
+    /// Знаки работ по порядку; у вида работ - с начала первой.
+    pub(super) fn signs(&self) -> Vec<(Sign, Instant)> {
+        let mut signs: Vec<(Sign, Instant)> = Vec::new();
+        for (sign, since) in self.table.values().filter_map(|it| it.sign) {
+            if !signs.iter().any(|(known, _)| *known == sign) {
+                signs.push((sign, since));
+            }
+        }
+
+        signs
     }
 
     /// Есть ли работы, до конца которых окно не закрывается.

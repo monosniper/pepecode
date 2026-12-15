@@ -364,6 +364,8 @@ impl View<Text> for Open {
             language: seen
                 .see::<Languages>(&())
                 .and_then(|languages| languages.of(path)),
+            supported: self.editor.buffer().is_supported(),
+            line_break: self.editor.buffer().line_break(),
             snapshot,
         }
     }
@@ -400,6 +402,9 @@ impl View<Caret> for Open {
             cursor: self.editor.cursor(),
             selection: self.editor.selection(),
             carets: self.editor.carets().collect(),
+            cell: self.editor.cell_column(self.editor.cursor()),
+            selected: self.editor.selected_len(),
+            indent: self.editor.indent_unit(),
         }
     }
 }

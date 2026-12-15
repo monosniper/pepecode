@@ -11,16 +11,18 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_ui::text::{Text as Label, t};
+use pepe_lib::infra::guard::NOTICE;
+use pepe_ui::text::{Phrase, Text as Label, t};
 
 use crate::{
     exec::{
         Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
         View, feeds,
         input::Input,
-        view::{AreaId, Project, Standing, StandingView, Window},
+        view::{AreaId, Project, Sign, Standing, StandingView, Window},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
+    status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
@@ -152,7 +154,11 @@ fn compare(world: &dyn World, path: &Path, contents: &[Content]) -> Check {
     let (buffer, stamp) = match world.read(path, wanted) {
         Ok(read) => read,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
-        Err(_) => return Check::Unread(stamp),
+        Err(error) => {
+            let error = Some(error.to_string());
+
+            return Check::Unread { stamp, error };
+        }
     };
     let mut ours = contents.iter();
     match ours.find(|it| buffer.same_as(&it.snapshot)) {
@@ -203,7 +209,7 @@ impl Disk {
         let slot = Slot::of(CHECK, &path);
         let query = Query::new(Lane::Reads, move |world| match world.stamp(&file) {
             Ok(stamp) if stamp == known => Check::Same(stamp),
-            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread(stamp),
+            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: None },
             _ => compare(world, &file, &contents),
         });
         cx.query(query.at(slot), move |answer| DiskMsg::Checked {
@@ -259,9 +265,9 @@ impl Disk {
             Check::Unknown => return,
             Check::Same(stamp) => *stamp,
             Check::Gone => None,
-            Check::Ours { stamp, .. } | Check::Other { stamp, .. } | Check::Unread(stamp) => {
-                Some(*stamp)
-            }
+            Check::Ours { stamp, .. }
+            | Check::Other { stamp, .. }
+            | Check::Unread { stamp, .. } => Some(*stamp),
         };
         if seen == text.disk {
             self.asked.remove(&path, cx);
@@ -277,11 +283,15 @@ impl Disk {
             Check::Gone => self.ask(path, seen, cx),
             Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
             Check::Ours { .. } | Check::Other { .. } => self.accept(path, revision, check, cx),
-            Check::Unread(stamp) => {
+            Check::Unread { stamp, error } => {
                 self.unread.insert(path.clone(), stamp);
-                match text.dirty {
-                    true => self.ask(path, seen, cx),
-                    false => _ = self.asked.remove(&path, cx),
+                if text.dirty {
+                    return self.ask(path, seen, cx);
+                }
+                self.asked.remove(&path, cx);
+                if let Some(error) = error {
+                    let (path, error) = (&path.display(), &error);
+                    cx.to(StatusMsg::Fail(Phrase::NotRead { path, error }.to_string()));
                 }
             }
         }
@@ -355,9 +365,16 @@ impl Disk {
         if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
             return;
         }
-        if let Answer::Fresh(check) = answer {
-            self.accept(path, revision, check, cx);
+        let Answer::Fresh(check) = answer else {
+            return cx.to(StatusMsg::Fail(NOTICE.into()));
+        };
+        if let Check::Unread {
+            error: Some(error), ..
+        } = &check
+        {
+            cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
         }
+        self.accept(path, revision, check, cx);
     }
 
     /// Прочитанного вместо текста никто не ждёт.
@@ -399,7 +416,7 @@ impl Disk {
 
             written.map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
         });
-        cx.query(query, move |answer| DiskMsg::Written {
+        cx.query(query.sign(Sign::Saving), move |answer| DiskMsg::Written {
             path: path.clone(),
             revision,
             state,
@@ -419,7 +436,7 @@ impl Disk {
         if let Some(own) = self.own.get_mut(&path) {
             own.at = cx.now;
         }
-        let failed = match answer {
+        let failure = match answer {
             Answer::Fresh(Written::Done(stamp)) => {
                 let path = path.clone();
                 cx.to(TextsMsg::Saved {
@@ -429,20 +446,28 @@ impl Disk {
                     stamp: Some(stamp),
                 });
 
-                false
+                None
             }
-            _ => true,
+            Answer::Fresh(Written::Refused) => {
+                Some(Phrase::ChangedOutside(&path.display()).to_string())
+            }
+            Answer::Fresh(Written::Failed(error)) => {
+                let (path, error) = (&path.display(), &error);
+
+                Some(Phrase::NotSaved { path, error }.to_string())
+            }
+            Answer::Cached(_) | Answer::Failed => Some(NOTICE.into()),
         };
         let ended = DiskMsg::Ended {
             path: path.clone(),
             revision,
         };
-        if failed {
-            cx.emit(DiskEvent::Written { path, failed });
+        if failure.is_some() {
+            cx.emit(DiskEvent::Written { path, failure });
             cx.to(ended);
         } else {
             cx.to(ended);
-            cx.emit(DiskEvent::Written { path, failed });
+            cx.emit(DiskEvent::Written { path, failure });
         }
     }
 

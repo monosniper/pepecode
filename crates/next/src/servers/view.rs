@@ -2,7 +2,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use crate::exec::{Key, One};
+use crate::{
+    config::view::Language,
+    exec::{Key, One},
+};
 
 /// Замечания к нынешнему тексту файла: номера строк рядом с общими текстами.
 #[derive(Clone, Debug)]
@@ -33,6 +36,15 @@ impl Key for Problems {
     type Pub = One<super::Servers>;
     type Id = PathBuf;
     type Value = ProblemsView;
+}
+
+/// Имя сервера языка, который готов к вопросам.
+pub struct Served;
+
+impl Key for Served {
+    type Pub = One<super::Servers>;
+    type Id = Language;
+    type Value = String;
 }
 
 /// Строение текста `revision`.

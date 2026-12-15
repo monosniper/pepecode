@@ -9,7 +9,7 @@ use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
     What::{self, At, Field, Job, Shot, Step as Till},
 };
-use pepe_ui::paint::{FontBase, drawn};
+use pepe_ui::paint::{FontBase, Status, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::harness::Harness;
@@ -19,11 +19,12 @@ use crate::{
         Part,
         input::{Button, Cursor},
         place_of,
-        view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView},
+        view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView, Working},
         work::{Lane, Taken},
     },
     panes::view::{Shown, text_area},
     popup::view::Dialog,
+    status::view::STATUS,
     texts::view::{Caret, Text},
 };
 
@@ -39,8 +40,7 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("окошко"), "П6", "окошки - упрощённые"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
-    (ALL, Field("статус"), "П7", "строки статуса нет"),
-    (ALL, Field("работа"), "П7", "знака работы нет"),
+    (ALL, Field("работа"), "П9", "окружение не проверяется"),
     (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
     (ALL, Field("масштаб"), "П11", "размер кода не меняется"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
@@ -130,21 +130,18 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие области вокруг текста: панель файлов, вкладки, строка статуса.
-fn around(text: Rect, window: WindowView) -> [Wait; 3] {
+/// Чужие места вокруг текста: панель файлов, вкладки, знак проверки окружения с левого края
+/// `sign` строки статуса.
+fn around(text: Rect, sign: f64, window: WindowView) -> [Wait; 3] {
     let head = 38.0 * window.scale;
     let below = text.y + text.height;
     let places = [
-        (
-            (0.0, head, text.x, window.height),
-            "П8",
-            "панели файлов нет",
-        ),
+        ((0.0, head, text.x, below), "П8", "панели файлов нет"),
         ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
         (
-            (0.0, below, window.width, window.height),
-            "П7",
-            "строки статуса нет",
+            (sign, below, sign + 90.0 * window.scale, window.height),
+            "П9",
+            "окружение не проверяется",
         ),
     ];
 
@@ -242,7 +239,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.text(), player.window()));
+        waits.extend(around(player.text(), player.sign(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -314,6 +311,15 @@ impl Player {
         let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
 
         place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
+    }
+
+    /// Левый край знака работы: за путём.
+    fn sign(&self) -> f64 {
+        let mut line = self.harness.exec.drawn(&STATUS);
+        let texts = line.next().expect("строка статуса").texts();
+        let gap = Status::GAP * self.window().scale as f32;
+
+        f64::from(texts[0].left + texts[0].width + gap)
     }
 
     fn window(&self) -> WindowView {
@@ -513,6 +519,13 @@ impl Player {
             seen.push((format!("курсоры {name}"), carets));
         }
         seen.push(("вопрос".into(), self.question()));
+        let notice = h
+            .notice()
+            .map_or(String::new(), |(text, _)| text.to_owned());
+        seen.push(("статус".into(), notice));
+        let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
+        let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
+        seen.push(("работа".into(), sign));
         seen.push(("выход".into(), h.exec.closed().to_string()));
         let cursor = match h.exec.cursor() {
             Cursor::Arrow => "default",

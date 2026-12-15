@@ -38,17 +38,6 @@ pub(crate) struct StatusLine {
     pub(crate) position: String,
 }
 
-/// Имя языкового сервера по команде запуска: имя файла последнего слова не ключа.
-pub(crate) fn server_name(command: &[std::ffi::OsString]) -> Option<String> {
-    let word = command
-        .iter()
-        .rev()
-        .find(|word| !word.to_string_lossy().starts_with('-'))?;
-    let name = std::path::Path::new(word).file_name()?;
-
-    Some(name.to_string_lossy().into_owned())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

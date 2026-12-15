@@ -21,6 +21,7 @@ pub mod popup;
 mod scenarios;
 pub mod search;
 pub mod servers;
+pub mod status;
 pub mod texts;
 pub mod widget;
 // Край: файлы, часы, процессы и потоки живут здесь.

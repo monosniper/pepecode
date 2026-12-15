@@ -56,8 +56,11 @@ pub enum Check {
     },
     /// Чужое.
     Other { buffer: Buffer, stamp: DiskStamp },
-    /// Не читается.
-    Unread(DiskStamp),
+    /// Не читается; `error` - почему, если об этом ещё не сказано.
+    Unread {
+        stamp: DiskStamp,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -72,6 +75,9 @@ pub enum Written {
 pub enum DiskEvent {
     /// Файлы сменились не нами; `all` - какие, неизвестно.
     Changed { paths: Vec<PathBuf>, all: bool },
-    /// Запись файла кончилась.
-    Written { path: PathBuf, failed: bool },
+    /// Запись файла кончилась; `failure` - отказ словами.
+    Written {
+        path: PathBuf,
+        failure: Option<String>,
+    },
 }
