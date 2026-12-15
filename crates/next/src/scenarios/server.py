@@ -4,6 +4,7 @@ def send(message):
     body = json.dumps(dict(message, jsonrpc='2.0')).encode()
     sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
     sys.stdout.buffer.flush()
+known, shaped = 0, False
 while True:
     length = 0
     while (line := sys.stdin.buffer.readline().strip()):
@@ -18,10 +19,11 @@ while True:
     elif method in ('textDocument/didOpen', 'textDocument/didChange'):
         doc = params['textDocument']
         text = doc['text'] if 'text' in doc else params['contentChanges'][0]['text']
-        if 'умри' in text:
+        if 'умри' in text or doc['version'] <= known:
             sys.exit(1)
+        known = doc['version']
         zero = {'line': 0, 'character': 0}
-        for version, said in ((doc['version'] + 1, 'чужая версия'), (doc['version'], text.strip())):
+        for version, said in ((doc['version'], text.strip()), (doc['version'] + 1, 'чужая версия')):
             send({'method': 'textDocument/publishDiagnostics', 'params': {
                 'uri': doc['uri'], 'version': version,
                 'diagnostics': [{'range': {'start': zero, 'end': zero}, 'message': said}]}})
@@ -29,5 +31,8 @@ while True:
         at = params['position']
         said = 'место %d:%d' % (at['line'], at['character'])
         send({'id': message['id'], 'result': {'contents': said}})
-    elif 'id' in message and method:
-        send({'id': message['id'], 'result': None})
+    elif method == 'textDocument/documentSymbol' and not shaped:
+        shaped = True
+        part = {'kind': 5, 'range': {'start': zero, 'end': zero}, 'selectionRange': {'start': zero, 'end': zero}}
+        inner = dict(part, name='внутри')
+        send({'id': message['id'], 'result': [dict(part, name='снаружи', children=[inner])]})

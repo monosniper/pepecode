@@ -37,7 +37,7 @@ use crate::{
     hints::view::Hover,
     panes::view::text_area,
     scenarios::harness::spot,
-    servers::view::Problems,
+    servers::view::{Outline, Problems},
     texts::{
         msg::{How, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -160,7 +160,10 @@ impl Rig {
 
     /// Всё начатое кончилось.
     fn calm(&mut self) {
-        while self.turns(Duration::from_millis(300)) != (1, false) {}
+        let start = Instant::now();
+        while self.turns(Duration::from_millis(300)) != (1, false) {
+            assert!(start.elapsed() < LIMIT, "не стихает");
+        }
     }
 
     fn until_text(&mut self, name: &str, text: &str) {
@@ -433,6 +436,12 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
         MouseScrollDelta::LineDelta(0.0, -3.0),
         TouchPhase::Moved,
     ));
+    // Кадр - к своему времени, а не к последнему пробуждению.
+    assert!(rig.cycle.rest().redraw);
+    let before = rig.cycle.exec.now();
+    std::thread::sleep(Duration::from_millis(5));
+    rig.cycle.frame();
+    assert!(rig.cycle.exec.now() > before);
     // Кадров композитор не даёт: доезд не крутит цикл.
     rig.visible = false;
     let (count, redraw) = rig.turns(Duration::from_millis(200));
@@ -542,7 +551,8 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
 }
 
 /// Сервер языка: замечание к каждому присланному тексту, подсказка - слово "место" и место;
-/// "умри" в тексте - конец. Запуски копятся в файле `starts`.
+/// "умри" в тексте или версия не больше прежней - конец; строение - только
+/// на первый вопрос. Запуски копятся в файле `starts`.
 const SERVER: &str = include_str!("server.py");
 
 fn python(_: Language) -> Result<Vec<OsString>, String> {
@@ -569,6 +579,11 @@ fn language_server_is_told_asked_and_put_out() {
         problems.is_some_and(|it| it.iter().any(|(_, text)| text == said))
     };
     rig.until("замечание", |exec| says(exec, "😀 имя"));
+    rig.until("строение", |exec| {
+        let shape = exec.see::<Outline>(&path).and_then(|it| it.text.clone());
+
+        shape.as_deref() == Some("снаружи\nвнутри")
+    });
     rig.type_in("я");
     rig.until("замечание к правке", |exec| {
         says(exec, "я😀 имя")
@@ -586,6 +601,9 @@ fn language_server_is_told_asked_and_put_out() {
         !hint.contains("место 0:2") && !hint.contains("место 0:3"),
         "{hint}"
     );
+
+    // Замечание к другой версии пришло раньше подсказки.
+    assert!(says(&rig.cycle.exec, "я😀 имя"));
 
     let starts = rig.on_disk("starts");
     let pid = starts.trim();

@@ -419,7 +419,7 @@ mod tests {
     use pepe_ui::{
         draw::{
             Area, Display, DocBlock, Fonts, Look, MethodSign, Raster, Scale, Start,
-            TextDecorations, doc,
+            TextDecorations, USUAL, doc,
         },
         keys::Labels,
         paint::{Canvas, Painter},
@@ -429,6 +429,7 @@ mod tests {
     };
 
     use super::{Pane, Sheet};
+    use crate::exec::view::{Point, Rect};
 
     const SIZE: (usize, usize) = (620, 340);
     const TEXT: &str = "fn main() {\n    let имя = \"строка\";\n\tтаб\tвнутри\n    a漢e\u{301}🙂b\n\n\
@@ -667,6 +668,68 @@ mod tests {
                 select: false,
             });
         });
+    }
+
+    /// Граница и символ под каждой точкой - те же, что находит `Painter` в своём кадре.
+    fn located(editor: &Editor, name: &str) {
+        let (look, fonts) = (&USUAL, Fonts::new());
+        let corner = (editor.left(), editor.top());
+        let sheet = Sheet::new(editor, corner, (look, &fonts), SIZE.0);
+        let (mut painter, mut points) = (Painter::new(), vec![0; SIZE.0 * SIZE.1]);
+        let area = Area {
+            left: 0,
+            top: 0,
+            width: SIZE.0,
+            height: SIZE.1,
+        };
+        let mut canvas = Canvas::new(&mut points, SIZE.0, area);
+        let decor = TextDecorations::default();
+        painter.pane(&mut canvas, 1.0, (Some(editor), &decor, None, None), true);
+        // Область стоит в окне не с угла.
+        let place = Rect::new(30.0, 50.0, SIZE.0 as f64, SIZE.1 as f64);
+        for y in (0..SIZE.1).step_by(9) {
+            for x in (0..SIZE.0).step_by(3) {
+                let (x, y) = (x as f64 + 0.5, y as f64);
+                let at = Point {
+                    x: x + 30.0,
+                    y: y + 50.0,
+                };
+                let ours = (sheet.boundary(at, place), sheet.sign(at, place));
+                let theirs = (
+                    painter.locate(x, y, SIZE.1, 1.0, editor).unwrap(),
+                    painter.cell(x, y, SIZE.1, 1.0, editor).unwrap(),
+                );
+                assert_eq!(ours, theirs, "{name}: {x} {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn point_hits_the_same_sign_as_before() {
+        located(&editor(TEXT), "простой");
+        let mut wrapped = editor(TEXT);
+        wrapped.apply(Command::Wrap(40));
+        wrapped.apply(Command::Scroll(2.6));
+        located(&wrapped, "перенос");
+        let mut shifted = editor(&format!(
+            "{}\n{}",
+            "a漢\tслово ".repeat(60),
+            "x".repeat(400)
+        ));
+        shifted.apply(Command::Shift(150.6));
+        located(&shifted, "сдвиг вбок");
+        let mut inlaid = editor(TEXT);
+        let inlay = |line, column| Inlay {
+            at: at(line, column),
+            label: "value:".into(),
+        };
+        inlaid.apply(Command::Inlays(vec![
+            inlay(1, 8),
+            inlay(3, 5),
+            inlay(12, 4),
+        ]));
+        inlaid.apply(Command::Fold(5, 10));
+        located(&inlaid, "подсказки и свёртка");
     }
 
     #[test]

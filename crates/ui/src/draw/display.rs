@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Area, Icon, Line, Size};
+use super::{Area, Elevation, Icon, Line, Size};
 use crate::{syntax::Span, theme::ROMAN};
 
 /// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
@@ -67,6 +67,13 @@ pub enum Item {
         size: Size,
         at: (f32, i32),
         color: u32,
+    },
+    /// Тень возвышения `lift` под поверхностью; саму поверхность рисуют поверх.
+    Shadow {
+        edges: (f32, f32),
+        top: i32,
+        height: usize,
+        lift: Elevation,
     },
     /// Точки 0xAARRGGBB по строкам шириной `width`.
     Picture {

@@ -182,3 +182,47 @@ impl Fonts {
         work(&mut self.inner.borrow_mut().system)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_are_kept_by_their_text_and_look() {
+        let mut fonts = Fonts::new();
+        let usual = Scale::USUAL;
+        let line = fonts.lay(Face::Code, "строка", usual);
+        assert!(Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
+        for scale in [Scale { ui: 2.0, ..usual }, Scale { code: 2.0, ..usual }] {
+            let other = fonts.lay(Face::Code, "строка", scale);
+            assert_eq!(other.width(), 2.0 * line.width());
+        }
+        // Шрифты системы могли дать знак, которого не было.
+        fonts.system(&FontBase::new());
+        assert!(!Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
+    }
+
+    #[test]
+    fn crowded_cache_keeps_the_lines_of_the_last_frame() {
+        let mut fonts = Fonts::new();
+        let lay = |fonts: &Fonts, at: usize| fonts.lay(Face::Code, &at.to_string(), Scale::USUAL);
+        let old = lay(&fonts, 0);
+        fonts.next_frame();
+        let used = lay(&fonts, 1);
+        (0..LINES).for_each(|at| _ = lay(&fonts, at + 10));
+        fonts.next_frame();
+        assert!(Arc::ptr_eq(&used, &lay(&fonts, 1)));
+        assert!(!Arc::ptr_eq(&old, &lay(&fonts, 0)));
+    }
+
+    #[test]
+    fn long_label_is_cut_to_the_room() {
+        let fonts = Fonts::new();
+        let fit = |room| fonts.fit(Face::Body, "длинная подпись", room, Scale::USUAL);
+        let whole = fit(1000.0);
+        assert_eq!(whole.text(), "длинная подпись");
+        let short = fit(whole.width() / 2.0);
+        assert!(short.text().ends_with('…') && short.width() <= whole.width() / 2.0);
+        assert!(short.text().chars().count() > 4);
+    }
+}

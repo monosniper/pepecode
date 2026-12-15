@@ -272,6 +272,7 @@ pub struct Harness {
     pressed: Option<Point>,
 }
 
+/// Окно без фокуса при масштабе 1.
 pub fn window(width: f64, height: f64) -> WindowView {
     WindowView {
         width,

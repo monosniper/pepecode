@@ -6,6 +6,8 @@ use std::{
     time::Instant,
 };
 
+use pepe_ui::draw::TextDecorations;
+
 use crate::{
     config::view::Language,
     disk::msg::DiskEvent,
@@ -24,7 +26,10 @@ use crate::{
         Servers,
         msg::{Kind, Question},
     },
-    texts::{msg::TextsMsg, view::Text},
+    texts::{
+        msg::TextsMsg,
+        view::{Decor, Text},
+    },
     world::{ServerReply, ServerSignal, World},
 };
 
@@ -157,6 +162,8 @@ pub enum WitnessMsg {
     },
     /// Слать `Circle` - на конец записи.
     CircleOnWritten,
+    /// Оформить текст.
+    Decor(PathBuf, Box<TextDecorations>),
     /// Свой сервер.
     Serve,
     Signal,
@@ -190,6 +197,7 @@ pub struct Witness {
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
+    paints: Tracked<Paints>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
@@ -214,6 +222,7 @@ struct Tree;
 struct Line;
 struct Drawer;
 struct Screen;
+struct Paints(TextDecorations);
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
@@ -258,6 +267,7 @@ feeds! { Witness {
         Area(SCREEN),
         Place(PlaceId { area: SCREEN, by: SCREEN }),
     }
+    paints: Paints[path: PathBuf] => { Decor((Part::Witness, path)) }
 } }
 
 impl View<Note> for NoteView {
@@ -302,6 +312,12 @@ impl View<Area> for Screen {
 impl View<Place> for Screen {
     fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
         Rect::new(700.0, 200.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Decor> for Paints {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+        self.0.clone()
     }
 }
 
@@ -406,6 +422,7 @@ impl Component for Witness {
             WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
             WitnessMsg::Line => _ = self.line.insert((), Line, cx),
             WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
+            WitnessMsg::Decor(path, decor) => _ = self.paints.insert(path, Paints(*decor), cx),
             WitnessMsg::Circle => {
                 cx.to(WitnessMsg::Nothing);
                 cx.to(WitnessMsg::Nothing);

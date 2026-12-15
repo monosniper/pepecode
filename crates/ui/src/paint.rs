@@ -53,8 +53,8 @@ pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_he
 pub(crate) use glyphs::Font;
 use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
 pub use kit::{
-    Area, BarButton, Canvas, ChipLook, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input,
-    PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Area, BarButton, Canvas, ChipLook, Elevation, EmptyItem, FieldSpot, FindButton, Hits, Icon,
+    Input, PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;
@@ -387,18 +387,13 @@ pub struct Painter {
     document: viewers::markdown::Document,
     /// Нарисованная область картинки.
     scaled: viewers::image::Scaled,
-    /// Маски теней по их ключу.
-    shadows: Vec<(ShadowKey, kit::ShadowMask)>,
+    shadows: kit::Shadows,
     /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
     /// оформленных докблоков.
     links: Vec<Link>,
     /// Подписи сочетаний действий из раскладки приложения.
     keys: crate::keys::Labels,
 }
-
-/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
-/// ли тема.
-type ShadowKey = ((u32, usize, u32), kit::Elevation, f32, bool);
 
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
@@ -455,7 +450,7 @@ impl Painter {
             fields: Vec::new(),
             document: viewers::markdown::Document::default(),
             scaled: viewers::image::Scaled::default(),
-            shadows: Vec::new(),
+            shadows: Default::default(),
         }
     }
 
@@ -732,6 +727,24 @@ pub(super) mod tests {
         assert_eq!(color("/p/b", true), Some(theme.warning));
         assert_eq!(color("/p/c.php", false), None);
         assert_eq!(color("/p/a/x", true), None);
+    }
+
+    #[test]
+    fn decorations_of_two_owners_are_drawn_together() {
+        let found = TextDecorations {
+            marks: Arc::new(vec![(1, 2, 3)]),
+            link: Some((0, 1, 2)),
+            ..Default::default()
+        };
+        let changed = TextDecorations {
+            changed: Arc::new(vec![4]),
+            link: Some((9, 9, 9)),
+            ..Default::default()
+        };
+        let both = found.clone().or(&changed);
+        assert_eq!((both.marks.len(), both.changed.len()), (1, 1));
+        assert_eq!(both.link, found.link);
+        assert!(both != found && both == both.clone());
     }
 
     #[test]

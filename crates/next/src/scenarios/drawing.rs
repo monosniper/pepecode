@@ -9,16 +9,23 @@ use pepe_lib::editor::{
     scroll::{BAR_FADE, BAR_HOLD},
 };
 use pepe_ui::{
-    draw::TextDecorations,
+    draw::{Item, TextDecorations},
     paint::{Area, Canvas, Heading, Layout, Painter, PaneSplit, layout},
     picture::Picture,
     theme::Theme,
 };
 
-use super::harness::{HEIGHT, Harness, WIDTH, both, window};
+use super::{
+    harness::{HEIGHT, Harness, WIDTH, both, window},
+    probes::WitnessMsg,
+};
 use crate::{
-    exec::{place_of, view::WindowView},
+    exec::{
+        At, Part, place_of,
+        view::{Point, WindowView},
+    },
     layout::msg::LayoutMsg,
+    search::msg::SearchMsg,
     texts::view::Viewport,
 };
 
@@ -34,6 +41,7 @@ fn long() -> String {
 fn sized(scale: f64) -> WindowView {
     WindowView {
         scale,
+        maximized: scale == 1.5,
         ..window(SIZE.0 as f64, SIZE.1 as f64)
     }
 }
@@ -96,7 +104,7 @@ fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32)
         checkout: true,
     };
     canvas(own.title, &mut |canvas| {
-        painter.title(canvas, scale, heading, false)
+        painter.title(canvas, scale, heading, scale == 1.5)
     });
     let all = Area {
         left: 0,
@@ -191,14 +199,15 @@ fn glide_is_drawn_between_its_ends() {
 
 #[test]
 fn caret_blinks_only_in_a_focused_window() {
-    both(&[("a.txt", "a\n")], |h| {
+    both(&[("a.txt", &long())], |h| {
         h.exec.window(sized(1.0));
         h.open("a.txt", false);
+        h.click(&h.text_area("a.txt"), 6, 0);
         h.wait(3000);
         let frames = h.exec.frames();
         let shown = frame(h);
         h.wait(3000);
-        assert_eq!(h.exec.frames() - frames, 0, "без фокуса кадров нет");
+        assert_eq!(h.exec.frames(), frames, "без фокуса кадров нет");
         assert_eq!(h.exec.sleep_until(), None);
         assert!(frame(h) == shown);
 
@@ -215,7 +224,7 @@ fn caret_blinks_only_in_a_focused_window() {
         assert!(frame(h) != shown, "погас");
         h.pass(BLINK);
         assert!(frame(h) == shown, "виден");
-        assert_eq!(h.exec.frames() - frames, 2, "по кадру на смену фазы");
+        assert_eq!(h.exec.frames(), frames + 2, "по кадру на смену фазы");
         // Набор начинает мигание заново.
         h.pass(BLINK * 3 / 2);
         h.key("Right");
@@ -224,6 +233,151 @@ fn caret_blinks_only_in_a_focused_window() {
         assert!(frame(h) == moved);
         h.pass(Duration::from_millis(1));
         assert!(frame(h) != moved);
+        // Пока текст едет, курсор виден; мигает он с остановки.
+        let at = h.at(&h.text_area("a.txt"), 0, 0);
+        h.wheel(at, 1.0);
+        let end = h
+            .see::<Viewport>(&h.path("a.txt"))
+            .unwrap()
+            .glide
+            .unwrap()
+            .end();
+        let left = end - h.exec.now();
+        h.pass(left + BLINK - Duration::from_millis(1));
+        assert_eq!(carets(h, "a.txt"), [1]);
+        h.pass(Duration::from_millis(1));
+        assert_eq!(carets(h, "a.txt"), [0]);
+    });
+}
+
+/// Сколько курсоров в каждом нарисованном месте текста.
+fn carets(h: &Harness, name: &str) -> Vec<usize> {
+    let caret = |item: &&Item| {
+        let cursor = Theme::DARK.cursor;
+
+        matches!(item, Item::Fill { edges, color, .. }
+            if *color == cursor && edges.0 > 0.0 && edges.1 - edges.0 <= 2.0)
+    };
+    let area = h.text_area(name);
+    let lists = h.exec.drawn(&area);
+
+    lists
+        .map(|list| list.items().iter().filter(caret).count())
+        .collect()
+}
+
+/// Отметки и ползунок - только у вкладки с клавишами; курсор - там, где набирают.
+#[test]
+fn caret_and_bar_are_only_where_the_keys_are() {
+    both(&[("a.txt", &long()), ("b.txt", &long())], |h| {
+        let bars = |h: &Harness, name: &str| -> Vec<bool> {
+            let pill = |item: &Item| matches!(item, Item::Pill { .. });
+            let area = h.text_area(name);
+            let lists = h.exec.drawn(&area);
+
+            lists.map(|list| list.items().iter().any(pill)).collect()
+        };
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        for name in ["a.txt", "b.txt"] {
+            h.wheel(h.at(&h.text_area(name), 2, 2), -1.0);
+            h.wheel(h.at(&h.text_area(name), 2, 2), 1.0);
+        }
+        assert_eq!((carets(h, "a.txt"), carets(h, "b.txt")), (vec![0], vec![1]));
+        assert_eq!(
+            (bars(h, "a.txt"), bars(h, "b.txt")),
+            (vec![false], vec![true])
+        );
+        h.click(&h.text_area("a.txt"), 2, 0);
+        assert_eq!((carets(h, "a.txt"), carets(h, "b.txt")), (vec![1], vec![0]));
+
+        h.exec.send(SearchMsg::Peek(h.path("a.txt")));
+        h.settle();
+        assert_eq!(carets(h, "a.txt"), [0, 0], "клавиши у окошка");
+        let at = h.at(&h.text_area("a.txt"), 2, 0);
+        h.click(&h.text_area("a.txt"), 2, 0);
+        h.wheel(at, 1.0);
+        let mut drawn = carets(h, "a.txt");
+        drawn.sort();
+        assert_eq!(drawn, [0, 1], "в предпросмотре");
+        assert_eq!(bars(h, "a.txt"), [false, false]);
+    });
+}
+
+/// Оформление рисуется, чьё бы оно ни было, и перерисовывается, сменившись.
+#[test]
+fn published_decor_is_drawn() {
+    both(&[("a.txt", &long())], |h| {
+        h.open("a.txt", false);
+        let path = h.path("a.txt");
+        let plain = frame(h);
+        let decor = TextDecorations {
+            changed: vec![1].into(),
+            ..TextDecorations::default()
+        };
+        h.exec.send(WitnessMsg::Decor(path.clone(), decor.into()));
+        let filled = |h: &Harness| {
+            let list = h.exec.drawn(&h.text_area("a.txt")).next().unwrap();
+            let changed = Theme::DARK.changed;
+            let fill = |it: &&Item| matches!(it, Item::Fill { color, .. } if *color == changed);
+
+            list.items().iter().filter(fill).count()
+        };
+        assert_eq!(filled(h), 1);
+        assert!(frame(h) != plain);
+        h.exec
+            .send(WitnessMsg::Decor(path, TextDecorations::default().into()));
+        assert!(frame(h) == plain);
+    });
+}
+
+/// Длинная строка левой панели не выходит ни за свой лист, ни за верх и низ области.
+#[test]
+fn text_stays_within_its_place() {
+    let text = "ш".repeat(400);
+    both(
+        &[("a.txt", &vec![text; 80].join("\n")), ("b.txt", "")],
+        |h| {
+            h.exec.window(sized(1.0));
+            h.open("a.txt", false);
+            h.open("b.txt", true);
+            let at = h.at(&h.text_area("a.txt"), 2, 2);
+            h.wheel(at, 1.0);
+            h.wait(40);
+            let drawn = frame(h);
+            let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap().area();
+            let chrome = Theme::DARK.chrome;
+            let right = place.left + place.width;
+            for y in place.top..place.top + place.height {
+                assert_eq!(drawn[y * SIZE.0 + right], chrome, "строка {y}");
+            }
+            let background = Theme::DARK.background;
+            for x in place.left..right {
+                assert_eq!(
+                    drawn[(place.top - 1) * SIZE.0 + x],
+                    background,
+                    "столбец {x}"
+                );
+                assert_eq!(drawn[(place.top + place.height) * SIZE.0 + x], chrome);
+            }
+        },
+    );
+}
+
+/// Раскладка упала и поднялась: значок второй раз не прочтут, он остаётся.
+#[test]
+fn favicon_outlives_the_fall_of_the_layout() {
+    both(&[("a.txt", "a\n")], |h| {
+        h.exec.window(sized(1.0));
+        h.open("a.txt", false);
+        let plain = frame(h);
+        h.exec.send(LayoutMsg::Favicon(picture()));
+        let before = frame(h);
+        assert!(before != plain);
+        h.panic_at(Part::Layout, At::Under, 0);
+        h.exec.pointer(Point { x: 300.0, y: 19.0 });
+        h.assert_fell();
+        assert!(frame(h) == before);
     });
 }
 
@@ -246,7 +400,7 @@ fn bar_shows_after_the_scroll_and_fades() {
         assert!(half != full && half != gone && gone != full);
         let frames = h.exec.frames();
         h.pass(BAR_HOLD * 3);
-        assert_eq!(h.exec.frames() - frames, 0);
+        assert_eq!(h.exec.frames(), frames);
     });
 }
 
@@ -272,6 +426,19 @@ fn text_is_laid_anew_for_another_scale_and_code_size() {
         h.configure(|settings| settings.code_size = Some(26.0));
         assert_eq!(grid(h).line, 2 * plain.line);
         assert_eq!(place_of(&h.exec, &area), Some(place), "интерфейс прежний");
+
+        let rows = |h: &Harness| {
+            let rows = &h.see::<Viewport>(&path).unwrap().rows;
+
+            rows.iter().filter(|row| row.line == 3).count()
+        };
+        h.configure(|settings| settings.wrap = true);
+        let wide = rows(h);
+        h.configure(|settings| {
+            settings.wrap = true;
+            settings.code_size = Some(26.0);
+        });
+        assert!(rows(h) > wide, "символ шире - рядов больше");
     });
 }
 

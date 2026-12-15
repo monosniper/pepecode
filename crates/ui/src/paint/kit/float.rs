@@ -6,7 +6,7 @@ use crate::paint::{FILL_ACTIVE, FILL_HOVER, Painter, Rect, size};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Elevation {
+pub enum Elevation {
     /// Меню, списки у курсора, подсказка, поиск по файлу (`shadow-e1`, `radius-lg`).
     Low,
     /// Окна поиска (`shadow-e2`, `radius-xl`).
@@ -95,10 +95,60 @@ fn luma(color: u32) -> u32 {
     (channel(16) * 54 + channel(8) * 183 + channel(0) * 19) >> 8
 }
 
+/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
+/// ли тема.
+type ShadowKey = ((u32, usize, u32), Elevation, f32, bool);
+
+/// Маски теней по их ключу.
+#[derive(Default)]
+pub(crate) struct Shadows(Vec<(ShadowKey, ShadowMask)>);
+
+impl Shadows {
+    /// Тень возвышения `lift` под поверхностью `rect`.
+    pub(crate) fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (rect, lift): (Rect, Elevation),
+        dark: bool,
+    ) {
+        let radius = lift.radius_of(rect, scale);
+        let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
+        let key = (
+            (rect.width.to_bits(), rect.height, fraction.to_bits()),
+            lift,
+            scale,
+            dark,
+        );
+        let at = match self.0.iter().position(|(known, _)| *known == key) {
+            Some(at) => at,
+            None => {
+                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
+                    (drop * scale, blur * scale, if dark { deep } else { light })
+                });
+                let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
+                let mask = ShadowMask::new(shape, &shadows);
+                if self.0.len() >= SHADOWS {
+                    self.0.remove(0);
+                }
+                self.0.push((key, mask));
+                self.0.len() - 1
+            }
+        };
+        let color = if dark { 0 } else { LIGHT_SHADOW };
+        self.0[at].1.apply(canvas, color, (x as i32, rect.top));
+    }
+}
+
+/// Тёмная ли тема с фоном `background`: по его яркости.
+pub(crate) fn dark(background: u32) -> bool {
+    luma(background) < 128
+}
+
 impl Painter {
     /// Тёмная ли тема: по яркости фона.
     pub(in crate::paint) fn dark(&self) -> bool {
-        luma(self.theme.background) < 128
+        dark(self.theme.background)
     }
 
     /// Подложка поверх поднятой поверхности: `text` долей `alpha`.
@@ -169,33 +219,7 @@ impl Painter {
         lift: Elevation,
     ) {
         let dark = self.dark();
-        let radius = lift.radius_of(rect, scale);
-        let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
-        let key = (
-            (rect.width.to_bits(), rect.height, fraction.to_bits()),
-            lift,
-            scale,
-            dark,
-        );
-        let at = match self.shadows.iter().position(|(known, _)| *known == key) {
-            Some(at) => at,
-            None => {
-                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
-                    (drop * scale, blur * scale, if dark { deep } else { light })
-                });
-                let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
-                let mask = ShadowMask::new(shape, &shadows);
-                if self.shadows.len() >= SHADOWS {
-                    self.shadows.remove(0);
-                }
-                self.shadows.push((key, mask));
-                self.shadows.len() - 1
-            }
-        };
-        let color = if dark { 0 } else { LIGHT_SHADOW };
-        self.shadows[at]
-            .1
-            .apply(canvas, color, (x as i32, rect.top));
+        self.shadows.draw(canvas, scale, (rect, lift), dark);
     }
 
     /// Подложка открытого окошка `rect`: весь холст в карте кадра - `outside`, вокруг окошка
