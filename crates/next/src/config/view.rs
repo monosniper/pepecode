@@ -1,30 +1,40 @@
 //! Включённые языки и правило "в каком языке путь".
 
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, path::Path, sync::Arc};
+
+use pepe_ui::draw::Look;
 
 use crate::exec::{Key, One};
 pub use crate::world::Language;
 
+/// Номера включённых модулей языков.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LanguagesView(BTreeSet<Language>);
+pub struct LanguagesView(BTreeSet<usize>);
 
 impl LanguagesView {
     pub(super) fn of_modules(on: impl IntoIterator<Item = Language>) -> Self {
-        LanguagesView(on.into_iter().collect())
+        LanguagesView(on.into_iter().map(Language::module).collect())
+    }
+
+    /// Модули по номерам: включён ли каждый.
+    pub(super) fn of_settings(on: &[bool]) -> Self {
+        let known = on.iter().enumerate();
+
+        LanguagesView(known.filter_map(|(at, &on)| on.then_some(at)).collect())
     }
 
     /// Те же модули, а `language` - наоборот.
     pub(super) fn flipped(&self, language: Language) -> Self {
         let mut on = self.0.clone();
-        if !on.remove(&language) {
-            on.insert(language);
+        if !on.remove(&language.module()) {
+            on.insert(language.module());
         }
 
         LanguagesView(on)
     }
 
     pub fn has(&self, language: Language) -> bool {
-        self.0.contains(&language)
+        self.0.contains(&language.module())
     }
 
     /// Язык файла `path`; модуль выключен - языка нет.
@@ -32,6 +42,24 @@ impl LanguagesView {
     pub fn of(&self, path: &Path) -> Option<Language> {
         Language::of(path).filter(|&language| self.has(language))
     }
+}
+
+/// Вид интерфейса: цвета, размеры с масштабом окна, подписи клавиш.
+pub struct Style;
+
+impl Key for Style {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = Arc<Look>;
+}
+
+/// Переносятся ли строки текстов по ширине.
+pub struct Wraps;
+
+impl Key for Wraps {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = bool;
 }
 
 pub struct Languages;

@@ -1,9 +1,6 @@
 //! Ключи исполнителя и семейства многих публикующих: области, места, стоящие вопросы.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{path::PathBuf, time::Instant};
 
 use super::{
     Part,
@@ -11,6 +8,7 @@ use super::{
     key::{ByExec, Key, Many, Owned},
 };
 pub use crate::list::AreaId;
+use crate::widget::scroll::Glide;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
@@ -45,11 +43,33 @@ impl Rect {
             && (self.y..self.y + self.height).contains(&at.y)
     }
 
+    /// Область списка рисования: целые точки. Половина точки - вверх, как у рядов текста: их сдвиг
+    /// округлён вниз, и окошко у строки едет вместе с ней.
+    pub fn area(&self) -> pepe_ui::draw::Area {
+        let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
+
+        pepe_ui::draw::Area {
+            left: whole(self.x),
+            top: whole(self.y),
+            width: whole(self.width),
+            height: whole(self.height),
+        }
+    }
+
     /// Прямоугольник `width` на `height` посередине этого.
     pub fn middle(&self, width: f64, height: f64) -> Rect {
         let (x, y) = ((self.width - width) / 2.0, (self.height - height) / 2.0);
 
         Rect::new(self.x + x, self.y + y, width, height)
+    }
+}
+
+impl From<pepe_ui::draw::Area> for Rect {
+    fn from(area: pepe_ui::draw::Area) -> Self {
+        let [x, y, width, height] =
+            [area.left, area.top, area.width, area.height].map(|side| side as f64);
+
+        Rect::new(x, y, width, height)
     }
 }
 
@@ -103,6 +123,8 @@ pub enum AreaKind {
         passes: bool,
     },
     Tip,
+    /// Рисуется поверх обычных областей и под остальными, ввода не берёт: рама.
+    Cover,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,27 +175,11 @@ impl Key for Area {
     type Value = AreaView;
 }
 
-/// Доезд: убывающая добавка к месту.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glide {
-    pub shift: f64,
-    pub start: Instant,
-}
-
-impl Glide {
-    const SPAN: Duration = Duration::from_millis(160);
-
-    pub fn end(&self) -> Instant {
-        self.start + Self::SPAN
-    }
-
-    /// Добавка в `now`; после конца - ноль.
-    pub fn left(&self, now: Instant) -> f64 {
-        let part = now.saturating_duration_since(self.start).as_secs_f64();
-        let left = 1.0 - (part / Self::SPAN.as_secs_f64()).min(1.0);
-
-        self.shift * left * left
-    }
+/// Доезд текста, с которым едет место, в точках.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Slide {
+    pub across: Option<Glide>,
+    pub down: Option<Glide>,
 }
 
 /// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
@@ -197,16 +203,20 @@ pub struct PlaceView {
     pub rect: Rect,
     /// Место поверх остальных мест той же области.
     pub over: bool,
-    /// Едет вместе с текстом, в точках по вертикали.
-    pub slide: Option<Glide>,
+    /// Едет вместе с текстом.
+    pub slide: Slide,
 }
 
 impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
-        let y = self.rect.y + self.slide.map_or(0.0, |slide| slide.left(now));
+        let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now));
 
-        Rect { y, ..self.rect }
+        Rect {
+            x: self.rect.x + left(self.slide.across),
+            y: self.rect.y + left(self.slide.down),
+            ..self.rect
+        }
     }
 }
 
@@ -275,6 +285,10 @@ impl Key for Standing {
 pub struct WindowView {
     pub width: f64,
     pub height: f64,
+    /// Масштаб окна от системы.
+    pub scale: f64,
+    pub maximized: bool,
+    pub focused: bool,
 }
 
 pub struct Window;

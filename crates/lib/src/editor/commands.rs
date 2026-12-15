@@ -3,7 +3,7 @@
 
 /// Сдвиг области просмотра размером `size` с началом `left`, после которого отрезок
 /// от `start` до `end` виден целиком; отрезок длиннее области виден с начала.
-pub(crate) fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
+pub fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
     if start < left {
         start - left
     } else if end > left + size {
@@ -15,14 +15,14 @@ pub(crate) fn reveal(start: f64, end: f64, left: f64, size: f64) -> f64 {
 
 /// Сдвиг области просмотра на `columns` символов от левого края `left` с остановкой на краях:
 /// слева - начало строк, справа - `room`. Область, уже стоящая правее `room`, назад не дёргается.
-pub(crate) fn slide(columns: f64, left: f64, room: f64) -> f64 {
+pub fn slide(columns: f64, left: f64, room: f64) -> f64 {
     (left + columns).clamp(0.0, room.max(left)) - left
 }
 
 /// Сдвиг области просмотра из `rows` строк с верхом `top`: на `glide` строк, но не дальше
 /// границ файла (последняя строка - `last`), и ещё настолько, чтобы строка `line` была видна
 /// целиком.
-pub(crate) fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
+pub fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f64) -> f64 {
     let target = (top + glide).clamp(0.0, last);
     let reveal = if line < target {
         line - target
@@ -37,7 +37,7 @@ pub(crate) fn follow_cursor(line: f64, top: f64, last: f64, rows: f64, glide: f6
 /// Скорость автопрокрутки в строках или символах в секунду для указателя в точке `at` оси, вдоль
 /// которой текст занимает отрезок от `from` до `to`, при строке или символе размером `unit`:
 /// ноль внутри текста, за краем растёт с расстоянием до него.
-pub(crate) fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
+pub fn drag_speed(at: f64, from: f64, to: f64, unit: f64) -> f64 {
     let over = if at < from {
         at - from
     } else {

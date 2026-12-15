@@ -15,9 +15,10 @@ use pepe_ui::text::{Text as Label, t};
 
 use crate::{
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, KeyRef, Part, Reader, Tracked, View, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
+        View, feeds,
         input::Input,
-        view::{AreaId, Project, Standing, StandingView},
+        view::{AreaId, Project, Standing, StandingView, Window},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
     texts::{
@@ -72,6 +73,8 @@ pub struct Disk {
     unread: HashMap<PathBuf, DiskStamp>,
     /// Срок полной сверки.
     sweep: Option<Instant>,
+    /// Клавиши были у окна.
+    focused: bool,
 }
 
 feeds! { Disk {
@@ -234,6 +237,10 @@ impl Disk {
             paths: Vec::new(),
             all: true,
         });
+        self.check_all(cx);
+    }
+
+    fn check_all(&mut self, cx: &mut Cx<Self>) {
         for path in cx.ids::<Text>() {
             self.check(path, cx);
         }
@@ -451,7 +458,7 @@ impl Disk {
 
 impl Component for Disk {
     const PART: Part = Part::Disk;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Text];
+    const WATCHES: &'static [Family] = &[Family::Window, Family::Project, Family::Text];
     type Msg = DiskMsg;
     type Event = DiskEvent;
 
@@ -499,6 +506,13 @@ impl Component for Disk {
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
+            KeyRef::Window(()) => {
+                let focused = cx.see::<Window>(&()).is_some_and(|window| window.focused);
+                let was = std::mem::replace(&mut self.focused, focused);
+                if focused && !was {
+                    self.check_all(cx);
+                }
+            }
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
                 if self.watch.as_ref().map(|(root, _)| root) != root {
@@ -558,10 +572,10 @@ impl Component for Disk {
         }
     }
 
-    fn next_deadline(&self, _: Instant) -> Option<Due> {
+    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
         self.sweep.map(|at| Due {
             at,
-            frames: false,
+            frames: Frames::No,
             why: SWEEP_DEADLINE,
         })
     }
@@ -579,6 +593,7 @@ impl Component for Disk {
             asked: std::mem::take(&mut self.asked),
             own: std::mem::take(&mut self.own),
             sweep: Some(cx.now),
+            focused: self.focused,
             ..Disk::default()
         };
         self.forget_taking(cx);

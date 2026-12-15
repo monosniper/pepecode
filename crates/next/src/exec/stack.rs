@@ -71,11 +71,12 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
     };
     let menu = view.keys.is_some_and(|keys| keys.context == Context::Menu);
     match view.kind {
-        AreaKind::Frame => 5,
-        AreaKind::Tip => 4,
-        AreaKind::Overlay { .. } if menu => 2,
-        AreaKind::Overlay { .. } => 3,
-        AreaKind::Line => 1,
+        AreaKind::Frame => 6,
+        AreaKind::Tip => 5,
+        AreaKind::Overlay { .. } if menu => 3,
+        AreaKind::Overlay { .. } => 4,
+        AreaKind::Line => 2,
+        AreaKind::Cover => 1,
         AreaKind::Pane => 0,
     }
 }

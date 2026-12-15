@@ -12,19 +12,27 @@ use super::{
     view::{AreaId, AreaRef, Point, Rect, StandingId},
     work::{Answer, Asked, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp},
 };
-use crate::world::{Fonts, World};
+use crate::world::World;
+use pepe_ui::draw::{Display, Fonts, Look};
 
 /// Срок владельца.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Due {
     pub at: Instant,
-    /// До срока что-то едет: нужны кадры.
-    pub frames: bool,
+    pub frames: Frames,
     pub why: &'static str,
 }
 
-/// Список рисования: что и где.
-pub type Display = Vec<(Rect, String)>;
+/// Кадры, которых хочет срок.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Frames {
+    /// К сроку нужна доставка `deadline`.
+    No,
+    /// Один кадр в срок: нарисованное к нему сменится само.
+    Once,
+    /// Кадры всё время до срока и один после: нарисованное едет.
+    Until,
+}
 
 pub trait Component: Publishes + Sized + 'static {
     const PART: Part;
@@ -48,10 +56,21 @@ pub trait Component: Publishes + Sized + 'static {
         Under::default()
     }
 
-    /// Нарисованное области в месте `rect`; у области с несколькими местами - по разу на каждое.
-    fn paint(&self, _area: &AreaId, _rect: Rect, _now: Instant, _seen: &Seen, _out: &mut Display) {}
+    /// Нарисованное области в месте `rect` окна; у области с несколькими местами - по разу на
+    /// каждое. Обрезает по `rect` сам владелец: тень окошка выходит за его место.
+    fn paint(
+        &self,
+        _area: &AreaId,
+        _rect: Rect,
+        _now: Instant,
+        _look: &Look,
+        _seen: &Seen,
+        _out: &mut Display,
+    ) {
+    }
 
-    fn next_deadline(&self, _now: Instant) -> Option<Due> {
+    /// Ближайший срок; кадры до срока важнее ближнего срока без них.
+    fn next_deadline(&self, _now: Instant, _seen: &Seen) -> Option<Due> {
         None
     }
 
@@ -199,6 +218,11 @@ impl<'a, C: Component> Cx<'a, C> {
 
     pub fn fonts(&self) -> &'a Fonts {
         self.seen.fonts()
+    }
+
+    /// Цвета, размеры и подписи клавиш.
+    pub fn look(&self) -> &'a Look {
+        self.seen.look()
     }
 
     pub fn to(&mut self, msg: impl Into<Msg>) {
@@ -428,12 +452,12 @@ macro_rules! declare {
                 out: &mut Display,
             ) {
                 match area.part {
-                    $($(#[$on])? Part::$name => self.$field.paint(&area.area, rect, now, seen, out),)+
+                    $($(#[$on])? Part::$name => self.$field.paint(&area.area, rect, now, seen.look(), seen, out),)+
                 }
             }
 
-            pub(super) fn next_deadline(&self, part: Part, now: Instant) -> Option<Due> {
-                match part { $($(#[$on])? Part::$name => self.$field.next_deadline(now),)+ }
+            pub(super) fn next_deadline(&self, part: Part, now: Instant, seen: &Seen) -> Option<Due> {
+                match part { $($(#[$on])? Part::$name => self.$field.next_deadline(now, seen),)+ }
             }
 
             pub(super) fn view(
@@ -465,6 +489,10 @@ impl Parts {
     /// Вкладки: файл и открытие, за которым вкладка следует.
     pub(super) fn tabs(&self) -> Vec<(std::path::PathBuf, u64)> {
         self.panes.opened()
+    }
+
+    pub(super) fn rows(&self) -> [Vec<std::path::PathBuf>; 2] {
+        self.panes.rows()
     }
 }
 

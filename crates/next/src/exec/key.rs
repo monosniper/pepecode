@@ -6,7 +6,8 @@ use super::{
     Component, Part, fuse,
     view::{AreaRef, FIRST, Place, PlaceId, PlaceView},
 };
-use crate::world::Fonts;
+use crate::list::Style;
+use pepe_ui::draw::{Fonts, Look, USUAL};
 
 /// Семейство публикует один компонент `C`.
 pub struct One<C>(PhantomData<fn(C)>);
@@ -233,6 +234,11 @@ impl<'a> Seen<'a> {
         self.fonts
     }
 
+    /// Цвета, размеры и подписи клавиш.
+    pub fn look(&self) -> &'a Look {
+        self.see::<Style>(&()).map_or(&USUAL, |look| look)
+    }
+
     /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
     pub fn place(&self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
         fuse::tick();
@@ -292,5 +298,10 @@ impl<'a> Reader<'a> {
 
     pub fn fonts(&self) -> &'a Fonts {
         self.seen.fonts
+    }
+
+    /// Цвета, размеры и подписи клавиш.
+    pub fn look(&mut self) -> &'a Look {
+        self.see::<Style>(&()).map_or(&USUAL, |look| look)
     }
 }

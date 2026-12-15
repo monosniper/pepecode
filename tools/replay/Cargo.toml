@@ -5,6 +5,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+pepe-ui = { path = "../../crates/ui", features = ["drawn"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 
 [[bin]]

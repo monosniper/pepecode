@@ -21,7 +21,7 @@ use std::{
 };
 
 pub use ask::{AskId, Asker, Reply, Service};
-pub use component::{Action, Component, Cx, Display, Due, Event, ExecEvent, Msg, Never, Part};
+pub use component::{Action, Component, Cx, Due, Event, ExecEvent, Frames, Msg, Never, Part};
 pub use key::{Family, Key, KeyRef, Many, One, Permits, Published, Reader, Seen, Stored, Value};
 pub(crate) use tracked::feeds;
 pub use tracked::{Publishes, Tracked, Unit, View};
@@ -29,6 +29,7 @@ pub use tracked::{Publishes, Tracked, Unit, View};
 use crate::world::World;
 use component::{Delivery, Out, Parts, Step, Torn};
 use input::{Cursor, Input, Pointing, Under};
+use pepe_ui::draw::{Display, FontBase, Fonts, Raster};
 use stack::StackState;
 use view::{AreaRef, Point, Rect, WindowView};
 use work::{Arrival, Finished, Taken, WorkOp, Works};
@@ -81,11 +82,12 @@ pub struct Counts {
     pub deliveries: BTreeMap<Part, usize>,
     /// Ввод в области по порядку.
     pub inputs: Vec<(AreaRef, Input)>,
-    pub frames: usize,
 }
 
 pub struct Exec {
     world: Arc<dyn World>,
+    fonts: Fonts,
+    raster: Raster,
     parts: Parts,
     published: Published,
     readers: publish::Readers,
@@ -107,7 +109,10 @@ pub struct Exec {
     painted: Option<u64>,
     /// В прошлом такте что-то ехало.
     was_gliding: bool,
+    /// Когда нарисованное сменится само.
+    frame_at: Option<Instant>,
     frame: Vec<(AreaRef, Display)>,
+    frames: usize,
     #[cfg(test)]
     pub counts: Counts,
     /// Порядок получателей обратный.
@@ -116,19 +121,17 @@ pub struct Exec {
 
 /// Запуск и внешние события.
 impl Exec {
-    pub fn new(world: Arc<dyn World>, root: PathBuf, size: (f64, f64), reversed: bool) -> Self {
+    pub fn new(world: Arc<dyn World>, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         let (sender, arrivals) = mpsc::channel();
         let now = world.now();
-        let (width, height) = size;
         let mut published = Published::new();
-        published.put(
-            &KeyRef::Window(()),
-            Some(Value::Window(WindowView { width, height })),
-        );
+        published.put(&KeyRef::Window(()), Some(Value::Window(window)));
         published.put(&KeyRef::Project(()), Some(Value::Project(root)));
 
         Exec {
             world,
+            fonts: Fonts::new(),
+            raster: Raster::default(),
             parts: Parts::default(),
             published,
             readers: Default::default(),
@@ -144,7 +147,9 @@ impl Exec {
             exiting: false,
             painted: None,
             was_gliding: false,
+            frame_at: None,
             frame: Vec::new(),
+            frames: 0,
             #[cfg(test)]
             counts: Counts::default(),
             reversed,
@@ -163,13 +168,18 @@ impl Exec {
         self.finish();
     }
 
-    pub fn resize(&mut self, width: f64, height: f64) {
+    /// Окно другое: размер, масштаб, развёрнутость, фокус.
+    pub fn window(&mut self, window: WindowView) {
         self.begin();
-        let window = (
-            KeyRef::Window(()),
-            Value::Window(WindowView { width, height }),
-        );
-        self.publish([], vec![window]);
+        self.publish([], vec![(KeyRef::Window(()), Value::Window(window))]);
+        self.finish();
+    }
+
+    /// Пришли шрифты системы.
+    pub fn system_fonts(&mut self, base: &FontBase) {
+        self.begin();
+        self.fonts.system(base);
+        self.painted = None;
         self.finish();
     }
 
@@ -233,12 +243,33 @@ impl Exec {
         let now = self.now;
         loop {
             let due = Part::ALL.iter().filter_map(|&part| self.due(part));
-            let next = due.map(|due| if due.frames { now } else { due.at }).min();
+            let next = due
+                .map(|due| match due.frames {
+                    Frames::Until => now,
+                    Frames::Once | Frames::No => due.at,
+                })
+                .min();
             if self.stack.is_empty() {
                 return next;
             }
             self.finish();
         }
+    }
+
+    /// Упал код вне компонентов: правки - в каталог восстановления, череда паник - выход.
+    pub fn stumbled(&mut self) {
+        self.begin();
+        self.rescue();
+        if self.panicked() >= PANICS {
+            self.give_up();
+        }
+    }
+
+    /// Окна больше нет: правки - в каталог восстановления, выход.
+    pub fn abandon(&mut self) {
+        self.begin();
+        self.rescue();
+        self.give_up();
     }
 
     /// Работы, которые полосы готовы отдать.
@@ -256,7 +287,7 @@ impl Exec {
     pub fn seen(&self) -> Seen<'_> {
         Seen {
             published: &self.published,
-            fonts: self.world.fonts(),
+            fonts: &self.fonts,
         }
     }
 
@@ -267,6 +298,37 @@ impl Exec {
         self.frame.iter().filter(of).map(|(_, list)| list)
     }
 
+    /// Нарисованное по порядку, снизу вверх.
+    pub fn frame(&self) -> impl Iterator<Item = &Display> {
+        self.frame.iter().map(|(_, list)| list)
+    }
+
+    /// Сколько кадров нарисовано.
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Едет ли что-то: нужен кадр за кадром.
+    pub fn moving(&self) -> bool {
+        self.was_gliding
+    }
+
+    /// Время последнего такта.
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// Кадр - в точки 0x00RRGGBB окна `size`.
+    pub fn raster(&mut self, pixels: &mut [u32], size: (usize, usize)) {
+        let seen = Seen {
+            published: &self.published,
+            fonts: &self.fonts,
+        };
+        for (_, list) in &self.frame {
+            (self.raster).draw(list, (seen.look(), &self.fonts), pixels, size);
+        }
+    }
+
     pub fn cursor(&self) -> Cursor {
         self.pointing.cursor
     }
@@ -274,6 +336,11 @@ impl Exec {
     /// Окно закрыто: просили выйти или череда паник, и начатые записи кончились.
     pub fn closed(&self) -> bool {
         (self.leaving || self.exiting) && !self.works.keeping()
+    }
+
+    /// Выход - из-за череды паник.
+    pub fn crashed(&self) -> bool {
+        self.exiting
     }
 
     /// Берёт ли исполнитель ввод.
@@ -293,13 +360,17 @@ impl Exec {
         loop {
             self.run();
             self.hover();
-            let gliding = Part::ALL
+            let dues: Vec<Due> = Part::ALL
                 .iter()
                 .filter_map(|&part| self.due(part))
-                .any(|due| due.frames);
+                .collect();
+            let gliding = dues.iter().any(|due| due.frames == Frames::Until);
             // Первый такт после доезда показывает конечное место.
             let moved = std::mem::replace(&mut self.was_gliding, gliding) || gliding;
-            if moved || self.painted != Some(self.published.last()) {
+            let once = dues.iter().filter(|due| due.frames == Frames::Once);
+            let next = once.map(|due| due.at).min();
+            let came = std::mem::replace(&mut self.frame_at, next).is_some_and(|at| at <= self.now);
+            if moved || came || self.painted != Some(self.published.last()) {
                 self.paint();
             }
             if self.stack.is_empty() {
@@ -310,16 +381,14 @@ impl Exec {
 
     fn paint(&mut self) {
         self.painted = Some(self.published.last());
-        #[cfg(test)]
-        {
-            self.counts.frames += 1;
-        }
+        self.frames += 1;
+        self.fonts.next_frame();
         let layers = self
             .see::<view::Stack>(&())
             .map(|stack| stack::layers(&self.seen(), stack, self.now));
         let mut frame = Vec::new();
         for (area, rect) in layers.unwrap_or_default() {
-            let mut list = Vec::new();
+            let mut list = Display::default();
             let paint = AssertUnwindSafe(|| {
                 let at = (&area, rect);
                 fuse::call(area.part, At::Paint, || {
@@ -357,7 +426,9 @@ impl Exec {
 
     fn due(&mut self, part: Part) -> Option<Due> {
         let due = AssertUnwindSafe(|| {
-            fuse::call(part, At::Due, || self.parts.next_deadline(part, self.now))
+            fuse::call(part, At::Due, || {
+                self.parts.next_deadline(part, self.now, &self.seen())
+            })
         });
         match catch_unwind(due) {
             Ok(due) => due,
@@ -488,7 +559,7 @@ impl Exec {
         }
         let seen = Seen {
             published: &self.published,
-            fonts: self.world.fonts(),
+            fonts: &self.fonts,
         };
         let deliver = || self.parts.deliver(part, what, (self.now, seen), out);
         let deliver = AssertUnwindSafe(|| match point {
@@ -614,13 +685,21 @@ pub fn place_of(exec: &Exec, area: &AreaRef) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
-    pub fn now(&self) -> Instant {
-        self.now
-    }
-
     /// Вкладки: файл и открытие, за которым вкладка следует.
     pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
         self.parts.tabs()
+    }
+
+    /// Вкладки левой и правой панели по порядку.
+    pub fn rows(&self) -> [Vec<PathBuf>; 2] {
+        self.parts.rows()
+    }
+
+    /// Компонент упал в покое.
+    pub fn fell(&mut self, part: Part) {
+        self.begin();
+        self.fall(part, Torn::default());
+        self.finish();
     }
 
     /// Открытые у исполнителя подписки.

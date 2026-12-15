@@ -2,10 +2,8 @@
 //! последнем кадре и когда сменится фаза.
 
 use crate::app::ask::Never;
-use std::time::{Duration, Instant};
-
-/// Время, которое мигающий курсор виден и на которое затем скрыт.
-pub(crate) const BLINK: Duration = Duration::from_millis(530);
+use pepe_lib::editor::blink::{caret, turn};
+use std::time::Instant;
 
 #[derive(Debug)]
 pub(crate) struct Blink {
@@ -52,22 +50,13 @@ impl Blink {
     pub(crate) fn frame(&mut self, drawn: bool, now: Instant) {
         let elapsed = now - self.start;
         self.visible = drawn && caret(self.focused, elapsed);
-        self.due = (drawn && self.focused).then(|| {
-            let phases = elapsed.as_millis() / BLINK.as_millis() + 1;
-
-            self.start + BLINK * phases as u32
-        });
+        self.due = (drawn && self.focused).then(|| self.start + turn(elapsed));
     }
 
     #[cfg(test)]
     pub(crate) fn set_focused(&mut self, focused: bool) {
         self.focused = focused;
     }
-}
-
-/// Виден ли курсор, мигающий `elapsed`: в окне без фокуса виден всегда.
-pub(crate) fn caret(focused: bool, elapsed: Duration) -> bool {
-    !focused || (elapsed.as_millis() / BLINK.as_millis()).is_multiple_of(2)
 }
 
 /// Имя срока в трассе.
@@ -123,6 +112,7 @@ mod tests {
     use super::*;
     use crate::app::Component;
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
+    use pepe_lib::editor::blink::BLINK;
 
     #[test]
     fn reset_after_panic_on_shown_keeps_the_focus() {
@@ -137,15 +127,6 @@ mod tests {
         );
         assert!(h.view::<Blink>().visible());
         h.copies_agree();
-    }
-
-    #[test]
-    fn caret_blinks_only_in_a_focused_window() {
-        assert!(caret(true, Duration::ZERO));
-        assert!(caret(true, BLINK - Duration::from_millis(1)));
-        assert!(!caret(true, BLINK));
-        assert!(caret(true, BLINK * 2));
-        assert!(caret(false, BLINK));
     }
 
     #[test]

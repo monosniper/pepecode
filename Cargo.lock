@@ -1697,9 +1697,14 @@ dependencies = [
 name = "pepe-next"
 version = "0.0.0"
 dependencies = [
+ "lsp-types",
  "pepe-core",
  "pepe-lib",
+ "pepe-replay",
  "pepe-ui",
+ "serde_json",
+ "softbuffer",
+ "winit",
 ]
 
 [[package]]
@@ -1707,6 +1712,7 @@ name = "pepe-replay"
 version = "0.0.0"
 dependencies = [
  "flate2",
+ "pepe-ui",
 ]
 
 [[package]]

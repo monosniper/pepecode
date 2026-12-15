@@ -38,8 +38,7 @@ fn sane(h: &mut Harness, text: &str) {
     h.key("Ctrl+Z");
     assert_eq!(h.text("a.rs"), text);
     let area = h.text_area("a.rs");
-    let drawn = h.exec.drawn(&area).next().unwrap();
-    assert_eq!(drawn[0].1, text.lines().next().unwrap());
+    assert_eq!(h.rows(&area)[0].1, text.lines().next().unwrap());
 }
 
 /// Что делает сценарий: сначала без бомбы, затем с ней.
@@ -68,12 +67,15 @@ fn opening(h: &mut Harness) {
 
 fn frame(h: &mut Harness) {
     for x in [5.0, 400.0] {
-        h.exec.pointer(Point { x, y: 5.0 });
+        h.exec.pointer(Point {
+            x,
+            y: super::harness::HEAD,
+        });
     }
 }
 
 fn resize(h: &mut Harness) {
-    h.exec.resize(600.0, 300.0);
+    h.resize(600.0, 300.0);
 }
 
 fn search(h: &mut Harness) {
@@ -89,7 +91,7 @@ fn line(h: &mut Harness) {
 
 /// Указатель над строкой ввода под рамкой.
 fn over_line(h: &mut Harness) {
-    h.exec.pointer(Point { x: 50.0, y: 30.0 });
+    h.exec.pointer(Point { x: 300.0, y: 45.0 });
 }
 
 fn quitting(h: &mut Harness) {
@@ -128,7 +130,7 @@ fn enter(h: &mut Harness) {
 }
 
 fn pointing(h: &mut Harness) {
-    h.exec.pointer(Point { x: 5.0, y: 25.0 });
+    h.point("a.rs", 0, 0);
     h.settle();
 }
 
@@ -139,7 +141,11 @@ fn hinted(h: &mut Harness) {
 
 /// Указатель ушёл со слова на подсказку под ним.
 fn over_tip(h: &mut Harness) {
-    h.exec.pointer(Point { x: 5.0, y: 45.0 });
+    let at = h.at(&h.text_area("a.rs"), 0, 0);
+    h.exec.pointer(Point {
+        y: at.y + super::harness::LINE,
+        ..at
+    });
     h.settle();
 }
 
@@ -249,7 +255,10 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             return Err(NO_AREA);
         }
         (Part::Layout, At::Under) => (text, frame),
-        (Part::Panes, At::Under) => (nothing, pointing),
+        (Part::Panes, At::Under) => (nothing, |h| {
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
         (Part::Texts, At::Under) => (text, pointing),
         (Part::Hints, At::Under) => (hinted, over_tip),
         (Part::Search, At::Under) => (line, over_line),

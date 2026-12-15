@@ -1,0 +1,221 @@
+# b.01 колесо по скрытому тексту: щелчок листает все открытые
+@ texts/mod.rs
+                 let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+                     return;
+                 };
+                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
+-                self.stop(Some(path), cx);
++                let others: Vec<_> = self.open.iter().map(|(it, _)| it.clone()).collect();
++                for other in others.iter().filter(|it| *it != path) {
++                    if let Some(open) = self.open.get_mut(other, cx) {
++                        open.wheel((delta, phase), place, &cx.seen(), cx.now);
++                    }
++                }
+
+# b.02 скрытый текст едет дальше
+@ texts/mod.rs
+-                None => open.hide(cx.now),
++                None => {}
+
+# b.03 скрытый текст стоит, но его полоса ждёт угасания
+@ widget/scroll.rs
+         let shift = self.stop(at, now);
+-        *self = Scroll::default();
+
+# b.04 доезд не прерывается набором
+@ texts/mod.rs
+             let before = open.editor().buffer().revision();
+-            open.stop(cx.now);
+             open.apply(command);
+
+# b.05 прерванный доезд прыгает в конец
+@ widget/scroll.rs
+     pub fn stop(&mut self, at: f64, now: Instant) -> f64 {
+-        let shift = self.drawn(at, now) - at;
++        let shift = 0.0;
+
+# b.06 щелчки колеса не накапливаются
+@ widget/scroll.rs
+-                self.start(drawn, rest + path, PUSH_DECAY, span, now)
++                self.start(drawn, path + 0.0 * rest, PUSH_DECAY, span, now)
+
+# b.07 щелчок прибавляется к инерции
+@ widget/scroll.rs
+-                let pushed = self.glide.filter(|glide| glide.decay == PUSH_DECAY);
++                let pushed = self.glide;
+
+# b.08 инерция не гаснет
+@ widget/scroll.rs
+-        self.path * fade(now.saturating_duration_since(self.start), self.decay)
++        let faded = fade(now.saturating_duration_since(self.start), self.decay);
++        self.path * if self.decay == INERTIA_DECAY { 1.0 } else { faded }
+
+# b.09 инерция гаснет как щелчок
+@ widget/scroll.rs
+-                self.start(drawn, path, INERTIA_DECAY, span, now)
++                self.start(drawn, path, PUSH_DECAY, span, now)
+
+# b.10 скорость пальцев не гаснет, пока они стоят
+@ widget/scroll.rs
+-            path * fade(now.saturating_duration_since(at), VELOCITY_DECAY)
++            path * fade(now.saturating_duration_since(at), 1e9)
+
+# b.11 путь пальцев не копится в скорость
+@ widget/scroll.rs
+-                self.impulse = Some((self.impulse(now) + path, now));
++                self.impulse = Some((path, now));
+
+# b.12 пальцы двигают от конечного места, а не от нарисованного
+@ widget/scroll.rs
+-                let to = within(drawn + path, drawn, span.last);
++                let to = within(span.at + path, drawn, span.last);
+
+# b.13 отрыв пальцев бросает инерцию от конечного места
+@ widget/scroll.rs
+                 let path = self.impulse(now) / VELOCITY_DECAY * INERTIA_DECAY;
+-                self.impulse = None;
+
+# b.14 предела у конца файла нет
+@ texts/open.rs
+-            last: self.editor.rows() as f64 - 1.0,
++            last: self.editor.rows() as f64 + 10.0,
+
+# b.15 у предела доезд замедляется: часть пути за ним забыта
+@ widget/scroll.rs
+-        self.glide = Glide::new(path, goal - to, decay, now);
++        self.glide = Glide::new(to - drawn, 0.0, decay, now);
+
+# b.16 место за пределом дёргается назад
+@ widget/scroll.rs
+-    to.clamp(0.0, last.max(from).max(0.0))
++    to.clamp(0.0, last.max(0.0 * from))
+
+# b.17 "показать ряд" считает строки, а не ряды
+@ texts/open.rs
+     fn reveal(&mut self, Room { columns, page, .. }: Room, now: Instant) {
+-        let row = self.editor.row_at(self.editor.cursor()) as f64;
++        let row = self.editor.cursor().line as f64;
+
+# b.18 страница считает строки, а не ряды
+@ texts/open.rs
+-                let row = self.editor.row_at(self.editor.cursor()) as f64;
++                let row = self.editor.cursor().line as f64;
+                 let rows = self.down.page((row, page), lines, self.rows_span(), now);
+
+# b.19 курсор показывается в ряду под нижним краем
+@ texts/open.rs
+-            .show((row, row + 1.0), page, self.editor.top(), now);
++            .show((row, row), page, self.editor.top(), now);
+
+# b.20 курсор справа от края не показывается
+@ texts/open.rs
+-        (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
++        (self.across).show((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
+
+# b.21 страница встаёт сразу
+@ texts/mod.rs
+-                    Act::PageDown => Follow::Page(page),
++                    Act::PageDown => Follow::Reveal,
+
+# b.22 колесо вбок не листает
+@ texts/open.rs
+-                Some(WheelInput::Push(-f64::from(across) * WHEEL_LINES))
++                Some(WheelInput::Push(0.0 * f64::from(across) * WHEEL_LINES))
+
+# b.23 косой жест листает обе оси
+@ texts/open.rs
+-            MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
+
+# b.24 вбок листается без предела
+@ texts/open.rs
+-            last: if wraps { 0.0 } else { longest - columns },
++            last: if wraps { 0.0 } else { longest + columns },
+
+# b.25 переносимый текст едет вбок
+@ texts/open.rs
+-            last: if wraps { 0.0 } else { longest - columns },
++            last: if wraps { 50.0 } else { longest - columns },
+
+# b.26 перечитывание обрывает доезд
+@ texts/open.rs
+-        let rows = self.down.resume(paused, self.rows_span(), now);
++        let _ = paused;
++        let rows = 0.0;
+
+# b.27 перечитывание прыгает в конец доезда
+@ widget/scroll.rs
+     pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<Paused>) {
+-        let shift = self.drawn(at, now) - at;
++        let shift = 0.0;
+
+# b.28 перенос по новой ширине прыгает к курсору
+@ texts/open.rs
+-        if std::mem::take(&mut self.unseen) {
++        self.unseen = false;
++        if room.page > 0.0 {
+
+# b.29 курсор текста, открытого без места, не показан
+@ texts/open.rs
+-            (Follow::Reveal, None) => self.unseen = true,
++            (Follow::Reveal, None) => {}
+
+# b.30 полоса не гаснет
+@ widget/scroll.rs
+-            _ if now < fades => Some((fades, false)),
++            _ if now < fades => None,
+
+# b.31 кадры идут всё время, пока полоса видна
+@ widget/scroll.rs
+-            _ if now < fades => Some((fades, false)),
++            _ if now < fades => Some((fades, true)),
+
+# b.32 угасание без кадров
+@ widget/scroll.rs
+-            _ if now < gone => Some((gone, true)),
++            _ if now < gone => Some((gone, false)),
+
+# b.33 ползунок берётся серединой, где бы его ни взяли
+@ widget/scroll.rs
+-            inside.unwrap_or(length / 2.0)
++            inside.map_or(length / 2.0, |_| length / 2.0)
+
+# b.34 ползунок мимо нажатия берётся краем
+@ widget/scroll.rs
+-            inside.unwrap_or(length / 2.0)
++            inside.unwrap_or(0.0)
+
+# b.35 протяжка ползунка не останавливает доезд
+@ widget/scroll.rs
+-        let stopped = self.stop(at, now);
+         self.moved = Some(now);
++        let stopped = 0.0;
+
+# b.36 полоса гаснет в руке
+@ widget/scroll.rs
+-        bar_alpha(hovered || self.grip.is_some(), idle)
++        bar_alpha(hovered, idle)
+
+# b.37 меню у текста не едет вбок
+@ texts/view.rs
+-        across: view.across.map(|glide| glide.against(cell)),
++        across: view.across.map(|glide| glide.against(0.0)),
+
+# b.38 место на стыке рядов - в конце прежнего
+@ texts/view.rs
+-        let ends = |row: &Row| column < row.end || row.last && column == row.end;
++        let ends = |row: &Row| column <= row.end;
+
+# b.39 колесо над другим текстом не останавливает прежний
+@ texts/mod.rs
+                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
+-                self.stop(Some(path), cx);
+
+# b.40 опубликован один курсор из нескольких
+@ texts/open.rs
+-            carets: self.editor.carets().collect(),
++            carets: self.editor.carets().take(1).collect(),
+
+# b.41 работа без имени места
+@ exec/work.rs
+-                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
++                    name: request.and_then(|_| None),

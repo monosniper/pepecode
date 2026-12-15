@@ -18,7 +18,7 @@ use crate::{
 };
 use msg::PanesMsg;
 use sides::Sides;
-use view::{Shown, ShownView, text_area};
+use view::{Shown, ShownView, islands, text_area};
 
 /// Вкладка файла; место её в ряду - у панелей.
 struct Tab {
@@ -63,24 +63,17 @@ impl View<Area> for Sides {
 
 impl View<Place> for Tab {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let area = seen
-            .place(&EDITOR)
-            .map(|(_, place)| place.rect)
-            .unwrap_or_default();
-        let Some(sides) = seen.see::<Shown>(&()) else {
+        let editor = seen.place(&EDITOR).map(|(_, place)| place.rect);
+        let shown = seen.see::<Shown>(&());
+        let is = |it: &Option<PathBuf>| it.as_ref() == Some(path);
+        let side = shown.and_then(|shown| shown.shown.iter().position(is));
+        let Some((editor, side)) = editor.zip(side) else {
             return PlaceView::default();
         };
-        let is = |shown: &Option<PathBuf>| shown.as_ref() == Some(path);
-        let Some(side) = sides.shown.iter().position(is) else {
-            return PlaceView::default();
-        };
-        let width = if sides.shown[1].is_some() {
-            area.width / 2.0
-        } else {
-            area.width
-        };
+        let islands = islands(editor.area(), shown, seen.look().scale);
+        let text = islands[side].map(|island| Rect::from(island.text));
 
-        Rect::new(area.x + side as f64 * width, area.y, width, area.height).into()
+        text.unwrap_or_default().into()
     }
 }
 
@@ -139,6 +132,12 @@ impl Panes {
         let tabs = self.tabs.iter();
 
         tabs.map(|(path, tab)| (path.clone(), tab.opened)).collect()
+    }
+
+    /// Вкладки панелей по порядку.
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> [Vec<PathBuf>; 2] {
+        (self.sides.get(&())).map_or(Default::default(), |sides| sides.rows.clone())
     }
 
     fn put(&mut self, path: PathBuf, aside: bool, show: bool, cx: &mut Cx<Self>) {

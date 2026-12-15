@@ -94,7 +94,7 @@ pub(super) fn note(kind: Kind, area: Area, place: (f32, f32, f32, f32), color: u
     }
 }
 
-pub(super) fn clear() {
+pub fn clear() {
     LIST.with(|list| list.borrow_mut().clear());
 }
 

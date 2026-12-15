@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use pepe_core::Snapshot;
 
+pub(crate) use crate::config::view::Style;
 use crate::{
     exec::{
         Msg, Seen,
@@ -73,12 +74,16 @@ macro_rules! families {
             Place: place = crate::exec::view::Place;
             Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
+            Style: style = crate::config::view::Style;
+            Wraps: wraps = crate::config::view::Wraps;
+            Favicon: favicon = crate::layout::view::Favicon;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Text: text = crate::texts::view::Text;
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
+            Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
@@ -98,6 +103,8 @@ pub(crate) use families;
 pub enum AreaId {
     Root,
     Frame,
+    /// Рама вокруг островов.
+    Edges,
     Editor,
     Text(PathBuf),
     Prompt,

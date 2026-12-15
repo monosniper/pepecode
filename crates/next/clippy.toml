@@ -50,6 +50,9 @@ disallowed-methods = [
     { path = "std::path::Path::symlink_metadata", reason = "диск - World" },
     { path = "std::path::Path::try_exists", reason = "диск - World" },
     { path = "std::path::absolute", reason = "диск - World" },
+    { path = "pepe_lib::platform::cache", reason = "каталог рабочего редактора: свой - у World" },
+    { path = "pepe_lib::platform::config", reason = "каталог рабочего редактора: свой - у World" },
+    { path = "pepe_lib::platform::state", reason = "каталог рабочего редактора: свой - у World" },
     { path = "pepe_lib::lang::syntax::Language::of", reason = "язык пути - Languages" },
 ]
 disallowed-types = [

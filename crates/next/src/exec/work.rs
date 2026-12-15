@@ -532,6 +532,8 @@ struct Queue {
 /// Работа, взятая из полосы.
 pub struct Taken {
     id: Option<RequestId>,
+    /// Имя места запроса.
+    name: Option<&'static str>,
     lane: Lane,
     keep: bool,
     run: Run,
@@ -546,6 +548,10 @@ pub struct Finished {
 }
 
 impl Taken {
+    pub fn name(&self) -> Option<&'static str> {
+        self.name
+    }
+
     pub fn lane(&self) -> Lane {
         self.lane
     }
@@ -557,6 +563,7 @@ impl Taken {
             lane,
             keep,
             run,
+            ..
         } = self;
         let run = std::panic::AssertUnwindSafe(|| run(world));
         let done = std::panic::catch_unwind(run).ok();
@@ -763,8 +770,10 @@ impl Works {
             {
                 queue.running += 1;
                 queue.kept += usize::from(keep);
+                let request = id.and_then(|id| self.table.get(&id));
                 taken.push(Taken {
                     id,
+                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
                     lane,
                     keep,
                     run,

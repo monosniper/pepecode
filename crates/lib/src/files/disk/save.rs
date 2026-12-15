@@ -78,7 +78,7 @@ pub fn save(job: &Job) -> Result<u64, SaveError> {
         return Err(SaveError::Unencodable(sign));
     }
 
-    write(&job.snapshot).map(|()| job.state).map_err(|error| {
+    write(&job.snapshot).map(|_| job.state).map_err(|error| {
         SaveError::Failed(
             Phrase::NotSaved {
                 path: &path.display(),
@@ -101,16 +101,18 @@ pub fn is_temporary(name: &OsStr) -> bool {
 }
 
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного:
-/// при сбое посреди записи исходный файл остаётся целым.
-pub fn write(snapshot: &Snapshot) -> io::Result<()> {
-    replace(snapshot.path(), |writer| snapshot.write_to(writer))
+/// при сбое посреди записи исходный файл остаётся целым. Итог - отметка записанного.
+pub fn write(snapshot: &Snapshot) -> io::Result<Stamp> {
+    let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
+
+    replace_numbered(snapshot.path(), serial, |writer| snapshot.write_to(writer))
 }
 
 /// Заменяет файл `path` текстом, который пишет `fill`, так же, как `write`: через временный
 /// файл рядом и переименование.
 pub fn replace(path: &Path, fill: impl FnOnce(&mut dyn Write) -> io::Result<()>) -> io::Result<()> {
     // Своё имя у каждой записи: одновременные записи одного файла не делят временный файл.
-    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), fill)
+    replace_numbered(path, SERIAL.fetch_add(1, Ordering::Relaxed), fill).map(drop)
 }
 
 /// `replace` с номером записи `serial` в имени временного файла.
@@ -118,7 +120,7 @@ fn replace_numbered(
     path: &Path,
     serial: u64,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<()> {
+) -> io::Result<Stamp> {
     // Через символическую ссылку пишется сам файл, а не подменяется ссылка; у висячей ссылки
     // создаётся её цель.
     let path = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
@@ -144,8 +146,10 @@ fn replace_numbered(
         fill(&mut writer)?;
         writer.flush()?;
         file.sync_all()?;
+        let written = file.metadata()?;
+        fs::rename(&temporary, &path)?;
 
-        fs::rename(&temporary, &path)
+        Ok((written.modified().ok(), written.len()))
     })();
     if written.is_err() {
         let _ = fs::remove_file(&temporary);

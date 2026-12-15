@@ -1,15 +1,37 @@
-//! Край: часы, файлы и слежка, процессы серверов языка, мерка шрифта.
+//! Край: часы, файлы и слежка, процессы серверов языка.
+
+mod cycle;
+mod edge;
+mod files;
+mod first;
+mod lanes;
+mod launch;
+#[cfg(test)]
+#[path = "../scenarios/edge.rs"]
+mod scenarios;
+mod serve;
+mod watch;
+mod window;
 
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Instant,
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
 pub use pepe_lib::{files::disk::save::Stamp as DiskStamp, lang::syntax::Language};
 
+pub use edge::Edge;
+pub use first::{Dirs, dirs};
+pub use launch::Launch;
+pub use window::{Late, Then, run};
+
 use crate::exec::work::{Feed, Later, RequestId, SubId};
+
+/// Будит цикл окна; зовётся с любого потока после того, как ему есть что забрать.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// Ответ сервера языка; `None` - сказать нечего.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,13 +58,6 @@ pub enum Watched {
     Lost,
 }
 
-/// Мерка моноширинного текста.
-#[derive(Clone, Copy, Debug)]
-pub struct Fonts {
-    pub cell: f64,
-    pub line: f64,
-}
-
 /// Уведомление серверу языка.
 #[derive(Debug)]
 pub enum Note {
@@ -53,7 +68,6 @@ pub enum Note {
 
 pub trait World: Send + Sync {
     fn now(&self) -> Instant;
-    fn fonts(&self) -> &Fonts;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
@@ -67,7 +81,8 @@ pub trait World: Send + Sync {
     /// Слежка за каталогом.
     fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 
-    fn serve(&self, language: Language, feed: Feed<ServerSignal>);
+    /// Процесс сервера языка для проекта `root`.
+    fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>);
     fn note(&self, server: SubId, note: Note);
     /// Отправляет серверу вопрос о месте файла; ответ - когда придёт.
     fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>);

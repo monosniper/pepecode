@@ -7,7 +7,7 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
-    exec::{Family, KeyRef, Part},
+    exec::{Family, KeyRef, Part, input::Button},
     servers::view::{Outline, Problems},
     texts::view::{Caret, Journal, Text},
 };
@@ -165,16 +165,35 @@ fn vanished_instance_asks_for_a_frame() {
         h.rewrite("a.rs", "чужое");
         h.key("Ctrl+S");
         let refused = h.start();
-        h.exec.counts = Default::default();
+        let frames = h.exec.frames();
         h.finish(refused);
         assert!(h.see::<Writing>(&h.path("a.rs")).is_none());
-        assert_eq!(h.exec.counts.frames, 1);
+        assert_eq!(h.exec.frames(), frames + 1);
+    });
+}
+
+/// Щелчок ставит курсор на ближнюю границу, наведение спрашивает о знаке под указателем.
+#[test]
+fn click_takes_the_near_edge_and_hover_takes_the_sign() {
+    both(&[("a.rs", "a+b\n")], |h| {
+        h.open("a.rs", false);
+        let area = h.text_area("a.rs");
+        let cell = h.at(&area, 0, 2).x - h.at(&area, 0, 1).x;
+        let mut at = h.at(&area, 0, 0);
+        at.x += cell / 2.0;
+        h.exec.pointer(at);
+        h.settle();
+        assert!(h.hint().unwrap().starts_with('a'));
+        h.press(at, Button::Left);
+        let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+        assert_eq!(cursor.column, 1);
     });
 }
 
 #[test]
 fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
     both(&[("a.rs", &"слово ".repeat(40)), ("b.rs", "b")], |h| {
+        h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
         let rows = |h: &Harness| {

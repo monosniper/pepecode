@@ -12,16 +12,22 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_lib::config::settings::Settings;
+use pepe_ui::draw::Display;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
-    config::view::Language,
+    config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
         input::{Button, KeyName, Stroke},
-        view::{AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing},
+        view::{
+            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
+            WindowView,
+        },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
@@ -29,13 +35,14 @@ use crate::{
     popup::view::Dialog,
     texts::{
         msg::{How, TextsMsg},
-        view::Text,
+        view::{Text, Viewport},
     },
-    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, Watched, World},
+    world::{DiskStamp, Note, ServerReply, ServerSignal, Watched, World},
 };
 
-pub const CELL: f64 = 10.0;
 pub const LINE: f64 = 20.0;
+/// Высота середины заголовка: в ней его кнопки.
+pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
@@ -78,7 +85,6 @@ pub struct Fake {
     dir: PathBuf,
     /// Каталог состояния: спасённое.
     saved: PathBuf,
-    fonts: Fonts,
     state: Mutex<State>,
 }
 
@@ -118,10 +124,6 @@ fn stamp(file: &fs::Metadata) -> DiskStamp {
 impl World for Fake {
     fn now(&self) -> Instant {
         self.state().now
-    }
-
-    fn fonts(&self) -> &Fonts {
-        &self.fonts
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
@@ -164,7 +166,7 @@ impl World for Fake {
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
+    fn serve(&self, _: &Path, language: Language, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
         let docs = BTreeMap::new();
@@ -270,6 +272,36 @@ pub struct Harness {
     pressed: Option<Point>,
 }
 
+/// Окно без фокуса при масштабе 1.
+pub fn window(width: f64, height: f64) -> WindowView {
+    WindowView {
+        width,
+        height,
+        scale: 1.0,
+        maximized: false,
+        focused: false,
+    }
+}
+
+/// Строки списка: прямоугольник и текст.
+pub fn lines(list: &Display) -> Vec<(Rect, String)> {
+    let texts = list.texts().into_iter();
+    // Номер строки рисуется тем же начертанием, что и код, но приглушённым или цветом курсора.
+    let numbers = [
+        pepe_ui::draw::USUAL.theme.dim,
+        pepe_ui::draw::USUAL.theme.accent,
+    ];
+
+    texts
+        .filter(|it| !numbers.contains(&it.color) || !it.text.chars().all(|it| it.is_ascii_digit()))
+        .map(|it| {
+            let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), LINE);
+
+            (rect, it.text.to_owned())
+        })
+        .collect()
+}
+
 /// Компоненты редактора, без пробных.
 pub fn owners() -> impl Iterator<Item = Part> {
     let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
@@ -287,6 +319,26 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
+/// Точка области: ряд и ячейка.
+pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
+    let place = crate::exec::place_of(exec, area).unwrap();
+    assert!(!place.is_empty(), "область {area:?} скрыта");
+
+    let seen = exec.seen();
+    let width = f64::from(seen.fonts().cell(seen.look().scale));
+    let left = match &area.area {
+        AreaId::Text(path) => seen
+            .see::<Viewport>(path)
+            .map_or(0.0, |it| it.grid.gutter.into()),
+        _ => 0.0,
+    };
+
+    Point {
+        x: place.x + left + (cell as f64 + 0.25) * width,
+        y: place.y + (row as f64 + 0.5) * seen.look().line() as f64,
+    }
+}
+
 impl Harness {
     pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
         let mut h = Harness::unstarted(files, reversed);
@@ -299,7 +351,6 @@ impl Harness {
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        fuse::arm(None);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(name);
@@ -307,6 +358,13 @@ impl Harness {
         for (name, text) in files {
             fs::write(dir.join(name), text).unwrap();
         }
+
+        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Окно `window` проекта `dir`, ещё не открытое.
+    pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        fuse::arm(None);
         let state = State {
             now: Instant::now(),
             watches: BTreeMap::new(),
@@ -322,17 +380,12 @@ impl Harness {
             vanish: false,
             mark: "",
         };
-        let fonts = Fonts {
-            cell: CELL,
-            line: LINE,
-        };
         let world = Arc::new(Fake {
             dir: dir.clone(),
             saved: dir.with_extension("state"),
-            fonts,
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, (WIDTH, HEIGHT), reversed);
+        let exec = Exec::new(world.clone(), dir, window, reversed);
 
         Harness {
             exec,
@@ -418,6 +471,24 @@ impl Harness {
 
     pub fn path(&self, name: &str) -> PathBuf {
         self.world.dir.join(name)
+    }
+
+    /// Настройки по умолчанию с правкой `change`.
+    pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
+        let mut settings = Box::new(Settings::default());
+        change(&mut settings);
+        self.exec.send(ConfigMsg::Settings(settings));
+        self.settle();
+    }
+
+    /// Размер окна.
+    pub fn resize(&mut self, width: f64, height: f64) {
+        self.exec.window(window(width, height));
+    }
+
+    /// Строки, нарисованные в первом месте области: прямоугольник ряда и текст.
+    pub fn rows(&self, area: &AreaRef) -> Vec<(Rect, String)> {
+        self.exec.drawn(area).next().map(lines).unwrap_or_default()
     }
 
     pub fn text_area(&self, name: &str) -> AreaRef {
@@ -554,6 +625,7 @@ impl Harness {
             "Down" => KeyName::Down,
             "PageDown" => KeyName::PageDown,
             "F3" => KeyName::F(3),
+            _ if rest.chars().count() > 1 => panic!("клавиши {name} нет"),
             _ => sign
                 .to_digit(10)
                 .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
@@ -562,15 +634,14 @@ impl Harness {
         self.exec.key(stroke, typed.then_some(rest));
     }
 
+    /// Верх области текста `name`.
+    pub fn top(&self, name: &str) -> f64 {
+        crate::exec::place_of(&self.exec, &self.text_area(name)).map_or(0.0, |place| place.y)
+    }
+
     /// Точка области: ряд и ячейка.
     pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
-        let place = crate::exec::place_of(&self.exec, area).unwrap();
-        assert!(!place.is_empty(), "область {area:?} скрыта");
-
-        Point {
-            x: place.x + (cell as f64 + 0.5) * CELL,
-            y: place.y + (row as f64 + 0.5) * LINE,
-        }
+        spot(&self.exec, area, row, cell)
     }
 
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
@@ -587,6 +658,28 @@ impl Harness {
         self.exec.press(at, button);
     }
 
+    /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
+    pub fn wheel(&mut self, at: Point, clicks: f32) {
+        let delta = MouseScrollDelta::LineDelta(0.0, -clicks);
+        self.exec.wheel(at, delta, TouchPhase::Moved);
+    }
+
+    /// Щелчки колеса вбок, по три ячейки вправо каждый.
+    pub fn sideways(&mut self, at: Point, clicks: f32) {
+        let delta = MouseScrollDelta::LineDelta(-clicks, 0.0);
+        self.exec.wheel(at, delta, TouchPhase::Moved);
+    }
+
+    /// Пальцы на тачпаде прошли `by` точек; `None` - оторваны.
+    pub fn touch(&mut self, at: Point, by: Option<(f64, f64)>) {
+        let phase = match by {
+            Some(_) => TouchPhase::Moved,
+            None => TouchPhase::Ended,
+        };
+        let delta = MouseScrollDelta::PixelDelta(by.unwrap_or_default().into());
+        self.exec.wheel(at, delta, phase);
+    }
+
     /// Указатель над местом текста.
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
@@ -597,14 +690,14 @@ impl Harness {
         self.press(
             Point {
                 x: WIDTH - 5.0,
-                y: 5.0,
+                y: HEAD,
             },
             Button::Left,
         );
     }
 
     pub fn menu_button(&mut self) {
-        self.press(Point { x: 5.0, y: 5.0 }, Button::Left);
+        self.press(Point { x: 5.0, y: HEAD }, Button::Left);
     }
 
     pub fn pass(&mut self, time: Duration) {

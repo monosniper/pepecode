@@ -95,7 +95,7 @@ fn search_line_narrows_the_text_below_it() {
         assert_eq!(height(h), before - super::harness::LINE);
         h.key("Esc");
         assert_eq!(height(h), before);
-        h.exec.resize(800.0, HEIGHT / 2.0);
+        h.resize(800.0, HEIGHT / 2.0);
         assert!(height(h) < before);
     });
 }
@@ -256,7 +256,7 @@ fn menu_closes_by_its_own_button_and_by_a_press_outside() {
         assert!(!h.popup(AreaId::Menu), "та же кнопка закрыла и не открыла");
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
-        h.click(&h.text_area("a.rs"), 5, 60);
+        h.click(&h.text_area("a.rs"), 5, 30);
         assert!(!h.popup(AreaId::Menu));
         h.key("x");
         assert_eq!(h.text("a.rs"), "a\nx");
@@ -267,9 +267,9 @@ fn menu_closes_by_its_own_button_and_by_a_press_outside() {
 fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
     both(TWO, |h| {
         h.open("a.rs", false);
-        h.press(h.at(&h.text_area("a.rs"), 5, 50), Button::Right);
+        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert!(h.popup(AreaId::Menu));
-        h.press(h.at(&h.text_area("a.rs"), 8, 60), Button::Right);
+        h.press(h.at(&h.text_area("a.rs"), 8, 30), Button::Right);
         assert!(!h.popup(AreaId::Menu));
     });
 }
@@ -433,7 +433,7 @@ fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+F");
-        h.press(h.at(&h.text_area("a.rs"), 5, 50), Button::Right);
+        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert_eq!(h.focus(), PROMPT);
         h.key("Enter");
         assert_eq!((h.text("a.rs"), h.focus()), ("a\n".into(), PROMPT));

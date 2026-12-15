@@ -1,6 +1,12 @@
 //! Пробные компоненты: то, чего не показать на настоящих.
 
-use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_ui::draw::TextDecorations;
 
 use crate::{
     config::view::Language,
@@ -20,7 +26,10 @@ use crate::{
         Servers,
         msg::{Kind, Question},
     },
-    texts::{msg::TextsMsg, view::Text},
+    texts::{
+        msg::TextsMsg,
+        view::{Decor, Text},
+    },
     world::{ServerReply, ServerSignal, World},
 };
 
@@ -153,6 +162,8 @@ pub enum WitnessMsg {
     },
     /// Слать `Circle` - на конец записи.
     CircleOnWritten,
+    /// Оформить текст.
+    Decor(PathBuf, Box<TextDecorations>),
     /// Свой сервер.
     Serve,
     Signal,
@@ -186,6 +197,7 @@ pub struct Witness {
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
+    paints: Tracked<Paints>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
@@ -199,7 +211,7 @@ impl Stream for Serve {
     type Item = ServerSignal;
 
     fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
-        world.serve(Language::Python, feed);
+        world.serve(Path::new(""), Language::Python, feed);
     }
 }
 
@@ -210,6 +222,7 @@ struct Tree;
 struct Line;
 struct Drawer;
 struct Screen;
+struct Paints(TextDecorations);
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
@@ -254,6 +267,7 @@ feeds! { Witness {
         Area(SCREEN),
         Place(PlaceId { area: SCREEN, by: SCREEN }),
     }
+    paints: Paints[path: PathBuf] => { Decor((Part::Witness, path)) }
 } }
 
 impl View<Note> for NoteView {
@@ -301,6 +315,12 @@ impl View<Place> for Screen {
     }
 }
 
+impl View<Decor> for Paints {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+        self.0.clone()
+    }
+}
+
 impl View<Area> for Drawer {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         AreaView::plain(AreaKind::Pane)
@@ -311,7 +331,7 @@ impl View<Place> for Drawer {
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
         let menu = AreaRef::new(Part::Popup, AreaId::Menu);
         let y = match seen.see::<Area>(&menu) {
-            Some(_) => 40.0,
+            Some(_) => 80.0,
             None => 300.0,
         };
 
@@ -402,6 +422,7 @@ impl Component for Witness {
             WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
             WitnessMsg::Line => _ = self.line.insert((), Line, cx),
             WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
+            WitnessMsg::Decor(path, decor) => _ = self.paints.insert(path, Paints(*decor), cx),
             WitnessMsg::Circle => {
                 cx.to(WitnessMsg::Nothing);
                 cx.to(WitnessMsg::Nothing);

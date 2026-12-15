@@ -1,5 +1,9 @@
 //! Редактор: исполнитель, край и компоненты.
 
+// Макрос `log!`.
+#[macro_use]
+extern crate pepe_lib;
+
 pub mod config;
 pub mod disk;
 pub mod exec;
@@ -17,4 +21,7 @@ mod scenarios;
 pub mod search;
 pub mod servers;
 pub mod texts;
+pub mod widget;
+// Край: файлы, часы, процессы и потоки живут здесь.
+#[expect(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod world;

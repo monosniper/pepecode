@@ -1,0 +1,91 @@
+//! Команда `pepe-next`: запуск окна.
+
+// Макрос `log!`.
+#[macro_use]
+extern crate pepe_lib;
+
+use std::{env, process::ExitCode};
+
+use pepe_lib::{
+    config::settings,
+    infra::{guard, log},
+    platform,
+    session::projects,
+    viewers::picture,
+};
+use pepe_next::{
+    config::msg::ConfigMsg,
+    layout::msg::LayoutMsg,
+    texts::msg::{How, TextsMsg},
+    world::{self, Late, Launch, Then},
+};
+
+/// Запасные шрифты системы (эмодзи, CJK): до них такие знаки рисуются заглушкой.
+fn fonts() -> Late {
+    Box::new(|_| -> Then {
+        let base = platform::system_fonts();
+
+        Box::new(move |exec| exec.system_fonts(&base))
+    })
+}
+
+/// Значок приложения - установленный, из темы значков пользователя; нет его - заголовок без него.
+fn favicon() -> Late {
+    Box::new(|scale| -> Then {
+        // С запасом: уменьшение усредняет участки, большой источник даёт чёткий край.
+        let size = if scale > 1.5 { 512 } else { 256 };
+        let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
+        let picture = platform::data_home().and_then(|data| picture::open(&data.join(path)).ok());
+
+        Box::new(move |exec| {
+            if let Some(picture) = picture {
+                exec.send(LayoutMsg::Favicon(picture));
+            }
+        })
+    })
+}
+
+fn main() -> ExitCode {
+    let (config, state) = world::dirs().map(|dirs| (dirs.config, dirs.state)).unzip();
+    log::start(state.clone());
+    guard::install();
+    let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
+        Ok(launch) => launch,
+        Err(refused) => {
+            eprintln!("{}", refused.0);
+
+            return ExitCode::from(refused.1);
+        }
+    };
+    log!("запуск {}: {launch:?}", env!("CARGO_PKG_VERSION"));
+    let file = config.map(|config| config.join("settings.conf"));
+    let (settings, problems) = settings::load(file.as_deref());
+    for problem in &problems {
+        log!("{problem}");
+    }
+    let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
+        exec.send(ConfigMsg::Settings(Box::new(settings)));
+        if let Some(path) = launch.file {
+            let how = How {
+                show: true,
+                ..How::default()
+            };
+            exec.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
+        }
+    });
+    if let Err(error) = &run {
+        eprintln!("pepe-next: {error}");
+        log!("завершение с ошибкой: {error}");
+    }
+    log::flush();
+
+    if run.is_ok() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

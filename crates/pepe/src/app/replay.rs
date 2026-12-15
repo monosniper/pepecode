@@ -12,10 +12,7 @@ mod player {
     use crate::app::component::{Has, Screen};
     use crate::app::harness::{Button, Harness, Order, Part, Scene, fake::Replies};
     use crate::app::{App, ChromeEvent, Event};
-    use crate::paint::{
-        FontBase,
-        drawn::{self, Kind},
-    };
+    use crate::paint::{FontBase, drawn};
     use pepe_lib::keymap::pressed::press;
 
     /// Исполнение одной записи.
@@ -34,7 +31,7 @@ mod player {
         let mut out = Outcome::new(out).expect("каталог итога");
         let mut player = Player::new(record, place);
         let mut seen = player.seen();
-        seen.insert(0, ("шрифты".into(), fonts().1));
+        seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
         for (number, (line, step)) in record.steps.iter().enumerate() {
             // Вывод виден только у упавшего теста.
@@ -50,17 +47,14 @@ mod player {
         out.finish().expect("итог записан");
     }
 
-    /// Запасные шрифты прогона и их имена с размером файла.
-    fn fonts() -> (FontBase, String) {
+    /// Запасные шрифты прогона.
+    fn fonts() -> FontBase {
         let mut base = FontBase::new();
-        let named = FONTS.map(|path| {
-            let size = fs::metadata(path).map(|file| file.len());
-            let size = size.unwrap_or_else(|error| panic!("шрифт записи {path}: {error}"));
+        for path in FONTS {
             base.load_font_file(path).expect("шрифт прочитан");
-            format!("{path} {size}")
-        });
+        }
 
-        (base, named.join(", "))
+        base
     }
 
     /// Часть редактора, которая падает на шаге `упал`.
@@ -154,7 +148,7 @@ mod player {
                 size: (record.width as usize, record.height as usize),
                 points: Vec::new(),
             };
-            let fonts = Event::Chrome(ChromeEvent::Fonts(fonts().0));
+            let fonts = Event::Chrome(ChromeEvent::Fonts(fonts()));
             player.event(|app| app.on_user_event(fonts));
             player.focus(true);
             player.harness.run_all();
@@ -369,30 +363,12 @@ mod player {
         /// Кадр с подсветкой места, которое под указателем нашлось по карте прошлого.
         fn picture(&mut self) -> Frame {
             self.draw();
-            let list = drawn::list().into_iter().map(|drawn| {
-                let place = drawn.place;
-                Entry {
-                    what: match drawn.kind {
-                        Kind::Rect => "прямоугольник".into(),
-                        Kind::Text {
-                            text,
-                            family,
-                            weight,
-                        } => format!("текст {text:?} {family} {weight}"),
-                        Kind::Icon(icon) => format!("значок {icon:?}"),
-                        Kind::Picture => "картинка".into(),
-                        Kind::ColorGlyph => "цветной знак".into(),
-                    },
-                    place: [place.left, place.top, place.right, place.bottom],
-                    color: drawn.color,
-                }
-            });
 
             Frame {
                 width: self.size.0,
                 height: self.size.1,
                 points: self.points.clone(),
-                list: list.collect(),
+                list: drawn::list().into_iter().map(Entry::from).collect(),
             }
         }
 
@@ -405,7 +381,7 @@ mod player {
             let jobs = self.harness.jobs();
             let names: Vec<&str> = jobs.iter().map(|job| job.name).collect();
             seen.push(("работы".into(), names.join(", ")));
-            files(&root, &root, &mut seen);
+            seen.extend(pepe_replay::files(&root));
             let places = self.harness.places();
             for (_, value) in &mut seen {
                 for (path, name) in &places {
@@ -480,26 +456,6 @@ mod player {
         seen
     }
 
-    /// Файлы каталога `dir` с текстом, по порядку имён; внутренности git - мимо.
-    fn files(root: &Path, dir: &Path, seen: &mut Vec<(String, String)>) {
-        let mut paths: Vec<_> = (fs::read_dir(dir).expect("каталог проекта"))
-            .map(|entry| entry.expect("файл проекта").path())
-            .filter(|path| !path.ends_with(".git"))
-            .collect();
-        paths.sort();
-        for path in paths {
-            let name = path.strip_prefix(root).expect("файл проекта").display();
-            if path.is_dir() {
-                seen.push((format!("каталог {name}"), "есть".into()));
-                files(root, &path, seen);
-            } else {
-                let text = fs::read(&path).expect("файл проекта");
-                let text = format!("{:?}", String::from_utf8_lossy(&text));
-                seen.push((format!("файл {name}"), text));
-            }
-        }
-    }
-
     /// Исполняет все записи в месте прогонов `place`, итоги - в каталог `out`.
     fn play_all(place: &str, out: &Path) {
         let place = Place::take(place);
@@ -542,33 +498,10 @@ mod player {
         for (name, place) in places {
             play_all(place, &out.join(name));
         }
-        let bytes = |name: &str| {
-            let mut all = Vec::new();
-            let mut dirs = vec![out.join(name)];
-            while let Some(dir) = dirs.pop() {
-                for entry in fs::read_dir(dir).expect("каталог итогов") {
-                    let path = entry.expect("итог").path();
-                    if path.is_dir() {
-                        dirs.push(path);
-                    } else {
-                        let short = path.strip_prefix(out.join(name)).expect("итог").to_owned();
-                        all.push((short, fs::read(&path).expect("итог")));
-                    }
-                }
-            }
-            all.sort();
-            all
-        };
-        let first = bytes("первый");
-        assert!(!first.is_empty(), "записей нет");
         let frame = Frame::read(&out.join("первый/меню"), "выбор").expect("кадр прочитан");
         assert!(frame.points.len() == 900 * 500 && frame.list.len() > 20);
         for (name, _) in &places[1..] {
-            if first != bytes(name) {
-                let told = pepe_replay::compare(&out.join("первый"), &out.join(name), &[]);
-                let told = told.expect("итоги прочитаны").lines.join("\n");
-                panic!("{name} прогон разошёлся с первым:\n{told}");
-            }
+            pepe_replay::assert_same(&out.join("первый"), &out.join(name));
         }
     }
 }

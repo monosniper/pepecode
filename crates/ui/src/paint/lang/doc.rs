@@ -5,7 +5,7 @@ use crate::paint::{
     Face, Painter, Rect,
     editor::text::{MARK, TEXT_PAD, digits, gutter_width, seek},
     kit::{Canvas, Icon, Role, Size, Target, blend},
-    lang::info::{InfoColors, InfoStyle, Piece},
+    lang::info::{InfoColors, InfoStyle, Piece, Setter},
     line_height, size,
 };
 use crate::{markdown::Kind, syntax::Class};
@@ -22,12 +22,12 @@ pub struct DocBlock {
 /// Блок при масштабе 1 по "Rendered view" IntelliJ IDEA (`DocRenderer`): поле снаружи и
 /// внутри сверху и снизу, текст от линии слева и до края справа, толщина линии, скругление
 /// подложки под указателем справа.
-const MARGIN: f32 = 4.0;
-const INSET: f32 = 2.0;
-const LEFT: f32 = 14.0;
-const RIGHT: f32 = 12.0;
-const GUIDE: f32 = 2.0;
-const ARC: f32 = 5.0;
+pub(crate) const MARGIN: f32 = 4.0;
+pub(crate) const INSET: f32 = 2.0;
+pub(crate) const LEFT: f32 = 14.0;
+pub(crate) const RIGHT: f32 = 12.0;
+pub(crate) const GUIDE: f32 = 2.0;
+pub(crate) const ARC: f32 = 5.0;
 /// Ширина блока от начала текста: ширина области текста в этих пределах
 /// (`DocRendererAppearanceSettings`).
 const WIDTH: (f32, f32) = (350.0, 680.0);
@@ -36,17 +36,17 @@ const NARROW: f32 = 160.0;
 /// Разметка блока (CSS `DocRenderer` и `JBHtmlPane`): до первого абзаца (`body` 2 и абзац 4),
 /// после последнего, между абзацами, между пунктами списка; поле блока кода сверху и снизу и
 /// его скругление.
-const HEAD: f32 = 6.0;
+pub(crate) const HEAD: f32 = 6.0;
 const TAIL: f32 = 4.0;
 const PARAGRAPH: f32 = 8.0;
 const ITEM: f32 = 6.0;
 const BOX: f32 = 10.0;
-const BOX_ARC: f32 = 10.0;
+pub(crate) const BOX_ARC: f32 = 10.0;
 /// Доля цвета комментария в линии слева: `DOC_COMMENT_GUIDE` к `DOC_COMMENT` схемы Dark.
-const GUIDE_SHARE: u32 = 0x66;
+pub(crate) const GUIDE_SHARE: u32 = 0x66;
 /// Начертания и отступы текста блока: `ul` 10, `ol` 20, код в строке `padding: 1px 4px`,
 /// блок кода `padding: 10px 13px`, название секции тегов `padding-right: 5px`.
-const RENDERED: InfoStyle = InfoStyle {
+pub(crate) const RENDERED: InfoStyle = InfoStyle {
     body: Face::Doc,
     strong: Face::DocStrong,
     code: Face::DocCode,
@@ -59,9 +59,9 @@ const RENDERED: InfoStyle = InfoStyle {
 
 /// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ)
 /// и высота текста.
-struct BlockLayout {
-    rows: Vec<(f32, usize, Vec<Piece>)>,
-    boxes: Vec<(f32, f32)>,
+pub(crate) struct BlockLayout {
+    pub(crate) rows: Vec<(f32, usize, Vec<Piece>)>,
+    pub(crate) boxes: Vec<(f32, f32)>,
     height: f32,
 }
 
@@ -81,41 +81,44 @@ fn gap(prev: &Kind, kind: &Kind, lines: &[Vec<Piece>]) -> f32 {
     }
 }
 
-impl Painter {
-    /// Отступ строки `head` от начала текста в пикселях и ширина текста блока в области
-    /// шириной `width`.
-    fn doc_span(&mut self, editor: &Editor, head: usize, width: usize, scale: f32) -> (f32, f32) {
-        let cell = self.cell_width(scale);
-        let gutter = gutter_width(digits(editor), scale, cell);
-        let line = editor
-            .buffer()
-            .line(head, 0..editor.buffer().line_len(head));
-        let lead = &line[..line.len() - line.trim_start().len()];
-        let (_, cells) = seek([lead].into_iter(), usize::MAX);
-        let indent = cells as f32 * cell;
-        let area = (width as f32 - gutter).clamp(WIDTH.0 * scale, WIDTH.1 * scale);
-        let room = area - indent - (LEFT + RIGHT) * scale;
+/// Отступ строки `head` от начала текста в пикселях и ширина текста блока в области шириной
+/// `width` при ширине символа `cell`.
+pub(crate) fn span(
+    editor: &Editor,
+    head: usize,
+    width: usize,
+    (scale, cell): (f32, f32),
+) -> (f32, f32) {
+    let gutter = gutter_width(digits(editor), scale, cell);
+    let line = editor
+        .buffer()
+        .line(head, 0..editor.buffer().line_len(head));
+    let lead = &line[..line.len() - line.trim_start().len()];
+    let (_, cells) = seek([lead].into_iter(), usize::MAX);
+    let indent = cells as f32 * cell;
+    let area = (width as f32 - gutter).clamp(WIDTH.0 * scale, WIDTH.1 * scale);
+    let room = area - indent - (LEFT + RIGHT) * scale;
 
-        (indent, room.max(NARROW * scale))
-    }
+    (indent, room.max(NARROW * scale))
+}
 
-    /// Строки разложенного блока `block` с их верхом и блоки кода.
-    fn doc_laid(
-        &mut self,
-        editor: &Editor,
+impl BlockLayout {
+    /// Строки блока `block` с их верхом и блоки кода при ширине текста `room`; `text` и `code` -
+    /// высота строки текста и кода.
+    pub(crate) fn new(
+        setter: &mut Setter,
         block: &DocBlock,
-        width: usize,
+        room: f32,
+        (text, code): (usize, usize),
         scale: f32,
-    ) -> BlockLayout {
-        let (_, room) = self.doc_span(editor, block.head, width, scale);
-        let (text, code) = (Face::Doc.line(scale), Face::DocCode.line(scale));
+    ) -> Self {
         let mut laid = BlockLayout {
             rows: Vec::new(),
             boxes: Vec::new(),
             height: 0.0,
         };
         let mut prev: Option<Kind> = None;
-        for (kind, lines) in self.lay_blocks(&block.text, room, scale, RENDERED) {
+        for (kind, lines) in setter.lay_blocks(&block.text, room, scale, RENDERED) {
             if let Some(prev) = &prev {
                 laid.height += gap(prev, &kind, &lines) * scale;
             }
@@ -139,13 +142,41 @@ impl Painter {
         laid
     }
 
-    /// Высота оформленного блока с полями в пикселях.
-    fn doc_height(laid: &BlockLayout, scale: f32) -> f32 {
-        laid.height + (2.0 * (MARGIN + INSET) + HEAD + TAIL) * scale
+    /// Высота блока с полями в пикселях.
+    pub(crate) fn height(&self, scale: f32) -> f32 {
+        self.height + (2.0 * (MARGIN + INSET) + HEAD + TAIL) * scale
+    }
+
+    /// Сколько рядов высотой `line` занимает блок: не меньше двух, чтобы его было видно отдельным
+    /// от строк кода.
+    pub(crate) fn lines(&self, line: usize, scale: f32) -> usize {
+        (self.height(scale).ceil() as usize).div_ceil(line).max(2)
+    }
+}
+
+impl Painter {
+    fn doc_span(&mut self, editor: &Editor, head: usize, width: usize, scale: f32) -> (f32, f32) {
+        let cell = self.cell_width(scale);
+
+        span(editor, head, width, (scale, cell))
+    }
+
+    fn doc_laid(
+        &mut self,
+        editor: &Editor,
+        block: &DocBlock,
+        width: usize,
+        scale: f32,
+    ) -> BlockLayout {
+        let (_, room) = self.doc_span(editor, block.head, width, scale);
+        let lines = (Face::Doc.line(scale), Face::DocCode.line(scale));
+        let mut setter = Setter(&mut |face, text, scale| self.measure(face, text, scale));
+
+        BlockLayout::new(&mut setter, block, room, lines, scale)
     }
 
     /// Сколько рядов редактора `editor` в области шириной `width` занимает оформленный блок
-    /// `block`: не меньше двух, чтобы его было видно отдельным от строк кода.
+    /// `block`.
     pub fn doc_rows(
         &mut self,
         editor: &Editor,
@@ -153,10 +184,8 @@ impl Painter {
         width: usize,
         scale: f32,
     ) -> usize {
-        let laid = self.doc_laid(editor, block, width, scale);
-        let height = Self::doc_height(&laid, scale).ceil() as usize;
-
-        height.div_ceil(line_height(scale)).max(2)
+        self.doc_laid(editor, block, width, scale)
+            .lines(line_height(scale), scale)
     }
 
     /// Знаки докблоков `docs` у строк `shown` (номер и верх ряда) и оформленные блоки поверх
@@ -228,7 +257,7 @@ impl Painter {
                 self.hit(&clip, rect, Target::Doc(index), Role::Button);
                 let guide = blend(theme.background, comment, GUIDE_SHARE);
                 clip.fill(left, left + GUIDE * scale, filled, tall, guide);
-                let spare = (height as f32 - Self::doc_height(&laid, scale)).max(0.0) / 2.0;
+                let spare = (height as f32 - laid.height(scale)).max(0.0) / 2.0;
                 let origin = top as f32 + spare + (MARGIN + INSET + HEAD) * scale;
                 let x = left + LEFT * scale;
                 let ring = size(1.0, scale);
@@ -316,7 +345,7 @@ mod tests {
         assert!(narrow > wide, "{narrow} {wide}");
         // Высота покрывает весь текст с полями, и не меньше двух рядов.
         let laid = painter.doc_laid(&editor, &long, 500, 1.0);
-        assert!((narrow * line_height(1.0)) as f32 >= Painter::doc_height(&laid, 1.0));
+        assert!((narrow * line_height(1.0)) as f32 >= laid.height(1.0));
         assert_eq!(painter.doc_rows(&editor, &block("Коротко."), 2000, 1.0), 2);
     }
 

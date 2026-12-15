@@ -26,7 +26,7 @@ impl Session {
     /// Каталог восстановления открытого проекта.
     pub(crate) fn rescue_dir(&self) -> Option<PathBuf> {
         let state = (self.state.as_ref()).filter(|_| !self.root.as_os_str().is_empty())?;
-        let name = crate::session::state::session_name(&self.root);
+        let name = pepe_lib::session::projects::session_name(&self.root);
 
         Some(state.join("recovery").join(name))
     }

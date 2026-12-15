@@ -8,7 +8,7 @@ use crate::text::Phrase;
 /// нынешнем виде. При сдвиге окно раскладывается с запасом по краям, чтобы следующий сдвиг его
 /// не раскладывал заново, и с ячейки, кратной ширине таба: от неё шейпер считает позиции табов
 /// так же, как от начала строки.
-pub(in crate::paint) fn lay_row(
+pub(crate) fn lay_row(
     rows: &mut HashMap<(usize, usize), Row>,
     fonts: &mut FontSystem,
     editor: &Editor,
@@ -49,7 +49,7 @@ pub(in crate::paint) fn lay_row(
 
 /// Раскладывает ряд перенесённой строки `index` - символы от `from` до `to`, если он разложен
 /// не таким. Ряд раскладывается целиком и сам по себе: табы в нём отсчитаны от его начала.
-pub(in crate::paint) fn lay_piece(
+pub(crate) fn lay_piece(
     rows: &mut HashMap<(usize, usize), Row>,
     fonts: &mut FontSystem,
     editor: &Editor,
@@ -90,7 +90,7 @@ pub(in crate::paint) fn lay_piece(
 
 /// Кладёт в окно `row` строки `index` её участки `tints` с токенами `tokens` поверх, если там
 /// сложены не они: в кадре наложение считается только после смены текста, цветов или токенов.
-pub(super) fn paint_tokens(
+pub(crate) fn paint_tokens(
     row: Option<&mut Row>,
     buffer: &pepe_core::Buffer,
     index: usize,
@@ -127,7 +127,7 @@ pub(super) fn paint_tokens(
 
 /// Фоны строки под текстом: изменённая строка, плашка свёрнутого (под указателем, `lit`, -
 /// ярче), вхождения поиска, слово-ссылка, выделения курсоров `selected` (начало и конец).
-pub(in crate::paint) fn backgrounds(
+pub(crate) fn backgrounds(
     canvas: &mut Canvas,
     at: &VisibleRow,
     (editor, decor, selected): (&Editor, &TextDecorations, &[(Cursor, Cursor)]),
@@ -201,7 +201,7 @@ pub(in crate::paint) fn backgrounds(
 }
 
 /// Волны замечаний под строкой; конец за пределом строки - до её конца.
-pub(in crate::paint) fn underlines(
+pub(crate) fn underlines(
     canvas: &mut Canvas,
     at: &VisibleRow,
     problems: &[(usize, usize, usize, bool)],
@@ -223,11 +223,11 @@ pub(in crate::paint) fn underlines(
 
 /// Подпись о скрытых строках свёрнутой строки, если строка `index` свёрнута.
 /// Поле плашки свёрнутого вокруг текста строки и подписи о скрытых строках.
-const PLATE_PAD: f32 = 4.0;
+pub const PLATE_PAD: f32 = 4.0;
 
 /// Левый и правый край плашки свёрнутой строки `at` с подписью `more`: от начала текста
 /// строки до конца подписи. По ним и рисуется плашка, и ищется щелчок по ней.
-pub(in crate::paint) fn fold_badge_span(at: &VisibleRow, more: &str, scale: f32) -> (f32, f32) {
+pub(crate) fn fold_badge_span(at: &VisibleRow, more: &str, scale: f32) -> (f32, f32) {
     let indent = (at.row.source.chars())
         .take_while(|sign| sign.is_whitespace())
         .count();
@@ -241,13 +241,13 @@ pub(in crate::paint) fn fold_badge_span(at: &VisibleRow, more: &str, scale: f32)
 
 /// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
 /// через ячейку `cell` после него.
-pub(super) fn fold_badge_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
+pub fn fold_badge_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
     end + cell * (1 + more.chars().count()) as f32 + PLATE_PAD * scale
 }
 
 /// Левый край подписи строки, текст которой кончается в `end`: после плашки свёрнутого с
 /// подписью `folded`, если строка свёрнута.
-pub(super) fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
+pub fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
     let end = folded.map_or(end, |more| fold_badge_right(end, cell, more, scale));
 
     end + NOTE_GAP * cell
@@ -257,7 +257,7 @@ impl Painter {
     /// Подпись `text` строки `line` в конце её ряда с верхом `top`: от `left` до `right`,
     /// длинная укорочена многоточием, при месте меньше `NOTE_MIN` символов не рисуется. Под
     /// указателем вся подпись - подсказкой.
-    pub(super) fn row_note(
+    pub(crate) fn row_note(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -284,7 +284,7 @@ impl Painter {
     }
 }
 
-pub(in crate::paint) fn folded_more(editor: &Editor, index: usize) -> Option<String> {
+pub fn folded_more(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.head)
         .ok()?;

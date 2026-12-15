@@ -6,11 +6,11 @@ use super::{Row, VisibleRow, seek};
 use crate::paint::*;
 
 /// Поле подписи подсказки внутри плашки.
-const INLAY_PAD: f32 = 3.0;
+pub const INLAY_PAD: f32 = 3.0;
 /// Зазор между плашкой и соседним текстом с каждой стороны.
-const INLAY_MARGIN: f32 = 1.5;
+pub const INLAY_MARGIN: f32 = 1.5;
 /// Подсказки строки `index` перед символами от `from` до `to`.
-pub(super) fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay] {
+pub fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay] {
     let all = editor.inlays(index);
     let start = all.partition_point(|inlay| inlay.at.column < from);
 
@@ -19,7 +19,7 @@ pub(super) fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &
 
 /// Раздвигает окно `laid` строки с символа `from` (текст окна - `source`) под подсказки
 /// `inlays`: символ после подсказки и всё правее встают дальше на её ширину.
-pub(super) fn place(
+pub(crate) fn place(
     laid: &mut LaidOutLines,
     source: &str,
     from: usize,
@@ -43,7 +43,7 @@ pub(super) fn place(
 
 /// `seek` по строке `index` редактора с её подсказками: подсказка стоит в начале места своего
 /// символа.
-pub(super) fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
+pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     let inlays = editor.inlays(index);
     let chunks = editor.buffer().line_chunks(index);
     if inlays.is_empty() {
@@ -67,14 +67,14 @@ pub(super) fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, u
 
 /// Ячеек под подсказками строки курсора `cursor` до него: курсор стоит после подсказки своего
 /// символа.
-pub(super) fn cells_before(editor: &Editor, cursor: Cursor) -> usize {
+pub fn cells_before(editor: &Editor, cursor: Cursor) -> usize {
     let before = (editor.inlays(cursor.line).iter()).take_while(|inlay| inlay.at <= cursor);
 
     before.map(Inlay::cells).sum()
 }
 
 /// Символ, на месте подсказки которого в окне `row` стоит точка `x` (от начала окна).
-pub(super) fn under(row: &Row, x: f32, cell: f32) -> Option<usize> {
+pub(crate) fn under(row: &Row, x: f32, cell: f32) -> Option<usize> {
     row.inlays.iter().find_map(|inlay| {
         let right = *row.text.stops.get(inlay.at.column - row.from)?;
         let left = right - inlay.cells() as f32 * cell;
@@ -84,7 +84,7 @@ pub(super) fn under(row: &Row, x: f32, cell: f32) -> Option<usize> {
 }
 
 /// Плашки подсказок ряда `at` с подписью приглушённым цветом, посередине своего места.
-pub(super) fn draw_inlays(
+pub(crate) fn draw_inlays(
     canvas: &mut Canvas,
     (fonts, glyphs, labels): (&mut FontSystem, &mut SwashCache, &mut kit::Labels),
     at: &VisibleRow,

@@ -7,11 +7,11 @@ const BAR_WIDTH: f32 = 14.0;
 const THUMB_WIDTH: f32 = 6.0;
 /// Отметки у правого края: толщина, длина отметки замечания, отступ отметки строки курсора
 /// от краёв полосы.
-const MARK_THICK: f32 = 2.0;
-const PROBLEM_MARK: f32 = 4.0;
+pub const MARK_THICK: f32 = 2.0;
+pub const PROBLEM_MARK: f32 = 4.0;
 /// Сколько пикселей над и под отметкой замечания ещё ловят указатель, при масштабе 1.
 const MARK_REACH: f32 = 2.0;
-const CARET_MARK_INSET: f32 = 2.0;
+pub const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
@@ -26,25 +26,10 @@ impl Painter {
         };
         let track = bar_left(width, scale);
         let hair = (track + size(1.0, scale)).min(width);
-        for y in 0..height {
-            for pixel in &mut canvas.row(y)[track..hair] {
-                *pixel = blend(*pixel, theme.hair, alpha);
-            }
-        }
-        let (left, right) = thumb_columns(width, scale);
+        canvas.veil((track, hair), (0, height), theme.hair, alpha);
         let (top, bottom) = (top as usize, (top + length) as usize);
-        let radius = (right - left) as f32 / 2.0;
-        for y in top..bottom {
-            // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
-            let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
-            let rise = (radius - depth).max(0.0);
-            for (x, pixel) in canvas.row(y)[left..right].iter_mut().enumerate() {
-                let run = x as f32 + 0.5 - radius;
-                // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
-                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
-                *pixel = blend(*pixel, theme.thumb, (alpha * (cover * 256.0) as u32) >> 8);
-            }
-        }
+        let columns = thumb_columns(width, scale);
+        canvas.pill(columns, (top, bottom - top), theme.thumb, alpha);
     }
 
     /// Рисует у правого края отметку строки курсора и отметки строк с ошибками и
@@ -108,7 +93,7 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
 }
 
 /// Левый и правый край ползунка в редакторе шириной `width`.
-fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
+pub fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
     let left = bar_left(width, scale) + ((BAR_WIDTH - THUMB_WIDTH) * scale / 2.0) as usize;
 
     (
@@ -121,10 +106,17 @@ fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
 /// Масштаб тот же, что у ползунка (`thumb`): высота делится на все ряды прокрутки и ряды
 /// экрана, поэтому строка с отметкой, когда она видна, стоит внутри ползунка на своём месте.
 pub(crate) fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 {
+    let row = (editor.row_of(line), editor.rows());
+
+    mark_at(row, (height, line_height(scale)), scale)
+}
+
+/// Верх отметки ряда `row` из `rows` в области высотой `height` с рядами высотой `line`.
+pub fn mark_at((row, rows): (usize, usize), (height, line): (usize, usize), scale: f32) -> i32 {
     let text = height as f64;
-    let visible = text / line_height(scale) as f64;
-    let rows = (editor.rows().saturating_sub(1)) as f64 + visible;
-    let y = editor.row_of(line) as f64 / rows.max(1.0) * text;
+    let visible = text / line as f64;
+    let rows = rows.saturating_sub(1) as f64 + visible;
+    let y = row as f64 / rows.max(1.0) * text;
 
     y.min(text - f64::from(MARK_THICK * scale)) as i32
 }
@@ -132,22 +124,41 @@ pub(crate) fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
 /// отвечает прокрутке от первой строки до последней. `None`, если прокручивать нечего.
 pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
-    let height = height as f64;
-    let rows = height / line_height(scale) as f64;
-    let last = (editor.rows() - 1) as f64;
-    let length = (height * rows / (last + rows)).max(f64::from(THUMB_MIN * scale));
+    thumb_at(
+        height,
+        scale,
+        line_height(scale),
+        (editor.top(), editor.rows()),
+    )
+}
 
-    (last > 0.0 && length < height).then(|| ((height - length) * editor.top() / last, length))
+/// Ползунок текста из `rows` рядов высотой `line` с верхом `top`.
+pub fn thumb_at(
+    height: usize,
+    scale: f32,
+    line: usize,
+    (top, rows): (f64, usize),
+) -> Option<(f64, f64)> {
+    let height = height as f64;
+    let page = height / line as f64;
+    let last = (rows - 1) as f64;
+    let length = (height * page / (last + page)).max(f64::from(THUMB_MIN * scale));
+
+    (last > 0.0 && length < height).then(|| ((height - length) * top / last, length))
 }
 
 /// Прокрутка в строках, после которой верх ползунка встанет на высоту `y` или на ближайший
 /// к ней край своего хода.
 pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
-    let Some((top, length)) = thumb(height, scale, editor) else {
-        return 0.0;
-    };
+    let rows = editor.rows();
+
+    thumb(height, scale, editor).map_or(0.0, |thumb| thumb_path(y, height, thumb, rows))
+}
+
+/// Прокрутка текста из `rows` рядов, после которой верх ползунка `thumb` встанет на высоту `y`.
+pub fn thumb_path(y: f64, height: usize, (top, length): (f64, f64), rows: usize) -> f64 {
     let travel = height as f64 - length;
-    let last = (editor.rows() - 1) as f64;
+    let last = (rows - 1) as f64;
 
     (y.clamp(0.0, travel) - top) / travel * last
 }

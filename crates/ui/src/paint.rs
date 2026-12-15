@@ -7,17 +7,18 @@ use std::{collections::HashMap, sync::Arc};
 use cosmic_text::{FontSystem, LayoutGlyph, SwashCache, fontdb};
 use pepe_core::{Cursor, Editor};
 
-use crate::{picture::Picture, syntax::Colors, theme::Theme};
+use crate::{picture::Picture, theme::Theme};
 
-mod chrome;
+pub(crate) mod chrome;
 mod code_zoom;
+mod decor;
 #[cfg(any(test, feature = "drawn"))]
 pub mod drawn;
-mod editor;
+pub(crate) mod editor;
 mod files;
-mod glyphs;
-mod kit;
-mod lang;
+pub(crate) mod glyphs;
+pub(crate) mod kit;
+pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
 mod search;
@@ -31,15 +32,22 @@ pub use chrome::form::{
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
-pub(crate) use chrome::title::title_height;
-pub use chrome::title::{Button, Heading};
+pub use chrome::title::title_height;
+pub use chrome::title::{Button, Heading, Title};
 pub use chrome::welcome::welcome_fit;
 /// База шрифтов системы: приложение собирает её в фоне и отдаёт `Painter::system_fonts`.
 pub use cosmic_text::fontdb::Database as FontBase;
+pub use decor::{Start, TextDecorations};
 pub(crate) use editor::crumbs::CRUMBS;
-pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
+pub use editor::layout::{
+    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, halves, layout, pane_gap, panel_gap,
+    panel_width, room,
+};
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
-pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
+pub use editor::scrollbar::{
+    CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at, thumb_columns,
+    thumb_path, thumb_scroll,
+};
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, Sheet, cursor_column};
 use editor::text::{Row, rows_from};
@@ -47,8 +55,8 @@ pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_he
 pub(crate) use glyphs::Font;
 use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
 pub use kit::{
-    Area, BarButton, Canvas, ChipLook, EmptyItem, FieldSpot, FindButton, Hits, Icon, Input,
-    PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Area, BarButton, Canvas, ChipLook, Elevation, EmptyItem, FieldSpot, FindButton, Hits, Icon,
+    Input, PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;
@@ -96,14 +104,14 @@ const LINE_HEIGHT: f32 = 20.0;
 /// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
 /// статуса (`size-statusbar`), ряд вкладок и подвал панели (`size-head`).
 const ROW: f32 = 24.0;
-const STATUS: f32 = 24.0;
+pub const STATUS: f32 = 24.0;
 const HEAD: f32 = 36.0;
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
 /// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
-const FILL_HOVER: u32 = 0x0d;
-const FILL_SELECTED: u32 = 0x1c;
-const FILL_ACTIVE: u32 = 0x29;
+pub const FILL_HOVER: u32 = 0x0d;
+pub const FILL_SELECTED: u32 = 0x1c;
+pub const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
 fn on_frame(theme: &Theme, alpha: u32) -> u32 {
@@ -111,13 +119,13 @@ fn on_frame(theme: &Theme, alpha: u32) -> u32 {
 }
 
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
-fn size(pixels: f32, scale: f32) -> usize {
+pub fn size(pixels: f32, scale: f32) -> usize {
     ((pixels * scale).round() as usize).max(1)
 }
 
 /// Начертание текста по стилям шрифтов дизайн-системы.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Face {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Face {
     /// Код в редакторе и области, разложенные в его ячейках (`code`): кегль следует за
     /// размером кода.
     Code,
@@ -208,16 +216,19 @@ impl Face {
 
     /// Высота строки начертания в пикселях.
     pub(crate) fn line(self, scale: f32) -> usize {
-        size(self.spec().2, scale * self.zoom())
+        self.line_at(scale, code_zoom::get())
     }
 
-    /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - размер
-    /// кода к размеру шрифта интерфейса.
-    fn zoom(self) -> f32 {
+    /// Высота строки начертания в пикселях при размере кода `code`.
+    pub(crate) fn line_at(self, scale: f32, code: f32) -> usize {
+        size(self.spec().2, scale * self.zoom(code))
+    }
+
+    /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - `code`,
+    /// размер кода к размеру шрифта интерфейса.
+    fn zoom(self, code: f32) -> f32 {
         match self {
-            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => {
-                code_zoom::get()
-            }
+            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => code,
             _ => 1.0,
         }
     }
@@ -230,52 +241,14 @@ impl Face {
 const TAB_WIDTH: u16 = pepe_core::TAB_WIDTH as u16;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
-const CURSOR_WIDTH: f32 = 2.0;
+pub const CURSOR_WIDTH: f32 = 2.0;
 /// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
 const INLINE: f32 = 20.0;
 const FIELD_PAD: f32 = 6.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Меньше стольких символов места - подпись строки не рисуется.
-const NOTE_MIN: f32 = 12.0;
-
-/// Оформление текста файла по его состоянию: цвета подсветки, вхождения поиска, знаки свёртки
-/// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
-#[derive(Clone, Default)]
-pub struct TextDecorations {
-    pub tints: Option<Arc<Colors>>,
-    /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
-    pub tokens: Option<Arc<[crate::semantic::Token]>>,
-    /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
-    pub marks: Arc<Vec<(usize, usize, usize)>>,
-    /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
-    pub foldable: Arc<Vec<(usize, usize)>>,
-    /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
-    pub contracts: Arc<crate::syntax::Contracts>,
-    /// Знаки у методов с родителем или наследниками, по порядку строк.
-    pub method_signs: Arc<Vec<MethodSign>>,
-    /// Слово, с которого можно перейти к определению: строка и границы в символах.
-    pub link: Option<(usize, usize, usize)>,
-    /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
-    pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
-    /// Строки начал замечаний: отметки у полосы прокрутки с подсказкой.
-    pub starts: Arc<Vec<Start>>,
-    /// Подпись после конца строки с этим номером.
-    pub note: Option<(usize, String)>,
-    /// Изменённые строки, по порядку: их фон подкрашен.
-    pub changed: Arc<Vec<usize>>,
-    /// Докблоки, которые показываются оформленными, по порядку: у первой строки каждого знак
-    /// переключения вида, а свёрнутый высокой строкой рисуется оформленным.
-    pub docs: Arc<Vec<DocBlock>>,
-}
-
-/// Строка, с которой начинаются замечания: среди них есть ошибка, их тексты через точку.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Start {
-    pub line: usize,
-    pub error: bool,
-    pub text: Arc<str>,
-}
+pub const NOTE_MIN: f32 = 12.0;
 
 /// Отрисовщик окна: шрифты, кэши разложенного, значки, тема и карта попаданий кадра (`hits`).
 /// Все элементы интерфейса рисуются его методами; нажимаемые при этом оставляют в карте своё
@@ -327,8 +300,7 @@ pub struct Painter {
     document: viewers::markdown::Document,
     /// Нарисованная область картинки.
     scaled: viewers::image::Scaled,
-    /// Маски теней по их ключу.
-    shadows: Vec<(ShadowKey, kit::ShadowMask)>,
+    shadows: kit::Shadows,
     /// Нажимаемые ссылки кадра по порядку (`Target::Link`): описания подсказки о слове и
     /// оформленных докблоков.
     links: Vec<Link>,
@@ -336,36 +308,38 @@ pub struct Painter {
     keys: crate::keys::Labels,
 }
 
-/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
-/// ли тема.
-type ShadowKey = ((u32, usize, u32), kit::Elevation, f32, bool);
-
 /// Ширина кадра, масштаб, число цифр в номерах строк и ширина символа, при которых разложены
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
 type LayoutKey = (usize, f32, usize, f32);
 
-struct LaidOutLines {
+#[derive(Clone)]
+pub(crate) struct LaidOutLines {
     glyphs: Vec<LayoutGlyph>,
     /// Расстояние от верха строки до базовой линии.
     baseline: f32,
-    width: f32,
+    pub(crate) width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
-    stops: Vec<f32>,
+    pub(crate) stops: Vec<f32>,
     /// Строка, шрифт и высота строки - для списка нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, &'static str, u16, f32),
+}
+
+/// Встроенные шрифты: JetBrains Mono и Onest.
+pub(crate) fn own_fonts() -> FontSystem {
+    let mut db = fontdb::Database::new();
+    db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
+    db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
+
+    FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 
 impl Painter {
     /// Отрисовщик со встроенными шрифтами (JetBrains Mono, Onest) и тёмной темой.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        let mut db = fontdb::Database::new();
-        db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
-        db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
-
         Self {
-            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
+            fonts: own_fonts(),
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0, 0.0),
@@ -389,7 +363,7 @@ impl Painter {
             fields: Vec::new(),
             document: viewers::markdown::Document::default(),
             scaled: viewers::image::Scaled::default(),
-            shadows: Vec::new(),
+            shadows: Default::default(),
         }
     }
 

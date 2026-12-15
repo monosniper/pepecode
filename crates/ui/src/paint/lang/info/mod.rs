@@ -14,7 +14,7 @@ use crate::{
 mod flow;
 
 use flow::CodeLine;
-pub(in crate::paint) use flow::{InfoColors, Piece};
+pub(crate) use flow::{InfoColors, Piece, Setter};
 
 /// Строка подсказки: текст, цвета подсветки и код ли это. Текст описания - разметка Markdown.
 pub struct InfoRow<'a> {
@@ -40,7 +40,7 @@ const LINES: usize = 24;
 
 /// Вид куска описания.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::paint) enum Look {
+pub(crate) enum Look {
     Plain,
     Strong,
     Italic,
@@ -53,23 +53,23 @@ pub(in crate::paint) enum Look {
 
 /// Начертания и отступы описания при масштабе 1.
 #[derive(Clone, Copy, Debug)]
-pub(in crate::paint) struct InfoStyle {
-    pub(in crate::paint) body: Face,
-    pub(in crate::paint) strong: Face,
-    pub(in crate::paint) code: Face,
+pub(crate) struct InfoStyle {
+    pub(crate) body: Face,
+    pub(crate) strong: Face,
+    pub(crate) code: Face,
     /// Отступ пункта списка со знаком и с номером на уровень вложенности.
-    pub(in crate::paint) bullet: f32,
-    pub(in crate::paint) number: f32,
+    pub(crate) bullet: f32,
+    pub(crate) number: f32,
     /// Поле подложки кода в строке слева и справа.
-    pub(in crate::paint) pad: f32,
+    pub(crate) pad: f32,
     /// Поле блока кода слева и справа.
-    pub(in crate::paint) block: f32,
+    pub(crate) block: f32,
     /// Зазор между первой ячейкой строки таблицы и остальными.
-    pub(in crate::paint) cell: f32,
+    pub(crate) cell: f32,
 }
 
 impl InfoStyle {
-    pub(in crate::paint) fn face(&self, look: &Look) -> Face {
+    pub(crate) fn face(&self, look: &Look) -> Face {
         match look {
             Look::Strong => self.strong,
             Look::Code | Look::Block => self.code,
@@ -295,7 +295,7 @@ impl Painter {
     /// Рисует кусок описания `piece` в строке с левым краем, верхом и высотой `at` начертаниями
     /// `prose` цветами `ink`. Ссылка встаёт в ссылки кадра с первой строкой докблока `doc`
     /// (у описания подсказки его нет) и оставляет место в карте кадра для щелчка.
-    pub(in crate::paint) fn doc_piece(
+    pub(crate) fn doc_piece(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,

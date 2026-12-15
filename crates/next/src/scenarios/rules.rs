@@ -950,7 +950,7 @@ fn press_past_the_menu_goes_to_what_is_there_after_it() {
         h.exec.send(WitnessMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
-        h.press(Point { x: 550.0, y: 50.0 }, Button::Left);
+        h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(caret(h, "a.rs"), (1, 0));
     });
@@ -1121,7 +1121,7 @@ fn wheel_takes_the_question_off() {
         h.point("a.rs", 0, 0);
         h.work();
         let at = h.at(&h.text_area("a.rs"), 0, 1);
-        h.exec.wheel(at, 3.0);
+        h.wheel(at, 1.0);
         h.settle();
         assert_eq!(h.see::<Hover>(&()), None);
     });
@@ -1164,7 +1164,7 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
         h.open("a.rs", false);
         h.key("x");
         let at = h.at(&h.text_area("a.rs"), 3, 3);
-        h.exec.wheel(at, 40.0);
+        h.wheel(at, 13.0);
         h.wait(30);
         let known = |h: &Harness, name: &str| {
             let path = h.path(name);
@@ -1340,7 +1340,7 @@ fn text_opened_for_the_preview_goes_with_it() {
         |h| peek(h, "c.rs"),
         |h| {
             h.panic_at(Part::Search, At::Paint, 0);
-            h.exec.resize(700.0, 300.0);
+            h.resize(700.0, 300.0);
             h.assert_fell();
         },
     ];
@@ -1456,9 +1456,9 @@ fn preview_squeezed_to_nothing_keeps_its_text() {
         h.open("a.rs", false);
         peek(h, "b.rs");
         h.settle();
-        h.exec.resize(0.0, 0.0);
+        h.resize(0.0, 0.0);
         h.settle();
-        h.exec.resize(800.0, 400.0);
+        h.resize(800.0, 400.0);
         assert_eq!(h.text("b.rs"), "beta\n");
         h.key("Esc");
         h.settle();

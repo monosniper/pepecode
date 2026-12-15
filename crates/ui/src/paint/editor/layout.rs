@@ -13,7 +13,7 @@ pub(in crate::paint) const SPACE: f32 = 6.0;
 /// Отступ над первой строкой текста на листе редактора.
 const SHEET_TOP: f32 = 6.0;
 /// Скругление нижних углов листа редактора (`radius-sheet`).
-const SHEET_RADIUS: f32 = 8.0;
+pub const SHEET_RADIUS: f32 = 8.0;
 
 /// Части окна.
 pub struct Layout {
@@ -123,6 +123,56 @@ impl Layout {
     }
 }
 
+/// Остров редактора: ряды вкладок сверху и лист под ними, текст - на листе под отступом.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Island {
+    pub tabs: Area,
+    pub sheet: Area,
+    pub text: Area,
+}
+
+impl Island {
+    /// Остров в области `area` с вкладками в `rows` рядов.
+    pub fn new(area: Area, scale: f32, rows: usize) -> Island {
+        let tabs = tabs_height(scale, rows).min(area.height);
+        let pad = crate::paint::size(SHEET_TOP, scale).min(area.height - tabs);
+        let below = |from: usize| Area {
+            top: area.top + from,
+            height: area.height - from,
+            ..area
+        };
+
+        Island {
+            tabs: Area {
+                height: tabs,
+                ..area
+            },
+            sheet: below(tabs),
+            text: below(tabs + pad),
+        }
+    }
+}
+
+/// Делит место под редактор шириной `room` между двумя островами: ширина левого, левый край и
+/// ширина правого; `share` - доля левого.
+pub fn halves(room: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
+    let gap = crate::paint::size(SPACE, scale);
+    let rest = room.saturating_sub(gap);
+    let left = ((rest as f32 * share).round() as usize).min(rest);
+
+    (left, (left + gap, rest - left))
+}
+
+/// Место под редактор в окне шириной `width` при панели файлов шириной `panel` до масштабирования:
+/// ширина панели, левый край и ширина места. Между ними и у краёв - рама.
+pub fn room(width: usize, scale: f32, panel: f32) -> (usize, (usize, usize)) {
+    let gap = crate::paint::size(SPACE, scale);
+    let panel = ((panel * scale) as usize).min(width / 2);
+    let left = if panel == 0 { gap } else { 2 * gap + panel };
+
+    (panel, (left.min(width), width.saturating_sub(left + gap)))
+}
+
 /// Раскладка окна при панели файлов шириной `panel` (ноль - панель спрятана; `rail` - на её
 /// месте полоска с кнопкой, которая её возвращает), вкладках
 /// в `tab_rows` рядов и колонке авторов строк шириной `blame` (ноль - колонки нет); в узком окне
@@ -144,7 +194,7 @@ pub fn layout(
     let status = crate::paint::size(crate::paint::STATUS, scale).min(height - title);
     let middle = height - title - status;
     let gap = crate::paint::size(SPACE, scale);
-    let panel = ((panel * scale) as usize).min(width / 2);
+    let (panel, _) = self::room(width, scale, panel);
     let rail = match panel == 0 && rail {
         true => crate::paint::size(RAIL, scale).min(width / 2),
         false => 0,
@@ -157,9 +207,8 @@ pub fn layout(
     let room = width.saturating_sub(island + gap);
     let (island, room, other) = match halves {
         Some(PaneSplit { share, right }) => {
-            let rest = room.saturating_sub(gap);
-            let left = ((rest as f32 * share).round() as usize).min(rest);
-            let (first, second) = ((island, left), (island + left + gap, rest - left));
+            let (left, (from, rest)) = self::halves(room, scale, share);
+            let (first, second) = ((island, left), (island + from, rest));
             let ((island, room), other) = if right {
                 (second, first)
             } else {
@@ -170,9 +219,6 @@ pub fn layout(
         }
         None => (island, room, (0, 0)),
     };
-    let tabs = tabs_height(scale, tab_rows).min(middle);
-    let pad = crate::paint::size(SHEET_TOP, scale).min(middle - tabs);
-    let below = middle - tabs - pad;
     let blame = ((blame * scale) as usize).min(room / 2);
     // Предпросмотр Markdown занимает долю `preview` места редактора справа.
     let rest = room - blame;
@@ -184,21 +230,23 @@ pub fn layout(
         width,
         height,
     };
-    let text = title + tabs + pad;
+    let own = area(island.min(width), title, room, middle);
+    let Island { tabs, sheet, text } = Island::new(own, scale, tab_rows);
+    let (text, below) = (text.top, text.height);
 
     Layout {
         title: area(0, 0, width, title),
         panel: area(gap.min(width), title, panel, middle),
         rail: area(0, title, rail, middle),
-        tabs: area(island.min(width), title, room, tabs),
-        sheet: area(island.min(width), title + tabs, room, middle - tabs),
+        tabs,
+        sheet,
         blame: area(island.min(width), text, blame, below),
         pane: area(island.min(width) + blame, text, editor, below),
         preview: area(island.min(width) + blame + editor, text, aside, below),
         status: area(0, height - status, width, status),
-        bar: area(island.min(width), title + tabs, 0, 0),
+        bar: area(island.min(width), sheet.top, 0, 0),
         island: false,
-        own: area(island.min(width), title, room, middle),
+        own,
         other: area(
             other.0.min(width),
             title,

@@ -171,7 +171,7 @@ fn s08_fresh_answer_does_not_return_the_hint_over_the_typing() {
                 h.key(act);
             } else {
                 let at = h.at(&h.text_area("a.rs"), 0, 1);
-                h.exec.wheel(at, 1.0);
+                h.wheel(at, 1.0);
                 h.wait(1000);
             }
             assert_eq!(h.hint(), None, "{act}");
@@ -390,7 +390,7 @@ fn s22_preview_of_the_fallen_search_leaves_no_tab() {
             .send(crate::search::msg::SearchMsg::Peek(h.path("b.rs")));
         h.settle();
         h.panic_at(Part::Search, At::Paint, 0);
-        h.exec.resize(700.0, 300.0);
+        h.resize(700.0, 300.0);
         h.assert_fell();
         h.settle();
         assert_eq!(h.text("b.rs"), "<закрыт>");

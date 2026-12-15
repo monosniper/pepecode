@@ -1,5 +1,7 @@
 //! Стадия ввода: таблицы клавиш и контекстов, попадание, путь от сырого события до доставки.
 
+use winit::event::{MouseScrollDelta, TouchPhase};
+
 use super::{
     Exec,
     component::{Action, Event, ExecEvent, Step},
@@ -117,8 +119,10 @@ pub enum Input {
     Moved {
         at: Point,
     },
+    /// Колесо или тачпад, как их отдаёт окно.
     Wheel {
-        lines: f64,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
     },
     Enter,
     Leave,
@@ -148,6 +152,8 @@ pub enum KeyName {
     Down,
     PageDown,
     F(u8),
+    /// Клавиша, у которой действий нет.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -333,7 +339,7 @@ impl Exec {
         self.finish();
     }
 
-    pub fn wheel(&mut self, at: Point, lines: f64) {
+    pub fn wheel(&mut self, at: Point, delta: MouseScrollDelta, phase: TouchPhase) {
         if !self.takes_input() {
             return;
         }
@@ -341,7 +347,7 @@ impl Exec {
         self.pointing.at = Some(at);
         self.acted(Action::Wheel);
         if let Some((area, _)) = self.hit(at) {
-            self.push(Step::Input(area, Input::Wheel { lines }));
+            self.push(Step::Input(area, Input::Wheel { delta, phase }));
         }
         self.finish();
     }
@@ -424,7 +430,12 @@ impl Exec {
 
     /// Под точкой ли область в `now`.
     fn covers(&self, area: &AreaRef, at: Point) -> bool {
-        let place = self.seen().place(area);
+        let seen = self.seen();
+        let cover = |view: &AreaView| view.kind == AreaKind::Cover;
+        if seen.see::<Area>(area).is_some_and(cover) {
+            return false;
+        }
+        let place = seen.place(area);
 
         place.is_some_and(|(_, place)| place.at(self.now).has(at))
     }
@@ -554,7 +565,7 @@ impl Exec {
         };
         let seen = Seen {
             published: &self.published,
-            fonts: self.world.fonts(),
+            fonts: &self.fonts,
         };
         self.stack_state.choose(top, pointer, &seen);
         self.republish_stack();
