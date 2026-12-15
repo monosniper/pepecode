@@ -660,6 +660,18 @@ impl Exec {
         self.parts.tabs()
     }
 
+    /// Вкладки левой и правой панели по порядку.
+    pub fn rows(&self) -> [Vec<PathBuf>; 2] {
+        self.parts.rows()
+    }
+
+    /// Компонент упал в покое.
+    pub fn fell(&mut self, part: Part) {
+        self.begin();
+        self.fall(part, Torn::default());
+        self.finish();
+    }
+
     /// Открытые у исполнителя подписки.
     pub fn subs(&self) -> Vec<work::SubId> {
         self.works.subs()

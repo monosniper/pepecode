@@ -5,15 +5,26 @@ use std::fmt::{self, Display, Formatter};
 
 /// Чего нет.
 #[derive(Clone, Debug, PartialEq)]
-pub enum What {
+pub enum What<Name = String> {
     /// Запись исполнена до этого шага; `начало` - не исполнялась.
-    Step(String),
+    Step(Name),
     /// Поле наблюдаемого.
-    Field(String),
-    /// Поле только в этом шаге: поле, шаг.
-    At(String, String),
+    Field(Name),
+    /// Поле с этого шага, пока оно прежнее: поле, шаг.
+    At(Name, Name),
     /// Работа в поле `работы`.
-    Job(String),
+    Job(Name),
+}
+
+impl What<&str> {
+    pub fn owned(&self) -> What {
+        match *self {
+            What::Step(step) => What::Step(step.into()),
+            What::Field(name) => What::Field(name.into()),
+            What::At(name, step) => What::At(name.into(), step.into()),
+            What::Job(name) => What::Job(name.into()),
+        }
+    }
 }
 
 /// Чего нет, задача плана, с которой появится, и пояснение.
@@ -30,7 +41,7 @@ impl Display for Wait {
         match &self.what {
             What::Step(step) => write!(f, "шаг\t{step}")?,
             What::Field(name) => write!(f, "поле\t{name}")?,
-            What::At(name, step) => write!(f, "поле в шаге\t{name}\t{step}")?,
+            What::At(name, step) => write!(f, "поле с шага\t{name}\t{step}")?,
             What::Job(name) => write!(f, "работа\t{name}")?,
         }
 
@@ -51,7 +62,7 @@ impl Wait {
         let (what, task, reason) = match words[..] {
             ["шаг", step, task, reason] => (What::Step(step.into()), task, reason),
             ["поле", name, task, reason] => (What::Field(name.into()), task, reason),
-            ["поле в шаге", name, step, task, reason] => {
+            ["поле с шага", name, step, task, reason] => {
                 (What::At(name.into(), step.into()), task, reason)
             }
             ["работа", name, task, reason] => (What::Job(name.into()), task, reason),
@@ -71,7 +82,7 @@ impl Wait {
         let what = match &self.what {
             What::Step(step) => format!("с шага `{step}`"),
             What::Field(name) => format!("поле {name}"),
-            What::At(name, step) => format!("поле {name} в шаге `{step}`"),
+            What::At(name, step) => format!("поле {name} с шага `{step}`, пока не сменится"),
             What::Job(name) => format!("работа {name}"),
         };
 

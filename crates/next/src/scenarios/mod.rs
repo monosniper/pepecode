@@ -9,6 +9,7 @@ mod panics;
 mod places;
 pub mod probes;
 mod races;
+mod replay;
 mod review2;
 mod rules;
 mod scroll;

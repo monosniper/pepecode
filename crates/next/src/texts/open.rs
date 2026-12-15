@@ -399,6 +399,7 @@ impl View<Caret> for Open {
         CaretView {
             cursor: self.editor.cursor(),
             selection: self.editor.selection(),
+            carets: self.editor.carets().collect(),
         }
     }
 }

@@ -339,14 +339,15 @@ impl Verdict {
 type State<'a> = BTreeMap<&'a str, String>;
 
 /// Наблюдаемое после каждого шага `итог.txt`, кроме того, что ждёт.
-fn states<'a>(text: &'a str, waits: &[Wait]) -> Vec<(&'a str, State<'a>)> {
+fn states<'a>(text: &'a str, waits: &'a [Wait]) -> Vec<(&'a str, State<'a>)> {
     let mut all = State::new();
-    let shown = |step: &str, all: &State<'a>| {
+    // Поля `What::At` и их значения в том шаге: ждут, пока не сменятся.
+    let mut held: Vec<(&str, Option<String>)> = Vec::new();
+    let shown = |all: &State<'a>| {
         let mut state = all.clone();
         for wait in waits {
             match &wait.what {
                 What::Field(name) => _ = state.remove(name.as_str()),
-                What::At(name, at) if at == step => _ = state.remove(name.as_str()),
                 What::Job(job) => {
                     if let Some(jobs) = state.get_mut("работы") {
                         let left: Vec<&str> = jobs.split(", ").filter(|it| it != job).collect();
@@ -369,7 +370,20 @@ fn states<'a>(text: &'a str, waits: &[Wait]) -> Vec<(&'a str, State<'a>)> {
                 }
             }
 
-            (step, shown(step, &all))
+            held.retain(|(name, value)| all.get(name) == value.as_ref());
+            for wait in waits {
+                if let What::At(name, at) = &wait.what
+                    && at == step
+                {
+                    held.push((name, all.get(name.as_str()).cloned()));
+                }
+            }
+            let mut state = shown(&all);
+            for (name, _) in &held {
+                state.remove(name);
+            }
+
+            (step, state)
         })
         .collect()
 }
@@ -746,11 +760,11 @@ mod tests {
     /// Ждущее не сравнивается, остальное - до последнего слова.
     #[test]
     fn waiting_is_left_out_and_nothing_else() {
-        let ours = "== начало\n  дерево: д\n  указатель: край\n== шаг\n  указатель: текст\n  работы: разбор, чтение\n== ещё\n  работы: \n== дальше\n";
-        let theirs = "== начало\n  указатель: стрелка\n== шаг\n  указатель: текст\n  работы: чтение\n== ещё\n  работы: \n";
+        let ours = "== начало\n  дерево: д\n  указатель: край\n== тихо\n== шаг\n  указатель: текст\n  работы: разбор, чтение\n== ещё\n  работы: \n== дальше\n";
+        let theirs = "== начало\n  указатель: стрелка\n== тихо\n== шаг\n  указатель: текст\n  работы: чтение\n== ещё\n  работы: \n";
         let waits = [
             "поле\tдерево\tП8\tдерева нет",
-            "поле в шаге\tуказатель\tначало\tП4\tкраёв нет",
+            "поле с шага\tуказатель\tначало\tП4\tкраёв нет",
             "работа\tразбор\tП5\tразбора нет",
             "шаг\tдальше\tП4\tклавиши нет",
         ];

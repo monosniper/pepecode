@@ -71,3 +71,71 @@ impl Place {
 
     pub const COMMON: &str = "pepe-replay";
 }
+
+/// Запасные шрифты прогона с размерами файлов.
+pub fn fonts() -> String {
+    let named = FONTS.map(|path| {
+        let size = fs::metadata(path).map(|file| file.len());
+        let size = size.unwrap_or_else(|error| panic!("шрифт записи {path}: {error}"));
+
+        format!("{path} {size}")
+    });
+
+    named.join(", ")
+}
+
+/// Файлы каталога `dir` с текстом, по порядку имён; внутренности git - мимо.
+pub fn files(dir: &Path) -> Vec<(String, String)> {
+    let mut seen = Vec::new();
+    walk(dir, dir, &mut seen);
+
+    seen
+}
+
+fn walk(root: &Path, dir: &Path, seen: &mut Vec<(String, String)>) {
+    let mut paths: Vec<_> = (fs::read_dir(dir).expect("каталог проекта"))
+        .map(|entry| entry.expect("файл проекта").path())
+        .filter(|path| !path.ends_with(".git"))
+        .collect();
+    paths.sort();
+    for path in paths {
+        let name = path.strip_prefix(root).expect("файл проекта").display();
+        if path.is_dir() {
+            seen.push((format!("каталог {name}"), "есть".into()));
+            walk(root, &path, seen);
+        } else {
+            let text = fs::read(&path).expect("файл проекта");
+            let text = format!("{:?}", String::from_utf8_lossy(&text));
+            seen.push((format!("файл {name}"), text));
+        }
+    }
+}
+
+/// Итоги `one` и `other` - одни и те же байты; иначе - паника с рассказом.
+pub fn assert_same(one: &Path, other: &Path) {
+    let first = bytes(one);
+    assert!(!first.is_empty(), "записей нет");
+    if first != bytes(other) {
+        let told = compare(one, other, &[]).expect("итоги прочитаны").lines;
+        panic!("прогоны разошлись:\n{}", told.join("\n"));
+    }
+}
+
+fn bytes(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut all = Vec::new();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(dir).expect("каталог итогов") {
+            let path = entry.expect("итог").path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else {
+                let short = path.strip_prefix(root).expect("итог").to_owned();
+                all.push((short, fs::read(&path).expect("итог")));
+            }
+        }
+    }
+    all.sort();
+
+    all
+}

@@ -270,7 +270,6 @@ pub struct Harness {
     pressed: Option<Point>,
 }
 
-/// Компоненты редактора, без пробных.
 fn window(width: f64, height: f64) -> WindowView {
     WindowView {
         width,
@@ -300,6 +299,7 @@ pub fn lines(list: &Display) -> Vec<(Rect, String)> {
         .collect()
 }
 
+/// Компоненты редактора, без пробных.
 pub fn owners() -> impl Iterator<Item = Part> {
     let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
 
@@ -328,7 +328,6 @@ impl Harness {
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        fuse::arm(None);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(name);
@@ -336,6 +335,13 @@ impl Harness {
         for (name, text) in files {
             fs::write(dir.join(name), text).unwrap();
         }
+
+        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Окно `window` проекта `dir`, ещё не открытое.
+    pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        fuse::arm(None);
         let state = State {
             now: Instant::now(),
             watches: BTreeMap::new(),
@@ -356,7 +362,7 @@ impl Harness {
             saved: dir.with_extension("state"),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, window(WIDTH, HEIGHT), reversed);
+        let exec = Exec::new(world.clone(), dir, window, reversed);
 
         Harness {
             exec,
@@ -596,6 +602,7 @@ impl Harness {
             "Down" => KeyName::Down,
             "PageDown" => KeyName::PageDown,
             "F3" => KeyName::F(3),
+            _ if rest.chars().count() > 1 => panic!("клавиши {name} нет"),
             _ => sign
                 .to_digit(10)
                 .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
@@ -641,6 +648,12 @@ impl Harness {
     /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
     pub fn wheel(&mut self, at: Point, clicks: f32) {
         let delta = MouseScrollDelta::LineDelta(0.0, -clicks);
+        self.exec.wheel(at, delta, TouchPhase::Moved);
+    }
+
+    /// Щелчки колеса вбок, по три ячейки вправо каждый.
+    pub fn sideways(&mut self, at: Point, clicks: f32) {
+        let delta = MouseScrollDelta::LineDelta(-clicks, 0.0);
         self.exec.wheel(at, delta, TouchPhase::Moved);
     }
 
