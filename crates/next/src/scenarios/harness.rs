@@ -24,7 +24,7 @@ use crate::{
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
-    panes::text_area,
+    panes::{text_area, view::Shown},
     servers::{msg::ServerSignal, view::ServerReply},
     texts::{
         msg::{How, TextsMsg},
@@ -60,6 +60,8 @@ struct State {
     /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
     notes: Vec<String>,
     started: usize,
+    /// Сколько слежек открыто за всё время.
+    watched: usize,
     asked: usize,
     reads: usize,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
@@ -130,7 +132,9 @@ impl World for Fake {
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Vec<PathBuf>>) {
-        self.state().watches.insert(feed.id(), (root, feed));
+        let mut state = self.state();
+        state.watched += 1;
+        state.watches.insert(feed.id(), (root, feed));
     }
 
     fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
@@ -282,6 +286,7 @@ impl Harness {
             withdrawn: 0,
             notes: Vec::new(),
             started: 0,
+            watched: 0,
             asked: 0,
             reads: 0,
             mark: "",
@@ -327,6 +332,10 @@ impl Harness {
         };
         let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
+        let shown = seen.see::<Shown>(&()).unwrap().shown.iter().flatten();
+        for path in shown {
+            assert!(texts.contains(path), "показан закрытый {path:?}");
+        }
         for (_, path) in seen.ids::<Standing>() {
             assert!(texts.contains(path), "вопрос о закрытом {path:?}");
         }
@@ -608,6 +617,11 @@ impl Harness {
             .values()
             .map(|it| it.language)
             .collect()
+    }
+
+    /// Сколько слежек открыто за всё время.
+    pub fn watches(&self) -> usize {
+        self.world.state().watched
     }
 
     pub fn started(&self) -> usize {

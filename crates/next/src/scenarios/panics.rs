@@ -439,6 +439,11 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
         h.panic_at(Part::Texts, At::Paint, 0);
         h.key("x");
         h.assert_fell();
+        assert_eq!(
+            h.exec.drawn(&h.text_area("a.rs")).count(),
+            1,
+            "кадр целый сразу"
+        );
         sane(h, "xalpha\n");
         h.key("Ctrl+F");
         h.panic_at(Part::Search, At::Paint, 0);
@@ -465,6 +470,21 @@ fn panic_of_the_popup_is_a_refusal_for_the_asker() {
         },
     );
     assert!(fell > 0);
+}
+
+/// Вопрос заказан, но службе ещё не доставлен: спросивший упал на виде, который им же тронут.
+#[test]
+fn question_of_the_fallen_asker_does_not_reach_the_service() {
+    both(FILES, |h| {
+        text(h);
+        h.panic_at(Part::Witness, At::View, 0);
+        h.exec.send(WitnessMsg::Window);
+        h.assert_fell();
+        assert!(!h.popup(AreaId::Modal));
+        h.exec.send(WitnessMsg::Window);
+        assert!(h.popup(AreaId::Modal), "без паники окошко открыто");
+        h.key("Enter");
+    });
 }
 
 #[test]
@@ -554,6 +574,7 @@ fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
             text(&mut h);
             h.change_on_disk("a.rs", "один\n");
             assert_eq!(h.text("a.rs"), "один\n", "точка {step}");
+            assert_eq!(h.watches(), 1, "край не знал о заказанной и брошенной");
             step += 1;
         }
         assert!(step > 3, "{step}");

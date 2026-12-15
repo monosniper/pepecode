@@ -38,7 +38,7 @@ fn top(h: &Harness) -> f64 {
 }
 
 fn scroll(h: &mut Harness, lines: f64) {
-    let at = h.at(&h.text_area("a.rs"), 10, 40);
+    let at = h.at(&h.text_area("a.rs"), 10, 20);
     h.exec.wheel(at, lines);
 }
 

@@ -13,6 +13,7 @@ use crate::{
         },
         work::{Answer, Lane, Query, Slot},
     },
+    popup::{Popup, msg::Question as PopupQuestion},
     servers::{
         Servers,
         msg::{Kind, Question},
@@ -70,7 +71,9 @@ impl Component for Echo {
         }
     }
 
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {}
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Echo::default();
+    }
 }
 
 /// Что запомнил `Witness`.
@@ -114,7 +117,15 @@ pub enum WitnessMsg {
     Has(PathBuf),
     /// Показать область дерева.
     Tree,
+    /// Вопрос о файле не нужен.
+    Cancel,
+    /// Открыть окошко вопроса, сменив своё опубликованное.
+    Window,
+    Chosen(Reply<usize>),
 }
+
+/// Место вопроса о файле.
+const ASKED: Slot = Slot::new("проба");
 
 /// Пробный наблюдатель.
 #[derive(Default)]
@@ -219,6 +230,18 @@ impl Component for Witness {
             }
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            WitnessMsg::Cancel => cx.cancel(ASKED),
+            WitnessMsg::Window => {
+                self.note(cx);
+                let window = PopupQuestion {
+                    title: "проба".into(),
+                    options: vec!["да".into()],
+                    primary: 0,
+                    cancel: 0,
+                };
+                cx.ask::<Popup>(window, Slot::new("окошко"), WitnessMsg::Chosen);
+            }
+            WitnessMsg::Chosen(_) => {}
         }
     }
 
@@ -251,7 +274,7 @@ impl Component for Witness {
                 revision,
                 kind,
             };
-            cx.ask::<Servers>(question, Slot::new("проба"), WitnessMsg::Answered);
+            cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
         }
     }
 
@@ -267,5 +290,7 @@ impl Component for Witness {
         }
     }
 
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {}
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Witness::default();
+    }
 }

@@ -180,8 +180,9 @@ fn disk_question_holds_the_keys_and_the_edits() {
         h.key("y");
         assert_eq!(h.text("a.rs"), "xa\n", "буквы - нет");
         h.key("Ctrl+Z");
-        h.key("Ctrl+Shift+Z");
         assert_eq!(h.text("a.rs"), "xa\n", "правка ждёт ответа");
+        h.key("Ctrl+Shift+Z");
+        assert_eq!(h.text("a.rs"), "xa\n");
         h.click(&h.text_area("a.rs"), 0, 1);
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 1);
         h.key("Esc");

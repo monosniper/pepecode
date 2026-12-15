@@ -174,14 +174,14 @@ impl Texts {
         }
     }
 
-    /// Доезд у одного текста: у остальных он прерван.
-    fn stop_others(&mut self, but: &PathBuf, cx: &mut Cx<Self>) {
+    /// Доезды прерваны; у `but` - нет.
+    fn stop(&mut self, but: Option<&PathBuf>, cx: &mut Cx<Self>) {
         let now = cx.now;
         let moving = |open: &Open| open.glide().is_some_and(|glide| glide.end() > now);
         let others = self
             .open
             .iter()
-            .filter(|(path, open)| *path != but && moving(open));
+            .filter(|(path, open)| Some(*path) != but && moving(open));
         for path in others.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
             if let Some(open) = self.open.get_mut(&path, cx) {
                 open.stop(now);
@@ -316,7 +316,7 @@ impl Component for Texts {
                 if let Some(open) = self.open.get_mut(path, cx) {
                     open.scroll(lines, cx.now);
                 }
-                self.stop_others(path, cx);
+                self.stop(Some(path), cx);
             }
             _ => {}
         }
@@ -361,6 +361,6 @@ impl Component for Texts {
             open: std::mem::take(&mut self.open),
             ..Texts::default()
         };
-        self.stop_others(&PathBuf::new(), cx);
+        self.stop(None, cx);
     }
 }

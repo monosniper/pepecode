@@ -44,7 +44,7 @@ fn read_of_the_closed_project_opens_nothing() {
 }
 
 #[test]
-fn typed_survives_the_second_read_of_the_same_file() {
+fn file_left_and_opened_again_while_read_is_opened_once() {
     let leave: [fn(&mut Harness); 2] = [|h| project(h, "другой"), |h| h.close("a.rs")];
     for leave in leave {
         both(FILES, |h| {
@@ -54,14 +54,11 @@ fn typed_survives_the_second_read_of_the_same_file() {
             h.ask_open("a.rs", false);
             let second = h.start();
             h.finish(first);
-            let open = h.text("a.rs") != "<закрыт>";
-            if open {
-                h.key("x");
-            }
+            assert_eq!(h.text("a.rs"), "<закрыт>", "прежнее чтение заменено");
             h.finish(second);
+            h.key("x");
             h.settle();
-            let expected = if open { "xalpha\n" } else { "alpha\n" };
-            assert_eq!(h.text("a.rs"), expected);
+            assert_eq!((h.text("a.rs"), h.reads()), ("xalpha\n".into(), 2));
         });
     }
 }
@@ -70,13 +67,122 @@ fn typed_survives_the_second_read_of_the_same_file() {
 fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
     both(FILES, |h| {
         h.ask_open("a.rs", false);
+        let read = h.start();
         h.ask_open("a.rs", true);
+        assert!(h.start().is_empty(), "читается");
+        h.finish(read);
         h.settle();
         assert_eq!(h.reads(), 1);
         let shown = h.see::<Shown>(&()).unwrap();
         assert_eq!(
             (shown.right, &shown.shown[1]),
             (true, &Some(h.path("a.rs")))
+        );
+    });
+}
+
+/// Ревизию итога сверяет владелец текста, кто бы его ни прислал.
+#[test]
+fn text_from_disk_for_a_former_revision_is_dropped() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        let path = h.path("a.rs");
+        let text = h.see::<Text>(&path).unwrap();
+        let (revision, stamp) = (text.revision(), text.disk);
+        h.key("x");
+        let buffer = pepe_core::Buffer::open(&path).unwrap();
+        h.exec.send(TextsMsg::Reload {
+            path,
+            revision,
+            buffer,
+            stamp,
+            force: false,
+        });
+        assert_eq!(h.text("a.rs"), "xalpha\n");
+    });
+}
+
+/// Чтение по вопросу прежнего открытия вопроса нового не снимает.
+#[test]
+fn taken_for_the_former_question_leaves_the_new_one() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "раз\n");
+        h.key("Enter");
+        let taken = h.start();
+        drop_text(h, "a.rs");
+        h.open("a.rs", false);
+        h.key("y");
+        h.change_on_disk("a.rs", "два три\n");
+        assert_eq!(h.questions(), 1);
+        h.finish(taken);
+        assert_eq!((h.questions(), h.text("a.rs")), (1, "yраз\n".into()));
+    });
+}
+
+#[test]
+fn file_that_cannot_be_read_is_not_read_until_it_changes() {
+    use std::os::unix::fs::PermissionsExt;
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        let reads = h.reads();
+        h.rewrite("a.rs", "закрыт от чтения\n");
+        let allow = |h: &Harness, mode| {
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(h.path("a.rs"), mode).unwrap();
+        };
+        allow(h, 0o000);
+        for _ in 0..2 {
+            h.watched(&["a.rs"]);
+            h.settle();
+            assert_eq!(h.reads(), reads + 1);
+        }
+        assert_eq!((h.text("a.rs"), h.questions()), ("alpha\n".into(), 0));
+        allow(h, 0o600);
+        h.change_on_disk("a.rs", "снова\n");
+        assert_eq!(h.text("a.rs"), "снова\n");
+    });
+}
+
+/// Текст уже взят с диска, когда пришёл итог сверки, начатой до этого.
+#[test]
+fn check_overtaken_by_the_reload_asks_nothing() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "с диска\n");
+        h.key("Enter");
+        let taken = h.start();
+        h.watched(&["a.rs"]);
+        assert!(h.exec.arrive());
+        let check = h.start();
+        h.finish(taken);
+        h.key("y");
+        h.finish(check);
+        assert_eq!((h.questions(), h.dirty("a.rs")), (0, true));
+    });
+}
+
+/// Снятый вопрос службе, которая держит его до паузы, остаётся без ответа.
+#[test]
+fn waiting_question_is_withdrawn_from_the_service() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.exec.send(WitnessMsg::Ask(Kind::Outline));
+        h.key("x");
+        h.exec.send(WitnessMsg::Cancel);
+        h.wait(300);
+        h.settle();
+        assert_eq!(answers(h), []);
+        h.key("y");
+        h.key("z");
+        h.wait(300);
+        h.settle();
+        assert_eq!(
+            answers(h),
+            [Some("9 байт".into())],
+            "ответ один - на последний"
         );
     });
 }

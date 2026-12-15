@@ -93,12 +93,20 @@ impl Stream for Watch {
     }
 }
 
-/// Сверка файла `path` с отметкой `known`; `read` - прочитать изменённый.
-fn check(world: &dyn World, path: &Path, known: Option<DiskStamp>, read: bool) -> Check {
+/// Сверка файла `path` с отметкой `known`; `read` - прочитать изменённый, если с этой отметкой
+/// (`unread`) его ещё не пробовали.
+fn check(
+    world: &dyn World,
+    path: &Path,
+    known: Option<DiskStamp>,
+    unread: Option<DiskStamp>,
+    read: bool,
+) -> Check {
     match world.stamp(path) {
         None => Check::Gone,
         Some(stamp) if Some(stamp) == known => Check::Same,
         Some(stamp) if !read => Check::Changed { stamp, text: None },
+        Some(stamp) if Some(stamp) == unread => Check::Unread(stamp),
         Some(stamp) => match world.read(path) {
             Ok((text, read)) => Check::Changed {
                 stamp: read.unwrap_or(stamp),
@@ -124,10 +132,7 @@ impl Disk {
         let (known, unread) = (text.disk, self.unread.get(path).copied());
         let (file, clean, revision) = (path.clone(), !text.dirty, text.revision());
         let query = Query::new(Lane::Reads, move |world| {
-            match check(world, &file, known, clean) {
-                Check::Unread(stamp) if Some(stamp) == unread => Check::Same,
-                check => check,
-            }
+            check(world, &file, known, unread, clean)
         });
         let path = path.clone();
         cx.query(query.at(Slot::of(CHECK, &path)), move |answer| {

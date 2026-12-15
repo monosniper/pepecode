@@ -263,6 +263,8 @@ impl<'a, C: Component> Cx<'a, C> {
         fuse::tick();
         let (sub, open) = Sub::open(self.out.number(), stream, move |it| item(it).into());
         self.out.works.push(WorkOp::Open(open));
+        // Подписка заказана, а её значение ещё не в состоянии.
+        fuse::tick();
 
         sub
     }
