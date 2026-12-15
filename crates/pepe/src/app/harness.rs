@@ -20,6 +20,7 @@ mod bench {
     pub(crate) use crate::app::Part;
     use crate::app::ask::Ticket;
     use crate::app::component::{Listed, Screen, Slot, Step as Stacked};
+    use crate::app::effect::Audience;
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, Msg, Parts, Proxy};
     use crate::chrome::need::msg::NeedMsg;
@@ -49,6 +50,8 @@ mod bench {
         Msg(&'static str),
         Fact(&'static str),
         Deadline(&'static str),
+        /// Первая же доставка (`Harness::fall`).
+        Now,
     }
 
     /// Вид доставки компоненту.
@@ -128,6 +131,9 @@ mod bench {
     struct Rig {
         order: Order,
         now: Instant,
+        screen: Screen,
+        /// Просьбы к окну с прошлого чтения (`Harness::asked`).
+        asked: Vec<String>,
         recording: bool,
         nodes: Vec<Node>,
         /// Открытые узлы внешних событий старого пути и мостов: шаги вне обработчиков - под ними.
@@ -296,12 +302,35 @@ mod bench {
 
     /// Окно прогона; без прогона - окно теста старого пути, если его задали.
     pub(crate) fn screen() -> Option<Screen> {
-        with(|_| SCREEN).or_else(|| WINDOW.get())
+        with(|rig| rig.screen).or_else(|| WINDOW.get())
     }
 
     /// Тест старого пути рисует и раскладывает под окно `screen`.
     pub(crate) fn window(screen: Screen) {
         WINDOW.set(Some(screen));
+    }
+
+    /// Окно просят об `op`.
+    pub(crate) fn asked(op: &effect::WindowOp) {
+        with(|rig| rig.asked.push(words(op)));
+    }
+
+    fn words(op: &effect::WindowOp) -> String {
+        use effect::WindowOp;
+        match op {
+            WindowOp::Exit => "выход".into(),
+            WindowOp::Launch { root, base, label } => {
+                let more = [("ревизия", base), ("подпись", label)]
+                    .map(|(name, value)| value.as_ref().map(|value| format!(" {name} {value:?}")));
+                let more: String = more.into_iter().flatten().collect();
+                format!("ещё одно окно {}{more}", root.display())
+            }
+            WindowOp::Title(title) => format!("заголовок {title:?}"),
+            WindowOp::DragResize(side) => format!("протяжка края {side:?}"),
+            WindowOp::DragMove => "перенос окна".into(),
+            WindowOp::Minimize => "свернуть".into(),
+            WindowOp::ToggleMaximize => "развернуть или вернуть".into(),
+        }
     }
 
     /// Впрыск в `part` сработал.
@@ -530,11 +559,13 @@ mod bench {
                         rig.ops.push((root, debug));
                     }
                     // Новое окно обвязка не открывает: запись в трассе - весь его след.
-                    let launch = matches!(
-                        step,
-                        Stacked::Effect(Effect::Window(effect::WindowOp::Launch { .. }))
-                    );
-                    (!launch).then_some(step)
+                    if let Stacked::Effect(Effect::Window(op)) = &step
+                        && matches!(op, effect::WindowOp::Launch { .. })
+                    {
+                        rig.asked.push(words(op));
+                        return None;
+                    }
+                    Some(step)
                 }
             }
         })
@@ -603,6 +634,8 @@ mod bench {
         recent: Vec<PathBuf>,
         unopened: bool,
         rescued: Vec<(String, String)>,
+        screen: Screen,
+        place: Option<PathBuf>,
     }
 
     impl Scene {
@@ -626,7 +659,28 @@ mod bench {
                 recent: Vec::new(),
                 unopened: false,
                 rescued: Vec::new(),
+                screen: SCREEN,
+                place: None,
             }
+        }
+
+        /// Окно размером и масштабом `screen`.
+        pub fn screen(mut self, screen: Screen) -> Self {
+            self.screen = screen;
+            self
+        }
+
+        /// Проект, настройки и состояние - в каталоге `place` под постоянными именами: их пути
+        /// видны в окне.
+        pub fn place(mut self, place: &Path) -> Self {
+            self.place = Some(place.to_owned());
+            self
+        }
+
+        /// Каталог обстановки `name`: в `place` или свой временный.
+        fn dir(&self, name: &str) -> TempDir {
+            (self.place.as_ref())
+                .map_or_else(|| TempDir::new(name), |place| TempDir::at(place.join(name)))
         }
 
         /// Установку сервера `name` (имя записи реестра) разрешили раньше.
@@ -758,13 +812,13 @@ mod bench {
             let servers = pepe_lib::lsp::registry::entries(&settings.servers);
             let claude = settings.claude.clone();
             let config = self.settings.as_deref().map(|text| {
-                let dir = TempDir::new("config");
+                let dir = self.dir("config");
                 fs::write(dir.join("settings.conf"), text).expect("файл настроек обстановки");
                 dir
             });
             let file = config.as_ref().map(|dir| dir.join("settings.conf"));
             // Окно, сеансы, недавние и аварийное сохранение - свои у прогона, не у пользователя.
-            let state = TempDir::new("state");
+            let state = self.dir("state");
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
             let mut harness = Harness {
@@ -778,6 +832,8 @@ mod bench {
                 rig: Some(Rig {
                     order: Order::Forward,
                     now: start(),
+                    screen: self.screen,
+                    asked: Vec::new(),
                     recording: false,
                     nodes: Vec::new(),
                     open: Vec::new(),
@@ -847,7 +903,7 @@ mod bench {
 
     impl Harness {
         /// Работа над окном с прогоном, видимым исполнителю.
-        fn active<R>(&mut self, work: impl FnOnce(&mut App) -> R) -> R {
+        pub(crate) fn active<R>(&mut self, work: impl FnOnce(&mut App) -> R) -> R {
             let rig = self.rig.take();
             RIG.with_borrow_mut(|active| *active = rig);
             let done = work(&mut self.app);
@@ -862,7 +918,7 @@ mod bench {
 
         /// Внешнее событие: корень `root` (`None` - корень даёт первый шаг), под ним - всё,
         /// что вызвала работа `work` под границей паник цикла.
-        fn event(&mut self, root: Option<String>, work: impl FnOnce(&mut App)) {
+        pub(crate) fn event(&mut self, root: Option<String>, work: impl FnOnce(&mut App)) {
             assert!(!self.ended, "прогон кончился: окно закрыто");
             self.active(|app| {
                 let under = root.and_then(|text| node(Mark::default(), Source::Loop, text));
@@ -883,6 +939,9 @@ mod bench {
         /// Брошенные без последнего ответа `Asker`, чей билет спрашивающий ещё держит.
         fn abandoned(app: &App) {
             let tickets = with(|rig| std::mem::take(&mut rig.abandoned)).unwrap_or_default();
+            if tickets.is_empty() {
+                return;
+            }
             let all = squeezed(&format!("{:#?}", app.parts));
             for ticket in tickets {
                 if all.contains(&squeezed(&format!("{ticket:#?}"))) {
@@ -938,7 +997,7 @@ mod bench {
             claude: &str,
         ) -> Option<(Job, effect::Job)> {
             if let Some(files) = &scene.files {
-                let dir = TempDir::new("scene");
+                let dir = scene.dir("scene");
                 for (path, text) in files {
                     let path = dir.join(path);
                     fs::create_dir_all(path.parent().expect("каталог")).expect("каталог");
@@ -1195,7 +1254,7 @@ mod bench {
             self.drawn();
             self.quiet(|app| app.pointer(at));
             self.hold_mods(mods);
-            let line = crate::frame::derive::line_px(&self.app.parts, Some(SCREEN));
+            let line = crate::frame::derive::line_px(&self.app.parts, Some(self.rig().screen));
             let pixels = |y: f64| MouseScrollDelta::PixelDelta((0.0, y).into());
             let (delta, phase) = match wheel {
                 WheelInput::Push(lines) => (
@@ -1225,7 +1284,7 @@ mod bench {
         }
 
         /// Событие `work` без записи в трассу.
-        fn quiet(&mut self, work: impl FnOnce(&mut App)) {
+        pub(crate) fn quiet(&mut self, work: impl FnOnce(&mut App)) {
             let rig = self.rig.as_mut().expect("прогон");
             let recording = std::mem::replace(&mut rig.recording, false);
             self.event(None, work);
@@ -1250,6 +1309,24 @@ mod bench {
                 f64::from(rect.left + rect.right()) / 2.0,
                 f64::from(rect.top) + rect.height as f64 / 2.0,
             )
+        }
+
+        /// Просьбы к окну с прошлого чтения: заголовок, перенос, размер, новое окно, выход.
+        pub fn asked(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.rig.as_mut().expect("прогон").asked)
+        }
+
+        /// Каталоги обстановки и их имена в итогах.
+        pub fn places(&self) -> Vec<(String, &'static str)> {
+            let named = [
+                (self.project.as_ref(), PROJECT),
+                (self.config.as_ref(), CONFIG),
+                (Some(&self.state), STATE),
+            ];
+
+            (named.into_iter())
+                .filter_map(|(dir, name)| Some((dir?.display().to_string(), name)))
+                .collect()
         }
 
         /// Окно закрыто (`WindowOp::Exit`): прогон кончился.
@@ -1408,6 +1485,15 @@ mod bench {
         }
 
         // Паника.
+
+        /// Компонент `part` падает сейчас: сброс и повтор, как после паники в нём.
+        pub fn fall(&mut self, part: Part) {
+            self.event(None, |app| {
+                app.parts.get(part).arm(Step::Now);
+                let fact = Effect::Fact(Fact::Focused(true), Audience::Only(part));
+                app.run(vec![(Stacked::Effect(fact), Mark::default())]);
+            });
+        }
 
         /// Следующая доставка `at` компоненту `part` падает внутри его границы паник; один раз.
         pub fn panic_in(&mut self, part: Part, at: Step) {
@@ -1727,7 +1813,7 @@ mod bench {
                 .expect("git");
             assert!(done.status.success(), "git {args:?}: {done:?}");
         };
-        git(&["init", "-q"]);
+        git(&["init", "-q", "-b", "main"]);
         git(&["add", "-A"]);
         git(&["commit", "-qm", "обстановка"]);
     }

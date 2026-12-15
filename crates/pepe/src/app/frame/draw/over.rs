@@ -34,7 +34,7 @@ pub(super) fn hints(painter: &mut Painter, sheet: &mut Sheet, scene: &Scene) -> 
         }
     }
 
-    painter.button_tip(&mut whole, scale, Instant::now())
+    painter.button_tip(&mut whole, scale, crate::app::clock())
 }
 
 /// Окошки поверх всего окна; вопрос о файле - и над настройками.

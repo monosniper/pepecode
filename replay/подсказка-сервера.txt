@@ -1,0 +1,40 @@
+# Сервер языка: дополнение по точке, подсказка у слова под указателем, подчёркнутая ошибка.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+файл a.ts
+    const word = "abc";
+    word
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+клавиша Down
+клавиша End
+набрать "."
+сервер
+кадр дополнение
+клавиша Down
+набрать "le"
+сервер
+кадр отобрано
+клавиша Tab
+работа
+сервер
+кадр вставлено
+сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 10}}, "severity": 1, "message": "Ошибка в слове"}]}}
+кадр ошибка
+# Указатель над словом: подсказка после задержки.
+указатель 430 90
+время 1000
+сервер
+работа
+кадр подсказка-указателя
+указатель 600 300
+время 1000
+кадр подсказка-ушла

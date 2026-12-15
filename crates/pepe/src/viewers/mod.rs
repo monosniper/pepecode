@@ -59,7 +59,7 @@ impl PictureView {
         Self {
             picture: Arc::new(picture),
             zoom: None,
-            since: Instant::now(),
+            since: crate::app::clock(),
             video: None,
         }
     }

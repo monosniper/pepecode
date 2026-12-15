@@ -174,6 +174,12 @@ impl TempDir {
         let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("pepe-{name}-{}-{number:06}", std::process::id()));
+
+        Self::at(path)
+    }
+
+    /// Пустой каталог по пути `path`.
+    pub fn at(path: PathBuf) -> Self {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
 

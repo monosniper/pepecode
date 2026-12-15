@@ -162,6 +162,12 @@ impl Mouse {
         self.window = window;
     }
 
+    /// Вид указателя, о котором просили окно последним.
+    #[cfg(test)]
+    pub(crate) fn icon(&self) -> CursorIcon {
+        self.icon
+    }
+
     /// Под указателем больше ничего нет; `true` - там было нажимаемое место, оно гаснет.
     pub(crate) fn forget_hot(&mut self) -> bool {
         if self.hot == paint::Target::Nothing {

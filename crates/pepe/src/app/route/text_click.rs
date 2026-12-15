@@ -1,8 +1,6 @@
 //! Маршрутизация мыши: место текста под указателем - замечаниям, нажатие над предпросмотром
 //! Markdown, колесо и щипок.
 
-use std::time::Instant;
-
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
@@ -134,8 +132,8 @@ impl App {
 
     /// Указатель над рядами вкладок другой панели.
     pub(crate) fn over_other_tabs(&self) -> bool {
-        let Some(tabs) = (self.surface.as_ref())
-            .and_then(|surface| derive::other_layout(&self.parts, surface.window()))
+        let Some(tabs) = screen(&self.surface)
+            .and_then(|window| derive::other_layout(&self.parts, window))
             .map(|parts| parts.tabs)
         else {
             return false;
@@ -240,7 +238,7 @@ impl App {
         }
         let rolled = (tab != active).then(|| &self.parts.panes[tab]);
         self.parts.texts.set_scroll_target(rolled);
-        let now = Instant::now();
+        let now = crate::app::clock();
         let sideways = Gesture::Sideways.held(self.parts.mouse.mods());
         match delta {
             // Колесо вбок двигает по горизонтали; с Shift туда же идёт и обычное колесо.

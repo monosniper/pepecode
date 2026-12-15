@@ -25,6 +25,11 @@ const BAR_FADE: Duration = Duration::from_millis(200);
 
 impl App {
     pub(crate) fn draw(&mut self) -> crate::app::Outcome {
+        // Без дисплея - в память: карта попаданий нового кадра нужна и прогону.
+        #[cfg(test)]
+        if self.surface.is_none() {
+            return self.draw_to(&mut Vec::new());
+        }
         self.compose(None)
     }
 
@@ -160,7 +165,9 @@ impl App {
     pub(crate) fn frame_now(&self, path: &Path) -> Option<(usize, Duration)> {
         let view = self.parts.viewers.picture(path)?;
 
-        view.picture.frame_at(view.since.elapsed())
+        let elapsed = crate::app::clock().saturating_duration_since(view.since);
+
+        view.picture.frame_at(elapsed)
     }
 
     /// Шаг доезда списков в кадре; `true` - что-то ещё едет.

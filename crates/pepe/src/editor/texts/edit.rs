@@ -1,7 +1,7 @@
 //! Команды текстам: команда тексту и отказ в ней, ведение области просмотра за курсором,
 //! дописывание текста, снимки несохранённых правок.
 
-use std::{path::Path, time::Instant};
+use std::path::Path;
 
 use pepe_core::{Command, Cursor, Editor, Snapshot};
 
@@ -242,7 +242,7 @@ impl Texts {
             _ => false,
         };
         if let Some(shift) = glide {
-            self.glide_by(shift, Instant::now());
+            self.glide_by(shift, crate::app::clock());
         }
         if edited {
             self.announce(&[path], fx);

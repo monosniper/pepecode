@@ -289,7 +289,10 @@ impl<C: Listed> AnyPart for Slot<C> {
 
     #[cfg(test)]
     fn arm(&mut self, at: super::harness::Step) {
-        self.trap = Some(at);
+        match at {
+            super::harness::Step::Now => self.sprung = true,
+            at => self.trap = Some(at),
+        }
     }
 }
 
@@ -593,7 +596,7 @@ impl App {
             }
             crate::infra::guard::catch(|| self.rescue());
             // Ошибка череды завершает цикл событий на выходе из его точки входа.
-            if self.fuse.panicked(Instant::now()) {
+            if self.fuse.panicked(clock()) {
                 return Vec::new();
             }
             self.failed();

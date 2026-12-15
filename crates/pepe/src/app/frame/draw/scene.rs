@@ -1,8 +1,6 @@
 //! Данные кадра, собранные до отрисовки: шаги анимации, раскладка и всё, что слои берут у
 //! `App`, в том порядке, в каком их собирала отрисовка.
 
-use std::time::Instant;
-
 use pepe_core::Cursor;
 
 use super::{GripTip, Scene, Setup};
@@ -21,7 +19,7 @@ use crate::{
 impl App {
     /// Шаги анимации и раскладка перед кадром, затем данные слоёв.
     pub(super) fn scene(&mut self, screen: Screen) -> Scene {
-        let now = Instant::now();
+        let now = crate::app::clock();
         let scale_now = scale(&self.parts, screen);
         let gliding = self.tick(now);
         let bar = self.bar(now);
@@ -83,7 +81,7 @@ impl App {
             let path = editor.buffer().path();
             let (frame, left) = self.frame_now(path)?;
 
-            Some((path.to_owned(), frame, std::time::Instant::now() + left))
+            Some((path.to_owned(), frame, crate::app::clock() + left))
         });
         let heading = crate::session::heading(
             crate::app::component::Has::<crate::files::Files>::part(&self.parts),

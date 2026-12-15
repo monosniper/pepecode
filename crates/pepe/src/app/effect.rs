@@ -212,7 +212,6 @@ pub(crate) enum Keep {
 }
 
 /// Просьба к окну.
-#[expect(dead_code, reason = "окно - Т25а")]
 #[derive(Debug)]
 pub(crate) enum WindowOp {
     Exit,
@@ -415,6 +414,10 @@ pub(crate) enum Effect {
 impl App {
     /// Исполняет один эффект, кроме сообщений и фактов (их доставляет исполнитель).
     pub(super) fn execute(&mut self, effect: Effect) {
+        #[cfg(test)]
+        if let Effect::Window(op) = &effect {
+            super::harness::asked(op);
+        }
         match effect {
             Effect::To(_) | Effect::Fact(..) => unreachable!("доставляет исполнитель"),
             Effect::Redraw => self.redraw(),
