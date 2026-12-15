@@ -28,6 +28,7 @@ macro_rules! components {
             Panes: panes = crate::panes::Panes;
             Texts: texts = crate::texts::Texts;
             Disk: disk = crate::disk::Disk;
+            Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
             Hints: hints = crate::hints::Hints;
             Search: search = crate::search::Search;
@@ -44,6 +45,7 @@ pub(crate) use components;
 macro_rules! services {
     ($into:ident) => {
         $into! {
+            Parse = crate::parse::Parse;
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
         }
@@ -58,6 +60,7 @@ macro_rules! events {
             Texts = crate::texts::msg::TextsEvent;
             Disk = crate::disk::msg::DiskEvent;
             FileOps = crate::file_ops::msg::FileOpsEvent;
+            Parse = crate::parse::msg::ParseEvent;
         }
     };
 }

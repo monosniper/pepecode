@@ -1,0 +1,34 @@
+# Цвета языка c: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.c
+    #include <stdio.h>
+    #define MANY 10
+
+    /* точка */
+    typedef struct point {
+        int x, y;
+    } point_t;
+
+    static int sum(const point_t *p, unsigned count)
+    {
+        int all = 0;
+        for (unsigned i = 0; i < count; i++)
+            all += p[i].x * 2;
+        printf("%d раз\n", all);
+        return all ? MANY : 'a';
+    }
+сеанс
+    tab <проект>/a.c
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

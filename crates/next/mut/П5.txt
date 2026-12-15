@@ -1,0 +1,167 @@
+# 5.01 полоса разбора: старое первым
+@ exec/work.rs
+-true => waiting.push_front(item),
++true => waiting.push_back(item),
+
+# 5.02 показанная вкладка не поднимает свой разбор
+@ parse/mod.rs
+-KeyRef::Shown(()) => self.raise(cx),
++KeyRef::Shown(()) => {}
+
+# 5.03 открытое позже обгоняет показанное
+@ parse/mod.rs
+                 self.ask(path, cx);
+             }
+-            self.raise(cx);
++            if shown.is_some_and(|it| it.active() == Some(path)) {
++                self.raise(cx);
++            }
+
+# 5.04 известное не едет за правкой
+@ parse/mod.rs
+-known.shift(&changes.unwrap_or_default(), revision);
++known.shift(&[], revision);
+
+# 5.05 ответ о прежней ревизии показан без сдвига
+@ parse/mod.rs
+-known.shift(&changes, text.revision());
++known.shift(&[], text.revision());
+
+# 5.06 язык - по пути мимо настроек
+@ parse/mod.rs
+-    text.language
++    Language::of(text.snapshot.path())
+
+# 5.07 начатый разбор отменён новым вопросом
+@ exec/work.rs
+-let going = |it: &Request| it.taken && it.lane == lane && lane.newest_first();
++let going = |it: &Request| it.taken && it.lane == lane && false;
+
+# 5.08 два разбора одного текста сразу
+@ exec/work.rs
+-.any(|it| it.taken && place(it) == place(request))
++.any(|it| it.taken && false && place(it) == place(request))
+
+# 5.09 пула нет
+@ exec/work.rs
+-Lane::Reads | Lane::Highlight => 4,
++Lane::Reads => 4,
++Lane::Highlight => 100,
+
+# 5.10 велик ли текст, не спрошено
+@ parse/mod.rs
+-.filter(|language| text.snapshot.len_bytes() <= language.limit())
++.filter(|_| true)
+
+# 5.11 поставленные грамматики не готовятся заново
+@ parse/mod.rs
+-self.installed += 1;
++self.installed += 0;
+
+# 5.12 ответ без новых грамматик принят за свежий
+@ parse/mod.rs
+-for path in std::mem::take(&mut self.asked).into_keys() {
+-cx.cancel(slot(&path));
++for path in std::mem::take(&mut self.asked).into_keys() {
+
+# 5.13 об отказе сказано на каждый разбор
+@ parse/mod.rs
+-if self.refused.insert(asked.language) {
++if self.refused.insert(asked.language) || true {
+
+# 5.14 об упавшем разборе не сказано
+@ parse/mod.rs
+-return cx.emit(ParseEvent::Failed(t(Words::HighlightStopped).into()));
++return;
+
+# 5.15 вопрос, вставший в очередь второй раз, разбирается зря
+@ parse/mod.rs
+             // Тот же вопрос мог встать в очередь ещё раз, пока шёл этот разбор.
+-            cx.cancel(slot(&path));
+
+# 5.16 сброс теряет цвета
+@ parse/mod.rs
+-known: std::mem::take(&mut self.known),
+ installed: self.installed,
+
+# 5.17 закрытый текст разбора не отменяет
+@ parse/mod.rs
+-if self.asked.remove(path).is_some() {
++if self.asked.remove(path).is_some() && false {
+
+# 5.18 куски с диска берут цвета правленого текста
+@ parse/mod.rs
+-let open = text.is_some_and(|text| from_tabs || !text.dirty);
++let open = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
+
+# 5.19 куски из вкладки берут цвета с диска
+@ parse/mod.rs
+-let open = text.is_some_and(|text| from_tabs || !text.dirty);
++let open = text.is_some_and(|text| !text.dirty || from_tabs && false);
+
+# 5.20 файл сменился, а цвета прежние
+@ parse/mod.rs
+-if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
++if let Some(known) = known.filter(|it| it.colors.is_some()) {
+
+# 5.21 сохранённые цвета кусков работе не видны
+@ exec/work.rs
+-([known.clone(), known], Box::new(remember))
++([known, None], Box::new(remember))
+
+# 5.22 цвета кусков без поставленных грамматик
+@ parse/mod.rs
+-let question = format!("{language:?} {installed}");
++let question = format!("{language:?}");
+
+# 5.23 куски обгоняют показанный текст
+@ parse/mod.rs
+             Answer::Failed => None,
+         });
+-        self.raise(cx);
+
+# 5.24 соседняя панель раньше активной
+@ parse/mod.rs
+-for path in [other, active]
++for path in [active, other]
+
+# 5.25 набор грамматик прежней установки в ходу
+@ world/grammars.rs
+-if ready.installed < installed {
++if ready.installed < installed && false {
+
+# 5.26 набор грамматик не возвращён
+@ world/grammars.rs
+-ready.free.push(grammars);
++drop(grammars);
+
+# 5.27 свернуть - ехать к курсору
+@ texts/mod.rs
+-self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
++self.run(&path, Command::Fold(head, last), Follow::Reveal, cx);
+
+# 5.28 правка без смены содержимого разбирается
+@ parse/mod.rs
+-.is_none_or(|it| it.revision != revision)
++.is_none_or(|it| it.revision != revision || !it.waits)
+
+# 5.29 запись повторяет упавший разбор
+@ parse/mod.rs
+-Answer::Failed => {
++Answer::Failed => {
++self.asked.remove(&path);
+
+# 5.30 кусок велик, а разбирается
+@ parse/mod.rs
+-if stamp?.1 > language.limit() as u64 {
++if stamp?.1 > u64::MAX - 1 {
+
+# 5.31 места свёртки не едут
+@ ../../lib/src/lang/syntax/follow.rs
+-Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
++Some((line(head)?.min(head), last)).filter(|(head, last)| head < last)
+
+# 5.32 вставленное берёт цвет соседнего
+@ ../../lib/src/lang/syntax/follow.rs
+-.map(|&(from, to, class)| (moved(from.max(end)), moved(to), class));
++.map(|&(from, to, class)| (from.max(cut), moved(to), class));

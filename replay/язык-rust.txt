@@ -1,0 +1,40 @@
+# Цвета языка rust: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.rs
+    use std::fmt;
+
+    /// Фигура.
+    pub trait Shape {
+        fn area(&self, side: u32) -> f64;
+    }
+
+    #[derive(Debug)]
+    struct Square<'a> {
+        name: &'a str,
+    }
+
+    impl Shape for Square<'_> {
+        fn area(&self, side: u32) -> f64 {
+            let many = side as f64 * 2.5; // много
+            println!("{many} {}", self.name);
+            match side {
+                0 => 0.0,
+                _ => many,
+            }
+        }
+    }
+сеанс
+    tab <проект>/a.rs
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

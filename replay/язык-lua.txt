@@ -1,0 +1,32 @@
+# Цвета языка lua: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.lua
+    -- сумма
+    local M = { name = 'раз', many = 2.5 }
+
+    function M.sum(list, start)
+      start = start or 0
+      for i, one in ipairs(list) do
+        if one ~= nil and not (one == false) then
+          start = start + one * i
+        end
+      end
+      return string.format("%d", start), #list
+    end
+
+    return M
+сеанс
+    tab <проект>/a.lua
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

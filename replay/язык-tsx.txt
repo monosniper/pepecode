@@ -1,0 +1,31 @@
+# Цвета языка tsx: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.tsx
+    import React from 'react';
+
+    interface Props { title: string; onPick?: () => void }
+
+    export const Card = ({ title, onPick }: Props) => {
+      const [open, setOpen] = React.useState<boolean>(false);
+      return (
+        <div className="card" onClick={onPick}>
+          {open && <b>{title}</b>}
+          да
+        </div>
+      );
+    };
+сеанс
+    tab <проект>/a.tsx
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

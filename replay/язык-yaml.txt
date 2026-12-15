@@ -1,0 +1,32 @@
+# Цвета языка yaml: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.yaml
+    # сборка
+    name: да
+    on: [push, pull]
+    jobs:
+      test:
+        steps: &all
+          - run: "make test"
+            with: { a: 1, b: 2.5 }
+          - run: |
+              echo раз
+              echo два
+        again: *all
+        ok: true
+        none: null
+сеанс
+    tab <проект>/a.yaml
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

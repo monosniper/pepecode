@@ -1,0 +1,36 @@
+# Цвета языка python: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.py
+    import os
+    from typing import List
+
+    # сумма
+    @cached
+    def total(items: List[int], *, start: float = 0.5) -> float:
+        """Считает."""
+        for one in items:
+            if one is None or not one:
+                continue
+            start += one ** 2
+        return f"{start:.2f} {os.sep}"
+
+    class Cart(dict):
+        SIZE = 10
+
+        def __init__(self):
+            self.all = [x for x in range(3)]
+сеанс
+    tab <проект>/a.py
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

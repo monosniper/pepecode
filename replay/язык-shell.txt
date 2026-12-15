@@ -1,0 +1,33 @@
+# Цвета языка shell: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.sh
+    #!/bin/bash
+    # сборка
+    set -e
+    name="${1:-мир}"
+
+    hello() {
+      local many=$((2 + 3))
+      if [ -f "$name" ] && grep -q 'раз' "$name"; then
+        echo "привет, $name $many" > out.txt
+      fi
+    }
+
+    for one in a b; do
+      hello "$one" | sort
+    done
+сеанс
+    tab <проект>/a.sh
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

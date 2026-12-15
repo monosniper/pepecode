@@ -159,15 +159,15 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
 /// Кадр просит и исчезновение экземпляра: `Writing` пропал, ничего не появилось.
 #[test]
 fn vanished_instance_asks_for_a_frame() {
-    both(&[("a.rs", "a")], |h| {
-        h.open("a.rs", false);
+    both(&[("a.txt", "a")], |h| {
+        h.open("a.txt", false);
         h.key("x");
-        h.rewrite("a.rs", "чужое");
+        h.rewrite("a.txt", "чужое");
         h.key("Ctrl+S");
         let refused = h.start();
         let frames = h.exec.frames();
         h.finish(refused);
-        assert!(h.see::<Writing>(&h.path("a.rs")).is_none());
+        assert!(h.see::<Writing>(&h.path("a.txt")).is_none());
         assert_eq!(h.exec.frames(), frames + 1);
     });
 }

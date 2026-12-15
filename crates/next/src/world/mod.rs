@@ -4,6 +4,7 @@ mod cycle;
 mod edge;
 mod files;
 mod first;
+mod grammars;
 mod lanes;
 mod launch;
 #[cfg(test)]
@@ -21,10 +22,15 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-pub use pepe_lib::{files::disk::save::Stamp as DiskStamp, lang::syntax::Language};
+pub use pepe_lib::{
+    files::disk::save::Stamp as DiskStamp,
+    lang::syntax::{Language, ParseResult, Request},
+};
+use pepe_ui::syntax::Colors;
 
 pub use edge::Edge;
 pub use first::{Dirs, dirs};
+pub use grammars::Highlighting;
 pub use launch::Launch;
 pub use window::{Late, Then, run};
 
@@ -36,6 +42,13 @@ pub type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Ответ сервера языка; `None` - сказать нечего.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerReply(pub Option<String>);
+
+/// Цвета строк файла на диске и его отметка; `None` в цветах - их нет.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FileColors {
+    pub stamp: Option<DiskStamp>,
+    pub colors: Option<Arc<Colors>>,
+}
 
 /// Что прислал процесс сервера сам.
 #[derive(Debug)]
@@ -78,6 +91,9 @@ pub trait World: Send + Sync {
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
+    /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
+    /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
+    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
     /// Слежка за каталогом.
     fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 
