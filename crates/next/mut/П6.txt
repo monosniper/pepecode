@@ -273,3 +273,18 @@
          self.picked = row;
 +        self.at = row as f64;
      }
+
+# 6.49 клавиша меню снимает сообщение строки статуса
+@ status/mod.rs
+-        _ => open(AreaId::Modal) || open(AreaId::Menu),
++        _ => open(AreaId::Modal),
+
+# 6.50 нажатие в меню снимает сообщение строки статуса
+@ status/mod.rs
+-        Action::Press => over(),
++        Action::Press => false && over(),
+
+# 6.51 нажатие мимо меню сообщение оставляет
+@ status/mod.rs
+-        Action::Press => over(),
++        Action::Press => over() || open(AreaId::Menu),

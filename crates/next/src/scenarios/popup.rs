@@ -21,6 +21,7 @@ use crate::{
         msg::{Anchor, Ask, Choice, Item, Listing, Picked, Places, PopupMsg, Question, Sign},
         view::{Dialog, DialogView, Listed, MenuView},
     },
+    status::msg::StatusMsg,
 };
 
 const MODAL: AreaRef = AreaRef {
@@ -528,6 +529,40 @@ fn menu_gives_way_to_a_window_and_to_another_menu() {
         assert!(!h.popup(AreaId::Menu));
         h.key("Esc");
         assert!(!h.popup(AreaId::Modal));
+    });
+}
+
+/// Клавиши и нажатия открытого меню и окошка сообщения строки статуса не снимают, текста - снимают.
+#[test]
+fn message_outlives_what_goes_to_a_menu_or_a_window() {
+    both(ONE, |h| {
+        h.open("a.rs", false);
+        let said = |h: &Harness| h.notice().is_some();
+        // Окно сообщает о движении раньше нажатия.
+        let click = |h: &mut Harness, at: Point| {
+            h.exec.pointer(at);
+            h.press(at, Button::Left);
+        };
+        ask_menu(h, projects());
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.key("Down");
+        h.key("b");
+        assert!(said(h));
+        let at = h.label(&MENU, "beta");
+        click(h, at);
+        assert!(!h.popup(AreaId::Menu) && said(h));
+        ask(h, Ask::Question(question()));
+        h.key("Tab");
+        let at = h.label(&MODAL, "Отмена");
+        click(h, at);
+        assert!(!h.popup(AreaId::Modal) && said(h));
+        h.key("Down");
+        assert!(!said(h));
+        ask_menu(h, projects());
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        let at = h.at(&h.text_area("a.rs"), 2, 0);
+        click(h, at);
+        assert!(!h.popup(AreaId::Menu) && !said(h), "мимо меню - текст");
     });
 }
 
