@@ -1,6 +1,9 @@
 //! Двойной прогон: записи ввода `replay/*.txt`, итоги исполнения и их сравнение - общее для
 //! обвязок обоих редакторов и программы `frame-diff`. От редакторов не зависит; у них - только
 //! в тестах.
+//!
+//! Эталон: `PEPE_REPLAY=<каталог> cargo test -p pepe replay::player::replay`, сравнение -
+//! `cargo run -p pepe-replay -- <эталон> <проверяемый> tools/replay/frames-allowed.txt`.
 
 mod compare;
 mod outcome;
@@ -43,6 +46,8 @@ pub fn read(dir: &Path) -> Result<Vec<(String, Record)>, String> {
 /// Место прогонов: у обоих редакторов одно, потому что путь проекта бывает виден в окне.
 /// Занято другим прогоном - ждёт.
 pub struct Place {
+    /// Каталог обстановки одной записи, перед каждой пустой. Путь - латиницей: адреса файлов в
+    /// ответах серверов других знаков без кодирования не терпят.
     pub dir: PathBuf,
     _lock: File,
 }
@@ -55,7 +60,10 @@ impl Place {
         let lock = File::create(dir.join(".lock")).expect("замок прогонов");
         lock.lock().expect("замок прогонов");
 
-        Place { dir, _lock: lock }
+        Place {
+            dir: dir.join("record"),
+            _lock: lock,
+        }
     }
 
     pub const COMMON: &str = "pepe-replay";

@@ -131,6 +131,9 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
                 verdict.fails(format!("{record}: {file} нет в {side}"));
             } else if let Some(name) = name {
                 frames += 1;
+                if same_bytes(&ours, &theirs, name)? {
+                    continue;
+                }
                 let pair = (Frame::read(&ours, name)?, Frame::read(&theirs, name)?);
                 let known: Vec<usize> = (0..allowed.len())
                     .filter(|&at| allowed[at].record == *record)
@@ -178,6 +181,20 @@ fn names(ours: &Path, theirs: &Path) -> io::Result<Vec<(String, (bool, bool))>> 
     Ok((ours.union(&theirs))
         .map(|name| (name.clone(), (ours.contains(name), theirs.contains(name))))
         .collect())
+}
+
+/// Файлы кадра `name` одинаковы побайтно: разбирать их незачем.
+fn same_bytes(ours: &Path, theirs: &Path, name: &str) -> io::Result<bool> {
+    for end in ["points", "list"] {
+        let file = format!("{name}.{end}");
+        if !theirs.join(&file).exists()
+            || fs::read(ours.join(&file))? != fs::read(theirs.join(&file))?
+        {
+            return Ok(false);
+        }
+    }
+
+    Ok(true)
 }
 
 fn missing(sides: (bool, bool)) -> Option<&'static str> {

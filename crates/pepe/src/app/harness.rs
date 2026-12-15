@@ -312,7 +312,25 @@ mod bench {
 
     /// Окно просят об `op`.
     pub(crate) fn asked(op: &effect::WindowOp) {
-        with(|rig| rig.asked.push(format!("{op:?}")));
+        with(|rig| rig.asked.push(words(op)));
+    }
+
+    fn words(op: &effect::WindowOp) -> String {
+        use effect::WindowOp;
+        match op {
+            WindowOp::Exit => "выход".into(),
+            WindowOp::Launch { root, base, label } => {
+                let more = [("ревизия", base), ("подпись", label)]
+                    .map(|(name, value)| value.as_ref().map(|value| format!(" {name} {value:?}")));
+                let more: String = more.into_iter().flatten().collect();
+                format!("ещё одно окно {}{more}", root.display())
+            }
+            WindowOp::Title(title) => format!("заголовок {title:?}"),
+            WindowOp::DragResize(side) => format!("протяжка края {side:?}"),
+            WindowOp::DragMove => "перенос окна".into(),
+            WindowOp::Minimize => "свернуть".into(),
+            WindowOp::ToggleMaximize => "развернуть или вернуть".into(),
+        }
     }
 
     /// Впрыск в `part` сработал.
@@ -538,17 +556,16 @@ mod bench {
                 step => {
                     if let Some(at) = at {
                         let root = root(&rig.nodes, at);
-                        rig.ops.push((root, debug.clone()));
+                        rig.ops.push((root, debug));
                     }
                     // Новое окно обвязка не открывает: запись в трассе - весь его след.
-                    let launch = matches!(
-                        step,
-                        Stacked::Effect(Effect::Window(effect::WindowOp::Launch { .. }))
-                    );
-                    if launch {
-                        rig.asked.push(debug);
+                    if let Stacked::Effect(Effect::Window(op)) = &step
+                        && matches!(op, effect::WindowOp::Launch { .. })
+                    {
+                        rig.asked.push(words(op));
+                        return None;
                     }
-                    (!launch).then_some(step)
+                    Some(step)
                 }
             }
         })

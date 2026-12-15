@@ -171,14 +171,10 @@ mod player {
             self.draw();
         }
 
-        /// Кадр, как на просьбу окна: отрисовка, место под указателем, вид указателя. Второй -
-        /// с подсветкой места, которое нашлось по карте первого.
+        /// Кадр, как на просьбу окна: отрисовка, место под указателем, вид указателя.
         fn draw(&mut self) {
             let points = &mut self.points;
-            for _ in 0..2 {
-                if self.harness.ended() {
-                    return;
-                }
+            if !self.harness.ended() {
                 self.harness.quiet(|app| {
                     app.draw_to(points).expect("кадр");
                     app.point();
@@ -370,8 +366,9 @@ mod player {
                 .part
         }
 
-        /// Последний кадр.
-        fn picture(&self) -> Frame {
+        /// Кадр с подсветкой места, которое под указателем нашлось по карте прошлого.
+        fn picture(&mut self) -> Frame {
+            self.draw();
             let list = drawn::list().into_iter().map(|drawn| {
                 let place = drawn.place;
                 Entry {
@@ -508,7 +505,8 @@ mod player {
         let place = Place::take(place);
         for (name, record) in pepe_replay::read(&pepe_replay::records()).expect("записи прочитаны")
         {
-            play(&name, &record, &place.dir.join(&name), &out.join(&name));
+            let _ = fs::remove_dir_all(&place.dir);
+            play(&name, &record, &place.dir, &out.join(&name));
         }
     }
 
@@ -527,7 +525,7 @@ mod player {
         let places = [
             ("первый", Place::COMMON),
             ("второй", Place::COMMON),
-            ("другой каталог", "pepe-replay-в-каталоге-подлиннее"),
+            ("другой каталог", "pepe-replay-in-a-longer-place"),
         ];
         for (name, place) in places {
             play_all(place, &out.join(name));
@@ -551,6 +549,8 @@ mod player {
         };
         let first = bytes("первый");
         assert!(!first.is_empty(), "записей нет");
+        let frame = Frame::read(&out.join("первый/меню"), "выбор").expect("кадр прочитан");
+        assert!(frame.points.len() == 900 * 500 && frame.list.len() > 20);
         for (name, _) in &places[1..] {
             for (ours, theirs) in first.iter().zip(bytes(name)) {
                 assert!(*ours == theirs, "{name}: другой {}", ours.0.display());

@@ -70,8 +70,8 @@ impl Frame {
         );
         let mut points = Vec::new();
         DeflateDecoder::new(&bytes[end + 1..]).read_to_end(&mut points)?;
-        let points: Vec<u32> = (points.chunks_exact(4))
-            .map(|point| u32::from_le_bytes([point[0], point[1], point[2], point[3]]))
+        let points: Vec<u32> = (points.as_chunks().0.iter())
+            .map(|point| u32::from_le_bytes(*point))
             .collect();
         let list = fs::read_to_string(dir.join(format!("{name}.list")))?;
         let list: Option<Vec<Entry>> = list.lines().map(Entry::read).collect();
