@@ -36,9 +36,10 @@ fn top(h: &Harness) -> f64 {
     h.see::<Viewport>(&h.path("a.rs")).unwrap().top
 }
 
-fn scroll(h: &mut Harness, lines: f64) {
+/// Колесо, `clicks` щелчков.
+fn scroll(h: &mut Harness, clicks: f32) {
     let at = h.at(&h.text_area("a.rs"), 10, 20);
-    h.exec.wheel(at, lines);
+    h.wheel(at, clicks);
 }
 
 /// Нарисованный верх - опубликованный.
@@ -51,7 +52,7 @@ fn settled(h: &Harness) {
 fn file_shortened_after_the_glide_is_drawn_from_its_top() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        scroll(h, 100.0);
+        scroll(h, 33.0);
         h.wait(1000);
         settled(h);
         h.change_on_disk("a.rs", "0\n1\n2\n");
@@ -64,9 +65,9 @@ fn file_shortened_after_the_glide_is_drawn_from_its_top() {
 fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        scroll(h, 100.0);
+        scroll(h, 33.0);
         h.wait(1000);
-        scroll(h, -90.0);
+        scroll(h, -30.0);
         h.wait(20);
         h.change_on_disk("a.rs", "0\n1\n2\n");
         for _ in 0..10 {
@@ -81,18 +82,16 @@ fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
 fn edit_in_the_middle_of_the_glide_stops_it_where_it_is_drawn() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        scroll(h, 10.0);
+        scroll(h, 3.0);
         h.wait(30);
-        let at = h.at(&h.text_area("a.rs"), 5, 0);
-        h.exec.press(at, crate::exec::input::Button::Left);
         let before = first(h);
         assert!(top(h) > before.1.parse::<f64>().unwrap() + 1.0, "едет");
+        // Нажатие в видимом тексте останавливает доезд, набор его не возобновляет.
+        let at = h.at(&h.text_area("a.rs"), 5, 0);
+        h.exec.press(at, crate::exec::input::Button::Left);
+        assert_eq!(first(h), before);
         h.key("x");
         assert_eq!(first(h), before);
-        assert!(
-            h.exec.sleep_until().is_none_or(|at| at > h.exec.now()),
-            "кадров не ждут"
-        );
         h.wait(1000);
         assert_eq!(first(h), before);
     });
@@ -102,9 +101,9 @@ fn edit_in_the_middle_of_the_glide_stops_it_where_it_is_drawn() {
 fn last_frame_of_the_glide_shows_its_end() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        scroll(h, 10.0);
+        scroll(h, 3.0);
         h.wait(80);
-        assert_ne!(first(h).1, "10");
+        assert_ne!(first(h).1, "9");
         h.wait(500);
         settled(h);
         let frames = h.exec.frames();
@@ -118,21 +117,21 @@ fn wheel_over_another_text_stops_the_former_glide() {
     both(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.open("b.rs", true);
-        scroll(h, 10.0);
+        scroll(h, 3.0);
         h.wait(30);
         let before = first(h);
         let other = h.at(&h.text_area("b.rs"), 3, 3);
-        h.exec.wheel(other, 10.0);
+        h.wheel(other, 3.0);
         assert_eq!(first(h), before);
         h.wait(60);
         assert_eq!(first(h), before);
     });
 }
 
-/// Меню у курсора на строке 10, верх текста - 5.
+/// Меню у курсора на строке 11, верх текста - 6.
 fn menu_at_the_caret(h: &mut Harness) {
     h.open("a.rs", false);
-    scroll(h, 5.0);
+    scroll(h, 2.0);
     h.wait(1000);
     h.click(&h.text_area("a.rs"), 5, 0);
     h.key("x");
@@ -147,7 +146,7 @@ fn menu_by_its_line(h: &Harness) -> Rect {
     let rows = h.rows(&area);
     let (line, _) = rows
         .iter()
-        .find(|(_, text)| text == "x10")
+        .find(|(_, text)| text == "x11")
         .expect("строки нет");
     assert!((menu.y - line.y - LINE).abs() < 1e-6, "{menu:?} {line:?}");
 
@@ -159,15 +158,15 @@ fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
     both(&[("a.rs", &lines())], |h| {
         menu_at_the_caret(h);
         let before = menu_by_its_line(h);
-        scroll(h, 3.0);
-        for _ in 0..5 {
+        scroll(h, 1.0);
+        for _ in 0..8 {
             menu_by_its_line(h);
             h.wait(40);
         }
         let after = menu_by_its_line(h);
         assert!((before.y - after.y - 3.0 * LINE).abs() < 1e-6);
 
-        scroll(h, -3.0);
+        scroll(h, -1.0);
         h.wait(20);
         let menu = menu_by_its_line(h);
         assert!(menu.y < before.y - LINE, "ещё едет");
@@ -206,10 +205,10 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
         let menu = menu_by_its_line(h);
         let at = Point {
             x: menu.x + 1.0,
-            y: menu.y + menu.height + 10.0,
+            y: menu.y + menu.height + 30.0,
         };
         // Меню наезжает на неподвижный указатель.
-        h.exec.wheel(at, -2.0);
+        h.wheel(at, -1.0);
         assert_eq!(h.exec.cursor(), Cursor::Text);
         let mut seen = Vec::new();
         for _ in 0..9 {
@@ -255,6 +254,7 @@ fn targets_of_one_area_get_leave_and_enter() {
 fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
     let long = "слово ".repeat(10);
     both(&[("a.rs", &long), ("b.rs", &long)], |h| {
+        h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
         let rows = |h: &Harness, name: &str| {

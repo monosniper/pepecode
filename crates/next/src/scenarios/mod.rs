@@ -11,4 +11,5 @@ pub mod probes;
 mod races;
 mod review2;
 mod rules;
+mod scroll;
 mod typing;

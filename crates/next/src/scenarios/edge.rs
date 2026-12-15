@@ -36,6 +36,7 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::text_area,
+    scenarios::harness::spot,
     servers::view::Problems,
     texts::{
         msg::{How, TextsMsg},
@@ -199,13 +200,8 @@ impl Rig {
     /// Указатель - в точку ряда `row` и символа `cell` текста `name`.
     fn point(&mut self, name: &str, row: usize, cell: usize) {
         let area = text_area(self.path(name));
-        let exec = &self.cycle.exec;
-        let place = crate::exec::place_of(exec, &area).unwrap();
-        let look = exec.seen().look();
-        let width = f64::from(exec.seen().fonts().cell(look.scale));
-        let x = place.x + (cell as f64 + 0.5) * width;
-        let y = place.y + (row as f64 + 0.5) * look.line() as f64;
-        self.event(moved(x, y));
+        let at = spot(&self.cycle.exec, &area, row, cell);
+        self.event(moved(at.x, at.y));
     }
 }
 
@@ -547,41 +543,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
 
 /// Сервер языка: замечание к каждому присланному тексту, подсказка - слово "место" и место;
 /// "умри" в тексте - конец. Запуски копятся в файле `starts`.
-const SERVER: &str = r#"
-import json, os, sys
-open('starts', 'a').write(str(os.getpid()) + '\n')
-def send(message):
-    body = json.dumps(dict(message, jsonrpc='2.0')).encode()
-    sys.stdout.buffer.write(b'Content-Length: %d\r\n\r\n' % len(body) + body)
-    sys.stdout.buffer.flush()
-while True:
-    length = 0
-    while (line := sys.stdin.buffer.readline().strip()):
-        length = int(line.split(b':')[1])
-    if not length:
-        break
-    message = json.loads(sys.stdin.buffer.read(length))
-    method, params = message.get('method'), message.get('params', {})
-    if method == 'initialize':
-        send({'id': message['id'], 'result': {'capabilities': {}}})
-        send({'id': 1, 'method': 'workspace/configuration', 'params': {'items': [{}]}})
-    elif method in ('textDocument/didOpen', 'textDocument/didChange'):
-        doc = params['textDocument']
-        text = doc['text'] if 'text' in doc else params['contentChanges'][0]['text']
-        if 'умри' in text:
-            sys.exit(1)
-        zero = {'line': 0, 'character': 0}
-        for version, said in ((doc['version'] + 1, 'чужая версия'), (doc['version'], text.strip())):
-            send({'method': 'textDocument/publishDiagnostics', 'params': {
-                'uri': doc['uri'], 'version': version,
-                'diagnostics': [{'range': {'start': zero, 'end': zero}, 'message': said}]}})
-    elif method == 'textDocument/hover':
-        at = params['position']
-        said = 'место %d:%d' % (at['line'], at['character'])
-        send({'id': message['id'], 'result': {'contents': said}})
-    elif 'id' in message and method:
-        send({'id': message['id'], 'result': None})
-"#;
+const SERVER: &str = include_str!("server.py");
 
 fn python(_: Language) -> Result<Vec<OsString>, String> {
     Ok(["python3", "-c", SERVER].map(OsString::from).into())

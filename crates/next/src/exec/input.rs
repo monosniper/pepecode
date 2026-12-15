@@ -1,5 +1,7 @@
 //! Стадия ввода: таблицы клавиш и контекстов, попадание, путь от сырого события до доставки.
 
+use winit::event::{MouseScrollDelta, TouchPhase};
+
 use super::{
     Exec,
     component::{Action, Event, ExecEvent, Step},
@@ -117,8 +119,10 @@ pub enum Input {
     Moved {
         at: Point,
     },
+    /// Колесо или тачпад, как их отдаёт окно.
     Wheel {
-        lines: f64,
+        delta: MouseScrollDelta,
+        phase: TouchPhase,
     },
     Enter,
     Leave,
@@ -335,7 +339,7 @@ impl Exec {
         self.finish();
     }
 
-    pub fn wheel(&mut self, at: Point, lines: f64) {
+    pub fn wheel(&mut self, at: Point, delta: MouseScrollDelta, phase: TouchPhase) {
         if !self.takes_input() {
             return;
         }
@@ -343,7 +347,7 @@ impl Exec {
         self.pointing.at = Some(at);
         self.acted(Action::Wheel);
         if let Some((area, _)) = self.hit(at) {
-            self.push(Step::Input(area, Input::Wheel { lines }));
+            self.push(Step::Input(area, Input::Wheel { delta, phase }));
         }
         self.finish();
     }

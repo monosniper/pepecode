@@ -16,7 +16,7 @@ use crate::{
         input::{Act, Button, Context, Cursor, Input, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
-            Point, Rect, Standing, StandingId, Window,
+            Point, Rect, Slide, Standing, StandingId, Window,
         },
     },
     panes::view::Shown,
@@ -161,7 +161,7 @@ impl View<Place> for Menu {
         let line = look.line() as f64;
         let corner = Point { x: 0.0, y: line };
         let (at, slide) = match &self.anchor {
-            None => (corner, None),
+            None => (corner, Slide::default()),
             Some((path, at)) => match beneath(path, *at, seen) {
                 Some(found) => found,
                 None => return PlaceView::default(),

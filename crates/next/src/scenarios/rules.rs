@@ -1121,7 +1121,7 @@ fn wheel_takes_the_question_off() {
         h.point("a.rs", 0, 0);
         h.work();
         let at = h.at(&h.text_area("a.rs"), 0, 1);
-        h.exec.wheel(at, 3.0);
+        h.wheel(at, 1.0);
         h.settle();
         assert_eq!(h.see::<Hover>(&()), None);
     });
@@ -1164,7 +1164,7 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
         h.open("a.rs", false);
         h.key("x");
         let at = h.at(&h.text_area("a.rs"), 3, 3);
-        h.exec.wheel(at, 40.0);
+        h.wheel(at, 13.0);
         h.wait(30);
         let known = |h: &Harness, name: &str| {
             let path = h.path(name);

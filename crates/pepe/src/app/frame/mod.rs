@@ -10,6 +10,7 @@ use std::{
 
 use pepe_core::Editor;
 
+use crate::editor::scroll::bar_alpha;
 use crate::frame::derive;
 use crate::paint::{self, Canvas, Painter};
 use crate::{app::App, app::screen, viewers, viewers::pdf_viewer};
@@ -18,10 +19,6 @@ mod draw;
 #[cfg(test)]
 mod drawn;
 mod status;
-
-/// Время после прокрутки, которое полоса прокрутки видна целиком, и время, за которое она гаснет.
-pub(crate) const BAR_HOLD: Duration = Duration::from_secs(1);
-const BAR_FADE: Duration = Duration::from_millis(200);
 
 impl App {
     pub(crate) fn draw(&mut self) -> crate::app::Outcome {
@@ -244,19 +241,6 @@ pub(crate) fn paint_views(
     }
 }
 
-/// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
-/// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
-pub(crate) fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
-    match idle {
-        _ if held => 255,
-        None => 0,
-        Some(idle) => {
-            let faded = idle.saturating_sub(BAR_HOLD).as_secs_f64() / BAR_FADE.as_secs_f64();
-
-            (255.0 * (1.0 - faded.min(1.0))) as u32
-        }
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -276,16 +260,5 @@ mod tests {
         );
         let grepping = crate::app::tests::prompt(&app).grepping();
         assert!(grepping && !derive::caret_drawn(&app.parts));
-    }
-
-    #[test]
-    fn bar_is_shown_while_held_and_fades_after_the_scroll() {
-        assert_eq!(bar_alpha(false, None), 0);
-        assert_eq!(bar_alpha(true, None), 255);
-        assert_eq!(bar_alpha(true, Some(BAR_HOLD * 9)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE / 2)), 127);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE)), 0);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD * 9)), 0);
     }
 }

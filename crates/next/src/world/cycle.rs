@@ -6,10 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_lib::{
-    editor::scroll::{WheelInput, wheel_of},
-    keymap::pressed::{self, Pressed},
-};
+use pepe_lib::keymap::pressed::{self, Pressed};
 use pepe_ui::keys::{self, Mods};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
@@ -146,13 +143,7 @@ impl Cycle {
                 self.exec.press(self.at, button);
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                let line = self.exec.seen().look().line() as f64;
-                match wheel_of(*delta, *phase, line) {
-                    WheelInput::Push(lines) | WheelInput::Drag(lines) => {
-                        self.exec.wheel(self.at, lines);
-                    }
-                    WheelInput::Release => {}
-                }
+                self.exec.wheel(self.at, *delta, *phase);
             }
             _ => {}
         }

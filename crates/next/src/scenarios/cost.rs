@@ -112,14 +112,16 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         let (path, area) = (h.path("a.rs"), h.text_area("a.rs"));
         let at = h.at(&area, 0, 0);
         h.exec.counts = Default::default();
-        h.exec.wheel(at, 10.0);
-        assert_eq!(h.see::<Viewport>(&path).unwrap().top, 10.0);
+        h.wheel(at, 3.0);
+        assert_eq!(h.see::<Viewport>(&path).unwrap().top, 9.0);
         let drawn = |h: &Harness| h.rows(&area)[0].0.y;
         let first = drawn(h);
-        let seen = h.exec.seen().version::<Viewport>(&path);
+        let version = |h: &Harness| h.exec.seen().version::<Viewport>(&path);
+        let seen = version(h);
         assert!(h.exec.sleep_until().is_some());
         h.pass(Duration::from_millis(30));
         assert_ne!(drawn(h), first, "кадр доезда");
+        assert_eq!(version(h), seen, "наблюдателей будят один раз");
         // Щелчок попадает в нарисованное, а не в конечное.
         h.exec.press(at, crate::exec::input::Button::Left);
         let line = h
@@ -127,13 +129,10 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
             .unwrap()
             .cursor
             .line;
-        assert!(0 < line && line < 10, "{line}");
-        h.pass(Duration::from_millis(200));
-        assert_eq!(
-            h.exec.seen().version::<Viewport>(&path),
-            seen,
-            "наблюдателей будят один раз"
-        );
+        assert!(0 < line && line < 9, "{line}");
+        // Нажатие остановило доезд, полоса погасла - ждать нечего.
+        h.wait(1000);
+        h.wait(200);
         assert!(h.exec.sleep_until().is_none());
     });
 }

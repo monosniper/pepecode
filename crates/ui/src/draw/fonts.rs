@@ -12,6 +12,7 @@ use cosmic_text::FontSystem;
 use super::{Face, FontBase, Scale};
 use crate::paint::{
     LaidOutLines,
+    editor::text::inlay::place,
     glyphs::{add_system, shape_at},
     own_fonts,
 };
@@ -38,6 +39,24 @@ impl Line {
     /// Левый край каждого символа и правый край последнего.
     pub fn stops(&self) -> &[f32] {
         &self.laid.stops
+    }
+}
+
+impl Line {
+    /// Та же строка, раздвинутая под подсказки `inlays` шириной в ячейках `cell`; `from` - номер
+    /// символа строки файла, с которого она начинается.
+    pub fn spread(&self, from: usize, inlays: &[pepe_core::Inlay], cell: f32) -> Line {
+        let mut line = self.clone();
+        place(&mut line.laid, &self.text, from, inlays, cell);
+
+        line
+    }
+}
+
+/// Разложенное сравнивается по тексту и краям символов.
+impl PartialEq for Line {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && self.laid.stops == other.laid.stops
     }
 }
 
@@ -130,6 +149,27 @@ impl Fonts {
 
     pub fn width(&self, face: Face, text: &str, scale: Scale) -> f32 {
         self.lay(face, text, scale).width()
+    }
+
+    /// Строка `text`, укороченная с многоточием до ширины `room`; длина подбирается делением
+    /// пополам.
+    pub fn fit(&self, face: Face, text: &str, room: f32, scale: Scale) -> Arc<Line> {
+        let whole = self.lay(face, text, scale);
+        if whole.width() <= room {
+            return whole;
+        }
+        let ends: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let short = |count: usize| self.lay(face, &format!("{}…", &text[..ends[count]]), scale);
+        let (mut fits, mut over) = (0, ends.len());
+        while over - fits > 1 {
+            let middle = (fits + over) / 2;
+            match short(middle).width() <= room {
+                true => fits = middle,
+                false => over = middle,
+            }
+        }
+
+        short(fits)
     }
 
     /// Ширина символа кода.
