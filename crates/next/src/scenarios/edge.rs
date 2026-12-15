@@ -37,7 +37,7 @@ use crate::{
     hints::view::Hover,
     panes::view::text_area,
     scenarios::harness::{Harness, spot},
-    servers::view::{Outline, Problems},
+    servers::view::{Outline, Problems, Served},
     texts::{
         msg::{How, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -594,6 +594,10 @@ fn language_server_is_told_asked_and_put_out() {
         problems.is_some_and(|it| it.iter().any(|(_, text)| text == said))
     };
     rig.until("замечание", |exec| says(exec, "😀 имя"));
+    assert!(
+        rig.cycle.exec.see::<Served>(&Language::Python).is_some(),
+        "готовый сервер назван"
+    );
     rig.until("строение", |exec| {
         let shape = exec.see::<Outline>(&path).and_then(|it| it.text.clone());
 

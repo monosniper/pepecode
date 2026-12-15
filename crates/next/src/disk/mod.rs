@@ -313,6 +313,12 @@ impl Disk {
                 state,
                 stamp: Some(stamp),
             }),
+            // Текст остаётся: в файле больше не текст.
+            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
+                let said = Phrase::NoLongerText(&path.display()).to_string();
+                self.unread.insert(path, stamp);
+                cx.to(StatusMsg::Show(said));
+            }
             Check::Other { buffer, stamp } if text.revision() == asked => {
                 cx.to(TextsMsg::Reload {
                     path,

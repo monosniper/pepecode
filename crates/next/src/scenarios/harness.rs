@@ -147,6 +147,7 @@ impl World for Fake {
     }
 
     fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+        assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
         if std::mem::take(&mut state.vanish) {

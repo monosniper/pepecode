@@ -1,0 +1,206 @@
+# 7.01 чтение файла без знака
+@ texts/mod.rs
+-let read = read.at(opening_slot(&path)).sign(Sign::Opening);
++let read = read.at(opening_slot(&path));
+
+# 7.02 запись без знака
+@ disk/mod.rs
+-cx.query(query.sign(Sign::Saving), move |answer| DiskMsg::Written {
++cx.query(query, move |answer| DiskMsg::Written {
+
+# 7.03 знак переживает сброс хозяина
+@ exec/work.rs
+-        self.drop_requests(|it| it.owner == part && !it.keep, world);
++        self.drop_requests(|it| it.owner == part && !it.keep && it.sign.is_none(), world);
+
+# 7.04 знак горит до конца работы, а не до отмены
+@ texts/mod.rs
+             if self.opening.remove(path).is_some() {
+-                cx.cancel(opening_slot(path));
+             }
+
+# 7.05 чтение файлов прежнего проекта не отменяется
+@ texts/mod.rs
+-                    cx.cancel(opening_slot(&path));
++                    let _ = path;
+
+# 7.06 сообщение переживает переход
+@ status/mod.rs
+-Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
++Event::Texts(TextsEvent::Jumped { .. }) => {}
+
+# 7.07 переход не объявлен
+@ texts/mod.rs
+-        cx.emit(TextsEvent::Jumped { path: path.clone() });
+
+# 7.08 сообщение переживает действие
+@ status/mod.rs
+                 self.pressed = cx.see::<Notice>(&()).cloned().flatten();
+-                self.hush(cx);
+
+# 7.09 нажатие по снятому сообщению журнала не открывает
+@ status/mod.rs
+-                self.pressed = cx.see::<Notice>(&()).cloned().flatten();
+
+# 7.10 вид чужого процесса не показан
+@ status/mod.rs
+-    ours.chain(others).min_by_key(|it| it.since)
++    let _ = others;
++    ours.min_by_key(|it| it.since)
+
+# 7.11 показана последняя работа, а не первая
+@ status/mod.rs
+-    ours.chain(others).min_by_key(|it| it.since)
++    ours.chain(others).max_by_key(|it| it.since)
+
+# 7.12 вид один знак на работу, а не на вид работ
+@ exec/work.rs
+-            if !signs.iter().any(|(known, _)| *known == sign) {
++            if true {
+
+# 7.13 знак вращается с начала показанной работы
+@ status/mod.rs
+-self.since = lit.map(|now| self.since.unwrap_or(now));
++self.since = lit;
+
+# 7.14 вращение не начинается заново после перерыва
+@ status/mod.rs
+-self.since = lit.map(|now| self.since.unwrap_or(now));
++self.since = self.since.or(lit);
+
+# 7.15 знак с процентами просит кадры
+@ status/mod.rs
+-        lit(seen).filter(|lit| lit.percent.is_none())?;
++        lit(seen)?;
+
+# 7.16 знак просит каждый кадр
+@ status/mod.rs
+-            frames: Frames::Once,
++            frames: Frames::Until,
+
+# 7.17 отказ записи гаснет с действием
+@ status/mod.rs
+-            said.notice = None;
++            (said.notice, said.unsaved) = (None, None);
+
+# 7.18 отказ записи остаётся после удачной
+@ status/mod.rs
+-            [] => None,
++            [] => return,
+
+# 7.19 отказ - последнего файла, без счёта
+@ status/mod.rs
+-            [only] => Some(only.clone()),
++            [only, ..] if !only.is_empty() => Some(only.clone()),
+
+# 7.20 отказ записи важнее сообщения
+@ status/mod.rs
+-        closing.or_else(|| self.notice.clone()).or_else(unsaved)
++        closing.or_else(unsaved).or_else(|| self.notice.clone())
+
+# 7.21 сообщение важнее закрытия окна
+@ status/mod.rs
+-        closing.or_else(|| self.notice.clone()).or_else(unsaved)
++        self.notice.clone().or(closing).or_else(unsaved)
+
+# 7.22 отказ подсветки не показан
+@ status/mod.rs
+-Event::Parse(ParseEvent::Failed(text)) => self.say(text.clone(), Tone::Error, cx),
++Event::Parse(ParseEvent::Failed(_)) => {}
+
+# 7.23 сбой кода вне компонентов не показан
+@ status/mod.rs
+-            Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
++            Event::Exec(ExecEvent::Failed(_)) => {
+
+# 7.24 сбой самой строки теряет журнал
+@ status/mod.rs
+-            journal: self.journal.take(),
+
+# 7.25 сбой строки теряет отказ записи
+@ status/mod.rs
+-            said: std::mem::take(&mut self.said),
+
+# 7.26 нажимается любое сообщение
+@ status/bar.rs
+-link = (text == NOTICE).then_some((Spot::Notice, (start, left), (0, height)));
++link = Some((Spot::Notice, (start, left), (0, height)));
+
+# 7.27 файл не открылся молча
+@ texts/mod.rs
+-            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
++            Answer::Fresh(Err(_)) => return,
+
+# 7.28 упавшее чтение файла молчит
+@ texts/mod.rs
+-                return cx.to(StatusMsg::Fail(failed));
++                let _ = failed;
++                return;
+
+# 7.29 нечитаемый файл назван при каждой сверке
+@ disk/mod.rs
+-            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: None },
++            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: Some("снова".into()) },
+
+# 7.30 отказ взять с диска молчит
+@ disk/mod.rs
+-            cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
++            let _ = error;
+
+# 7.31 нетекст с диска встаёт вместо текста
+@ disk/mod.rs
+-            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
++            Check::Other { buffer, stamp } if false && !buffer.is_supported() => {
+
+# 7.32 чужое на диске: отказ записи молчит
+@ disk/mod.rs
+-                Some(Phrase::ChangedOutside(&path.display()).to_string())
++                Some(String::new())
+
+# 7.33 имя сервера переживает его конец
+@ servers/mod.rs
+-        self.ready.remove(&language, cx);
+         let Some(service) = self.services.remove(&language) else {
+
+# 7.34 имя сервера выключенного языка остаётся
+@ servers/mod.rs
+             for (language, _) in self.services.extract_if(.., off) {
+-                self.ready.remove(&language, cx);
++                let _ = language;
+
+# 7.35 выделенное видно и при строке ввода
+@ status/bar.rs
+     seen.see::<Prompt>(&())
+-        .is_none()
++        .is_none_or(|_| true)
+
+# 7.36 место курсора - в символах, а не в ячейках
+@ texts/open.rs
+-            cell: self.editor.cell_column(self.editor.cursor()),
++            cell: self.editor.cursor().column,
+
+# 7.37 закрытие окна ждёт записи молча
+@ status/mod.rs
+-        let closing = seen.see::<Quitting>(&()).map(|()| NoticeView {
++        let closing = seen.see::<Quitting>(&()).filter(|()| false).map(|()| NoticeView {
+
+# 7.38 отменённое закрытие остаётся в строке
+@ guard/mod.rs
+-            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
++            Event::Exec(ExecEvent::Acted(_)) => {}
+
+# 7.39 каталог, появившийся при подписке на предка, не слушается
+@ world/watch.rs
+-        (*armed, again) = (wanted, false);
++        *armed = wanted;
++        return;
+
+# 7.40 путь - от корня диска
+@ status/bar.rs
+-            .map_or(&**file, |root| relative(file, root));
++            .map_or(&**file, |_| file);
+
+# 7.41 сервер готов, а края об этом не сказал
+@ world/serve.rs
+-        feed.send(ServerSignal::Ready(name));
++        let _ = name;

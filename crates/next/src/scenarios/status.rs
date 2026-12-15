@@ -281,6 +281,11 @@ fn unread_file_is_told_with_its_name() {
         assert!(text.starts_with(&format!("{path}: ")), "{text}");
         assert_eq!(tone, Tone::Error);
 
+        h.open("упадёт.txt", false);
+        let path = h.path("упадёт.txt").display().to_string();
+        let (text, _) = h.notice().expect("поток чтения упал");
+        assert!(text.contains(&path), "{text}");
+
         // Открытый файл на диске не прочесть: сказано один раз.
         h.open("a.txt", false);
         h.no_reads(true);
@@ -293,6 +298,42 @@ fn unread_file_is_told_with_its_name() {
         h.settle();
         assert_eq!(h.notice(), None);
         h.no_reads(false);
+    });
+}
+
+#[test]
+fn refused_highlighting_is_told() {
+    both(&[("a.rs", "let a = 1;\n")], |h| {
+        h.no_grammar(Language::Rust);
+        h.open("a.rs", false);
+        assert_eq!(h.notice(), Some(("грамматики нет", Tone::Error)));
+    });
+}
+
+/// В файле больше не текст: открытый текст остаётся, сказано один раз.
+#[test]
+fn file_that_is_no_longer_text_is_told() {
+    both(&[("a.txt", "раз\n")], |h| {
+        h.open("a.txt", false);
+        fs::write(h.path("a.txt"), [0x00, 0xff, 0xfe, b'a']).unwrap();
+        h.watched(&["a.txt"]);
+        h.settle();
+        let (text, tone) = h.notice().unwrap();
+        assert!(
+            text.contains(&h.path("a.txt").display().to_string()),
+            "{text}"
+        );
+        assert_eq!((tone, h.text("a.txt")), (Tone::Plain, "раз\n".into()));
+        h.key("Down");
+        h.watched(&["a.txt"]);
+        h.settle();
+        assert_eq!((h.notice(), h.questions()), (None, 0));
+        // Молча поверх чужого не пишется.
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.questions(), 1);
+        assert_eq!(fs::read(h.path("a.txt")).unwrap(), [0x00, 0xff, 0xfe, b'a']);
     });
 }
 
@@ -350,6 +391,16 @@ fn refused_save_is_told_until_a_save_succeeds() {
         assert!(
             many.ends_with(": нет прав; не записано файлов: 2"),
             "{many}"
+        );
+
+        h.panic_at(Part::Status, At::On, 0);
+        h.key("Down");
+        h.assert_fell();
+        h.key("Down");
+        assert_eq!(
+            h.notice().map(|it| it.1),
+            Some(Tone::Error),
+            "и сбой строки"
         );
 
         h.no_writes(false);
