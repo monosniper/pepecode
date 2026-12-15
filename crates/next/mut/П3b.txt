@@ -198,7 +198,7 @@
 # b.37 меню у текста не едет вбок
 @ texts/view.rs
 -        across: view.across.map(|glide| glide.against(cell)),
-+        across: view.across.map(|glide| glide.against(0.0 * cell)),
++        across: view.across.map(|glide| glide.against(0.0)),
 
 # b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs
@@ -210,7 +210,7 @@
                  open.wheel((delta, phase), place, &cx.seen(), cx.now);
 -                self.stop(Some(path), cx);
 
-# b.40 исполнение записей: главный курсор - первым
+# b.40 опубликован один курсор из нескольких
 @ texts/open.rs
 -            carets: self.editor.carets().collect(),
 +            carets: self.editor.carets().take(1).collect(),

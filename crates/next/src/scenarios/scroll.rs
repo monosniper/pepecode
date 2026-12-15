@@ -281,9 +281,15 @@ fn text_rolls_sideways_to_its_longest_line() {
         h.wait(1000);
         near(view(h, "a.rs").1, last);
         h.configure(|settings| settings.wrap = true);
+        let rows = h.rows(&h.text_area("a.rs"));
         h.sideways(at, 2.0);
-        h.wait(1000);
-        assert_eq!(view(h, "a.rs").1, 0.0, "переносимый вбок не едет");
+        h.wait(16);
+        assert_eq!(
+            h.rows(&h.text_area("a.rs")),
+            rows,
+            "переносимый вбок не едет"
+        );
+        assert_eq!(view(h, "a.rs").1, 0.0);
     });
 }
 
@@ -351,5 +357,56 @@ fn place_asked_before_the_text_is_shown_is_seen_with_it() {
         let view = h.see::<Viewport>(&h.path("a.rs")).unwrap();
         assert!(view.find((150, 0)).is_some(), "{}", view.top);
         assert!(view.top > 100.0);
+    });
+}
+
+/// Скорость - сумма недавних движений; второй отрыв её не повторяет.
+#[test]
+fn speed_is_the_recent_way_and_is_spent_once() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        let at = over(h, "a.rs");
+        h.touch(at, Some((0.0, -40.0)));
+        h.wait(20);
+        h.touch(at, Some((0.0, -40.0)));
+        h.touch(at, None);
+        let path = 3.0 * (1.0 + (-20.0f64 / 40.0).exp()) / 0.04 * 0.325;
+        near(view(h, "a.rs").0, 6.0 + path);
+        h.wait(10);
+        h.touch(at, None);
+        near(view(h, "a.rs").0, 6.0 + path);
+    });
+}
+
+#[test]
+fn page_of_a_wrapped_text_is_counted_in_rows() {
+    let long = format!("{}\n{}", "слово ".repeat(2000), lines());
+    both(&[("a.rs", &long)], |h| {
+        h.configure(|settings| settings.wrap = true);
+        h.open("a.rs", false);
+        let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
+        let page = (place.height / LINE).floor();
+        h.key("PageDown");
+        h.key("PageDown");
+        h.wait(1000);
+        near(view(h, "a.rs").0, page + 1.0);
+        h.key("PageDown");
+        h.wait(1000);
+        near(view(h, "a.rs").0, 2.0 * page + 1.0);
+    });
+}
+
+/// Опубликованы все курсоры, главный - последним.
+#[test]
+fn every_caret_is_seen() {
+    both(&[("a.rs", "aa aa aa")], |h| {
+        h.open("a.rs", false);
+        for _ in 0..3 {
+            h.key("Alt+J");
+        }
+        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap();
+        let columns: Vec<_> = caret.carets.iter().map(|(at, _)| at.column).collect();
+        assert_eq!(columns, [2, 5, 8]);
+        assert_eq!(caret.carets.last().unwrap().0, caret.cursor);
     });
 }
