@@ -132,22 +132,41 @@ pub(crate) fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) 
 /// Верх и длина ползунка в редакторе высотой `height`, в пикселях: ход ползунка по области текста
 /// отвечает прокрутке от первой строки до последней. `None`, если прокручивать нечего.
 pub fn thumb(height: usize, scale: f32, editor: &Editor) -> Option<(f64, f64)> {
-    let height = height as f64;
-    let rows = height / line_height(scale) as f64;
-    let last = (editor.rows() - 1) as f64;
-    let length = (height * rows / (last + rows)).max(f64::from(THUMB_MIN * scale));
+    thumb_at(
+        height,
+        scale,
+        line_height(scale),
+        (editor.top(), editor.rows()),
+    )
+}
 
-    (last > 0.0 && length < height).then(|| ((height - length) * editor.top() / last, length))
+/// Ползунок текста из `rows` рядов высотой `line` с верхом `top`.
+pub fn thumb_at(
+    height: usize,
+    scale: f32,
+    line: usize,
+    (top, rows): (f64, usize),
+) -> Option<(f64, f64)> {
+    let height = height as f64;
+    let page = height / line as f64;
+    let last = (rows - 1) as f64;
+    let length = (height * page / (last + page)).max(f64::from(THUMB_MIN * scale));
+
+    (last > 0.0 && length < height).then(|| ((height - length) * top / last, length))
 }
 
 /// Прокрутка в строках, после которой верх ползунка встанет на высоту `y` или на ближайший
 /// к ней край своего хода.
 pub fn thumb_scroll(y: f64, height: usize, scale: f32, editor: &Editor) -> f64 {
-    let Some((top, length)) = thumb(height, scale, editor) else {
-        return 0.0;
-    };
+    let rows = editor.rows();
+
+    thumb(height, scale, editor).map_or(0.0, |thumb| thumb_path(y, height, thumb, rows))
+}
+
+/// Прокрутка текста из `rows` рядов, после которой верх ползунка `thumb` встанет на высоту `y`.
+pub fn thumb_path(y: f64, height: usize, (top, length): (f64, f64), rows: usize) -> f64 {
     let travel = height as f64 - length;
-    let last = (editor.rows() - 1) as f64;
+    let last = (rows - 1) as f64;
 
     (y.clamp(0.0, travel) - top) / travel * last
 }

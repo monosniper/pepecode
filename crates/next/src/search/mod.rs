@@ -14,7 +14,7 @@ use crate::{
         input::{Act, Context, Cursor, Input, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
-            Point, Project, Rect, Wants, Window,
+            Point, Project, Rect, Slide, Wants, Window,
         },
     },
     layout::view::PROMPT,
@@ -134,7 +134,7 @@ impl View<Place> for Peeked {
             return PlaceView {
                 rect,
                 over,
-                slide: None,
+                slide: Slide::default(),
             };
         };
         let (

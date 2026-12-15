@@ -9,9 +9,10 @@ use crate::{
     config::view::Language,
     exec::{
         Key, One, Reader,
-        view::{Glide, Point},
+        view::{Point, Slide},
     },
     panes::view::text_area,
+    widget::scroll::Glide,
     world::DiskStamp,
 };
 
@@ -72,6 +73,8 @@ pub struct ViewportView {
     pub top: f64,
     pub left: f64,
     pub glide: Option<Glide>,
+    /// То же у `left`, в ячейках.
+    pub across: Option<Glide>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
 }
@@ -80,18 +83,15 @@ impl ViewportView {
     /// Номер видимого ряда и колонка в нём у места текста.
     pub fn find(&self, (line, column): (usize, usize)) -> Option<(usize, usize)> {
         let has = |row: &Row| row.line == line && (row.start..=row.end).contains(&column);
-        let at = self.rows.iter().position(has)?;
+        // На стыке рядов место - в начале следующего.
+        let at = self.rows.iter().rposition(has)?;
 
         Some((at, column - self.rows[at].start))
     }
 }
 
-/// Точка под местом `at` текста `path` и доезд текста в точках; `None` - места не видно.
-pub fn beneath(
-    path: &PathBuf,
-    at: (usize, usize),
-    seen: &mut Reader,
-) -> Option<(Point, Option<Glide>)> {
+/// Точка под местом `at` текста `path` и доезд текста; `None` - места не видно.
+pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<(Point, Slide)> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
     let (row, column) = view.find(at)?;
@@ -101,12 +101,12 @@ pub fn beneath(
         x: place.rect.x + (column as f64 - view.left) * fonts.cell,
         y: place.rect.y + down * fonts.line,
     };
-    let slide = |glide: Glide| Glide {
-        shift: -glide.shift * fonts.line,
-        ..glide
+    let slide = Slide {
+        across: view.across.map(|glide| glide.against(fonts.cell)),
+        down: view.glide.map(|glide| glide.against(fonts.line)),
     };
 
-    Some((point, view.glide.map(slide)))
+    Some((point, slide))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

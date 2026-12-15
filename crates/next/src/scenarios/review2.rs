@@ -171,7 +171,7 @@ fn s08_fresh_answer_does_not_return_the_hint_over_the_typing() {
                 h.key(act);
             } else {
                 let at = h.at(&h.text_area("a.rs"), 0, 1);
-                h.exec.wheel(at, 1.0);
+                h.wheel(at, 1.0);
                 h.wait(1000);
             }
             assert_eq!(h.hint(), None, "{act}");

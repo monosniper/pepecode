@@ -11,12 +11,16 @@ pub const WHEEL_LINES: f64 = 3.0;
 pub const TOUCHPAD_SPEED: f64 = 1.5;
 
 /// Время, за которое остаток доезда сокращается в e раз, в секундах.
-const PUSH_DECAY: f64 = 0.05;
-const INERTIA_DECAY: f64 = 0.325;
+pub const PUSH_DECAY: f64 = 0.05;
+pub const INERTIA_DECAY: f64 = 0.325;
 /// Время, за которое вклад движения пальцев в скорость сокращается в e раз, в секундах.
-const VELOCITY_DECAY: f64 = 0.04;
+pub const VELOCITY_DECAY: f64 = 0.04;
 /// Остаток доезда в строках, меньше которого движение завершается.
-const REST_END: f64 = 0.02;
+pub const REST_END: f64 = 0.02;
+
+/// Сколько полоса прокрутки видна после прокрутки и за сколько затем гаснет.
+pub const BAR_HOLD: Duration = Duration::from_secs(1);
+pub const BAR_FADE: Duration = Duration::from_millis(200);
 
 /// Что сделали колесо или тачпад, в строках.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -256,8 +260,22 @@ impl Scroller {
 }
 
 /// Доля величины, оставшаяся через `elapsed` при времени затухания `decay`.
-fn fade(elapsed: Duration, decay: f64) -> f64 {
+pub fn fade(elapsed: Duration, decay: f64) -> f64 {
     (-elapsed.as_secs_f64() / decay).exp()
+}
+
+/// Видимость полосы прокрутки от 0 до 255: полная, пока её держит указатель (`held`)
+/// и `BAR_HOLD` после прокрутки, затем гаснет за `BAR_FADE`; `idle` - время с прокрутки.
+pub fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
+    match idle {
+        _ if held => 255,
+        None => 0,
+        Some(idle) => {
+            let faded = idle.saturating_sub(BAR_HOLD).as_secs_f64() / BAR_FADE.as_secs_f64();
+
+            (255.0 * (1.0 - faded.min(1.0))) as u32
+        }
+    }
 }
 
 /// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
@@ -415,5 +433,16 @@ mod tests {
         assert!(scroller.is_animating());
         scroller.push(-3.0, now);
         assert!((glide(&mut scroller, now).0 - -3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bar_is_shown_while_held_and_fades_after_the_scroll() {
+        assert_eq!(bar_alpha(false, None), 0);
+        assert_eq!(bar_alpha(true, None), 255);
+        assert_eq!(bar_alpha(true, Some(BAR_HOLD * 9)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE / 2)), 127);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE)), 0);
+        assert_eq!(bar_alpha(false, Some(BAR_HOLD * 9)), 0);
     }
 }
