@@ -51,6 +51,12 @@ pub enum TextsMsg {
     },
     /// Курсор - на место (строка, символ).
     Go { path: PathBuf, at: (usize, usize) },
+    /// Свернуть строки после `head` по `last`, свёрнутые - развернуть; текст не едет.
+    Fold {
+        path: PathBuf,
+        head: usize,
+        last: usize,
+    },
 }
 
 #[derive(Debug)]

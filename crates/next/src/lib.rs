@@ -13,6 +13,7 @@ pub mod hints;
 pub mod layout;
 mod list;
 pub mod panes;
+pub mod parse;
 pub mod popup;
 // Край сценариев - настоящие файлы, часы и потоки.
 #[cfg(test)]

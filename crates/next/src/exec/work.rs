@@ -11,7 +11,7 @@ use super::{
     ask::AskId,
     component::{Step, withdrawn},
 };
-use crate::world::{ServerReply, World};
+use crate::world::{FileColors, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -20,6 +20,8 @@ pub enum Lane {
     Reads,
     /// Запись файлов: по порядку.
     Writes,
+    /// Разбор текстов.
+    Highlight,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
 }
@@ -32,9 +34,15 @@ impl Lane {
     /// Сколько работ полосы идёт сразу.
     fn limit(self) -> usize {
         match self {
-            Lane::Reads => 4,
+            Lane::Reads | Lane::Highlight => 4,
             Lane::Writes | Lane::Server(_) => 1,
         }
+    }
+
+    /// Новое идёт первым, а повторный запрос вытесняет только стоящий в очереди: начатому дают
+    /// кончиться, и его ответ доходит. Два запроса одного места сразу не идут.
+    fn newest_first(self) -> bool {
+        matches!(self, Lane::Highlight)
     }
 }
 
@@ -90,17 +98,21 @@ impl<V> Later<V> {
 
 type Work<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
 
+type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
+
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
 
 enum Job<V> {
     /// Ответ - итог работы.
     Here(Work<V>),
+    /// То же, но работа видит сохранённый ответ.
+    Again(Renewal<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
 }
 
-/// Сохранённый ответ и запоминание свежего.
-type Recall<V> = Box<dyn FnOnce(&mut Caches, Lane) -> (Option<V>, Remember<V>)>;
+/// Сохранённый ответ - спросившему и работе - и запоминание свежего.
+type Recall<V> = Box<dyn FnOnce(&mut Caches, Lane) -> ([Option<V>; 2], Remember<V>)>;
 /// Свежий ответ запомнен; `None` - он совпал с показанным сохранённым.
 type Remember<V> = Box<dyn FnOnce(&mut Caches, V) -> Option<V> + Send>;
 
@@ -120,6 +132,19 @@ impl<V> Query<V> {
     /// Вопрос процессу подписки `sub`.
     pub fn to(sub: &Sub, send: impl FnOnce(&dyn World, Later<V>) + Send + 'static) -> Self {
         Self::with(sub.lane(), Job::Sent(Box::new(send)))
+    }
+
+    /// Вопрос `question` о `about`, ответ на который помнит полоса `lane`; годится ли
+    /// сохранённый, решает работа: она отдаёт его же или новый.
+    pub fn again(
+        lane: Lane,
+        (about, question): (About, String),
+        run: impl FnOnce(&dyn World, Option<V>) -> V + Send + 'static,
+    ) -> Self
+    where
+        V: Cached,
+    {
+        Self::with(lane, Job::Again(Box::new(run))).about(about, question)
     }
 
     fn with(lane: Lane, job: Job<V>) -> Self {
@@ -152,7 +177,7 @@ impl<V> Query<V> {
     {
         let recall: Recall<V> = Box::new(move |caches, lane| {
             let Some(memory) = V::memory(caches, lane) else {
-                return (None, Box::new(|_, fresh| Some(fresh)));
+                return ([None, None], Box::new(|_, fresh| Some(fresh)));
             };
             let version = memory.version(&about);
             let key = (question, about, version);
@@ -166,7 +191,7 @@ impl<V> Query<V> {
                 (shown.as_ref() != Some(&fresh)).then_some(fresh)
             };
 
-            (known, Box::new(remember))
+            ([known.clone(), known], Box::new(remember))
         });
 
         Query {
@@ -270,6 +295,7 @@ impl<V> Memory<V> {
 #[derive(Default)]
 pub struct Caches {
     server: BTreeMap<SubId, Memory<ServerReply>>,
+    colors: Memory<FileColors>,
 }
 
 impl Caches {
@@ -292,6 +318,12 @@ impl Cached for ServerReply {
             Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
             _ => None,
         }
+    }
+}
+
+impl Cached for FileColors {
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
+        (lane == Lane::Highlight).then_some(&mut caches.colors)
     }
 }
 
@@ -330,10 +362,12 @@ impl Start {
         } = query;
         let lost = reply.clone();
         let begin: Begin = Box::new(move |caches, id, sender| {
-            let (known, remember) = recall
+            let ([shown, known], remember) = recall
                 .map(|recall| recall(caches, lane))
-                .map_or((None, None), |(known, remember)| (known, Some(remember)));
-            let first = known.map(|value| reply(Answer::Cached(value)));
+                .map_or(([None, None], None), |(known, remember)| {
+                    (known, Some(remember))
+                });
+            let first = shown.map(|value| reply(Answer::Cached(value)));
             let finish = move |value: V| -> Finish {
                 Box::new(move |caches| {
                     let fresh = match remember {
@@ -346,6 +380,7 @@ impl Start {
             };
             let run: Run = match job {
                 Job::Here(job) => Box::new(move |world| Done::Answer(finish(job(world)))),
+                Job::Again(job) => Box::new(move |world| Done::Answer(finish(job(world, known)))),
                 Job::Sent(send) => Box::new(move |world| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
@@ -510,6 +545,8 @@ struct Request {
     slot: Option<Slot>,
     lost: Box<dyn FnOnce() -> Msg + Send>,
     keep: bool,
+    /// Работа взята из полосы.
+    taken: bool,
     /// Вопрос ушёл процессу.
     sent: bool,
 }
@@ -577,6 +614,20 @@ impl Taken {
     }
 }
 
+/// Идёт ли другой запрос того же места в ту же полосу: у полосы, где начатому дают кончиться.
+fn busy(table: &BTreeMap<RequestId, Request>, item: &Item) -> bool {
+    let Some(request) = item.id.and_then(|id| table.get(&id)) else {
+        return false;
+    };
+    let place = |it: &Request| (it.owner, it.lane, it.slot.clone());
+
+    request.lane.newest_first()
+        && request.slot.is_some()
+        && table
+            .values()
+            .any(|it| it.taken && place(it) == place(request))
+}
+
 /// Учёт работ, вопросов и подписок по хозяину.
 pub(super) struct Works {
     table: BTreeMap<RequestId, Request>,
@@ -620,7 +671,7 @@ impl Works {
                 });
             }
             WorkOp::Ask { id, asked } => {
-                self.vacate(asked.owner, &asked.slot, world, steps);
+                self.vacate(asked.owner, &asked.slot, |_| false, world, steps);
                 self.asks.insert(id, asked);
             }
             WorkOp::Relay { ask, mut start } => {
@@ -629,7 +680,9 @@ impl Works {
                     self.begin(RequestId(ask.0), asked.owner, start, world, steps);
                 }
             }
-            WorkOp::Cancel { owner, slot } => self.vacate(owner, &slot, world, steps),
+            WorkOp::Cancel { owner, slot } => {
+                self.vacate(owner, &slot, |_| false, world, steps);
+            }
             WorkOp::Open(open) => {
                 if open.alive.strong_count() > 0 {
                     self.subs.insert(open.id, open.alive);
@@ -663,7 +716,8 @@ impl Works {
             lost,
         } = start;
         if let Some(slot) = &slot {
-            self.vacate(owner, slot, world, steps);
+            let going = |it: &Request| it.taken && it.lane == lane && lane.newest_first();
+            self.vacate(owner, slot, going, world, steps);
         }
         if !self.open(lane) {
             return steps.push(Step::Msg(lost()));
@@ -676,20 +730,33 @@ impl Works {
             slot,
             lost,
             keep,
+            taken: false,
             sent: false,
         };
         self.table.insert(id, request);
-        self.lanes.entry(lane).or_default().waiting.push_back(Item {
+        let item = Item {
             id: Some(id),
             keep,
             run,
-        });
+        };
+        let waiting = &mut self.lanes.entry(lane).or_default().waiting;
+        match lane.newest_first() {
+            true => waiting.push_front(item),
+            false => waiting.push_back(item),
+        }
     }
 
-    /// Освобождает место: запрос и вопрос, которые его держат, сняты.
-    fn vacate(&mut self, owner: Part, slot: &Slot, world: &dyn World, steps: &mut Vec<Step>) {
+    /// Освобождает место: запрос, кроме `but`, и вопрос, которые его держат, сняты.
+    fn vacate(
+        &mut self,
+        owner: Part,
+        slot: &Slot,
+        but: impl Fn(&Request) -> bool,
+        world: &dyn World,
+        steps: &mut Vec<Step>,
+    ) {
         self.drop_requests(
-            |it| it.owner == owner && it.slot.as_ref() == Some(slot),
+            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
             world,
         );
         let closed = self
@@ -763,14 +830,18 @@ impl Works {
 
     /// Следующие работы полос в пределах их параллельности.
     pub(super) fn take(&mut self) -> Vec<Taken> {
-        let mut taken = Vec::new();
+        let (table, mut taken) = (&mut self.table, Vec::new());
         for (&lane, queue) in &mut self.lanes {
             while queue.running < lane.limit()
-                && let Some(Item { id, keep, run }) = queue.waiting.pop_front()
+                && let Some(next) = queue.waiting.iter().position(|it| !busy(table, it))
+                && let Some(Item { id, keep, run }) = queue.waiting.remove(next)
             {
                 queue.running += 1;
                 queue.kept += usize::from(keep);
-                let request = id.and_then(|id| self.table.get(&id));
+                let mut request = id.and_then(|id| table.get_mut(&id));
+                if let Some(request) = &mut request {
+                    request.taken = true;
+                }
                 taken.push(Taken {
                     id,
                     name: request.and_then(|it| Some(it.slot.as_ref()?.name)),

@@ -1,5 +1,9 @@
-//! Места в тексте вслед за правками: строка и место (строка, столбец) после правок
-//! `pepe_core::Change`.
+//! Известное о тексте вслед за правками `pepe_core::Change`: строка и место (строка, столбец),
+//! цвета, свёртки, знаки интерфейсов.
+
+use std::sync::Arc;
+
+use super::{Colors, Contracts, Folds, Place};
 
 /// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
 /// ним; `None` - начало строки заменено.
@@ -40,4 +44,64 @@ pub fn moved(
                 ((line - old_end.line + new_end.line, column), kept)
             }
         })
+}
+
+/// Свёртки после правок `moves`; свёртка, чьё начало или конец строки заменены, снята.
+pub fn shift_folds(folds: &Folds, moves: &[pepe_core::Change]) -> Folds {
+    let line = |line| moved_line(line, moves);
+    let folds = folds.iter().filter_map(|&(head, last)| {
+        Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
+    });
+
+    folds.collect()
+}
+
+/// Имена интерфейсов и методов после правок `moves`; задетое правкой снято.
+pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::Change]) -> Contracts {
+    let place = |place: Place| {
+        let ((line, column), kept) = moved((place.line, place.column), moves, |spot| spot.chars);
+
+        kept.then_some(Place { line, column })
+    };
+
+    contracts.iter().filter_map(|&at| place(at)).collect()
+}
+
+/// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
+/// тексте, у вставленного цвета нет.
+pub fn shift_colors(colors: &Colors, change: &pepe_core::Change) -> Colors {
+    let pepe_core::Change {
+        start,
+        old_end,
+        new_end,
+        ..
+    } = *change;
+    if start.line >= colors.len() {
+        return colors.clone();
+    }
+    let line = |index: usize| colors.get(index).map_or(&[][..], |spans| &spans[..]);
+    let cut = start.byte as u32;
+    let head = (line(start.line).iter())
+        .filter(|span| span.0 < cut)
+        .map(|&(from, to, class)| (from, to.min(cut), class));
+    let (end, by) = (
+        old_end.byte as u32,
+        new_end.byte as i64 - old_end.byte as i64,
+    );
+    let moved = |at: u32| (at as i64 + by) as u32;
+    let tail = (line(old_end.line).iter())
+        .filter(|span| span.1 > end)
+        .map(|&(from, to, class)| (moved(from.max(end)), moved(to), class));
+    let mut out = Vec::with_capacity(colors.len() + new_end.line - start.line);
+    out.extend_from_slice(&colors[..start.line]);
+    if new_end.line == start.line {
+        out.push(head.chain(tail).collect());
+    } else {
+        out.push(head.collect());
+        out.extend((start.line + 1..new_end.line).map(|_| Arc::from([])));
+        out.push(tail.collect());
+    }
+    out.extend_from_slice(colors.get(old_end.line + 1..).unwrap_or_default());
+
+    out
 }
