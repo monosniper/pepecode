@@ -345,7 +345,7 @@ mod tests {
         assert!(narrow > wide, "{narrow} {wide}");
         // Высота покрывает весь текст с полями, и не меньше двух рядов.
         let laid = painter.doc_laid(&editor, &long, 500, 1.0);
-        assert!((narrow * line_height(1.0)) as f32 >= Painter::doc_height(&laid, 1.0));
+        assert!((narrow * line_height(1.0)) as f32 >= laid.height(1.0));
         assert_eq!(painter.doc_rows(&editor, &block("Коротко."), 2000, 1.0), 2);
     }
 

@@ -138,10 +138,12 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
     let spot = view.find(at)?;
-    let (cell, line) = (view.grid.cell.into(), view.grid.line as f64);
+    let (cell, line) = (f64::from(view.grid.cell), view.grid.line as f64);
+    // Ряды нарисованы по округлённому верху: место - по точному, и едет с рядами точка в точку.
+    let part = |exact: f64| exact.round() - exact;
     let point = Point {
-        x: place.rect.x + spot.x,
-        y: place.rect.y + spot.y + line,
+        x: place.rect.x + spot.x + part(view.left * cell),
+        y: place.rect.y + spot.y + line + part(view.top * line),
     };
     let slide = Slide {
         across: view.across.map(|glide| glide.against(cell)),

@@ -7,7 +7,7 @@ use crate::{
     exec::{
         Part,
         input::{Cursor, Input},
-        view::{AreaId, AreaRef, Point, Rect},
+        view::{AreaId, AreaRef, Point, Rect, WindowView},
     },
     layout::view::FRAME,
     panes::view::Shown,
@@ -154,6 +154,40 @@ fn menu_by_its_line(h: &Harness) -> Rect {
     assert!((menu.y - line.y - LINE).abs() < 1e-6, "{menu:?} {line:?}");
 
     crate::exec::place_of(&h.exec, &MENU).unwrap()
+}
+
+/// Верх текста и его доезд - не на целых точках.
+#[test]
+fn menu_keeps_to_its_line_to_a_point() {
+    both(&[("a.rs", &lines())], |h| {
+        h.exec.window(WindowView {
+            scale: 1.25,
+            ..harness::window(WIDTH, 2.0 * HEIGHT)
+        });
+        h.open("a.rs", false);
+        let at = h.at(&h.text_area("a.rs"), 2, 30);
+        // 61,5 точки: ряды и окошко округляются в одну сторону.
+        h.touch(at, Some((0.0, -41.0)));
+        h.click(&h.text_area("a.rs"), 8, 0);
+        h.key("Alt+Enter");
+        let together = |h: &Harness| {
+            let menu = h.rows(&MENU)[0].0.y;
+            let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+            let rows = h.rows(&h.text_area("a.rs"));
+            let row = rows.iter().find(|row| row.1 == cursor.line.to_string());
+
+            menu - row.expect("строки нет").0.y
+        };
+        assert_eq!(together(h), 25.0);
+        h.wheel(at, 1.0);
+        let top = |h: &Harness| h.rows(&MENU)[0].0.y;
+        let start = top(h);
+        for _ in 0..40 {
+            h.pass(Duration::from_millis(7));
+            assert_eq!(together(h), 25.0);
+        }
+        assert!(top(h) < start - 50.0, "меню ехало");
+    });
 }
 
 #[test]

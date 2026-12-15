@@ -96,6 +96,11 @@
 -let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
 +let whole = |side: f64| side.round().max(0.0) as usize;
 
+# 3a.35 окошко у строки едет не точка в точку с ней
+@ texts/view.rs
+-let part = |exact: f64| exact.round() - exact;
++let part = |_: f64| 0.0;
+
 # 3a.23 масштаб окна не входит в вид
 @ config/mod.rs
 -ui: window as f32 * self.scale.ui,
@@ -127,6 +132,7 @@
 +let room = width as f32 - left;
 
 # 3a.29 докблок рисуется и строкой, и оформленным
+= оформленный закрывает свой ряд
 @ texts/paint.rs
 -if self.doc(row.line).is_none() {
 +if self.doc(row.line).is_none() || !self.decor.docs.is_empty() {
