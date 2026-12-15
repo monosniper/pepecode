@@ -17,7 +17,7 @@ pub(crate) const CHIP_GAP: f32 = 6.0;
 impl Painter {
     /// Плашка-подсказка (`Elevation::Chip`) с левым верхним углом `at`: текст `text` начертанием
     /// `face` и приглушённая подпись `hint` через промежуток (пустая не рисуется).
-    pub(in crate::paint) fn chip(
+    pub(crate) fn chip(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,

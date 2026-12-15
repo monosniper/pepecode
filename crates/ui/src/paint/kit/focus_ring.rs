@@ -4,13 +4,13 @@ use super::Canvas;
 use crate::paint::{Painter, Rect, size};
 
 /// Кольцо фокуса от края элемента: зазор 1 и кольцо 2.
-const FOCUS: f32 = 3.0;
+pub(crate) const FOCUS: f32 = 3.0;
 
 impl Painter {
     /// Кольцо фокуса (`focus-ring`) вокруг места `rect` со скруглением `radius` в пикселях на
     /// поверхности `under`: зазор в пиксель цветом поверхности и кольцо `accent` в 2 пикселя.
     /// Рисуется до самого элемента: он ложится поверх.
-    pub(in crate::paint) fn focus_ring(
+    pub(crate) fn focus_ring(
         &self,
         canvas: &mut Canvas,
         scale: f32,

@@ -8,15 +8,25 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::Snapshot;
 use pepe_ui::text::{Text as Label, t};
 
-use pepe_ui::draw::{Display, Face, Look};
+use pepe_ui::{
+    draw::{
+        self, Display, Face, FieldSpot, Fonts, Input as Typed, Look, Scale,
+        pen::{FieldLook, Pen, field_at},
+    },
+    keys::Mods,
+};
 
+use crate::widget::{
+    field::{self, Field},
+    joined,
+};
 use crate::{
     exec::{
         Component, Cx, Family, Part, Reader, Seen, Tracked, View, feeds,
-        input::{Context, Cursor, Input, K, Under},
+        input::{Button, Context, Cursor, Grab, Input, K, Under},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Origin, Place, PlaceId, PlaceView,
-            Point, Project, Rect, Slide, Wants, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Keys, Origin, Place, PlaceId,
+            PlaceView, Point, Project, Rect, Stack, Wants, Window,
         },
     },
     layout::view::PROMPT,
@@ -31,8 +41,32 @@ use view::{Kind, PREVIEW, Prompt, PromptView};
 
 struct Line {
     kind: Kind,
-    text: String,
+    field: Field,
     origin: Origin,
+}
+
+/// Свои действия строки поиска и строки файла, кроме действий поля.
+const FIND: &[K] = &[K::CommonCancel, K::FindInFile, K::FindNext, K::FindPrev];
+const FILE: &[K] = &[K::CommonCancel, K::FindInFile, K::ListAccept];
+const FIND_ACTS: &[K] = &joined::<{ FIND.len() + field::ACTS.len() }>(&[FIND, field::ACTS]);
+const FILE_ACTS: &[K] = &joined::<{ FILE.len() + field::ACTS.len() }>(&[FILE, field::ACTS]);
+
+/// Поле строки в `place` окна: пока вид строки упрощён, оно - вся строка.
+fn field_spot(place: Rect) -> FieldSpot {
+    let area = place.area();
+    let rect = draw::Rect {
+        left: area.left as f32,
+        top: area.top as i32,
+        width: area.width as f32,
+        height: area.height,
+    };
+
+    FieldSpot {
+        rect,
+        text: (rect.left, rect.width),
+        face: Face::Code,
+        frame: None,
+    }
 }
 
 #[derive(Default)]
@@ -59,9 +93,15 @@ feeds! { Search {
 
 impl View<Prompt> for Line {
     fn view(&self, (): &(), _: &mut Reader) -> PromptView {
+        let Typed {
+            caret, selection, ..
+        } = self.field.input();
+
         PromptView {
             kind: self.kind,
-            text: self.text.clone(),
+            text: self.field.text().to_owned(),
+            caret,
+            selection,
         }
     }
 }
@@ -73,22 +113,12 @@ impl View<Area> for Line {
             keys: Some(Keys {
                 context: Context::Prompt,
                 text: true,
+                passing: false,
             }),
             take: true,
             acts: match self.kind {
-                Kind::Find => &[
-                    K::CommonCancel,
-                    K::EditBackspace,
-                    K::FindInFile,
-                    K::FindNext,
-                    K::FindPrev,
-                ],
-                Kind::File => &[
-                    K::CommonCancel,
-                    K::EditBackspace,
-                    K::FindInFile,
-                    K::ListAccept,
-                ],
+                Kind::Find => FIND_ACTS,
+                Kind::File => FILE_ACTS,
             },
             ..AreaView::plain(AreaKind::Line)
         }
@@ -117,6 +147,7 @@ impl View<Area> for Peek {
             keys: Some(Keys {
                 context: Context::Prompt,
                 text: false,
+                passing: false,
             }),
             take: true,
             active: self.inside.then(|| text_area(self.path.clone())),
@@ -147,7 +178,7 @@ impl View<Place> for Peeked {
             return PlaceView {
                 rect,
                 over,
-                slide: Slide::default(),
+                ..PlaceView::default()
             };
         };
         let (
@@ -197,8 +228,13 @@ fn open(path: PathBuf, cx: &mut Cx<Search>) {
 impl Search {
     fn open(&mut self, kind: Kind, origin: Origin, cx: &mut Cx<Self>) {
         if self.line.get(&()).is_none_or(|line| line.kind != kind) {
-            let text = String::new();
-            self.line.insert((), Line { kind, text, origin }, cx);
+            let field = Field::new("");
+            let line = Line {
+                kind,
+                field,
+                origin,
+            };
+            self.line.insert((), line, cx);
         }
         cx.focus(PROMPT);
     }
@@ -206,13 +242,14 @@ impl Search {
     fn step(&self, back: bool, cx: &mut Cx<Self>) {
         let line = self.line.get(&()).filter(|it| it.kind == Kind::Find);
         let active = cx.see::<Shown>(&()).and_then(|shown| shown.active());
-        let (Some(line), Some(path)) = (line.filter(|it| !it.text.is_empty()), active) else {
+        let (Some(line), Some(path)) = (line.filter(|it| !it.field.text().is_empty()), active)
+        else {
             return;
         };
         let (text, caret) = (cx.see::<Text>(path), cx.see::<Caret>(path));
         if let Some((text, caret)) = text.zip(caret)
             && let from = (caret.cursor.line, caret.cursor.column)
-            && let Some(at) = found(&text.snapshot, &line.text, from, back)
+            && let Some(at) = found(&text.snapshot, line.field.text(), from, back)
         {
             let path = path.clone();
             cx.to(TextsMsg::Go { path, at });
@@ -254,13 +291,27 @@ impl Search {
         }
     }
 
+    /// Указатель в точке `at` строки - её полю.
+    fn point(
+        &mut self,
+        at: Point,
+        cx: &mut Cx<Self>,
+        give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
+    ) {
+        let place = cx.seen().place(&PROMPT).map(|(_, place)| place.at(cx.now));
+        let by = (cx.fonts(), cx.look().scale);
+        if let Some((line, place)) = self.line.get_mut(&(), cx).zip(place) {
+            give(&mut line.field, (at.x, field_spot(place)), by);
+        }
+    }
+
     /// Открывает файл проекта, чьё имя набрано в строке.
     fn enter(&mut self, cx: &mut Cx<Self>) {
         let Some(line) = self.line.remove(&(), cx) else {
             return;
         };
         if let Some(root) = cx.see::<Project>(&()) {
-            open(root.join(line.text), cx);
+            open(root.join(line.field.text()), cx);
         }
     }
 }
@@ -295,26 +346,55 @@ impl Component for Search {
             }
             Input::Text(text) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.text.push_str(&text);
+                    line.field.typed(&text);
                 }
             }
             Input::Act(act @ (K::FindNext | K::FindPrev), _) => self.step(act == K::FindPrev, cx),
-            Input::Act(K::EditBackspace, _) => {
-                if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.text.pop();
-                }
-            }
             Input::Act(K::ListAccept, _) => self.enter(cx),
             Input::Act(K::CommonCancel | K::FindInFile, _) | Input::Close => {
                 self.line.remove(&(), cx);
             }
+            // Положить в буфер обмена и взять из него - с самим буфером (П11).
+            Input::Act(act, _) => {
+                if let Some(line) = self.line.get_mut(&(), cx) {
+                    line.field.act(act);
+                }
+            }
+            Input::Pointer {
+                at,
+                button: Button::Left,
+                clicks,
+                ..
+            } if *area == AreaId::Prompt => {
+                let extend = cx.see::<Held>(&()).is_some_and(|it| it.has(Mods::SHIFT));
+                self.point(at, cx, |field, at, by| {
+                    field.press(at, (clicks, extend), by)
+                });
+                cx.grab(Grab::Hold);
+            }
+            Input::Drag { at, .. } => self.point(at, cx, Field::pull),
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Option<Under> {
+    /// Нажатия подряд считаются в одно место поля.
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let line = self.line.get(&()).filter(|_| *area == AreaId::Prompt);
+        let sign = line.map_or(0, |line| {
+            let place = seen.place(&PROMPT).map(|(_, place)| place.at(now));
+            let by = (seen.fonts(), seen.look().scale);
+
+            field_at(
+                by,
+                field_spot(place.unwrap_or_default()),
+                line.field.input(),
+                at.x,
+            )
+        });
+
         Some(Under {
             cursor: Cursor::Text,
+            spot: (0, sign),
             ..Under::default()
         })
     }
@@ -328,20 +408,23 @@ impl Component for Search {
         seen: &Seen,
         out: &mut Display,
     ) {
-        let text = match area {
-            AreaId::Preview => t(Label::FindFile),
-            _ => self.line.get(&()).map_or("", |line| &line.text),
-        };
-        let line = seen.fonts().lay(Face::Code, text, look.scale);
-        out.part(rect.area(), |out| {
-            out.fill(
-                (0.0, rect.width as f32),
-                0,
-                rect.area().height,
-                look.theme.raised,
-            );
-            out.text(&line, (0.0, 0), look.theme.text);
-        });
+        let (area, title) = (rect.area(), *area == AreaId::Preview);
+        let place = field_spot(rect).rect;
+        let edges = (place.left, place.right());
+        out.fill(edges, place.top, area.height, look.theme.raised);
+        let fonts = seen.fonts();
+        let mut pen = Pen { out, look, fonts };
+        if title {
+            let at = (place.left, place.top);
+            pen.write(Face::Code, t(Label::FindFile), at, look.theme.text);
+        } else if let Some(line) = self.line.get(&()) {
+            let focus = seen.see::<Stack>(&()).is_some_and(|it| it.focus == PROMPT);
+            let state = FieldLook {
+                focus,
+                ..FieldLook::default()
+            };
+            pen.field(field_spot(rect), line.field.input(), state);
+        }
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {

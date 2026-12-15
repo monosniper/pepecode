@@ -1,41 +1,10 @@
-//! Поднятые поверхности: подложка с тенью, плашка-подсказка, граница между частями окна.
+//! Плашка-подсказка и граница между частями окна.
 
-use super::{Area, Display, Elevation, Face, Fonts, Item, Look};
+use super::{Area, Display, Elevation, Face, Fonts, Look, pen::Pen};
 use crate::paint::{
-    BorderDrag, Rect, blend,
-    kit::{CHIP, CHIP_GAP, CHIP_PAD, TOPLIGHT, anchor_by, dark},
+    BorderDrag, Rect,
+    kit::{CHIP, CHIP_GAP, CHIP_PAD, anchor_by},
 };
-
-impl Display {
-    /// Поверхность возвышения `lift`: тень, кольцо, верхний свет.
-    fn float(&mut self, look: &Look, rect: Rect, lift: Elevation) {
-        let (theme, ui) = (&look.theme, look.scale.ui);
-        let radius = lift.radius_of(rect, ui);
-        let (edges, top, height) = ((rect.left, rect.right()), rect.top, rect.height);
-        self.push(Item::Shadow {
-            edges,
-            top,
-            height,
-            lift,
-        });
-        let ring = look.scale.size(1.0);
-        let wide = (edges.0 - ring as f32, edges.1 + ring as f32);
-        let outer = (top - ring as i32, height + 2 * ring);
-        self.round(wide, outer, radius + ring as f32, theme.strong);
-        let light = blend(theme.raised, theme.text, TOPLIGHT);
-        self.round(edges, (top, height), radius, light);
-        let inner = match dark(theme.background) {
-            true => top + ring as i32,
-            false => top,
-        };
-        self.round(
-            edges,
-            (inner, height.saturating_sub(ring)),
-            radius,
-            theme.raised,
-        );
-    }
-}
 
 /// Плашка-подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
 #[derive(Clone, Copy, Debug)]
@@ -73,7 +42,7 @@ impl Chip<'_> {
             width: self.wide(look, fonts).round(),
             height,
         };
-        out.float(look, rect, Elevation::Chip);
+        Pen { out, look, fonts }.float(rect, Elevation::Chip);
         let mut left = rect.left + CHIP_PAD * scale.ui;
         let parts = [
             (self.face, self.text, theme.text),
@@ -152,7 +121,8 @@ mod tests {
         list: impl Fn(&mut Display, &Look, &Fonts),
     ) {
         let (width, height) = SIZE;
-        for (ui, theme) in [(1.0, Theme::DARK), (1.5, Theme::LIGHT), (2.0, Theme::DARK)] {
+        for (ui, theme) in [(1.0, "dark"), (1.5, "light"), (2.0, "dark")] {
+            let theme = Theme::named(theme).unwrap();
             let look = Look {
                 theme,
                 scale: Scale { ui, code: 1.0 },

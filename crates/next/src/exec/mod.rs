@@ -534,6 +534,11 @@ impl Exec {
                     self.push(Step::Msg(msg));
                 }
             }
+            Step::Updated { id, msg } => {
+                if self.works.asking(id) {
+                    self.push(Step::Msg(msg));
+                }
+            }
             Step::Answered { id, msg } => {
                 if self.works.answered(id) {
                     self.push(Step::Msg(msg));

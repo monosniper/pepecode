@@ -22,7 +22,10 @@ use crate::{
         Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen,
         Tracked, View, feeds,
         input::{Button, Cursor, Input, Source, Under},
-        view::{Activity, ActivityView, Area, AreaId, AreaKind, AreaView, Point, Rect, Working},
+        view::{
+            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Hot, Point, Rect,
+            Working,
+        },
     },
     guard::view::Quitting,
     parse::msg::ParseEvent,
@@ -163,6 +166,22 @@ impl Status {
     }
 }
 
+/// Достаётся ли действие открытому окошку или меню: сообщения оно не снимает.
+fn to_popup(action: &Action, seen: &Seen) -> bool {
+    let part = Part::Popup;
+    let open = |area| seen.see::<Area>(&AreaRef { part, area }).is_some();
+    let over = || {
+        let hot = seen.see::<Hot>(&()).and_then(|hot| hot.over.as_ref());
+
+        hot.is_some_and(|(area, _)| area.part == part)
+    };
+
+    match action {
+        Action::Press => over(),
+        _ => open(AreaId::Modal) || open(AreaId::Menu),
+    }
+}
+
 impl Component for Status {
     const PART: Part = Part::Status;
     const WATCHES: &'static [Family] = &[Family::Writing, Family::Working, Family::Activity];
@@ -180,9 +199,11 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(Action::Key | Action::Press)) => {
+            Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press))) => {
                 self.pressed = cx.see::<Notice>(&()).cloned().flatten();
-                self.hush(cx);
+                if !to_popup(action, &cx.seen()) {
+                    self.hush(cx);
+                }
             }
             Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
             Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {

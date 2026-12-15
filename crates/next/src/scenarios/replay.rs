@@ -15,18 +15,22 @@ use pepe_replay::{
 use pepe_ui::paint::{FONT_SIZE, FontBase, Status, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{Harness, mods};
+use super::{
+    harness::{Harness, mods},
+    probes::WitnessMsg,
+    windows,
+};
 use crate::{
     config::{msg::ConfigMsg, view::Style},
     exec::{
         Part, WindowOp,
         input::{Button, Mods},
         place_of,
-        view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView, Working},
+        view::{Point, Rect, Window, WindowView, Working},
         work::{Lane, Taken},
     },
     panes::view::{Shown, text_area},
-    popup::view::Dialog,
+    popup::msg::Ask,
     status::view::STATUS,
     texts::view::{Caret, Text},
 };
@@ -39,8 +43,6 @@ const ALL: &str = "*";
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("строка"), "П14", "строка поиска - упрощённая"),
     (ALL, Field("список"), "П14", "найденного списком нет"),
-    (ALL, Field("меню"), "П6", "меню - упрощённое"),
-    (ALL, Field("окошко"), "П6", "окошки - упрощённые"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
     (ALL, Field("работа"), "П9", "окружение не проверяется"),
@@ -64,19 +66,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П12",
         "вкладки не тянутся, панели не делятся",
     ),
-    ("вопрос-о-диске", Shot("*"), "П6", "окошко другого размера"),
-    (
-        "вопрос-о-диске",
-        Field("вопрос"),
-        "П6",
-        "имя файла - в заголовке",
-    ),
-    (
-        "вопрос-о-диске",
-        Till("указатель 600 240"),
-        "П6",
-        "окошко другого размера",
-    ),
     (
         "текст-правка",
         Till("клавиша Ctrl+V"),
@@ -96,11 +85,37 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "переключателя переноса нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
+    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
+    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
     (
         "меню",
         Till("начало"),
         "П23",
         "меню проекта, дерева и вкладок нет",
+    ),
+    (
+        "меню-с-данными",
+        What::Place([340, 476, 440, 500]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "меню-с-данными-x1.5",
+        What::Place([510, 714, 660, 750]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "окошки",
+        What::Place([340, 476, 440, 500]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "окошки-x1.5",
+        What::Place([510, 714, 660, 750]),
+        "П9",
+        "окружение не проверяется",
     ),
     (
         "подсказка-сервера",
@@ -118,8 +133,8 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (
         "указатель-выделение",
         Till("нажать 450 160 право"),
-        "П6",
-        "меню - упрощённое",
+        "П11",
+        "состава меню текста нет",
     ),
     (
         "указатель-ползунок",
@@ -526,6 +541,17 @@ impl Player {
                 self.harness.exec.window(WindowView { focused, ..window });
             }
             Step::Close => h.exec.close_requested(),
+            Step::Window(name) => {
+                h.exec.fell(Part::Popup);
+                let question = windows::window(name, &h.path(""));
+                h.exec
+                    .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
+            }
+            Step::Menu(name) => {
+                h.exec.fell(Part::Popup);
+                let listing = windows::listing(name, &h.path(""));
+                h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
+            }
             Step::Fall(name) => h.exec.fell(part(name)),
             Step::Work(Some(_)) | Step::Lost(_) | Step::Replies | Step::Said(_) => {
                 panic!("шаг исполнить нечем: {step:?}")
@@ -619,7 +645,7 @@ impl Player {
             let carets = carets.collect::<Vec<_>>().join(" ");
             seen.push((format!("курсоры {name}"), carets));
         }
-        seen.push(("вопрос".into(), self.question()));
+        seen.extend(h.popups().map(|(name, words)| (name.to_owned(), words)));
         let notice = h
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
@@ -636,23 +662,6 @@ impl Player {
         seen.extend(pepe_replay::files(&root));
 
         seen
-    }
-
-    /// Видимый вопрос о диске и его выбранная кнопка.
-    fn question(&self) -> String {
-        let h = &self.harness;
-        let order = &h.see::<Stack>(&()).expect("области").order;
-        let shown = order.iter().find_map(|area| match &area.area {
-            AreaId::Standing(key) => {
-                h.see::<Standing>(key)?;
-                h.see::<Dialog>(&area.area)
-            }
-            _ => None,
-        });
-
-        shown.map_or(String::new(), |it| {
-            format!("{:?} кнопка {}", it.title, it.chosen)
-        })
     }
 }
 

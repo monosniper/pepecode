@@ -132,6 +132,8 @@ pub struct Keys {
     pub context: Context,
     /// Принимает набор текста.
     pub text: bool,
+    /// Видит нажатия, которых не берёт (`Input::Passed`).
+    pub passing: bool,
 }
 
 /// Каким действием и откуда открыта область.
@@ -206,15 +208,29 @@ pub struct PlaceView {
     pub over: bool,
     /// Едет вместе с текстом.
     pub slide: Slide,
+    pub pinned: Option<Pinned>,
+}
+
+/// Место, которое держат края: без них его левый край был бы в `left`, с ними он не выходит из
+/// `within`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pinned {
+    pub left: f64,
+    pub within: (f64, f64),
 }
 
 impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
         let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now));
+        let across = left(self.slide.across);
+        let x = match self.pinned {
+            Some(Pinned { left, within }) => (left + across).clamp(within.0, within.1),
+            None => self.rect.x + across,
+        };
 
         Rect {
-            x: self.rect.x + left(self.slide.across),
+            x,
             y: self.rect.y + left(self.slide.down),
             ..self.rect
         }
@@ -264,9 +280,12 @@ impl Owned for StandingId {
 }
 
 /// Вопрос, который ждёт решения, пока не разрешён факт.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StandingView {
     pub title: String,
+    /// Имя плашкой в начале пояснения.
+    pub name: String,
+    pub text: String,
     pub options: Vec<String>,
     /// Выбранный сначала вариант.
     pub primary: usize,

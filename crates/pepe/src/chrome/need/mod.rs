@@ -305,6 +305,29 @@ fn grammars_script() -> Option<PathBuf> {
     script.is_file().then_some(script)
 }
 
+/// Окошки нехватки для кадров: пакет, ссылка, команда для терминала.
+#[cfg(test)]
+pub(crate) fn samples() -> [Question; 3] {
+    let package = Lack {
+        missing: Missing::Package {
+            program: "7z",
+            package: "p7zip-full",
+        },
+        purpose: Purpose::Archive("7z"),
+    };
+    let claude = Lack {
+        missing: Missing::Claude,
+        purpose: Purpose::Chat,
+    };
+    let command = Some("sudo apt install p7zip-full");
+
+    [
+        question(package, None),
+        question(claude, None),
+        question(package, command),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

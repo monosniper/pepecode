@@ -311,7 +311,7 @@ fn menu_at_the_text_rides_sideways() {
     let long = "x".repeat(300);
     both(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
-        for _ in 0..40 {
+        for _ in 0..20 {
             h.key("Right");
         }
         h.key("Alt+Enter");
@@ -325,7 +325,48 @@ fn menu_at_the_text_rides_sideways() {
         assert!((before - left(h)).abs() <= 1.0);
         h.wait(1000);
         let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
-        assert!((before - 6.0 * cell - left(h)).abs() <= 1.0);
+        assert!(
+            (before - 6.0 * cell - left(h)).abs() <= 1.0,
+            "{before} {} {cell}",
+            left(h)
+        );
+    });
+}
+
+/// У правого края меню стоит, пока его место текста не доедет до него.
+#[test]
+fn menu_at_the_edge_waits_for_its_place_of_the_text() {
+    let long = "x".repeat(300);
+    both(&[("a.rs", &long)], |h| {
+        h.open("a.rs", false);
+        for _ in 0..40 {
+            h.key("Right");
+        }
+        h.key("Alt+Enter");
+        let menu = crate::exec::view::AreaRef::new(
+            crate::exec::Part::Popup,
+            crate::exec::view::AreaId::Menu,
+        );
+        let left = |h: &Harness| crate::exec::place_of(&h.exec, &menu).unwrap().x;
+        let edge = left(h);
+        h.sideways(h.at(&h.text_area("a.rs"), 0, 2), 8.0);
+        let mut places = Vec::new();
+        for _ in 0..40 {
+            places.push(left(h));
+            h.wait(8);
+        }
+        assert!(
+            places.iter().filter(|&&x| x == edge).count() > 1,
+            "{places:?}"
+        );
+        assert!(places.is_sorted_by(|a, b| a >= b));
+        assert!(
+            left(h) < edge - 1.0,
+            "{:?} {:?} {:?}",
+            view(h, "a.rs"),
+            crate::exec::place_of(&h.exec, &h.text_area("a.rs")),
+            h.exec.seen().place(&menu)
+        );
     });
 }
 

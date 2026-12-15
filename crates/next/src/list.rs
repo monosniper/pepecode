@@ -100,6 +100,7 @@ macro_rules! families {
             Hover: hover = crate::hints::view::Hover;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
+            Listed: listed = crate::popup::view::Listed;
             Working: working = crate::exec::view::Working;
             Activity: activity = crate::exec::view::Activity;
             Quitting: quitting = crate::guard::view::Quitting;
@@ -203,10 +204,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
     (
-        6,
-        &[K::ListPageUp, K::ListPageDown, K::ListFirst, K::ListLast],
-    ),
-    (
         8,
         &[
             K::PanelFiles,
@@ -218,7 +215,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
             K::TreeExpand,
             K::ListExtendUp,
             K::ListExtendDown,
-            K::ListOpenAside,
         ],
     ),
     (10, &[K::CompletionInsert]),
@@ -263,12 +259,7 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     ),
     (
         17,
-        &[
-            K::CodeDefinition,
-            K::CodeImplementation,
-            K::CodeUsages,
-            K::UsagesFilter,
-        ],
+        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
     ),
     (
         18,
@@ -292,7 +283,7 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     ),
     (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
-    (23, &[K::ProjectOpen, K::RecentForget]),
+    (23, &[K::ProjectOpen]),
 ];
 
 /// Места, чьё нажатие ждёт своей задачи: её номер.

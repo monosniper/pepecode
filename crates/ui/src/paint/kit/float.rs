@@ -53,7 +53,7 @@ impl Elevation {
 
 /// Доли поверх `raised`: верхний свет (`shadow-toplight`), черта (`line-hair`).
 pub(crate) const TOPLIGHT: u32 = 0x21;
-const HAIR: u32 = 0x17;
+pub(crate) const HAIR: u32 = 0x17;
 /// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
 const LIGHT_SHADOW: u32 = 0x2a2014;
 const SCRIM: (u32, u32) = (0x8c, 0x47);
@@ -62,7 +62,7 @@ const SHADOWS: usize = 4;
 
 /// Место окошка `width` на `height` у точки `at` в области `area`: под точкой через `away`,
 /// а если не влезает - над строкой с точкой; левый край у точки, не ближе `margin` к краям.
-pub(in crate::paint) fn anchor(
+pub(crate) fn anchor(
     scale: f32,
     at: (f64, f64),
     place: (f32, usize),
@@ -73,7 +73,7 @@ pub(in crate::paint) fn anchor(
 }
 
 /// То же при строке с точкой высотой `line`.
-pub(crate) fn anchor_by(
+pub fn anchor_by(
     line: usize,
     at: (f64, f64),
     (width, height): (f32, usize),
@@ -156,42 +156,41 @@ pub(crate) fn dark(background: u32) -> bool {
     luma(background) < 128
 }
 
+/// Доля затемнения в теме с фоном `background`.
+pub(crate) fn scrim(background: u32) -> u32 {
+    if dark(background) { SCRIM.0 } else { SCRIM.1 }
+}
+
 impl Painter {
     /// Тёмная ли тема: по яркости фона.
-    pub(in crate::paint) fn dark(&self) -> bool {
+    pub(crate) fn dark(&self) -> bool {
         dark(self.theme.background)
     }
 
     /// Подложка поверх поднятой поверхности: `text` долей `alpha`.
-    pub(in crate::paint) fn on_raised(&self, alpha: u32) -> u32 {
+    pub(crate) fn on_raised(&self, alpha: u32) -> u32 {
         blend(self.theme.raised, self.theme.text, alpha)
     }
 
     /// Подложка строки под указателем на поднятой поверхности (`fill-hover`).
-    pub(in crate::paint) fn raised_hover(&self) -> u32 {
+    pub(crate) fn raised_hover(&self) -> u32 {
         self.on_raised(FILL_HOVER)
     }
 
     /// Нажатая или включённая кнопка на поднятой поверхности (`fill-active`).
-    pub(in crate::paint) fn raised_active(&self) -> u32 {
+    pub(crate) fn raised_active(&self) -> u32 {
         self.on_raised(FILL_ACTIVE)
     }
 
     /// Волосяная черта на поднятой поверхности (`line-hair`).
-    pub(in crate::paint) fn raised_hair(&self) -> u32 {
+    pub(crate) fn raised_hair(&self) -> u32 {
         self.on_raised(HAIR)
     }
 
     /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
     /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка). Поверхность, кроме
     /// плашки (`Elevation::Chip`), закрывает в карте кадра всё, что под ней.
-    pub(in crate::paint) fn float(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        rect: Rect,
-        lift: Elevation,
-    ) {
+    pub(crate) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Elevation) {
         if lift != Elevation::Chip {
             self.surface(canvas, rect);
         }
@@ -222,20 +221,14 @@ impl Painter {
     /// Тень возвышения `lift` под поверхностью `rect` (саму поверхность рисует вызывающий).
     /// Маска считается раз на размер поверхности и сдвигается к её месту: листы PDF и
     /// картинка при прокрутке и сдвиге её не пересчитывают.
-    pub(in crate::paint) fn shadow(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        rect: Rect,
-        lift: Elevation,
-    ) {
+    pub(crate) fn shadow(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Elevation) {
         let dark = self.dark();
         self.shadows.draw(canvas, scale, (rect, lift), dark);
     }
 
     /// Подложка открытого окошка `rect`: весь холст в карте кадра - `outside`, вокруг окошка
     /// затемнение.
-    pub(in crate::paint) fn backdrop(
+    pub(crate) fn backdrop(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -247,13 +240,8 @@ impl Painter {
     }
 
     /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
-    pub(in crate::paint) fn scrim(
-        &self,
-        canvas: &mut Canvas,
-        scale: f32,
-        hole: Option<(Rect, Elevation)>,
-    ) {
-        let alpha = if self.dark() { SCRIM.0 } else { SCRIM.1 };
+    pub(crate) fn scrim(&self, canvas: &mut Canvas, scale: f32, hole: Option<(Rect, Elevation)>) {
+        let alpha = scrim(self.theme.background);
         let hole = hole.map(|(rect, lift)| {
             let shape = (rect.left, rect.right());
             (shape, rect.top, rect.height, lift.radius_of(rect, scale))

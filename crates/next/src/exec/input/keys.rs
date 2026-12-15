@@ -11,7 +11,7 @@ use crate::{
     exec::{
         Exec,
         component::{Action, Event, ExecEvent, Step},
-        key::Seen,
+        key::{Reader, Seen},
         stack,
         view::{Area, AreaKind, AreaRef, AreaView, EDITOR, Stack},
     },
@@ -31,6 +31,7 @@ const ONCE: &[K] = &[
     K::CodeUsages,
     K::TreeDelete,
     K::ArchiveUnpack,
+    K::RecentForget,
 ];
 
 /// Правка текста: поверх экрана, который держит клавиши, её не делают.
@@ -226,10 +227,13 @@ impl Table<'_> {
     }
 }
 
-/// Набранное: без Ctrl, Alt и Super и без управляющих знаков.
-fn typed(press: &Pressed) -> Option<&str> {
+/// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих знаков.
+fn typed(press: &Pressed, context: Context) -> Option<&str> {
     let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-    let plain = !held.into_iter().any(|it| press.mods.has(it));
+    let held = held
+        .into_iter()
+        .filter(|&it| it != Mods::SUPER || context != Context::Menu);
+    let plain = !{ held }.any(|it| press.mods.has(it));
     let text = press.text.as_deref();
 
     text.filter(|text| plain && !text.chars().any(char::is_control))
@@ -265,6 +269,22 @@ fn chain<'a>(seen: &Seen<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     over.into_iter().chain(path).chain(below).collect()
 }
 
+/// Есть ли у действия `act` у области `at` хозяин: она сама, предок или дом.
+pub fn offers(seen: &mut Reader, act: K, at: &AreaRef) -> bool {
+    let mut next = Some(at);
+    while let Some(area) = next {
+        if seen
+            .see::<Area>(area)
+            .is_some_and(|view| view.acts.contains(&act))
+        {
+            return true;
+        }
+        next = seen.place(area).map(|(by, _)| by).filter(|by| *by != area);
+    }
+
+    home(Act::Key(act), Source::Keyboard, at.clone()).is_some()
+}
+
 impl Exec {
     /// Нажатие клавиши, в том числе одного модификатора.
     pub fn key(&mut self, press: &Pressed) {
@@ -298,7 +318,6 @@ impl Exec {
             return self.cancel_grab();
         }
         let (source, leaf) = (Source::Keyboard, self.leaf());
-        let text = typed(press);
         let mut step = None;
         for (area, view) in chain(&seen) {
             let Some(keys) = view.keys else {
@@ -306,16 +325,17 @@ impl Exec {
             };
             let reading = table.read(keys.context);
             let to = |input| Step::Input(area.clone(), input);
-            step = match (&reading, text) {
+            step = match (&reading, typed(press, keys.context)) {
                 (Reading::Own(act) | Reading::Window(act), _) if view.acts.contains(act) => {
                     Some((Some(*act), to(Input::Act(*act, source))))
                 }
                 (Reading::Window(act), _) => {
                     Some((Some(*act), Step::Act(Act::Key(*act), source, leaf.clone())))
                 }
-                (Reading::Nothing, Some(text)) if keys.text => {
+                (Reading::Nothing | Reading::Own(_), Some(text)) if keys.text => {
                     Some((None, to(Input::Text(text.to_owned()))))
                 }
+                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
                 _ => match table.next(keys.context, &reading) {
                     Next::Down => continue,
                     Next::Stop => return,

@@ -19,7 +19,7 @@ use crate::{
     hints::view::Hover,
     layout::view::PROMPT,
     panes::view::Shown,
-    popup::view::Dialog,
+    popup::{msg::Picked, view::Dialog},
     search::{
         msg::SearchMsg,
         view::{PREVIEW, Prompt},
@@ -69,6 +69,14 @@ fn written(h: &Harness, text: &str) {
 }
 
 // Диск и запись.
+
+/// Ответ на окошко пробы.
+fn yes() -> Reply<Picked> {
+    Reply::Answered(Picked::Option {
+        option: 0,
+        checks: Vec::new(),
+    })
+}
 
 #[test]
 fn answer_given_before_the_lost_batch_is_not_shown() {
@@ -197,7 +205,7 @@ fn question_about_the_deleted_file_without_edits_has_one_choice() {
         h.watched(&["a.rs"]);
         h.settle();
         let dialog = AreaId::Standing((Part::Disk, h.path("a.rs")));
-        assert_eq!(h.see::<Dialog>(&dialog).unwrap().options.len(), 1);
+        assert_eq!(h.see::<Dialog>(&dialog).unwrap().buttons.len(), 1);
         h.key("Right");
         h.key("Enter");
         assert_eq!(h.text("a.rs"), "<закрыт>");
@@ -899,7 +907,7 @@ fn window_of_another_asker_waits_for_its_turn() {
         h.exec.close_requested();
         assert_eq!(h.title().as_deref(), Some("проба"));
         h.key("Enter");
-        assert_eq!(note(h).chosen, [Reply::Answered(0)]);
+        assert_eq!(note(h).chosen, [yes()]);
         assert!(h.title().is_some_and(|title| title != "проба"));
         h.key("Esc");
         assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
@@ -924,7 +932,7 @@ fn window_of_the_same_asker_replaces_the_former() {
             assert_eq!(h.title().as_deref(), Some("другая проба"));
             h.key("Enter");
             assert_eq!(h.title(), None);
-            assert_eq!(note(h).chosen, [Reply::Withdrawn, Reply::Answered(0)]);
+            assert_eq!(note(h).chosen, [Reply::Withdrawn, yes()]);
         });
     }
 }

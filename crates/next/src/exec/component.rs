@@ -155,6 +155,11 @@ pub(super) enum Step {
         id: RequestId,
         msg: Msg,
     },
+    /// Не последний ответ спросившему.
+    Updated {
+        id: AskId,
+        msg: Msg,
+    },
     Answered {
         id: AskId,
         msg: Msg,
@@ -378,6 +383,16 @@ impl<'a, C: Component> Cx<'a, C> {
         fuse::tick();
         let (id, msg) = (asker.id, (asker.reply)(reply));
         self.out.steps.push(Step::Answered { id, msg });
+    }
+
+    /// Ответ, за которым будут ещё: вопрос остаётся.
+    pub fn update(&mut self, asker: &Asker<C>, reply: C::Reply)
+    where
+        C: Service,
+    {
+        fuse::tick();
+        let (id, msg) = (asker.id, (asker.reply)(Reply::Answered(reply)));
+        self.out.steps.push(Step::Updated { id, msg });
     }
 
     /// Вместо своего ответа - запрос от имени спросившего: его место, его ответы.

@@ -16,7 +16,11 @@ use pepe_lib::{
     config::settings::Settings,
     keymap::pressed::{Pressed, press},
 };
-use pepe_ui::{draw::Display, keys::Mods, paint::Tone};
+use pepe_ui::{
+    draw::{Display, Raster},
+    keys::Mods,
+    paint::{Focus, Tone},
+};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
@@ -35,7 +39,7 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::{Shown, text_area},
-    popup::view::Dialog,
+    popup::view::{Dialog, Listed},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
@@ -416,7 +420,9 @@ impl Harness {
         let dir = std::env::temp_dir().join(name);
         fs::create_dir_all(&dir).unwrap();
         for (name, text) in files {
-            fs::write(dir.join(name), text).unwrap();
+            let path = dir.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
         }
 
         Harness::of(dir, window(WIDTH, HEIGHT), reversed)
@@ -693,6 +699,32 @@ impl Harness {
     /// Точка области: ряд и ячейка.
     pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
         spot(&self.exec, area, row, cell)
+    }
+
+    /// Середина подписи `text`, нарисованной в области.
+    pub fn label(&self, area: &AreaRef, text: &str) -> Point {
+        let rows = self.rows(area);
+        let found = rows.iter().find(|(_, label)| label == text);
+        let (
+            Rect {
+                x,
+                y,
+                width,
+                height,
+            },
+            _,
+        ) = found.unwrap_or_else(|| panic!("{text}: {rows:?}"));
+
+        Point {
+            x: x + width / 2.0,
+            y: y + height / 2.0,
+        }
+    }
+
+    /// Щелчок по подписи `text` области.
+    pub fn click_label(&mut self, area: &AreaRef, text: &str) {
+        let at = self.label(area, text);
+        self.press(at, Button::Left);
     }
 
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
@@ -975,6 +1007,48 @@ impl Harness {
     pub fn title(&self) -> Option<String> {
         self.see::<Dialog>(&AreaId::Modal)
             .map(|dialog| dialog.title.clone())
+    }
+
+    /// Меню, окошко и видимый вопрос о диске словами эталонов main; чего нет - пусто.
+    pub fn popups(&self) -> [(&'static str, String); 3] {
+        let menu = self.see::<Listed>(&()).map(|menu| {
+            let first = menu.items.first().map_or("", |item| &item.text);
+            let (count, at, typed) = (menu.shown.len(), menu.picked, &menu.typed);
+
+            format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
+        });
+        let modal = self.see::<Dialog>(&AreaId::Modal).map(|dialog| {
+            let checks: Vec<bool> = dialog.checks.iter().map(|(.., on)| *on).collect();
+
+            format!("{:?} {:?} {checks:?}", dialog.title, dialog.focus)
+        });
+        let order = &self.see::<Stack>(&()).expect("области").order;
+        let question = order.iter().find_map(|area| match &area.area {
+            AreaId::Standing(key) => {
+                self.see::<Standing>(key)?;
+                self.see::<Dialog>(&area.area)
+            }
+            _ => None,
+        });
+        let question = question.map(|it| match it.focus {
+            Focus::Button(at) => format!("{:?} кнопка {at}", it.title),
+            Focus::Row(_) => panic!("строк у вопроса о файле нет"),
+        });
+
+        [("меню", menu), ("окошко", modal), ("вопрос", question)]
+            .map(|(name, words)| (name, words.unwrap_or_default()))
+    }
+
+    /// Кадр в точках.
+    pub fn pixels(&self) -> Vec<u32> {
+        let size = (WIDTH as usize, HEIGHT as usize);
+        let (mut pixels, mut raster) = (vec![0; size.0 * size.1], Raster::default());
+        for list in self.exec.frame() {
+            let by = (&pepe_ui::draw::USUAL, self.exec.seen().fonts());
+            raster.draw(list, by, &mut pixels, size);
+        }
+
+        pixels
     }
 
     /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.

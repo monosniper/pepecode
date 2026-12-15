@@ -26,7 +26,10 @@ use crate::{
         Parse,
         msg::{FileTint, ParseEvent, Question as TintQuestion},
     },
-    popup::{Popup, msg::Question as PopupQuestion},
+    popup::{
+        Popup,
+        msg::{Ask, Choice, Item, Picked, PopupMsg, Question as PopupQuestion},
+    },
     servers::{
         Servers,
         msg::{Kind, Question},
@@ -102,7 +105,7 @@ pub struct NoteView {
     /// Сколько раз просили записать.
     pub written: usize,
     /// Ответы на окошко по порядку.
-    pub chosen: Vec<Reply<usize>>,
+    pub chosen: Vec<Reply<Picked>>,
     /// Чужие перемены на диске.
     pub changes: usize,
     /// Отказы по порядку.
@@ -147,7 +150,11 @@ pub enum WitnessMsg {
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
     Window,
-    Chosen(Reply<usize>),
+    Chosen(Reply<Picked>),
+    /// Окошко или меню пробы; ответы - в `NoteView::chosen`.
+    Pop(Box<Ask>),
+    /// Другие строки её меню.
+    Reload(Vec<Item>),
     /// Открыть второе окошко, не отменяя первого.
     OtherWindow,
     /// Окошко вопроса не нужно.
@@ -199,13 +206,13 @@ pub enum WitnessMsg {
 const ASKED: Slot = Slot::new("проба");
 const WINDOW: Slot = Slot::new("окошко");
 
-fn window(title: &str) -> PopupQuestion {
-    PopupQuestion {
+fn window(title: &str) -> Ask {
+    Ask::Question(PopupQuestion {
         title: title.into(),
-        options: vec!["да".into()],
-        primary: 0,
-        cancel: 0,
-    }
+        options: vec![Choice::new("да")],
+        cancel: Some(0),
+        ..PopupQuestion::default()
+    })
 }
 
 /// Пробный наблюдатель.
@@ -311,6 +318,7 @@ impl View<Area> for Tree {
             keys: Some(Keys {
                 context: Context::Tree,
                 text: false,
+                passing: false,
             }),
             ..AreaView::plain(AreaKind::Pane)
         }
@@ -374,6 +382,7 @@ impl View<Area> for Line {
             keys: Some(Keys {
                 context: Context::Prompt,
                 text: true,
+                passing: false,
             }),
             take: true,
             acts: &[K::CommonCancel],
@@ -445,6 +454,11 @@ impl Component for Witness {
                 if let Some(note) = self.note(cx) {
                     note.chosen.push(reply);
                 }
+            }
+            WitnessMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, WitnessMsg::Chosen),
+            WitnessMsg::Reload(items) => {
+                let owner = Part::Witness;
+                cx.to(PopupMsg::Reload { owner, items });
             }
             WitnessMsg::CloseWindow => cx.cancel(WINDOW),
             WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),

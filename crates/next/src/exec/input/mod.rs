@@ -12,6 +12,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
 use super::view::{AreaRef, Point, Rect, StandingId};
+pub use keys::offers;
 pub(super) use pointer::Pointing;
 
 /// Действие.
@@ -46,7 +47,7 @@ pub enum Source {
     CloseButton,
     Minimize,
     Maximize,
-    /// Граница панели файлов.
+    /// Граница панели файлов, шапка окошка.
     Grip,
     /// Край окна.
     Edge(ResizeDirection),
@@ -56,8 +57,16 @@ pub enum Source {
     Encoding,
     /// Вариант окошка.
     Choice(usize),
+    /// Строка окошка с флажком.
+    Check(usize),
     /// Строка меню.
     Row(usize),
+    /// Крестик строки меню.
+    Forget(usize),
+    /// Вид использований в шапке списка мест.
+    Filter(usize),
+    /// Имя в шапке, которое не влезло.
+    Name,
 }
 
 /// Подсказка места под указателем.
@@ -132,6 +141,8 @@ pub enum Grab {
     /// Ведут место или край: с первого движения; ушедший из окна указатель отпускает, Esc идёт
     /// мимо.
     Hold,
+    /// Двигают само окошко: то же, а указатель сразу - сжатая ладонь.
+    Shove,
     /// Несут вещь: начинается, когда указатель отошёл от места нажатия; уход из окна и Esc
     /// отменяют.
     Carry,
@@ -142,6 +153,8 @@ pub enum Grab {
 pub enum Input {
     Act(K, Source),
     Text(String),
+    /// Нажатие клавиши, которой область не берёт.
+    Passed,
     /// Нажатие в место `source`, `clicks`-е подряд.
     Pointer {
         at: Point,

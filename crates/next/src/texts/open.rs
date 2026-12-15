@@ -490,6 +490,7 @@ impl View<Area> for Open {
             keys: Some(Keys {
                 context: Context::Editor,
                 text: true,
+                passing: false,
             }),
             acts: if self.many() { ACTS } else { &ACTS[1..] },
             ..AreaView::plain(AreaKind::Pane)

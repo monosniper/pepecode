@@ -5,17 +5,17 @@ use crate::keys::Act;
 use crate::paint::{Face, Painter, size};
 
 /// Высота клавиши-подсказки, её поля и скругление (`Kbd`).
-const KBD: f32 = 18.0;
-const KBD_PAD: f32 = 4.0;
+pub(crate) const KBD: f32 = 18.0;
+pub(crate) const KBD_PAD: f32 = 4.0;
 /// Доля цвета надписи в клавише на основной кнопке (`opacity: .7`).
-const KBD_ON: u32 = 0xb3;
+pub(crate) const KBD_ON: u32 = 0xb3;
 
 impl Painter {
     /// Рисует клавишу-подсказку - сочетание действия `act` из раскладки - с левым краем `x`,
     /// посередине полосы с верхом `top` и высотой `height`; возвращает её ширину, у действия
     /// без сочетания - 0. На основной кнопке с заливкой `on` клавиша - обводка и надпись цветом
     /// надписи кнопки, приглушённо.
-    pub(in crate::paint) fn kbd(
+    pub(crate) fn kbd(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -53,7 +53,7 @@ impl Painter {
     }
 
     /// Ширина клавиши-подсказки действия `act`; без сочетания - 0.
-    pub(in crate::paint) fn kbd_width(&mut self, act: Act, scale: f32) -> f32 {
+    pub(crate) fn kbd_width(&mut self, act: Act, scale: f32) -> f32 {
         let key = self.keys.get(act).to_owned();
         match key.is_empty() {
             true => 0.0,

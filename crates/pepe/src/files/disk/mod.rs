@@ -15,7 +15,7 @@ use crate::app::Fx;
 use crate::app::ask::{Asker, Pending};
 use crate::chrome::{
     notice::msg::NoticeMsg,
-    popup::modal::{self, GO, ModalAction},
+    popup::modal::{self, GO},
     popup::{Popup, msg::PopupMsg},
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};
@@ -26,6 +26,7 @@ use crate::paint::Focus;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
 use pepe_lib::files::disk::save::{Stamp, stamp};
+use pepe_lib::popup::{ModalAction, key};
 
 pub(crate) mod changes;
 pub(crate) mod encodings;
@@ -178,7 +179,7 @@ impl Disk {
             return;
         };
         let focus = Focus::Button(question.focus(self.answer_at));
-        match modal::key(focus, Some(act), (0, question.buttons.len(), None)) {
+        match key(focus, Some(act), (0, question.buttons.len(), None)) {
             ModalAction::Moved(Focus::Button(button)) => {
                 self.answer_at = Some(button);
                 fx.redraw();

@@ -46,7 +46,7 @@ use crate::{
         msg::PanesMsg,
         view::{Shown, text_area},
     },
-    popup::msg::PopupMsg,
+    popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
@@ -112,6 +112,7 @@ impl View<Area> for Waits {
             keys: Some(Keys {
                 context: Context::Opening,
                 text: false,
+                passing: false,
             }),
             ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
         }
@@ -549,11 +550,16 @@ impl Component for Texts {
             Input::Act(K::FileSave, _) => self.save(path, false, cx),
             Input::Act(act @ K::CodeFixes, source) => {
                 let act = Act::Key(act);
-                let cursor = self.open.get(path).map(|open| open.editor().cursor());
+                let Some(open) = self.open.get(path) else {
+                    return;
+                };
+                let cursor = open.editor().cursor();
                 cx.to(PopupMsg::Menu {
                     origin: Origin { act, source },
                     at: text_area(path.clone()),
-                    anchor: cursor.map(|it| (path.clone(), (it.line, it.column))),
+                    anchor: Anchor::Text(path.clone(), (cursor.line, cursor.column)),
+                    acts: vec![K::EditUndo, K::FindInFile],
+                    on: Vec::new(),
                 });
             }
             Input::Act(act, _) => {

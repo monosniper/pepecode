@@ -18,21 +18,21 @@ pub const POPUP_ROWS: usize = 15;
 /// Размеры при масштабе 1: строка (`size-row`), строка с подписью в меню, отступ меню внутри,
 /// поля строки, промежуток между частями строки, шапка и строка набранного списка мест,
 /// наименьшая ширина меню, ширина списка мест и дополнения, буква вида.
-const ROW: f32 = 24.0;
-const TALL: f32 = 40.0;
-const INSET: f32 = 4.0;
-const PAD: f32 = 8.0;
-const GAP: f32 = 8.0;
-const HEAD: f32 = 24.0;
-const MENU_MIN: f32 = 240.0;
-const PLACES: f32 = 440.0;
-const USAGES: f32 = 640.0;
-const COMPLETION: f32 = 360.0;
-const BADGE: f32 = 18.0;
+pub(crate) const ROW: f32 = 24.0;
+pub(crate) const TALL: f32 = 40.0;
+pub(crate) const INSET: f32 = 4.0;
+pub(crate) const PAD: f32 = 8.0;
+pub(crate) const GAP: f32 = 8.0;
+pub(crate) const HEAD: f32 = 24.0;
+pub(crate) const MENU_MIN: f32 = 240.0;
+pub(crate) const PLACES: f32 = 440.0;
+pub(crate) const USAGES: f32 = 640.0;
+pub(crate) const COMPLETION: f32 = 360.0;
+pub(crate) const BADGE: f32 = 18.0;
 /// Сторона кнопки-переключателя вида мест в шапке.
-const FILTER: f32 = 20.0;
+pub(crate) const FILTER: f32 = 20.0;
 /// Промежуток между подписью пункта меню и его клавишей.
-const KEY_GAP: f32 = 24.0;
+pub(crate) const KEY_GAP: f32 = 24.0;
 
 /// Знак в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -485,7 +485,7 @@ impl Painter {
 
     /// Подчёркивает розовой чертой символы `marks` подписи `text` начертания `face`, написанной
     /// от точки `at` (верх строки начертания).
-    pub(in crate::paint) fn underline(
+    pub(crate) fn underline(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,

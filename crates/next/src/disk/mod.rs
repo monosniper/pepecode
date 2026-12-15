@@ -123,9 +123,17 @@ impl View<Standing> for Asked {
         };
         let dirty = seen.see::<Text>(path).is_some_and(|text| text.dirty);
         let choices = choices(gone, dirty);
+        let text = match (gone, dirty) {
+            (false, true) => Label::ChangedWithEdits,
+            (false, false) => Label::ChangedNoEdits,
+            (true, true) => Label::DeletedWithEdits,
+            (true, false) => Label::DeletedTabCloses,
+        };
 
         StandingView {
-            title: format!("{}: {name}", t(title)),
+            title: t(title).into(),
+            name: name.into_owned(),
+            text: t(text).into(),
             options: choices.iter().map(|(_, label)| t(*label).into()).collect(),
             primary: choices.len() - 1,
             shown: path.clone(),

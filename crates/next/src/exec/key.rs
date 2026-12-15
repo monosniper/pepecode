@@ -298,6 +298,11 @@ pub struct Reader<'a> {
 }
 
 impl<'a> Reader<'a> {
+    /// Чтение без записи: для того, что уже прочитано через `self`.
+    pub fn seen(&self) -> Seen<'a> {
+        self.seen
+    }
+
     pub fn see<K: Stored>(&mut self, id: &K::Id) -> Option<&'a K::Value> {
         self.reads.push(Read::One(K::key(id)));
 

@@ -5,17 +5,29 @@
 use std::collections::BTreeMap;
 
 use pepe_lib::keymap::{Bindings, pressed::press::of};
-use pepe_ui::keys::{Act as K, Context, KeyName, Mods, Stroke};
+use pepe_ui::{
+    keys::{Act as K, Context, KeyName, Mods, Stroke},
+    text::{Text as Label, t},
+};
 
-use super::harness::Harness;
+use super::{
+    harness::Harness,
+    probes::{Note, WitnessMsg},
+};
 use crate::{
     exec::{
+        Reply,
         input::{Act, Source},
-        view::{Area, EDITOR, Sign, Working},
+        view::{Area, EDITOR, Origin, Point, Working},
         work::Lane,
     },
+    guard::msg::GuardMsg,
     list::{LATER, home},
     panes::view::Shown,
+    popup::{
+        msg::{Anchor, Ask, Item, Listing, Picked, PopupMsg},
+        view::Listed,
+    },
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
@@ -60,11 +72,110 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ),
     ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
-        "",
+        "редактор",
         &[K::FileSave],
         "запись файлов",
         13,
         "неправленый текст не пишется",
+    ),
+    (
+        "курсоры",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск в файле",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    ("", &[K::CodeFixes], "меню", 15, "исправления - упрощённые"),
+    (
+        "вопрос о файле",
+        &[K::ListAccept],
+        "меню",
+        15,
+        "исправления - упрощённые",
+    ),
+    (
+        "меню текста",
+        &[K::ListAccept, K::ListOpenAside],
+        "авторы",
+        18,
+        "git нет",
+    ),
+    (
+        "меню текста",
+        &[K::ListAccept, K::ListOpenAside],
+        "статус",
+        18,
+        "git нет",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "вкладки",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "текст",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "курсоры",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "дерево",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "чтение каталога",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "поиск спасённого",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "чтение сеанса",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "текущая ветка",
+        23,
+        "проект не меняется",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "состояния файлов",
+        23,
+        "проект не меняется",
     ),
     (
         "поиск в файле",
@@ -105,7 +216,7 @@ type State = (
 
 const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 
-const STATES: [State; 3] = [
+const STATES: [State; 7] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -125,7 +236,77 @@ const STATES: [State; 3] = [
         },
         &[&[Context::Prompt], &[Context::Global]],
     ),
+    (
+        "окошко",
+        |h| {
+            editor(h);
+            h.key("X");
+            let path = h.path("a.txt");
+            h.exec.send(GuardMsg::Close(vec![path]));
+        },
+        &[&[Context::Modal]],
+    ),
+    (
+        "вопрос о файле",
+        |h| {
+            editor(h);
+            h.key("X");
+            std::fs::remove_file(h.path("a.txt")).unwrap();
+            h.watched(&["a.txt"]);
+            h.work();
+            assert_eq!(h.questions(), 1);
+        },
+        &[&[Context::Question], &[Context::Editor, Context::Global]],
+    ),
+    ("меню текста", text_menu, &[&[Context::Menu]]),
+    (
+        "меню проектов",
+        |h| {
+            let open = Item {
+                key: Some(K::ProjectOpen),
+                text: t(Label::OpenFolder).into(),
+                ..Item::default()
+            };
+            h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(Listing {
+                origin: None,
+                anchor: Anchor::Point(Point::default()),
+                items: vec![project("r1"), project("r2"), open],
+                tall: true,
+                places: None,
+            }))));
+        },
+        &[&[Context::Menu]],
+    ),
 ];
+
+fn project(name: &str) -> Item {
+    Item {
+        text: name.into(),
+        forget: true,
+        ..Item::default()
+    }
+}
+
+/// Меню правой кнопки у одного курсора без выделения: состав - дело `Texts` (П11).
+fn text_menu(h: &mut Harness) {
+    editor(h);
+    h.exec.send(PopupMsg::Menu {
+        origin: Origin {
+            act: Act::TextMenu,
+            source: Source::Text,
+        },
+        at: h.text_area("a.txt"),
+        anchor: Anchor::Point(Point::default()),
+        acts: vec![
+            K::GitBlame,
+            K::EditPaste,
+            K::CaretSelectNext,
+            K::CaretSelectEvery,
+            K::ViewWrap,
+        ],
+        on: Vec::new(),
+    });
+}
 
 fn editor(h: &mut Harness) {
     h.open("a.txt", false);
@@ -133,11 +314,13 @@ fn editor(h: &mut Harness) {
     h.exec.send(TextsMsg::Go { path, at });
 }
 
-/// Горящие знаки работ.
-fn signs(h: &Harness) -> Vec<Sign> {
-    let working = h.see::<Working>(&()).expect("знаки").iter();
+/// Показанный знак работы.
+fn sign(h: &Harness) -> String {
+    let signs = h.see::<Working>(&()).expect("знаки");
 
-    working.map(|(sign, _)| *sign).collect()
+    signs
+        .first()
+        .map_or(String::new(), |(sign, _)| format!("{sign:?}"))
 }
 
 /// Вкладки, текст и курсоры показанного, строка статуса.
@@ -170,7 +353,8 @@ fn observed(h: &Harness) -> Fields {
         carets.collect::<Vec<_>>().join(" ")
     });
 
-    Fields::from([
+    let popups = h.popups().map(|(name, words)| (name.to_owned(), words));
+    let mut fields = Fields::from([
         ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
         ("текст".into(), text.unwrap_or_default()),
         ("курсоры".into(), carets.unwrap_or_default()),
@@ -179,14 +363,23 @@ fn observed(h: &Harness) -> Fields {
             h.notice()
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
-        ("работа".into(), format!("{:?}", signs(h))),
-    ])
+        ("работа".into(), sign(h)),
+    ]);
+    fields.extend(popups);
+
+    fields
 }
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
 fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let before = observed(h);
     h.exec.key(&of(stroke));
+    let note = h.see::<Note>(&());
+    if let Some(Reply::Answered(Picked::Forget(row))) = note.and_then(|it| it.chosen.last()) {
+        let mut rest = h.see::<Listed>(&()).expect("меню").items.to_vec();
+        rest.remove(*row);
+        h.exec.send(WitnessMsg::Reload(rest));
+    }
     let after = observed(h);
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
@@ -228,19 +421,21 @@ fn later(act: K) -> Option<u8> {
     later.map(|(task, _)| *task)
 }
 
-#[test]
-fn keys_today() {
+/// Сочетания состояния `name` - как в main.
+fn check(name: &str) {
     let keys = Bindings::default();
     let (mut differ, mut waited) = (Vec::new(), BTreeMap::<u8, usize>::new());
     let files = [("a.txt", TEXT)];
-    for (name, build, reads) in STATES {
+    let state = STATES.iter().find(|(of, ..)| *of == name);
+    let (_, build, reads) = state.expect("состояние");
+    {
         let state = format!("{name} | ");
         let today = TODAY.lines().filter_map(|line| line.strip_prefix(&state));
         let today: BTreeMap<&str, Fields> = today
             .map(|line| line.split_once(" | ").expect("строка эталона"))
             .map(|(stroke, rest)| (stroke, fields(rest)))
             .collect();
-        assert!(today.len() > 200, "{name}");
+        assert!(today.len() > 90, "{name}");
         let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
         for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
             let mut h = Harness::new(&files, false);
@@ -271,7 +466,9 @@ fn keys_today() {
             }
             let waits = |field: &str| {
                 PARTS.iter().any(|(at, acts, part, ..)| {
-                    *part == field && *at == name && act.is_some_and(|act| acts.contains(&act))
+                    *part == field
+                        && (at.is_empty() || *at == name)
+                        && act.is_some_and(|act| acts.contains(&act))
                 })
             };
             let now: Fields = now.into_iter().filter(|(field, _)| !waits(field)).collect();
@@ -288,8 +485,33 @@ fn keys_today() {
         differ.is_empty(),
         "расхождений с main {}:\n{}",
         differ.len(),
-        differ[..differ.len().min(20)].join("\n")
+        differ.join("\n")
     );
+}
+
+macro_rules! states {
+    ($($test:ident = $name:literal;)*) => {
+        $(#[test]
+        fn $test() {
+            check($name);
+        })*
+
+        #[test]
+        fn every_state_is_checked() {
+            let names = STATES.map(|(name, ..)| name);
+            assert_eq!(names, [$($name),*]);
+        }
+    };
+}
+
+states! {
+    editor_today = "редактор";
+    carets_today = "курсоры";
+    find_today = "поиск в файле";
+    window_today = "окошко";
+    question_today = "вопрос о файле";
+    text_menu_today = "меню текста";
+    projects_menu_today = "меню проектов";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
@@ -303,7 +525,14 @@ fn every_act_has_one_owner() {
         K::FocusPrev,
         K::ListUp,
         K::ListDown,
+        K::ListPageUp,
+        K::ListPageDown,
+        K::ListFirst,
+        K::ListLast,
         K::ListAccept,
+        K::ListOpenAside,
+        K::RecentForget,
+        K::UsagesFilter,
         K::ButtonPress,
     ];
     let mut h = Harness::new(&[("a.txt", "a")], false);
