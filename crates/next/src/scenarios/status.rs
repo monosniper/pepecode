@@ -464,6 +464,8 @@ fn failure_leads_to_the_journal() {
                 assert_eq!(h.notice(), Some((NOTICE, Tone::Error)), "{part:?}");
                 h.wait(20_000);
             }
+            h.key("Down");
+            assert_eq!(h.notice(), None);
             h.exec.stumbled();
             h.exec.sleep_until();
             assert_eq!(h.notice(), Some((NOTICE, Tone::Error)));
