@@ -281,9 +281,15 @@ fn text_rolls_sideways_to_its_longest_line() {
         h.wait(1000);
         near(view(h, "a.rs").1, last);
         h.configure(|settings| settings.wrap = true);
+        let rows = h.rows(&h.text_area("a.rs"));
         h.sideways(at, 2.0);
-        h.wait(1000);
-        assert_eq!(view(h, "a.rs").1, 0.0, "переносимый вбок не едет");
+        h.wait(16);
+        assert_eq!(
+            h.rows(&h.text_area("a.rs")),
+            rows,
+            "переносимый вбок не едет"
+        );
+        assert_eq!(view(h, "a.rs").1, 0.0);
     });
 }
 
@@ -387,5 +393,20 @@ fn page_of_a_wrapped_text_is_counted_in_rows() {
         h.key("PageDown");
         h.wait(1000);
         near(view(h, "a.rs").0, 2.0 * page + 1.0);
+    });
+}
+
+/// Опубликованы все курсоры, главный - последним.
+#[test]
+fn every_caret_is_seen() {
+    both(&[("a.rs", "aa aa aa")], |h| {
+        h.open("a.rs", false);
+        for _ in 0..3 {
+            h.key("Alt+J");
+        }
+        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap();
+        let columns: Vec<_> = caret.carets.iter().map(|(at, _)| at.column).collect();
+        assert_eq!(columns, [2, 5, 8]);
+        assert_eq!(caret.carets.last().unwrap().0, caret.cursor);
     });
 }
