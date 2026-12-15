@@ -11,9 +11,11 @@ use pepe_lib::{
     infra::{guard, log},
     platform,
     session::projects,
+    viewers::picture,
 };
 use pepe_next::{
     config::msg::ConfigMsg,
+    layout::msg::LayoutMsg,
     texts::msg::{How, TextsMsg},
     world::{self, Late, Launch, Then},
 };
@@ -24,6 +26,22 @@ fn fonts() -> Late {
         let base = platform::system_fonts();
 
         Box::new(move |exec| exec.system_fonts(&base))
+    })
+}
+
+/// Значок приложения - установленный, из темы значков пользователя; нет его - заголовок без него.
+fn favicon() -> Late {
+    Box::new(|scale| -> Then {
+        // С запасом: уменьшение усредняет участки, большой источник даёт чёткий край.
+        let size = if scale > 1.5 { 512 } else { 256 };
+        let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
+        let picture = platform::data_home().and_then(|data| picture::open(&data.join(path)).ok());
+
+        Box::new(move |exec| {
+            if let Some(picture) = picture {
+                exec.send(LayoutMsg::Favicon(picture));
+            }
+        })
     })
 }
 
@@ -45,7 +63,7 @@ fn main() -> ExitCode {
     for problem in &problems {
         log!("{problem}");
     }
-    let run = world::run(launch.root, state, vec![fonts()], |exec| {
+    let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
         if let Some(path) = launch.file {
             let how = How {

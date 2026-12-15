@@ -2,6 +2,7 @@
 
 mod acceptance;
 mod cost;
+mod drawing;
 mod focus;
 pub mod harness;
 mod hover;

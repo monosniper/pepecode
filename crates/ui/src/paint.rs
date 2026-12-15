@@ -31,13 +31,16 @@ pub use chrome::form::{
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
-pub(crate) use chrome::title::title_height;
-pub use chrome::title::{Button, Heading};
+pub use chrome::title::title_height;
+pub use chrome::title::{Button, Heading, Title};
 pub use chrome::welcome::welcome_fit;
 /// База шрифтов системы: приложение собирает её в фоне и отдаёт `Painter::system_fonts`.
 pub use cosmic_text::fontdb::Database as FontBase;
 pub(crate) use editor::crumbs::CRUMBS;
-pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
+pub use editor::layout::{
+    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, halves, layout, pane_gap, panel_gap,
+    panel_width, room,
+};
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{
     CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at, thumb_columns,
@@ -99,7 +102,7 @@ const LINE_HEIGHT: f32 = 20.0;
 /// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
 /// статуса (`size-statusbar`), ряд вкладок и подвал панели (`size-head`).
 const ROW: f32 = 24.0;
-pub(crate) const STATUS: f32 = 24.0;
+pub const STATUS: f32 = 24.0;
 const HEAD: f32 = 36.0;
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
@@ -114,7 +117,7 @@ fn on_frame(theme: &Theme, alpha: u32) -> u32 {
 }
 
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
-pub(crate) fn size(pixels: f32, scale: f32) -> usize {
+pub fn size(pixels: f32, scale: f32) -> usize {
     ((pixels * scale).round() as usize).max(1)
 }
 

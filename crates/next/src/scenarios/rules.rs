@@ -950,7 +950,7 @@ fn press_past_the_menu_goes_to_what_is_there_after_it() {
         h.exec.send(WitnessMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
-        h.press(Point { x: 550.0, y: 50.0 }, Button::Left);
+        h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(caret(h, "a.rs"), (1, 0));
     });
