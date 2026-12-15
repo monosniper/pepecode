@@ -128,11 +128,29 @@ const BAD: &[(&str, &str, &str, &str)] = &[
     ),
     ("src/texts/open.rs", "pub(super) fn", "pub fn", "Н1:2"),
     ("src/texts/view.rs", "&mut Reader", "&mut TextView", "Н1:2"),
+    (
+        "src/texts/view.rs",
+        "&mut Reader",
+        "&'a mut TextView",
+        "Н1:2",
+    ),
     // Н2: импорты.
     (
         "src/exec/input.rs",
         "crate::list::home",
         "crate::texts::Texts",
+        "Н2:1",
+    ),
+    (
+        "src/exec/input.rs",
+        "crate::list::home",
+        "super::super::texts::Texts",
+        "Н2:1",
+    ),
+    (
+        "src/world/mod.rs",
+        "use crate::{exec",
+        "use super::{guard::msg::GuardMsg, exec",
         "Н2:1",
     ),
     ("src/world/mod.rs", "list}", "guard::msg::GuardMsg}", "Н2:1"),
@@ -165,6 +183,50 @@ const BAD: &[(&str, &str, &str, &str)] = &[
         "TextsMsg::Close =>",
         "other =>",
         "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "TextsMsg::Close =>",
+        "TextsMsg::Close | _ =>",
+        "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "msg: TextsMsg, cx: &mut Cx<Self>) {
+        match msg {
+            TextsMsg::Open => {}
+            TextsMsg::Close =>",
+        "it: TextsMsg, cx: &mut Cx<Self>) {
+        match it {
+            TextsMsg::Open => {}
+            _ =>",
+        "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "match msg {
+            TextsMsg::Open => {}
+            TextsMsg::Close =>",
+        "match (msg, 0) {
+            (TextsMsg::Open, _) => {}
+            (_, _) =>",
+        "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "match msg {
+            TextsMsg::Open => {}
+            TextsMsg::Close =>",
+        "let it = (0, msg); match it {
+            (_, TextsMsg::Open) => {}
+            (0, ..) =>",
+        "Н5:14",
+    ),
+    (
+        "src/texts/mod.rs",
+        "name: &'static str) {}",
+        "it: TextsMsg) { match it { _ => {} } }",
+        "Н5:8",
     ),
     (
         "src/guard/mod.rs",

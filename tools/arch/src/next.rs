@@ -200,12 +200,11 @@ fn open(visibility: &Visibility, top: bool) -> bool {
 /// чтения `&mut Reader`.
 fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if source.name() == "view.rs" {
-        for at in places(&source.tokens, &["&", "mut"]) {
-            if source
-                .tokens
-                .get(at + 2)
-                .is_none_or(|(it, _)| it != "Reader")
-            {
+        let word = |at: usize| source.tokens.get(at).map_or("", |(it, _)| it);
+        for at in places(&source.tokens, &["&"]) {
+            // `&'a mut`: апостроф и имя - две лексемы.
+            let after = if word(at + 1) == "'" { at + 3 } else { at + 1 };
+            if word(after) == "mut" && word(after + 1) != "Reader" {
                 errors.push(source.finding("Н1", source.tokens[at].1, "&mut в view.rs"));
             }
         }
@@ -262,11 +261,13 @@ fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding
     }
 }
 
-/// Модули крейта, названные после `crate::`: имя и строка.
+/// Модули, названные после `crate::` и `super::`: имя и строка.
 fn named(source: &Source) -> Vec<(String, usize)> {
     let tokens = &source.tokens;
     let mut named = Vec::new();
-    for at in places(tokens, &["crate", ":", ":"]) {
+    let roots = ["crate", "super"];
+    for at in (roots.iter()).flat_map(|root| places(tokens, &[root, ":", ":"]).collect::<Vec<_>>())
+    {
         let Some((first, line)) = tokens.get(at + 3) else {
             continue;
         };
@@ -349,8 +350,27 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
     }
 }
 
-/// Н3 и Н5: вид сброса и разбор своих сообщений.
+/// Н3 и Н5: вид сброса и разбор сообщений - в `handle` и в помощниках.
 fn calls(source: &Source, errors: &mut Vec<Finding>) {
+    let mut unnamed = |sig: &syn::Signature, block: &syn::Block| {
+        for line in Wild::lines(sig, block) {
+            let text = format!("сообщения в {} разобраны не поимённо", sig.ident);
+            errors.push(source.finding("Н5", line, text));
+        }
+    };
+    for item in &source.syntax.items {
+        match item {
+            Item::Fn(it) => unnamed(&it.sig, &it.block),
+            Item::Impl(it) => {
+                for item in &it.items {
+                    if let ImplItem::Fn(it) = item {
+                        unnamed(&it.sig, &it.block);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     for item in &source.syntax.items {
         let Item::Impl(item) = item else {
             continue;
@@ -366,14 +386,6 @@ fn calls(source: &Source, errors: &mut Vec<Finding>) {
             if it.sig.ident == "reset_after_panic" && !resets(it.block.stmts.first()) {
                 let text = "сброс начинается не с `*self = Self { .., ..Self::default() }`";
                 errors.push(source.finding("Н3", line, text));
-            }
-            if it.sig.ident == "handle" {
-                let mut wild = Wild(Vec::new());
-                wild.visit_block(&it.block);
-                for line in wild.0 {
-                    let text = "сообщения в handle разобраны не поимённо";
-                    errors.push(source.finding("Н5", line, text));
-                }
             }
         }
     }
@@ -399,37 +411,138 @@ fn resets(first: Option<&Stmt>) -> bool {
     }
 }
 
-/// Строки, где сообщение `msg` разобрано с пропуском.
-struct Wild(Vec<usize>);
+/// Что в выражении от сообщения.
+#[derive(Clone)]
+enum Shape {
+    Other,
+    Msg,
+    Tuple(Vec<Shape>),
+}
 
-fn is_msg(expr: &Expr) -> bool {
-    matches!(expr, Expr::Path(it) if it.path.is_ident("msg"))
+impl Shape {
+    fn holds(&self) -> bool {
+        match self {
+            Shape::Other => false,
+            Shape::Msg => true,
+            Shape::Tuple(items) => items.iter().any(Shape::holds),
+        }
+    }
+}
+
+/// Пропускает ли образец сообщение, не назвав варианта.
+fn skips(pat: &Pat, shape: &Shape) -> bool {
+    if !shape.holds() {
+        return false;
+    }
+    match pat {
+        Pat::Wild(_) | Pat::Rest(_) => true,
+        Pat::Ident(it) => (it.subpat.as_ref()).is_none_or(|(_, pat)| skips(pat, shape)),
+        Pat::Or(it) => it.cases.iter().any(|pat| skips(pat, shape)),
+        Pat::Paren(it) => skips(&it.pat, shape),
+        Pat::Reference(it) => skips(&it.pat, shape),
+        Pat::Tuple(it) => {
+            let Shape::Tuple(shapes) = shape else {
+                return false;
+            };
+            let pats: Vec<&Pat> = it.elems.iter().collect();
+            let rest = pats.iter().position(|pat| matches!(pat, Pat::Rest(_)));
+            let (front, back) = pats.split_at(rest.unwrap_or(pats.len()));
+            let back = back.get(1..).unwrap_or_default();
+            let hidden = front.len()..shapes.len().saturating_sub(back.len());
+            let front = front.iter().zip(shapes);
+            let back = back.iter().rev().zip(shapes.iter().rev());
+
+            (front.chain(back)).any(|(pat, shape)| skips(pat, shape))
+                || shapes[hidden].iter().any(Shape::holds)
+        }
+        _ => false,
+    }
+}
+
+/// Строки функции, где её сообщение - аргумент типа `..Msg`, как бы он ни назывался, -
+/// разобрано с пропуском.
+#[derive(Default)]
+struct Wild {
+    names: BTreeMap<String, Shape>,
+    lines: Vec<usize>,
+}
+
+impl Wild {
+    fn lines(sig: &syn::Signature, block: &syn::Block) -> Vec<usize> {
+        let mut wild = Wild::default();
+        for input in &sig.inputs {
+            if let syn::FnArg::Typed(it) = input
+                && it.ty.to_token_stream().to_string().ends_with("Msg")
+            {
+                wild.bind(&it.pat, Shape::Msg);
+            }
+        }
+        wild.visit_block(block);
+
+        wild.lines
+    }
+
+    fn shape(&self, expr: &Expr) -> Shape {
+        match expr {
+            Expr::Path(it) => {
+                let name = it.path.get_ident().map(ToString::to_string);
+                let known = name.and_then(|name| self.names.get(&name));
+
+                known.cloned().unwrap_or(Shape::Other)
+            }
+            Expr::Tuple(it) => Shape::Tuple(it.elems.iter().map(|it| self.shape(it)).collect()),
+            Expr::Paren(it) => self.shape(&it.expr),
+            Expr::Reference(it) => self.shape(&it.expr),
+            _ => Shape::Other,
+        }
+    }
+
+    fn bind(&mut self, pat: &Pat, shape: Shape) {
+        match (pat, shape) {
+            (Pat::Ident(it), shape) => _ = self.names.insert(it.ident.to_string(), shape),
+            (Pat::Type(it), shape) => self.bind(&it.pat, shape),
+            (Pat::Tuple(it), Shape::Tuple(shapes)) => {
+                for (pat, shape) in it.elems.iter().zip(shapes) {
+                    self.bind(pat, shape);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 impl<'ast> Visit<'ast> for Wild {
+    fn visit_block(&mut self, it: &'ast syn::Block) {
+        let names = self.names.clone();
+        visit::visit_block(self, it);
+        self.names = names;
+    }
+
     fn visit_expr_match(&mut self, it: &'ast syn::ExprMatch) {
-        if is_msg(&it.expr) {
-            let wild = |pat: &Pat| matches!(pat, Pat::Wild(_) | Pat::Ident(_));
-            let arms = it.arms.iter().filter(|arm| wild(&arm.pat));
-            self.0.extend(arms.map(|arm| arm.pat.span().start().line));
-        }
+        let shape = self.shape(&it.expr);
+        let arms = it.arms.iter().filter(|arm| skips(&arm.pat, &shape));
+        self.lines
+            .extend(arms.map(|arm| arm.pat.span().start().line));
         visit::visit_expr_match(self, it);
     }
 
     fn visit_expr_let(&mut self, it: &'ast syn::ExprLet) {
-        if is_msg(&it.expr) {
-            self.0.push(it.span().start().line);
+        if self.shape(&it.expr).holds() {
+            self.lines.push(it.span().start().line);
         }
         visit::visit_expr_let(self, it);
     }
 
     fn visit_local(&mut self, it: &'ast syn::Local) {
-        if let Some(init) = it.init.as_ref().filter(|init| init.diverge.is_some())
-            && is_msg(&init.expr)
-        {
-            self.0.push(it.span().start().line);
-        }
         visit::visit_local(self, it);
+        let Some(init) = &it.init else {
+            return;
+        };
+        let shape = self.shape(&init.expr);
+        if init.diverge.is_some() && shape.holds() {
+            self.lines.push(it.span().start().line);
+        }
+        self.bind(&it.pat, shape);
     }
 }
 
