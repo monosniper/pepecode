@@ -475,6 +475,7 @@
 +            gone.for_each(drop);
 
 # 2.10 сохранённый ответ доставляется и отменённому
+= отменить некому: ответ снимается со стека следующим шагом, доставки с двумя такими нет ни у кого
 @ exec/mod.rs
 -                if self.works.wanted(id) {
 +                let _ = id;
@@ -528,6 +529,7 @@
 +let panics = if part == Part::Servers { 1 } else { self.panicked() };
 
 # 2.20 закрытый текст не снимает вопрос о слове
+= указатель уходит с закрытого текста тем же тактом и снимает вопрос сам
 @ hints/mod.rs
 -if self.word.as_ref().is_some_and(stale) {
 +if revision.is_some() && self.word.as_ref().is_some_and(stale) {
@@ -711,6 +713,7 @@
 +move |it| it.snapshot.revision() >= loaded || true
 
 # 3.31 закрытый текст помнит свою запись
+= новому открытию она не годится по ревизии; забыта ради памяти
 @ disk/mod.rs
  self.unread.remove(path);
 -if let Some(own) = self.own.get_mut(path) {
@@ -756,7 +759,6 @@
 -self.forget_taking(cx);
 
 # 3.38 сброс Disk ждущего чтения не забывает
-= чтение снято вместе с остальными запросами сброшенного, отвечать некому
 @ disk/mod.rs
  ..Disk::default()
  };

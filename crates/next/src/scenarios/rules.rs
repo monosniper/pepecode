@@ -5,7 +5,7 @@ use std::fs;
 use super::{
     harness::{Harness, both},
     panics::sweep,
-    probes::{LINE_AREA, Note, TREE, WitnessMsg},
+    probes::{LINE_AREA, Note, SCREEN, TREE, WitnessMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -333,6 +333,65 @@ fn save_asked_again_outlives_the_reset_of_texts() {
         },
     );
     assert!(fell > 2, "{fell}");
+}
+
+/// Просьба исполнена второй записью: набранное за её время само не пишется.
+#[test]
+fn typed_during_the_second_write_is_not_written() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        h.key("y");
+        h.key("Ctrl+S");
+        let first = h.start();
+        h.finish(first);
+        h.key("z");
+        h.settle();
+        assert_eq!(
+            (h.on_disk("a.rs"), h.dirty("a.rs")),
+            ("xyalpha\n".into(), true)
+        );
+    });
+}
+
+/// Итог записи прежней истории пришёл после перечитывания, и записанное снова на диске: текст
+/// он не метит, диск читается.
+#[test]
+fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        let first = h.start();
+        fall(h, Part::Disk);
+        fs::rename(h.path("a.rs"), h.path("away")).unwrap();
+        h.rewrite("a.rs", "чужое\n");
+        h.wait(0);
+        h.settle();
+        assert_eq!(h.questions(), 1);
+        h.key("Enter");
+        h.settle();
+        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("чужое\n".into(), false));
+        fs::rename(h.path("away"), h.path("a.rs")).unwrap();
+        h.finish(first);
+        h.settle();
+        assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 0));
+    });
+}
+
+/// На диск вернулась своя запись, сделанная до перечитывания: следующая запись её не затирает.
+#[test]
+fn own_write_before_the_reload_is_not_overwritten() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        h.settle();
+        h.change_on_disk("a.rs", "чужое\n");
+        h.key("y");
+        h.rewrite("a.rs", "xalpha\n");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.on_disk("a.rs"), h.questions()), ("xalpha\n".into(), 1));
+    });
 }
 
 /// Итог прежней записи не кончает следующую.
@@ -800,6 +859,24 @@ fn both_saved_tabs_close_and_the_edited_one_stays() {
 }
 
 /// Вкладка правлена после начала записи: закрытие спрашивает.
+/// Правлена после ответа "Сохранить": вкладка остаётся и после следующей записи.
+#[test]
+fn tab_edited_since_the_answer_stays() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+W");
+        h.key("Enter");
+        let first = h.start();
+        h.key("y");
+        h.finish(first);
+        h.settle();
+        h.key("Ctrl+S");
+        h.settle();
+        written(h, &h.text("a.rs"));
+        assert!(h.text("a.rs").contains('y'));
+    });
+}
+
 #[test]
 fn tab_edited_since_the_write_is_asked_about() {
     both(FILES, |h| {
@@ -917,6 +994,22 @@ fn second_line_returns_the_keys_to_where_the_first_took_them() {
         h.exec.send(WitnessMsg::Line);
         h.key("Esc");
         assert_eq!(h.focus(), TREE);
+    });
+}
+
+/// Экран, взявший клавиши, остаётся под строкой: она вернёт их ему, а не прежнему хозяину.
+#[test]
+fn line_over_a_screen_returns_the_keys_to_the_screen() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.exec.send(WitnessMsg::Tree);
+        h.click(&TREE, 0, 0);
+        h.exec.send(WitnessMsg::Screen);
+        assert_eq!(h.focus(), SCREEN);
+        h.exec.send(WitnessMsg::Line);
+        assert_eq!(h.focus(), LINE_AREA);
+        h.key("Esc");
+        assert_eq!(h.focus(), SCREEN);
     });
 }
 
@@ -1305,11 +1398,13 @@ fn text_of_the_preview_stays_when_edited_or_chosen() {
             h.open("a.rs", false);
             peek(h, "b.rs");
             h.settle();
+            let reads = h.reads();
             keep(h);
             h.settle();
             assert!(!h.visible(&PREVIEW), "{case}");
             assert_eq!(h.text("b.rs"), "beta\n", "{case}");
             if case == 1 {
+                assert_eq!(h.reads(), reads, "открытый не перечитан");
                 assert_eq!(h.focus(), h.text_area("b.rs"));
             }
         });

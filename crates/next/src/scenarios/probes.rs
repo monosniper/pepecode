@@ -140,8 +140,11 @@ pub enum WitnessMsg {
     Line,
     /// Показать область, которая уезжает, когда меню закрыто.
     Drawer,
-    /// Слать это сообщение себе без конца.
+    /// Показать экран, который берёт клавиши, появляясь.
+    Screen,
+    /// Слать это сообщение себе без конца, с пустыми между ними.
     Circle,
+    Nothing,
     /// То же - на конец записи.
     CircleOnWritten,
 }
@@ -167,6 +170,7 @@ pub struct Witness {
     tree: Tracked<Tree>,
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
+    screen: Tracked<Screen>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
@@ -177,6 +181,7 @@ struct Watched;
 struct Tree;
 struct Line;
 struct Drawer;
+struct Screen;
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
@@ -188,6 +193,12 @@ pub const TREE: AreaRef = AreaRef {
 pub const DRAWER: AreaRef = AreaRef {
     part: Part::Witness,
     area: AreaId::Editor,
+};
+
+/// Экран.
+pub const SCREEN: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Frame,
 };
 
 /// Своя строка ввода.
@@ -210,6 +221,10 @@ feeds! { Witness {
     drawer: Drawer[id: ()] => {
         Area(DRAWER),
         Place(PlaceId { area: DRAWER, by: DRAWER }),
+    }
+    screen: Screen[id: ()] => {
+        Area(SCREEN),
+        Place(PlaceId { area: SCREEN, by: SCREEN }),
     }
 } }
 
@@ -240,6 +255,21 @@ impl View<Area> for Tree {
 impl View<Place> for Tree {
     fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
         Rect::new(700.0, 300.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Area> for Screen {
+    fn view(&self, (): &(), seen: &mut Reader) -> AreaView {
+        AreaView {
+            take: true,
+            ..View::<Area>::view(&Tree, &(), seen)
+        }
+    }
+}
+
+impl View<Place> for Screen {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 200.0, 100.0, 100.0).into()
     }
 }
 
@@ -343,7 +373,13 @@ impl Component for Witness {
             WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
             WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
             WitnessMsg::Line => _ = self.line.insert((), Line, cx),
-            WitnessMsg::Circle => cx.to(WitnessMsg::Circle),
+            WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
+            WitnessMsg::Circle => {
+                cx.to(WitnessMsg::Nothing);
+                cx.to(WitnessMsg::Nothing);
+                cx.to(WitnessMsg::Circle);
+            }
+            WitnessMsg::Nothing => {}
             WitnessMsg::CircleOnWritten => self.circle = true,
         }
     }
