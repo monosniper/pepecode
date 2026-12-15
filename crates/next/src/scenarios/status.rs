@@ -514,15 +514,20 @@ fn line_tells_about_the_shown_text() {
         });
         assert_eq!(shown(h)[3..], ["CRLF · 4", "2:8"], "широкий знак - две");
 
-        h.servers_ready("rust-analyzer");
-        while h.exec.arrive() {}
-        assert_eq!(shown(h)[1], "Rust · rust-analyzer");
-        h.servers_die();
-        h.settle();
-        assert_eq!(shown(h)[1], "Rust");
+        let ready = |h: &mut Harness| {
+            h.servers_ready("rust-analyzer");
+            while h.exec.arrive() {}
+            assert_eq!(shown(h)[1], "Rust · rust-analyzer");
+        };
+        ready(h);
         h.exec.send(ConfigMsg::Flip(Language::Rust));
         assert_eq!(shown(h)[1], "UTF-8", "язык выключен");
         h.exec.send(ConfigMsg::Flip(Language::Rust));
+        assert_eq!(shown(h)[1], "Rust", "новый сервер ещё не готов");
+        ready(h);
+        h.servers_die();
+        h.settle();
+        assert_eq!(shown(h)[1], "Rust");
 
         let decor = TextDecorations {
             problems: Arc::new(vec![(0, 0, 1, true), (1, 0, 1, false), (2, 0, 1, false)]),
