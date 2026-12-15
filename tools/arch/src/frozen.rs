@@ -317,7 +317,7 @@ const LONG: &[&str] = &[
 /// Храповики-числа (К18): равенство; К1, К2, К5, К6, К16 - только вниз, К7, К10, К11, К12,
 /// К15, К17 - только вверх.
 const COUNTS: &[(&str, usize)] = &[
-    ("К1", 4808),
+    ("К1", 4792),
     ("К2", 105),
     ("К5", 0),
     ("К18 route", 1167),
@@ -530,7 +530,6 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К7", "crates/lib/src/infra/guard.rs", 1),
     ("К7", "crates/lib/src/infra/log.rs", 1),
     ("К7", "crates/lib/src/lang/syntax/mod.rs", 1),
-    ("К7", "crates/pepe/src/editor/commands.rs", 1),
     ("К7", "crates/pepe/src/editor/input_field.rs", 1),
     ("К7", "crates/pepe/src/editor/jump.rs", 1),
     ("К7", "crates/pepe/src/editor/keys/carets.rs", 1),

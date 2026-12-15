@@ -10,9 +10,10 @@ use crate::{
     config::view::Language,
     exec::{
         Key, Many, One, Part, Reader, Seen,
-        view::{Glide, Point},
+        view::{Point, Slide},
     },
     panes::view::text_area,
+    widget::scroll::Glide,
     world::DiskStamp,
 };
 
@@ -111,6 +112,8 @@ pub struct ViewportView {
     pub left: f64,
     pub grid: Grid,
     pub glide: Option<Glide>,
+    /// То же у `left`, в ячейках.
+    pub across: Option<Glide>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
 }
@@ -130,26 +133,22 @@ impl ViewportView {
     }
 }
 
-/// Точка под местом `at` текста `path` и доезд текста в точках; `None` - места не видно.
-pub fn beneath(
-    path: &PathBuf,
-    at: (usize, usize),
-    seen: &mut Reader,
-) -> Option<(Point, Option<Glide>)> {
+/// Точка под местом `at` текста `path` и доезд текста; `None` - места не видно.
+pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<(Point, Slide)> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
     let spot = view.find(at)?;
-    let line = view.grid.line as f64;
+    let (cell, line) = (view.grid.cell.into(), view.grid.line as f64);
     let point = Point {
         x: place.rect.x + spot.x,
         y: place.rect.y + spot.y + line,
     };
-    let slide = |glide: Glide| Glide {
-        shift: -glide.shift * line,
-        ..glide
+    let slide = Slide {
+        across: view.across.map(|glide| glide.against(cell)),
+        down: view.glide.map(|glide| glide.against(line)),
     };
 
-    Some((point, view.glide.map(slide)))
+    Some((point, slide))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

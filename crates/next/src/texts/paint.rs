@@ -18,16 +18,19 @@ use pepe_ui::{
 };
 
 use super::{grid::Sheet, view::Row};
-use crate::widget::bar;
+use crate::widget::{
+    bar::{self, Mark},
+    scroll::Bar,
+};
 
 /// Область текста, из которой рисуют.
 pub(super) struct Pane<'a> {
     pub(super) sheet: Sheet<'a>,
     pub(super) decor: &'a TextDecorations,
-    /// Нарисованный верх в рядах.
-    pub(super) top: f64,
     /// Курсоры видны.
     pub(super) caret: bool,
+    /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
+    pub(super) bar: Option<u32>,
 }
 
 impl Pane<'_> {
@@ -41,7 +44,7 @@ impl Pane<'_> {
                 area.height,
                 self.sheet.look.theme.background,
             );
-            let rows = self.sheet.rows(self.top, area.height);
+            let rows = self.sheet.rows(area.height);
             let (first, last) = (rows.first(), rows.last());
             let seen = first.map_or(0, |row| row.line)..=last.map_or(0, |row| row.line);
             // Выделения, задевающие видимые строки: начало и конец.
@@ -62,7 +65,38 @@ impl Pane<'_> {
             for row in &rows {
                 self.note(row, area.width, out);
             }
+            if let Some(alpha) = self.bar {
+                self.bar((area.width, area.height), alpha, out);
+            }
         });
+    }
+
+    /// Полоса прокрутки, отметки строки курсора и замечаний; ошибки - поверх предупреждений.
+    fn bar(&self, size: (usize, usize), alpha: u32, out: &mut Display) {
+        let (look, editor) = (self.sheet.look, self.editor());
+        let bar = Bar {
+            height: size.1,
+            line: self.sheet.grid.line,
+            scale: look.scale.ui,
+            rows: editor.rows(),
+        };
+        if let Some(thumb) = bar.thumb(self.sheet.top).filter(|_| alpha > 0) {
+            bar::paint(out, look, size, thumb, alpha);
+        }
+        let mut mark = |line, mark| {
+            bar::mark(out, look, size, (editor.row_of(line), editor.rows()), mark);
+        };
+        mark(editor.cursor().line, Mark::Caret);
+        for error in [false, true] {
+            for start in self
+                .decor
+                .starts
+                .iter()
+                .filter(|start| start.error == error)
+            {
+                mark(start.line, Mark::Problem { error });
+            }
+        }
     }
 
     fn editor(&self) -> &Editor {

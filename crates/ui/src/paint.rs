@@ -39,7 +39,10 @@ pub use cosmic_text::fontdb::Database as FontBase;
 pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{BorderDrag, Layout, PaneSplit, layout, pane_gap, panel_gap, panel_width};
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
-pub use editor::scrollbar::{bar_left, thumb, thumb_scroll};
+pub use editor::scrollbar::{
+    CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at, thumb_columns,
+    thumb_path, thumb_scroll,
+};
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, Sheet, cursor_column};
 use editor::text::{Row, rows_from};

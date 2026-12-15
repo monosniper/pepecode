@@ -14,6 +14,7 @@ use std::{
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::config::settings::Settings;
 use pepe_ui::draw::Display;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
@@ -635,6 +636,22 @@ impl Harness {
         }
         self.pressed = Some(at);
         self.exec.press(at, button);
+    }
+
+    /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
+    pub fn wheel(&mut self, at: Point, clicks: f32) {
+        let delta = MouseScrollDelta::LineDelta(0.0, -clicks);
+        self.exec.wheel(at, delta, TouchPhase::Moved);
+    }
+
+    /// Пальцы на тачпаде прошли `by` точек; `None` - оторваны.
+    pub fn touch(&mut self, at: Point, by: Option<(f64, f64)>) {
+        let phase = match by {
+            Some(_) => TouchPhase::Moved,
+            None => TouchPhase::Ended,
+        };
+        let delta = MouseScrollDelta::PixelDelta(by.unwrap_or_default().into());
+        self.exec.wheel(at, delta, phase);
     }
 
     /// Указатель над местом текста.

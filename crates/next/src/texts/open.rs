@@ -3,6 +3,9 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_core::{Buffer, Command, Cursor, Editor};
+use pepe_lib::editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of};
+use pepe_ui::paint::cursor_column;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Texts,
@@ -16,9 +19,10 @@ use crate::{
     exec::{
         Cx, Reader, Seen, View,
         input::{Act, Context},
-        view::{Area, AreaKind, AreaView, Glide, Keys, Point, Rect},
+        view::{Area, AreaKind, AreaView, Keys, Point, Rect},
     },
     panes::view::text_area,
+    widget::scroll::{Scroll, Span},
     world::DiskStamp,
 };
 
@@ -41,8 +45,12 @@ const ACTS: &[Act] = &[
 
 pub(super) struct Open {
     editor: Editor,
-    /// Добавка к верху текста, в рядах; начинается в пределах текста.
-    glide: Option<Glide>,
+    /// Прокрутка верха текста, в рядах.
+    down: Scroll,
+    /// Прокрутка вбок, в ячейках.
+    across: Scroll,
+    /// Показать курсор, когда у текста появится место.
+    unseen: bool,
     disk: Option<DiskStamp>,
     journal: Chain,
     /// Первая ревизия: у прежних открытий файла все меньше.
@@ -52,6 +60,25 @@ pub(super) struct Open {
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
     pub(super) again: Option<Again>,
+}
+
+/// Видимых ячеек, целых рядов и ширина переноса (ноль - строки не переносятся).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Room {
+    pub(super) columns: f64,
+    pub(super) page: f64,
+    pub(super) wrap: usize,
+}
+
+/// Что делать с областью просмотра после команды.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Follow {
+    /// Стоит.
+    Stay,
+    /// Курсор виден сразу.
+    Reveal,
+    /// Проезжает столько рядов вместе с курсором.
+    Page(f64),
 }
 
 /// Просьба записать ещё раз, пока файл пишется.
@@ -69,7 +96,9 @@ impl Open {
 
         Open {
             editor: Editor::new(buffer),
-            glide: None,
+            down: Scroll::default(),
+            across: Scroll::default(),
+            unseen: false,
             disk,
             journal: Chain::new(opened),
             opened,
@@ -83,8 +112,40 @@ impl Open {
         &self.editor
     }
 
-    pub(super) fn glide(&self) -> Option<Glide> {
-        self.glide
+    /// Ряды: верх и наибольший верх.
+    fn rows_span(&self) -> Span {
+        Span {
+            at: self.editor.top(),
+            last: self.editor.rows() as f64 - 1.0,
+        }
+    }
+
+    /// Ячейки: левый край и наибольший при `columns` видимых; переносимый текст вбок не ходит.
+    fn cells_span(&self, columns: f64) -> Span {
+        let longest = self.editor.buffer().longest_line() as f64;
+        let wraps = self.editor.wrap_width() > 0;
+
+        Span {
+            at: self.editor.left(),
+            last: if wraps { 0.0 } else { longest - columns },
+        }
+    }
+
+    fn shift(&mut self, (cells, rows): (f64, f64)) {
+        self.editor.apply(Command::Shift(cells));
+        self.editor.apply(Command::Scroll(rows));
+    }
+
+    pub(super) fn moving(&self, now: Instant) -> bool {
+        self.down.moving(now) || self.across.moving(now)
+    }
+
+    /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
+    pub(super) fn due(&self, now: Instant) -> Option<(Instant, bool)> {
+        let dues = [self.down.due(now), self.across.due(now)];
+        let frames = |&(at, frames): &(Instant, bool)| (!frames, at);
+
+        dues.into_iter().flatten().min_by_key(frames)
     }
 
     /// Нынешней ли истории правок принадлежит `revision`.
@@ -92,10 +153,37 @@ impl Open {
         revision >= self.loaded
     }
 
-    /// Доезд прерван на нарисованном в `now`.
+    /// Доезды прерваны на нарисованном в `now`.
     pub(super) fn stop(&mut self, now: Instant) {
-        if let Some(glide) = self.glide.take() {
-            self.editor.apply(Command::Scroll(glide.left(now)));
+        let cells = self.across.stop(self.editor.left(), now);
+        let rows = self.down.stop(self.editor.top(), now);
+        self.shift((cells, rows));
+    }
+
+    /// Текста не видно.
+    pub(super) fn hide(&mut self, now: Instant) {
+        let cells = self.across.hide(self.editor.left(), now);
+        let rows = self.down.hide(self.editor.top(), now);
+        self.shift((cells, rows));
+    }
+
+    /// Команда, которая доезда не прерывает: он продолжается с нарисованного.
+    fn under_way(&mut self, command: Command, now: Instant) {
+        let (shift, paused) = self.down.pause(self.editor.top(), now);
+        self.shift((0.0, shift));
+        self.apply(command);
+        let rows = self.down.resume(paused, self.rows_span(), now);
+        self.shift((0.0, rows));
+    }
+
+    /// Место текста: перенос по ширине, отложенный показ курсора.
+    pub(super) fn lay(&mut self, room: Room, now: Instant) {
+        if self.editor.wrap_width() != room.wrap {
+            self.under_way(Command::Wrap(room.wrap), now);
+        }
+        if std::mem::take(&mut self.unseen) {
+            self.reveal(room, now);
+            self.hide(now);
         }
     }
 
@@ -110,14 +198,14 @@ impl Open {
     }
 
     /// Содержимое, которое при отметке `disk` совпадало с файлом.
-    pub(super) fn synced(&mut self, command: Command, disk: Option<DiskStamp>) {
-        self.apply(command);
+    pub(super) fn synced(&mut self, command: Command, disk: Option<DiskStamp>, now: Instant) {
+        self.under_way(command, now);
         self.disk = disk;
     }
 
     /// Прочитанное с диска вместо текста: история правок - заново.
-    pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<DiskStamp>) {
-        self.synced(Command::Reload(buffer), disk);
+    pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<DiskStamp>, now: Instant) {
+        self.synced(Command::Reload(buffer), disk, now);
         self.loaded = self.editor.buffer().revision();
     }
 
@@ -130,10 +218,6 @@ impl Open {
     pub(super) fn apply(&mut self, command: Command) {
         let before = self.editor.buffer().revision();
         self.editor.apply(command);
-        let (top, last) = (self.editor.top(), self.editor.rows() as f64 - 1.0);
-        if let Some(glide) = &mut self.glide {
-            glide.shift = (top + glide.shift).clamp(0.0, last) - top;
-        }
         let buffer = self.editor.buffer();
         let after = buffer.revision();
         if after == before {
@@ -145,56 +229,124 @@ impl Open {
         }
     }
 
-    /// Прокрутка ведёт курсор на экран из `page` рядов.
-    pub(super) fn reveal(&mut self, page: f64) {
-        let row = self.editor.row_at(self.editor.cursor()) as f64;
-        let top = self.editor.top();
-        let shift = if row < top {
-            row - top
-        } else {
-            (row + 1.0 - page - top).max(0.0)
-        };
-        if shift != 0.0 {
-            self.editor.apply(Command::Scroll(shift));
+    /// Область ведётся за курсором: места нет - покажется с ним.
+    pub(super) fn follow(&mut self, follow: Follow, room: Option<Room>, now: Instant) {
+        match (follow, room) {
+            (Follow::Stay, _) => {}
+            (Follow::Reveal, None) => self.unseen = true,
+            (Follow::Page(_), None) => {}
+            (Follow::Reveal, Some(room)) => self.reveal(room, now),
+            (Follow::Page(lines), Some(Room { columns, page, .. })) => {
+                let row = self.editor.row_at(self.editor.cursor()) as f64;
+                let rows = self.down.page((row, page), lines, self.rows_span(), now);
+                let cells = self.reveal_cell(columns, now);
+                self.shift((cells, rows));
+            }
         }
     }
 
-    /// Доезд на `rows` рядов от места, нарисованного в `now`.
-    pub(super) fn scroll(&mut self, rows: f64, now: Instant) {
-        let drawn = self.drawn(now);
-        self.editor.apply(Command::Scroll(rows));
-        let shift = drawn - self.editor.top();
-        self.glide = (shift != 0.0).then_some(Glide { shift, start: now });
+    fn reveal(&mut self, Room { columns, page, .. }: Room, now: Instant) {
+        let row = self.editor.row_at(self.editor.cursor()) as f64;
+        let rows = self
+            .down
+            .show((row, row + 1.0), page, self.editor.top(), now);
+        let cells = self.reveal_cell(columns, now);
+        self.shift((cells, rows));
     }
 
-    /// Верх, нарисованный в `now`.
-    pub(super) fn drawn(&self, now: Instant) -> f64 {
-        self.editor.top() + self.glide.map_or(0.0, |glide| glide.left(now))
+    fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
+        let cell = cursor_column(&self.editor);
+
+        (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
+    }
+
+    /// Колесо над текстом в области `place`; пальцы ведут по той оси, по которой
+    /// сдвинулись дальше.
+    pub(super) fn wheel(
+        &mut self,
+        (delta, phase): (MouseScrollDelta, TouchPhase),
+        place: Rect,
+        seen: &Seen,
+        now: Instant,
+    ) {
+        let grid = self.sheet(place, now, seen).grid;
+        let columns = grid.columns(place.area().width);
+        let cells = match delta {
+            MouseScrollDelta::LineDelta(0.0, _) => None,
+            MouseScrollDelta::LineDelta(across, _) => {
+                Some(WheelInput::Push(-f64::from(across) * WHEEL_LINES))
+            }
+            MouseScrollDelta::PixelDelta(by) => (phase != TouchPhase::Ended
+                && by.x.abs() > by.y.abs())
+            .then(|| WheelInput::Drag(-by.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
+        };
+        let rows = match delta {
+            MouseScrollDelta::LineDelta(_, 0.0) => None,
+            MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
+            _ => Some(wheel_of(delta, phase, grid.line as f64)),
+        };
+        let (cells_span, rows_span) = (self.cells_span(columns), self.rows_span());
+        let cells = cells.map_or(0.0, |it| self.across.wheel(it, cells_span, now));
+        let rows = rows.map_or(0.0, |it| self.down.wheel(it, rows_span, now));
+        self.shift((cells, rows));
+    }
+
+    /// Видимость полосы прокрутки.
+    pub(super) fn bar(&self, now: Instant) -> u32 {
+        self.down.bar(false, now)
+    }
+
+    /// Когда текст стоит: после последнего доезда.
+    pub(super) fn rests(&self) -> Option<Instant> {
+        let glides = [self.down.glide(), self.across.glide()];
+
+        glides.into_iter().flatten().map(|glide| glide.end()).max()
+    }
+
+    /// Левая ячейка и верхний ряд, нарисованные в `now`.
+    pub(super) fn corner(&self, now: Instant) -> (f64, f64) {
+        let cell = self.across.drawn(self.editor.left(), now);
+
+        (cell, self.down.drawn(self.editor.top(), now))
     }
 
     /// Граница символов под точкой `at` области `place` в `now`.
     pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
-        self.sheet(place, seen).boundary(at, place, self.drawn(now))
+        self.sheet(place, now, seen).boundary(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`.
     pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
-        self.sheet(place, seen).sign(at, place, self.drawn(now))
+        self.sheet(place, now, seen).sign(at, place)
     }
 
-    /// Ширина переноса в области `place`: ячейка справа остаётся курсору в конце ряда; ноль -
-    /// строки не переносятся.
-    pub(super) fn columns(&self, place: Rect, seen: &Seen) -> usize {
-        match seen.see::<Wraps>(&()) {
-            Some(true) => (self.sheet(place, seen).grid.columns(place.width) - 1).max(1),
-            _ => 0,
+    /// Сколько текста видно в области `place`.
+    pub(super) fn room(&self, place: Rect, seen: &Seen) -> Room {
+        let corner = (self.editor.left(), self.editor.top());
+        let sheet = Sheet::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
+        let columns = sheet.grid.columns(place.area().width);
+
+        Room {
+            columns,
+            page: (place.area().height / sheet.grid.line).max(1) as f64,
+            wrap: match seen.see::<Wraps>(&()) {
+                // Ячейка справа остаётся курсору в конце ряда.
+                Some(true) => (columns as usize - 1).max(1),
+                _ => 0,
+            },
         }
     }
 
-    pub(super) fn sheet<'a>(&'a self, place: Rect, seen: &Seen<'a>) -> Sheet<'a> {
+    /// Текст, нарисованный в `now`.
+    pub(super) fn sheet<'a>(&'a self, place: Rect, now: Instant, seen: &Seen<'a>) -> Sheet<'a> {
         let width = place.area().width;
 
-        Sheet::new(&self.editor, (seen.look(), seen.fonts()), width)
+        Sheet::new(
+            &self.editor,
+            self.corner(now),
+            (seen.look(), seen.fonts()),
+            width,
+        )
     }
 }
 
@@ -223,13 +375,20 @@ impl View<Viewport> for Open {
         let area = place
             .map_or(Rect::default(), |(_, place)| place.rect)
             .area();
-        let sheet = Sheet::new(&self.editor, (seen.look(), seen.fonts()), area.width);
+        let corner = (self.editor.left(), self.editor.top());
+        let sheet = Sheet::new(
+            &self.editor,
+            corner,
+            (seen.look(), seen.fonts()),
+            area.width,
+        );
 
         ViewportView {
             top: self.editor.top(),
             left: self.editor.left(),
-            glide: self.glide,
-            rows: sheet.rows(self.editor.top(), area.height),
+            glide: self.down.glide(),
+            across: self.across.glide(),
+            rows: sheet.rows(area.height),
             grid: sheet.grid,
         }
     }

@@ -16,26 +16,28 @@ use crate::exec::view::{Point, Rect};
 const STEP: usize = 64;
 
 impl Grid {
-    pub(super) fn new(editor: &Editor, look: &Look, fonts: &Fonts) -> Self {
+    fn new(editor: &Editor, left: f64, look: &Look, fonts: &Fonts) -> Self {
         let cell = fonts.cell(look.scale);
 
         Grid {
             cell,
             gutter: gutter_width(digits(editor), look.scale.ui, cell),
-            shift: (editor.left() as f32 * cell).round(),
+            shift: (left as f32 * cell).round(),
             line: look.line(),
         }
     }
 
     /// Сколько символов помещается правее номеров строк в области шириной `width`.
-    pub(super) fn columns(&self, width: f64) -> usize {
-        ((width as f32 - self.gutter) / self.cell).max(1.0) as usize
+    pub(super) fn columns(&self, width: usize) -> f64 {
+        f64::from((width as f32 - self.gutter) / self.cell).max(1.0)
     }
 }
 
 /// Область текста, в которой раскладываются ряды.
 pub(super) struct Sheet<'a> {
     pub(super) editor: &'a Editor,
+    /// Верх в рядах.
+    pub(super) top: f64,
     pub(super) grid: Grid,
     pub(super) look: &'a Look,
     pub(super) fonts: &'a Fonts,
@@ -45,22 +47,24 @@ pub(super) struct Sheet<'a> {
 impl<'a> Sheet<'a> {
     pub(super) fn new(
         editor: &'a Editor,
+        (left, top): (f64, f64),
         (look, fonts): (&'a Look, &'a Fonts),
         width: usize,
     ) -> Self {
         Sheet {
-            grid: Grid::new(editor, look, fonts),
+            grid: Grid::new(editor, left, look, fonts),
             editor,
+            top,
             look,
             fonts,
             width,
         }
     }
 
-    /// Ряды области высотой `height` с рядом `top` вверху: свёрнутые строки пропущены, высокая
+    /// Ряды области высотой `height`: свёрнутые строки пропущены, высокая
     /// строка - один ряд.
-    pub(super) fn rows(&self, top: f64, height: usize) -> Vec<Row> {
-        let (first, hidden) = self.origin(top);
+    pub(super) fn rows(&self, height: usize) -> Vec<Row> {
+        let (first, hidden) = self.origin();
         let last = first + (height + hidden).div_ceil(self.grid.line);
         let last = last.min(self.editor.rows());
         let mut rows: Vec<Row> = Vec::with_capacity(last.saturating_sub(first));
@@ -76,8 +80,8 @@ impl<'a> Sheet<'a> {
     }
 
     /// Первый видимый ряд и его часть в точках, ушедшая за верхний край.
-    fn origin(&self, top: f64) -> (usize, usize) {
-        let offset = (top * self.grid.line as f64).round() as usize;
+    fn origin(&self) -> (usize, usize) {
+        let offset = (self.top * self.grid.line as f64).round() as usize;
 
         (offset / self.grid.line, offset % self.grid.line)
     }
@@ -139,8 +143,8 @@ impl<'a> Sheet<'a> {
     }
 
     /// Ряд под точкой `at` области `place` и место точки от начала его окна.
-    fn under(&self, at: Point, place: Rect, top: f64) -> (Row, f32) {
-        let (first, hidden) = self.origin(top);
+    fn under(&self, at: Point, place: Rect) -> (Row, f32) {
+        let (first, hidden) = self.origin();
         let down = (at.y - place.y).max(0.0) as usize + hidden;
         let row = (first + down / self.grid.line).min(self.editor.rows() - 1);
         let (line, piece) = self.piece(row);
@@ -165,8 +169,8 @@ impl<'a> Sheet<'a> {
 
     /// Ближайшая к точке граница между символами. Щелчок по подсказке - символ после неё; конец
     /// ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
-    pub(super) fn boundary(&self, at: Point, place: Rect, top: f64) -> Cursor {
-        let (row, x) = self.under(at, place, top);
+    pub(super) fn boundary(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.under(at, place);
         let line = row.line;
         if let Some(column) = self.inlay(&row, x) {
             return Cursor { line, column };
@@ -188,8 +192,8 @@ impl<'a> Sheet<'a> {
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
-    pub(super) fn sign(&self, at: Point, place: Rect, top: f64) -> Cursor {
-        let (row, x) = self.under(at, place, top);
+    pub(super) fn sign(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.under(at, place);
         let stops = row.laid.stops();
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));

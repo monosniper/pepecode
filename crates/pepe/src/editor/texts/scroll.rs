@@ -161,7 +161,7 @@ impl Texts {
         // кадры угасания просит сам кадр.
         self.fade_due = (self.scrolled)
             .filter(|_| text && !held)
-            .map(|at| at + crate::app::frame::BAR_HOLD)
+            .map(|at| at + crate::editor::scroll::BAR_HOLD)
             .filter(|&at| at > now);
     }
 

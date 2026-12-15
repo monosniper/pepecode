@@ -14,7 +14,10 @@ use std::{
 };
 
 use pepe_core::{Command, Motion};
-use pepe_lib::infra::util::moved;
+use pepe_lib::{
+    editor::blink::{caret, turn},
+    infra::util::moved,
+};
 use pepe_ui::draw::{Display, Look};
 
 use crate::{
@@ -22,26 +25,35 @@ use crate::{
     exec::{
         Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
         input::{Act, Button, Cursor, Input, Source, Under},
-        view::{Area, AreaId, AreaRef, Origin, Place, PlaceId, Point, Project, Rect, Standing},
+        view::{
+            Area, AreaId, AreaRef, Origin, Place, PlaceId, PlaceView, Point, Project, Rect, Stack,
+            Standing, Window,
+        },
         work::{Answer, Lane, Query, Slot},
     },
     file_ops::msg::FileOpsEvent,
     guard::msg::GuardMsg,
-    panes::{msg::PanesMsg, view::text_area},
+    panes::{
+        msg::PanesMsg,
+        view::{Shown, text_area},
+    },
     popup::msg::PopupMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
-use open::{Again, Open};
+use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
 
-const GLIDE_DEADLINE: &str = "доезд прокрутки";
+const BLINK_DEADLINE: &str = "мигание курсора";
+const SCROLL_DEADLINE: &str = "прокрутка и полоса";
 
 #[derive(Default)]
 pub struct Texts {
     open: Tracked<Open>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
+    /// С какого времени мигает курсор.
+    blinks: Option<Instant>,
 }
 
 /// Куда поставить курсор прочитанного файла и как его показать.
@@ -59,6 +71,36 @@ feeds! { Texts {
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
     }
 } }
+
+/// Место текста, в котором рисуется курсор: предпросмотр поверх вкладок, если клавиши в нём, без
+/// предпросмотра - вкладка активной панели.
+#[derive(PartialEq)]
+struct Typed<'a> {
+    path: &'a PathBuf,
+    over: bool,
+}
+
+fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
+    let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+    let peeked = seen
+        .ids::<Place>()
+        .filter(over)
+        .find_map(|id| match &id.area {
+            AreaRef {
+                part: Part::Texts,
+                area: AreaId::Text(path),
+            } => Some((path, &id.area)),
+            _ => None,
+        });
+    if let Some((path, area)) = peeked {
+        let typed = seen.see::<Stack>(&())?.focus == *area;
+
+        return typed.then_some(Typed { path, over: true });
+    }
+    let path = seen.see::<Shown>(&())?.active()?;
+
+    Some(Typed { path, over: false })
+}
 
 /// Команда текста по действию.
 fn command(act: Act, page: f64) -> Option<Command> {
@@ -84,50 +126,60 @@ fn command(act: Act, page: f64) -> Option<Command> {
 }
 
 impl Texts {
-    /// Место текста, кто бы его ни дал; есть и до того, как текст открыт.
+    /// Виден ли в `now` мигающий курсор текста `open` и когда фаза сменится; в окне без фокуса не
+    /// мигает - `None`. Мигание начинает всё, что сменило курсор, видимое или показанный текст.
+    fn blink(&self, open: &Open, now: Instant, seen: &Seen) -> Option<(bool, Instant)> {
+        let focused = seen.see::<Window>(&())?.focused;
+        let start = self.blinks.max(open.rests()).filter(|_| focused)?;
+        let elapsed = now.saturating_duration_since(start);
+
+        Some((caret(focused, elapsed), start + turn(elapsed)))
+    }
+
+    /// Видимое место текста, кто бы его ни дал; есть и до того, как текст открыт.
     fn place(path: &Path, cx: &Cx<Self>) -> Option<Rect> {
         let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
 
-        Some(place.rect)
+        Some(place.rect).filter(|rect| !rect.is_empty())
     }
 
-    /// Рядов в области текста.
-    fn page(path: &Path, cx: &Cx<Self>) -> f64 {
-        Self::place(path, cx).map_or(0.0, |place| {
-            (place.height / cx.look().line() as f64).floor()
-        })
+    /// Сколько текста `path` видно; места нет - `None`.
+    fn room(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<Room> {
+        Some(
+            self.open
+                .get(path)?
+                .room(Self::place(path, cx)?, &cx.seen()),
+        )
     }
 
-    /// Перенос по ширине места, курсор на экране.
+    /// Текст по своему месту; места нет - стоит.
     fn lay(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(place) = Self::place(path, cx) else {
-            return;
-        };
-        let Some(open) = self.open.get(path) else {
-            return;
-        };
-        let width = open.columns(place, &cx.seen());
-        if open.editor().wrap_width() != width {
-            self.run(path, Command::Wrap(width), cx);
+        let room = self.room(path, cx);
+        if let Some(open) = self.open.get_mut(path, cx) {
+            match room {
+                Some(room) => open.lay(room, cx.now),
+                None => open.hide(cx.now),
+            }
         }
     }
 
-    /// Команда тексту; курсор остаётся на экране. Текст под вопросом о диске не правится.
-    fn run(&mut self, path: &PathBuf, command: Command, cx: &mut Cx<Self>) {
+    /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
+    fn run(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
         let held = |cx: &Cx<Self>| cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
         if command.changes_text() && held(cx) {
             return;
         }
-        let (page, place) = (Self::page(path, cx), Self::place(path, cx));
+        let place = Self::place(path, cx);
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
             open.stop(cx.now);
             open.apply(command);
             // Ширина колонки номеров - от числа строк.
-            if let Some(place) = place {
-                open.apply(Command::Wrap(open.columns(place, &cx.seen())));
+            let room = place.map(|place| open.room(place, &cx.seen()));
+            if let Some(room) = room.filter(|room| room.wrap != open.editor().wrap_width()) {
+                open.apply(Command::Wrap(room.wrap));
             }
-            open.reveal(page);
+            open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
         }
     }
@@ -135,7 +187,7 @@ impl Texts {
     fn go(&mut self, path: &PathBuf, (line, column): (usize, usize), cx: &mut Cx<Self>) {
         let cursor = pepe_core::Cursor { line, column };
         let select = false;
-        self.run(path, Command::Place { cursor, select }, cx);
+        self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
@@ -271,11 +323,10 @@ impl Texts {
     /// Доезды прерваны; у `but` - нет.
     fn stop(&mut self, but: Option<&PathBuf>, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let moving = |open: &Open| open.glide().is_some_and(|glide| glide.end() > now);
         let others = self
             .open
             .iter()
-            .filter(|(path, open)| Some(*path) != but && moving(open));
+            .filter(|(path, open)| Some(*path) != but && open.moving(now));
         for path in others.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
             if let Some(open) = self.open.get_mut(&path, cx) {
                 open.stop(now);
@@ -292,6 +343,10 @@ impl Component for Texts {
         Family::Style,
         Family::Wraps,
         Family::Writing,
+        Family::Caret,
+        Family::Viewport,
+        Family::Shown,
+        Family::Window,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -312,7 +367,7 @@ impl Component for Texts {
                 if self.open.get(&path).is_some_and(same)
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
-                    open.reload(buffer, stamp);
+                    open.reload(buffer, stamp, cx.now);
                 }
             }
             TextsMsg::Save { paths, over } => {
@@ -328,7 +383,7 @@ impl Component for Texts {
                 if self.open.get(&path).is_some_and(own)
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
-                    open.synced(Command::Saved(state), stamp);
+                    open.synced(Command::Saved(state), stamp, cx.now);
                 }
             }
             TextsMsg::Go { path, at } => self.go(&path, at, cx),
@@ -353,6 +408,9 @@ impl Component for Texts {
     /// не открываются.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
+            KeyRef::Caret(_) | KeyRef::Viewport(_) | KeyRef::Shown(()) | KeyRef::Window(()) => {
+                self.blinks = Some(cx.now);
+            }
             KeyRef::Place(PlaceId {
                 area:
                     AreaRef {
@@ -388,7 +446,7 @@ impl Component for Texts {
             Some(open.locate(at, Self::place(path, cx)?, cx.now, &cx.seen()))
         };
         match input {
-            Input::Text(text) => self.run(path, Command::Type(text), cx),
+            Input::Text(text) => self.run(path, Command::Type(text), Follow::Reveal, cx),
             Input::Act(Act::Save, _) => self.save(path, false, cx),
             Input::Act(act @ Act::Fixes, source) => {
                 let cursor = self.open.get(path).map(|open| open.editor().cursor());
@@ -399,8 +457,13 @@ impl Component for Texts {
                 });
             }
             Input::Act(act, _) => {
-                if let Some(command) = command(act, Self::page(path, cx)) {
-                    self.run(path, command, cx);
+                let page = self.room(path, cx).map_or(1.0, |room| room.page);
+                let follow = match act {
+                    Act::PageDown => Follow::Page(page),
+                    _ => Follow::Reveal,
+                };
+                if let Some(command) = command(act, page) {
+                    self.run(path, command, follow, cx);
                 }
             }
             Input::Pointer {
@@ -409,15 +472,15 @@ impl Component for Texts {
                 clicks,
             } => {
                 let cursor = self.open.get(path).and_then(|open| locate(open, at, cx));
-                if let Some((cursor, open)) = cursor.zip(self.open.get_mut(path, cx)) {
-                    open.apply(match clicks {
-                        1 => Command::Place {
-                            cursor,
-                            select: false,
-                        },
-                        _ => Command::SelectWord(cursor),
-                    });
-                }
+                let Some(cursor) = cursor else {
+                    return;
+                };
+                let select = false;
+                let (command, follow) = match clicks {
+                    1 => (Command::Place { cursor, select }, Follow::Stay),
+                    _ => (Command::SelectWord(cursor), Follow::Reveal),
+                };
+                self.run(path, command, follow, cx);
             }
             Input::Moved { at } => {
                 let at = self.open.get(path).and_then(|open| {
@@ -427,10 +490,12 @@ impl Component for Texts {
                 cx.emit(TextsEvent::Pointed(at));
             }
             Input::Leave => cx.emit(TextsEvent::Pointed(None)),
-            Input::Wheel { lines } => {
-                if let Some(open) = self.open.get_mut(path, cx) {
-                    open.scroll(lines, cx.now);
-                }
+            Input::Wheel { delta, phase } => {
+                let place = Self::place(path, cx);
+                let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+                    return;
+                };
+                open.wheel((delta, phase), place, &cx.seen(), cx.now);
                 self.stop(Some(path), cx);
             }
             _ => {}
@@ -459,29 +524,36 @@ impl Component for Texts {
             return;
         };
         if let Some(open) = self.open.get(path) {
+            let over = |place: &PlaceView| place.over && place.at(now) == rect;
+            let here = Typed {
+                path,
+                over: (seen.place(&text_area(path.clone()))).is_some_and(|(_, place)| over(place)),
+            };
+            let typed = typed(seen).is_some_and(|typed| typed == here);
             let pane = Pane {
-                sheet: open.sheet(rect, seen),
+                sheet: open.sheet(rect, now, seen),
                 decor: &decor(path, seen),
-                top: open.drawn(now),
-                caret: true,
+                caret: typed && self.blink(open, now, seen).is_none_or(|blink| blink.0),
+                bar: (typed && !here.over).then(|| open.bar(now)),
             };
             pane.paint(rect.area(), out);
         }
     }
 
-    /// Конец ближайшего доезда, пока он впереди.
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
-        let ends = self
-            .open
-            .iter()
-            .filter_map(|(_, open)| Some(open.glide()?.end()));
-        let at = ends.filter(|end| *end > now).min()?;
+    /// Доезды, угасание полос, мигание курсора; едущий раньше ждущего.
+    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+        let dues = self.open.iter().filter_map(|(_, open)| open.due(now));
+        let scroll = dues.map(|(at, moves)| match moves {
+            true => (Frames::Until, at, SCROLL_DEADLINE),
+            false => (Frames::Once, at, SCROLL_DEADLINE),
+        });
+        let typed = typed(seen).and_then(|typed| self.open.get(typed.path));
+        let blink = typed.and_then(|open| self.blink(open, now, seen));
+        let blink = blink.map(|(_, at)| (Frames::Once, at, BLINK_DEADLINE));
+        let (frames, at, why) =
+            (scroll.chain(blink)).min_by_key(|&(frames, at, _)| (frames != Frames::Until, at))?;
 
-        Some(Due {
-            at,
-            frames: Frames::Until,
-            why: GLIDE_DEADLINE,
-        })
+        Some(Due { at, frames, why })
     }
 
     /// Тексты остаются, доезды прерваны.

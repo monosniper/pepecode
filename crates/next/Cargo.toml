@@ -7,6 +7,8 @@ license.workspace = true
 pepe-core = { path = "../core" }
 pepe-lib = { path = "../lib" }
 pepe-ui = { path = "../ui" }
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
 pepe-core = { path = "../core", features = ["local-revisions"] }
+pepe-replay = { path = "../../tools/replay" }
