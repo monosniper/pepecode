@@ -3,8 +3,8 @@
 use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
 use super::{
-    Component, Part,
-    view::{Area, AreaKind, AreaRef, Place, Rect},
+    Component, Part, fuse,
+    view::{AreaRef, FIRST, Place, PlaceId, PlaceView},
 };
 use crate::world::Fonts;
 
@@ -83,10 +83,12 @@ pub(super) enum Put {
 impl<K: Key> Table<K> {
     fn put(&mut self, id: &K::Id, value: Option<K::Value>, next: &mut u64) -> Put {
         let Some(value) = value else {
-            return match self.0.remove(id) {
-                Some(_) => Put::Listed,
-                None => Put::Same,
-            };
+            if self.0.remove(id).is_none() {
+                return Put::Same;
+            }
+            *next += 1;
+
+            return Put::Listed;
         };
         match self.0.get_mut(id) {
             Some(slot) if slot.value == value => return Put::Same,
@@ -106,37 +108,39 @@ impl<K: Key> Table<K> {
 }
 
 macro_rules! families {
-    ($($name:ident: $field:ident = $path:path;)+) => {
+    ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum Family { $($name,)+ }
+        pub enum Family { $($(#[$on])? $name,)+ }
 
         impl Family {
-            pub const ALL: &[Family] = &[$(Family::$name,)+];
+            pub const ALL: &[Family] = &[$($(#[$on])? Family::$name,)+];
         }
 
         /// Экземпляр семейства.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum KeyRef { $($name(<$path as Key>::Id),)+ }
+        pub enum KeyRef { $($(#[$on])? $name(<$path as Key>::Id),)+ }
 
         /// Посчитанный вид экземпляра.
         #[derive(Debug)]
-        pub enum Value { $($name(<$path as Key>::Value),)+ }
+        pub enum Value { $($(#[$on])? $name(<$path as Key>::Value),)+ }
 
         /// Всё опубликованное; версии всех экземпляров - из одного счётчика.
         pub struct Published {
-            $($field: Table<$path>,)+
+            $($(#[$on])? $field: Table<$path>,)+
             version: u64,
         }
 
         impl Published {
             pub(super) fn new() -> Self {
-                Published { $($field: Table(BTreeMap::new()),)+ version: 0 }
+                Published { $($(#[$on])? $field: Table(BTreeMap::new()),)+ version: 0 }
             }
 
             pub(super) fn put(&mut self, key: &KeyRef, value: Option<Value>) -> Put {
                 match (key, value) {
                     $(
+                        $(#[$on])?
                         (KeyRef::$name(id), None) => self.$field.put(id, None, &mut self.version),
+                        $(#[$on])?
                         (KeyRef::$name(id), Some(Value::$name(value))) => {
                             self.$field.put(id, Some(value), &mut self.version)
                         }
@@ -148,14 +152,14 @@ macro_rules! families {
             /// Живые экземпляры семейства.
             pub(super) fn all(&self, family: Family) -> Vec<KeyRef> {
                 match family {
-                    $(Family::$name => self.$field.0.keys().cloned().map(KeyRef::$name).collect(),)+
+                    $($(#[$on])? Family::$name => self.$field.0.keys().cloned().map(KeyRef::$name).collect(),)+
                 }
             }
 
             /// Живые экземпляры, которые опубликовал `part`.
             pub(super) fn of(&self, part: Part) -> Vec<KeyRef> {
                 let mut all = Vec::new();
-                $(all.extend(self.$field.0.keys().cloned().map(KeyRef::$name));)+
+                $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(KeyRef::$name));)+
                 all.retain(|key| key.part() == Some(part));
 
                 all
@@ -164,18 +168,19 @@ macro_rules! families {
 
         impl KeyRef {
             pub fn family(&self) -> Family {
-                match self { $(KeyRef::$name(_) => Family::$name,)+ }
+                match self { $($(#[$on])? KeyRef::$name(_) => Family::$name,)+ }
             }
 
             /// Кто публикует экземпляр.
             pub fn part(&self) -> Option<Part> {
                 match self {
-                    $(KeyRef::$name(id) => <<$path as Key>::Pub as Publisher<_>>::part(id),)+
+                    $($(#[$on])? KeyRef::$name(id) => <<$path as Key>::Pub as Publisher<_>>::part(id),)+
                 }
             }
         }
 
-        $(impl Stored for $path {
+        $($(#[$on])?
+        impl Stored for $path {
             const FAMILY: Family = Family::$name;
 
             fn table(published: &Published) -> &Table<Self> {
@@ -203,14 +208,15 @@ families! {
     Viewport: viewport = crate::texts::view::Viewport;
     Caret: caret = crate::texts::view::Caret;
     Journal: journal = crate::texts::view::Journal;
-    Stamp: stamp = crate::disk::view::Stamp;
-    Changes: changes = crate::disk::view::Changes;
-    Server: server = crate::servers::view::Server;
+    Writing: writing = crate::disk::view::Writing;
     Problems: problems = crate::servers::view::Problems;
     Outline: outline = crate::servers::view::Outline;
     Hover: hover = crate::hints::view::Hover;
     Prompt: prompt = crate::search::view::Prompt;
     Dialog: dialog = crate::popup::view::Dialog;
+    #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
+    #[cfg(test)] Note: note = crate::scenarios::probes::Note;
+    #[cfg(test)] Has: has = crate::scenarios::probes::Has;
 }
 
 impl Published {
@@ -229,14 +235,20 @@ pub struct Seen<'a> {
 
 impl<'a> Seen<'a> {
     pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&'a K::Value> {
+        fuse::tick();
+
         K::table(self.published).0.get(id).map(|slot| &slot.value)
     }
 
     pub fn ids<K: Stored>(&self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
+        fuse::tick();
+
         K::table(self.published).0.keys()
     }
 
     pub fn version<K: Stored>(&self, id: &K::Id) -> Option<u64> {
+        fuse::tick();
+
         K::table(self.published).0.get(id).map(|slot| slot.version)
     }
 
@@ -244,13 +256,26 @@ impl<'a> Seen<'a> {
         self.fonts
     }
 
-    /// Место области `area`: его дал родитель, а оверлей и подсказка ставят себя сами.
-    pub fn place(&self, area: &AreaRef) -> Option<&'a Rect> {
-        let view = self.see::<Area>(area)?;
-        let own = matches!(view.kind, AreaKind::Overlay { .. } | AreaKind::Tip);
-        let by = view.parent.as_ref().filter(|_| !own).unwrap_or(area).part;
+    /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
+    pub fn place(&self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
+        fuse::tick();
+        let from = PlaceId {
+            area: area.clone(),
+            by: FIRST,
+        };
+        let mut places = Place::table(self.published).0.range(from..);
+        let mut found = None;
+        while let Some((id, slot)) = places.next().filter(|(id, _)| id.area == *area) {
+            if slot.value.rect.is_empty() {
+                continue;
+            }
+            if slot.value.over {
+                return Some((&id.by, &slot.value));
+            }
+            found = found.or(Some((&id.by, &slot.value)));
+        }
 
-        self.see::<Place>(&(by, area.clone()))
+        found
     }
 }
 
@@ -259,6 +284,8 @@ impl<'a> Seen<'a> {
 pub(super) enum Read {
     One(KeyRef),
     List(Family),
+    /// Место области, кто бы его ни дал.
+    Place(AreaRef),
 }
 
 /// Чтение опубликованного видом: прочитанное записано.
@@ -278,6 +305,12 @@ impl<'a> Reader<'a> {
         self.reads.push(Read::List(K::FAMILY));
 
         self.seen.ids::<K>()
+    }
+
+    pub fn place(&mut self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
+        self.reads.push(Read::Place(area.clone()));
+
+        self.seen.place(area)
     }
 
     pub fn fonts(&self) -> &'a Fonts {

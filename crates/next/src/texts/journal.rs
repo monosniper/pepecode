@@ -37,10 +37,16 @@ impl JournalView {
                 self.full.push_back(self.last.drain(..).collect());
             }
         }
-        if self.full.len() > CHUNKS {
+        while self.full.len() > CHUNKS {
             self.full.pop_front();
         }
         self.revision = revision;
+    }
+
+    /// Сколько правок журнал помнит.
+    #[cfg(test)]
+    pub fn remembered(&self) -> usize {
+        self.full.len() * CHUNK + self.last.len()
     }
 
     /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.

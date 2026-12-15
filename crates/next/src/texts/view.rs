@@ -1,16 +1,18 @@
 //! Опубликованное о тексте: снимок, видимое, курсор, журнал правок.
 
-use std::{
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::path::PathBuf;
 
 use pepe_core::{Cursor, Snapshot};
 
 pub use super::journal::JournalView;
 use crate::{
     config::view::Language,
-    exec::{Key, One},
+    exec::{
+        Key, One, Reader,
+        view::{Glide, Point},
+    },
+    panes::text_area,
+    world::DiskStamp,
 };
 
 #[derive(Clone, Debug)]
@@ -18,9 +20,8 @@ pub struct TextView {
     pub snapshot: Snapshot,
     /// Есть несохранённые правки.
     pub dirty: bool,
-    /// Ревизия, если содержимое менялось после открытия; `None` - содержимое то, что прочитано
-    /// с диска при открытии.
-    pub edited: Option<u64>,
+    /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
+    pub disk: Option<DiskStamp>,
     pub language: Option<Language>,
 }
 
@@ -33,32 +34,9 @@ impl TextView {
 /// Содержимое сравнивается по ревизии.
 impl PartialEq for TextView {
     fn eq(&self, other: &Self) -> bool {
-        let rest = |it: &Self| (it.revision(), it.dirty, it.edited, it.language);
+        let rest = |it: &Self| (it.revision(), it.dirty, it.disk, it.language);
 
         rest(self) == rest(other) && self.snapshot.encoding() == other.snapshot.encoding()
-    }
-}
-
-/// Доезд прокрутки: функция времени.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Glide {
-    pub from: f64,
-    pub to: f64,
-    pub start: Instant,
-}
-
-impl Glide {
-    const SPAN: Duration = Duration::from_millis(160);
-
-    pub fn end(&self) -> Instant {
-        self.start + Self::SPAN
-    }
-
-    pub fn at(&self, now: Instant) -> f64 {
-        let part = now.saturating_duration_since(self.start).as_secs_f64();
-        let left = 1.0 - (part / Self::SPAN.as_secs_f64()).min(1.0);
-
-        self.to + (self.from - self.to) * left * left
     }
 }
 
@@ -72,7 +50,7 @@ pub struct Row {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewportView {
-    /// Верх в рядах, конечный.
+    /// Верх в рядах; нарисован - с добавкой доезда.
     pub top: f64,
     pub left: f64,
     pub glide: Option<Glide>,
@@ -88,6 +66,29 @@ impl ViewportView {
 
         Some((at, column - self.rows[at].start))
     }
+}
+
+/// Точка под местом `at` текста `path` и доезд текста в точках; `None` - места не видно.
+pub fn beneath(
+    path: &PathBuf,
+    at: (usize, usize),
+    seen: &mut Reader,
+) -> Option<(Point, Option<Glide>)> {
+    let (_, place) = seen.place(&text_area(path.clone()))?;
+    let view = seen.see::<Viewport>(path)?;
+    let (row, column) = view.find(at)?;
+    let fonts = seen.fonts();
+    let down = row as f64 + 1.0 - view.top.fract();
+    let point = Point {
+        x: place.rect.x + (column as f64 - view.left) * fonts.cell,
+        y: place.rect.y + down * fonts.line,
+    };
+    let slide = |glide: Glide| Glide {
+        shift: -glide.shift * fonts.line,
+        ..glide
+    };
+
+    Some((point, view.glide.map(slide)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

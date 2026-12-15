@@ -1,11 +1,11 @@
 //! `Stack`: порядок видимых областей и выбор на верхнем уровне; фокус - спуск по выборам.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
 use super::{
     input::Context,
     key::Seen,
-    view::{Area, AreaKind, AreaRef, EDITOR, ROOT, StackView},
+    view::{Area, AreaKind, AreaRef, EDITOR, Place, ROOT, Rect, StackView},
 };
 
 pub(super) struct StackState {
@@ -29,18 +29,39 @@ impl Default for StackState {
     }
 }
 
-/// Путь от `area` до ребёнка корня включительно.
+/// Путь от `area` до ребёнка корня включительно: родитель - кто дал место.
 pub(super) fn path(seen: &Seen, area: &AreaRef) -> Vec<AreaRef> {
     let (mut path, mut next) = (Vec::new(), Some(area));
-    while let Some((area, view)) = next.and_then(|it| Some((it, seen.see::<Area>(it)?))) {
-        if *area == ROOT {
-            break;
-        }
+    while let Some(area) = next.filter(|area| **area != ROOT) {
         path.push(area.clone());
-        next = view.parent.as_ref();
+        next = seen.place(area).map(|(by, _)| by).filter(|by| *by != area);
     }
 
     path
+}
+
+/// Что рисуется в `now` снизу вверх: каждая видимая область в каждом её месте; место, которое
+/// не поверх, - сразу над давшей его областью.
+pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaRef, Rect)> {
+    let mut layers = Vec::new();
+    for area in stack.order.iter().rev() {
+        let Some((_, place)) = seen.place(area) else {
+            continue;
+        };
+        layers.push((area.clone(), place.at(now)));
+        let given = seen.ids::<Place>().filter(|id| id.by == *area);
+        for id in given.filter(|id| stack.order.contains(&id.area)) {
+            let under = seen.place(&id.area).is_some_and(|(by, _)| by != area);
+            let place = seen.see::<Place>(id).filter(|it| !it.rect.is_empty());
+            layers.extend(
+                place
+                    .filter(|_| under)
+                    .map(|it| (id.area.clone(), it.at(now))),
+            );
+        }
+    }
+
+    layers
 }
 
 /// Уровень области в порядке поверх.
@@ -59,14 +80,31 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
     }
 }
 
-/// Видна ли область: у неё и её предков не пустые места.
+/// Видна ли область: она и её предки опубликованы и на непустых местах.
 fn alive(seen: &Seen, area: &AreaRef) -> bool {
-    let placed = |area: &AreaRef| seen.place(area).is_some_and(|place| !place.is_empty());
+    let placed = |area: &AreaRef| seen.see::<Area>(area).is_some() && seen.place(area).is_some();
 
-    placed(area) && path(seen, area).iter().all(placed) && placed(&ROOT)
+    path(seen, area).iter().all(placed) && placed(&ROOT)
 }
 
 impl StackState {
+    /// Выбран ребёнок корня `area`; не указателем - область, которая взяла клавиши, их держит и
+    /// запоминает, куда вернуть.
+    pub(super) fn choose(&mut self, area: AreaRef, pointer: bool, seen: &Seen) {
+        if area == self.top || !self.opened.contains_key(&area) {
+            return;
+        }
+        let takes = |area: &AreaRef| seen.see::<Area>(area).is_some_and(|view| view.take);
+        if !pointer && takes(&self.top) && self.opened.contains_key(&self.top) {
+            self.back.insert(self.top.clone(), area);
+            return;
+        }
+        let before = std::mem::replace(&mut self.top, area.clone());
+        if takes(&area) {
+            self.back.insert(area, before);
+        }
+    }
+
     /// Порядок и фокус по опубликованным областям.
     pub(super) fn recompute(&mut self, seen: &Seen) -> StackView {
         let live: Vec<&AreaRef> = seen

@@ -6,7 +6,7 @@ mod open;
 pub mod view;
 
 use std::{
-    collections::BTreeSet,
+    collections::HashMap,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -18,20 +18,22 @@ use crate::{
     exec::{
         Component, Cx, Display, Due, Family, KeyRef, Part, Seen, Tracked, feeds,
         input::{Act, Button, Cursor, Input, Source, Under},
-        view::{Area, AreaId, AreaRef, EDITOR, Place, Point, Rect},
-        work::{Answer, Lane, Query},
+        view::{Area, AreaId, AreaRef, Origin, PlaceId, Point, Project, Rect, Standing},
+        work::{Answer, Lane, Query, Slot},
     },
-    panes::text_area,
+    guard::msg::GuardMsg,
+    panes::{msg::PanesMsg, text_area},
+    popup::msg::PopupMsg,
 };
-use msg::{TextsEvent, TextsMsg};
+use msg::{How, Loaded, TextsEvent, TextsMsg};
 use open::Open;
 use view::{Caret, Journal, Text, Viewport};
 
 #[derive(Default)]
 pub struct Texts {
     open: Tracked<Open>,
-    /// У каких текстов идёт доезд.
-    gliding: BTreeSet<PathBuf>,
+    /// Читаемые файлы и как их показать.
+    opening: HashMap<PathBuf, How>,
 }
 
 feeds! { Texts {
@@ -61,16 +63,18 @@ fn command(act: Act, page: f64) -> Option<Command> {
         Act::Backspace => Command::Delete(Motion::Left),
         Act::Undo => Command::Undo,
         Act::Redo => Command::Redo,
+        Act::SelectNext => Command::SelectNext,
+        Act::Cancel => Command::SingleCaret,
         _ => return None,
     })
 }
 
 impl Texts {
-    /// Место текста во вкладке; есть и до того, как текст открыт.
+    /// Место текста, кто бы его ни дал; есть и до того, как текст открыт.
     fn place(path: &Path, cx: &Cx<Self>) -> Option<Rect> {
-        let place = cx.see::<Place>(&(EDITOR.part, text_area(path.to_owned())))?;
+        let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
 
-        Some(*place).filter(|place| !place.is_empty())
+        Some(place.rect)
     }
 
     /// Рядов в области текста.
@@ -93,80 +97,173 @@ impl Texts {
         }
     }
 
-    /// Команда тексту; курсор остаётся на экране.
+    /// Команда тексту; курсор остаётся на экране. Текст под вопросом о диске не правится.
     fn run(&mut self, path: &PathBuf, command: Command, cx: &mut Cx<Self>) {
+        let held = |cx: &Cx<Self>| cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
+        if command.changes_text() && held(cx) {
+            return;
+        }
         let page = Self::page(path, cx);
         if let Some(open) = self.open.get_mut(path, cx) {
+            open.stop(cx.now);
             open.apply(command);
             open.reveal(page);
-            self.gliding.remove(path);
         }
     }
 
-    fn save(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    fn save(&mut self, path: &PathBuf, over: bool, cx: &mut Cx<Self>) {
         if let Some(open) = self.open.get_mut(path, cx) {
             let (state, snapshot) = (open.editor().state(), open.editor_mut().snapshot());
-            cx.to(DiskMsg::Write { snapshot, state });
+            cx.to(DiskMsg::Write {
+                snapshot,
+                state,
+                over,
+            });
+        }
+    }
+
+    /// Открывает файл: второго чтения читаемого нет.
+    fn read(&mut self, path: PathBuf, how: How, cx: &mut Cx<Self>) {
+        if self.open.get(&path).is_some() {
+            return cx.to(PanesMsg::Show(path));
+        }
+        if self.opening.insert(path.clone(), how).is_some() {
+            return;
+        }
+        let file = path.clone();
+        let read = Query::new(Lane::Reads, move |world| {
+            world.read(&file).map_err(|error| error.to_string())
+        });
+        let read = read.at(Slot::of("открытие", &path));
+        cx.query(read, move |answer| {
+            let path = path.clone();
+
+            TextsMsg::Loaded { path, answer }
+        });
+    }
+
+    /// Файл прочитан; не ждали - итог отброшен.
+    fn loaded(&mut self, path: PathBuf, answer: Answer<Loaded>, cx: &mut Cx<Self>) {
+        let Some(How { aside, show }) = self.opening.remove(&path) else {
+            return;
+        };
+        if let Answer::Fresh(Ok((buffer, stamp))) = answer {
+            self.open.insert(path.clone(), Open::new(buffer, stamp), cx);
+            self.lay(&path, cx);
+            cx.to(PanesMsg::Put { path, aside, show });
+        }
+    }
+
+    fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        let dirty = |path: &PathBuf| {
+            let open = self.open.get(path);
+
+            open.is_some_and(|open| open.editor().is_dirty())
+        };
+        let (dirty, clean): (Vec<_>, Vec<_>) = paths.into_iter().partition(dirty);
+        self.drop_all(&clean, cx);
+        if !dirty.is_empty() {
+            cx.to(GuardMsg::Close(dirty));
+        }
+    }
+
+    fn drop_all(&mut self, paths: &[PathBuf], cx: &mut Cx<Self>) {
+        for path in paths {
+            self.opening.remove(path);
+            self.open.remove(path, cx);
+        }
+    }
+
+    /// Доезд у одного текста: у остальных он прерван.
+    fn stop_others(&mut self, but: &PathBuf, cx: &mut Cx<Self>) {
+        let now = cx.now;
+        let moving = |open: &Open| open.glide().is_some_and(|glide| glide.end() > now);
+        let others = self
+            .open
+            .iter()
+            .filter(|(path, open)| *path != but && moving(open));
+        for path in others.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
+            if let Some(open) = self.open.get_mut(&path, cx) {
+                open.stop(now);
+            }
         }
     }
 }
 
 impl Component for Texts {
     const PART: Part = Part::Texts;
-    const WATCHES: &'static [Family] = &[Family::Place];
+    const WATCHES: &'static [Family] = &[Family::Project, Family::Place];
     type Msg = TextsMsg;
     type Event = TextsEvent;
 
     fn handle(&mut self, msg: TextsMsg, cx: &mut Cx<Self>) {
         match msg {
-            TextsMsg::Open(path) if self.open.get(&path).is_none() => {
-                let file = path.clone();
-                let read = Query::new(Lane::Reads, move |world| {
-                    world.read(&file).map_err(|error| error.to_string())
-                });
-                cx.query(read, move |answer| TextsMsg::Loaded(path.clone(), answer));
-            }
-            TextsMsg::Open(_) => {}
-            TextsMsg::Loaded(path, Answer::Fresh(Ok((buffer, stamp)))) => {
-                cx.to(DiskMsg::Stamped { path, stamp });
-                cx.to(TextsMsg::Insert(buffer));
-            }
-            TextsMsg::Loaded(path, _) => cx.to(crate::panes::msg::PanesMsg::Close(path)),
-            TextsMsg::Insert(buffer) => {
-                let path = buffer.path().to_owned();
-                self.open.insert(path.clone(), Open::new(buffer), cx);
-                self.lay(&path, cx);
-            }
-            TextsMsg::Close(path) => {
-                self.gliding.remove(&path);
-                self.open.remove(&path, cx);
-            }
-            TextsMsg::Reload(buffer) => {
-                let path = buffer.path().to_owned();
-                if let Some(open) = self.open.get_mut(&path, cx) {
-                    open.apply(Command::Reload(buffer));
+            TextsMsg::Open { path, how } => self.read(path, how, cx),
+            TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
+            TextsMsg::Close { paths } => self.close(paths, cx),
+            TextsMsg::Drop { paths } => self.drop_all(&paths, cx),
+            TextsMsg::Reload {
+                path,
+                revision,
+                buffer,
+                stamp,
+                force,
+            } => {
+                let same = |open: &Open| match force {
+                    true => open.owns(revision),
+                    false => open.editor().buffer().revision() == revision,
+                };
+                if self.open.get(&path).is_some_and(same)
+                    && let Some(open) = self.open.get_mut(&path, cx)
+                {
+                    open.synced(Command::Reload(buffer), stamp);
                 }
             }
-            TextsMsg::Save(paths) => paths.iter().for_each(|path| self.save(path, cx)),
-            TextsMsg::Saved { path, state } => {
-                if let Some(open) = self.open.get_mut(&path, cx) {
-                    open.apply(Command::Saved(state));
+            TextsMsg::Save { paths, over } => {
+                paths.iter().for_each(|path| self.save(path, over, cx));
+            }
+            TextsMsg::Saved {
+                path,
+                revision,
+                state,
+                stamp,
+            } => {
+                let own = |open: &Open| open.owns(revision);
+                if self.open.get(&path).is_some_and(own)
+                    && let Some(open) = self.open.get_mut(&path, cx)
+                {
+                    open.synced(Command::Saved(state), stamp);
                 }
+            }
+            TextsMsg::Go {
+                path,
+                at: (line, column),
+            } => {
+                let cursor = pepe_core::Cursor { line, column };
+                let select = false;
+                self.run(&path, Command::Place { cursor, select }, cx);
             }
         }
     }
 
-    /// Текст получил место: перенос по его ширине, курсор на экране.
+    /// Текст получил место: перенос по его ширине, курсор на экране. Проект другой: файлы
+    /// прежнего не открываются.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        if let KeyRef::Place((
-            _,
-            AreaRef {
-                part: Part::Texts,
-                area: AreaId::Text(path),
-            },
-        )) = key
-        {
-            self.lay(path, cx);
+        match key {
+            KeyRef::Place(PlaceId {
+                area:
+                    AreaRef {
+                        part: Part::Texts,
+                        area: AreaId::Text(path),
+                    },
+                ..
+            }) => self.lay(path, cx),
+            KeyRef::Project(()) => {
+                let root = cx.see::<Project>(&());
+                self.opening
+                    .retain(|path, _| root.is_some_and(|root| path.starts_with(root)));
+            }
+            _ => {}
         }
     }
 
@@ -179,7 +276,15 @@ impl Component for Texts {
         };
         match input {
             Input::Text(text) => self.run(path, Command::Type(text), cx),
-            Input::Act(Act::Save, _) => self.save(path, cx),
+            Input::Act(Act::Save, _) => self.save(path, false, cx),
+            Input::Act(act @ Act::Fixes, source) => {
+                let cursor = self.open.get(path).map(|open| open.editor().cursor());
+                cx.to(PopupMsg::Menu {
+                    origin: Origin { act, source },
+                    at: text_area(path.clone()),
+                    anchor: cursor.map(|it| (path.clone(), (it.line, it.column))),
+                });
+            }
             Input::Act(act, _) => {
                 if let Some(command) = command(act, Self::page(path, cx)) {
                     self.run(path, command, cx);
@@ -210,8 +315,8 @@ impl Component for Texts {
             Input::Wheel { lines } => {
                 if let Some(open) = self.open.get_mut(path, cx) {
                     open.scroll(lines, cx.now);
-                    self.gliding.insert(path.clone());
                 }
+                self.stop_others(path, cx);
             }
             _ => {}
         }
@@ -226,20 +331,22 @@ impl Component for Texts {
         }
     }
 
-    fn paint(&self, area: &AreaId, now: Instant, seen: &Seen, out: &mut Display) {
+    fn paint(&self, area: &AreaId, rect: Rect, now: Instant, seen: &Seen, out: &mut Display) {
         let AreaId::Text(path) = area else {
             return;
         };
-        let place = seen.place(&text_area(path.clone()));
-        if let Some((place, open)) = place.zip(self.open.get(path)) {
-            out.extend(open.paint(*place, now, seen.fonts()));
+        if let Some(open) = self.open.get(path) {
+            out.extend(open.paint(rect, now, seen.fonts()));
         }
     }
 
-    /// Конец ближайшего доезда.
-    fn next_deadline(&self) -> Option<Due> {
-        let end = |path| Some(self.open.get(path)?.glide()?.end());
-        let at = self.gliding.iter().filter_map(end).min()?;
+    /// Конец ближайшего доезда, пока он впереди.
+    fn next_deadline(&self, now: Instant) -> Option<Due> {
+        let ends = self
+            .open
+            .iter()
+            .filter_map(|(_, open)| Some(open.glide()?.end()));
+        let at = ends.filter(|end| *end > now).min()?;
 
         Some(Due {
             at,
@@ -248,19 +355,12 @@ impl Component for Texts {
         })
     }
 
-    fn deadline(&mut self, cx: &mut Cx<Self>) {
-        let open = &self.open;
-        let end = |path: &PathBuf| Some(open.get(path)?.glide()?.end());
-        self.gliding
-            .retain(|path| end(path).is_some_and(|end| end > cx.now));
-    }
-
     /// Тексты остаются, доезды прерваны.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
-        for path in std::mem::take(&mut self.gliding) {
-            if let Some(open) = self.open.get_mut(&path, cx) {
-                open.stop();
-            }
-        }
+        *self = Texts {
+            open: std::mem::take(&mut self.open),
+            ..Texts::default()
+        };
+        self.stop_others(&PathBuf::new(), cx);
     }
 }

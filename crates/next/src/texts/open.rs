@@ -5,20 +5,22 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use super::view::{
-    Caret, CaretView, Glide, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView,
+    Caret, CaretView, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView,
 };
 use crate::{
     config::view::Languages,
     exec::{
         Reader, View,
         input::{Act, Context},
-        view::{Area, AreaKind, AreaView, EDITOR, Keys, Place, Point, Rect},
+        view::{Area, AreaKind, AreaView, Glide, Keys, Point, Rect},
     },
     panes::text_area,
-    world::Fonts,
+    world::{DiskStamp, Fonts},
 };
 
-pub(super) const ACTS: &[Act] = &[
+/// Действия текста; первое - только при нескольких курсорах.
+const ACTS: &[Act] = &[
+    Act::Cancel,
     Act::Enter,
     Act::Left,
     Act::Right,
@@ -29,25 +31,30 @@ pub(super) const ACTS: &[Act] = &[
     Act::Undo,
     Act::Redo,
     Act::Save,
+    Act::SelectNext,
+    Act::Fixes,
 ];
 
 pub struct Open {
     editor: Editor,
+    /// Добавка к верху текста, в рядах; начинается в пределах текста.
     glide: Option<Glide>,
-    /// Содержимое менялось после открытия.
-    edited: bool,
+    disk: Option<DiskStamp>,
     journal: JournalView,
+    /// Первая ревизия: у прежних открытий файла все меньше.
+    born: u64,
 }
 
 impl Open {
-    pub(super) fn new(buffer: Buffer) -> Self {
-        let journal = JournalView::new(buffer.revision());
+    pub(super) fn new(buffer: Buffer, disk: Option<DiskStamp>) -> Self {
+        let born = buffer.revision();
 
         Open {
             editor: Editor::new(buffer),
             glide: None,
-            edited: false,
-            journal,
+            disk,
+            journal: JournalView::new(born),
+            born,
         }
     }
 
@@ -63,20 +70,42 @@ impl Open {
         self.glide
     }
 
-    pub(super) fn stop(&mut self) {
-        self.glide = None;
+    /// Этому ли открытию файла принадлежит `revision`.
+    pub(super) fn owns(&self, revision: u64) -> bool {
+        revision >= self.born
+    }
+
+    /// Доезд прерван на нарисованном в `now`.
+    pub(super) fn stop(&mut self, now: Instant) {
+        if let Some(glide) = self.glide.take() {
+            self.editor.apply(Command::Scroll(glide.left(now)));
+        }
+    }
+
+    /// Содержимое, которое при отметке `disk` совпадало с файлом.
+    pub(super) fn synced(&mut self, command: Command, disk: Option<DiskStamp>) {
+        self.apply(command);
+        self.disk = disk;
+    }
+
+    /// Несколько ли курсоров.
+    fn many(&self) -> bool {
+        self.editor.carets().nth(1).is_some()
     }
 
     /// Команда тексту; правка - в журнал.
     pub(super) fn apply(&mut self, command: Command) {
         let before = self.editor.buffer().revision();
         self.editor.apply(command);
+        let (top, last) = (self.editor.top(), self.editor.rows() as f64 - 1.0);
+        if let Some(glide) = &mut self.glide {
+            glide.shift = (top + glide.shift).clamp(0.0, last) - top;
+        }
         let buffer = self.editor.buffer();
         let after = buffer.revision();
         if after == before {
             return;
         }
-        self.edited = true;
         match buffer.changes_since(before) {
             Some(changes) => self.journal.push(changes.copied(), after),
             None => self.journal = JournalView::new(after),
@@ -85,7 +114,6 @@ impl Open {
 
     /// Прокрутка ведёт курсор на экран из `page` рядов.
     pub(super) fn reveal(&mut self, page: f64) {
-        self.glide = None;
         let row = self.editor.row_at(self.editor.cursor()) as f64;
         let top = self.editor.top();
         let shift = if row < top {
@@ -100,19 +128,15 @@ impl Open {
 
     /// Доезд на `rows` рядов от места, нарисованного в `now`.
     pub(super) fn scroll(&mut self, rows: f64, now: Instant) {
-        let from = self.top(now);
+        let drawn = self.drawn(now);
         self.editor.apply(Command::Scroll(rows));
-        let to = self.editor.top();
-        self.glide = (from != to).then_some(Glide {
-            from,
-            to,
-            start: now,
-        });
+        let shift = drawn - self.editor.top();
+        self.glide = (shift != 0.0).then_some(Glide { shift, start: now });
     }
 
     /// Верх, нарисованный в `now`.
-    pub(super) fn top(&self, now: Instant) -> f64 {
-        self.glide.map_or(self.editor.top(), |glide| glide.at(now))
+    pub(super) fn drawn(&self, now: Instant) -> f64 {
+        self.editor.top() + self.glide.map_or(0.0, |glide| glide.left(now))
     }
 
     /// Ряд экрана `row`.
@@ -140,7 +164,7 @@ impl Open {
 
     /// Место текста под точкой `at` области `place` в `now`.
     pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, fonts: &Fonts) -> Cursor {
-        let row = self.top(now) + (at.y - place.y) / fonts.line;
+        let row = self.drawn(now) + (at.y - place.y) / fonts.line;
         let row = self.row((row.max(0.0) as usize).min(self.editor.rows() - 1));
         let cell = ((at.x - place.x) / fonts.cell + self.editor.left()).max(0.0) as usize;
 
@@ -152,7 +176,7 @@ impl Open {
 
     /// Строки, нарисованные в `now`.
     pub(super) fn paint(&self, place: Rect, now: Instant, fonts: &Fonts) -> Vec<(Rect, String)> {
-        let top = self.top(now);
+        let top = self.drawn(now);
         let rows = self.rows(top, place.height, fonts).enumerate();
         let draw = |(at, row): (usize, Row)| {
             let y = place.y + (at as f64 - top.fract()) * fonts.line;
@@ -174,7 +198,7 @@ impl View<Text> for Open {
 
         TextView {
             dirty: self.editor.is_dirty(),
-            edited: self.edited.then(|| snapshot.revision()),
+            disk: self.disk,
             language: seen
                 .see::<Languages>(&())
                 .and_then(|languages| languages.of(path)),
@@ -185,8 +209,8 @@ impl View<Text> for Open {
 
 impl View<Viewport> for Open {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewportView {
-        let place = seen.see::<Place>(&(EDITOR.part, text_area(path.clone())));
-        let height = place.map_or(0.0, |place| place.height);
+        let place = seen.place(&text_area(path.clone()));
+        let height = place.map_or(0.0, |(_, place)| place.rect.height);
 
         ViewportView {
             top: self.editor.top(),
@@ -219,8 +243,8 @@ impl View<Area> for Open {
                 context: Context::Editor,
                 text: true,
             }),
-            acts: ACTS,
-            ..AreaView::plain(EDITOR, AreaKind::Pane)
+            acts: if self.many() { ACTS } else { &ACTS[1..] },
+            ..AreaView::plain(AreaKind::Pane)
         }
     }
 }

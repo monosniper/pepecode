@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Component, Cx,
+    Component, Cx, fuse,
     key::{Key, KeyRef, Reader, Value},
 };
 
@@ -51,6 +51,7 @@ impl<T: Unit> Tracked<T> {
     }
 
     pub fn get_mut(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
+        fuse::tick();
         let unit = self.0.get_mut(id)?;
         T::feeds(id, &mut |key| cx.touch(key));
 
@@ -58,12 +59,14 @@ impl<T: Unit> Tracked<T> {
     }
 
     pub fn insert(&mut self, id: T::Id, unit: T, cx: &mut Cx<T::Owner>) -> Option<T> {
+        fuse::tick();
         T::feeds(&id, &mut |key| cx.touch(key));
 
         self.0.insert(id, unit)
     }
 
     pub fn remove(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<T> {
+        fuse::tick();
         let unit = self.0.remove(id)?;
         T::feeds(id, &mut |key| cx.touch(key));
 
@@ -72,10 +75,12 @@ impl<T: Unit> Tracked<T> {
 }
 
 /// Какие единицы компонента какие экземпляры питают. Запись экземпляра - и образец, и значение:
-/// `id` в ней - id единицы.
+/// `id` в ней - id единицы; значение, которое образцом не написать, - после `=`.
 macro_rules! feeds {
+    (@value ($($shape:tt)+) $value:expr) => { $value };
+    (@value ($($shape:tt)+)) => { $($shape)+ };
     ($owner:ident { $(
-        $field:ident: $unit:ident[$id:ident: $idty:ty] => { $($family:ident($($shape:tt)+)),+ $(,)? }
+        $field:ident: $unit:ident[$id:ident: $idty:ty] => { $($family:ident($($shape:tt)+) $(= $value:expr)?),+ $(,)? }
     )* }) => {
         $(
             impl $crate::exec::Unit for $unit {
@@ -86,7 +91,9 @@ macro_rules! feeds {
                     $({
                         let $id = id.clone();
                         let _ = &$id;
-                        out($crate::exec::KeyRef::$family($($shape)+));
+                        out($crate::exec::KeyRef::$family(
+                            $crate::exec::feeds!(@value ($($shape)+) $($value)?)
+                        ));
                     })+
                 }
             }

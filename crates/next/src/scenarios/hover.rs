@@ -1,12 +1,17 @@
-//! Наведение: полоса сервера, кэш по фактам, отмена и устаревание.
+//! Наведение: полоса сервера, кэш по отправленному, отмена и устаревание.
 
 use super::harness::{Harness, both};
 use crate::{
-    disk::view::{Changes, Stamp},
-    exec::{input::Button, view::Project},
+    exec::{
+        At, Part,
+        input::{Button, Input},
+        view::Point,
+        work::Lane,
+    },
     hints::view::Hover,
-    panes::msg::PanesMsg,
+    layout::FRAME,
     servers::view::Outline,
+    texts::{msg::TextsMsg, view::Text},
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -20,7 +25,7 @@ fn learnt(h: &mut Harness) -> String {
     h.open("a.rs", false);
     h.point("a.rs", 0, 0);
     assert_eq!(h.hint(), None, "первый ответ ждёт сервер");
-    h.work();
+    h.settle();
     let hint = h.hint().unwrap();
     h.point("a.rs", 5, 0);
     assert_eq!(h.hint(), None);
@@ -35,7 +40,7 @@ fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
         h.mark("!");
         h.point("a.rs", 0, 1);
         assert_eq!(h.hint(), Some(first.clone()), "сохранённый - тем же тактом");
-        h.work();
+        h.settle();
         assert_eq!(
             h.hint(),
             Some(first.replace("alpha", "alpha!")),
@@ -44,24 +49,79 @@ fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
     });
 }
 
+/// Место вопроса одно: `Hints` прежний сам не отменяет. Ответ на первый приходит и первым, и
+/// последним.
 #[test]
 fn another_word_cancels_the_question_about_the_former() {
     both(FILES, |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
-        let flying = h.start();
-        h.point("a.rs", 0, 6);
-        h.finish(flying);
-        assert_eq!(h.hint(), None, "ответ о прежнем слове отброшен");
         h.work();
+        h.point("a.rs", 0, 6);
+        h.work();
+        assert_eq!(h.withdrawn(), 1, "серверу сказано, что ответ не нужен");
+        h.settle();
         assert!(h.hint().unwrap().starts_with("beta"));
+        // Отправка идёт, а слово уже другое.
+        h.point("a.rs", 1, 0);
+        let sending = h.start();
+        h.point("a.rs", 0, 0);
+        h.finish(sending);
+        assert_eq!(h.withdrawn(), 2);
+        h.settle();
+        assert!(h.hint().unwrap().starts_with("alpha"));
         // Два вопроса, не начатые: до сервера дошёл только последний.
         let asked = h.asked();
         h.point("a.rs", 1, 0);
-        h.point("a.rs", 0, 0);
-        h.work();
+        h.point("a.rs", 0, 6);
+        h.settle();
         assert_eq!(h.asked(), asked + 1);
     });
+}
+
+#[test]
+fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
+    both(FILES, |h| {
+        let frame = Point { x: 400.0, y: 5.0 };
+        h.open("a.rs", false);
+        h.point("a.rs", 0, 0);
+        h.settle();
+        assert!(h.hint().is_some());
+        h.exec.pointer(frame);
+        assert_eq!(h.hint(), None);
+        h.point("a.rs", 0, 6);
+        h.work();
+        h.exec.counts = Default::default();
+        h.exec.pointer(frame);
+        assert_eq!(h.withdrawn(), 1);
+        h.settle();
+        assert_eq!(h.hint(), None);
+        let left = (h.text_area("a.rs"), Input::Leave);
+        assert!(h.exec.counts.inputs.contains(&left));
+        assert!(h.exec.counts.inputs.contains(&(FRAME, Input::Enter)));
+    });
+}
+
+/// Ответ упавшему не приходит: ни придержанный сервером, ни ещё не отправленный вопрос.
+#[test]
+fn answer_to_the_fallen_is_not_delivered() {
+    for sent in [false, true] {
+        both(FILES, |h| {
+            h.open("a.rs", false);
+            h.point("a.rs", 0, 0);
+            if sent {
+                h.work();
+            }
+            h.panic_at(Part::Hints, At::On, 0);
+            h.key("Down");
+            h.assert_fell();
+            h.exec.counts = Default::default();
+            h.settle();
+            assert_eq!(h.hint(), None);
+            assert!(!h.exec.counts.deliveries.contains_key(&Part::Hints));
+            assert_eq!(h.asked(), usize::from(sent));
+        });
+    }
 }
 
 #[test]
@@ -71,19 +131,19 @@ fn change_on_disk_outdates_the_answer_and_own_save_does_not() {
         h.change_on_disk("c.txt", "cccc");
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None, "чужая перемена: старого ответа нет");
-        h.work();
+        h.settle();
         assert!(h.hint().is_some());
 
         // Правка меняет ключ, запись - нет.
         h.click(&h.text_area("a.rs"), 1, 5);
         h.key("x");
         h.point("a.rs", 0, 0);
-        h.work();
+        h.settle();
         let known = h.hint().unwrap();
         h.point("a.rs", 5, 0);
         h.key("Ctrl+S");
         h.watched(&["a.rs"]);
-        h.work();
+        h.settle();
         assert!(!h.dirty("a.rs"));
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), Some(known), "своя запись ответ не портит");
@@ -94,13 +154,14 @@ fn change_on_disk_outdates_the_answer_and_own_save_does_not() {
 fn file_changed_on_disk_is_reloaded_and_its_old_answer_is_gone() {
     both(FILES, |h| {
         learnt(h);
-        let stamp = *h.see::<Stamp>(&h.path("a.rs")).unwrap();
+        let disk = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().disk;
+        let stamp = disk(h);
         h.change_on_disk("a.rs", "alpha and more\n");
         assert_eq!(h.text("a.rs"), "alpha and more\n");
-        assert_ne!(*h.see::<Stamp>(&h.path("a.rs")).unwrap(), stamp);
+        assert_ne!(disk(h), stamp);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None);
-        h.work();
+        h.settle();
         assert!(h.hint().is_some());
     });
 }
@@ -110,24 +171,23 @@ fn reopened_file_shows_the_saved_answers_at_once() {
     both(FILES, |h| {
         let hint = learnt(h);
         let outline = h.see::<Outline>(&h.path("a.rs")).unwrap().clone();
-        h.exec.send(PanesMsg::Close(h.path("a.rs")));
-        h.work();
+        h.close("a.rs");
+        h.settle();
         assert!(h.see::<Outline>(&h.path("a.rs")).is_none());
         h.mark("?");
         // Чтение файла исполнено, сервер ещё не отвечал.
-        h.exec.send(PanesMsg::Open {
-            path: h.path("a.rs"),
-            right: false,
-        });
+        h.ask_open("a.rs", false);
         let read = h.start();
         h.finish(read);
-        assert_eq!(h.see::<Outline>(&h.path("a.rs")), Some(&outline), "о файле");
+        let known = h.see::<Outline>(&h.path("a.rs")).map(|it| &it.text);
+        assert_eq!(known, Some(&outline.text), "о файле");
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), Some(hint), "о проекте");
-        h.work();
+        h.settle();
         assert!(
             h.see::<Outline>(&h.path("a.rs"))
                 .unwrap()
+                .text
                 .as_ref()
                 .unwrap()
                 .ends_with('?')
@@ -139,13 +199,10 @@ fn reopened_file_shows_the_saved_answers_at_once() {
 fn file_changed_while_closed_has_no_saved_answer() {
     both(FILES, |h| {
         learnt(h);
-        h.exec.send(PanesMsg::Close(h.path("a.rs")));
-        h.work();
+        h.close("a.rs");
+        h.settle();
         h.change_on_disk("a.rs", "alpha and more\n");
-        h.exec.send(PanesMsg::Open {
-            path: h.path("a.rs"),
-            right: false,
-        });
+        h.ask_open("a.rs", false);
         let read = h.start();
         h.finish(read);
         assert_eq!(h.see::<Outline>(&h.path("a.rs")), None);
@@ -162,27 +219,23 @@ fn late_answer_is_moved_by_the_journal() {
         let flying = h.start();
         h.key("Enter");
         h.finish(flying);
+        h.settle();
         assert_eq!(h.see::<Hover>(&()).unwrap().at, (2, 0));
     });
 }
 
-/// Ответ между переменой на диске и перечитыванием текста ложится под новый счётчик перемен,
-/// а сервер ещё держит прежний текст.
+/// Ответ между переменой на диске и перечитыванием: сервер ещё держит прежний текст.
 #[test]
 fn answer_from_before_the_reload_is_not_shown_after_it() {
     both(FILES, |h| {
         learnt(h);
-        let root = h.see::<Project>(&()).unwrap().clone();
-        let before = *h.see::<Changes>(&root).unwrap();
         h.rewrite("a.rs", "alpha and more\n");
         h.watched(&["a.rs"]);
         assert!(h.exec.arrive());
-        assert_ne!(*h.see::<Changes>(&root).unwrap(), before);
         // Сверка с диском идёт, сервер отвечает о прежнем тексте.
         h.point("a.rs", 0, 0);
-        let works = h.start();
-        h.finish(works);
-        h.work();
+        assert_eq!(h.hint(), None, "перемена сделала ответ старым");
+        h.settle();
         h.point("a.rs", 5, 0);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None, "ответ о прежнем тексте");
@@ -195,29 +248,111 @@ fn pointer_on_a_closed_text_asks_nothing() {
         learnt(h);
         h.point("a.rs", 0, 0);
         let at = h.at(&h.text_area("a.rs"), 0, 0);
-        h.exec.send(PanesMsg::Close(h.path("a.rs")));
-        h.work();
+        h.close("a.rs");
+        h.settle();
         assert_eq!(h.hint(), None);
         h.press(at, Button::Left);
         assert_eq!(h.hint(), None);
     });
 }
 
-/// В main закрытие перечитанного текста чистит ответы (`lsp/cached.rs:99-101`).
+/// В main закрытие перечитанного текста чистит ответы (`lsp/cached.rs:99-101`). Закрытие - после
+/// паузы набора, до её конца, до перечитывания.
 #[test]
-#[ignore = "вопрос к устройству: сервер видит файл позже, чем сменился факт-вход"]
 fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
+    let reloaded: [fn(&mut Harness); 3] = [
+        |h| {
+            h.settle();
+            h.wait(300);
+            h.settle();
+        },
+        Harness::settle,
+        |h| {
+            while h.reply() {}
+        },
+    ];
+    for (case, reload) in reloaded.into_iter().enumerate() {
+        both(FILES, |h| {
+            learnt(h);
+            h.rewrite("a.rs", "alpha and more\n");
+            h.watched(&["a.rs"]);
+            assert!(h.exec.arrive());
+            h.point("a.rs", 0, 0);
+            // Вопрос отправлен и отвечен раньше, чем кончилась сверка.
+            let mut checks = Vec::new();
+            loop {
+                let (reads, sends): (Vec<_>, Vec<_>) = h
+                    .exec
+                    .take_works()
+                    .into_iter()
+                    .partition(|work| work.lane() == Lane::Reads);
+                checks.extend(reads);
+                if sends.is_empty() {
+                    break;
+                }
+                let sends = sends.into_iter().map(|work| work.run(&*h.world)).collect();
+                h.finish(sends);
+            }
+            h.release();
+            assert!(h.hint().unwrap().starts_with("alpha"));
+            let checks: Vec<_> = checks.into_iter().map(|work| work.run(&*h.world)).collect();
+            if case < 2 {
+                h.finish(checks);
+                reload(h);
+                assert_eq!(h.text("a.rs"), "alpha and more\n");
+                h.close("a.rs");
+            } else {
+                h.close("a.rs");
+                h.finish(checks);
+            }
+            h.settle();
+            h.open("a.rs", false);
+            h.point("a.rs", 0, 0);
+            assert_eq!(h.hint(), None, "ответ о прежнем тексте, случай {case}");
+        });
+    }
+}
+
+#[test]
+fn edit_closed_inside_the_pause_outdates_the_answers() {
     both(FILES, |h| {
         learnt(h);
-        h.rewrite("a.rs", "alpha and more\n");
-        h.watched(&["a.rs"]);
-        assert!(h.exec.arrive());
-        h.point("a.rs", 0, 0);
-        h.work();
-        h.exec.send(PanesMsg::Close(h.path("a.rs")));
-        h.work();
+        h.key("x");
+        let paths = vec![h.path("a.rs")];
+        h.exec.send(TextsMsg::Drop { paths });
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
-        assert_eq!(h.hint(), None, "ответ о прежнем тексте");
+        assert_eq!(h.hint(), None);
+    });
+}
+
+#[test]
+fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
+    both(FILES, |h| {
+        let hint = learnt(h);
+        let again = |h: &mut Harness| {
+            h.close("a.rs");
+            h.settle();
+            h.ask_open("a.rs", false);
+            let read = h.start();
+            h.finish(read);
+            h.point("a.rs", 0, 0);
+            let outline = h.see::<Outline>(&h.path("a.rs")).is_some();
+            let hint = h.hint();
+            h.point("a.rs", 5, 0);
+
+            (outline, hint)
+        };
+        assert_eq!(again(h), (true, Some(hint.clone())));
+        h.settle();
+        h.open("b.rs", true);
+        h.key("Ctrl+S");
+        h.settle();
+        h.watched(&["b.rs"]);
+        h.settle();
+        assert_eq!(again(h), (true, Some(hint)), "записан другой файл");
+        h.settle();
+        h.change_on_disk("c.txt", "cccc");
+        assert_eq!(again(h), (true, None), "о файле - есть, о проекте - нет");
     });
 }

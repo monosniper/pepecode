@@ -48,5 +48,10 @@ impl Component for Config {
         }
     }
 
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {}
+    /// Настройки остаются.
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Config {
+            modules: std::mem::take(&mut self.modules),
+        };
+    }
 }

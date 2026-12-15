@@ -3,12 +3,14 @@
 use std::{collections::BTreeSet, fmt::Debug, marker::PhantomData, sync::Arc, time::Instant};
 
 use super::{
+    At,
     ask::{AskId, Asker, Reply, Service},
+    fuse,
     input::{Act, Input, Source, Under},
     key::{Family, KeyRef, Seen, Stored},
     tracked::Publishes,
-    view::{AreaId, AreaRef, Point, StandingId},
-    work::{Answer, CacheKey, Cached, Lane, Query, Slot, Start, Stream, Sub, WorkOp},
+    view::{AreaId, AreaRef, Point, Rect, StandingId},
+    work::{Answer, Asked, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp},
 };
 use crate::world::{Fonts, World};
 
@@ -22,7 +24,7 @@ pub struct Due {
 }
 
 /// Список рисования: что и где.
-pub type Display = Vec<(super::view::Rect, String)>;
+pub type Display = Vec<(Rect, String)>;
 
 pub trait Component: Publishes + Sized + 'static {
     const PART: Part;
@@ -46,9 +48,10 @@ pub trait Component: Publishes + Sized + 'static {
         Under::default()
     }
 
-    fn paint(&self, _area: &AreaId, _now: Instant, _seen: &Seen, _out: &mut Display) {}
+    /// Нарисованное области в месте `rect`; у области с несколькими местами - по разу на каждое.
+    fn paint(&self, _area: &AreaId, _rect: Rect, _now: Instant, _seen: &Seen, _out: &mut Display) {}
 
-    fn next_deadline(&self) -> Option<Due> {
+    fn next_deadline(&self, _now: Instant) -> Option<Due> {
         None
     }
 
@@ -78,22 +81,28 @@ pub(super) enum Step {
     Event(Event),
     /// Опубликованное сменилось: наблюдателям.
     Changed(Vec<KeyRef>),
-    /// Все живые экземпляры - сброшенному.
+    /// Живые экземпляры и экземпляры оборванной доставки - сброшенному.
     Catchup(Part, Vec<KeyRef>),
     Input(AreaRef, Input),
-    Focus(AreaRef),
+    Focus {
+        area: AreaRef,
+        pointer: bool,
+    },
     /// Выбор в окошке стоящего вопроса - владельцу вопроса.
     Chosen {
         key: StandingId,
         choice: usize,
     },
-    Act(Act, Source),
+    Act(Act, Source, AreaRef),
+    /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: AskId,
-        owner: Part,
-        service: Part,
-        ask: Msg,
-        gone: Msg,
+        msg: Msg,
+    },
+    /// Сохранённый ответ; отменённому запросу - не доставляется.
+    Ready {
+        id: RequestId,
+        msg: Msg,
     },
     Answered {
         id: AskId,
@@ -121,11 +130,30 @@ impl Out {
         }
     }
 
+    /// Заказанные подписки; остальное заказанное выброшено.
+    pub(super) fn opens(self) -> Vec<Opening> {
+        let opens = self.works.into_iter().filter_map(|op| match op {
+            WorkOp::Open(open) => Some(open),
+            _ => None,
+        });
+
+        opens.collect()
+    }
+
     fn number(&mut self) -> u64 {
         self.next += 1;
 
         self.next
     }
+}
+
+/// Что осталось от оборванной доставки.
+#[derive(Default)]
+pub(super) struct Torn {
+    /// Экземпляры, о которых она говорила.
+    pub(super) keys: Vec<KeyRef>,
+    /// Заказанные в ней подписки.
+    pub(super) opens: Vec<Opening>,
 }
 
 /// Чтение чужого и эффекты одной доставки компонента `C`.
@@ -167,79 +195,64 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     pub fn to(&mut self, msg: impl Into<Msg>) {
+        fuse::tick();
         self.out.steps.push(Step::Msg(msg.into()));
     }
 
     pub fn emit(&mut self, event: C::Event) {
+        fuse::tick();
         self.out.steps.push(Step::Event(event.into()));
     }
 
-    /// Клавиши - области `area`.
+    /// Клавиши - области `area`; у строки, которая их взяла, просьба их не отнимает.
     pub fn focus(&mut self, area: AreaRef) {
-        self.out.steps.push(Step::Focus(area));
+        fuse::tick();
+        let pointer = false;
+        self.out.steps.push(Step::Focus { area, pointer });
     }
 
-    /// Действие тем же путём, что клавиша: цепочке, затем дому.
-    pub fn act(&mut self, act: Act, source: Source) {
-        self.out.steps.push(Step::Act(act, source));
+    /// Действие - области `at` или её предку, затем дому.
+    pub fn act(&mut self, act: Act, source: Source, at: AreaRef) {
+        fuse::tick();
+        self.out.steps.push(Step::Act(act, source, at));
     }
 
     pub fn choose(&mut self, key: StandingId, choice: usize) {
+        fuse::tick();
         self.out.steps.push(Step::Chosen { key, choice });
     }
 
+    /// Окно закрывается: ввода нет, начатое доходит до конца.
     pub fn exit(&mut self) {
+        fuse::tick();
         self.out.steps.push(Step::Exit);
     }
 
-    /// Запрос без кэша: один ответ, `Fresh` или `Failed`.
+    /// Запрос полосе: сохранённый ответ, если полоса его помнит, затем свежий или отказ.
     pub fn query<V: Send + 'static>(
         &mut self,
         query: Query<V>,
         reply: impl Fn(Answer<V>) -> C::Msg + Send + Sync + 'static,
-    ) -> Slot {
-        self.start(Start::plain(
-            query,
-            Arc::new(move |answer| reply(answer).into()),
-        ))
+    ) {
+        fuse::tick();
+        let reply = Arc::new(move |answer| reply(answer).into());
+        let (id, owner) = (RequestId(self.out.number()), C::PART);
+        let start = Start::new(query, reply);
+        self.out.works.push(WorkOp::Start { id, owner, start });
     }
 
-    /// Запрос с кэшем полосы: сохранённый ответ сразу, свежий - если он другой.
-    pub fn query_cached<V: Cached>(
-        &mut self,
-        query: Query<V>,
-        key: CacheKey,
-        reply: impl Fn(Answer<V>) -> C::Msg + Send + Sync + 'static,
-    ) -> Slot {
-        self.start(Start::cached(
-            query,
-            key,
-            Arc::new(move |answer| reply(answer).into()),
-        ))
+    /// Уведомление процессу `sub` и что оно сменило для его ответов.
+    pub fn tell(&mut self, sub: &Sub, touch: Touch, run: impl FnOnce(&dyn World) + Send + 'static) {
+        fuse::tick();
+        let (lane, run) = (sub.lane(), Box::new(run));
+        self.out.works.push(WorkOp::Tell { lane, touch, run });
     }
 
-    /// Уведомление полосе: идёт по порядку с запросами, ответа нет.
-    pub fn tell(&mut self, lane: Lane, run: impl FnOnce(&dyn World) + Send + 'static) {
-        self.start(Start::tell(lane, run));
-    }
-
-    fn start(&mut self, start: Start) -> Slot {
-        let id = self.out.number();
-        self.out.works.push(WorkOp::Start {
-            id,
-            owner: C::PART,
-            start,
-        });
-
-        Slot(id)
-    }
-
-    /// Ответ запроса с местом `place` не нужен.
-    pub fn cancel(&mut self, place: &'static str) {
-        self.out.works.push(WorkOp::Cancel {
-            owner: C::PART,
-            place,
-        });
+    /// Запрос или вопрос с местом `slot` не нужен.
+    pub fn cancel(&mut self, slot: Slot) {
+        fuse::tick();
+        let owner = C::PART;
+        self.out.works.push(WorkOp::Cancel { owner, slot });
     }
 
     pub fn subscribe<S: Stream>(
@@ -247,11 +260,9 @@ impl<'a, C: Component> Cx<'a, C> {
         stream: S,
         item: impl Fn(S::Item) -> C::Msg + Send + Sync + 'static,
     ) -> Sub {
+        fuse::tick();
         let (sub, open) = Sub::open(self.out.number(), stream, move |it| item(it).into());
-        self.out.works.push(WorkOp::Open {
-            owner: C::PART,
-            open,
-        });
+        self.out.works.push(WorkOp::Open(open));
 
         sub
     }
@@ -260,20 +271,21 @@ impl<'a, C: Component> Cx<'a, C> {
     pub fn ask<S: Service>(
         &mut self,
         question: S::Question,
+        slot: Slot,
         reply: impl Fn(Reply<S::Reply>) -> C::Msg + Send + Sync + 'static,
     ) {
+        fuse::tick();
         let id = AskId(self.out.number());
-        let gone = reply(Reply::Gone).into();
+        let asked = Asked {
+            owner: C::PART,
+            service: S::PART,
+            slot,
+            gone: reply(Reply::Gone).into(),
+        };
         let asker = Asker::new(id, C::PART, Arc::new(move |answer| reply(answer).into()));
-        let ask = S::asked(question, asker).into();
-        let (owner, service) = (C::PART, S::PART);
-        self.out.steps.push(Step::Ask {
-            id,
-            owner,
-            service,
-            ask,
-            gone,
-        });
+        let msg = S::asked(question, asker).into();
+        self.out.works.push(WorkOp::Ask { id, asked });
+        self.out.steps.push(Step::Ask { id, msg });
     }
 
     /// Последний ответ спросившему.
@@ -281,8 +293,24 @@ impl<'a, C: Component> Cx<'a, C> {
     where
         C: Service,
     {
-        let (id, msg) = asker.answered(reply);
+        fuse::tick();
+        let (id, msg) = (asker.id, (asker.reply)(reply));
         self.out.steps.push(Step::Answered { id, msg });
+    }
+
+    /// Вместо своего ответа - запрос от имени спросившего: его место, его ответы.
+    pub fn relay<V: Send + 'static>(
+        &mut self,
+        asker: Asker<C>,
+        query: Query<V>,
+        reply: fn(Answer<V>) -> C::Reply,
+    ) where
+        C: Service,
+    {
+        fuse::tick();
+        let Asker { id, reply: to, .. } = asker;
+        let start = Start::new(query, Arc::new(move |it| to(Reply::Answered(reply(it)))));
+        self.out.works.push(WorkOp::Relay { ask: id, start });
     }
 }
 
@@ -296,32 +324,59 @@ pub(super) enum Delivery<'e> {
     Reset,
 }
 
+impl Delivery<'_> {
+    /// Вызов, которым она доставляется; сброс точкой паники не бывает.
+    pub(super) fn point(&self) -> Option<At> {
+        match self {
+            Delivery::Msg(_) => Some(At::Handle),
+            Delivery::Event(_) => Some(At::On),
+            Delivery::Changed(_) => Some(At::Changed),
+            Delivery::Input(..) => Some(At::Input),
+            Delivery::Deadline => Some(At::Deadline),
+            Delivery::Reset => None,
+        }
+    }
+
+    /// Экземпляры, о которых она говорит компоненту `part`.
+    pub(super) fn keys(&self, part: Part) -> Vec<KeyRef> {
+        let Delivery::Changed(keys) = self else {
+            return Vec::new();
+        };
+
+        keys.iter()
+            .filter(|key| watches(part, key))
+            .cloned()
+            .collect()
+    }
+}
+
 macro_rules! components {
-    ($($name:ident: $field:ident = $path:path;)+) => {
+    ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum Part { $($name,)+ }
+        pub enum Part { $($(#[$on])? $name,)+ }
 
         impl Part {
-            pub const ALL: &[Part] = &[$(Part::$name,)+];
+            pub const ALL: &[Part] = &[$($(#[$on])? Part::$name,)+];
         }
 
         #[derive(Debug)]
-        pub enum Msg { $($name(<$path as Component>::Msg),)+ }
+        pub enum Msg { $($(#[$on])? $name(<$path as Component>::Msg),)+ }
 
         impl Msg {
             pub(super) fn part(&self) -> Part {
-                match self { $(Msg::$name(_) => Part::$name,)+ }
+                match self { $($(#[$on])? Msg::$name(_) => Part::$name,)+ }
             }
         }
 
-        $(impl From<<$path as Component>::Msg> for Msg {
+        $($(#[$on])?
+        impl From<<$path as Component>::Msg> for Msg {
             fn from(msg: <$path as Component>::Msg) -> Msg {
                 Msg::$name(msg)
             }
         })+
 
         #[derive(Default)]
-        pub(super) struct Parts { $($field: $path,)+ }
+        pub(super) struct Parts { $($(#[$on])? $field: $path,)+ }
 
         impl Parts {
             pub(super) fn deliver(
@@ -332,7 +387,7 @@ macro_rules! components {
                 out: &mut Out,
             ) {
                 match part {
-                    $(Part::$name => {
+                    $($(#[$on])? Part::$name => {
                         let (it, cx) = (&mut self.$field, &mut Cx::new(now, seen, out));
                         match what {
                             Delivery::Msg(Msg::$name(msg)) => it.handle(msg, cx),
@@ -353,18 +408,24 @@ macro_rules! components {
 
             pub(super) fn under(&self, area: &AreaRef, at: Point, now: Instant, seen: &Seen) -> Under {
                 match area.part {
-                    $(Part::$name => self.$field.under(&area.area, at, now, seen),)+
+                    $($(#[$on])? Part::$name => self.$field.under(&area.area, at, now, seen),)+
                 }
             }
 
-            pub(super) fn paint(&self, area: &AreaRef, now: Instant, seen: &Seen, out: &mut Display) {
+            pub(super) fn paint(
+                &self,
+                (area, rect): (&AreaRef, Rect),
+                now: Instant,
+                seen: &Seen,
+                out: &mut Display,
+            ) {
                 match area.part {
-                    $(Part::$name => self.$field.paint(&area.area, now, seen, out),)+
+                    $($(#[$on])? Part::$name => self.$field.paint(&area.area, rect, now, seen, out),)+
                 }
             }
 
-            pub(super) fn next_deadline(&self, part: Part) -> Option<Due> {
-                match part { $(Part::$name => self.$field.next_deadline(),)+ }
+            pub(super) fn next_deadline(&self, part: Part, now: Instant) -> Option<Due> {
+                match part { $($(#[$on])? Part::$name => self.$field.next_deadline(now),)+ }
             }
 
             pub(super) fn view(
@@ -373,16 +434,16 @@ macro_rules! components {
                 key: &KeyRef,
                 seen: &mut super::key::Reader,
             ) -> Option<super::key::Value> {
-                match part { $(Part::$name => self.$field.view(key, seen),)+ }
+                match part { $($(#[$on])? Part::$name => self.$field.view(key, seen),)+ }
             }
 
             pub(super) fn keys(&self, part: Part, out: &mut dyn FnMut(KeyRef)) {
-                match part { $(Part::$name => self.$field.keys(out),)+ }
+                match part { $($(#[$on])? Part::$name => self.$field.keys(out),)+ }
             }
         }
 
         pub(super) fn watches(part: Part, key: &KeyRef) -> bool {
-            let families = match part { $(Part::$name => <$path as Component>::WATCHES,)+ };
+            let families = match part { $($(#[$on])? Part::$name => <$path as Component>::WATCHES,)+ };
 
             families.contains(&key.family())
         }
@@ -400,6 +461,8 @@ components! {
     Search: search = crate::search::Search;
     Popup: popup = crate::popup::Popup;
     Guard: guard = crate::guard::Guard;
+    #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
+    #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
 }
 
 /// События всех владельцев.
@@ -426,6 +489,7 @@ impl From<crate::disk::msg::DiskEvent> for Event {
 pub(super) fn withdrawn(part: Part, id: AskId) -> Option<Msg> {
     match part {
         Part::Popup => Some(crate::popup::Popup::withdrawn(id).into()),
+        Part::Servers => Some(crate::servers::Servers::withdrawn(id).into()),
         _ => None,
     }
 }

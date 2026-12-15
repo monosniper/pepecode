@@ -1,7 +1,7 @@
 //! Обвязка: настоящий исполнитель, подложный край, сырой ввод.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -15,16 +15,21 @@ use pepe_core::{Buffer, Snapshot};
 
 use crate::{
     config::view::Language,
+    disk::view::Writing,
     exec::{
         At, Exec, Part, Stored,
+        fuse::{self, Bomb},
         input::{Button, KeyName, Stroke},
-        view::{AreaId, AreaRef, Point, Stack, Standing},
-        work::{Feed, Finished, SubId},
+        view::{AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Stack, Standing},
+        work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
-    panes::{msg::PanesMsg, text_area},
-    servers::msg::ServerSignal,
-    texts::view::Text,
+    panes::text_area,
+    servers::{msg::ServerSignal, view::ServerReply},
+    texts::{
+        msg::{How, TextsMsg},
+        view::Text,
+    },
     world::{DiskStamp, Fonts, Note, World},
 };
 
@@ -33,19 +38,31 @@ pub const LINE: f64 = 20.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
-struct Service {
+struct Server {
     language: Language,
     docs: BTreeMap<PathBuf, Snapshot>,
     feed: Feed<ServerSignal>,
 }
 
+/// Ответ сервера, посчитанный и ещё не посланный.
+struct Held {
+    id: RequestId,
+    send: Box<dyn FnOnce() + Send>,
+}
+
 struct State {
     now: Instant,
-    watches: Vec<Feed<Vec<PathBuf>>>,
-    services: BTreeMap<SubId, Service>,
+    watches: BTreeMap<SubId, (PathBuf, Feed<Vec<PathBuf>>)>,
+    services: BTreeMap<SubId, Server>,
+    held: Vec<Held>,
+    /// Снятые вопросы, ответ на которые ещё держался.
+    withdrawn: usize,
+    /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
+    notes: Vec<String>,
     started: usize,
     asked: usize,
-    /// Метка ответов сервера: сменилась - свежий ответ другой при тех же фактах.
+    reads: usize,
+    /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
 }
 
@@ -100,6 +117,7 @@ impl World for Fake {
     }
 
     fn read(&self, path: &Path) -> io::Result<(Buffer, Option<DiskStamp>)> {
+        self.state().reads += 1;
         let stamp = self.stamp(path);
 
         Ok((Buffer::open(path)?, stamp))
@@ -111,25 +129,31 @@ impl World for Fake {
         Ok(self.stamp(snapshot.path()))
     }
 
-    fn watch(&self, _: PathBuf, feed: Feed<Vec<PathBuf>>) {
-        self.state().watches.push(feed);
+    fn watch(&self, root: PathBuf, feed: Feed<Vec<PathBuf>>) {
+        self.state().watches.insert(feed.id(), (root, feed));
     }
 
     fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
-        state.services.insert(
-            feed.id(),
-            Service {
-                language,
-                docs: BTreeMap::new(),
-                feed,
-            },
-        );
+        let docs = BTreeMap::new();
+        let server = Server {
+            language,
+            docs,
+            feed: feed.clone(),
+        };
+        state.services.insert(feed.id(), server);
     }
 
     fn note(&self, server: SubId, note: Note) {
         let mut state = self.state();
+        let (what, path) = match &note {
+            Note::Open(doc) => ("open", doc.path()),
+            Note::Change(doc) => ("change", doc.path()),
+            Note::Close(path) => ("close", &**path),
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        state.notes.push(format!("{what} {name}"));
         let Some(service) = state.services.get_mut(&server) else {
             return;
         };
@@ -140,43 +164,62 @@ impl World for Fake {
             }
             Note::Change(doc) => {
                 let path = doc.path().to_owned();
-                assert!(
-                    service.docs.insert(path, doc).is_some(),
-                    "didChange закрытого"
-                );
+                let known = service.docs.insert(path, doc);
+                assert!(known.is_some(), "didChange закрытого");
             }
             Note::Close(path) => {
                 assert!(service.docs.remove(&path).is_some(), "didClose закрытого");
             }
-            Note::Files => {}
         }
     }
 
-    fn hover(&self, server: SubId, path: &Path, at: (usize, usize)) -> Option<String> {
+    /// Слово и сколько байт во всём проекте видит сервер.
+    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>) {
         let known = self.known(server);
         let mut state = self.state();
         state.asked += 1;
-        let doc = state.services.get(&server)?.docs.get(path)?;
-        let (start, end) = doc.word_at(at.0, at.1)?;
-        let word: String = doc
-            .line(at.0)
-            .chars()
-            .skip(start)
-            .take(end - start)
-            .collect();
+        let mark = state.mark;
+        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
+        let text = doc.and_then(|doc| {
+            let (start, end) = doc.word_at(at.0, at.1)?;
+            let line = doc.line(at.0);
+            let word: String = line.chars().skip(start).take(end - start).collect();
 
-        Some(format!("{word}{} {known}", state.mark))
+            Some(format!("{word}{mark} {known}"))
+        });
+        state.hold(answer, text);
     }
 
-    fn outline(&self, server: SubId, path: &Path) -> Option<String> {
-        let state = self.state();
-        let doc = state.services.get(&server)?.docs.get(path)?;
+    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
+        let mut state = self.state();
+        let mark = state.mark;
+        let doc = state.services.get(&server).and_then(|it| it.docs.get(path));
+        let text = doc.map(|doc| format!("{} байт{mark}", doc.len_bytes()));
+        state.hold(answer, text);
+    }
 
-        Some(format!("{} байт{}", doc.len_bytes(), state.mark))
+    fn withdraw(&self, _: SubId, request: RequestId) {
+        let mut state = self.state();
+        let before = state.held.len();
+        state.held.retain(|held| held.id != request);
+        state.withdrawn += before - state.held.len();
     }
 
     fn stop(&self, id: SubId) {
-        self.state().services.remove(&id);
+        let mut state = self.state();
+        assert!(
+            state.services.remove(&id).is_some() | state.watches.remove(&id).is_some(),
+            "погашено неоткрытое"
+        );
+    }
+}
+
+impl State {
+    fn hold(&mut self, answer: Later<ServerReply>, text: Option<String>) {
+        self.held.push(Held {
+            id: answer.id(),
+            send: Box::new(move || answer.send(ServerReply(text))),
+        });
     }
 }
 
@@ -190,14 +233,24 @@ pub struct Harness {
     pub exec: Exec,
     pub world: Arc<Fake>,
     reversed: bool,
+    /// Точка прошлого нажатия.
+    pressed: Option<Point>,
 }
 
-/// Сценарий в двух порядках получателей и итогов работы.
+/// Компоненты редактора, без пробных.
+pub fn owners() -> impl Iterator<Item = Part> {
+    let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
+
+    Part::ALL.iter().copied().filter(move |part| !probe(part))
+}
+
+/// Сценарий в двух порядках получателей и итогов работы; после него - общая сверка.
 pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = Harness::new(files, reversed);
         scenario(&mut h);
+        h.check();
     }
 }
 
@@ -205,7 +258,7 @@ impl Harness {
     pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
         let mut h = Harness::unstarted(files, reversed);
         h.exec.start();
-        h.work();
+        h.settle();
 
         h
     }
@@ -213,6 +266,7 @@ impl Harness {
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
+        fuse::arm(None);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(name);
@@ -222,10 +276,14 @@ impl Harness {
         }
         let state = State {
             now: Instant::now(),
-            watches: Vec::new(),
+            watches: BTreeMap::new(),
             services: BTreeMap::new(),
+            held: Vec::new(),
+            withdrawn: 0,
+            notes: Vec::new(),
             started: 0,
             asked: 0,
+            reads: 0,
             mark: "",
         };
         let fonts = Fonts {
@@ -243,6 +301,61 @@ impl Harness {
             exec,
             world,
             reversed,
+            pressed: None,
+        }
+    }
+
+    /// Правда одна у всех: вкладки и тексты, вопросы и тексты, подписки у исполнителя и у края;
+    /// `changed` повторяем.
+    pub fn check(&mut self) {
+        self.settle();
+        if self.exec.closed() {
+            return;
+        }
+        let parts: Vec<Part> = owners().collect();
+        assert!(
+            self.exec.repeats(&parts),
+            "повтор changed сменил опубликованное"
+        );
+        self.settle();
+
+        let seen = self.exec.seen();
+        let texts: BTreeSet<&PathBuf> = seen.ids::<Text>().collect();
+        let tab = |id: &PlaceId| match &id.area.area {
+            AreaId::Text(path) if id.by == EDITOR => Some(path.clone()),
+            _ => None,
+        };
+        let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
+        assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
+        for (_, path) in seen.ids::<Standing>() {
+            assert!(texts.contains(path), "вопрос о закрытом {path:?}");
+        }
+        assert!(
+            seen.ids::<Writing>().next().is_none(),
+            "запись не кончилась"
+        );
+
+        let state = self.world.state();
+        let opened: BTreeSet<SubId> = state
+            .watches
+            .keys()
+            .chain(state.services.keys())
+            .copied()
+            .collect();
+        assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        let roots: Vec<&PathBuf> = state.watches.values().map(|(root, _)| root).collect();
+        assert_eq!(roots, [seen.see::<Project>(&()).unwrap()], "слежка");
+        let mut languages: Vec<Language> = state.services.values().map(|it| it.language).collect();
+        languages.sort();
+        let count = languages.len();
+        languages.dedup();
+        assert_eq!(languages.len(), count, "серверов языка больше одного");
+        for path in texts {
+            let language = seen.see::<Text>(path).and_then(|text| text.language);
+            assert!(
+                language.is_none_or(|it| languages.contains(&it)),
+                "нет сервера {path:?}"
+            );
         }
     }
 
@@ -254,7 +367,7 @@ impl Harness {
         text_area(self.path(name))
     }
 
-    /// Работа полос и подписок до тишины.
+    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`.
     pub fn work(&mut self) {
         loop {
             let finished = self.start();
@@ -264,6 +377,33 @@ impl Harness {
                 return;
             }
         }
+    }
+
+    /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.
+    pub fn reply(&mut self) -> bool {
+        let any = self.release();
+        self.work();
+
+        any
+    }
+
+    /// Ответы сервера доставлены, полосы стоят.
+    pub fn release(&mut self) -> bool {
+        let mut held = std::mem::take(&mut self.world.state().held);
+        if self.reversed {
+            held.reverse();
+        }
+        let any = !held.is_empty();
+        held.into_iter().for_each(|held| (held.send)());
+        while self.exec.arrive() {}
+
+        any
+    }
+
+    /// Всё начатое до тишины.
+    pub fn settle(&mut self) {
+        self.work();
+        while self.reply() {}
     }
 
     /// Работы полос исполнены, итоги ещё не доставлены.
@@ -284,11 +424,31 @@ impl Harness {
         }
     }
 
-    /// Файл в левой панели, в правой - с `right`.
-    pub fn open(&mut self, name: &str, right: bool) {
-        let path = self.path(name);
-        self.exec.send(PanesMsg::Open { path, right });
-        self.work();
+    /// Просьба открыть файл в левой панели, в правой - с `aside`.
+    pub fn ask_open(&mut self, name: &str, aside: bool) {
+        let (path, show) = (self.path(name), true);
+        let how = How { aside, show };
+        self.exec.send(TextsMsg::Open { path, how });
+    }
+
+    /// Файл открыт, всё начатое кончено.
+    pub fn open(&mut self, name: &str, aside: bool) {
+        self.ask_open(name, aside);
+        self.settle();
+    }
+
+    /// Файл открыт строкой "открыть файл".
+    pub fn open_typed(&mut self, name: &str) {
+        self.key("Ctrl+O");
+        for letter in name.chars() {
+            self.key(&letter.to_string());
+        }
+        self.key("Enter");
+    }
+
+    pub fn close(&mut self, name: &str) {
+        let paths = vec![self.path(name)];
+        self.exec.send(TextsMsg::Close { paths });
     }
 
     pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&K::Value> {
@@ -305,16 +465,17 @@ impl Harness {
             .is_some_and(|text| text.dirty)
     }
 
-    /// Нажатие: "Ctrl+Z", "Esc", "x".
+    /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
     pub fn key(&mut self, name: &str) {
-        let (mut ctrl, mut shift, mut rest) = (false, false, name);
+        let (mut stroke, mut rest) = (Stroke::default(), name);
         while let Some((before, after)) = rest.split_once('+').filter(|(it, _)| !it.is_empty()) {
-            ctrl |= before == "Ctrl";
-            shift |= before == "Shift";
+            stroke.ctrl |= before == "Ctrl";
+            stroke.shift |= before == "Shift";
+            stroke.alt |= before == "Alt";
             rest = after;
         }
         let sign = rest.chars().next().unwrap().to_ascii_lowercase();
-        let key = match rest {
+        stroke.key = match rest {
             "Enter" => KeyName::Enter,
             "Tab" => KeyName::Tab,
             "Esc" => KeyName::Esc,
@@ -324,13 +485,13 @@ impl Harness {
             "Up" => KeyName::Up,
             "Down" => KeyName::Down,
             "PageDown" => KeyName::PageDown,
+            "F3" => KeyName::F(3),
             _ => sign
                 .to_digit(10)
                 .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
         };
-        let typed = (rest.chars().count() == 1 && !ctrl).then_some(rest);
-        self.exec.key(Stroke { ctrl, shift, key }, typed);
-        self.work();
+        let typed = rest.chars().count() == 1 && !stroke.ctrl && !stroke.alt;
+        self.exec.key(stroke, typed.then_some(rest));
     }
 
     /// Точка области: ряд и ячейка.
@@ -349,11 +510,13 @@ impl Harness {
         self.press(at, Button::Left);
     }
 
+    /// Нажатие; повторное в той же точке - не двойное: между ними проходит время.
     pub fn press(&mut self, at: Point, button: Button) {
-        // Нажатия сценария - не двойные.
-        self.pass(Duration::from_secs(1));
+        if self.pressed == Some(at) {
+            self.pass(Duration::from_secs(1));
+        }
+        self.pressed = Some(at);
         self.exec.press(at, button);
-        self.work();
     }
 
     /// Указатель над местом текста.
@@ -379,7 +542,11 @@ impl Harness {
     pub fn pass(&mut self, time: Duration) {
         self.world.state().now += time;
         self.exec.wake();
-        self.work();
+    }
+
+    /// Прошло `ms` миллисекунд.
+    pub fn wait(&mut self, ms: u64) {
+        self.pass(Duration::from_millis(ms));
     }
 
     /// Файл сменили снаружи, слежка ещё молчит.
@@ -390,14 +557,39 @@ impl Harness {
     /// Слежка сказала о переменах.
     pub fn watched(&mut self, names: &[&str]) {
         let paths: Vec<PathBuf> = names.iter().map(|name| self.path(name)).collect();
-        let feeds = self.world.state().watches.clone();
-        feeds.iter().for_each(|feed| feed.send(paths.clone()));
+        let watches = self
+            .world
+            .state()
+            .watches
+            .values()
+            .map(|(_, feed)| feed.clone())
+            .collect::<Vec<_>>();
+        watches.iter().for_each(|feed| feed.send(paths.clone()));
     }
 
     pub fn change_on_disk(&mut self, name: &str, text: &str) {
         self.rewrite(name, text);
         self.watched(&[name]);
-        self.work();
+        self.settle();
+    }
+
+    pub fn on_disk(&self, name: &str) -> String {
+        fs::read_to_string(self.path(name)).unwrap()
+    }
+
+    /// Уведомления серверам с прошлого вызова.
+    pub fn notes(&self) -> Vec<String> {
+        std::mem::take(&mut self.world.state().notes)
+    }
+
+    /// Сколько вопросов снято, пока сервер держал ответ.
+    pub fn withdrawn(&self) -> usize {
+        self.world.state().withdrawn
+    }
+
+    /// Сколько раз прочитаны файлы.
+    pub fn reads(&self) -> usize {
+        self.world.state().reads
     }
 
     pub fn mark(&self, mark: &'static str) {
@@ -469,7 +661,26 @@ impl Harness {
         self.exec.seen().ids::<Standing>().count()
     }
 
-    pub fn panic_in(&mut self, part: Part, at: At) {
-        self.exec.bomb = Some((part, at));
+    /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
+    pub fn panic_at(&mut self, part: Part, at: At, step: usize) {
+        fuse::arm(Some(Bomb {
+            part,
+            at,
+            call: 0,
+            step,
+            times: 1,
+        }));
+    }
+
+    pub fn assert_fell(&self) {
+        assert_eq!(fuse::armed(), None, "паника не случилась");
+    }
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.assert_fell();
+        }
     }
 }

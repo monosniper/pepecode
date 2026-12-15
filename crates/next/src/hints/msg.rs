@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
-use crate::{exec::work::Answer, servers::view::ServerReply};
+use crate::{
+    exec::{Reply, work::Answer},
+    servers::view::ServerReply,
+};
 
 /// Слово текста, о котором спросили.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,5 +17,5 @@ pub struct Word {
 
 #[derive(Debug)]
 pub enum HintsMsg {
-    Answered(Word, Answer<ServerReply>),
+    Answered(Word, Reply<Answer<ServerReply>>),
 }

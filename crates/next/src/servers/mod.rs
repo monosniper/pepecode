@@ -1,4 +1,4 @@
-//! Серверы языка: процессы, открытые им тексты, замечания, строение файлов.
+//! Серверы языка: процессы, отправленные им тексты, вопросы к ним, замечания, строение файлов.
 
 pub mod msg;
 pub mod view;
@@ -6,62 +6,72 @@ pub mod view;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use crate::{
     config::view::{Language, Languages},
+    disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Family, KeyRef, Part, Reader, Tracked, View, feeds,
-        work::{Answer, Feed, Lane, Stream, Sub, SubId},
+        AskId, Asker, Component, Cx, Due, Event, Family, KeyRef, Part, Reader, Reply, Service,
+        Tracked, View, feeds,
+        work::{About, Answer, Feed, Query, Slot, Stream, Sub, Touch},
     },
     follow,
     texts::view::{Journal, Text, TextView},
     world::{Note, World},
 };
-use msg::{ServerSignal, ServersMsg};
-use view::{Outline, Problems, Server};
+use msg::{Kind, Question, ServerSignal, ServersMsg};
+use view::{Outline, OutlineView, Problems, ProblemsView, ServerReply};
 
-/// Процесс сервера и ревизии текстов, которые он знает.
-struct Service {
+/// Пауза набора, после которой правка уходит серверу.
+const TYPING: Duration = Duration::from_millis(300);
+
+/// Процесс сервера и тексты, которые он знает.
+struct Server {
     sub: Sub,
-    docs: BTreeMap<PathBuf, u64>,
+    docs: BTreeMap<PathBuf, Told>,
+}
+
+/// Текст, отправленный серверу.
+struct Told {
+    revision: u64,
+    /// С открытия у сервера не правился и на диске не менялся: закрытие его ответов не трогает.
+    same: bool,
 }
 
 /// Замечания к тексту `revision`.
 struct Held {
     revision: u64,
-    lines: Vec<(usize, String)>,
+    view: ProblemsView,
 }
 
-struct Shape(Option<String>);
+struct Shape(OutlineView);
 
 #[derive(Default)]
 pub struct Servers {
-    services: Tracked<Service>,
+    services: BTreeMap<Language, Server>,
+    /// Правленые тексты и когда их отправить.
+    due: BTreeMap<PathBuf, Instant>,
+    /// Вопросы о файле, которые ждут отправки его текста.
+    waiting: Vec<(PathBuf, Asker<Servers>)>,
     problems: Tracked<Held>,
     outlines: Tracked<Shape>,
 }
 
 feeds! { Servers {
-    services: Service[language: Language] => { Server(language) }
     problems: Held[path: PathBuf] => { Problems(path) }
     outlines: Shape[path: PathBuf] => { Outline(path) }
 } }
 
-impl View<Server> for Service {
-    fn view(&self, _: &Language, _: &mut Reader) -> SubId {
-        self.sub.id()
-    }
-}
-
 impl View<Problems> for Held {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> Vec<(usize, String)> {
-        self.lines.clone()
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> ProblemsView {
+        self.view.clone()
     }
 }
 
 impl View<Outline> for Shape {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> Option<String> {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> OutlineView {
         self.0.clone()
     }
 }
@@ -76,67 +86,153 @@ impl Stream for Serve {
     }
 }
 
-fn note(server: SubId, note: Note, cx: &mut Cx<Servers>) {
-    cx.tell(Lane::Server(server), move |world| world.note(server, note));
+impl Server {
+    fn new(language: Language, cx: &mut Cx<Servers>) -> Self {
+        let sub = cx.subscribe(Serve(language), move |it| ServersMsg::Signal(language, it));
+
+        Server {
+            sub,
+            docs: BTreeMap::new(),
+        }
+    }
+
+    fn note(&self, touch: Touch, note: Note, cx: &mut Cx<Servers>) {
+        let server = self.sub.id();
+        cx.tell(&self.sub, touch, move |world| world.note(server, note));
+    }
+
+    /// Вопрос о подсказке зависит от всего проекта, о строении - от файла.
+    fn query(&self, path: &Path, kind: Kind) -> Query<ServerReply> {
+        let (server, file) = (self.sub.id(), path.to_owned());
+        match kind {
+            Kind::Hover(at) => {
+                let question = format!("hover {} {}:{}", path.display(), at.0, at.1);
+
+                Query::to(&self.sub, move |world, answer| {
+                    world.hover(server, &file, at, answer);
+                })
+                .about(About::Project, question)
+            }
+            Kind::Outline => {
+                let question = format!("outline {}", path.display());
+
+                Query::to(&self.sub, move |world, answer| {
+                    world.outline(server, &file, answer);
+                })
+                .about(About::File(path.to_owned()), question)
+            }
+        }
+    }
+}
+
+impl Service for Servers {
+    type Question = Question;
+    /// `Failed` - отказ: сервера нет или текст уже другой.
+    type Reply = Answer<ServerReply>;
+
+    fn asked(question: Question, asker: Asker<Servers>) -> ServersMsg {
+        ServersMsg::Ask(question, asker)
+    }
+
+    fn withdrawn(id: AskId) -> ServersMsg {
+        ServersMsg::Withdrawn(id)
+    }
 }
 
 impl Servers {
-    /// Серверу языка `language` известен нынешний текст.
-    fn tell(&mut self, path: &Path, language: Language, text: &TextView, cx: &mut Cx<Self>) {
-        if self.services.get(&language).is_none() {
-            let sub = cx.subscribe(Serve(language), move |it| ServersMsg::Signal(language, it));
-            self.services.insert(
-                language,
-                Service {
-                    sub,
-                    docs: BTreeMap::new(),
-                },
-                cx,
-            );
-        }
-        let Some(service) = self.services.get_mut(&language, cx) else {
-            return;
+    /// Сервер знает нынешний текст файла: незнакомый или правленый ему отправлен, ждавшие
+    /// этого вопросы - следом. `None` - сервера у файла нет.
+    fn told(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&Server> {
+        self.due.remove(path);
+        let text = cx.see::<Text>(path)?;
+        let service = self.services.get_mut(&text.language?)?;
+        let (revision, snapshot) = (text.revision(), text.snapshot.clone());
+        let (note, touch, same) = match service.docs.get(path) {
+            Some(told) if told.revision == revision => return Some(service),
+            Some(_) => (Note::Change(snapshot), Touch::File(path.clone()), false),
+            None => (Note::Open(snapshot), Touch::Nothing, !text.dirty),
         };
-        let (server, revision) = (service.sub.id(), text.revision());
-        let snapshot = text.snapshot.clone();
-        match service.docs.insert(path.to_owned(), revision) {
-            Some(known) if known == revision => return,
-            Some(_) => note(server, Note::Change(snapshot), cx),
-            None => note(server, Note::Open(snapshot), cx),
-        }
-        if let Some((query, key)) = view::outline(&cx.seen(), server, path) {
-            let path = path.to_owned();
-            cx.query_cached(query, key, move |answer| ServersMsg::Outlined {
-                path: path.clone(),
+        service.docs.insert(path.clone(), Told { revision, same });
+        service.note(touch, note, cx);
+        let shape = service.query(path, Kind::Outline);
+        let file = path.clone();
+        cx.query(shape.at(Slot::of("строение", path)), move |answer| {
+            let path = file.clone();
+
+            ServersMsg::Outlined {
+                path,
+                revision,
                 answer,
-            });
+            }
+        });
+        for (_, asker) in self.waiting.extract_if(.., |(of, _)| of == path) {
+            cx.relay(asker, service.query(path, Kind::Outline), |it| it);
+        }
+
+        Some(service)
+    }
+
+    /// Вопрос - серверу от имени спросившего; нет сервера или текст уже другой - отказ.
+    fn ask(&mut self, question: Question, asker: Asker<Self>, cx: &mut Cx<Self>) {
+        let Question {
+            path,
+            revision,
+            kind,
+        } = question;
+        let text = cx.see::<Text>(&path);
+        if text.is_none_or(|text| text.revision() != revision) {
+            return cx.answer(asker, Reply::Answered(Answer::Failed));
+        }
+        if kind == Kind::Outline && self.due.contains_key(&path) {
+            return self.waiting.push((path, asker));
+        }
+        match self.told(&path, cx) {
+            Some(service) => cx.relay(asker, service.query(&path, kind), |it| it),
+            None => cx.answer(asker, Reply::Answered(Answer::Failed)),
         }
     }
 
     /// Серверы, кроме сервера языка `but`, текст не держат.
-    fn close(&mut self, path: &Path, but: Option<Language>, cx: &mut Cx<Self>) {
-        let others = self.services.iter().filter(|(language, service)| {
-            Some(**language) != but && service.docs.contains_key(path)
-        });
-        for language in others.map(|(language, _)| *language).collect::<Vec<_>>() {
-            let Some(service) = self.services.get_mut(&language, cx) else {
+    fn close(&mut self, path: &PathBuf, but: Option<Language>, cx: &mut Cx<Self>) {
+        let late = self.due.contains_key(path);
+        for (language, service) in &mut self.services {
+            if Some(*language) == but {
                 continue;
-            };
-            service.docs.remove(path);
-            note(service.sub.id(), Note::Close(path.to_owned()), cx);
+            }
+            if let Some(told) = service.docs.remove(path) {
+                let touch = match told.same && !late {
+                    true => Touch::Nothing,
+                    false => Touch::File(path.clone()),
+                };
+                service.note(touch, Note::Close(path.clone()), cx);
+            }
         }
     }
 
-    /// Сервер выключенного языка гаснет.
-    fn keep_enabled(&mut self, cx: &mut Cx<Self>) {
-        let on = |language| cx.see::<Languages>(&()).is_some_and(|it| it.has(language));
-        let off = self
+    /// Текста сервер не получит: вопросам о файле - отказ.
+    fn refuse(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        for (_, asker) in self.waiting.extract_if(.., |(of, _)| of == path) {
+            cx.answer(asker, Reply::Answered(Answer::Failed));
+        }
+    }
+
+    fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        self.due.remove(path);
+        self.refuse(path, cx);
+        self.problems.remove(path, cx);
+        self.outlines.remove(path, cx);
+    }
+
+    /// Новый для сервера текст уходит сразу, правка - после паузы набора.
+    fn prepare(&mut self, path: &PathBuf, language: Language, text: &TextView, cx: &mut Cx<Self>) {
+        let service = self
             .services
-            .iter()
-            .map(|(language, _)| *language)
-            .filter(|it| !on(*it));
-        for language in off.collect::<Vec<_>>() {
-            self.services.remove(&language, cx);
+            .entry(language)
+            .or_insert_with(|| Server::new(language, cx));
+        match service.docs.get(path) {
+            None => _ = self.told(path, cx),
+            Some(told) if told.revision == text.revision() => _ = self.due.remove(path),
+            Some(_) => _ = self.due.insert(path.clone(), cx.now + TYPING),
         }
     }
 
@@ -153,27 +249,29 @@ impl Servers {
         let moves = journal.and_then(|journal| journal.since(held.revision));
         held.revision = text.revision();
         match moves {
-            Some(moves) => held.lines.retain_mut(|(line, _)| {
+            Some(moves) => held.view.lines.retain_mut(|(line, _)| {
                 let moved = follow::moved_line(*line, &moves);
                 *line = moved.unwrap_or(*line);
 
                 moved.is_some()
             }),
-            None => held.lines.clear(),
+            None => held.view.lines.clear(),
         }
     }
 }
 
 impl Component for Servers {
     const PART: Part = Part::Servers;
-    const WATCHES: &'static [Family] = &[Family::Languages, Family::Text, Family::Changes];
+    const WATCHES: &'static [Family] = &[Family::Languages, Family::Text];
     type Msg = ServersMsg;
     type Event = crate::exec::Never;
 
     fn handle(&mut self, msg: ServersMsg, cx: &mut Cx<Self>) {
         match msg {
+            ServersMsg::Ask(question, asker) => self.ask(question, asker, cx),
+            ServersMsg::Withdrawn(id) => self.waiting.retain(|(_, asker)| asker.id() != id),
             ServersMsg::Signal(language, ServerSignal::Lost) => {
-                self.services.remove(&language, cx);
+                self.services.remove(&language);
             }
             ServersMsg::Signal(
                 _,
@@ -186,39 +284,84 @@ impl Component for Servers {
                 let Some(text) = cx.see::<Text>(&path) else {
                     return;
                 };
+                let (lines, texts): (Vec<_>, Vec<_>) = lines
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, (line, text))| ((line, at), text))
+                    .unzip();
+                let texts = texts.into();
+                let view = ProblemsView { lines, texts };
                 self.problems
-                    .insert(path.clone(), Held { revision, lines }, cx);
+                    .insert(path.clone(), Held { revision, view }, cx);
                 self.follow(&path, text, cx);
             }
             ServersMsg::Outlined {
                 path,
+                revision,
                 answer: Answer::Cached(it) | Answer::Fresh(it),
             } if cx.see::<Text>(&path).is_some() => {
-                self.outlines.insert(path, Shape(it.0), cx);
+                let text = it.0;
+                let shape = Shape(OutlineView { revision, text });
+                self.outlines.insert(path, shape, cx);
             }
             ServersMsg::Outlined { .. } => {}
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        let path = match key {
-            KeyRef::Text(path) => path,
-            KeyRef::Languages(()) => return self.keep_enabled(cx),
-            _ => {
-                let servers = self.services.iter().map(|(_, service)| service.sub.id());
-
-                return servers.for_each(|server| note(server, Note::Files, cx));
+    /// Чужая перемена на диске: серверу ничего не уходит, его ответы о ней устарели.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        let Event::Disk(DiskEvent::Changed { paths, all }) = event else {
+            return;
+        };
+        for service in self.services.values_mut() {
+            for (path, told) in &mut service.docs {
+                told.same &= !all && !paths.contains(path);
             }
+            if *all {
+                cx.tell(&service.sub, Touch::All, |_| {});
+            }
+            for path in paths {
+                cx.tell(&service.sub, Touch::File(path.clone()), |_| {});
+            }
+        }
+    }
+
+    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        let KeyRef::Text(path) = key else {
+            // Сервер выключенного языка гаснет.
+            let on = cx.see::<Languages>(&());
+
+            return self
+                .services
+                .retain(|language, _| on.is_some_and(|it| it.has(*language)));
         };
         let text = cx.see::<Text>(path);
         let language = text.and_then(|text| text.language);
         self.close(path, language, cx);
-        if let Some((text, language)) = text.zip(language) {
-            self.tell(path, language, text, cx);
-            self.follow(path, text, cx);
-        } else {
-            self.problems.remove(path, cx);
-            self.outlines.remove(path, cx);
+        match text.zip(language) {
+            Some((text, language)) => {
+                self.prepare(path, language, text, cx);
+                self.follow(path, text, cx);
+            }
+            None => self.forget(path, cx),
+        }
+    }
+
+    fn next_deadline(&self, _: Instant) -> Option<Due> {
+        Some(Due {
+            at: *self.due.values().min()?,
+            frames: false,
+            why: "пауза набора",
+        })
+    }
+
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        let now = cx.now;
+        let ripe = self.due.iter().filter(|(_, at)| **at <= now);
+        for path in ripe.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
+            if self.told(&path, cx).is_none() {
+                self.refuse(&path, cx);
+            }
         }
     }
 

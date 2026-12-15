@@ -17,30 +17,28 @@ pub trait Service: Component {
     fn withdrawn(id: AskId) -> Self::Msg;
 }
 
-/// Ответ службы; согласие - только `Chosen`.
+/// Ответ службы; согласие - только `Answered`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply<R> {
-    Chosen(R),
-    /// Вопрос снят без выбора.
+    Answered(R),
+    /// Вопрос снят без ответа.
     Withdrawn,
     /// Отвечающий сброшен.
     Gone,
 }
 
+pub(super) type ReplyTo<R> = Arc<dyn Fn(Reply<R>) -> Msg + Send + Sync>;
+
 /// Право ответить на вопрос; не копируется, последний ответ его поглощает.
 pub struct Asker<S: Service> {
-    id: AskId,
+    pub(super) id: AskId,
     owner: Part,
-    reply: Arc<dyn Fn(Reply<S::Reply>) -> Msg + Send + Sync>,
+    pub(super) reply: ReplyTo<S::Reply>,
     service: PhantomData<fn(S)>,
 }
 
 impl<S: Service> Asker<S> {
-    pub(super) fn new(
-        id: AskId,
-        owner: Part,
-        reply: Arc<dyn Fn(Reply<S::Reply>) -> Msg + Send + Sync>,
-    ) -> Self {
+    pub(super) fn new(id: AskId, owner: Part, reply: ReplyTo<S::Reply>) -> Self {
         Asker {
             id,
             owner,
@@ -55,10 +53,6 @@ impl<S: Service> Asker<S> {
 
     pub fn owner(&self) -> Part {
         self.owner
-    }
-
-    pub(super) fn answered(self, reply: Reply<S::Reply>) -> (AskId, Msg) {
-        (self.id, (self.reply)(reply))
     }
 }
 

@@ -1,16 +1,17 @@
-//! Работа: полосы, запросы, подписки, кэш ответов.
+//! Работа: полосы, запросы, вопросы, подписки, кэш ответов.
 
 use std::{
     collections::{BTreeMap, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Weak, mpsc::Sender},
 };
 
 use super::{
     Msg, Part,
-    key::{KeyRef, Seen, Stored},
+    ask::AskId,
+    component::{Step, withdrawn},
 };
-use crate::world::{DiskStamp, World};
+use crate::world::World;
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,9 +20,13 @@ pub enum Lane {
     Reads,
     /// Запись файлов: по порядку.
     Writes,
-    /// Уведомления и вопросы процесса сервера языка: по порядку.
-    Server(SubId),
+    /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
+    Server(Process),
 }
+
+/// Процесс полосы; строит только `Sub`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Process(SubId);
 
 impl Lane {
     /// Сколько работ полосы идёт сразу.
@@ -39,77 +44,162 @@ pub enum Answer<V> {
     /// Сохранённый ответ; свежий, если он другой, - следом.
     Cached(V),
     Fresh(V),
-    /// Поток упал или полосы нет.
+    /// Поток упал, полосы нет или отвечающий отказал.
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Slot(pub(super) u64);
+/// Место запроса: повторный запрос или вопрос хозяина с тем же местом отменяет прежний.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub name: &'static str,
+    pub path: Option<PathBuf>,
+}
 
-type Job<V> = Box<dyn FnOnce(&dyn World) -> V + Send>;
+impl Slot {
+    pub const fn new(name: &'static str) -> Self {
+        Slot { name, path: None }
+    }
+
+    pub fn of(name: &'static str, path: &Path) -> Self {
+        Slot {
+            name,
+            path: Some(path.to_owned()),
+        }
+    }
+}
+
+/// Номер запроса у исполнителя и у `World`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct RequestId(pub(super) u64);
+
+/// Место для ответа процесса на отправленный вопрос.
+pub struct Later<V> {
+    id: RequestId,
+    send: Box<dyn FnOnce(V) + Send>,
+}
+
+impl<V> Later<V> {
+    pub fn id(&self) -> RequestId {
+        self.id
+    }
+
+    pub fn send(self, value: V) {
+        (self.send)(value);
+    }
+}
+
+type Work<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
+
+type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
+
+enum Job<V> {
+    /// Ответ - итог работы.
+    Here(Work<V>),
+    /// Работа - отправка, ответ придёт позже.
+    Sent(Asking<V>),
+}
+
+/// Сохранённый ответ и запоминание свежего.
+type Recall<V> = Box<dyn FnOnce(&mut Caches, Lane) -> (Option<V>, Remember<V>)>;
+/// Свежий ответ запомнен; `None` - он совпал с показанным сохранённым.
+type Remember<V> = Box<dyn FnOnce(&mut Caches, V) -> Option<V> + Send>;
 
 pub struct Query<V> {
-    pub lane: Lane,
-    /// Место: повторный запрос хозяина с тем же местом отменяет прежний.
-    pub place: Option<&'static str>,
-    pub run: Job<V>,
+    lane: Lane,
+    slot: Option<Slot>,
+    keep: bool,
+    job: Job<V>,
+    recall: Option<Recall<V>>,
 }
 
 impl<V> Query<V> {
     pub fn new(lane: Lane, run: impl FnOnce(&dyn World) -> V + Send + 'static) -> Self {
+        Self::with(lane, Job::Here(Box::new(run)))
+    }
+
+    /// Вопрос процессу подписки `sub`.
+    pub fn to(sub: &Sub, send: impl FnOnce(&dyn World, Later<V>) + Send + 'static) -> Self {
+        Self::with(sub.lane(), Job::Sent(Box::new(send)))
+    }
+
+    fn with(lane: Lane, job: Job<V>) -> Self {
         Query {
             lane,
-            place: None,
-            run: Box::new(run),
+            slot: None,
+            keep: false,
+            job,
+            recall: None,
         }
     }
 
-    pub fn at(self, place: &'static str) -> Self {
+    pub fn at(self, slot: Slot) -> Self {
         Query {
-            place: Some(place),
+            slot: Some(slot),
+            ..self
+        }
+    }
+
+    /// Окно не закрывается, пока работа не кончилась.
+    pub fn keep(self) -> Self {
+        Query { keep: true, ..self }
+    }
+
+    /// Ответ на `question` о `about` помнит полоса.
+    pub fn about(self, about: About, question: String) -> Self
+    where
+        V: Cached,
+    {
+        let recall: Recall<V> = Box::new(move |caches, lane| {
+            let Some(memory) = V::memory(caches, lane) else {
+                return (None, Box::new(|_, fresh| Some(fresh)));
+            };
+            let version = memory.version(&about);
+            let key = (question, about, version);
+            let known = memory.cache.get(&key);
+            let shown = known.clone();
+            let remember = move |caches: &mut Caches, fresh: V| {
+                if let Some(memory) = V::memory(caches, lane) {
+                    memory.cache.put(key, fresh.clone());
+                }
+
+                (shown.as_ref() != Some(&fresh)).then_some(fresh)
+            };
+
+            (known, Box::new(remember))
+        });
+
+        Query {
+            recall: Some(recall),
             ..self
         }
     }
 }
 
-/// Факт, от которого зависит ответ: версия экземпляра либо поле вида, которое называет
-/// содержимое.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Fact {
-    Version(KeyRef, u64),
-    Revision(PathBuf, u64),
-    OnDisk(PathBuf, DiskStamp),
+/// Что уведомление сменило для отвечающего.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Touch {
+    Nothing,
+    File(PathBuf),
+    All,
 }
 
-impl Fact {
-    /// Версия экземпляра; `None` - он не опубликован.
-    pub fn version<K: Stored>(seen: &Seen, id: &K::Id) -> Option<Fact> {
-        Some(Fact::Version(K::key(id), seen.version::<K>(id)?))
-    }
+/// От чего зависит ответ.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum About {
+    File(PathBuf),
+    Project,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct CacheKey {
-    pub question: String,
-    pub facts: Vec<Fact>,
-}
+type Version = (u64, u64);
+type CacheKey = (String, About, Version);
 
 /// Сколько ответов помнит полоса.
 const LIMIT: usize = 256;
 
 /// Ответы полосы; лишние вытесняются по давности.
-pub struct Cache<V> {
+struct Cache<V> {
     entries: BTreeMap<CacheKey, (V, u64)>,
     tick: u64,
-}
-
-impl<V> Default for Cache<V> {
-    fn default() -> Self {
-        Cache {
-            entries: BTreeMap::new(),
-            tick: 0,
-        }
-    }
 }
 
 impl<V: Clone> Cache<V> {
@@ -133,22 +223,72 @@ impl<V: Clone> Cache<V> {
     }
 }
 
-/// Кэши полос по типу ответа.
-#[derive(Default)]
-pub struct Caches {
-    server: BTreeMap<SubId, Cache<crate::servers::view::ServerReply>>,
+/// Память полосы: ответы и версии того, что отвечающему отправлено.
+pub struct Memory<V> {
+    cache: Cache<V>,
+    all: u64,
+    project: u64,
+    files: BTreeMap<PathBuf, u64>,
 }
 
-/// Ответ, который кэширует полоса.
+impl<V> Default for Memory<V> {
+    fn default() -> Self {
+        Memory {
+            cache: Cache {
+                entries: BTreeMap::new(),
+                tick: 0,
+            },
+            all: 0,
+            project: 0,
+            files: BTreeMap::new(),
+        }
+    }
+}
+
+impl<V> Memory<V> {
+    fn version(&self, about: &About) -> Version {
+        match about {
+            About::File(path) => (self.all, self.files.get(path).copied().unwrap_or(0)),
+            About::Project => (self.all, self.project),
+        }
+    }
+
+    fn touch(&mut self, touch: Touch) {
+        match touch {
+            Touch::Nothing => {}
+            Touch::File(path) => {
+                *self.files.entry(path).or_default() += 1;
+                self.project += 1;
+            }
+            Touch::All => self.all += 1,
+        }
+    }
+}
+
+/// Память полос по типу ответа; у процесса - пока жива его подписка.
+#[derive(Default)]
+pub struct Caches {
+    server: BTreeMap<SubId, Memory<crate::servers::view::ServerReply>>,
+}
+
+impl Caches {
+    fn touch(&mut self, lane: Lane, touch: Touch) {
+        if let Lane::Server(Process(server)) = lane {
+            self.server.entry(server).or_default().touch(touch);
+        }
+    }
+}
+
+/// Ответ, который помнит полоса.
 pub trait Cached: Clone + PartialEq + Send + 'static {
-    /// Кэш полосы `lane`; `None` - эта полоса таких ответов не помнит.
-    fn cache(caches: &mut Caches, lane: Lane) -> Option<&mut Cache<Self>>;
+    /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
 }
 
 impl Cached for crate::servers::view::ServerReply {
-    fn cache(caches: &mut Caches, lane: Lane) -> Option<&mut Cache<Self>> {
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
         match lane {
-            Lane::Server(server) => Some(caches.server.entry(server).or_default()),
+            Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
             _ => None,
         }
     }
@@ -157,79 +297,80 @@ impl Cached for crate::servers::view::ServerReply {
 type ReplyTo<V> = Arc<dyn Fn(Answer<V>) -> Msg + Send + Sync>;
 /// Итог работы на потоке исполнителя: сообщение хозяину.
 type Finish = Box<dyn FnOnce(&mut Caches) -> Option<Msg> + Send>;
-type Run = Job<Finish>;
-/// Отказ хозяину.
-type Lost = Box<dyn FnOnce() -> Option<Msg> + Send>;
+
+enum Done {
+    Answer(Finish),
+    /// Вопрос отправлен, ответ придёт подпиской.
+    Sent,
+}
+
+type Run = Work<Done>;
 /// Сохранённый ответ и работа.
-type Begin = Box<dyn FnOnce(&mut Caches) -> (Option<Msg>, Run)>;
+type Begin = Box<dyn FnOnce(&mut Caches, RequestId, Sender<Arrival>) -> (Option<Msg>, Run)>;
 
 /// Запрос до постановки в полосу.
 pub struct Start {
     lane: Lane,
-    place: Option<&'static str>,
+    slot: Option<Slot>,
+    keep: bool,
     begin: Begin,
-    lost: Lost,
+    /// Отказ хозяину.
+    lost: Box<dyn FnOnce() -> Msg + Send>,
 }
 
 impl Start {
-    pub(super) fn plain<V: Send + 'static>(query: Query<V>, reply: ReplyTo<V>) -> Self {
-        let Query { lane, place, run } = query;
-        let lost = reply.clone();
-        let work: Run = Box::new(move |world| {
-            let value = run(world);
-
-            Box::new(move |_| Some(reply(Answer::Fresh(value))))
-        });
-
-        Start {
+    pub(super) fn new<V: Send + 'static>(query: Query<V>, reply: ReplyTo<V>) -> Self {
+        let Query {
             lane,
-            place,
-            begin: Box::new(move |_| (None, work)),
-            lost: Box::new(move || Some(lost(Answer::Failed))),
-        }
-    }
-
-    pub(super) fn cached<V: Cached>(query: Query<V>, key: CacheKey, reply: ReplyTo<V>) -> Self {
-        let Query { lane, place, run } = query;
+            slot,
+            keep,
+            job,
+            recall,
+        } = query;
         let lost = reply.clone();
-        let begin = move |caches: &mut Caches| {
-            let known = V::cache(caches, lane).and_then(|cache| cache.get(&key));
-            let first = known.clone().map(|value| reply(Answer::Cached(value)));
-            let work: Run = Box::new(move |world| {
-                let fresh = run(world);
-
+        let begin: Begin = Box::new(move |caches, id, sender| {
+            let (known, remember) = recall
+                .map(|recall| recall(caches, lane))
+                .map_or((None, None), |(known, remember)| (known, Some(remember)));
+            let first = known.map(|value| reply(Answer::Cached(value)));
+            let finish = move |value: V| -> Finish {
                 Box::new(move |caches| {
-                    if let Some(cache) = V::cache(caches, lane) {
-                        cache.put(key, fresh.clone());
-                    }
+                    let fresh = match remember {
+                        Some(remember) => remember(caches, value)?,
+                        None => value,
+                    };
 
-                    (known.as_ref() != Some(&fresh)).then(|| reply(Answer::Fresh(fresh)))
+                    Some(reply(Answer::Fresh(fresh)))
                 })
-            });
+            };
+            let run: Run = match job {
+                Job::Here(job) => Box::new(move |world| Done::Answer(finish(job(world)))),
+                Job::Sent(send) => Box::new(move |world| {
+                    let answer = move |value| {
+                        // Исполнителя нет: слушать некому.
+                        let _ = sender.send(Arrival::Reply(id, finish(value)));
+                    };
+                    send(
+                        world,
+                        Later {
+                            id,
+                            send: Box::new(answer),
+                        },
+                    );
 
-            (first, work)
-        };
+                    Done::Sent
+                }),
+            };
 
-        Start {
-            lane,
-            place,
-            begin: Box::new(begin),
-            lost: Box::new(move || Some(lost(Answer::Failed))),
-        }
-    }
-
-    pub(super) fn tell(lane: Lane, run: impl FnOnce(&dyn World) + Send + 'static) -> Self {
-        let work: Run = Box::new(move |world| {
-            run(world);
-
-            Box::new(|_| None)
+            (first, run)
         });
 
         Start {
             lane,
-            place: None,
-            begin: Box::new(move |_| (None, work)),
-            lost: Box::new(|| None),
+            slot,
+            keep,
+            begin,
+            lost: Box::new(move || lost(Answer::Failed)),
         }
     }
 }
@@ -269,8 +410,13 @@ impl<T> Feed<T> {
     }
 }
 
-/// Значение подписки `SubId`: сообщение хозяину.
-pub(super) type Arrival = (SubId, Msg);
+/// Пришедшее от `World` само.
+pub(super) enum Arrival {
+    /// Значение подписки: сообщение хозяину.
+    Item(SubId, Msg),
+    /// Ответ на отправленный вопрос.
+    Reply(RequestId, Finish),
+}
 
 /// Подписка: живёт, пока живо значение.
 #[derive(Debug)]
@@ -292,6 +438,10 @@ impl Sub {
         self.id
     }
 
+    pub(super) fn lane(&self) -> Lane {
+        Lane::Server(Process(self.id))
+    }
+
     pub(super) fn open<S: Stream>(
         number: u64,
         stream: S,
@@ -302,7 +452,7 @@ impl Sub {
         let open = move |world: &dyn World, sender: Sender<Arrival>| {
             let send = Arc::new(move |it| {
                 // Исполнителя нет: слушать некому.
-                let _ = sender.send((id, item(it)));
+                let _ = sender.send(Arrival::Item(id, item(it)));
             });
             stream.open(world, Feed { id, send });
         };
@@ -318,36 +468,79 @@ impl Sub {
     }
 }
 
-pub(super) enum WorkOp {
-    Start { id: u64, owner: Part, start: Start },
-    Cancel { owner: Part, place: &'static str },
-    Open { owner: Part, open: Opening },
+/// Вопрос службе: кто спросил и с каким местом, кто отвечает, отказ спросившему.
+pub(super) struct Asked {
+    pub(super) owner: Part,
+    pub(super) service: Part,
+    pub(super) slot: Slot,
+    pub(super) gone: Msg,
 }
 
-struct Work {
+pub(super) enum WorkOp {
+    Start {
+        id: RequestId,
+        owner: Part,
+        start: Start,
+    },
+    Tell {
+        lane: Lane,
+        touch: Touch,
+        run: Work<()>,
+    },
+    Ask {
+        id: AskId,
+        asked: Asked,
+    },
+    /// Вопрос, который ждёт у службы, - работой от имени спросившего.
+    Relay {
+        ask: AskId,
+        start: Start,
+    },
+    Cancel {
+        owner: Part,
+        slot: Slot,
+    },
+    Open(Opening),
+}
+
+struct Request {
     owner: Part,
     lane: Lane,
-    place: Option<&'static str>,
-    lost: Lost,
+    slot: Option<Slot>,
+    lost: Box<dyn FnOnce() -> Msg + Send>,
+    /// Вопрос ушёл процессу.
+    sent: bool,
 }
 
+struct Item {
+    /// Запрос; `None` - уведомление.
+    id: Option<RequestId>,
+    keep: bool,
+    run: Run,
+}
+
+#[derive(Default)]
 struct Queue {
-    waiting: VecDeque<(u64, Run)>,
+    waiting: VecDeque<Item>,
     running: usize,
+    /// Сколько из идущих держат окно.
+    kept: usize,
 }
 
 /// Работа, взятая из полосы.
 pub struct Taken {
-    id: u64,
+    id: Option<RequestId>,
     lane: Lane,
+    keep: bool,
     run: Run,
 }
 
-/// Итог взятой работы; `None` - она упала.
+/// Конец взятой работы; `None` в `done` - она упала.
 pub struct Finished {
-    id: u64,
+    id: Option<RequestId>,
     lane: Lane,
-    finish: Option<Finish>,
+    keep: bool,
+    done: Option<Done>,
 }
 
 impl Taken {
@@ -357,19 +550,30 @@ impl Taken {
 
     /// Исполняет работу; на любом потоке.
     pub fn run(self, world: &dyn World) -> Finished {
-        let (id, lane, run) = (self.id, self.lane, self.run);
+        let Taken {
+            id,
+            lane,
+            keep,
+            run,
+        } = self;
         let run = std::panic::AssertUnwindSafe(|| run(world));
-        let finish = std::panic::catch_unwind(run).ok();
+        let done = std::panic::catch_unwind(run).ok();
 
-        Finished { id, lane, finish }
+        Finished {
+            id,
+            lane,
+            keep,
+            done,
+        }
     }
 }
 
-/// Учёт работ по хозяину.
+/// Учёт работ, вопросов и подписок по хозяину.
 pub(super) struct Works {
-    table: BTreeMap<u64, Work>,
+    table: BTreeMap<RequestId, Request>,
+    asks: BTreeMap<AskId, Asked>,
     lanes: BTreeMap<Lane, Queue>,
-    subs: BTreeMap<SubId, (Part, Weak<()>)>,
+    subs: BTreeMap<SubId, Weak<()>>,
     caches: Caches,
     arrivals: Sender<Arrival>,
 }
@@ -378,6 +582,7 @@ impl Works {
     pub(super) fn new(arrivals: Sender<Arrival>) -> Self {
         Works {
             table: BTreeMap::new(),
+            asks: BTreeMap::new(),
             lanes: BTreeMap::new(),
             subs: BTreeMap::new(),
             caches: Caches::default(),
@@ -385,94 +590,164 @@ impl Works {
         }
     }
 
-    /// Ставит работу; ответ, который готов сразу.
-    pub(super) fn apply(&mut self, op: WorkOp, world: &dyn World) -> Option<Msg> {
+    /// Исполняет заказанное; что из него сразу следует - в `steps`.
+    pub(super) fn apply(&mut self, op: WorkOp, world: &dyn World, steps: &mut Vec<Step>) {
         match op {
-            WorkOp::Cancel { owner, place } => {
-                self.drop_works(|work| work.owner == owner && work.place == Some(place));
-
-                None
-            }
-            WorkOp::Open { owner, open } => {
-                self.subs.insert(open.id, (owner, open.alive));
-                (open.open)(world, self.arrivals.clone());
-
-                None
-            }
-            WorkOp::Start { id, owner, start } => {
-                let Start {
-                    lane,
-                    place,
-                    begin,
-                    lost,
-                } = start;
-                if place.is_some() {
-                    self.drop_works(|work| work.owner == owner && work.place == place);
+            WorkOp::Start { id, owner, start } => self.begin(id, owner, start, world, steps),
+            WorkOp::Tell { lane, touch, run } => {
+                if !self.open(lane) {
+                    return;
                 }
-                if matches!(lane, Lane::Server(server) if !self.subs.contains_key(&server)) {
-                    return lost();
-                }
-                let (first, run) = begin(&mut self.caches);
-                self.table.insert(
-                    id,
-                    Work {
-                        owner,
-                        lane,
-                        place,
-                        lost,
-                    },
-                );
-                let queue = self.lanes.entry(lane).or_insert_with(|| Queue {
-                    waiting: VecDeque::new(),
-                    running: 0,
+                self.caches.touch(lane, touch);
+                let run = Box::new(move |world: &dyn World| {
+                    run(world);
+
+                    Done::Sent
                 });
-                queue.waiting.push_back((id, run));
-
-                first
+                self.lanes.entry(lane).or_default().waiting.push_back(Item {
+                    id: None,
+                    keep: false,
+                    run,
+                });
+            }
+            WorkOp::Ask { id, asked } => {
+                self.vacate(asked.owner, &asked.slot, world, steps);
+                self.asks.insert(id, asked);
+            }
+            WorkOp::Relay { ask, mut start } => {
+                if let Some(asked) = self.asks.remove(&ask) {
+                    start.slot = Some(asked.slot);
+                    self.begin(RequestId(ask.0), asked.owner, start, world, steps);
+                }
+            }
+            WorkOp::Cancel { owner, slot } => self.vacate(owner, &slot, world, steps),
+            WorkOp::Open(open) => {
+                if open.alive.strong_count() > 0 {
+                    self.subs.insert(open.id, open.alive);
+                    (open.open)(world, self.arrivals.clone());
+                }
             }
         }
     }
 
-    fn drop_works(&mut self, dropped: impl Fn(&Work) -> bool) {
-        self.table.retain(|_, work| !dropped(work));
+    /// Принимает ли полоса работу.
+    fn open(&self, lane: Lane) -> bool {
+        match lane {
+            Lane::Server(Process(server)) => self.subs.contains_key(&server),
+            _ => true,
+        }
+    }
+
+    fn begin(
+        &mut self,
+        id: RequestId,
+        owner: Part,
+        start: Start,
+        world: &dyn World,
+        steps: &mut Vec<Step>,
+    ) {
+        let Start {
+            lane,
+            slot,
+            keep,
+            begin,
+            lost,
+        } = start;
+        if let Some(slot) = &slot {
+            self.vacate(owner, slot, world, steps);
+        }
+        if !self.open(lane) {
+            return steps.push(Step::Msg(lost()));
+        }
+        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone());
+        steps.extend(first.map(|msg| Step::Ready { id, msg }));
+        let request = Request {
+            owner,
+            lane,
+            slot,
+            lost,
+            sent: false,
+        };
+        self.table.insert(id, request);
+        self.lanes.entry(lane).or_default().waiting.push_back(Item {
+            id: Some(id),
+            keep,
+            run,
+        });
+    }
+
+    /// Освобождает место: запрос и вопрос, которые его держат, сняты.
+    fn vacate(&mut self, owner: Part, slot: &Slot, world: &dyn World, steps: &mut Vec<Step>) {
+        self.drop_requests(
+            |it| it.owner == owner && it.slot.as_ref() == Some(slot),
+            world,
+        );
+        let closed = self
+            .asks
+            .extract_if(.., |_, it| it.owner == owner && it.slot == *slot);
+        steps.extend(closed.filter_map(|(id, it)| withdrawn(it.service, id).map(Step::Msg)));
+    }
+
+    fn drop_requests(&mut self, dropped: impl Fn(&Request) -> bool, world: &dyn World) {
+        for (id, request) in self.table.extract_if(.., |_, it| dropped(it)) {
+            if let Lane::Server(Process(server)) = request.lane
+                && request.sent
+            {
+                world.withdraw(server, id);
+            }
+        }
         let table = &self.table;
         for queue in self.lanes.values_mut() {
-            queue.waiting.retain(|(id, _)| table.contains_key(id));
+            queue
+                .waiting
+                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id)));
         }
     }
 
-    /// Хозяин сброшен: его работ нет.
-    pub(super) fn forget(&mut self, owner: Part) {
-        self.drop_works(|work| work.owner == owner);
+    /// Хозяин сброшен: его запросы и вопросы сняты, вопросам к нему - `Gone`.
+    pub(super) fn forget(&mut self, part: Part, world: &dyn World) -> Vec<Step> {
+        self.drop_requests(|it| it.owner == part, world);
+        let closed = self
+            .asks
+            .extract_if(.., |_, it| it.owner == part || it.service == part);
+
+        closed
+            .filter_map(|(id, it)| match it.owner == part {
+                true => withdrawn(it.service, id),
+                false => Some(it.gone),
+            })
+            .map(Step::Msg)
+            .collect()
     }
 
-    /// Кончает подписки, чьё значение хозяин уронил; отказы запросам в их полосы.
-    pub(super) fn end_dropped(&mut self, world: &dyn World) -> Vec<Msg> {
-        let dead = |(_, alive): &(Part, Weak<()>)| alive.strong_count() == 0;
-        let ended: Vec<SubId> = self
+    /// Кончает подписки, чьё значение хозяин уронил; запросам в их полосы - отказ.
+    pub(super) fn end_dropped(&mut self, world: &dyn World, steps: &mut Vec<Step>) {
+        let ended = self
             .subs
-            .iter()
-            .filter(|(_, sub)| dead(sub))
-            .map(|(id, _)| *id)
-            .collect();
-        let mut lost = Vec::new();
-        for id in ended {
-            self.subs.remove(&id);
-            self.lanes.remove(&Lane::Server(id));
+            .extract_if(.., |_, alive| alive.strong_count() == 0);
+        for (id, _) in ended.collect::<Vec<_>>() {
+            let lane = Lane::Server(Process(id));
+            self.lanes.remove(&lane);
             self.caches.server.remove(&id);
             world.stop(id);
-            let gone = self
-                .table
-                .extract_if(.., |_, work| work.lane == Lane::Server(id));
-            lost.extend(gone.filter_map(|(_, work)| (work.lost)()));
+            let gone = self.table.extract_if(.., |_, it| it.lane == lane);
+            steps.extend(gone.map(|(_, it)| Step::Msg((it.lost)())));
         }
-
-        lost
     }
 
-    /// Жива ли подписка: значение, посланное до её конца, не доставляется.
-    pub(super) fn subscribed(&self, id: SubId) -> bool {
-        self.subs.contains_key(&id)
+    /// Ждёт ли вопрос ответа.
+    pub(super) fn asking(&self, id: AskId) -> bool {
+        self.asks.contains_key(&id)
+    }
+
+    /// Последний ответ дан; `false` - вопрос уже снят.
+    pub(super) fn answered(&mut self, id: AskId) -> bool {
+        self.asks.remove(&id).is_some()
+    }
+
+    /// Не отменён ли запрос.
+    pub(super) fn wanted(&self, id: RequestId) -> bool {
+        self.table.contains_key(&id)
     }
 
     /// Следующие работы полос в пределах их параллельности.
@@ -480,25 +755,70 @@ impl Works {
         let mut taken = Vec::new();
         for (&lane, queue) in &mut self.lanes {
             while queue.running < lane.limit()
-                && let Some((id, run)) = queue.waiting.pop_front()
+                && let Some(Item { id, keep, run }) = queue.waiting.pop_front()
             {
                 queue.running += 1;
-                taken.push(Taken { id, lane, run });
+                queue.kept += usize::from(keep);
+                taken.push(Taken {
+                    id,
+                    lane,
+                    keep,
+                    run,
+                });
             }
         }
 
         taken
     }
 
-    /// Итог работы: сообщение хозяину; отменённой - ничего.
-    pub(super) fn finished(&mut self, done: Finished) -> Option<Msg> {
+    /// Есть ли работы, до конца которых окно не закрывается.
+    pub(super) fn keeping(&self) -> bool {
+        let keeps = |queue: &Queue| queue.kept > 0 || queue.waiting.iter().any(|it| it.keep);
+
+        self.lanes.values().any(keeps)
+    }
+
+    /// Конец работы: сообщение хозяину; у отменённой и у отправки - ничего.
+    pub(super) fn finished(&mut self, done: Finished, world: &dyn World) -> Option<Msg> {
         if let Some(queue) = self.lanes.get_mut(&done.lane) {
             queue.running -= 1;
+            queue.kept -= usize::from(done.keep);
         }
-        let work = self.table.remove(&done.id)?;
-        match done.finish {
-            Some(finish) => finish(&mut self.caches),
-            None => (work.lost)(),
+        let id = done.id?;
+        match done.done {
+            Some(Done::Answer(finish)) => {
+                self.table.remove(&id)?;
+
+                finish(&mut self.caches)
+            }
+            Some(Done::Sent) => {
+                match (self.table.get_mut(&id), done.lane) {
+                    (Some(request), _) => request.sent = true,
+                    (None, Lane::Server(Process(server))) => world.withdraw(server, id),
+                    (None, _) => {}
+                }
+
+                None
+            }
+            None => Some((self.table.remove(&id)?.lost)()),
         }
+    }
+
+    /// Пришедшее само: сообщение хозяину; от конченой подписки и отменённому вопросу - ничего.
+    pub(super) fn arrived(&mut self, arrival: Arrival) -> Option<Msg> {
+        match arrival {
+            Arrival::Item(id, msg) => self.subs.contains_key(&id).then_some(msg),
+            Arrival::Reply(id, finish) => {
+                self.table.remove(&id)?;
+
+                finish(&mut self.caches)
+            }
+        }
+    }
+
+    /// Открытые подписки.
+    #[cfg(test)]
+    pub(super) fn subs(&self) -> Vec<SubId> {
+        self.subs.keys().copied().collect()
     }
 }

@@ -2,16 +2,18 @@ use std::path::PathBuf;
 
 #[derive(Debug)]
 pub enum PanesMsg {
-    /// Показать файл; вкладки нет - открыть в левой или правой панели.
-    Open {
+    /// Вкладка только что открытого текста - в левой или правой (`aside`) панели.
+    Put {
         path: PathBuf,
-        right: bool,
+        aside: bool,
+        show: bool,
     },
-    Close(PathBuf),
+    /// Показать вкладку, где бы она ни стояла.
+    Show(PathBuf),
+    /// Закрыть показанную вкладку.
+    CloseShown,
     /// Клавиши - левой или правой панели.
-    Side {
-        right: bool,
-    },
+    Side { right: bool },
     /// Следующая вкладка активной панели.
     Next,
 }

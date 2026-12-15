@@ -1,4 +1,9 @@
-use crate::exec::{AskId, Asker, view::Origin};
+use std::path::PathBuf;
+
+use crate::exec::{
+    AskId, Asker,
+    view::{AreaRef, Origin},
+};
 
 /// Вопрос с вариантами.
 #[derive(Clone, Debug)]
@@ -16,6 +21,11 @@ pub enum PopupMsg {
     Ask(Question, Asker<super::Popup>),
     /// Вопрос снят спросившим.
     Withdrawn(AskId),
-    /// Открыть меню.
-    Menu(Origin),
+    /// Открыть меню у области `at`: её действия в нём и выполняются.
+    Menu {
+        origin: Origin,
+        at: AreaRef,
+        /// Место текста, под которым стоит меню.
+        anchor: Option<(PathBuf, (usize, usize))>,
+    },
 }

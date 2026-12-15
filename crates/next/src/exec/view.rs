@@ -1,6 +1,9 @@
 //! Ключи исполнителя и семейства многих публикующих: области, места, стоящие вопросы.
 
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use super::{
     Part,
@@ -57,6 +60,8 @@ pub enum AreaId {
     Editor,
     Text(PathBuf),
     Prompt,
+    /// Окошко предпросмотра файла.
+    Preview,
     Modal,
     Menu,
     /// Окошко стоящего вопроса.
@@ -85,6 +90,12 @@ impl Owned for AreaRef {
 /// Корень дерева областей: окно.
 pub const ROOT: AreaRef = AreaRef {
     part: Part::Layout,
+    area: AreaId::Root,
+};
+
+/// Наименьшая по порядку: с неё начинается перебор мест области.
+pub(super) const FIRST: AreaRef = AreaRef {
+    part: Part::ALL[0],
     area: AreaId::Root,
 };
 
@@ -126,7 +137,6 @@ pub struct Origin {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaView {
-    pub parent: Option<AreaRef>,
     pub kind: AreaKind,
     pub origin: Option<Origin>,
     pub keys: Option<Keys>,
@@ -138,10 +148,9 @@ pub struct AreaView {
 }
 
 impl AreaView {
-    /// Область `kind` внутри `parent` без клавиш.
-    pub fn plain(parent: AreaRef, kind: AreaKind) -> Self {
+    /// Область `kind` без клавиш.
+    pub fn plain(kind: AreaKind) -> Self {
         AreaView {
-            parent: Some(parent),
             kind,
             origin: None,
             keys: None,
@@ -160,18 +169,84 @@ impl Key for Area {
     type Value = AreaView;
 }
 
-/// Место области, которое дал родитель; корень и оверлеи кладут место сами.
+/// Доезд: убывающая добавка к месту.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Glide {
+    pub shift: f64,
+    pub start: Instant,
+}
+
+impl Glide {
+    const SPAN: Duration = Duration::from_millis(160);
+
+    pub fn end(&self) -> Instant {
+        self.start + Self::SPAN
+    }
+
+    /// Добавка в `now`; после конца - ноль.
+    pub fn left(&self, now: Instant) -> f64 {
+        let part = now.saturating_duration_since(self.start).as_secs_f64();
+        let left = 1.0 - (part / Self::SPAN.as_secs_f64()).min(1.0);
+
+        self.shift * left * left
+    }
+}
+
+/// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PlaceId {
+    pub area: AreaRef,
+    pub by: AreaRef,
+}
+
+impl PlaceId {
+    /// Область ставит себя сама.
+    pub fn own(area: AreaRef) -> Self {
+        let by = area.clone();
+
+        PlaceId { area, by }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlaceView {
+    pub rect: Rect,
+    /// Место поверх остальных мест той же области.
+    pub over: bool,
+    /// Едет вместе с текстом, в точках по вертикали.
+    pub slide: Option<Glide>,
+}
+
+impl PlaceView {
+    /// Прямоугольник в `now`.
+    pub fn at(&self, now: Instant) -> Rect {
+        let y = self.rect.y + self.slide.map_or(0.0, |slide| slide.left(now));
+
+        Rect { y, ..self.rect }
+    }
+}
+
+impl From<Rect> for PlaceView {
+    fn from(rect: Rect) -> Self {
+        PlaceView {
+            rect,
+            ..Self::default()
+        }
+    }
+}
+
+/// Место области.
 pub struct Place;
 
 impl Key for Place {
     type Pub = Many;
-    type Id = (Part, AreaRef);
-    type Value = Rect;
+    type Id = PlaceId;
+    type Value = PlaceView;
 }
 
-impl Owned for (Part, AreaRef) {
+impl Owned for PlaceId {
     fn part(&self) -> Part {
-        self.0
+        self.by.part
     }
 }
 

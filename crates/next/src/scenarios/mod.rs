@@ -4,5 +4,5 @@ mod cost;
 mod focus;
 mod harness;
 mod hover;
-mod panics;
+pub mod probes;
 mod typing;

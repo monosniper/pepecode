@@ -7,23 +7,31 @@ use std::{path::PathBuf, time::Instant};
 
 use crate::{
     exec::{
-        Component, Cx, Display, Event, Family, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Place, ROOT, Rect},
-        work::Answer,
+        Component, Cx, Display, Event, Family, KeyRef, Part, Reader, Reply, Seen, Tracked, View,
+        feeds,
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
+        work::{Answer, Slot},
     },
     follow,
-    panes::text_area,
-    servers,
+    servers::{
+        Servers,
+        msg::{Kind, Question},
+    },
     texts::{
         msg::TextsEvent,
-        view::{Journal, Text, Viewport},
+        view::{Journal, Text, Viewport, beneath},
     },
 };
 use msg::{HintsMsg, Word};
 use view::{Hover, HoverView};
 
 /// Место вопроса о слове.
-const ASKED: &str = "слово под указателем";
+const ASKED: Slot = Slot::new("слово под указателем");
+
+const TIP: AreaRef = AreaRef {
+    part: Part::Hints,
+    area: AreaId::Tip,
+};
 
 #[derive(Default)]
 pub struct Hints {
@@ -34,13 +42,22 @@ pub struct Hints {
 
 struct Tip {
     view: HoverView,
+    /// Ревизия текста и версия видимого, при которых подсказка показана.
+    shown: (Option<u64>, Option<u64>),
+}
+
+/// Нынешние ревизия текста и версия видимого файла `path`.
+fn current(path: &PathBuf, cx: &Cx<Hints>) -> (Option<u64>, Option<u64>) {
+    let revision = cx.see::<Text>(path).map(|text| text.revision());
+
+    (revision, cx.seen().version::<Viewport>(path))
 }
 
 feeds! { Hints {
     tip: Tip[id: ()] => {
         Hover(id),
-        Area(AreaRef { part: Part::Hints, area: AreaId::Tip }),
-        Place((Part::Hints, AreaRef { part: Part::Hints, area: AreaId::Tip })),
+        Area(TIP),
+        Place(PlaceId { area: TIP, by: TIP }),
     }
 } }
 
@@ -52,34 +69,20 @@ impl View<Hover> for Tip {
 
 impl View<Area> for Tip {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(ROOT, AreaKind::Tip)
+        AreaView::plain(AreaKind::Tip)
     }
 }
 
 impl View<Place> for Tip {
-    /// Под словом, пока оно видно.
-    fn view(&self, (): &(), seen: &mut Reader) -> Rect {
-        let path = &self.view.path;
-        let area = seen.see::<Place>(&(EDITOR.part, text_area(path.clone())));
-        let row = seen
-            .see::<Viewport>(path)
-            .and_then(|it| Some((it, it.find(self.view.at)?)));
-        let Some((area, (viewport, (row, column)))) = area.zip(row) else {
-            return Rect::default();
+    /// Под словом, пока оно видно. Прокрутка подсказку снимает: с текстом она не едет.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let Some((at, _)) = beneath(&self.view.path, self.view.at, seen) else {
+            return PlaceView::default();
         };
         let fonts = seen.fonts();
-        let (x, y) = (
-            column as f64 - viewport.left,
-            row as f64 + 1.0 - viewport.top.fract(),
-        );
         let width = self.view.text.chars().count() as f64 * fonts.cell;
 
-        Rect::new(
-            area.x + x * fonts.cell,
-            area.y + y * fonts.line,
-            width,
-            fonts.line,
-        )
+        Rect::new(at.x, at.y, width, fonts.line).into()
     }
 }
 
@@ -101,16 +104,19 @@ impl Hints {
         if word == self.word {
             return;
         }
-        self.clear(cx);
-        self.word.clone_from(&word);
         let Some(word) = word else {
-            return;
+            return self.clear(cx);
         };
-        let at = (word.line, word.column);
-        if let Some((query, key)) = servers::view::hover(&cx.seen(), &word.path, at) {
-            let reply = move |answer| HintsMsg::Answered(word.clone(), answer);
-            cx.query_cached(query.at(ASKED), key, reply);
-        }
+        self.tip.remove(&(), cx);
+        self.word = Some(word.clone());
+        let question = Question {
+            path: word.path.clone(),
+            revision: word.revision,
+            kind: Kind::Hover((word.line, word.column)),
+        };
+        cx.ask::<Servers>(question, ASKED, move |answer| {
+            HintsMsg::Answered(word.clone(), answer)
+        });
     }
 
     fn clear(&mut self, cx: &mut Cx<Self>) {
@@ -128,7 +134,10 @@ impl Component for Hints {
 
     /// Ответ о слове; текст с вопроса сменился - место сдвинуто по журналу.
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
-        let HintsMsg::Answered(word, Answer::Cached(reply) | Answer::Fresh(reply)) = msg else {
+        let HintsMsg::Answered(word, Reply::Answered(answer)) = msg else {
+            return;
+        };
+        let (Answer::Cached(reply) | Answer::Fresh(reply)) = answer else {
             return;
         };
         let moves = cx
@@ -142,7 +151,8 @@ impl Component for Hints {
                     at,
                     text,
                 };
-                self.tip.insert((), Tip { view }, cx);
+                let shown = current(&view.path, cx);
+                self.tip.insert((), Tip { view, shown }, cx);
             }
             None => _ = self.tip.remove(&(), cx),
         }
@@ -160,20 +170,20 @@ impl Component for Hints {
         let (KeyRef::Text(path) | KeyRef::Viewport(path)) = key else {
             return;
         };
-        let closed = cx.see::<Text>(path).is_none();
-        if closed && self.word.as_ref().is_some_and(|word| word.path == *path) {
+        let now = current(path, cx);
+        if now.0.is_none() && self.word.as_ref().is_some_and(|word| word.path == *path) {
             self.clear(cx);
         }
-        if self.tip.get(&()).is_some_and(|tip| tip.view.path == *path) {
+        let stale = |tip: &Tip| tip.view.path == *path && tip.shown != now;
+        if self.tip.get(&()).is_some_and(stale) {
             self.tip.remove(&(), cx);
             self.word = None;
         }
     }
 
-    fn paint(&self, _: &AreaId, _: Instant, seen: &Seen, out: &mut Display) {
-        let area = AreaRef::new(Part::Hints, AreaId::Tip);
-        if let Some((place, tip)) = seen.place(&area).zip(self.tip.get(&())) {
-            out.push((*place, tip.view.text.clone()));
+    fn paint(&self, _: &AreaId, rect: Rect, _: Instant, _: &Seen, out: &mut Display) {
+        if let Some(tip) = self.tip.get(&()) {
+            out.push((rect, tip.view.text.clone()));
         }
     }
 

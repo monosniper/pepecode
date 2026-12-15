@@ -22,9 +22,15 @@ pub enum Act {
     Undo,
     Redo,
     Save,
-    /// Меню у места в тексте.
+    /// Курсор на следующее вхождение выделенного.
+    SelectNext,
+    /// Меню исправлений у курсора.
+    Fixes,
+    /// Меню текста.
     TextMenu,
     Find,
+    FindNext,
+    FindPrev,
     OpenFile,
     PanelLeft,
     PanelRight,
@@ -116,10 +122,11 @@ pub enum Input {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum KeyName {
     Letter(char),
     Digit(u8),
+    #[default]
     Enter,
     Tab,
     Esc,
@@ -129,11 +136,13 @@ pub enum KeyName {
     Up,
     Down,
     PageDown,
+    F(u8),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stroke {
     pub ctrl: bool,
+    pub alt: bool,
     pub shift: bool,
     pub key: KeyName,
 }
@@ -144,6 +153,7 @@ pub enum Context {
     Menu,
     Question,
     Prompt,
+    Tree,
     Editor,
     Global,
 }
@@ -153,7 +163,7 @@ impl Context {
     fn parent(self, stroke: Stroke) -> Option<Context> {
         match self {
             Context::Question if stroke.ctrl => Some(Context::Editor),
-            Context::Prompt | Context::Editor => Some(Context::Global),
+            Context::Prompt | Context::Tree | Context::Editor => Some(Context::Global),
             Context::Modal | Context::Menu | Context::Question | Context::Global => None,
         }
     }
@@ -164,12 +174,24 @@ impl Context {
             Context::Modal => 0,
             Context::Menu => 1,
             Context::Question => 2,
-            Context::Prompt | Context::Editor | Context::Global => 3,
+            Context::Prompt | Context::Tree | Context::Editor | Context::Global => 3,
         }
     }
 
     fn bound(self, stroke: Stroke) -> Option<Act> {
-        let Stroke { ctrl, shift, key } = stroke;
+        let Stroke {
+            ctrl,
+            alt,
+            shift,
+            key,
+        } = stroke;
+        if alt {
+            return match (self, key) {
+                (Context::Editor, KeyName::Letter('j')) => Some(Act::SelectNext),
+                (Context::Editor, KeyName::Enter) => Some(Act::Fixes),
+                _ => None,
+            };
+        }
         Some(match (self, ctrl, shift, key) {
             (Context::Modal | Context::Menu | Context::Question, false, _, key) => match key {
                 KeyName::Esc => Act::Cancel,
@@ -179,9 +201,13 @@ impl Context {
                 _ => return None,
             },
             (Context::Prompt, false, _, KeyName::Esc) => Act::Cancel,
+            (Context::Prompt, false, _, KeyName::Enter) => Act::Enter,
             (Context::Prompt, false, _, KeyName::Backspace) => Act::Backspace,
+            (Context::Prompt | Context::Editor, false, false, KeyName::F(3)) => Act::FindNext,
+            (Context::Prompt | Context::Editor, false, true, KeyName::F(3)) => Act::FindPrev,
             (Context::Prompt, true, false, KeyName::Letter('f')) => Act::Find,
             (Context::Editor, false, _, key) => match key {
+                KeyName::Esc => Act::Cancel,
                 KeyName::Enter => Act::Enter,
                 KeyName::Backspace => Act::Backspace,
                 KeyName::Left => Act::Left,
@@ -209,8 +235,8 @@ impl Context {
     }
 }
 
-/// Дом глобального действия: сообщение его владельцу.
-fn home(act: Act, source: Source) -> Option<Msg> {
+/// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло.
+fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
     use crate::{
         guard::msg::GuardMsg, panes::msg::PanesMsg, popup::msg::PopupMsg, search::msg::SearchMsg,
     };
@@ -218,13 +244,21 @@ fn home(act: Act, source: Source) -> Option<Msg> {
 
     Some(match act {
         Act::Quit => GuardMsg::Quit.into(),
-        Act::CloseTab => GuardMsg::CloseShown.into(),
+        Act::CloseTab => PanesMsg::CloseShown.into(),
+        Act::Cancel => SearchMsg::Cancel.into(),
+        Act::FindNext => SearchMsg::Step { back: false }.into(),
+        Act::FindPrev => SearchMsg::Step { back: true }.into(),
         Act::Find => SearchMsg::Find(origin).into(),
         Act::OpenFile => SearchMsg::File(origin).into(),
         Act::PanelLeft => PanesMsg::Side { right: false }.into(),
         Act::PanelRight => PanesMsg::Side { right: true }.into(),
         Act::NextTab => PanesMsg::Next.into(),
-        Act::MainMenu | Act::TextMenu => PopupMsg::Menu(origin).into(),
+        Act::MainMenu | Act::TextMenu => PopupMsg::Menu {
+            origin,
+            at,
+            anchor: None,
+        }
+        .into(),
         _ => return None,
     })
 }
@@ -254,6 +288,11 @@ impl Pointing {
     }
 }
 
+/// Кто дал области место; у корня и оверлея - никто.
+fn parent<'a>(seen: &Seen<'a>, area: &AreaRef) -> Option<&'a AreaRef> {
+    seen.place(area).map(|(by, _)| by).filter(|by| *by != area)
+}
+
 /// Звенья цепочки клавиш сверху вниз: оверлеи, лист фокуса, его предки.
 fn chain<'a>(seen: &Seen<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     let Some(stack) = seen.see::<Stack>(&()) else {
@@ -267,7 +306,7 @@ fn chain<'a>(seen: &Seen<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     let mut next = Some(&stack.focus);
     while let Some((area, view)) = next.and_then(view) {
         links.push((area, view));
-        next = view.parent.as_ref();
+        next = parent(seen, area);
     }
 
     links
@@ -277,6 +316,9 @@ fn chain<'a>(seen: &Seen<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
 impl Exec {
     /// Нажатие клавиши; `text` - что она набирает.
     pub fn key(&mut self, stroke: Stroke, text: Option<&str>) {
+        if !self.takes_input() {
+            return;
+        }
         self.begin();
         self.acted();
         self.press_key(stroke, text);
@@ -285,6 +327,9 @@ impl Exec {
 
     /// Кнопка мыши в точке `at`.
     pub fn press(&mut self, at: Point, button: Button) {
+        if !self.takes_input() {
+            return;
+        }
         self.begin();
         self.pointing.at = Some(at);
         self.acted();
@@ -293,6 +338,9 @@ impl Exec {
     }
 
     pub fn pointer(&mut self, at: Point) {
+        if !self.takes_input() {
+            return;
+        }
         self.begin();
         self.pointing.at = Some(at);
         self.hover();
@@ -303,6 +351,9 @@ impl Exec {
     }
 
     pub fn wheel(&mut self, at: Point, lines: f64) {
+        if !self.takes_input() {
+            return;
+        }
         self.begin();
         self.pointing.at = Some(at);
         self.acted();
@@ -314,8 +365,11 @@ impl Exec {
 
     /// Окно закрывают: ввод рамки, модальность его не держит.
     pub fn close_requested(&mut self) {
+        if !self.takes_input() {
+            return;
+        }
         self.begin();
-        self.push_home(Act::Quit, Source::CloseButton);
+        self.push_home(Act::Quit, Source::CloseButton, self.leaf());
         self.finish();
     }
 
@@ -324,17 +378,26 @@ impl Exec {
         self.run();
     }
 
-    fn push_home(&mut self, act: Act, source: Source) {
-        if let Some(msg) = home(act, source) {
+    fn push_home(&mut self, act: Act, source: Source, at: AreaRef) {
+        if let Some(msg) = home(act, source, at) {
             self.push(Step::Msg(msg));
         }
     }
 
+    /// Лист фокуса.
+    fn leaf(&self) -> AreaRef {
+        let stack = self.see::<Stack>(&());
+
+        stack.map_or(super::view::ROOT, |stack| stack.focus.clone())
+    }
+
     fn press_key(&mut self, stroke: Stroke, text: Option<&str>) {
+        let mut passed = Vec::new();
         for (area, view) in chain(&self.seen()) {
             let Some(keys) = view.keys else {
                 continue;
             };
+            passed.push(keys.context);
             if let Some(act) = keys
                 .context
                 .bound(stroke)
@@ -351,30 +414,43 @@ impl Exec {
                 return;
             }
         }
-        if let Some(act) = Context::Global.bound(stroke) {
-            self.push_home(act, Source::Keyboard);
+        passed.push(Context::Global);
+        let lineage = |it: Context| std::iter::successors(Some(it), |it| it.parent(stroke));
+        let mut contexts = passed.into_iter().flat_map(lineage);
+        let at = self.leaf();
+        let msg = contexts.find_map(|it| home(it.bound(stroke)?, Source::Keyboard, at.clone()));
+        if let Some(msg) = msg {
+            self.push(Step::Msg(msg));
         }
     }
 
-    /// Действие не от клавиши: первой области цепочки, у которой оно есть, иначе дому.
-    pub(super) fn route(&mut self, act: Act, source: Source) {
-        let taker = chain(&self.seen())
-            .into_iter()
-            .find(|(_, view)| view.acts.contains(&act));
-        match taker.map(|(area, _)| area.clone()) {
+    /// Действие не от клавиши: области `at` или ближайшему предку, у которого оно есть, иначе
+    /// дому. Оверлеи в этом пути не стоят.
+    pub(super) fn route(&mut self, act: Act, source: Source, at: AreaRef) {
+        let seen = self.seen();
+        let takes = |area: &AreaRef| {
+            let view = seen.see::<Area>(area);
+
+            view.is_some_and(|view| view.acts.contains(&act))
+        };
+        match stack::path(&seen, &at).into_iter().find(takes) {
             Some(area) => self.push(Step::Input(area, Input::Act(act, source))),
-            None => self.push_home(act, source),
+            None => self.push_home(act, source, at),
         }
+    }
+
+    /// Под точкой ли область в `now`.
+    fn covers(&self, area: &AreaRef, at: Point) -> bool {
+        let place = self.seen().place(area);
+
+        place.is_some_and(|(_, place)| place.at(self.now).has(at))
     }
 
     /// Область под точкой и что в ней под точкой.
     fn hit(&mut self, at: Point) -> Option<(AreaRef, Under)> {
         let seen = self.seen();
         let order = &seen.see::<Stack>(&())?.order;
-        let area = order
-            .iter()
-            .find(|area| seen.place(area).is_some_and(|it| it.has(at)))?
-            .clone();
+        let area = order.iter().find(|area| self.covers(area, at))?.clone();
         let under = self.under(&area, at)?;
 
         Some((area, under))
@@ -398,19 +474,20 @@ impl Exec {
         let passes = self.press_past(&area);
         if framed {
             if let Some(act) = act {
-                self.push_home(act, under.source);
+                self.push_home(act, under.source, self.leaf());
             }
             return;
         }
-        if !passes || !self.seen().place(&area).is_some_and(|it| it.has(at)) {
+        if !passes || !self.covers(&area, at) {
             return;
         }
         if let Some(area) = self.takes_keys(&area) {
-            self.push(Step::Focus(area));
+            let pointer = button == Button::Left;
+            self.push(Step::Focus { area, pointer });
             self.run();
         }
         match act {
-            Some(act) => self.route(act, under.source),
+            Some(act) => self.route(act, under.source, area),
             None => {
                 let clicks = self.pointing.clicked(self.now, at);
                 self.push(Step::Input(area, Input::Pointer { at, button, clicks }));
@@ -478,19 +555,23 @@ impl Exec {
             if view.keys.is_some() {
                 return Some(area.clone());
             }
-            next = view.parent.as_ref();
+            next = parent(&seen, area);
         }
 
         None
     }
 
     /// Клавиши - области `area`: верхний уровень у исполнителя, контейнеры - своими доставками.
-    pub(super) fn choose(&mut self, area: &AreaRef) {
+    pub(super) fn choose(&mut self, area: &AreaRef, pointer: bool) {
         let path = stack::path(&self.seen(), area);
         let Some(top) = path.last().cloned() else {
             return;
         };
-        self.stack_state.top = top;
+        let seen = Seen {
+            published: &self.published,
+            fonts: self.world.fonts(),
+        };
+        self.stack_state.choose(top, pointer, &seen);
         self.republish_stack();
         for pair in path.windows(2).rev() {
             let [child, container] = pair else {
@@ -517,10 +598,6 @@ impl Exec {
             return;
         }
         let left = std::mem::replace(&mut self.pointing.over, over.clone());
-        let area = |it: &Option<(AreaRef, Source)>| it.as_ref().map(|(area, _)| area.clone());
-        if area(&left) == area(&over) {
-            return;
-        }
         if let Some((area, _)) = over {
             self.push(Step::Input(area, Input::Enter));
         }

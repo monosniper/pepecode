@@ -10,8 +10,8 @@ use pepe_core::{Buffer, Snapshot};
 
 use crate::{
     config::view::Language,
-    exec::work::{Feed, SubId},
-    servers::msg::ServerSignal,
+    exec::work::{Feed, Later, RequestId, SubId},
+    servers::{msg::ServerSignal, view::ServerReply},
 };
 
 /// Время правки и размер файла: по ним видно, что он изменился.
@@ -30,8 +30,6 @@ pub enum Note {
     Open(Snapshot),
     Change(Snapshot),
     Close(PathBuf),
-    /// На диске сменились файлы проекта.
-    Files,
 }
 
 pub trait World: Send + Sync {
@@ -47,8 +45,11 @@ pub trait World: Send + Sync {
 
     fn serve(&self, language: Language, feed: Feed<ServerSignal>);
     fn note(&self, server: SubId, note: Note);
-    fn hover(&self, server: SubId, path: &Path, at: (usize, usize)) -> Option<String>;
-    fn outline(&self, server: SubId, path: &Path) -> Option<String>;
+    /// Отправляет серверу вопрос о месте файла; ответ - когда придёт.
+    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>);
+    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>);
+    /// Ответ на вопрос не нужен; вопрос мог быть уже отвечен.
+    fn withdraw(&self, server: SubId, request: RequestId);
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

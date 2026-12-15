@@ -6,8 +6,8 @@ use crate::exec::Reply;
 pub enum GuardMsg {
     /// Закрыть окно.
     Quit,
-    /// Закрыть показанную вкладку.
-    CloseShown,
+    /// Закрыть тексты с правками.
+    Close(Vec<PathBuf>),
     QuitAnswered(Reply<usize>),
-    CloseAnswered(PathBuf, Reply<usize>),
+    CloseAnswered(Vec<PathBuf>, Reply<usize>),
 }

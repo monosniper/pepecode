@@ -7,7 +7,8 @@ use std::{
 
 use super::{
     At, Exec,
-    component::Step,
+    component::{Step, Torn},
+    fuse,
     key::{Family, KeyRef, Put, Read, Reader, Stored, Value},
     view::{Area, Place},
 };
@@ -86,16 +87,16 @@ impl Exec {
                 let times = round.times.entry(key.clone()).or_default();
                 *times += 1;
                 assert!(*times < ROUNDS, "круг видов у {key:?}");
-                *self.counts.views.entry(key.clone()).or_default() += 1;
-                let armed = self.armed(part, At::View);
+                #[cfg(test)]
+                {
+                    *self.counts.views.entry(key.clone()).or_default() += 1;
+                }
                 let mut reader = Reader {
                     seen: self.seen(),
                     reads: Vec::new(),
                 };
                 let view = catch_unwind(AssertUnwindSafe(|| {
-                    super::blow(armed);
-
-                    self.parts.view(part, &key, &mut reader)
+                    fuse::call(part, At::View, || self.parts.view(part, &key, &mut reader))
                 }));
                 let reads = reader.reads;
                 match view {
@@ -114,11 +115,10 @@ impl Exec {
             self.put(&KeyRef::Stack(()), Some(Value::Stack(view)), &mut round);
         }
         if !round.changed.is_empty() {
-            self.stack
-                .push(Step::Changed(round.changed.into_iter().collect()));
+            self.push(Step::Changed(round.changed.into_iter().collect()));
         }
         for part in fallen {
-            self.fall(part);
+            self.fall(part, Torn::default());
         }
     }
 
@@ -147,6 +147,11 @@ impl Exec {
         round
             .queue
             .extend(self.readers.of(&Read::One(key.clone())).cloned());
+        if let KeyRef::Place(id) = key {
+            round
+                .queue
+                .extend(self.readers.of(&Read::Place(id.area.clone())).cloned());
+        }
         let family: Family = key.family();
         if put == Put::Listed {
             round
