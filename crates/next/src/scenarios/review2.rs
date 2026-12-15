@@ -212,6 +212,8 @@ fn s10_texts_fall_on_the_written() {
         h.assert_fell();
         h.settle();
         assert_eq!((h.questions(), h.on_disk("a.rs")), (0, "xalpha\n".into()));
+        h.key("y");
+        assert_eq!(h.text("a.rs"), "xyalpha\n", "текст правится");
     });
 }
 
@@ -327,6 +329,12 @@ fn s18_texts_fall_on_the_taken() {
             text == "с диска\n" || h.questions() == 1,
             "вопроса нет, текст прежний: {text:?}"
         );
+        if h.questions() == 1 {
+            h.key("Enter");
+            h.settle();
+        }
+        h.key("y");
+        assert!(h.text("a.rs").contains('y'), "текст правится");
     });
 }
 

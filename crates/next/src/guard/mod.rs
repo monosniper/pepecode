@@ -22,14 +22,17 @@ enum Quit {
     /// Конца записи: проверки заново.
     Check,
     /// Записи файлов, о которых ответили "Сохранить".
-    Confirmed(Vec<PathBuf>),
+    Confirmed(Waiting),
 }
+
+/// Файлы и ревизия текста каждого, о которой ответили: по ней узнаётся переименованный.
+type Waiting = BTreeMap<PathBuf, u64>;
 
 #[derive(Default)]
 pub struct Guard {
     quitting: Option<Quit>,
-    /// Вкладки, которые закроются после записи, и ревизия текста, о которой ответили.
-    closing: BTreeMap<PathBuf, u64>,
+    /// Вкладки, которые закроются после записи.
+    closing: Waiting,
     /// Файлы открытого вопроса.
     asked: Option<Vec<PathBuf>>,
 }
@@ -61,8 +64,28 @@ fn is_dirty(path: &PathBuf, cx: &Cx<Guard>) -> bool {
     cx.see::<Text>(path).is_some_and(|text| text.dirty)
 }
 
-fn is_writing(path: &PathBuf, cx: &Cx<Guard>) -> bool {
-    cx.see::<Writing>(path).is_some()
+/// Нынешнее на диске, и ничего не пишется.
+fn is_written(path: &PathBuf, cx: &Cx<Guard>) -> bool {
+    !is_dirty(path, cx) && cx.see::<Writing>(path).is_none()
+}
+
+fn revision(path: &PathBuf, cx: &Cx<Guard>) -> Option<u64> {
+    cx.see::<Text>(path).map(|text| text.revision())
+}
+
+/// Ждущее - за своими текстами: закрытых нет, переименованные - под новым именем.
+fn follow(waiting: Waiting, cx: &Cx<Guard>) -> Waiting {
+    let now = |(path, known): (PathBuf, u64)| {
+        let moved = || cx.ids::<Text>().find(|it| revision(it, cx) == Some(known));
+        let now = match revision(&path, cx) {
+            Some(_) => Some(path),
+            None => moved().cloned(),
+        };
+
+        now.map(|path| (path, known))
+    };
+
+    waiting.into_iter().filter_map(now).collect()
 }
 
 impl Guard {
@@ -85,8 +108,7 @@ impl Guard {
 
     /// Закрывает правленые тексты: чьё нынешнее уже пишется - после записи, прочие - с вопросом.
     fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        let revision = |path: &PathBuf| cx.see::<Text>(path).map(|text| text.revision());
-        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path);
+        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
         let (written, asked): (Vec<_>, Vec<_>) = paths.into_iter().partition(written);
         self.close_written(written, cx);
         if asked.is_empty() {
@@ -98,31 +120,32 @@ impl Guard {
         });
     }
 
+    fn waiting(paths: Vec<PathBuf>, cx: &Cx<Self>) -> Waiting {
+        let known = |path: PathBuf| revision(&path, cx).map(|known| (path, known));
+
+        paths.into_iter().filter_map(known).collect()
+    }
+
     /// Вкладки закроются, когда нынешнее в них записано.
     fn close_written(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        for path in paths {
-            if let Some(text) = cx.see::<Text>(&path) {
-                self.closing.insert(path, text.revision());
-            }
-        }
+        self.closing.extend(Self::waiting(paths, cx));
         self.settle(cx);
     }
 
     /// Отложенное - по опубликованному: записано всё, о чём ответили "Сохранить", - сделано;
     /// текст правлен дальше - вкладка остаётся; правок под вопросом нет - вопрос снят.
     fn settle(&mut self, cx: &mut Cx<Self>) {
-        if let Some(Quit::Confirmed(paths)) = &self.quitting
-            && !paths
-                .iter()
-                .any(|it| is_dirty(it, cx) || is_writing(it, cx))
-        {
-            self.quitting = None;
-            cx.exit();
+        if let Some(Quit::Confirmed(waiting)) = &mut self.quitting {
+            *waiting = follow(std::mem::take(waiting), cx);
+            if waiting.keys().all(|path| is_written(path, cx)) {
+                self.quitting = None;
+                cx.exit();
+            }
         }
-        self.follow(cx);
-        let done = self
-            .closing
-            .extract_if(.., |path, _| !is_dirty(path, cx) && !is_writing(path, cx));
+        self.closing = follow(std::mem::take(&mut self.closing), cx);
+        self.closing
+            .retain(|path, known| revision(path, cx) == Some(*known));
+        let done = self.closing.extract_if(.., |path, _| is_written(path, cx));
         let paths: Vec<PathBuf> = done.map(|(path, _)| path).collect();
         if !paths.is_empty() {
             cx.to(TextsMsg::Drop { paths });
@@ -131,24 +154,6 @@ impl Guard {
         if self.asked.as_ref().is_some_and(|paths| !edited(paths)) {
             self.asked = None;
             cx.cancel(ASKED);
-        }
-    }
-
-    /// Ждущее закрытия - за своим текстом: ревизия другая или текста нет - не ждёт,
-    /// переименован - ждёт под новым именем.
-    fn follow(&mut self, cx: &mut Cx<Self>) {
-        let same = |path: &PathBuf, revision: u64| {
-            let text = cx.see::<Text>(path);
-
-            text.is_some_and(|text| text.revision() == revision)
-        };
-        for (path, revision) in std::mem::take(&mut self.closing) {
-            let moved = || cx.ids::<Text>().find(|path| same(path, revision)).cloned();
-            let now = match same(&path, revision) {
-                true => Some(path),
-                false => moved(),
-            };
-            self.closing.extend(now.map(|path| (path, revision)));
         }
     }
 }
@@ -169,7 +174,7 @@ impl Component for Guard {
                 match answer {
                     Reply::Answered(SAVE) => {
                         let over = false;
-                        self.quitting = Some(Quit::Confirmed(paths.clone()));
+                        self.quitting = Some(Quit::Confirmed(Self::waiting(paths.clone(), cx)));
                         cx.to(TextsMsg::Save { paths, over });
                         self.settle(cx);
                     }

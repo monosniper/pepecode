@@ -8,6 +8,7 @@ use super::{
     probes::{LINE_AREA, Note, TREE, WitnessMsg},
 };
 use crate::{
+    config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
     exec::{
         At, Part, Reply,
@@ -225,6 +226,25 @@ fn save_asked_again_remembers_over() {
     });
 }
 
+/// Решено "Записать мой", а итог сверки, начатой до этого, пришёл посреди записи.
+#[test]
+fn check_overtaken_by_the_answer_does_not_ask_again() {
+    both(FILES, |h| {
+        edited(h);
+        h.change_on_disk("a.rs", "чужое\n");
+        h.rewrite("a.rs", "чужое другое\n");
+        h.watched(&["a.rs"]);
+        while h.exec.arrive() {}
+        let check = h.start();
+        h.key("Left");
+        h.key("Enter");
+        h.finish(check);
+        assert_eq!(h.questions(), 0);
+        h.settle();
+        written(h, "xalpha\n");
+    });
+}
+
 /// Отказ снимает просьбу записать ещё раз, даже поверх.
 #[test]
 fn refused_write_takes_the_second_request_off() {
@@ -348,28 +368,52 @@ fn same_text_written_by_another_clears_the_mark_and_keeps_the_history() {
     });
 }
 
+/// Русский текст в cp1251.
+fn cp1251(text: &str) -> Vec<u8> {
+    let byte = |sign: char| match sign {
+        'А'..='я' => (sign as u32 - 'А' as u32 + 0xC0) as u8,
+        _ => sign as u8,
+    };
+
+    text.chars().map(byte).collect()
+}
+
+const RUSSIAN: &str = "Привет, мир: это проверка кодировки текста\n";
+
 #[test]
 fn same_text_in_another_encoding_is_read_again() {
-    let text = "Привет, мир: это проверка кодировки текста\n";
-    both(&[("a.rs", text)], |h| {
+    both(&[("a.rs", RUSSIAN)], |h| {
         h.open("a.rs", false);
         let encoding = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().snapshot.encoding();
         let before = encoding(h);
-        let cp1251 = |sign: char| match sign {
-            'А'..='я' => (sign as u32 - 'А' as u32 + 0xC0) as u8,
-            _ => sign as u8,
-        };
-        let bytes: Vec<u8> = text.chars().map(cp1251).collect();
-        fs::write(h.path("a.rs"), bytes).unwrap();
+        fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.watched(&["a.rs"]);
         h.settle();
         assert_ne!(encoding(h), before);
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), (text.into(), false));
-        // Тронут, но тот же: кодировка текста, а не найденная заново.
-        h.key("x");
+        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), (RUSSIAN.into(), false));
+    });
+}
+
+/// Файл тронут, а по байтам кодировку текста не узнать: читается в ней же, история цела.
+#[test]
+fn touched_file_is_read_in_the_encoding_of_its_text() {
+    both(&[], |h| {
+        fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
+        h.open("a.rs", false);
+        assert_eq!(h.text("a.rs"), RUSSIAN);
+        h.key("Down");
+        for _ in RUSSIAN.chars() {
+            h.key("Backspace");
+        }
+        h.key("a");
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.questions(), 0);
+        assert_eq!(h.on_disk("a.rs"), "a");
+        h.wait(3_000);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.change_on_disk("a.rs", "a");
+        h.key("Ctrl+Z");
+        assert_ne!(h.text("a.rs"), "a", "история правок цела");
     });
 }
 
@@ -447,6 +491,59 @@ fn taking_is_forgotten_when_texts_fall() {
         h.wait(0);
         h.settle();
         h.key("Enter");
+        h.settle();
+        assert_eq!((h.text("a.rs"), h.questions()), ("с диска\n".into(), 0));
+    });
+}
+
+/// Пока читалось чужое, на диск вернулось известное: вопроса нет, и прочитанное не нужно.
+#[test]
+fn taken_after_the_question_is_gone_is_dropped() {
+    both(FILES, |h| {
+        edited(h);
+        fs::rename(h.path("a.rs"), h.path("away")).unwrap();
+        h.change_on_disk("a.rs", "чужое\n");
+        h.key("Enter");
+        let taken = h.start();
+        fs::rename(h.path("away"), h.path("a.rs")).unwrap();
+        h.watched(&["a.rs"]);
+        while h.exec.arrive() {}
+        let check = h.start();
+        h.finish(check);
+        assert_eq!(h.questions(), 0);
+        h.finish(taken);
+        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("xalpha\n".into(), true));
+    });
+}
+
+/// Вместо удалённого появился нечитаемый: спрашивать не о чем, правок нет.
+#[test]
+fn unreadable_file_in_place_of_the_deleted_asks_nothing() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        fs::remove_file(h.path("a.rs")).unwrap();
+        h.watched(&["a.rs"]);
+        h.settle();
+        assert_eq!(h.questions(), 1);
+        fs::create_dir(h.path("a.rs")).unwrap();
+        h.watched(&["a.rs"]);
+        h.settle();
+        assert_eq!((h.questions(), h.text("a.rs")), (0, "alpha\n".into()));
+    });
+}
+
+/// Текст сменился, пока читали диск, и правок в нём снова нет: диск читается ещё раз.
+#[test]
+fn check_of_the_former_text_is_repeated() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.rewrite("a.rs", "с диска\n");
+        h.watched(&["a.rs"]);
+        while h.exec.arrive() {}
+        let check = h.start();
+        h.key("x");
+        h.key("Ctrl+Z");
+        h.finish(check);
         h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("с диска\n".into(), 0));
     });
@@ -699,6 +796,41 @@ fn server_that_fell_at_the_start_waits_for_an_edit() {
     });
 }
 
+/// Выключенный и включённый язык поднимает сервер и без правки.
+#[test]
+fn server_that_fell_at_the_start_is_raised_with_its_language() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.servers_die();
+        h.settle();
+        assert_eq!(h.servers().len(), 0);
+        for _ in 0..2 {
+            h.exec.send(ConfigMsg::Flip(Language::Rust));
+        }
+        h.settle();
+        assert_eq!((h.started(), h.servers().len()), (2, 1));
+    });
+}
+
+/// Клавиша, которая ни текста, ни видимого не меняет, снимает и подсказку, и вопрос.
+#[test]
+fn any_key_takes_the_hint_and_the_question_off() {
+    for answered in [true, false] {
+        both(FILES, |h| {
+            h.open("a.rs", false);
+            h.point("a.rs", 0, 0);
+            h.work();
+            if answered {
+                h.settle();
+                assert!(h.hint().is_some());
+            }
+            h.key("Right");
+            h.settle();
+            assert_eq!(h.hint(), None);
+        });
+    }
+}
+
 /// Подсказка и вопрос - о том, что под указателем сейчас; одно колесо без клавиш их снимает.
 #[test]
 fn wheel_takes_the_question_off() {
@@ -848,6 +980,26 @@ fn renamed_tab_still_closes_after_its_write() {
     });
 }
 
+/// Переезд закончился, пока окно ждало записи: правки записаны не туда или не записаны вовсе.
+#[test]
+fn window_waits_for_the_renamed_text() {
+    for written_first in [false, true] {
+        both(FILES, |h| {
+            edited(h);
+            h.key("Ctrl+Q");
+            h.key("Enter");
+            let first = if written_first { h.start() } else { Vec::new() };
+            h.rename("a.rs", "d.rs");
+            assert!(!h.exec.closed(), "правки ещё не на диске");
+            h.finish(first);
+            h.watched(&["a.rs", "d.rs"]);
+            h.settle();
+            assert_eq!(h.exec.closed(), written_first);
+            assert_eq!(h.on_disk("d.rs") == "xalpha\n", written_first);
+        });
+    }
+}
+
 #[test]
 fn rename_is_survived_wherever_panes_or_texts_fall() {
     let rename: fn(&mut Harness) = |h| h.rename("a.rs", "d.rs");
@@ -923,6 +1075,9 @@ fn text_opened_for_the_preview_goes_with_it() {
                 } else {
                     leave(h);
                     h.finish(read);
+                    h.work();
+                    let opened = h.notes().contains(&"open b.rs".into());
+                    assert!(!opened, "{case}: чтение не отменено");
                 }
                 h.settle();
                 let left = (h.text("a.rs"), h.text("b.rs"));

@@ -257,7 +257,6 @@ impl Servers {
         self.services.insert(language, server);
         for path in cx.ids::<Text>() {
             if cx.see::<Text>(path).and_then(|text| text.language) == Some(language) {
-                self.fell.remove(path);
                 self.told(path, cx);
             }
         }
