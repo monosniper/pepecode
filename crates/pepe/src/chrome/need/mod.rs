@@ -11,49 +11,22 @@ mod view;
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    ffi::OsString,
     path::PathBuf,
-    time::Duration,
 };
 
 use crate::app::ask::{Asker, Pending, Ticket};
-use crate::app::{Cx, Fx, Part};
+use crate::app::{Fx, Part};
 use crate::chrome::popup::msg::Question;
 use crate::lang::syntax::Language;
 use crate::paint::Role;
-use crate::platform::environment::{self, Kind, Requirement};
-use crate::text::{Phrase, Text, t};
+use crate::platform::environment::{self, Requirement};
+use crate::text::{Text, t};
 use msg::{Installed, NeedAnswer, Purpose};
-
-/// Страница установки Claude Code.
-const CLAUDE_SETUP: &str = "https://docs.claude.com/en/docs/claude-code/setup";
+use pepe_lib::platform::needs::{CLAUDE_SETUP, Lack, Missing, install, lacking, lacking_grammar};
 
 /// Кнопки окошка: отмена и установка (у Claude Code - ссылка).
 const BACK: usize = 0;
 const GO: usize = 1;
-
-/// Что поставить.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Missing {
-    /// Программа `program` из системного пакета `package`.
-    Package {
-        program: &'static str,
-        package: &'static str,
-    },
-    /// Языковой сервер с именем из проверки окружения: ставит редактор.
-    Server(&'static str),
-    /// Грамматика подсветки `<имя>.so`: ставит `tools/grammars.py`.
-    Grammar(&'static str),
-    /// Claude Code: только ссылка на установку.
-    Claude,
-}
-
-/// Чего не хватает действию; отменённое помнится по нему.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Lack {
-    missing: Missing,
-    purpose: Purpose,
-}
 
 /// О чём вопрос.
 #[derive(Debug)]
@@ -162,64 +135,10 @@ fn answer_dropped(asker: Option<Asker<Need>>, fx: &mut Fx<Need>) {
     }
 }
 
-/// Нет ли программы `name` по итогу проверки `needs`.
-fn lacks(needs: &[Requirement], name: &str) -> bool {
-    (needs.iter()).any(|need| need.name == name && need.found.is_none())
-}
-
-/// Имя грамматики языка `language`, которой нет по итогу проверки `needs`.
-fn lacking_grammar(needs: &[Requirement], language: Language) -> Option<&'static str> {
-    let module = language.module();
-    let missing = (needs.iter())
-        .filter(|need| need.kind == Kind::Grammar && need.found.is_none())
-        .find(|need| need.modules.contains(&module))?;
-    let names = Language::grammars().into_iter().map(|(name, _)| name);
-
-    names.into_iter().find(|name| *name == missing.name)
-}
-
-/// Первая недостающая из программ `programs` для `purpose`; у чата - команда Claude из настроек.
-fn lacking(
-    needs: &[Requirement],
-    programs: &[&'static str],
-    purpose: Purpose,
-    cx: &Cx,
-) -> Option<Lack> {
-    if matches!(purpose, Purpose::Chat) {
-        let command = cx.settings.claude.split_whitespace().next();
-        let missing = Missing::Claude;
-        return lacks(needs, command.unwrap_or("claude")).then_some(Lack { missing, purpose });
-    }
-    programs.iter().find_map(|&program| {
-        let package = environment::package(program)?;
-        let program = environment::program(program).unwrap_or_default();
-        let missing = Missing::Package { program, package };
-
-        lacks(needs, program).then_some(Lack { missing, purpose })
-    })
-}
-
-/// Срок установки пакета или сборки грамматик.
-const INSTALL: Duration = Duration::from_secs(30 * 60);
-
 /// Вид окошка нехватки `lack`; `terminal` - команда установки скопирована для терминала.
 fn question(lack: Lack, terminal: Option<&str>) -> Question {
-    let Lack { missing, purpose } = lack;
-    let what = match missing {
-        Missing::Package { program, .. } => program.to_owned(),
-        Missing::Server(name) => name.into(),
-        Missing::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
-        Missing::Claude => "Claude Code".into(),
-    };
-    let (name, text) = match (terminal, missing) {
-        (Some(command), _) => (command.to_owned(), t(Text::RunInTerminal)),
-        (None, Missing::Package { package, .. }) => (
-            Phrase::AptPackage(&package).to_string(),
-            t(Text::PackageNote),
-        ),
-        (None, Missing::Claude) => (CLAUDE_SETUP.into(), t(Text::ClaudeSetupNote)),
-        (None, _) => (String::new(), t(Text::OwnInstallNote)),
-    };
+    let missing = lack.missing;
+    let (name, text) = lack.advice(terminal);
     let buttons = match (terminal, missing) {
         (Some(_), _) => vec![(t(Text::Understood).into(), Role::Primary)],
         (None, Missing::Claude) => vec![
@@ -235,11 +154,7 @@ fn question(lack: Lack, terminal: Option<&str>) -> Question {
     Question {
         width: 480.0,
         warning: false,
-        title: Phrase::NeedFor {
-            purpose: &purpose_text(purpose),
-            what: &what,
-        }
-        .to_string(),
+        title: lack.title(),
         name,
         text: text.into(),
         rows: Vec::new(),
@@ -248,61 +163,6 @@ fn question(lack: Lack, terminal: Option<&str>) -> Question {
         cancel: Some(BACK),
         save: None,
     }
-}
-
-fn purpose_text(purpose: Purpose) -> String {
-    match purpose {
-        Purpose::Archive(extension) => Phrase::ForArchives(&extension).to_string(),
-        Purpose::Video => t(Text::ForVideo).into(),
-        Purpose::Git => t(Text::ForGit).into(),
-        Purpose::Download => t(Text::ForDownload).into(),
-        Purpose::Server(title) => Phrase::ForServer(&title).to_string(),
-        Purpose::Highlight(title) => Phrase::ForHighlight(&title).to_string(),
-        Purpose::Chat => t(Text::ForChat).into(),
-    }
-}
-
-/// Ставит `missing` (системный пакет или грамматики); вызывать из фонового потока.
-fn install(missing: Missing) -> Installed {
-    let home = crate::platform::home().unwrap_or_default();
-    let tool = |name: &str| crate::infra::process::tool(name, &home);
-    let (command, terminal): (Option<Vec<OsString>>, String) = match missing {
-        Missing::Package { package, .. } => {
-            let words = ["apt", "install", "-y"]
-                .into_iter()
-                .chain(package.split(' '));
-            let command = tool("pkexec").map(|pkexec| {
-                let words = words.map(OsString::from);
-                std::iter::once(pkexec.into()).chain(words).collect()
-            });
-            (command, format!("sudo apt install {package}"))
-        }
-        Missing::Grammar(_) => {
-            let command = (tool("python3").zip(grammars_script()))
-                .map(|(python, script)| vec![python.into(), script.into()]);
-            (command, "tools/grammars.py".into())
-        }
-        Missing::Server(_) | Missing::Claude => return Installed::Done,
-    };
-    let Some((program, arguments)) = command.as_deref().and_then(<[OsString]>::split_first) else {
-        return Installed::Terminal(terminal);
-    };
-    match crate::infra::process::run(program, arguments, None, None, INSTALL) {
-        Ok(ran) if ran.success => Installed::Done,
-        Ok(ran) => {
-            let said = ran.failed.trim().lines().last().unwrap_or_default();
-            Installed::Failed(said.to_owned())
-        }
-        Err(error) => Installed::Failed(error),
-    }
-}
-
-/// `tools/grammars.py` исходников, из которых собран редактор: `<исходники>/target/<сборка>/pepe`.
-fn grammars_script() -> Option<PathBuf> {
-    let binary = std::env::current_exe().ok()?.canonicalize().ok()?;
-    let script = binary.ancestors().nth(3)?.join("tools/grammars.py");
-
-    script.is_file().then_some(script)
 }
 
 #[cfg(test)]

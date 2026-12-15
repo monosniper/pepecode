@@ -6,6 +6,7 @@ use crate::editor::scroll::WheelInput;
 use crate::keymap::msg::Press;
 use crate::lang::syntax::Language;
 use crate::platform::environment::Requirement;
+pub(crate) use crate::platform::needs::{Installed, Purpose};
 
 /// Сообщение нехватке программ.
 #[derive(Debug)]
@@ -56,28 +57,4 @@ pub(crate) enum NeedAnswer {
     Present,
     Installed,
     Dropped,
-}
-
-/// Для какого действия.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Purpose {
-    /// Архивы с расширением.
-    Archive(&'static str),
-    Video,
-    Git,
-    /// Скачать языковой сервер.
-    Download,
-    /// Языковой сервер языка с этим названием.
-    Server(&'static str),
-    Highlight(&'static str),
-    Chat,
-}
-
-/// Итог установки.
-#[derive(Debug, PartialEq)]
-pub(crate) enum Installed {
-    Done,
-    Failed(String),
-    /// Поставить можно только из терминала: эта команда.
-    Terminal(String),
 }
