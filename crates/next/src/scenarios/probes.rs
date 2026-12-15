@@ -1,0 +1,502 @@
+//! Пробные компоненты: то, чего не показать на настоящих.
+
+use std::{collections::BTreeMap, path::PathBuf, time::Instant};
+
+use crate::{
+    config::view::Language,
+    disk::msg::DiskEvent,
+    exec::{
+        Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
+        Tracked, View, feeds,
+        input::{Act, Context, Cursor, Input, Source, Under},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
+        },
+        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
+    },
+    file_ops::msg::FileOpsEvent,
+    popup::{Popup, msg::Question as PopupQuestion},
+    servers::{
+        Servers,
+        msg::{Kind, Question},
+    },
+    texts::{msg::TextsMsg, view::Text},
+    world::{ServerReply, ServerSignal, World},
+};
+
+/// Сколько действий пользователя видел `Echo`.
+pub struct Mark;
+
+impl Key for Mark {
+    type Pub = One<Echo>;
+    type Id = ();
+    type Value = usize;
+}
+
+/// Пробный владелец: на каждое действие пользователя меняет своё опубликованное.
+#[derive(Default)]
+pub struct Echo {
+    count: Tracked<Count>,
+}
+
+#[derive(Default)]
+struct Count(usize);
+
+feeds! { Echo {
+    count: Count[id: ()] => { Mark(id) }
+} }
+
+impl View<Mark> for Count {
+    fn view(&self, (): &(), _: &mut Reader) -> usize {
+        self.0
+    }
+}
+
+impl Component for Echo {
+    const PART: Part = Part::Echo;
+    const WATCHES: &'static [Family] = &[];
+    type Msg = crate::exec::Never;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: Self::Msg, _: &mut Cx<Self>) {
+        match msg {}
+    }
+
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        if let Event::Exec(ExecEvent::Acted(_)) = event {
+            if self.count.get(&()).is_none() {
+                self.count.insert((), Count::default(), cx);
+            }
+            if let Some(count) = self.count.get_mut(&(), cx) {
+                count.0 += 1;
+            }
+        }
+    }
+
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Echo::default();
+    }
+}
+
+/// Что запомнил `Witness`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteView {
+    /// `Mark` на каждом действии пользователя.
+    pub marks: Vec<Option<usize>>,
+    /// Ответы сервера по порядку.
+    pub answers: Vec<Option<String>>,
+    /// Сколько раз просили записать.
+    pub written: usize,
+    /// Ответы на окошко по порядку.
+    pub chosen: Vec<Reply<usize>>,
+    /// Чужие перемены на диске.
+    pub changes: usize,
+}
+
+pub struct Note;
+
+impl Key for Note {
+    type Pub = One<Witness>;
+    type Id = ();
+    type Value = NoteView;
+}
+
+/// Есть ли текст, по мнению вида другого компонента.
+pub struct Has;
+
+impl Key for Has {
+    type Pub = One<Witness>;
+    type Id = PathBuf;
+    type Value = bool;
+}
+
+#[derive(Debug)]
+pub enum WitnessMsg {
+    /// Спрашивать сервер о месте правленого текста.
+    Ask(Kind),
+    Answered(Reply<Answer<ServerReply>>),
+    /// На конец записи файла писать свой.
+    Write(PathBuf),
+    Now,
+    Done,
+    /// Следить за текстом видом.
+    Has(PathBuf),
+    /// Показать область дерева.
+    Tree,
+    /// Вопрос о файле не нужен.
+    Cancel,
+    /// Открыть окошко вопроса, сменив своё опубликованное.
+    Window,
+    Chosen(Reply<usize>),
+    /// Открыть второе окошко, не отменяя первого.
+    OtherWindow,
+    /// Окошко вопроса не нужно.
+    CloseWindow,
+    /// Файл или папка переехали.
+    Moved {
+        old: PathBuf,
+        new: PathBuf,
+    },
+    /// Открыть свою строку ввода.
+    Line,
+    /// Показать область, которая уезжает, когда меню закрыто.
+    Drawer,
+    /// Показать экран, который берёт клавиши, появляясь.
+    Screen,
+    /// Слать это сообщение себе без конца, с пустыми между ними.
+    Circle,
+    Nothing,
+    /// Слать себе, пока не кончится `left`, затем закрыть текст.
+    CloseAfter {
+        left: usize,
+        path: PathBuf,
+    },
+    /// Слать `Circle` - на конец записи.
+    CircleOnWritten,
+    /// Свой сервер.
+    Serve,
+    Signal,
+    /// Вопрос серверу с памятью; `cancel` - прежним шагом той же доставки он отменён.
+    Recall {
+        cancel: bool,
+    },
+    Recalled(Answer<ServerReply>),
+    CancelRecall,
+}
+
+/// Место вопроса о файле.
+const ASKED: Slot = Slot::new("проба");
+const WINDOW: Slot = Slot::new("окошко");
+
+fn window(title: &str) -> PopupQuestion {
+    PopupQuestion {
+        title: title.into(),
+        options: vec!["да".into()],
+        primary: 0,
+        cancel: 0,
+    }
+}
+
+/// Пробный наблюдатель.
+#[derive(Default)]
+pub struct Witness {
+    note: Tracked<NoteView>,
+    has: Tracked<Watched>,
+    tree: Tracked<Tree>,
+    line: Tracked<Line>,
+    drawer: Tracked<Drawer>,
+    screen: Tracked<Screen>,
+    ask: Option<Kind>,
+    known: BTreeMap<PathBuf, u64>,
+    write: Option<PathBuf>,
+    circle: bool,
+    sub: Option<Sub>,
+}
+
+struct Serve;
+
+impl Stream for Serve {
+    type Item = ServerSignal;
+
+    fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
+        world.serve(Language::Python, feed);
+    }
+}
+
+const RECALL: Slot = Slot::new("помнит");
+
+struct Watched;
+struct Tree;
+struct Line;
+struct Drawer;
+struct Screen;
+
+/// Область дерева: клавиши берёт, появляясь - нет.
+pub const TREE: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Root,
+};
+
+/// Область, которая стоит поверх текста, пока меню открыто.
+pub const DRAWER: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Editor,
+};
+
+/// Экран.
+pub const SCREEN: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Frame,
+};
+
+/// Своя строка ввода.
+pub const LINE_AREA: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Prompt,
+};
+
+feeds! { Witness {
+    note: NoteView[id: ()] => { Note(id) }
+    has: Watched[path: PathBuf] => { Has(path) }
+    tree: Tree[id: ()] => {
+        Area(TREE),
+        Place(PlaceId { area: TREE, by: TREE }),
+    }
+    line: Line[id: ()] => {
+        Area(LINE_AREA),
+        Place(PlaceId { area: LINE_AREA, by: LINE_AREA }),
+    }
+    drawer: Drawer[id: ()] => {
+        Area(DRAWER),
+        Place(PlaceId { area: DRAWER, by: DRAWER }),
+    }
+    screen: Screen[id: ()] => {
+        Area(SCREEN),
+        Place(PlaceId { area: SCREEN, by: SCREEN }),
+    }
+} }
+
+impl View<Note> for NoteView {
+    fn view(&self, (): &(), _: &mut Reader) -> NoteView {
+        self.clone()
+    }
+}
+
+impl View<Has> for Watched {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> bool {
+        seen.see::<Text>(path).is_some()
+    }
+}
+
+impl View<Area> for Tree {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Tree,
+                text: false,
+            }),
+            ..AreaView::plain(AreaKind::Pane)
+        }
+    }
+}
+
+impl View<Place> for Tree {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 300.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Area> for Screen {
+    fn view(&self, (): &(), seen: &mut Reader) -> AreaView {
+        AreaView {
+            take: true,
+            ..View::<Area>::view(&Tree, &(), seen)
+        }
+    }
+}
+
+impl View<Place> for Screen {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 200.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Area> for Drawer {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView::plain(AreaKind::Pane)
+    }
+}
+
+impl View<Place> for Drawer {
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+        let y = match seen.see::<Area>(&menu) {
+            Some(_) => 40.0,
+            None => 300.0,
+        };
+
+        Rect::new(500.0, y, 100.0, 60.0).into()
+    }
+}
+
+impl View<Area> for Line {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Prompt,
+                text: true,
+            }),
+            take: true,
+            acts: &[Act::Cancel],
+            ..AreaView::plain(AreaKind::Line)
+        }
+    }
+}
+
+impl View<Place> for Line {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(600.0, 300.0, 100.0, 20.0).into()
+    }
+}
+
+impl Witness {
+    fn note(&mut self, cx: &mut Cx<Self>) -> Option<&mut NoteView> {
+        if self.note.get(&()).is_none() {
+            self.note.insert((), NoteView::default(), cx);
+        }
+
+        self.note.get_mut(&(), cx)
+    }
+}
+
+impl Component for Witness {
+    const PART: Part = Part::Witness;
+    const WATCHES: &'static [Family] = &[Family::Text];
+    type Msg = WitnessMsg;
+    type Event = FileOpsEvent;
+
+    fn handle(&mut self, msg: WitnessMsg, cx: &mut Cx<Self>) {
+        match msg {
+            WitnessMsg::Ask(kind) => self.ask = Some(kind),
+            WitnessMsg::Answered(Reply::Answered(Answer::Cached(it) | Answer::Fresh(it))) => {
+                if let Some(note) = self.note(cx) {
+                    note.answers.push(it.0);
+                }
+            }
+            WitnessMsg::Answered(_) => {
+                if let Some(note) = self.note(cx) {
+                    note.answers.push(None);
+                }
+            }
+            WitnessMsg::Write(path) => self.write = Some(path),
+            WitnessMsg::Now => {
+                let Some(path) = self.write.take() else {
+                    return;
+                };
+                let write = Query::new(Lane::Writes, move |_| std::fs::write(path, "след").is_ok());
+                cx.query(write, |_| WitnessMsg::Done);
+            }
+            WitnessMsg::Done => {
+                if let Some(note) = self.note(cx) {
+                    note.written += 1;
+                }
+            }
+            WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
+            WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            WitnessMsg::Cancel => cx.cancel(ASKED),
+            WitnessMsg::Window => {
+                self.note(cx);
+                cx.ask::<Popup>(window("проба"), WINDOW, WitnessMsg::Chosen);
+            }
+            WitnessMsg::OtherWindow => {
+                let slot = Slot::new("другое окошко");
+                cx.ask::<Popup>(window("другая проба"), slot, WitnessMsg::Chosen);
+            }
+            WitnessMsg::Chosen(reply) => {
+                if let Some(note) = self.note(cx) {
+                    note.chosen.push(reply);
+                }
+            }
+            WitnessMsg::CloseWindow => cx.cancel(WINDOW),
+            WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
+            WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
+            WitnessMsg::Line => _ = self.line.insert((), Line, cx),
+            WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
+            WitnessMsg::Circle => {
+                cx.to(WitnessMsg::Nothing);
+                cx.to(WitnessMsg::Nothing);
+                cx.to(WitnessMsg::Circle);
+            }
+            WitnessMsg::Nothing => {}
+            WitnessMsg::CloseAfter { left: 0, path } => cx.to(TextsMsg::Drop { paths: vec![path] }),
+            WitnessMsg::CloseAfter { left, path } => cx.to(WitnessMsg::CloseAfter {
+                left: left - 1,
+                path,
+            }),
+            WitnessMsg::CircleOnWritten => self.circle = true,
+            WitnessMsg::Serve => self.sub = Some(cx.subscribe(Serve, |_| WitnessMsg::Signal)),
+            WitnessMsg::Signal => {}
+            WitnessMsg::Recall { cancel } => {
+                let Some(sub) = &self.sub else {
+                    return;
+                };
+                let id = sub.id();
+                let query = Query::to(sub, move |world, answer| {
+                    world.outline(id, std::path::Path::new("нет"), answer);
+                })
+                .about(About::Project, "вопрос".into());
+                if cancel {
+                    cx.to(WitnessMsg::CancelRecall);
+                }
+                cx.query(query.at(RECALL), WitnessMsg::Recalled);
+            }
+            WitnessMsg::Recalled(_) => {
+                if let Some(note) = self.note(cx) {
+                    note.written += 1;
+                }
+            }
+            WitnessMsg::CancelRecall => cx.cancel(RECALL),
+        }
+    }
+
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Exec(ExecEvent::Acted(_)) => {
+                let mark = cx.see::<Mark>(&()).copied();
+                if let Some(note) = self.note(cx) {
+                    note.marks.push(mark);
+                }
+            }
+            Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
+                cx.to(WitnessMsg::Now);
+            }
+            Event::Disk(DiskEvent::Written { .. }) if std::mem::take(&mut self.circle) => {
+                cx.to(WitnessMsg::Circle);
+            }
+            Event::Disk(DiskEvent::Changed { .. }) => {
+                if let Some(note) = self.note(cx) {
+                    note.changes += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        let (KeyRef::Text(path), Some(kind)) = (key, self.ask) else {
+            return;
+        };
+        let Some(revision) = cx.see::<Text>(path).map(|text| text.revision()) else {
+            return;
+        };
+        if self.known.insert(path.clone(), revision) != Some(revision) {
+            let path = path.clone();
+            let question = Question {
+                path,
+                revision,
+                kind,
+            };
+            cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
+        }
+    }
+
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if let (AreaId::Prompt, Input::Close | Input::Act(Act::Cancel, _)) = (area, input) {
+            self.line.remove(&(), cx);
+        }
+    }
+
+    /// Левая и правая половины области - разные цели.
+    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Under {
+        Under {
+            act: None,
+            menu: Some(Act::TextMenu),
+            source: Source::Row(usize::from(at.x >= 750.0)),
+            cursor: Cursor::Hand,
+        }
+    }
+
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Witness::default();
+    }
+}

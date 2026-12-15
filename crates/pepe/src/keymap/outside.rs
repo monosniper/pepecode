@@ -21,6 +21,9 @@ const KEYMAP: [&str; 3] = [
     "crates/ui/src/keys.rs",
 ];
 
+/// Сценарии крейта - модуль под `cfg(test)`: нажатия в них - ввод, а не раскладка.
+const SCENARIOS: &str = "crates/next/src/scenarios/";
+
 /// Сравнения с клавишами и модификаторами в коде.
 const CODE: [&str; 11] = [
     "KeyCode::",
@@ -189,7 +192,8 @@ fn no_keys_outside_keymap() {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            let skipped = KEYMAP.iter().any(|keymap| name.starts_with(keymap));
+            let skipped =
+                name.starts_with(SCENARIOS) || KEYMAP.iter().any(|keymap| name.starts_with(keymap));
             let count = findings(&fs::read_to_string(path).unwrap());
             (!skipped && count > 0).then_some((name, count))
         })

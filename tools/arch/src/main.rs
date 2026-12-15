@@ -2,12 +2,13 @@
 //! код выхода 1 при любой ошибке. `--write-matrix` - матрицы К14/К19 в `ARCHITECTURE.md` (по заданию
 //! мастера), `--ratchets` - нынешние храповики текстом для `frozen.rs`, `-v` - матрицы К14/К19.
 //! Образцы: `pepe-arch <ok> <образец> --frozen <файл>` - несколько корней, поздний заменяет файлы.
+//! `pepe-arch next [каталог] [-v]` - границы `crates/next`, `-v` - граф сообщений и чтений.
 //! `pepe-arch protocols [каталог] [-v]` - сверка `docs/protocols/` (перенос `check_protocols.py`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use pepe_arch::{BEGIN, END, check, frozen_paths, protocols, table};
+use pepe_arch::{BEGIN, END, check, frozen_paths, next, protocols, table};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,7 +20,7 @@ fn main() -> ExitCode {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--frozen" => extra.extend(it.next().map(PathBuf::from)),
-            "protocols" => {}
+            "protocols" | "next" => {}
             other if !other.starts_with('-') => roots.push(PathBuf::from(other)),
             _ => {}
         }
@@ -44,6 +45,24 @@ fn main() -> ExitCode {
             }
             Err(e) => {
                 eprintln!("pepe-arch protocols: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if flag("next") {
+        return match next::check(&root) {
+            Ok(report) => {
+                if flag("-v") {
+                    print!("{}", report.graph);
+                }
+                report.errors.iter().for_each(|e| println!("{e}"));
+                match report.errors.is_empty() {
+                    true => ExitCode::SUCCESS,
+                    false => ExitCode::FAILURE,
+                }
+            }
+            Err(e) => {
+                eprintln!("pepe-arch next: {e}");
                 ExitCode::FAILURE
             }
         };

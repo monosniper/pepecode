@@ -1694,6 +1694,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pepe-next"
+version = "0.0.0"
+dependencies = [
+ "pepe-core",
+ "pepe-lib",
+ "pepe-ui",
+]
+
+[[package]]
 name = "pepe-replay"
 version = "0.0.0"
 dependencies = [

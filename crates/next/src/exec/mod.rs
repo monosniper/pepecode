@@ -1,0 +1,643 @@
+//! Исполнитель: стек доставки, публикация, ввод, работа, кадр, паники.
+
+mod ask;
+mod component;
+pub mod fuse;
+pub mod input;
+mod key;
+mod publish;
+mod stack;
+mod tracked;
+pub mod view;
+pub mod work;
+
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+pub use ask::{AskId, Asker, Reply, Service};
+pub use component::{Action, Component, Cx, Display, Due, Event, ExecEvent, Msg, Never, Part};
+pub use key::{Family, Key, KeyRef, Many, One, Permits, Published, Reader, Seen, Stored, Value};
+pub(crate) use tracked::feeds;
+pub use tracked::{Publishes, Tracked, Unit, View};
+
+use crate::world::World;
+use component::{Delivery, Out, Parts, Step, Torn};
+use input::{Cursor, Input, Pointing, Under};
+use stack::StackState;
+use view::{AreaRef, Point, Rect, WindowView};
+use work::{Arrival, Finished, Taken, WorkOp, Works};
+
+/// Шагов стека за одно событие; больше - круг сообщений.
+pub(crate) const STEPS: usize = 100_000;
+
+/// Столько паник за `SPAN` - череда: выход.
+const PANICS: usize = 3;
+const SPAN: Duration = Duration::from_secs(10);
+
+/// Вызов кода компонента.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum At {
+    Handle,
+    On,
+    Changed,
+    Input,
+    Deadline,
+    View,
+    Under,
+    Paint,
+    Due,
+    /// Подписка заказана, её значение ещё не в состоянии.
+    Subscribed,
+}
+
+impl At {
+    pub const ALL: &[At] = &[
+        At::Handle,
+        At::On,
+        At::Changed,
+        At::Input,
+        At::Deadline,
+        At::View,
+        At::Under,
+        At::Paint,
+        At::Due,
+        At::Subscribed,
+    ];
+}
+
+/// Счётчики для сценариев.
+#[cfg(test)]
+#[derive(Debug, Default)]
+pub struct Counts {
+    /// Пересчёты видов по экземплярам.
+    pub views: BTreeMap<KeyRef, usize>,
+    /// Доставки по компонентам.
+    pub deliveries: BTreeMap<Part, usize>,
+    /// Ввод в области по порядку.
+    pub inputs: Vec<(AreaRef, Input)>,
+    pub frames: usize,
+}
+
+pub struct Exec {
+    world: Arc<dyn World>,
+    parts: Parts,
+    published: Published,
+    readers: publish::Readers,
+    stack: Vec<Step>,
+    stack_state: StackState,
+    pointing: Pointing,
+    works: Works,
+    arrivals: mpsc::Receiver<Arrival>,
+    now: Instant,
+    /// Последний выданный номер запроса, вопроса, подписки.
+    number: u64,
+    /// Когда падали за `SPAN`.
+    fallen: Vec<Instant>,
+    /// Просили выйти: ввода нет, начатое доходит до конца.
+    leaving: bool,
+    /// Череда паник: стек не исполняется.
+    exiting: bool,
+    /// Версия опубликованного, по которой нарисован кадр; `None` - кадр не целый.
+    painted: Option<u64>,
+    /// В прошлом такте что-то ехало.
+    was_gliding: bool,
+    frame: Vec<(AreaRef, Display)>,
+    #[cfg(test)]
+    pub counts: Counts,
+    /// Порядок получателей обратный.
+    reversed: bool,
+}
+
+/// Запуск и внешние события.
+impl Exec {
+    pub fn new(world: Arc<dyn World>, root: PathBuf, size: (f64, f64), reversed: bool) -> Self {
+        let (sender, arrivals) = mpsc::channel();
+        let now = world.now();
+        let (width, height) = size;
+        let mut published = Published::new();
+        published.put(
+            &KeyRef::Window(()),
+            Some(Value::Window(WindowView { width, height })),
+        );
+        published.put(&KeyRef::Project(()), Some(Value::Project(root)));
+
+        Exec {
+            world,
+            parts: Parts::default(),
+            published,
+            readers: Default::default(),
+            stack: Vec::new(),
+            stack_state: StackState::default(),
+            pointing: Pointing::default(),
+            works: Works::new(sender),
+            arrivals,
+            now,
+            number: 0,
+            fallen: Vec::new(),
+            leaving: false,
+            exiting: false,
+            painted: None,
+            was_gliding: false,
+            frame: Vec::new(),
+            #[cfg(test)]
+            counts: Counts::default(),
+            reversed,
+        }
+    }
+
+    /// Первый такт: начальное состояние опубликовано, наблюдатели видят всё как появление.
+    pub fn start(&mut self) {
+        self.begin();
+        let mut keys = Vec::new();
+        for &part in Part::ALL {
+            self.parts.keys(part, &mut |key| keys.push(key));
+        }
+        self.push(Step::Changed(vec![KeyRef::Window(()), KeyRef::Project(())]));
+        self.publish(keys, Vec::new());
+        self.finish();
+    }
+
+    pub fn resize(&mut self, width: f64, height: f64) {
+        self.begin();
+        let window = (
+            KeyRef::Window(()),
+            Value::Window(WindowView { width, height }),
+        );
+        self.publish([], vec![window]);
+        self.finish();
+    }
+
+    /// Открыт другой проект.
+    pub fn project(&mut self, root: PathBuf) {
+        if !self.takes_input() {
+            return;
+        }
+        self.begin();
+        self.publish([], vec![(KeyRef::Project(()), Value::Project(root))]);
+        self.finish();
+    }
+
+    /// Сообщение снаружи окна: командная строка, сеанс.
+    pub fn send(&mut self, msg: impl Into<Msg>) {
+        if !self.takes_input() {
+            return;
+        }
+        self.begin();
+        self.push(Step::Msg(msg.into()));
+        self.finish();
+    }
+
+    /// Итог взятой работы.
+    pub fn done(&mut self, done: Finished) {
+        self.begin();
+        if let Some(msg) = self.works.finished(done, &*self.world) {
+            self.push(Step::Msg(msg));
+        }
+        self.finish();
+    }
+
+    /// Одно пришедшее само - значение подписки или ответ процесса, если оно есть.
+    pub fn arrive(&mut self) -> bool {
+        let Ok(arrival) = self.arrivals.try_recv() else {
+            return false;
+        };
+        self.begin();
+        if let Some(msg) = self.works.arrived(arrival) {
+            self.push(Step::Msg(msg));
+        }
+        self.finish();
+
+        true
+    }
+
+    /// Пробуждение: наступившие сроки, кадр доезда.
+    pub fn wake(&mut self) {
+        self.begin();
+        for part in self.order() {
+            if !self.exiting && self.due(part).is_some_and(|due| due.at <= self.now) {
+                self.deliver(part, Delivery::Deadline);
+                self.run();
+            }
+        }
+        self.finish();
+    }
+
+    /// Когда проснуться; пока что-то едет - сразу.
+    pub fn sleep_until(&mut self) -> Option<Instant> {
+        let now = self.now;
+        loop {
+            let due = Part::ALL.iter().filter_map(|&part| self.due(part));
+            let next = due.map(|due| if due.frames { now } else { due.at }).min();
+            if self.stack.is_empty() {
+                return next;
+            }
+            self.finish();
+        }
+    }
+
+    /// Работы, которые полосы готовы отдать.
+    pub fn take_works(&mut self) -> Vec<Taken> {
+        self.works.take()
+    }
+}
+
+/// Чтение снаружи: только опубликованное и нарисованное.
+impl Exec {
+    pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&K::Value> {
+        self.seen().see::<K>(id)
+    }
+
+    pub fn seen(&self) -> Seen<'_> {
+        Seen {
+            published: &self.published,
+            fonts: self.world.fonts(),
+        }
+    }
+
+    /// Нарисованное области в каждом её месте, снизу вверх.
+    pub fn drawn(&self, area: &AreaRef) -> impl Iterator<Item = &Display> {
+        let of = move |(it, _): &&(AreaRef, Display)| it == area;
+
+        self.frame.iter().filter(of).map(|(_, list)| list)
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        self.pointing.cursor
+    }
+
+    /// Окно закрыто: просили выйти или череда паник, и начатые записи кончились.
+    pub fn closed(&self) -> bool {
+        (self.leaving || self.exiting) && !self.works.keeping()
+    }
+
+    /// Берёт ли исполнитель ввод.
+    fn takes_input(&self) -> bool {
+        !self.leaving && !self.exiting
+    }
+}
+
+/// Такт.
+impl Exec {
+    fn begin(&mut self) {
+        self.now = self.world.now();
+    }
+
+    /// Тишина, перепроверка наведения, кадр; паника в них - сброс и кадр заново.
+    fn finish(&mut self) {
+        loop {
+            self.run();
+            self.hover();
+            let gliding = Part::ALL
+                .iter()
+                .filter_map(|&part| self.due(part))
+                .any(|due| due.frames);
+            // Первый такт после доезда показывает конечное место.
+            let moved = std::mem::replace(&mut self.was_gliding, gliding) || gliding;
+            if moved || self.painted != Some(self.published.last()) {
+                self.paint();
+            }
+            if self.stack.is_empty() {
+                return;
+            }
+        }
+    }
+
+    fn paint(&mut self) {
+        self.painted = Some(self.published.last());
+        #[cfg(test)]
+        {
+            self.counts.frames += 1;
+        }
+        let layers = self
+            .see::<view::Stack>(&())
+            .map(|stack| stack::layers(&self.seen(), stack, self.now));
+        let mut frame = Vec::new();
+        for (area, rect) in layers.unwrap_or_default() {
+            let mut list = Vec::new();
+            let paint = AssertUnwindSafe(|| {
+                let at = (&area, rect);
+                fuse::call(area.part, At::Paint, || {
+                    self.parts.paint(at, self.now, &self.seen(), &mut list);
+                });
+            });
+            match catch_unwind(paint) {
+                Ok(()) => frame.push((area, list)),
+                Err(_) => {
+                    self.fall(area.part, Torn::default());
+                    self.painted = None;
+                }
+            }
+        }
+        self.frame = frame;
+    }
+
+    /// Что под точкой области; паника - компонент сброшен, ввод отменён.
+    fn under(&mut self, area: &AreaRef, at: Point) -> Option<Under> {
+        let under = AssertUnwindSafe(|| {
+            fuse::call(area.part, At::Under, || {
+                self.parts.under(area, at, self.now, &self.seen())
+            })
+        });
+        match catch_unwind(under) {
+            Ok(under) => Some(under),
+            Err(_) => {
+                self.fall(area.part, Torn::default());
+                self.run();
+
+                None
+            }
+        }
+    }
+
+    fn due(&mut self, part: Part) -> Option<Due> {
+        let due = AssertUnwindSafe(|| {
+            fuse::call(part, At::Due, || self.parts.next_deadline(part, self.now))
+        });
+        match catch_unwind(due) {
+            Ok(due) => due,
+            Err(_) => {
+                self.fall(part, Torn::default());
+
+                None
+            }
+        }
+    }
+
+    /// Шаг на стек; после череды паник стек пуст и пуст остаётся.
+    fn push(&mut self, step: Step) {
+        if !self.exiting {
+            self.stack.push(step);
+        }
+    }
+
+    fn order(&self) -> Vec<Part> {
+        let mut parts = Part::ALL.to_vec();
+        if self.reversed {
+            parts.reverse();
+        }
+
+        parts
+    }
+
+    /// Стек до тишины. Круг сообщений - то, что выше наименьшей высоты стека за вторую половину
+    /// предела: ниже неё он не опускался.
+    fn run(&mut self) {
+        let (mut steps, mut floor) = (0, usize::MAX);
+        while let Some(step) = self.stack.pop() {
+            steps += 1;
+            if steps > STEPS / 2 {
+                floor = floor.min(self.stack.len());
+            }
+            if steps > STEPS {
+                let mut circle = self.stack.split_off(floor);
+                circle.push(step);
+                (steps, floor) = (0, usize::MAX);
+                self.circled(circle);
+                continue;
+            }
+            self.step(step);
+        }
+    }
+
+    fn step(&mut self, step: Step) {
+        match step {
+            Step::Msg(msg) => self.deliver(msg.part(), Delivery::Msg(msg)),
+            Step::Event(event) => self.broadcast(|| Delivery::Event(&event), |_| true),
+            Step::Changed(keys) => {
+                let watched = |part| keys.iter().any(|key| component::watches(part, key));
+                self.broadcast(|| Delivery::Changed(&keys), watched);
+            }
+            Step::Catchup(part, keys) => self.deliver(part, Delivery::Changed(&keys)),
+            Step::Input(area, input) => {
+                #[cfg(test)]
+                self.counts.inputs.push((area.clone(), input.clone()));
+                self.deliver(area.part, Delivery::Input(&area.area, input));
+            }
+            Step::Focus { area, pointer } => self.choose(&area, pointer),
+            Step::Chosen { key, choice } => {
+                let area = view::AreaId::Standing(key.clone());
+                let part = key.0;
+                self.deliver(part, Delivery::Input(&area, Input::Chosen { key, choice }));
+            }
+            Step::Act(act, source, at) => self.route(act, source, at),
+            Step::Ask { id, msg } => {
+                if self.works.asking(id) {
+                    self.push(Step::Msg(msg));
+                }
+            }
+            Step::Ready { id, msg } => {
+                if self.works.wanted(id) {
+                    self.push(Step::Msg(msg));
+                }
+            }
+            Step::Answered { id, msg } => {
+                if self.works.answered(id) {
+                    self.push(Step::Msg(msg));
+                }
+            }
+            Step::Exit => self.leaving = true,
+        }
+    }
+
+    /// Доставка одному: после неё - работа, публикация, шаги.
+    fn deliver(&mut self, part: Part, what: Delivery) {
+        let mut out = Out::new(self.number);
+        let keys = what.keys(part);
+        if self.call(part, what, &mut out) {
+            return self.commit(out);
+        }
+        self.number = out.next;
+        let opens = out.opens();
+        self.fall(part, Torn { keys, opens });
+    }
+
+    /// Рассылка: все получатели читают опубликованное на её начало.
+    fn broadcast<'e>(&mut self, what: impl Fn() -> Delivery<'e>, to: impl Fn(Part) -> bool) {
+        let (mut all, mut fallen) = (Out::new(self.number), Vec::new());
+        for part in self.order().into_iter().filter(|&part| to(part)) {
+            let mut out = Out::new(all.next);
+            let whole = self.call(part, what(), &mut out);
+            all.next = out.next;
+            if !whole {
+                let (keys, opens) = (what().keys(part), out.opens());
+                fallen.push((part, Torn { keys, opens }));
+                continue;
+            }
+            all.touched.append(&mut out.touched);
+            all.works.append(&mut out.works);
+            all.steps.append(&mut out.steps);
+        }
+        self.commit(all);
+        for (part, torn) in fallen {
+            self.fall(part, torn);
+        }
+    }
+
+    /// Вызов доставки; `false` - паника.
+    fn call(&mut self, part: Part, what: Delivery, out: &mut Out) -> bool {
+        let point = what.point();
+        #[cfg(test)]
+        {
+            *self.counts.deliveries.entry(part).or_default() += 1;
+        }
+        let seen = Seen {
+            published: &self.published,
+            fonts: self.world.fonts(),
+        };
+        let deliver = || self.parts.deliver(part, what, (self.now, seen), out);
+        let deliver = AssertUnwindSafe(|| match point {
+            Some(point) => fuse::call(part, point, deliver),
+            None => deliver(),
+        });
+
+        catch_unwind(deliver).is_ok()
+    }
+
+    /// Заказанное - полосам сразу, затем публикация; сменившееся - наблюдателям, за ним шаги.
+    fn commit(&mut self, out: Out) {
+        self.number = out.next;
+        self.order_works(out.works, out.steps);
+        self.publish(out.touched, Vec::new());
+    }
+
+    /// Заказанное - полосам, шаги - на стек.
+    fn order_works(&mut self, works: impl IntoIterator<Item = WorkOp>, mut steps: Vec<Step>) {
+        for op in works {
+            self.works.apply(op, &*self.world, &mut steps);
+        }
+        self.works.end_dropped(&*self.world, &mut steps);
+        for step in steps.into_iter().rev() {
+            self.push(step);
+        }
+    }
+
+    /// Компонент упал: сброс и публикация всего его, правки в каталог восстановления; затем его
+    /// запросы и вопросы сняты, подписки открыты по живым `Sub`, `changed` по живому и
+    /// оборванному.
+    fn fall(&mut self, part: Part, torn: Torn) {
+        if self.exiting {
+            return;
+        }
+        let panics = self.panicked();
+        let mut out = Out::new(self.number);
+        let mut whole = panics <= PANICS && self.call(part, Delivery::Reset, &mut out);
+        self.number = out.next;
+        let below = self.stack.len();
+        if whole {
+            self.parts
+                .keys(part, &mut |key| _ = out.touched.insert(key));
+            out.touched.extend(self.published.of(part));
+            self.publish(std::mem::take(&mut out.touched), Vec::new());
+            whole = !self.exiting;
+        }
+        self.rescue();
+        if panics >= PANICS || !whole {
+            return self.give_up();
+        }
+        // Сменившееся при публикации наблюдатели получают раньше остального.
+        let changed = self.stack.split_off(below);
+        self.push(Step::Event(Event::Exec(ExecEvent::Failed(part))));
+        for step in self.works.forget(part, &*self.world) {
+            self.push(step);
+        }
+        self.catch_up(part, torn.keys);
+        let opens = torn.opens.into_iter().map(WorkOp::Open);
+        self.order_works(opens.chain(out.works), out.steps);
+        self.stack.extend(changed);
+    }
+
+    /// `changed` компоненту по живым экземплярам и по `torn`.
+    fn catch_up(&mut self, part: Part, torn: Vec<KeyRef>) {
+        let mut keys = torn;
+        for &family in Family::ALL {
+            keys.extend(self.published.all(family));
+        }
+        keys.retain(|key| component::watches(part, key));
+        keys.sort();
+        keys.dedup();
+        if !keys.is_empty() {
+            self.push(Step::Catchup(part, keys));
+        }
+    }
+
+    /// Круг сообщений брошен: счёт - как у паники, всем - `changed` по живому и по брошенному.
+    fn circled(&mut self, circle: Vec<Step>) {
+        self.rescue();
+        if self.panicked() >= PANICS {
+            return self.give_up();
+        }
+        let keys = circle.into_iter().flat_map(|step| match step {
+            Step::Changed(keys) | Step::Catchup(_, keys) => keys,
+            _ => Vec::new(),
+        });
+        let torn: Vec<KeyRef> = keys.collect();
+        for part in self.order().into_iter().rev() {
+            self.catch_up(part, torn.clone());
+        }
+    }
+
+    /// Которая это паника за `SPAN`, чьи бы они ни были.
+    fn panicked(&mut self) -> usize {
+        self.fallen.retain(|at| self.now - *at < SPAN);
+        self.fallen.push(self.now);
+
+        self.fallen.len()
+    }
+
+    /// Правленые тексты - в каталог восстановления, по последнему опубликованному.
+    fn rescue(&self) {
+        let Some(root) = self.see::<view::Project>(&()) else {
+            return;
+        };
+        for text in crate::list::edited(&self.seen()) {
+            self.world.rescue(root, text);
+        }
+    }
+
+    /// Череда паник или упавший сброс: выход, стек не исполняется.
+    fn give_up(&mut self) {
+        self.stack.clear();
+        self.exiting = true;
+    }
+}
+
+/// Место области `area`.
+pub fn place_of(exec: &Exec, area: &AreaRef) -> Option<Rect> {
+    exec.seen().place(area).map(|(_, place)| place.at(exec.now))
+}
+
+#[cfg(test)]
+impl Exec {
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// Вкладки: файл и открытие, за которым вкладка следует.
+    pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
+        self.parts.tabs()
+    }
+
+    /// Открытые у исполнителя подписки.
+    pub fn subs(&self) -> Vec<work::SubId> {
+        self.works.subs()
+    }
+
+    /// Каждый компонент ещё раз получает `changed` по всем живым экземплярам; `true` -
+    /// опубликованное не сменилось.
+    pub fn repeats(&mut self, parts: &[Part]) -> bool {
+        let before = self.published.last();
+        self.begin();
+        for &part in parts {
+            self.catch_up(part, Vec::new());
+            self.run();
+        }
+
+        self.published.last() == before
+    }
+}

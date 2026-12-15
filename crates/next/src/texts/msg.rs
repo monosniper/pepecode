@@ -1,0 +1,60 @@
+use std::path::PathBuf;
+
+use pepe_core::Buffer;
+
+use crate::{exec::work::Answer, world::DiskStamp};
+
+pub type Loaded = Result<(Buffer, DiskStamp), String>;
+
+/// Как показать открытый файл.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct How {
+    /// В соседней панели.
+    pub aside: bool,
+    /// Показать вкладку.
+    pub show: bool,
+    /// Только ради предпросмотра: закроется вместе с ним.
+    pub peek: bool,
+}
+
+#[derive(Debug)]
+pub enum TextsMsg {
+    /// Открыть файл, курсор - на место `at` (строка, символ); читаемому - показать его иначе.
+    Open {
+        path: PathBuf,
+        at: Option<(usize, usize)>,
+        how: How,
+    },
+    Loaded {
+        path: PathBuf,
+        answer: Answer<Loaded>,
+    },
+    /// Закрыть тексты; о правленых спрашивает `Guard`.
+    Close { paths: Vec<PathBuf> },
+    /// Закрыть вместе с правками.
+    Drop { paths: Vec<PathBuf> },
+    /// Текст с диска вместо текста `revision`.
+    Reload {
+        path: PathBuf,
+        revision: u64,
+        buffer: Buffer,
+        stamp: Option<DiskStamp>,
+    },
+    /// Записать; с `over` - и поверх чужих перемен на диске.
+    Save { paths: Vec<PathBuf>, over: bool },
+    /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
+    Saved {
+        path: PathBuf,
+        revision: u64,
+        state: u64,
+        stamp: Option<DiskStamp>,
+    },
+    /// Курсор - на место (строка, символ).
+    Go { path: PathBuf, at: (usize, usize) },
+}
+
+#[derive(Debug)]
+pub enum TextsEvent {
+    /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
+    Pointed(Option<(PathBuf, (usize, usize))>),
+}
