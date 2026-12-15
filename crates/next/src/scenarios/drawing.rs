@@ -21,7 +21,9 @@ use super::{
 };
 use crate::{
     exec::{
-        At, Part, place_of,
+        At, Part,
+        input::{Button, Cursor as Pointer},
+        place_of,
         view::{Point, WindowView},
     },
     layout::msg::LayoutMsg,
@@ -362,6 +364,34 @@ fn text_stays_within_its_place() {
             }
         },
     );
+}
+
+/// Кнопки заголовка: закрытие - круг от 772 до 796, соседняя кончается в 760.
+#[test]
+fn title_buttons_are_pressed_only_where_they_are_drawn() {
+    both(&[], |h| {
+        let mut over = |x: f64, y: f64| {
+            h.exec.pointer(Point { x, y });
+
+            h.exec.cursor()
+        };
+        for (x, y) in [(773.0, 19.0), (795.0, 19.0), (759.0, 19.0), (5.0, 6.0)] {
+            assert_eq!(over(x, y), Pointer::Hand, "{x} {y}");
+        }
+        for (x, y) in [
+            (766.0, 19.0),
+            (784.0, 5.0),
+            (798.0, 19.0),
+            (5.0, 3.0),
+            (2.0, 19.0),
+        ] {
+            assert_eq!(over(x, y), Pointer::Arrow, "{x} {y}");
+        }
+        h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
+        assert!(!h.exec.closed());
+        h.close_button();
+        assert!(h.exec.closed());
+    });
 }
 
 /// Раскладка упала и поднялась: значок второй раз не прочтут, он остаётся.
