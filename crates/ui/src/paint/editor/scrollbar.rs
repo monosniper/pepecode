@@ -7,11 +7,11 @@ const BAR_WIDTH: f32 = 14.0;
 const THUMB_WIDTH: f32 = 6.0;
 /// Отметки у правого края: толщина, длина отметки замечания, отступ отметки строки курсора
 /// от краёв полосы.
-const MARK_THICK: f32 = 2.0;
-const PROBLEM_MARK: f32 = 4.0;
+pub const MARK_THICK: f32 = 2.0;
+pub const PROBLEM_MARK: f32 = 4.0;
 /// Сколько пикселей над и под отметкой замечания ещё ловят указатель, при масштабе 1.
 const MARK_REACH: f32 = 2.0;
-const CARET_MARK_INSET: f32 = 2.0;
+pub const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
@@ -93,7 +93,7 @@ pub fn bar_left(width: usize, scale: f32) -> usize {
 }
 
 /// Левый и правый край ползунка в редакторе шириной `width`.
-fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
+pub fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
     let left = bar_left(width, scale) + ((BAR_WIDTH - THUMB_WIDTH) * scale / 2.0) as usize;
 
     (
@@ -106,10 +106,17 @@ fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
 /// Масштаб тот же, что у ползунка (`thumb`): высота делится на все ряды прокрутки и ряды
 /// экрана, поэтому строка с отметкой, когда она видна, стоит внутри ползунка на своём месте.
 pub(crate) fn mark_top(line: usize, height: usize, scale: f32, editor: &Editor) -> i32 {
+    let row = (editor.row_of(line), editor.rows());
+
+    mark_at(row, (height, line_height(scale)), scale)
+}
+
+/// Верх отметки ряда `row` из `rows` в области высотой `height` с рядами высотой `line`.
+pub fn mark_at((row, rows): (usize, usize), (height, line): (usize, usize), scale: f32) -> i32 {
     let text = height as f64;
-    let visible = text / line_height(scale) as f64;
-    let rows = (editor.rows().saturating_sub(1)) as f64 + visible;
-    let y = editor.row_of(line) as f64 / rows.max(1.0) * text;
+    let visible = text / line as f64;
+    let rows = rows.saturating_sub(1) as f64 + visible;
+    let y = row as f64 / rows.max(1.0) * text;
 
     y.min(text - f64::from(MARK_THICK * scale)) as i32
 }

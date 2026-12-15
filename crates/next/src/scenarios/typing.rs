@@ -175,6 +175,7 @@ fn vanished_instance_asks_for_a_frame() {
 #[test]
 fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
     both(&[("a.rs", &"слово ".repeat(40)), ("b.rs", "b")], |h| {
+        h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
         let rows = |h: &Harness| {

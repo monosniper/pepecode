@@ -176,6 +176,7 @@ fn typing_stops_the_glide_and_shows_the_caret_at_once() {
 fn caret_in_a_wrapped_line_is_shown_by_its_row() {
     let long = format!("{}\n{}", "слово ".repeat(2000), lines());
     both(&[("a.rs", &long)], |h| {
+        h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
         let rows = h.see::<Viewport>(&path).unwrap().rows.clone();
@@ -189,8 +190,8 @@ fn caret_in_a_wrapped_line_is_shown_by_its_row() {
         let page = (place.height / LINE).floor();
         assert!(cursor.line == 0 && cursor.column > 0);
         near(view.top, 41.0 - page);
-        let (row, _) = view.find((0, cursor.column)).expect("курсор виден");
-        assert_eq!(row as f64, page - 1.0);
+        let at = view.find((0, cursor.column)).expect("курсор виден");
+        assert_eq!(at.y, (page - 1.0) * LINE);
     });
 }
 

@@ -14,7 +14,7 @@ use pepe_ui::{
     keys::Labels,
     theme::Theme,
 };
-use view::{Language, Languages, LanguagesView, Style};
+use view::{Language, Languages, LanguagesView, Style, Wraps};
 
 struct Modules {
     on: LanguagesView,
@@ -25,6 +25,7 @@ struct Taste {
     theme: Theme,
     scale: Scale,
     keys: Labels,
+    wrap: bool,
 }
 
 impl From<&Settings> for Taste {
@@ -36,6 +37,7 @@ impl From<&Settings> for Taste {
                 code: settings.code_zoom(),
             },
             keys: settings.keymap.labels(),
+            wrap: settings.wrap,
         }
     }
 }
@@ -47,7 +49,7 @@ pub struct Config {
 
 feeds! { Config {
     modules: Modules[id: ()] => { Languages(id) }
-    taste: Taste[id: ()] => { Style(id) }
+    taste: Taste[id: ()] => { Style(id), Wraps(id) }
 } }
 
 impl View<Languages> for Modules {
@@ -68,6 +70,12 @@ impl View<Style> for Taste {
             },
             keys: self.keys.clone(),
         })
+    }
+}
+
+impl View<Wraps> for Taste {
+    fn view(&self, (): &(), _: &mut Reader) -> bool {
+        self.wrap
     }
 }
 

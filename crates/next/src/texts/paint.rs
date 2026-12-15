@@ -1,34 +1,407 @@
-//! Рисование текста.
+//! Рисование текста: ряды с фонами, подсветкой и подсказками, курсоры, колонки слева, докблоки,
+//! подпись строки.
 
-use std::time::Instant;
+use std::sync::Arc;
 
-use pepe_ui::draw::{Display, Face, Look};
+use pepe_core::{Cursor, Editor, Inlay};
+use pepe_ui::{
+    draw::{
+        Area, Display, Face, Icon, Item, Size, TextDecorations, Tint,
+        code::{
+            CURSOR_WIDTH, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK, NOTE_MIN,
+            NUMBER_PAD, PLATE_PAD, TEXT_PAD, fold_badge_right, folded_more, folded_span, note_left,
+            within,
+        },
+        doc,
+    },
+    semantic,
+};
 
-use super::open::Open;
-use crate::exec::{Seen, view::Rect};
+use super::{grid::Sheet, view::Row};
+use crate::widget::{
+    bar::{self, Mark},
+    scroll::Bar,
+};
 
-impl Open {
-    /// Строки, нарисованные в `now`.
-    pub(super) fn paint(
-        &self,
-        place: Rect,
-        now: Instant,
-        look: &Look,
-        seen: &Seen,
-        out: &mut Display,
-    ) {
-        let ((_, top), height) = (self.corner(now), look.line());
-        let hidden = (top.fract() * height as f64).round() as i32;
-        let area = place.area();
+/// Область текста, из которой рисуют.
+pub(super) struct Pane<'a> {
+    pub(super) sheet: Sheet<'a>,
+    pub(super) decor: &'a TextDecorations,
+    /// Курсоры видны.
+    pub(super) caret: bool,
+    /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
+    pub(super) bar: Option<u32>,
+}
+
+impl Pane<'_> {
+    /// Весь текст в область `area` списка `out`.
+    pub(super) fn paint(&self, area: Area, out: &mut Display) {
         out.part(area, |out| {
-            let background = look.theme.background;
-            out.fill((0.0, area.width as f32), 0, area.height, background);
-            for (at, row) in self.rows(top, place.height, height).enumerate() {
-                let text = self.editor().buffer().line(row.line, row.start..row.end);
-                let line = seen.fonts().lay(Face::Code, &text, look.scale);
-                let top = (at * height) as i32 - hidden;
-                out.text(&line, (0.0, top), look.theme.text);
+            let width = area.width as f32;
+            out.fill(
+                (0.0, width),
+                0,
+                area.height,
+                self.sheet.look.theme.background,
+            );
+            let rows = self.sheet.rows(area.height);
+            let (first, last) = (rows.first(), rows.last());
+            let seen = first.map_or(0, |row| row.line)..=last.map_or(0, |row| row.line);
+            // Выделения, задевающие видимые строки: начало и конец.
+            let selected = (self.sheet.editor.carets())
+                .map(|(cursor, anchor)| (cursor.min(anchor), cursor.max(anchor)))
+                .filter(|(from, to)| from != to)
+                .filter(|(from, to)| from.line <= *seen.end() && to.line >= *seen.start());
+            let selected: Vec<(Cursor, Cursor)> = selected.collect();
+            for row in &rows {
+                if self.doc(row.line).is_none() {
+                    self.row(row, &selected, width, out);
+                }
+                self.margin(row, out);
+            }
+            for row in rows.iter().filter(|row| row.piece == 0) {
+                self.docs(row, area, out);
+            }
+            for row in &rows {
+                self.note(row, area.width, out);
+            }
+            if let Some(alpha) = self.bar {
+                self.bar((area.width, area.height), alpha, out);
             }
         });
+    }
+
+    /// Полоса прокрутки, отметки строки курсора и замечаний; ошибки - поверх предупреждений.
+    fn bar(&self, size: (usize, usize), alpha: u32, out: &mut Display) {
+        let (look, editor) = (self.sheet.look, self.editor());
+        let bar = Bar {
+            height: size.1,
+            line: self.sheet.grid.line,
+            scale: look.scale.ui,
+            rows: editor.rows(),
+        };
+        if let Some(thumb) = bar.thumb(self.sheet.top).filter(|_| alpha > 0) {
+            bar::paint(out, look, size, thumb, alpha);
+        }
+        let mut mark = |line, mark| {
+            bar::mark(out, look, size, (editor.row_of(line), editor.rows()), mark);
+        };
+        mark(editor.cursor().line, Mark::Caret);
+        for error in [false, true] {
+            for start in self
+                .decor
+                .starts
+                .iter()
+                .filter(|start| start.error == error)
+            {
+                mark(start.line, Mark::Problem { error });
+            }
+        }
+    }
+
+    fn editor(&self) -> &Editor {
+        self.sheet.editor
+    }
+
+    /// Граница символа `column` ряда от левого края области.
+    fn stop(&self, row: &Row, column: usize) -> f32 {
+        self.sheet.grid.gutter + row.lead - self.sheet.grid.shift + row.stop(column)
+    }
+
+    /// Докблок, который рисуется оформленным на месте строки `line`.
+    fn doc(&self, line: usize) -> Option<&pepe_ui::draw::DocBlock> {
+        let docs = &self.decor.docs;
+        let at = docs.binary_search_by_key(&line, |block| block.head).ok()?;
+
+        self.editor().is_tall(line).then(|| &docs[at])
+    }
+
+    /// Ряд без колонок слева: фоны, текст, подчёркивания, подсказки, хвост свёрнутого, курсоры.
+    fn row(&self, row: &Row, selected: &[(Cursor, Cursor)], width: f32, out: &mut Display) {
+        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let theme = &look.theme;
+        let more = folded_more(self.editor(), row.line).filter(|_| row.last);
+        self.backgrounds(row, more.as_deref(), width, out);
+        self.selections(row, selected, out);
+        let left = grid.gutter + row.lead - grid.shift + row.before;
+        out.code(&row.laid, (left, row.top), theme.text, self.tint(row));
+        self.underlines(row, out);
+        for inlay in within(self.editor(), row.line, row.from, row.to) {
+            self.inlay(row, inlay, out);
+        }
+        if let Some(more) = more.filter(|_| self.ends(row)) {
+            let line = self.sheet.fonts.lay(Face::Code, &more, look.scale);
+            let left = self.stop(row, usize::MAX) + grid.cell;
+            out.text(&line, (left, row.top), theme.dim);
+        }
+        if !self.caret {
+            return;
+        }
+        // У ряда, за которым идёт продолжение, курсор в его конце стоит уже в следующем.
+        let shown = row.from..row.from + row.laid.stops().len() - usize::from(!row.last);
+        let here = self.editor().carets().map(|(cursor, _)| cursor);
+        for cursor in here.filter(|at| at.line == row.line && shown.contains(&at.column)) {
+            let left = self.stop(row, cursor.column);
+            let thick = (CURSOR_WIDTH * look.scale.ui).round().max(1.0);
+            out.fill((left, left + thick), row.top, grid.line, theme.cursor);
+        }
+    }
+
+    /// Разложен ли в ряду конец строки.
+    fn ends(&self, row: &Row) -> bool {
+        row.last && self.editor().buffer().line_len(row.line) <= row.to
+    }
+
+    /// Фоны под текстом: строка курсора, изменённая строка, плашка свёрнутого с подписью `more`,
+    /// найденное, слово-ссылка.
+    fn backgrounds(&self, row: &Row, more: Option<&str>, width: f32, out: &mut Display) {
+        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (theme, ui) = (&look.theme, look.scale.ui);
+        let (top, height) = (row.top, grid.line);
+        if row.line == self.editor().cursor().line {
+            out.fill((0.0, width), top, height, theme.current);
+        }
+        if self.decor.changed.binary_search(&row.line).is_ok() {
+            out.fill((grid.gutter, width), top, height, theme.changed);
+        }
+        if let Some(more) = more {
+            let indent = (row.laid.text().chars()).take_while(|sign| sign.is_whitespace());
+            let left = self.stop(row, row.from + indent.count()) - PLATE_PAD * ui;
+            let right = fold_badge_right(self.stop(row, usize::MAX), grid.cell, more, ui);
+            let inset = look.scale.size(1.0);
+            let place = (top + inset as i32, height - 2 * inset);
+            out.round(
+                (left, right),
+                place,
+                PLATE_PAD * ui,
+                look.on_text(FILL_SELECTED),
+            );
+        }
+        let marks = &self.decor.marks;
+        let first = marks.partition_point(|mark| mark.0 < row.line);
+        for &(_, from, to) in marks[first..].iter().take_while(|mark| mark.0 == row.line) {
+            let edges = (self.stop(row, from), self.stop(row, to));
+            out.fill(edges, top, height, theme.found);
+        }
+        if let Some((_, from, to)) = self.decor.link.filter(|link| link.0 == row.line) {
+            let thick = ui.ceil() as usize;
+            let under = top + height as i32 - 2 * thick as i32;
+            let edges = (self.stop(row, from), self.stop(row, to));
+            out.fill(edges, top, height, theme.shown);
+            out.fill(edges, under, thick, theme.text);
+        }
+    }
+
+    /// Выделения ряда: отступ продолжения не выделяется, выделенный перевод строки показан ещё
+    /// одной ячейкой.
+    fn selections(&self, row: &Row, selected: &[(Cursor, Cursor)], out: &mut Display) {
+        let grid = self.sheet.grid;
+        let (start, end) = (row.from, if row.last { usize::MAX } else { row.to });
+        for &(from, to) in selected {
+            if !(from.line..=to.line).contains(&row.line) {
+                continue;
+            }
+            let low = if from.line == row.line {
+                from.column
+            } else {
+                0
+            };
+            let high = if to.line == row.line {
+                to.column
+            } else {
+                usize::MAX
+            };
+            if low >= end || high <= start {
+                continue;
+            }
+            let left = match low > start || row.piece > 0 {
+                true => self.stop(row, low),
+                false => grid.gutter,
+            };
+            let right = match (high, row.last) {
+                (usize::MAX, true) => self.stop(row, usize::MAX) + grid.cell,
+                (high, _) => self.stop(row, high),
+            };
+            let color = self.sheet.look.theme.selection;
+            out.fill((left, right), row.top, grid.line, color);
+        }
+    }
+
+    /// Цвета ряда: участки грамматики с токенами сервера поверх.
+    fn tint(&self, row: &Row) -> Option<Tint> {
+        let spans = self.decor.tints.as_ref()?.get(row.line)?;
+        let buffer = self.editor().buffer();
+        let base = match row.from {
+            0 => 0,
+            from => buffer.line_byte(row.line, from),
+        };
+        let run = self.decor.tokens.as_deref();
+        let run = run.map_or(&[][..], |tokens| semantic::on_line(tokens, row.line));
+        let spans = match run {
+            [] => Arc::clone(spans),
+            run => {
+                let column = buffer.line_utf16(row.line, row.from);
+
+                semantic::overlay(spans, run, row.laid.text(), base as u32, column).into()
+            }
+        };
+
+        Some(Tint { spans, base })
+    }
+
+    /// Волны замечаний под строкой; конец за пределом строки - до её конца.
+    fn underlines(&self, row: &Row, out: &mut Display) {
+        let (theme, grid) = (&self.sheet.look.theme, self.sheet.grid);
+        let problems = &self.decor.problems;
+        let first = problems.partition_point(|problem| problem.0 < row.line);
+        let here = problems[first..].iter().take_while(|it| it.0 == row.line);
+        // Ряд задевает место: у ряда, за которым идёт продолжение, его конец - уже следующий ряд.
+        let whole = row.piece == 0 && row.last;
+        let meets = |from: usize, to: usize| whole || to > row.from && (from < row.to || row.last);
+        for &(_, from, to, error) in here.filter(|it| meets(it.1, it.2)) {
+            let left = self.stop(row, from);
+            let right = self.stop(row, to).min(self.stop(row, usize::MAX));
+            out.push(Item::Wave {
+                edges: (left, right.max(left + grid.cell)),
+                bottom: row.top + grid.line as i32,
+                color: if error { theme.error } else { theme.warning },
+            });
+        }
+    }
+
+    /// Плашка подсказки в коде: занимает всё своё место, кроме зазоров, подпись - посередине.
+    fn inlay(&self, row: &Row, inlay: &Inlay, out: &mut Display) {
+        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (scale, ui) = (look.scale, look.scale.ui);
+        let line = self.sheet.fonts.lay(Face::Inlay, &inlay.label, scale);
+        let right = self.stop(row, inlay.at.column);
+        let room = inlay.cells() as f32 * grid.cell;
+        let pad = INLAY_PAD * ui;
+        let width = (room - 2.0 * (INLAY_MARGIN * ui)).max(line.width() + 2.0 * pad);
+        let width = width.min(room);
+        let left = (right - room + (room - width) / 2.0).round();
+        let inset = scale.size(2.0);
+        let place = (row.top + inset as i32, grid.line - 2 * inset);
+        out.round(
+            (left, left + width),
+            place,
+            pad,
+            look.on_text(FILL_SELECTED),
+        );
+        let text = left + ((width - line.width()) / 2.0).max(0.0);
+        let top = scale.centered(Face::Inlay, row.top, grid.line);
+        out.text(&line, (text, top), look.theme.dim);
+    }
+
+    /// Колонки номеров и знаков поверх уехавшего под них: номер (у строки курсора - цветом
+    /// `accent`, слева черта), знак реализаций, знак свёртки. У рядов продолжения их нет.
+    fn margin(&self, row: &Row, out: &mut Display) {
+        let (look, grid, line) = (self.sheet.look, self.sheet.grid, row.line);
+        let (theme, scale, ui) = (&look.theme, look.scale, look.scale.ui);
+        let current = line == self.editor().cursor().line;
+        let (fill, color) = match current {
+            true => (theme.current, theme.accent),
+            false => (theme.background, theme.dim),
+        };
+        out.fill((0.0, grid.gutter), row.top, grid.line, fill);
+        if current {
+            let thick = scale.size(2.0) as f32;
+            out.fill((0.0, thick), row.top, grid.line, theme.accent);
+        }
+        if row.piece > 0 {
+            return;
+        }
+        let column = self.signs();
+        let number = (self.sheet.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
+        let left = column - NUMBER_PAD * ui - number.width();
+        out.text(&number, (left, row.top), color);
+        let mut sign = |icon, size: Size, left: f32, room: f32, color| {
+            let left = left + (room * ui - scale.icon(size)) / 2.0;
+            out.icon(
+                icon,
+                size,
+                (left, scale.icon_top(size, row.top, grid.line)),
+                color,
+            );
+        };
+        let contracts = &self.decor.contracts;
+        let contract = contracts.binary_search_by_key(&line, |mark| mark.line);
+        match (self.decor.method_sign(line), contract) {
+            (Some(method), _) => {
+                let icon = if method.up {
+                    Icon::ImplUp
+                } else {
+                    Icon::ImplDown
+                };
+                let color = match method.inherited {
+                    true => theme.info,
+                    false => theme.success,
+                };
+                sign(icon, Size::S16, column, MARK, color);
+            }
+            (None, Ok(_)) => sign(Icon::ImplDown, Size::S16, column, MARK, theme.success),
+            (None, Err(_)) => {}
+        }
+        let foldable = &self.decor.foldable;
+        let icon = match folded_span(self.editor(), line) {
+            Some(_) => Icon::ChevronRight,
+            None if foldable.binary_search_by_key(&line, |fold| fold.0).is_ok() => {
+                Icon::ChevronDown
+            }
+            None => return,
+        };
+        let left = column + (MARK + GIT) * ui;
+        sign(icon, Size::S12, left, FOLD, theme.dim);
+    }
+
+    /// Левый край колонок знаков.
+    fn signs(&self) -> f32 {
+        self.sheet.grid.gutter - (MARK + GIT + FOLD + TEXT_PAD) * self.sheet.look.scale.ui
+    }
+
+    /// Оформленный докблок строки ряда и знак его вида: у исходного - книга, у оформленного - код.
+    fn docs(&self, row: &Row, area: Area, out: &mut Display) {
+        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let docs = &self.decor.docs;
+        let Ok(at) = docs.binary_search_by_key(&row.line, |block| block.head) else {
+            return;
+        };
+        let tall = self.doc(row.line);
+        if let Some(block) = tall {
+            doc::paint(
+                out,
+                (look, self.sheet.fonts),
+                (self.editor(), block),
+                (area, row.top),
+                (grid.gutter, grid.shift),
+            );
+        }
+        debug_assert_eq!(docs[at].head, row.line);
+        let icon = tall.map_or(Icon::Book, |_| Icon::Code);
+        let left = self.signs() + (MARK * look.scale.ui - look.scale.icon(Size::S12)) / 2.0;
+        let top = look.scale.icon_top(Size::S12, row.top, grid.line);
+        out.icon(icon, Size::S12, (left, top), look.theme.dim);
+    }
+
+    /// Подпись после конца строки, укороченная до полосы прокрутки; при месте меньше `NOTE_MIN`
+    /// символов её нет.
+    fn note(&self, row: &Row, width: usize, out: &mut Display) {
+        let Some((_, text)) = self.decor.note.as_ref().filter(|note| note.0 == row.line) else {
+            return;
+        };
+        if !self.ends(row) || self.doc(row.line).is_some() {
+            return;
+        }
+        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let more = folded_more(self.editor(), row.line);
+        let end = self.stop(row, usize::MAX);
+        let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
+        let room = bar::left(width, look.scale) as f32 - left;
+        if room < NOTE_MIN * grid.cell {
+            return;
+        }
+        let line = (self.sheet.fonts).fit(Face::Caption, text, room, look.scale);
+        let top = look.scale.centered(Face::Caption, row.top, grid.line);
+        out.text(&line, (left, top), look.theme.dim);
     }
 }

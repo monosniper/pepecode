@@ -5,44 +5,42 @@
 use crate::paint::{kit, *};
 
 mod grid;
-mod gutter;
-mod inlay;
-mod row;
+pub(crate) mod gutter;
+pub(crate) mod inlay;
+pub(crate) mod row;
 
 pub use grid::Sheet;
 pub(in crate::paint) use grid::{Grid, Laid};
 pub use gutter::MethodSign;
-pub(in crate::paint) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
+pub(crate) use gutter::{FOLD, GIT, MARK, TEXT_PAD, digits, gutter_width, margin};
 use inlay::draw_inlays;
-pub(in crate::paint) use pepe_core::cells::seek;
-pub(in crate::paint) use row::{
-    backgrounds, fold_badge_span, folded_more, lay_piece, lay_row, underlines,
-};
+pub(crate) use pepe_core::cells::seek;
+pub(crate) use row::{backgrounds, fold_badge_span, folded_more, lay_piece, lay_row, underlines};
 use row::{note_left, paint_tokens};
 
 /// Разложенное окно строки файла.
-pub(in crate::paint) struct Row {
-    pub(in crate::paint) number: LaidOutLines,
-    pub(in crate::paint) text: LaidOutLines,
+pub(crate) struct Row {
+    pub(crate) number: LaidOutLines,
+    pub(crate) text: LaidOutLines,
     /// Символы строки, разложенные в `text`: с номера `from`, запрошено `limit` штук.
-    pub(in crate::paint) source: String,
-    pub(in crate::paint) from: usize,
-    pub(in crate::paint) limit: usize,
+    pub(crate) source: String,
+    pub(crate) from: usize,
+    pub(crate) limit: usize,
     /// Ячейка, с которой начинается символ `from`, и сколько ячеек занимает окно с подсказками.
-    pub(in crate::paint) from_cell: usize,
-    pub(in crate::paint) cells: usize,
+    pub(crate) from_cell: usize,
+    pub(crate) cells: usize,
     /// Номер текста (`Buffer::revision`), при котором окно разложено.
-    pub(in crate::paint) revision: u64,
+    pub(crate) revision: u64,
     /// Участки цветов окна с токенами сервера поверх.
-    pub(in crate::paint) painted: Option<MergedColors>,
+    pub(crate) painted: Option<MergedColors>,
     /// Подсказки перед символами окна: под них оно раздвинуто.
-    pub(in crate::paint) inlays: Vec<pepe_core::Inlay>,
+    pub(crate) inlays: Vec<pepe_core::Inlay>,
 }
 
 /// Участки цветов окна строки с токенами сервера поверх и то, из чего они сложены: номер текста,
 /// участки грамматики строки и токены файла. Ссылки держат прежние участки и токены живыми:
 /// новые не займут их адрес, и сравнение по адресу не ошибётся.
-pub(in crate::paint) struct MergedColors {
+pub(crate) struct MergedColors {
     revision: u64,
     tints: Arc<[crate::syntax::Span]>,
     tokens: Arc<[crate::semantic::Token]>,
@@ -51,13 +49,7 @@ pub(in crate::paint) struct MergedColors {
 
 impl Row {
     /// Показывает ли окно ячейки от `start` до `end` строки `index` в её нынешнем виде.
-    pub(in crate::paint) fn shows(
-        &self,
-        editor: &Editor,
-        index: usize,
-        start: usize,
-        end: usize,
-    ) -> bool {
+    pub(crate) fn shows(&self, editor: &Editor, index: usize, start: usize, end: usize) -> bool {
         let (buffer, window) = (editor.buffer(), self.from..self.from + self.limit);
         let reaches = buffer.line_len(index) <= window.end || self.from_cell + self.cells >= end;
         // Окно не с начала строки зависит от всего текста левее него: от него отсчитаны и номер
@@ -75,7 +67,7 @@ impl Row {
 
     /// Положение символа `column` в пикселях от начала строки файла; для символа вне окна -
     /// ближайший край окна.
-    pub(in crate::paint) fn stop(&self, column: usize, cell: f32) -> f32 {
+    pub(crate) fn stop(&self, column: usize, cell: f32) -> f32 {
         let within = column
             .saturating_sub(self.from)
             .min(self.text.stops.len() - 1);
@@ -93,13 +85,13 @@ pub fn cursor_column(editor: &Editor) -> f64 {
 
 /// Позиция области просмотра в целых пикселях:
 /// первая видимая строка и её часть, ушедшая за верхний край.
-pub(in crate::paint) fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
+pub(crate) fn origin(editor: &Editor, scale: f32) -> (usize, usize) {
     rows_from(editor.top(), line_height(scale))
 }
 
 /// Первая видимая строка списка с дробным верхом `top` (в строках высотой `line` пикселей) и
 /// её часть в пикселях, ушедшая за верхний край.
-pub(in crate::paint) fn rows_from(top: f64, line: usize) -> (usize, usize) {
+pub fn rows_from(top: f64, line: usize) -> (usize, usize) {
     let offset = (top * line as f64).round() as usize;
 
     (offset / line, offset % line)
@@ -109,28 +101,28 @@ pub(in crate::paint) fn rows_from(top: f64, line: usize) -> (usize, usize) {
 /// сдвиг текста влево, ширина символа и высота строки. У перенесённой строки ряд - её часть:
 /// `lead` - отступ продолжения в пикселях, `first` и `last` - первый ли это ряд строки
 /// и последний ли.
-pub(in crate::paint) struct VisibleRow<'a> {
-    pub(in crate::paint) index: usize,
-    pub(in crate::paint) top: i32,
-    pub(in crate::paint) row: &'a Row,
-    pub(in crate::paint) gutter: f32,
-    pub(in crate::paint) shift: f32,
-    pub(in crate::paint) cell: f32,
-    pub(in crate::paint) height: usize,
-    pub(in crate::paint) lead: f32,
-    pub(in crate::paint) first: bool,
-    pub(in crate::paint) last: bool,
+pub(crate) struct VisibleRow<'a> {
+    pub(crate) index: usize,
+    pub(crate) top: i32,
+    pub(crate) row: &'a Row,
+    pub(crate) gutter: f32,
+    pub(crate) shift: f32,
+    pub(crate) cell: f32,
+    pub(crate) height: usize,
+    pub(crate) lead: f32,
+    pub(crate) first: bool,
+    pub(crate) last: bool,
 }
 
 impl VisibleRow<'_> {
     /// Граница символа `column` от левого края кадра.
-    pub(in crate::paint) fn stop(&self, column: usize) -> f32 {
+    pub(crate) fn stop(&self, column: usize) -> f32 {
         self.gutter + self.lead - self.shift + self.row.stop(column, self.cell)
     }
 
     /// Задевает ли ряд место строки от символа `from` до `to`: у ряда, за которым идёт
     /// продолжение строки, его конец - уже следующий ряд.
-    pub(in crate::paint) fn meets(&self, from: usize, to: usize) -> bool {
+    pub(crate) fn meets(&self, from: usize, to: usize) -> bool {
         let (start, end) = (self.row.from, self.row.from + self.row.limit);
 
         self.first && self.last || (to > start && (from < end || self.last))
@@ -138,7 +130,7 @@ impl VisibleRow<'_> {
 }
 
 impl Painter {
-    pub(in crate::paint) fn text(
+    pub(crate) fn text(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -411,7 +403,7 @@ impl Painter {
 
     /// Строка файла под точкой, положение точки от начала разложенного окна её ряда, само окно
     /// и последний ли это ряд строки.
-    pub(in crate::paint) fn row(
+    pub(crate) fn row(
         &self,
         x: f64,
         y: f64,
@@ -468,7 +460,7 @@ fn column_at(row: &Row, x: f32, last: bool, cell: f32) -> usize {
 }
 
 /// Свёрнутое с первой строкой `line`: первая и последняя строки.
-fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
+pub fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
     let folds = editor.folds();
     let at = folds.binary_search_by_key(&line, |fold| fold.head).ok()?;
 
@@ -477,7 +469,7 @@ fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
 
 /// Первый символ графемы, в которой стоит символ `column`: у символов внутри графемы граница
 /// та же, что у её первого.
-fn sign_start(stops: &[f32], column: usize) -> usize {
+pub fn sign_start(stops: &[f32], column: usize) -> usize {
     let at = stops.get(column).copied().unwrap_or(f32::INFINITY);
 
     stops[..column.min(stops.len())].partition_point(|&stop| stop < at)
@@ -494,7 +486,7 @@ fn start_of(editor: &Editor, index: usize, piece: usize) -> usize {
 mod wide_tests;
 
 #[cfg(test)]
-pub(in crate::paint) mod tests {
+pub(crate) mod tests {
     use pepe_core::{Command, Motion};
 
     use super::*;
@@ -509,11 +501,11 @@ pub(in crate::paint) mod tests {
     /// Колонка номеров строк в файле до 99 строк.
     const NUMBERS: usize = 44;
 
-    pub(in crate::paint) const WIDTH: usize = 400;
-    pub(in crate::paint) const ROW: usize = LINE_HEIGHT as usize;
+    pub(crate) const WIDTH: usize = 400;
+    pub(crate) const ROW: usize = LINE_HEIGHT as usize;
 
     /// Высота кадра в `rows` строк текста.
-    pub(in crate::paint) fn tall(rows: usize) -> usize {
+    pub(crate) fn tall(rows: usize) -> usize {
         ROW * rows
     }
 
@@ -540,7 +532,7 @@ pub(in crate::paint) mod tests {
         paint(&editor(name, content), rows)
     }
 
-    pub(in crate::paint) fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
+    pub(crate) fn paint(editor: &Editor, rows: usize) -> Vec<u32> {
         render(
             &mut Painter::new(),
             (editor, &TextDecorations::default()),

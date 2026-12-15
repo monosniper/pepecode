@@ -9,11 +9,12 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Texts,
+    grid::Sheet,
     journal::Chain,
-    view::{Caret, CaretView, Journal, JournalView, Row, Text, TextView, Viewport, ViewportView},
+    view::{Caret, CaretView, Journal, JournalView, Text, TextView, Viewport, ViewportView},
 };
 use crate::{
-    config::view::Languages,
+    config::view::{Languages, Wraps},
     disk::msg::DiskMsg,
     exec::{
         Cx, Reader, Seen, View,
@@ -61,22 +62,12 @@ pub(super) struct Open {
     pub(super) again: Option<Again>,
 }
 
-/// Ширина ячейки и высота ряда в точках.
-#[derive(Clone, Copy)]
-pub(super) struct Grid {
-    pub(super) cell: f64,
-    pub(super) line: f64,
-}
-
-impl Grid {
-    pub(super) fn of(seen: &Seen) -> Self {
-        let look = seen.look();
-
-        Grid {
-            cell: f64::from(seen.fonts().cell(look.scale)),
-            line: look.line() as f64,
-        }
-    }
+/// Видимых ячеек, целых рядов и ширина переноса (ноль - строки не переносятся).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Room {
+    pub(super) columns: f64,
+    pub(super) page: f64,
+    pub(super) wrap: usize,
 }
 
 /// Что делать с областью просмотра после команды.
@@ -186,13 +177,12 @@ impl Open {
     }
 
     /// Место текста: перенос по ширине, отложенный показ курсора.
-    pub(super) fn lay(&mut self, (columns, page): (f64, f64), now: Instant) {
-        let width = columns.floor() as usize;
-        if self.editor.wrap_width() != width {
-            self.under_way(Command::Wrap(width), now);
+    pub(super) fn lay(&mut self, room: Room, now: Instant) {
+        if self.editor.wrap_width() != room.wrap {
+            self.under_way(Command::Wrap(room.wrap), now);
         }
         if std::mem::take(&mut self.unseen) {
-            self.reveal((columns, page), now);
+            self.reveal(room, now);
             self.hide(now);
         }
     }
@@ -239,14 +229,14 @@ impl Open {
         }
     }
 
-    /// Область ведётся за курсором: `size` - видимых ячеек и рядов; места нет - покажется с ним.
-    pub(super) fn follow(&mut self, follow: Follow, size: Option<(f64, f64)>, now: Instant) {
-        match (follow, size) {
+    /// Область ведётся за курсором: места нет - покажется с ним.
+    pub(super) fn follow(&mut self, follow: Follow, room: Option<Room>, now: Instant) {
+        match (follow, room) {
             (Follow::Stay, _) => {}
             (Follow::Reveal, None) => self.unseen = true,
             (Follow::Page(_), None) => {}
-            (Follow::Reveal, Some(size)) => self.reveal(size, now),
-            (Follow::Page(lines), Some((columns, page))) => {
+            (Follow::Reveal, Some(room)) => self.reveal(room, now),
+            (Follow::Page(lines), Some(Room { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor()) as f64;
                 let rows = self.down.page((row, page), lines, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
@@ -255,7 +245,7 @@ impl Open {
         }
     }
 
-    fn reveal(&mut self, (columns, page): (f64, f64), now: Instant) {
+    fn reveal(&mut self, Room { columns, page, .. }: Room, now: Instant) {
         let row = self.editor.row_at(self.editor.cursor()) as f64;
         let rows = self
             .down
@@ -270,15 +260,17 @@ impl Open {
         (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
-    /// Колесо над текстом из `columns` видимых ячеек; пальцы ведут по той оси, по которой
+    /// Колесо над текстом в области `place`; пальцы ведут по той оси, по которой
     /// сдвинулись дальше.
     pub(super) fn wheel(
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
-        columns: f64,
-        grid: Grid,
+        place: Rect,
+        seen: &Seen,
         now: Instant,
     ) {
+        let grid = self.sheet(place, now, seen).grid;
+        let columns = grid.columns(place.area().width);
         let cells = match delta {
             MouseScrollDelta::LineDelta(0.0, _) => None,
             MouseScrollDelta::LineDelta(across, _) => {
@@ -286,17 +278,29 @@ impl Open {
             }
             MouseScrollDelta::PixelDelta(by) => (phase != TouchPhase::Ended
                 && by.x.abs() > by.y.abs())
-            .then(|| WheelInput::Drag(-by.x * TOUCHPAD_SPEED / grid.cell)),
+            .then(|| WheelInput::Drag(-by.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
         };
         let rows = match delta {
             MouseScrollDelta::LineDelta(_, 0.0) => None,
             MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
-            _ => Some(wheel_of(delta, phase, grid.line)),
+            _ => Some(wheel_of(delta, phase, grid.line as f64)),
         };
         let (cells_span, rows_span) = (self.cells_span(columns), self.rows_span());
         let cells = cells.map_or(0.0, |it| self.across.wheel(it, cells_span, now));
         let rows = rows.map_or(0.0, |it| self.down.wheel(it, rows_span, now));
         self.shift((cells, rows));
+    }
+
+    /// Видимость полосы прокрутки.
+    pub(super) fn bar(&self, now: Instant) -> u32 {
+        self.down.bar(false, now)
+    }
+
+    /// Когда текст стоит: после последнего доезда.
+    pub(super) fn rests(&self) -> Option<Instant> {
+        let glides = [self.down.glide(), self.across.glide()];
+
+        glides.into_iter().flatten().map(|glide| glide.end()).max()
     }
 
     /// Левая ячейка и верхний ряд, нарисованные в `now`.
@@ -306,40 +310,43 @@ impl Open {
         (cell, self.down.drawn(self.editor.top(), now))
     }
 
-    /// Ряд экрана `row`.
-    fn row(&self, row: usize) -> Row {
-        let line = self.editor.line_at(row);
-        let breaks = self.editor.breaks(line);
-        let piece = (row - self.editor.row_of(line)).min(breaks.len());
-        let start = piece.checked_sub(1).map_or(0, |at| breaks[at]);
-        let end = breaks.get(piece).copied();
-
-        Row {
-            line,
-            start,
-            end: end.unwrap_or_else(|| self.editor.buffer().line_len(line)),
-        }
-    }
-
-    /// Ряды области высотой `height` с рядом `top` вверху.
-    pub(super) fn rows(&self, top: f64, height: f64, line: usize) -> impl Iterator<Item = Row> {
-        let first = top.floor() as usize;
-        let last = (top + height / line as f64).ceil() as usize;
-
-        (first..last.min(self.editor.rows())).map(|row| self.row(row))
-    }
-
-    /// Место текста под точкой `at` области `place` в `now`.
+    /// Граница символов под точкой `at` области `place` в `now`.
     pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
-        let ((left, top), grid) = (self.corner(now), Grid::of(seen));
-        let row = top + (at.y - place.y) / grid.line;
-        let row = self.row((row.max(0.0) as usize).min(self.editor.rows() - 1));
-        let cell = ((at.x - place.x) / grid.cell + left).max(0.0) as usize;
+        self.sheet(place, now, seen).boundary(at, place)
+    }
 
-        Cursor {
-            line: row.line,
-            column: (row.start + cell).min(row.end),
+    /// Символ под точкой `at` области `place` в `now`.
+    pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+        self.sheet(place, now, seen).sign(at, place)
+    }
+
+    /// Сколько текста видно в области `place`.
+    pub(super) fn room(&self, place: Rect, seen: &Seen) -> Room {
+        let corner = (self.editor.left(), self.editor.top());
+        let sheet = Sheet::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
+        let columns = sheet.grid.columns(place.area().width);
+
+        Room {
+            columns,
+            page: (place.area().height / sheet.grid.line).max(1) as f64,
+            wrap: match seen.see::<Wraps>(&()) {
+                // Ячейка справа остаётся курсору в конце ряда.
+                Some(true) => (columns as usize - 1).max(1),
+                _ => 0,
+            },
         }
+    }
+
+    /// Текст, нарисованный в `now`.
+    pub(super) fn sheet<'a>(&'a self, place: Rect, now: Instant, seen: &Seen<'a>) -> Sheet<'a> {
+        let width = place.area().width;
+
+        Sheet::new(
+            &self.editor,
+            self.corner(now),
+            (seen.look(), seen.fonts()),
+            width,
+        )
     }
 }
 
@@ -365,16 +372,24 @@ impl View<Text> for Open {
 impl View<Viewport> for Open {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewportView {
         let place = seen.place(&text_area(path.clone()));
-        let height = place.map_or(0.0, |(_, place)| place.rect.height);
+        let area = place
+            .map_or(Rect::default(), |(_, place)| place.rect)
+            .area();
+        let corner = (self.editor.left(), self.editor.top());
+        let sheet = Sheet::new(
+            &self.editor,
+            corner,
+            (seen.look(), seen.fonts()),
+            area.width,
+        );
 
         ViewportView {
             top: self.editor.top(),
             left: self.editor.left(),
             glide: self.down.glide(),
             across: self.across.glide(),
-            rows: self
-                .rows(self.editor.top(), height, seen.look().line())
-                .collect(),
+            rows: sheet.rows(area.height),
+            grid: sheet.grid,
         }
     }
 }

@@ -13,7 +13,7 @@ pub struct Token {
 }
 
 /// Токены строки `line`: токены идут по порядку строк и столбцов (так их отдаёт сервер).
-pub(crate) fn on_line(tokens: &[Token], line: usize) -> &[Token] {
+pub fn on_line(tokens: &[Token], line: usize) -> &[Token] {
     let start = tokens.partition_point(|token| token.line < line);
     let count = tokens[start..].partition_point(|token| token.line == line);
 
@@ -24,13 +24,7 @@ pub(crate) fn on_line(tokens: &[Token], line: usize) -> &[Token] {
 /// целиком, участки грамматики `spans` вокруг него обрезаются. Окно - текст `text`, который
 /// начинается с байта `base` и столбца UTF-16 `column` строки. Столбцы токенов - в единицах
 /// UTF-16 строки, участки и итог - в байтах строки; итог - только в пределах окна.
-pub(crate) fn overlay(
-    spans: &[Span],
-    run: &[Token],
-    text: &str,
-    base: u32,
-    column: usize,
-) -> Vec<Span> {
+pub fn overlay(spans: &[Span], run: &[Token], text: &str, base: u32, column: usize) -> Vec<Span> {
     let end = base + text.len() as u32;
     // Байт каждой единицы UTF-16 окна одним проходом по нему.
     let mut stops: Vec<u32> = (text.char_indices())

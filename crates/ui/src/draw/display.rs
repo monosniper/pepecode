@@ -139,12 +139,17 @@ impl Display {
 
     /// Строка от точки `at` одним цветом; верх - верх строки начертания.
     pub fn text(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32) {
+        self.code(line, at, color, None);
+    }
+
+    /// Строка кода: цвета участков - из `tint`, остальное - `color`.
+    pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<Tint>) {
         self.push(Item::Text {
             line: Arc::clone(line),
             at,
             color,
             slant: ROMAN,
-            tint: None,
+            tint,
         });
     }
 
