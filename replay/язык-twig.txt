@@ -1,0 +1,29 @@
+# Цвета языка twig: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.twig
+    {% extends 'base.twig' %}
+    {# список #}
+    {% block body %}
+      <ul class="list">
+        {% for one in items if one.price > 2.5 %}
+          <li>{{ one.name|upper ~ 'раз' }}</li>
+        {% else %}
+          <li>{{ 'пусто'|trans({'%a%': 1}) }}</li>
+        {% endfor %}
+      </ul>
+    {% endblock %}
+сеанс
+    tab <проект>/a.twig
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

@@ -1,0 +1,33 @@
+# Цвета языка javascript: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.js
+    import { read } from './b.js';
+
+    // сумма
+    export async function sum(list, start = 0) {
+      const found = await read(`путь ${start}`);
+      for (const one of list) {
+        start += one.price * 1.5;
+      }
+      return found ?? start === null ? /a+b/g : 'нет';
+    }
+
+    class Cart extends Map {
+      #all = [];
+      get size() { return this.#all.length; }
+    }
+сеанс
+    tab <проект>/a.js
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

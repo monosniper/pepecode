@@ -1,0 +1,34 @@
+# Цвета языка typescript: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.ts
+    interface Shape<T> {
+      readonly name: string;
+      area(side: number): T;
+    }
+
+    type Id = string | number;
+
+    enum Kind { One = 1, Two }
+
+    export class Square implements Shape<number> {
+      constructor(public readonly name: string) {}
+      // площадь
+      area(side: number): number {
+        return side ** 2 + (Kind.One as number);
+      }
+    }
+сеанс
+    tab <проект>/a.ts
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

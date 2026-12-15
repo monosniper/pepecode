@@ -1,0 +1,36 @@
+# Цвета языка make: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл Makefile
+    # сборка
+    CC := gcc
+    FLAGS ?= -O2
+
+    .PHONY: all clean
+
+    all: main.o
+    	$(CC) $(FLAGS) -o main $^
+
+    %.o: %.c
+    	$(CC) -c $< -o $@
+
+    ifdef DEBUG
+    FLAGS += -g
+    endif
+
+    clean:
+    	rm -f *.o
+сеанс
+    tab <проект>/Makefile
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

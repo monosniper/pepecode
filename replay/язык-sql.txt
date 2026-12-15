@@ -1,0 +1,32 @@
+# Цвета языка sql: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.sql
+    -- заказы
+    CREATE TABLE orders (
+      id INT NOT NULL AUTO_INCREMENT,
+      name VARCHAR(20) DEFAULT 'нет',
+      PRIMARY KEY (id)
+    );
+
+    SELECT o.id, COUNT(*) AS many
+    FROM orders o
+    LEFT JOIN items i ON i.order_id = o.id
+    WHERE o.name LIKE 'а%' AND i.price > 2.5
+    GROUP BY o.id
+    ORDER BY many DESC
+    LIMIT 10;
+сеанс
+    tab <проект>/a.sql
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

@@ -1,0 +1,34 @@
+# Цвета языка graphql: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.graphql
+    # запрос
+    query Find($id: ID!, $many: Int = 10) {
+      user(id: $id) {
+        name
+        ...Rest @include(if: true)
+      }
+    }
+
+    fragment Rest on User {
+      posts(first: $many, kind: "раз") { id }
+    }
+
+    type User implements Node {
+      id: ID!
+      posts: [Post!]!
+    }
+сеанс
+    tab <проект>/a.graphql
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

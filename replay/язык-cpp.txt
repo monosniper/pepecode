@@ -1,0 +1,38 @@
+# Цвета языка cpp: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    wrap = off
+файл a.cpp
+    #include <vector>
+    namespace a {
+
+    // фигура
+    template <typename T>
+    class Shape {
+    public:
+        virtual ~Shape() = default;
+        virtual T area(int side) const = 0;
+    private:
+        std::vector<T> all_{};
+    };
+
+    auto twice = [](auto x) { return x * 2.5; };
+
+    int main() {
+        constexpr int many = 3;
+        return many == nullptr ? 1 : static_cast<int>('a');
+    }
+    }
+сеанс
+    tab <проект>/a.cpp
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова

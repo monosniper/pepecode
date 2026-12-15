@@ -18,7 +18,7 @@ use crate::{
     parse::msg::{ParseMsg, Question},
     texts::{
         msg::{How, TextsMsg},
-        view::{Decor, Text},
+        view::{Decor, Text, Viewport},
     },
 };
 
@@ -79,13 +79,13 @@ fn all_but_parsing(h: &mut Harness) -> Vec<Taken> {
 fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
     both(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         let (one, other) = (spans(h, "a.rs", 1), spans(h, "a.rs", 3));
         assert!(one.contains(&"b".into()) && other.contains(&"fn".into()));
         // Строка вставлена выше: старое едет вниз, у вставленного цвета нет.
         h.key("Enter");
         let parses = all_but_parsing(h);
-        assert_eq!(folds(h, "a.rs"), [(1, 3), (4, 6)]);
+        assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert_eq!((spans(h, "a.rs", 2), spans(h, "a.rs", 4)), (one, other));
         assert!(spans(h, "a.rs", 0).is_empty());
         // Набранное посреди строки цвета не берёт, остаток строки едет с текстом.
@@ -95,7 +95,7 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         let done = run(h, parses);
         h.finish(done);
         // Ответ о прежней ревизии догоняет нынешнюю.
-        assert_eq!(folds(h, "a.rs"), [(1, 3), (4, 6)]);
+        assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         h.settle();
         let text = h.text("a.rs");
         let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
@@ -113,7 +113,7 @@ fn answer_about_an_older_text_is_shown_moved() {
         assert!(take(h).0.is_empty(), "текст разбирается: второй ждёт");
         let done = run(h, parses);
         h.finish(done);
-        assert_eq!(folds(h, "a.rs"), [(1, 3), (4, 6)]);
+        assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert!(spans(h, "a.rs", 1).contains(&"fn".into()));
         h.parsed();
         h.settle();
@@ -244,8 +244,8 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(ParseMsg::Restart);
         h.settle();
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)]);
-        assert_eq!(folds(h, "b.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
+        assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
     });
 }
 
@@ -259,7 +259,7 @@ fn installation_during_a_parse_does_not_trust_its_answer() {
         h.exec.send(ParseMsg::Restart);
         h.finish(done);
         h.settle();
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
     });
 }
 
@@ -270,7 +270,7 @@ fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
         h.key("¶");
         h.settle();
         assert_eq!(h.see::<Note>(&()).unwrap().failures.len(), 1);
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)], "известное цело");
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();
         let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
@@ -307,10 +307,10 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
         while h.exec.arrive() {}
         let parses = all_but_parsing(h);
         assert_eq!(h.text("a.rs").lines().count(), 4);
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         let done = run(h, parses);
         h.finish(done);
-        assert_eq!(folds(h, "a.rs"), [(1, 3)]);
+        assert_eq!(folds(h, "a.rs"), [(1, 2)]);
     });
 }
 
@@ -323,7 +323,7 @@ fn moved_file_is_parsed_in_its_own_language() {
         assert!(decor(h, "a.rs").is_none() && decor(h, "a.txt").is_none());
         h.rename("a.txt", "b.rs");
         h.settle();
-        assert_eq!(folds(h, "b.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
     });
 }
 
@@ -351,7 +351,7 @@ fn fallen_owner_keeps_the_colours_and_parses_again() {
         h.parsed();
         h.key("x");
         h.assert_fell();
-        assert_eq!(folds(h, "a.rs"), [(0, 2), (3, 5)]);
+        assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
         let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
@@ -383,17 +383,17 @@ fn folded_lines_hide_and_come_back() {
         let (path, before) = (h.path("a.rs"), shown(h));
         let fold = |path: &Path| TextsMsg::Fold {
             path: path.to_owned(),
-            head: 0,
-            last: 2,
+            head: 3,
+            last: 4,
         };
         h.exec.send(fold(&path));
         let rows = h.rows(&area);
-        assert!(!rows.iter().any(|row| row.1.contains("b();")), "{rows:?}");
-        assert!(rows.iter().any(|row| row.1.contains("d();")));
+        assert!(!rows.iter().any(|row| row.1.contains("d();")), "{rows:?}");
+        assert!(rows.iter().any(|row| row.1.contains("b();")));
         // Правка выше: свёрнутое и место свёртки едут вместе.
         h.key("Enter");
-        assert_eq!(folds(h, "a.rs"), [(1, 3), (4, 6)]);
-        assert!(!h.rows(&area).iter().any(|row| row.1.contains("b();")));
+        assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
+        assert!(!h.rows(&area).iter().any(|row| row.1.contains("d();")));
         h.key("Backspace");
         h.exec.send(fold(&path));
         assert_eq!(shown(h), before);
@@ -418,30 +418,31 @@ fn tinted(h: &Harness) -> Vec<Option<usize>> {
 
 #[test]
 fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
-    both(&[("a.rs", CODE), ("b.txt", "b"), ("c.rs", CODE)], |h| {
-        for name in ["b.txt", "нет.rs"] {
+    let long = "// раз\n".repeat(Language::Rust.limit() / 10 + 1);
+    both(&[("a.rs", CODE), ("b.txt", "b"), ("long.rs", &long)], |h| {
+        for name in ["b.txt", "нет.rs", "long.rs"] {
             tint(h, name, false);
             h.settle();
         }
-        assert_eq!(tinted(h), [None, None]);
+        assert_eq!(tinted(h), [None, None, None]);
         assert!(h.parsed().is_empty());
         for _ in 0..2 {
             tint(h, "a.rs", false);
             h.settle();
         }
-        assert_eq!(tinted(h)[2..], [Some(7), Some(7)]);
+        assert_eq!(tinted(h)[3..], [Some(7), Some(7)]);
         assert_eq!(h.parsed(), ["a.rs"]);
         // Файл сменился: сначала прежние, затем свои.
         h.rewrite("a.rs", "fn e() {}\n");
         tint(h, "a.rs", false);
         h.settle();
-        assert_eq!(tinted(h)[4..], [Some(7), Some(2)]);
+        assert_eq!(tinted(h)[5..], [Some(7), Some(2)]);
         h.parsed();
         // Грамматики поставлены: прежние цвета не в счёт.
         h.exec.send(ParseMsg::Restart);
         tint(h, "a.rs", false);
         h.settle();
-        assert_eq!((h.parsed().len(), tinted(h).len()), (1, 7));
+        assert_eq!((h.parsed().len(), tinted(h).len()), (1, 8));
     });
 }
 
@@ -480,5 +481,25 @@ fn pieces_do_not_outrun_the_shown_text() {
         // Показанный, затем последний спрошенный.
         assert_eq!(h.parsed()[..2], ["f00.rs", "f07.rs"]);
         h.settle();
+    });
+}
+
+/// Курсор остался за верхом экрана: свернуть - не повод к нему ехать.
+#[test]
+fn folding_does_not_scroll_to_the_caret() {
+    both(&[("a.rs", &CODE.repeat(20))], |h| {
+        h.open("a.rs", false);
+        h.wheel(h.at(&h.text_area("a.rs"), 1, 1), 5.0);
+        h.wait(2000);
+        let path = h.path("a.rs");
+        let top = |h: &Harness| h.see::<Viewport>(&path).unwrap().top;
+        let before = top(h);
+        assert!(before > 5.0);
+        h.exec.send(TextsMsg::Fold {
+            path: path.clone(),
+            head: 18,
+            last: 19,
+        });
+        assert_eq!(top(h), before);
     });
 }

@@ -1,0 +1,31 @@
+# Цвета языка css: разобранный текст, цвета едут за правкой, разобранный снова.
+окно 900x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = off
+файл a.css
+    @import url('b.css');
+
+    /* карточка */
+    .card > a:hover, #top::before {
+      color: #ff8800;
+      margin: 0 auto 2.5rem;
+      background: url("a.png") no-repeat;
+      width: calc(100% - var(--gap));
+    }
+
+    @media (max-width: 600px) {
+      .card { display: none !important; }
+    }
+сеанс
+    tab <проект>/a.css
+---
+кадр начало
+работа
+клавиша Down
+клавиша Enter
+набрать "x"
+кадр за-правкой
+работа
+кадр снова
