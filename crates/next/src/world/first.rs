@@ -25,13 +25,18 @@ pub fn dirs() -> Option<Dirs> {
         config: platform::config()?,
         state: platform::state()?,
     };
-    let own = Dirs {
-        config: working.config.with_file_name(NAME),
-        state: working.state.with_file_name(NAME),
-    };
+    let own = beside(&working);
     adopt(&working, &own);
 
     Some(own)
+}
+
+/// Свои каталоги рядом с каталогами `working`.
+fn beside(working: &Dirs) -> Dirs {
+    Dirs {
+        config: working.config.with_file_name(NAME),
+        state: working.state.with_file_name(NAME),
+    }
 }
 
 /// Берёт в каталоги `own` файлы каталогов `from`, если своего каталога настроек ещё нет. Чужое
@@ -87,7 +92,8 @@ mod tests {
     #[test]
     fn first_start_copies_settings_and_recent_and_the_next_one_nothing() {
         let home = TempDir::new("adopt");
-        let (from, own) = (under(&home, "pepe"), under(&home, "pepe-next"));
+        let (from, own) = (under(&home, "pepe"), beside(&under(&home, "pepe")));
+        assert_eq!(own, under(&home, "pepe-next"));
         for (dir, name, text) in [
             (&from.config, "settings.conf", "theme = forest\n"),
             (&from.state, "recent", "/p\n"),
