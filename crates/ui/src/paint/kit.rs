@@ -2,7 +2,7 @@
 //! через этот перечень; элементы-методы отрисовщика (`Painter`) лежат в файле своего элемента.
 
 /// Кнопки без рамки (`Ghost`: `icon_button`, `labeled_button`) и с заливкой (`Solid`).
-mod button;
+pub(crate) mod button;
 /// Холст кадра: область, заливка, рамки, скругления, тень, затемнение, смешение цветов, волна.
 mod canvas;
 /// Плашка-подсказка (`chip`), подсказка кнопки под указателем (`button_tip`) и подсказка
@@ -10,47 +10,46 @@ mod canvas;
 mod chip;
 /// Поле ввода: место, текст с выделением и курсором, рамка, попадание; строка набора
 /// (`query_bar`).
-mod field;
+pub(crate) mod field;
 /// Поднятые поверхности: тень, кольцо, верхний свет, затемнение, подложка окошка
 /// (`backdrop`), место окошка у точки (`anchor`).
 mod float;
 /// Кольцо фокуса (`focus_ring`).
-mod focus_ring;
+pub(crate) mod focus_ring;
 /// Карта попаданий кадра: `Target`, роли, подсказки, слои, части окна.
 mod hits;
 /// Значки набора ДС и типов файлов: растры, `file_sign`, `icon_badge`.
 mod icons;
 /// Клавиша-подсказка (`kbd`).
-mod kbd;
+pub(crate) mod kbd;
 /// Плашка сочетания вкладки "Клавиши" (`key_chip`).
-mod key_chip;
+pub(crate) mod key_chip;
 /// Кэш разложенных подписей интерфейса.
 mod labels;
 /// Список: каркас, строка (`list_row`) и её кнопка (`row_button`), пустой список, строка кода
 /// (`code_in_row`), подвал.
-mod list;
+pub(crate) mod list;
 
-pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
+pub use button::{CHECK, Fill};
+pub(crate) use button::{Ghost, Solid};
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, squiggle};
-pub(in crate::paint) use chip::CHIP;
-pub use field::{FieldSpot, Input};
-pub(in crate::paint) use field::{FieldState, Frame};
+pub(crate) use chip::CHIP;
+pub(crate) use field::FieldState;
+pub use field::{FieldSpot, Frame, Input};
 pub use float::Elevation;
-pub(in crate::paint) use float::anchor;
-pub(crate) use float::{Shadows, dark};
-pub(in crate::paint) use hits::Role;
+pub use float::anchor_by;
+pub(crate) use float::{HAIR, Shadows, TOPLIGHT, anchor, dark, scrim};
+pub(crate) use hits::Role;
 pub use hits::{
     BarButton, EmptyItem, FindButton, Hits, PointerHit, SearchToggle, Target, Tip, WelcomeSpot,
     Zone, ZoomButton,
 };
 pub(crate) use hits::{Layer, TipWait};
-pub(in crate::paint) use icons::BADGE;
-pub(crate) use icons::Rasters;
+pub(crate) use icons::{BADGE, Rasters, kind};
 pub use icons::{Icon, Size, file as file_icon};
-pub use key_chip::ChipLook;
-pub(in crate::paint) use key_chip::{KEY_CHIP, KeyChip};
-pub(in crate::paint) use labels::{Labels, label};
-pub(in crate::paint) use list::{
-    FOOT, ListRow, ListSurface, Mark, NOTHING, ROW_BUTTON_ROOM, list_part, visible_rows,
-};
+pub(crate) use key_chip::KeyChip;
+pub use key_chip::{ChipLook, KEY_CHIP};
+pub(crate) use labels::{Labels, label};
+pub use list::{FOOT, ListSurface, Mark, NOTHING, ROW_BUTTON_ROOM, visible_rows};
+pub(crate) use list::{ListRow, list_part};

@@ -14,22 +14,22 @@ use crate::paint::{
 
 /// Размеры доски при масштабе 1: поля 20/24/16, шапка 24, промежутки 8, 12 и 20, строка
 /// пояснения 20, строки списка 24 с полями 12, кнопки 32 (тихие 28) с полями 16 (12) через 8.
-const PAD_TOP: f32 = 20.0;
-const PAD_SIDE: f32 = 24.0;
-const PAD_BOTTOM: f32 = 16.0;
-const HEAD: f32 = 24.0;
-const HEAD_GAP: f32 = 8.0;
-const BODY_LINE: f32 = 20.0;
-const LIST_GAP: f32 = 12.0;
-const LIST_PAD: f32 = 12.0;
-const ROW: f32 = 24.0;
-const NOTE_GAP: f32 = 8.0;
-const NOTE: f32 = 16.0;
-const FOOT_GAP: f32 = 20.0;
-const BUTTON: f32 = 32.0;
-const BUTTON_SMALL: f32 = 28.0;
-const BUTTON_GAP: f32 = 8.0;
-const QUIET_PAD: f32 = 12.0;
+pub(crate) const PAD_TOP: f32 = 20.0;
+pub(crate) const PAD_SIDE: f32 = 24.0;
+pub(crate) const PAD_BOTTOM: f32 = 16.0;
+pub(crate) const HEAD: f32 = 24.0;
+pub(crate) const HEAD_GAP: f32 = 8.0;
+pub(crate) const BODY_LINE: f32 = 20.0;
+pub(crate) const LIST_GAP: f32 = 12.0;
+pub(crate) const LIST_PAD: f32 = 12.0;
+pub(crate) const ROW: f32 = 24.0;
+pub(crate) const NOTE_GAP: f32 = 8.0;
+pub(crate) const NOTE: f32 = 16.0;
+pub(crate) const FOOT_GAP: f32 = 20.0;
+pub(crate) const BUTTON: f32 = 32.0;
+pub(crate) const BUTTON_SMALL: f32 = 28.0;
+pub(crate) const BUTTON_GAP: f32 = 8.0;
+pub(crate) const QUIET_PAD: f32 = 12.0;
 
 /// Вид кнопки окошка.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +45,7 @@ pub enum Role {
 }
 
 impl Role {
-    fn left(self) -> bool {
+    pub(crate) fn left(self) -> bool {
         matches!(self, Role::Quiet | Role::Danger)
     }
 }
