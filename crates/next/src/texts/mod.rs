@@ -408,9 +408,12 @@ impl Component for Texts {
     /// не открываются.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Caret(_) | KeyRef::Viewport(_) | KeyRef::Shown(()) | KeyRef::Window(()) => {
-                self.blinks = Some(cx.now);
+            KeyRef::Caret(path) | KeyRef::Viewport(path) => {
+                if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+                    self.blinks = Some(cx.now);
+                }
             }
+            KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
             KeyRef::Place(PlaceId {
                 area:
                     AreaRef {

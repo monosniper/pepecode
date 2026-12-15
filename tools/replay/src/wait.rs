@@ -14,6 +14,10 @@ pub enum What<Name = String> {
     At(Name, Name),
     /// Работа в поле `работы`.
     Job(Name),
+    /// Кадр; `*` - все кадры записи.
+    Shot(Name),
+    /// Место кадров: левый, верхний, правый и нижний края.
+    Place([usize; 4]),
 }
 
 impl What<&str> {
@@ -23,6 +27,8 @@ impl What<&str> {
             What::Field(name) => What::Field(name.into()),
             What::At(name, step) => What::At(name.into(), step.into()),
             What::Job(name) => What::Job(name.into()),
+            What::Shot(name) => What::Shot(name.into()),
+            What::Place(sides) => What::Place(sides),
         }
     }
 }
@@ -43,6 +49,10 @@ impl Display for Wait {
             What::Field(name) => write!(f, "поле\t{name}")?,
             What::At(name, step) => write!(f, "поле с шага\t{name}\t{step}")?,
             What::Job(name) => write!(f, "работа\t{name}")?,
+            What::Shot(name) => write!(f, "кадр\t{name}")?,
+            What::Place([left, top, right, bottom]) => {
+                write!(f, "место\t{left} {top} {right} {bottom}")?;
+            }
         }
 
         write!(f, "\t{task}\t{reason}")
@@ -66,6 +76,13 @@ impl Wait {
                 (What::At(name.into(), step.into()), task, reason)
             }
             ["работа", name, task, reason] => (What::Job(name.into()), task, reason),
+            ["кадр", name, task, reason] => (What::Shot(name.into()), task, reason),
+            ["место", sides, task, reason] => {
+                let sides: Option<Vec<usize>> =
+                    sides.split(' ').map(|it| it.parse().ok()).collect();
+
+                (What::Place(sides?.try_into().ok()?), task, reason)
+            }
             _ => return None,
         };
 
@@ -84,6 +101,8 @@ impl Wait {
             What::Field(name) => format!("поле {name}"),
             What::At(name, step) => format!("поле {name} с шага `{step}`, пока не сменится"),
             What::Job(name) => format!("работа {name}"),
+            What::Shot(name) => format!("кадр {name}"),
+            What::Place(_) => "место в кадрах".into(),
         };
 
         format!("ждёт {task}: {what} - {reason}")

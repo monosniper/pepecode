@@ -133,7 +133,12 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
         };
         let stops = |wait: &&Wait| matches!(wait.what, What::Step(_));
         let stop = waits.iter().find(stops);
-        common.extend(waits.iter().filter(|wait| !stops(wait)).map(Wait::told));
+        let shots = |wait: &&Wait| matches!(wait.what, What::Shot(_));
+        for wait in waits.iter().filter(shots) {
+            verdict.lines.push(format!("{record}: {}", wait.told()));
+        }
+        let rest = waits.iter().filter(|wait| !stops(wait) && !shots(wait));
+        common.extend(rest.map(Wait::told));
         let mut unseen = 0;
         for (file, sides) in names(&ours, &theirs)? {
             let name = file.strip_suffix(".points");
@@ -147,11 +152,20 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
             if let Some(side) = missing(sides) {
                 verdict.fails(format!("{record}: {file} нет в {side}"));
             } else if let Some(name) = name {
+                let waits_for = |wait: &Wait| match &wait.what {
+                    What::Shot(shot) => shot == "*" || shot == name,
+                    _ => false,
+                };
+                if waits.iter().any(waits_for) {
+                    continue;
+                }
                 frames += 1;
                 if same_bytes(&ours, &theirs, name)? {
                     continue;
                 }
-                let pair = (Frame::read(&ours, name)?, Frame::read(&theirs, name)?);
+                let read =
+                    |dir: &Path| Ok::<_, io::Error>(without(Frame::read(dir, name)?, &waits));
+                let pair = (read(&ours)?, read(&theirs)?);
                 let known: Vec<usize> = (0..allowed.len())
                     .filter(|&at| allowed[at].record == *record)
                     .filter(|&at| ["*", name].contains(&allowed[at].frame.as_str()))
@@ -189,6 +203,26 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
     verdict.lines.push(told);
 
     Ok(verdict)
+}
+
+/// Кадр без мест, которые ждут: их точки погашены, записей списка целиком в них нет.
+fn without(mut frame: Frame, waits: &[Wait]) -> Frame {
+    for wait in waits {
+        let What::Place([left, top, right, bottom]) = wait.what else {
+            continue;
+        };
+        let (right, bottom) = (right.min(frame.width), bottom.min(frame.height));
+        for row in top..bottom {
+            frame.points[row * frame.width + left..row * frame.width + right].fill(0);
+        }
+        let place = [left, top, right, bottom].map(|side| side as f32);
+        let inside = |[x, y, to, down]: [f32; 4]| {
+            x >= place[0] && y >= place[1] && to <= place[2] && down <= place[3]
+        };
+        frame.list.retain(|entry| !inside(entry.place));
+    }
+
+    frame
 }
 
 /// Имена из двух каталогов и в каких они есть.
@@ -354,7 +388,7 @@ fn states<'a>(text: &'a str, waits: &'a [Wait]) -> Vec<(&'a str, State<'a>)> {
                         *jobs = left.join(", ");
                     }
                 }
-                What::At(..) | What::Step(_) => {}
+                What::At(..) | What::Step(_) | What::Shot(_) | What::Place(_) => {}
             }
         }
 
@@ -780,5 +814,26 @@ mod tests {
         let wait = Wait::parse(waits[1]).unwrap().remove(0);
         assert_eq!(wait.to_string(), waits[1]);
         assert!(Wait::parse("шаг дальше").is_err());
+    }
+
+    /// Место, которое ждёт, не сравнивается, точка рядом с ним - сравнивается.
+    #[test]
+    fn waiting_place_is_left_out_of_the_frame() {
+        let mut list = frame().list;
+        list.remove(1);
+        let wait = |sides| Wait {
+            what: What::Place(sides),
+            task: "П8".into(),
+            reason: "значка нет".into(),
+        };
+        let seen = |frame, sides| without(frame, &[wait(sides)]);
+        let whole = [4, 4, 12, 12];
+        assert_eq!(seen(frame(), whole), seen(painted(list.clone()), whole));
+        let part = [5, 4, 99, 12];
+        assert_ne!(seen(frame(), part), seen(painted(list), part));
+        assert_eq!(
+            Wait::parse(&wait(whole).to_string()).unwrap(),
+            [wait(whole)]
+        );
     }
 }

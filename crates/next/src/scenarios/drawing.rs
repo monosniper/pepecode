@@ -26,7 +26,7 @@ use crate::{
     },
     layout::msg::LayoutMsg,
     search::msg::SearchMsg,
-    texts::view::Viewport,
+    texts::{msg::TextsMsg, view::Viewport},
 };
 
 const SIZE: (usize, usize) = (900, 600);
@@ -381,6 +381,26 @@ fn favicon_outlives_the_fall_of_the_layout() {
     });
 }
 
+/// Прокрутка другой панели мигания не трогает.
+#[test]
+fn caret_blinks_by_its_own_text() {
+    both(&[("a.txt", &long()), ("b.txt", &long())], |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        h.exec.window(WindowView {
+            focused: true,
+            ..sized(1.0)
+        });
+        h.pass(BLINK / 2);
+        let at = h.at(&h.text_area("a.txt"), 2, 2);
+        h.wheel(at, 1.0);
+        h.pass(BLINK / 2);
+        assert_eq!(carets(h, "b.txt"), [0]);
+        h.pass(BLINK);
+        assert_eq!(carets(h, "b.txt"), [1]);
+    });
+}
+
 #[test]
 fn bar_shows_after_the_scroll_and_fades() {
     both(&[("a.txt", &long())], |h| {
@@ -445,25 +465,30 @@ fn text_is_laid_anew_for_another_scale_and_code_size() {
 /// Номеров стало больше цифр: колонка шире, строки переносятся по оставшемуся.
 #[test]
 fn wider_numbers_wrap_the_text_anew() {
-    let text = format!("{}{}", "\n".repeat(99_998), "слово ".repeat(100));
+    let text = format!("{}{}", "\n".repeat(998), "ш".repeat(300));
     both(&[("a.txt", &text)], |h| {
-        h.configure(|settings| settings.wrap = true);
+        h.configure(|settings| {
+            settings.wrap = true;
+            settings.code_size = Some(26.0);
+        });
         h.open("a.txt", false);
         let path = h.path("a.txt");
-        let before = h.see::<Viewport>(&path).unwrap().grid.gutter;
-        h.key("Enter");
-        let view = h.see::<Viewport>(&path).unwrap();
-        assert!(view.grid.gutter > before);
-        let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
-        h.exec.send(crate::texts::msg::TextsMsg::Go {
+        let grid = |h: &Harness| h.see::<Viewport>(&path).unwrap().grid;
+        h.exec.send(TextsMsg::Go {
             path: path.clone(),
-            at: (99_999, 0),
+            at: (998, 0),
         });
+        let before = grid(h).gutter;
+        h.key("Enter");
+        assert!(grid(h).gutter > before);
+        let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
         let view = h.see::<Viewport>(&path).unwrap();
-        for row in view.rows.iter().filter(|row| !row.last) {
-            let right = view.grid.gutter + row.lead + row.stop(row.end);
+        let long = view.rows.iter().filter(|row| !row.last);
+        assert!(long.clone().count() > 1);
+        for row in long {
+            // Справа от ряда остаётся место курсору.
+            let right = view.grid.gutter + row.lead + row.stop(row.end) + view.grid.cell;
             assert!(f64::from(right) <= place.width, "{row:?}");
         }
-        assert!(view.rows.iter().any(|row| row.piece > 0));
     });
 }
