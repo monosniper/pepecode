@@ -7,7 +7,7 @@ use crate::app::{Cx, Fx, Layer, Layers};
 use crate::{
     chrome::setup::msg::SetupMsg,
     config::msg::ConfigMsg,
-    editor::panes::msg::{CloseAction, Closing, PanesMsg, PathForm, Pick},
+    editor::panes::msg::{Closing, PanesMsg, Pick},
     guard::msg::GuardMsg,
     search::msg::{SearchKind, SearchMsg},
     search::prompt::msg::PromptKind,
@@ -15,6 +15,7 @@ use crate::{
     vcs::msg::VcsMsg,
     viewers::msg::ViewersMsg,
 };
+use pepe_lib::editor::tabs::{CloseAction, PathForm};
 
 impl super::GlobalRows for Keymap {
     fn windowed(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {

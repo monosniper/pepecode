@@ -1,81 +1,11 @@
 //! Пункты меню вкладки.
 
-use pepe_ui::keys::Act;
-
-use crate::editor::panes::msg::{CloseAction, PathForm};
-use crate::text::{Text, t};
-
-/// Строка меню вкладки.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum TabAction {
-    Close,
-    Others,
-    Right,
-    All,
-    /// Перенести в соседнюю панель редактора.
-    Carry,
-    /// Копировать путь файла вкладки.
-    Path(PathForm),
-}
-
-impl TabAction {
-    pub(crate) const ALL: [TabAction; 8] = [
-        Self::Close,
-        Self::Others,
-        Self::Right,
-        Self::All,
-        Self::Carry,
-        Self::Path(PathForm::Full),
-        Self::Path(PathForm::FromRoot),
-        Self::Path(PathForm::Name),
-    ];
-
-    /// Подпись и действие раскладки; `right` - вкладка в правой панели.
-    pub(crate) fn label(self, right: bool) -> (&'static str, Act) {
-        match self {
-            Self::Close => (t(Text::CloseItem), Act::TabsClose),
-            Self::Others => (t(Text::CloseOthers), Act::TabsCloseOthers),
-            Self::Right => (t(Text::CloseRight), Act::TabsCloseRight),
-            Self::All => (t(Text::CloseAll), Act::TabsClosePane),
-            Self::Carry if right => (t(Text::MoveToOtherPane), Act::TabsToLeftPane),
-            Self::Carry => (t(Text::MoveToOtherPane), Act::TabsToRightPane),
-            Self::Path(form) => form.label(),
-        }
-    }
-
-    /// Какие вкладки закрывает действие; не закрывает - `None`.
-    pub(crate) fn close(self) -> Option<CloseAction> {
-        match self {
-            Self::Close => Some(CloseAction::This),
-            Self::Others => Some(CloseAction::Others),
-            Self::Right => Some(CloseAction::Right),
-            Self::All => Some(CloseAction::All),
-            Self::Carry | Self::Path(_) => None,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::app::App;
     use crate::chrome::popup::menu::Kind;
     use crate::paint;
-
-    #[test]
-    fn tab_menu_closes_the_right_tabs() {
-        let closed = |action: TabAction| -> Vec<usize> {
-            let close = action.close();
-            (0..4)
-                .filter(|&other| close.is_some_and(|close| close.closes(1, other)))
-                .collect()
-        };
-        assert_eq!(closed(TabAction::Close), [1]);
-        assert_eq!(closed(TabAction::Others), [0, 2, 3]);
-        assert_eq!(closed(TabAction::Right), [2, 3]);
-        assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
-        assert!(closed(TabAction::Carry).is_empty());
-    }
+    use pepe_lib::editor::tabs::{PathForm, TabAction};
 
     /// Строка буфера обмена после строки `row` меню, открытого правой кнопкой по `target`.
     fn copied(
