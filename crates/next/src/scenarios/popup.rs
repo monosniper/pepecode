@@ -361,6 +361,11 @@ fn typing_narrows_the_menu_and_esc_closes_it() {
         h.key("Shift+Enter");
         assert_eq!(last(h), chosen(1, true), "в соседнюю панель");
         ask_menu(h, projects());
+        h.key("e");
+        h.key("t");
+        h.click_label(&MENU, "beta");
+        assert_eq!(last(h), chosen(1, false), "щелчком - то же");
+        ask_menu(h, projects());
         h.key("a");
         h.key("Esc");
         assert_eq!(last(h), Some(Reply::Withdrawn));

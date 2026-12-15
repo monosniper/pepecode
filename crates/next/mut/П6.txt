@@ -157,8 +157,10 @@
 
 # 6.26 Shift соседнюю панель не выбирает
 @ popup/mod.rs
--        let shift = cx.see::<Held>(&()).is_some_and(|mods| mods.has(Mods::SHIFT));
-+        let shift = cx.see::<Held>(&()).is_some_and(|mods| mods.has(Mods::ALT));
+             .see::<Held>(&())
+-            .is_some_and(|mods| mods.has(Mods::SHIFT));
++            .is_some_and(|mods| mods.has(Mods::ALT));
+         let (line, now) = (cx.look().line(), cx.now);
 
 # 6.27 чужие строки встают в открытое меню
 @ popup/mod.rs
