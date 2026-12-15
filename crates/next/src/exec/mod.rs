@@ -34,7 +34,7 @@ use view::{AreaRef, Point, Rect, WindowView};
 use work::{Arrival, Finished, Taken, WorkOp, Works};
 
 /// Шагов стека за одно событие; больше - круг сообщений.
-const STEPS: usize = 100_000;
+pub(crate) const STEPS: usize = 100_000;
 
 /// Столько паник за `SPAN` - череда: выход.
 const PANICS: usize = 3;
@@ -395,9 +395,10 @@ impl Exec {
                 floor = floor.min(self.stack.len());
             }
             if steps > STEPS {
-                self.stack.truncate(floor);
+                let mut circle = self.stack.split_off(floor);
+                circle.push(step);
                 (steps, floor) = (0, usize::MAX);
-                self.circled();
+                self.circled(circle);
                 continue;
             }
             self.step(step);
@@ -565,14 +566,19 @@ impl Exec {
         }
     }
 
-    /// Круг сообщений брошен: счёт - как у паники, всем - `changed` по живому.
-    fn circled(&mut self) {
+    /// Круг сообщений брошен: счёт - как у паники, всем - `changed` по живому и по брошенному.
+    fn circled(&mut self, circle: Vec<Step>) {
         self.rescue();
         if self.panicked() >= PANICS {
             return self.give_up();
         }
+        let keys = circle.into_iter().flat_map(|step| match step {
+            Step::Changed(keys) | Step::Catchup(_, keys) => keys,
+            _ => Vec::new(),
+        });
+        let torn: Vec<KeyRef> = keys.collect();
         for part in self.order().into_iter().rev() {
-            self.catch_up(part, Vec::new());
+            self.catch_up(part, torn.clone());
         }
     }
 
