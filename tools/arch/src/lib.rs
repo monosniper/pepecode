@@ -103,6 +103,14 @@ pub struct Report {
     pub ratchets: String,
 }
 
+/// Путь места из `PLACES` от корня: от `crates/pepe/src`, у типов `pepe-lib` - записан целиком.
+pub fn rel_of(place: &str) -> String {
+    match place.starts_with("crates/") {
+        true => place.to_owned(),
+        false => format!("crates/pepe/src/{place}"),
+    }
+}
+
 /// Чей файл: компонент, нейтральный, `app/`, `frame/`, `scenarios/`, корень крейта, ничей.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Owner {
@@ -131,10 +139,16 @@ pub struct Ctx<'a> {
 
 impl Ctx<'_> {
     pub fn owner(&self, file: &File) -> Owner {
-        if file.krate != model::Krate::Pepe {
-            return Owner::None;
+        match file.krate {
+            model::Krate::Pepe => self.owner_local(&file.local),
+            // Чистая часть целиком нейтральна; строки - по каталогу верхнего уровня.
+            model::Krate::Lib => {
+                let top = file.local.split('/').next().unwrap_or_default();
+
+                Owner::Neutral(format!("crates/lib/src/{top}"))
+            }
+            _ => Owner::None,
         }
-        self.owner_local(&file.local)
     }
 
     pub fn owner_local(&self, local: &str) -> Owner {

@@ -21,11 +21,9 @@ use crate::{
         ask::{Asker, Ticket},
     },
     lang::nav::code_nav::Step,
-    lsp::{
-        self,
-        msg::{Cancelled, Kind, Question, ServersAnswer, Why},
-    },
+    lsp::msg::{Cancelled, Kind, Question, ServersAnswer, Why},
 };
+use pepe_lib::lsp;
 
 impl Servers {
     /// Сервер запущен: копии открытых текстов уходят готовым серверам сразу - в ответ они
@@ -117,7 +115,7 @@ impl Servers {
 
 /// Вопрос серверу `server` о шаге иерархии `step`; `item` - элемент иерархии типа у родителей
 /// и наследников. Номер запроса; элемента нет - вопроса нет.
-pub(super) fn hierarchy(server: &mut lsp::Server, step: &Step, item: Value) -> Option<u64> {
+pub(super) fn hierarchy(server: &mut crate::lsp::Server, step: &Step, item: Value) -> Option<u64> {
     let work = WorkDoneProgressParams::default();
     let partial = PartialResultParams::default();
     let document = |file: &Path| TextDocumentIdentifier::new(lsp::uri(file));

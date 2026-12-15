@@ -182,7 +182,7 @@ impl Busy {
     pub(crate) fn steps(&self, step: usize) -> Vec<(String, String)> {
         let spent = self.spent(BackgroundWork::Viewing);
         let sign = SPINNER[self.spinner_frame().map_or(0, |(frame, _)| frame) % SPINNER.len()];
-        let rows = crate::vcs::branch_review::STEPS
+        let rows = pepe_lib::vcs::branch_review::STEPS
             .iter()
             .enumerate()
             .map(|(index, text)| match index.cmp(&step) {

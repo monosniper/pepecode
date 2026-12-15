@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-    use crate::editor::texts::msg::Placement;
+    use pepe_lib::session::places::Placement;
 
     /// Поток поиска по проекту в трассе.
     const GREP: &str = "поиск по проекту";

@@ -2,9 +2,6 @@
 //! ветки и запроса на слияние с его изменёнными файлами и строками. Внешние программы
 //! запускаются в фоновых потоках и не живут дольше отведённого срока.
 
-pub(crate) mod branch_review;
-pub(crate) mod connections;
-pub(crate) mod git;
 mod handle;
 mod lines;
 pub(crate) mod msg;
@@ -41,10 +38,19 @@ use crate::{
         msg::{Hit, PromptKind, PromptMsg},
     },
 };
-use branch_review::NETWORK;
 use msg::{VcsEvent, VcsMsg};
+use pepe_lib::vcs::{branch_review::NETWORK, git, status::of_letter};
 
 impl Vcs {
+    /// Изменились файлы `files` (`None` - что угодно, и сам git): ответы о них устаревают.
+    pub(crate) fn stale(&self, files: Option<&[std::path::PathBuf]>) {
+        let mut answers = self.answers.lock();
+        match files {
+            Some(files) => files.iter().for_each(|file| answers.changed(file)),
+            None => answers.clear(),
+        }
+    }
+
     /// У проекта есть git: есть ли программа - вопрос `Need`, один раз на проект.
     fn need_git(&mut self, fx: &mut Fx<Vcs>) {
         if self.need_asked {
@@ -179,7 +185,7 @@ impl Vcs {
                 Hit::file(format!("{status}  {file}"), root.join(file), None)
             });
             let statuses =
-                (listed.iter()).map(|(status, file)| (root.join(file), status::of_letter(status)));
+                (listed.iter()).map(|(status, file)| (root.join(file), of_letter(status)));
             let statuses = GitStatuses::new(&root, statuses);
             VcsMsg::Done(VcsEvent::ReviewFiles(hits.collect(), Arc::new(statuses)))
         };

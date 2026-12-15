@@ -11,10 +11,10 @@ use crate::{
         BarTexts, PictureView, View, ViewKind, Viewers,
         archive_viewer::ArchiveView,
         format_of,
-        msg::Preview,
         pdf_viewer::{Frame, PAGE_GAP, PdfView, STRIP, THUMB, THUMB_GAP, WIDEST},
     },
 };
+use pepe_lib::viewers::preview::Preview;
 
 /// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
 pub(crate) fn pdf_frame(area: Area, scale: f32, cell: f32) -> Frame {

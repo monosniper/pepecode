@@ -26,7 +26,7 @@ pub(crate) enum Asked {
     /// Меню недавнего проекта стартового экрана.
     Recent(PathBuf),
     /// Окошко правок, найденных после сбоя.
-    Rescued(Vec<crate::session::msg::RescuedFile>),
+    Rescued(Vec<pepe_lib::session::rescue_files::RescuedFile>),
 }
 
 impl Session {

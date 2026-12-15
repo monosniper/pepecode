@@ -23,14 +23,17 @@ use super::{
 };
 use crate::{
     app::Fx,
-    lang::diag::msg::{Code, DiagMsg, PROBLEMS, Problem},
-    lang::nav::msg::NavMsg,
-    lang::{nav::code_nav::Step, parse::semantic_tokens::Token},
-    lsp::{
-        self,
-        msg::{ServersAnswer, Why, WordSpan},
+    lang::{
+        diag::msg::DiagMsg,
+        nav::{code_nav::Step, msg::NavMsg},
+        parse::semantic_tokens::Token,
     },
+    lsp::msg::{ServersAnswer, Why, WordSpan},
     text::{Phrase, Text, t},
+};
+use pepe_lib::{
+    lang::diag::{Code, PROBLEMS, Problem},
+    lsp,
 };
 
 /// Что пришло от сервера.
@@ -103,7 +106,7 @@ impl Servers {
         // Ответ из кэша оставляет вопрос ждать свежего ответа сервера; свежий, совпавший
         // с показанным из кэша, не показывается снова: право второго ответа - отказ.
         let show = service.server.should_show(&message);
-        let asked = match message.get(lsp::cached::MARK).is_some() {
+        let asked = match message.get(crate::lsp::cached::MARK).is_some() {
             true => number.and_then(|number| service.asked.get(&number).cloned()),
             false => number.and_then(|number| service.asked.remove(&number)),
         }?;

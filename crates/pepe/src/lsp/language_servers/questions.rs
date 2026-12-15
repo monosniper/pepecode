@@ -19,11 +19,9 @@ use lsp_types::{
 
 use super::{PendingRequest, Places, Servers, Service, send_text};
 use crate::app::{Fx, ask::Asker};
-use crate::lang::diag::msg::{Code, Problem};
-use crate::lsp::{
-    self,
-    msg::{Kind, Question, ServersAnswer, Why},
-};
+use crate::lsp::msg::{Kind, Question, ServersAnswer, Why};
+use pepe_lib::lang::diag::{Code, Problem};
+use pepe_lib::lsp;
 
 /// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
 /// отменяется и у сервера: ответ устарел бы.

@@ -7,7 +7,8 @@
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-    use crate::editor::texts::msg::{How, Placement, TextsMsg};
+    use crate::editor::texts::msg::{How, TextsMsg};
+    use pepe_lib::session::places::Placement;
 
     /// Поток чтения файла в трассе.
     const READ: &str = "открытие файла";

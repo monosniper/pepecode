@@ -17,11 +17,11 @@ use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
     notice::msg::NoticeMsg,
 };
-use crate::config::settings::Settings;
 use crate::editor::texts::msg::TextsState;
 use crate::lang::{diag::msg::DiagMsg, parse::msg::ParseMsg, syntax::Language};
-use crate::lsp;
 use crate::text::{Phrase, Text, t};
+use pepe_lib::config::settings::Settings;
+use pepe_lib::lsp;
 
 impl Servers {
     /// Окно просмотра ветки (`review`): настройки серверов для чужого кода - из записи реестра.

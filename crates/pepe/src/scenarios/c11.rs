@@ -8,9 +8,10 @@
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, fake::Replies, scenario};
-    use crate::editor::texts::msg::{Placement, TextsMsg};
+    use crate::editor::texts::msg::TextsMsg;
     use crate::lang::hints::msg::{Call, HintsMsg};
     use crate::lang::nav::msg::NavMsg;
+    use pepe_lib::session::places::Placement;
 
     /// Потоки в трассе.
     const HIGHLIGHT: &str = "подсветка";

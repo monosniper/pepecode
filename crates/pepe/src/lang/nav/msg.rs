@@ -8,7 +8,8 @@ use pepe_core::Cursor;
 
 use crate::app::ask::{Message, Ticket};
 use crate::lang::syntax::pieces;
-use crate::lsp::{self, language_servers::Places, msg::Spot};
+use crate::lsp::{language_servers::Places, msg::Spot};
+use pepe_lib::lsp;
 
 /// Сообщение переходам.
 #[derive(Debug)]

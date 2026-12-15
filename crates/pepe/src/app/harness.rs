@@ -23,15 +23,17 @@ mod bench {
     use crate::app::effect::{self, Effect};
     use crate::app::{App, Event, Fact, Msg, Parts, Proxy};
     use crate::chrome::need::msg::NeedMsg;
-    use crate::config::settings::{self, Settings};
     /// Кнопка и колесо указателя - данные входа обвязки `press`, `wheel`.
-    pub(crate) use crate::editor::pointer::msg::{Button, WheelInput};
+    pub(crate) use crate::editor::pointer::msg::Button;
     use crate::editor::texts::msg::{How, TextsMsg};
     use crate::editor::{Panes, Texts};
     use crate::infra::{proxy::EventLoopClosed, util::TempDir};
     /// Место нажатия в окошке - данные входа `PopupMsg::ModalPress` для сценариев.
     pub(crate) use crate::paint::{KeySpot, ModalSpot, Spot, Target, Zone};
-    use crate::session::{places::Placement, state as session};
+    use crate::session::state as session;
+    use pepe_lib::config::settings::{self, Settings};
+    pub(crate) use pepe_lib::editor::scroll::WheelInput;
+    use pepe_lib::session::places::Placement;
     pub(crate) use pepe_ui::keys::{Act, Mods};
 
     /// Порядок получателей факта и исполнения их следствий (3.6).
@@ -636,7 +638,7 @@ mod bench {
         /// Подложной языковой сервер языка `language` (имя модуля реестра: `rust`, `php`):
         /// ответы `replies`, без процесса; его сказанное подаёт `Harness::replies`.
         pub fn server(mut self, language: &str, replies: fake::Replies) -> Self {
-            let module = crate::lsp::registry::module(language).expect("модуль языка");
+            let module = pepe_lib::lsp::registry::module(language).expect("модуль языка");
             self.servers.push((module, replies));
             self
         }
@@ -743,7 +745,7 @@ mod bench {
             // Потоки старого пути (`guard::spawn` мимо `Fx`) в прогоне не идут.
             crate::infra::guard::dry::start();
             // Стенограммы и номера сессий чатов - свои у каждого прогона.
-            crate::chat::fresh();
+            pepe_lib::chat::fresh();
             pepe_core::local_revisions(REVISIONS);
             let settings = self
                 .settings
@@ -753,7 +755,7 @@ mod bench {
                     assert!(problems.is_empty(), "настройки обстановки: {problems:?}");
                     settings
                 });
-            let servers = crate::lsp::registry::entries(&settings.servers);
+            let servers = pepe_lib::lsp::registry::entries(&settings.servers);
             let claude = settings.claude.clone();
             let config = self.settings.as_deref().map(|text| {
                 let dir = TempDir::new("config");
@@ -932,7 +934,7 @@ mod bench {
         fn stage(
             &mut self,
             scene: Scene,
-            servers: &[crate::lsp::registry::Entry],
+            servers: &[pepe_lib::lsp::registry::Entry],
             claude: &str,
         ) -> Option<(Job, effect::Job)> {
             if let Some(files) = &scene.files {
@@ -974,7 +976,8 @@ mod bench {
                     .join("recovery")
                     .join(session::session_name(root));
                 for (path, text) in &scene.rescued {
-                    let written = crate::session::rescue_files::write(&dir, &root.join(path), text);
+                    let written =
+                        pepe_lib::session::rescue_files::write(&dir, &root.join(path), text);
                     written.expect("сохранённое после сбоя обстановки");
                 }
             }
@@ -1092,12 +1095,12 @@ mod bench {
         /// Нажатие сочетания на раскладке US (`"Ctrl+S"`): `Fact::Acted`, затем
         /// `KeymapMsg::Key` со слоями.
         pub fn key(&mut self, stroke: &str) {
-            let pressed = crate::keymap::pressed::press::pressed(stroke);
+            let pressed = pepe_lib::keymap::pressed::press::pressed(stroke);
             self.event(None, |app| app.key(&pressed));
         }
 
         /// Нажатие `pressed`, как `key`: характеристика клавиш (`keymap/today.rs`).
-        pub fn stroke(&mut self, pressed: &crate::keymap::pressed::Pressed) {
+        pub fn stroke(&mut self, pressed: &pepe_lib::keymap::pressed::Pressed) {
             self.event(None, |app| app.key(pressed));
         }
 
@@ -1740,7 +1743,7 @@ mod bench {
     /// грамматики; серверов, которые ставит редактор, нет.
     fn environment(
         claude: &str,
-        servers: &[crate::lsp::registry::Entry],
+        servers: &[pepe_lib::lsp::registry::Entry],
         present: &[String],
     ) -> Vec<crate::platform::environment::Requirement> {
         let look = |name: &str| {
@@ -2558,11 +2561,11 @@ mod bench {
 
         #[test]
         fn scene_places_a_closed_file_and_checks_the_tools() {
-            let (_, placement) = crate::session::places::places(b"place 1.0-1.2;0.0;0;0; /a")
+            let (_, placement) = pepe_lib::session::places::places(b"place 1.0-1.2;0.0;0;0; /a")
                 .pop()
                 .expect("место");
             let h = Scene::new()
-                .settings(crate::config::settings::TEMPLATE)
+                .settings(pepe_lib::config::settings::TEMPLATE)
                 .tools(&["git"])
                 .project(&[("a.txt", "один\nдва")])
                 .placement("a.txt", placement)

@@ -4,7 +4,8 @@
 
 use pepe_ui::keys::Act;
 
-use crate::{paint::Zoom, viewers::picture::Picture};
+use crate::paint::Zoom;
+use pepe_lib::viewers::picture::Picture;
 
 /// Шаг кнопки.
 pub(crate) const STEP: f32 = 1.25;

@@ -7,9 +7,10 @@ use pepe_core::{Cursor, Flags};
 use pepe_ui::keys::Act;
 
 use crate::app::ask::{Message, Ticket};
-use crate::editor::pointer::msg::WheelInput;
-use crate::lang::syntax::{Colors, Span, pieces::Spot};
+use crate::lang::syntax::Colors;
 use crate::paint::SearchToggle;
+use pepe_lib::editor::scroll::WheelInput;
+use pepe_lib::search::project_search::Line;
 
 /// Сообщение поиску.
 #[derive(Debug)]
@@ -59,24 +60,6 @@ pub(crate) enum SearchMsg {
     Ranked { id: u64, files: Vec<String> },
     /// Ответ строки ввода.
     Answered(Ticket, crate::app::Answer),
-}
-
-/// Найденная строка поиска по проекту.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Line {
-    pub(crate) path: PathBuf,
-    /// Путь от корня проекта.
-    pub(crate) name: String,
-    pub(crate) line: usize,
-    /// Столбец начала найденного в строке файла, в символах.
-    pub(crate) column: usize,
-    /// Строка без отступа и где в ней найденное: начало и конец в символах.
-    pub(crate) text: String,
-    pub(crate) found: (usize, usize),
-    /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
-    pub(crate) colors: Vec<Span>,
-    /// Где `text` лежит в строке файла: по нему режутся цвета разбора файла.
-    pub(crate) spot: Spot,
 }
 
 /// Найденное поиском по проекту: искомое с переключателями, строки, было ли их больше и

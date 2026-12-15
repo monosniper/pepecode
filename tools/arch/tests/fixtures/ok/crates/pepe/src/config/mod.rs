@@ -1,4 +1,3 @@
-//! Config: нейтральный модуль настроек внутри компонента виден всем.
+//! Config: файл настроек - в pepe-lib.
 
 pub(crate) mod msg;
-pub(crate) mod settings;

@@ -39,12 +39,10 @@ use winit::{
 use crate::editor::pointer::msg::Button;
 use crate::files::Files;
 use crate::text::{Text, t};
-use crate::{
-    config::settings, files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed,
-    keymap::pressed::Pressed, session,
-};
+use crate::{files::disk::msg::DiskMsg, infra::proxy::EventLoopClosed, session};
 #[cfg(test)]
 use crate::{layout::Layout, search::Search, vcs::Vcs};
+use pepe_lib::{config::settings, keymap::pressed::Pressed};
 
 impl App {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Outcome {
@@ -81,7 +79,7 @@ impl App {
             let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
             let path = crate::platform::data_home().map(|data| data.join(path));
             // Без установленного значка заголовок остаётся без него.
-            if let Some(Ok(picture)) = path.map(|path| crate::viewers::picture::open(&path)) {
+            if let Some(Ok(picture)) = path.map(|path| pepe_lib::viewers::picture::open(&path)) {
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 let _ = proxy.send_event(Event::Chrome(ChromeEvent::Favicon(picture)));
             }
@@ -235,7 +233,7 @@ impl App {
                 self.key(&Pressed::new(&event, self.parts.mouse.mods()));
             }
             WindowEvent::ModifiersChanged(modifiers) => {
-                self.modifiers(crate::keymap::pressed::mods(modifiers.state()));
+                self.modifiers(pepe_lib::keymap::pressed::mods(modifiers.state()));
                 self.tell_pointer(false);
             }
             WindowEvent::Focused(focused) => {
@@ -605,13 +603,14 @@ pub(crate) mod tests {
 
     /// Нажатие сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub(crate) fn press(app: &mut App, stroke: &str) {
-        deliver(app, &crate::keymap::pressed::press::pressed(stroke));
+        deliver(app, &pepe_lib::keymap::pressed::press::pressed(stroke));
     }
 
     /// Принимает ответы потоков, пока не придёт итог работы `FileOps` с диском (не проверка
     /// мест).
     pub(crate) fn files_done(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
-        use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+        use crate::files::file_ops::msg::FileOpsMsg;
+        use pepe_lib::files::file_undo::FileOpResult;
         let wait = std::time::Duration::from_secs(20);
         while let Ok(event) = events.recv_timeout(wait) {
             let last = matches!(
@@ -631,7 +630,7 @@ pub(crate) mod tests {
 
     /// Нажатие сочетания на русской раскладке: `"Ctrl+С"`, `"Alt+О"`.
     pub(crate) fn press_ru(app: &mut App, stroke: &str) {
-        deliver(app, &crate::keymap::pressed::press::pressed_ru(stroke));
+        deliver(app, &pepe_lib::keymap::pressed::press::pressed_ru(stroke));
     }
 
     /// Чтение состояния для тестов клавиш (`keymap/today.rs`): только чтение, запись в

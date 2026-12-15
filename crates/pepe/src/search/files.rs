@@ -2,7 +2,6 @@
 //! место из набранного (`путь:строка`); список - строке ввода у `Prompt` по вопросу.
 
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -15,13 +14,17 @@ use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::files::disk::msg::DiskEventBatch;
+use crate::infra::process::LOCAL;
 use crate::search::Search;
-use crate::search::fuzzy;
 use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
 use crate::text::Phrase;
-use crate::{infra::process::LOCAL, vcs::git};
+use pepe_lib::search::{
+    files::{WALKED, walk},
+    fuzzy,
+};
+use pepe_lib::vcs::git;
 
 /// Поток обхода проекта в трассе.
 const INDEX_THREAD: &str = "индекс файлов";
@@ -30,11 +33,6 @@ const RANK_THREAD: &str = "ранжирование";
 
 /// Наибольшее число файлов в списке быстрого открытия.
 pub(crate) const FILES: usize = 200;
-/// Каталоги, в которые не заходит обход проекта без git.
-const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
-/// Больше стольких файлов обход проекта без git не собирает.
-pub(crate) const WALKED: usize = 200_000;
-
 /// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
 /// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
 /// короче и раньше по алфавиту; не больше `FILES`.
@@ -119,28 +117,6 @@ fn files(root: &Path) -> (Vec<PathBuf>, bool) {
             let cut = files.len() >= WALKED;
 
             (files, cut)
-        }
-    }
-}
-
-/// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
-/// и каталогов из `SKIPPED`, но не больше `WALKED`; `stale` - обход больше не нужен.
-pub(crate) fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() -> bool) {
-    let Ok(entries) = fs::read_dir(root.join(dir)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if files.len() >= WALKED || stale() {
-            return;
-        }
-        let name = entry.file_name();
-        let known = name
-            .to_str()
-            .is_some_and(|name| !name.starts_with('.') && !SKIPPED.contains(&name));
-        match entry.file_type() {
-            Ok(kind) if kind.is_dir() && known => walk(root, &dir.join(name), files, stale),
-            Ok(kind) if kind.is_file() => files.push(dir.join(name)),
-            _ => {}
         }
     }
 }
@@ -337,8 +313,8 @@ mod tests {
     use crate::app::harness::{Harness, Part, Scene, scenario};
     use crate::chat::msg::TalkMsg;
     use crate::editor::{Texts, panes::Panes};
-    use crate::search::fuzzy::rank;
     use crate::search::prompt::msg::{PromptKey, PromptMsg};
+    use pepe_lib::search::fuzzy::rank;
 
     /// Строка поиска файла с набранным `typed`; файлы прочитаны, список предложен.
     fn typed(h: &mut Harness, typed: &str) {

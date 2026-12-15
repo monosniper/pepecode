@@ -32,13 +32,15 @@ use crate::text::{Phrase, Text, t};
 use crate::viewers::{
     View, ViewKind,
     archive_viewer::ArchiveView,
-    msg::{Pane, Preview, ViewersMsg},
+    msg::{Pane, ViewersMsg},
     pdf::Pager,
     pdf_viewer::PdfView,
     picture_viewer::{Spot, ZoomOp},
-    preview::{self, LIMIT, keep_last, too_large},
-    preview_images::Images,
     view::Previewed,
+};
+use pepe_lib::viewers::{
+    preview::{self, LIMIT, Preview, keep_last, too_large},
+    preview_images::Images,
 };
 
 mod commands;

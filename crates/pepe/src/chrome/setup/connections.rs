@@ -70,7 +70,7 @@ impl Setup {
             by,
         });
         let job = move || {
-            let report = crate::vcs::connections::connectors(root.as_deref(), &gitlab);
+            let report = pepe_lib::vcs::connections::connectors(root.as_deref(), &gitlab);
             SetupMsg::Connections(report.lines().map(str::to_owned).collect())
         };
         fx.background("подключения", job, SetupMsg::Connections(Vec::new()));

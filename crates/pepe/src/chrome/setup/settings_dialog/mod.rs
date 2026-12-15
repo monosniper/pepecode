@@ -1,9 +1,9 @@
 //! Настройки модалкой посреди окна: разделы и строки с переключателями. Выбор записывается
 //! в файл настроек и применяется сразу.
 
-use crate::config::settings;
 use crate::paint;
 use crate::text::{Text, t};
+use pepe_lib::config::settings;
 
 pub(crate) const SECTIONS: [&str; 6] = [
     t(Text::SectionView),

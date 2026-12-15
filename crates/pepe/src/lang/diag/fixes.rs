@@ -18,11 +18,11 @@ use crate::lang::{
     nav::msg::NavMsg,
 };
 use crate::lsp::{
-    self,
     language_servers::Servers,
     msg::{FixesQuery, Kind, Question, ServersAnswer, ServersMsg},
 };
 use crate::text::{Text, t};
+use pepe_lib::lsp;
 
 /// Быстрое исправление: подпись и само действие сервера.
 #[derive(Debug)]
@@ -259,9 +259,10 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::app::harness::Harness;
-    use crate::lang::diag::msg::{DiagMsg, Problem};
+    use crate::lang::diag::msg::DiagMsg;
     use crate::lsp::language_servers::PendingRequest;
     use crate::lsp::language_servers::tests;
+    use pepe_lib::lang::diag::Problem;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {
@@ -321,7 +322,7 @@ mod tests {
             end: at(87),
             error: false,
             message: "m".into(),
-            code: Some(crate::lang::diag::msg::Code::Text("c".into())),
+            code: Some(pepe_lib::lang::diag::Code::Text("c".into())),
         };
         let other = Problem {
             start: at(30),

@@ -14,7 +14,7 @@ use crate::text::{Phrase, Text, t};
 fn group_contexts(group: pepe_ui::keys::Group) -> String {
     let mut contexts: Vec<Context> = Vec::new();
     let rows =
-        (crate::keymap::DEFAULTS.iter()).filter(|row| !row.fixed && row.act.group() == group);
+        (pepe_lib::keymap::DEFAULTS.iter()).filter(|row| !row.fixed && row.act.group() == group);
     for &context in rows.flat_map(|row| row.contexts) {
         if !contexts.contains(&context) {
             contexts.push(context);
@@ -194,7 +194,7 @@ impl KeysTab {
 
 /// Номер места записи для плашки `chip` строки действия `act`: плашка занятого умолчания - новое
 /// сочетание.
-pub(crate) fn slot(keymap: &crate::keymap::Bindings, act: Act, chip: usize) -> usize {
+pub(crate) fn slot(keymap: &pepe_lib::keymap::Bindings, act: Act, chip: usize) -> usize {
     let now = keymap.strokes(act);
     let shown = keys::Marks::new(keymap).chips(act);
 

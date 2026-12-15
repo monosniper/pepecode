@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use pepe_core::Cursor;
 
 use super::code_nav::{
-    NOTHING, after_new, is_own_definition, links::link_at, namespace_at, namespace_dir, own_places,
+    NOTHING, after_new, is_own_definition, namespace_at, namespace_dir, own_places,
 };
 use super::places::{place_rows, read_lines};
 use super::{Asked, List, Nav, PlacesAsk};
@@ -26,6 +26,7 @@ use crate::lsp::language_servers::{Places, Servers};
 use crate::lsp::msg::ServersAnswer;
 use crate::lsp::msg::{Kind, PlacesQuery, Question, ServersMsg, Spot};
 use crate::text::{Phrase, Text, t};
+use pepe_lib::lang::nav::code_nav::links::link_at;
 
 impl Nav {
     /// Переход (C10 шаги 1, 2, 8; C14 шаг 8).

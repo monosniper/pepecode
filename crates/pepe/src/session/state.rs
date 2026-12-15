@@ -19,13 +19,15 @@ use crate::app::ask::{Never, PartAnswer, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Keep, Part, Reply, WindowOp};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::panes::msg::PanesMsg;
-use crate::editor::texts::msg::{Placement, TextsMsg, TextsResume};
+use crate::editor::texts::msg::{TextsMsg, TextsResume};
 use crate::editor::{Panes, Texts};
 use crate::files::{Files, msg::FilesMsg};
 use crate::infra::util::{STATE, read_regular};
 use crate::layout::{Layout, msg::LayoutMsg};
-use crate::session::msg::{Resume, SessionMsg, place_entry};
+use crate::session::msg::{Resume, SessionMsg};
 use crate::text::Phrase;
+use pepe_lib::session::places::Placement;
+use pepe_lib::session::places::place_entry;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
@@ -96,7 +98,7 @@ pub(crate) fn resume(root: PathBuf, text: &[u8]) -> Resume {
         .any(|line| line == b"hidden");
     let encodings = encodings(text);
     let wraps = wraps(text);
-    let places = crate::session::places::places(text);
+    let places = pepe_lib::session::places::places(text);
 
     Resume {
         root,
@@ -448,7 +450,7 @@ impl Session {
                     .parent()
                     .map_or(Ok(()), std::fs::create_dir_all)
                     .and_then(|()| {
-                        crate::files::disk::save::replace(&file, |writer| {
+                        pepe_lib::files::disk::save::replace(&file, |writer| {
                             std::io::Write::write_all(writer, &text)
                         })
                     });
@@ -625,7 +627,7 @@ mod tests {
 
     #[test]
     fn session_keeps_encodings_of_tabs_not_in_utf8() {
-        let text = crate::files::disk::encodings::tests::SAMPLE;
+        let text = pepe_lib::files::disk::encodings::tests::SAMPLE;
         let marked = pepe_core::Encoding::named("UTF-8 BOM").unwrap();
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let scene = |s: Scene| {

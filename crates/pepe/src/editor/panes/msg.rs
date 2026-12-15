@@ -7,9 +7,9 @@ use pepe_ui::keys::Act;
 
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::editor::Panes;
-use crate::editor::pointer::msg::WheelInput;
 use crate::infra::util;
 use crate::text::{Text, t};
+use pepe_lib::editor::scroll::WheelInput;
 
 /// Сообщение раскладке вкладок и панелей.
 #[derive(Debug)]

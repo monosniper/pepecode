@@ -3,11 +3,11 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::Act, markdown::Block, paint::ZoomButton, picture::Picture, table::Shape};
+use pepe_ui::{keys::Act, paint::ZoomButton, picture::Picture};
 
 use crate::app::ask::{Message, Ticket};
-use crate::editor::pointer::msg::WheelInput;
-use crate::viewers::preview_images::Images;
+use pepe_lib::editor::scroll::WheelInput;
+use pepe_lib::viewers::{archive::Listing, preview::Preview, preview_images::Images};
 
 /// Сообщение просмотрщикам.
 #[derive(Debug)]
@@ -86,21 +86,6 @@ pub(crate) enum ViewersMsg {
     Answered(Ticket, crate::app::Answer),
 }
 
-/// Готовое для предпросмотра.
-#[derive(Debug, Clone)]
-pub(crate) enum Preview {
-    Markdown(Arc<Vec<Block>>),
-    Table(Arc<Shape>),
-    Svg(Arc<Svg>),
-}
-
-/// Растр SVG: последняя удачная картинка и ошибка разбора нынешнего текста.
-#[derive(Debug)]
-pub(crate) struct Svg {
-    pub(crate) picture: Option<Arc<Picture>>,
-    pub(crate) error: Option<String>,
-}
-
 impl Message for ViewersMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(ViewersMsg::Answered(ticket, answer))
@@ -138,26 +123,4 @@ pub(crate) struct Job {
     pub(crate) page: usize,
     pub(crate) width: usize,
     pub(crate) thumb: bool,
-}
-
-/// Формат архива.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Format {
-    Zip,
-    Tar,
-    TarGz,
-    /// tar, сжатый xz, bzip2 или zstd: через системный `tar`.
-    TarOther,
-    Gz,
-    SevenZ,
-    Rar,
-}
-
-/// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
-#[derive(Debug)]
-pub(crate) struct Listing {
-    /// Путь файла в архиве и подпись его размера.
-    pub(crate) entries: Vec<(String, String)>,
-    pub(crate) count: usize,
-    pub(crate) size: u64,
 }

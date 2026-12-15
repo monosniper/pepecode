@@ -23,7 +23,7 @@ fn line(app: &App, act: Act) -> usize {
 fn search(app: &mut App, text: &str) {
     crate::app::tests::press(app, "Ctrl+A");
     crate::app::tests::press(app, "Backspace");
-    crate::app::tests::deliver(app, &crate::keymap::pressed::press::text(text));
+    crate::app::tests::deliver(app, &pepe_lib::keymap::pressed::press::text(text));
 }
 
 fn keys(spot: KeySpot) -> Target {
@@ -126,7 +126,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
     let chip = hit(&app, keys(KeySpot::Chip(at, 0)));
     assert!(assign.place.top > chip.bottom);
     // Неопознанная клавиша - итог красным, запись продолжается.
-    let unknown = crate::keymap::pressed::press::unknown();
+    let unknown = pepe_lib::keymap::pressed::press::unknown();
     crate::app::tests::deliver(&mut app, &unknown);
     let (_, list) = frame(&mut app);
     assert_eq!(

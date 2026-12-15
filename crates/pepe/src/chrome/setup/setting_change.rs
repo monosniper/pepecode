@@ -5,14 +5,14 @@ use crate::chrome::need::msg::NeedMsg;
 use crate::chrome::setup::settings_dialog::ENVIRONMENT;
 use crate::config::msg::ConfigMsg;
 use crate::{
-    chrome::{
-        setup::Setup,
-        setup::settings_dialog::{RowAction, rows::script},
+    chrome::setup::{
+        Setup,
+        settings_dialog::{RowAction, rows::script},
     },
-    config::settings,
     lang::syntax::Language,
     paint, theme,
 };
+use pepe_lib::config::settings;
 
 /// Что делать по строке настроек.
 #[derive(PartialEq)]

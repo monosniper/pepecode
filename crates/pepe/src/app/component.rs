@@ -20,9 +20,9 @@ use super::ask::{Message, Ticket};
 pub(crate) use super::effect::Fx;
 use super::effect::{Audience, Effect, Fact, Layers};
 use super::{App, Msg, Part, Parts, measure::Measure};
-use crate::config::settings::Settings;
 use crate::frame::derive::{self, Geometry};
 use crate::layout::msg::Split;
+use pepe_lib::config::settings::Settings;
 
 /// Подсистема со своим состоянием. Чужого состояния не видит: другим пишет эффектами `Fx`,
 /// кадр читает её узкие методы.
@@ -327,7 +327,7 @@ macro_rules! command {
 
 impl App {
     /// Нажатие клавиши: факт `Acted`, затем `KeymapMsg::Key` со слоями всех компонентов (C26).
-    pub(crate) fn key(&mut self, pressed: &crate::keymap::pressed::Pressed) {
+    pub(crate) fn key(&mut self, pressed: &pepe_lib::keymap::pressed::Pressed) {
         let press = crate::keymap::msg::Press {
             stroke: pressed.stroke(),
             modifier: pressed.is_modifier(),
@@ -696,7 +696,7 @@ impl App {
         let dirty = (self.parts.texts).dirty_snapshots(|editor| editor.buffer().is_supported());
         for (snapshot, _) in dirty {
             let path = snapshot.path().display();
-            match crate::session::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
+            match pepe_lib::session::rescue_files::write(&dir, snapshot.path(), &snapshot.text()) {
                 Ok(()) => log!("правки сохранены для восстановления: {path}"),
                 Err(error) => log!("правки {path} не сохранены: {error}"),
             }

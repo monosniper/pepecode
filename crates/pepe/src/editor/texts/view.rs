@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use pepe_core::Editor;
 use pepe_ui::paint::DocBlock;
 
-use super::{Texts, msg::Placement};
-use crate::session::msg::{entry, place_entry};
+use super::Texts;
+use pepe_lib::session::places::Placement;
+use pepe_lib::session::places::{entry, place_entry};
 
 impl Texts {
     /// Текст файла `path`.

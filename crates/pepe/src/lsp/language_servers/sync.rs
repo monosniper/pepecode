@@ -12,7 +12,8 @@ use lsp_types::{
 use pepe_core::{Change, Snapshot, Spot};
 
 use super::Service;
-use crate::{lang::syntax::Language, lsp};
+use crate::lang::syntax::Language;
+use pepe_lib::lsp;
 
 /// Единицы позиции в строке, которыми считает сервер (`positionEncoding`).
 #[derive(Clone, Copy, Debug, PartialEq)]

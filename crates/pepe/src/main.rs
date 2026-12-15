@@ -1,8 +1,8 @@
 //! Команда `pepe`: разбор аргументов и запуск окна.
 
-// Макрос `log!` виден модулям, объявленным ниже.
+// Макрос `log!`.
 #[macro_use]
-mod infra;
+extern crate pepe_lib;
 
 mod app;
 mod chat;
@@ -13,20 +13,21 @@ mod files;
 mod frame;
 mod guard;
 mod history;
+mod infra;
 mod keymap;
 mod lang;
 mod layout;
 mod lsp;
 #[cfg(feature = "measure")]
 mod measure;
-mod platform;
 mod scenarios;
 mod search;
 mod session;
 mod vcs;
 mod viewers;
 
-use pepe_ui::{markdown, paint, text, theme};
+use pepe_lib::platform;
+use pepe_ui::{paint, text, theme};
 
 use crate::text::Phrase;
 use std::{env, process::ExitCode};

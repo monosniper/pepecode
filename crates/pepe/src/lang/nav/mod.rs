@@ -16,13 +16,16 @@ use crate::app::{Cx, Fact, Fx, Part};
 use crate::chrome::popup::msg::Item;
 use crate::editor::texts::msg::{Caret, Doc, Held};
 use crate::lang::{
-    nav::code_nav::{Definitions, JITTER, Step, links::link_at, marks::Marks},
-    nav::msg::NavMsg,
+    nav::{
+        code_nav::{Definitions, JITTER, Step, marks::Marks},
+        msg::NavMsg,
+    },
     syntax::{Language, follow},
 };
 use crate::lsp::language_servers::{Places, Servers};
 use crate::lsp::msg::{Kind, Question, ServersMsg, Spot};
 use crate::viewers::ViewKind;
+use pepe_lib::lang::nav::code_nav::links::link_at;
 
 pub(crate) mod code_nav;
 mod define;

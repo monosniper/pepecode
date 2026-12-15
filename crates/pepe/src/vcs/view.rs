@@ -6,7 +6,8 @@ use std::sync::Arc;
 use pepe_core::Editor;
 use pepe_ui::git_status::GitStatuses;
 
-use crate::vcs::{Vcs, git};
+use crate::vcs::Vcs;
+use pepe_lib::vcs::git;
 
 impl Vcs {
     /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.

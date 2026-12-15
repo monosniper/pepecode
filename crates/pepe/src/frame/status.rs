@@ -56,7 +56,7 @@ mod tests {
     use crate::chrome::notice::msg::NoticeMsg;
 
     /// Команда готового сервера модуля `module`.
-    fn servers_command(h: &crate::app::harness::Harness, module: usize) -> crate::lsp::Program {
+    fn servers_command(h: &crate::app::harness::Harness, module: usize) -> pepe_lib::lsp::Program {
         let servers = h.view::<crate::lsp::language_servers::Servers>();
 
         servers.command(module).expect("сервер готов").clone()

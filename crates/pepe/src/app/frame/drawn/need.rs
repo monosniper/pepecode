@@ -16,7 +16,7 @@ fn need_window_names_the_action_and_offers_install_and_cancel() {
     crate::app::tests::opened(&mut app, 0);
     let look = |name: &str| Some(std::path::PathBuf::from("/usr/bin").join(name));
     let servers =
-        crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
+        pepe_lib::lsp::registry::entries(&pepe_lib::config::settings::Settings::default().servers);
     let needs = crate::platform::environment::check_environment(
         "claude",
         &servers,

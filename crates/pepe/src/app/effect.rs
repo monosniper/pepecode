@@ -19,11 +19,12 @@ use super::ask::{self, Asker, By, Ticket};
 use super::component::{Component, Listed, Step};
 use super::{App, Event, Msg, Part, Proxy};
 use crate::{
-    config::{msg::SettingsDiff, settings::Settings},
-    editor::texts::msg::{Caret, Doc, Placement, TextsState},
+    config::msg::SettingsDiff,
+    editor::texts::msg::{Caret, Doc, TextsState},
     files::disk::msg::DiskEventBatch,
     layout::msg::Split,
 };
+use pepe_lib::{config::settings::Settings, session::places::Placement};
 
 /// Фоновая работа: тело потока и отказ породившему, если поток кончится без последнего ответа.
 pub(crate) struct Job {

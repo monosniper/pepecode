@@ -21,7 +21,8 @@ use crate::editor::scroll::Scroller;
 use crate::files::disk::msg::DiskMsg;
 use crate::guard::msg::{GuardMsg, Scope};
 use crate::lang::syntax::Language;
-use msg::{Aim, Caret, CaretCause, Doc, How, On, Placement, ScrollAfter, Shape};
+use msg::{Aim, Caret, CaretCause, Doc, How, On, ScrollAfter, Shape};
+use pepe_lib::session::places::Placement;
 use view::rendered;
 
 mod clip;

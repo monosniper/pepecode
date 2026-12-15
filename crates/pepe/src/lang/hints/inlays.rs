@@ -35,7 +35,7 @@ pub(crate) fn inlay(text: &Snapshot, hint: InlayHint) -> Option<Inlay> {
     Some(Inlay {
         at: Cursor {
             line,
-            column: crate::lsp::column(&text.line(line), unit),
+            column: pepe_lib::lsp::column(&text.line(line), unit),
         },
         label: label.into(),
     })
@@ -59,7 +59,7 @@ mod tests {
 
     /// Ответ сервера с подсказками `result` на ждущий вопрос о них: номер запуска сервера и
     /// сообщение; вопроса нет - `None`.
-    fn reply(app: &App, command: &crate::lsp::Program, result: &Value) -> Option<(u64, Value)> {
+    fn reply(app: &App, command: &pepe_lib::lsp::Program, result: &Value) -> Option<(u64, Value)> {
         let (server, ids) = crate::lsp::language_servers::tests::asked(app, command, |asked| {
             matches!(asked, PendingRequest::Inlays(..))
         });

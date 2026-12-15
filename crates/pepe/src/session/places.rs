@@ -3,111 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Command, Cursor, Editor};
-
-pub(crate) use crate::editor::texts::msg::Placement;
 use crate::session::state::Session;
+pub(crate) use pepe_lib::session::places::Placement;
 
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
-
-impl Placement {
-    /// Место редактора `editor`; `None` - помнить нечего: начало файла или не текст.
-    pub(crate) fn of(editor: &Editor) -> Option<Self> {
-        let placement = Self {
-            carets: editor
-                .carets()
-                .map(|(cursor, anchor)| (anchor, cursor))
-                .collect(),
-            top: editor.top_place(),
-            left: editor.left(),
-            // Высокие строки (оформленные докблоки) раскладываются заново при открытии.
-            folds: (editor.folds().iter())
-                .filter(|fold| fold.rows == 1)
-                .map(|fold| (fold.head, fold.last))
-                .collect(),
-        };
-        let start = Cursor { line: 0, column: 0 };
-        let blank = placement.carets == [(start, start)]
-            && placement.top == (start, 0.0)
-            && placement.left == 0.0
-            && placement.folds.is_empty();
-
-        (editor.buffer().is_supported() && !blank).then_some(placement)
-    }
-
-    /// Ставит место в редактор `editor`; место за концом укороченного файла прижимается к нему.
-    pub(crate) fn put(&self, editor: &mut Editor) {
-        editor.apply(Command::Carets(self.carets.clone()));
-        for &(head, last) in &self.folds {
-            editor.apply(Command::Fold(head, last));
-        }
-        let (mut place, part) = self.top;
-        place.line = place.line.min(editor.buffer().line_count() - 1);
-        let top = editor.row_at(place) as f64 + part;
-        editor.apply(Command::Scroll(top - editor.top()));
-        editor.apply(Command::Shift(self.left - editor.left()));
-    }
-
-    /// Место из слова `word`, записанного `msg::place_entry`.
-    fn parse(word: &str) -> Option<Self> {
-        let at = |text: &str| {
-            let (line, column) = text.split_once('.')?;
-
-            Some(Cursor {
-                line: line.parse().ok()?,
-                column: column.parse().ok()?,
-            })
-        };
-        let fields: Vec<&str> = word.split(';').collect();
-        let [carets, top, part, left, folds] = fields[..] else {
-            return None;
-        };
-        fn items(text: &str) -> impl Iterator<Item = &str> {
-            text.split(',').filter(|item| !item.is_empty())
-        }
-        let carets = items(carets)
-            .map(|pair| {
-                let (anchor, cursor) = pair.split_once('-')?;
-
-                Some((at(anchor)?, at(cursor)?))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let folds = items(folds)
-            .map(|pair| {
-                let (head, last) = pair.split_once('-')?;
-
-                Some((head.parse().ok()?, last.parse().ok()?))
-            })
-            .collect::<Option<Vec<_>>>()?;
-        let part: f64 = part.parse().ok()?;
-        let left: f64 = left.parse().ok()?;
-        let finite = part.is_finite() && left.is_finite();
-
-        (finite && !carets.is_empty()).then_some(Self {
-            carets,
-            top: (at(top)?, part),
-            left,
-            folds,
-        })
-    }
-}
-
-/// Места файлов из текста сеанса `text`: строки `place <место> <путь>`.
-pub(crate) fn places(text: &[u8]) -> Vec<(PathBuf, Placement)> {
-    (text.split(|&byte| byte == b'\n'))
-        .filter_map(|line| {
-            let line = line.strip_prefix(b"place ")?;
-            let at = line.iter().position(|&byte| byte == b' ')?;
-            let placement = Placement::parse(std::str::from_utf8(&line[..at]).ok()?)?;
-
-            Some((
-                PathBuf::from(crate::platform::os_str(&line[at + 1..])),
-                placement,
-            ))
-        })
-        .collect()
-}
 
 impl Session {
     /// Запоминает место `placement` файла `path` последним; `None` - место забывается.
@@ -159,9 +59,13 @@ mod tests {
 
     use pepe_core::Buffer;
 
+    use pepe_core::{Command, Cursor};
+    use pepe_lib::session::places::places;
+
     use super::*;
     use crate::app::App;
-    use crate::session::msg::{SessionMsg, entry};
+    use crate::session::msg::SessionMsg;
+    use pepe_lib::session::places::entry;
 
     fn at(line: usize, column: usize) -> Cursor {
         Cursor { line, column }
@@ -262,7 +166,7 @@ mod tests {
     fn places_of_closed_files_are_limited_and_the_session_ones_are_older() {
         let mut session = Session::new(None, false);
         let placement = Placement::parse("0.0-1.2;0.0;0;0;").expect("место");
-        let line = crate::session::msg::place_entry(Path::new("/a"), &placement);
+        let line = pepe_lib::session::places::place_entry(Path::new("/a"), &placement);
         assert_eq!(line, b"place 0.0-1.2;0.0;0;0; /a\n");
         for index in 0..PLACES + 2 {
             session.remember(Path::new(&format!("/p/{index}")), Some(placement.clone()));

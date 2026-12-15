@@ -67,7 +67,7 @@ pub(super) fn usage_kinds(before: &str, after: &str) -> u8 {
 /// Строка кода места в строке `row` списка: строка файла `line`, имя длиной `name` символов
 /// в позиции `units` (UTF-16, как считает сервер).
 pub(super) fn place_line(row: usize, line: &str, units: usize, name: usize) -> PlaceLine {
-    let column = crate::lsp::column(line, units);
+    let column = pepe_lib::lsp::column(line, units);
     let indent = line.chars().take_while(|sign| sign.is_whitespace()).count();
     let text: String = line.chars().skip(indent).take(MAX_CODE).collect::<String>();
     let text = text.trim_end().to_owned();

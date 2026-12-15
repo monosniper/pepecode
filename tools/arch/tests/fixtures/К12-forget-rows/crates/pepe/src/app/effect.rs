@@ -10,7 +10,7 @@ use pepe_ui::Picture;
 use winit::window::ResizeDirection;
 
 use crate::config::msg::SettingsDiff;
-use crate::config::settings::Settings;
+use pepe_lib::config::settings::Settings;
 use crate::editor::texts::msg::{Caret, Doc, Placement, TextsState};
 use crate::files::disk::msg::DiskEventBatch;
 use crate::layout::msg::Split;

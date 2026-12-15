@@ -8,7 +8,7 @@ use syn::{Fields as SynFields, GenericArgument, ImplItem, Item, PathArguments, T
 
 use crate::load::{Fields, Spec};
 use crate::model::{File, is_test, last_ident, line, walk};
-use crate::{Ctx, Finding, Found};
+use crate::{Ctx, Finding, Found, rel_of};
 
 struct DropLifetimes;
 
@@ -139,7 +139,7 @@ fn frozen_in_code(ctx: &Ctx, found: &mut Found) {
             continue;
         }
         total += 1;
-        let rel = format!("crates/pepe/src/{place}");
+        let rel = rel_of(place);
         let Some(file) = ctx.model.by_rel(&rel) else {
             continue;
         };
@@ -217,7 +217,7 @@ fn measure(ctx: &Ctx, found: &mut Found, present: &mut usize, total: &mut usize)
         return;
     };
     *total += 1;
-    let rel = format!("crates/pepe/src/{place}");
+    let rel = rel_of(place);
     let Some(file) = ctx.model.by_rel(&rel) else {
         return;
     };

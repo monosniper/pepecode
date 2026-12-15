@@ -6,9 +6,7 @@
 
 use std::sync::Arc;
 
-use pepe_core::Snapshot;
-
-use crate::{lang::hints::docblock, paint};
+use crate::paint;
 
 /// Докблоки файла и их вид.
 #[derive(Debug, Default)]
@@ -25,27 +23,13 @@ pub(crate) struct Docs {
     pub(crate) laid: Option<(usize, u32, u32, u64)>,
 }
 
-/// Докблоки текста `text` с их разметкой.
-pub(crate) fn blocks(text: &Snapshot) -> Vec<paint::DocBlock> {
-    let lines: Vec<String> = (0..text.line_count())
-        .map(|index| text.line(index))
-        .collect();
-    let found = docblock::find(lines.iter());
-
-    (found.into_iter())
-        .map(|(head, last)| paint::DocBlock {
-            head,
-            last,
-            text: docblock::markdown(lines[head..=last].iter().map(String::as_str)),
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
     use pepe_core::{Buffer, Cursor, Editor, Motion};
+
+    use pepe_lib::lang::hints::docs::blocks;
 
     use super::*;
     use crate::app::App;

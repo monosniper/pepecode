@@ -15,13 +15,9 @@ use crate::chrome::popup::Popup;
 use crate::chrome::popup::modal::{self, BOTH, GO, REPLACE, SKIP};
 use crate::chrome::popup::msg::{PopupAnswer, PopupMsg};
 use crate::editor::texts::msg::{How, TextsMsg};
-use crate::files::file_moves::{check, plan, transfer_one};
-use crate::files::file_ops::msg::{
-    CollisionPolicy, FileOpResult, FileOpsAnswer, FileOpsMsg, Job, Step, Transfer, UndoOutcome,
-};
+use crate::files::file_ops::msg::{FileOpsAnswer, FileOpsMsg};
 use crate::files::file_ops::naming::{name, refusal, stem};
 use crate::files::file_ops::{Asked, FileOps};
-use crate::files::file_undo::{Record, about, mark, run};
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
 use crate::infra::util;
@@ -29,6 +25,12 @@ use crate::paint::Focus;
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
 use crate::text::{Phrase, Text, t};
+use pepe_lib::files::file_moves::{check, plan, transfer_one};
+use pepe_lib::files::file_undo::{Record, about, mark, run};
+use pepe_lib::files::{
+    file_moves::{CollisionPolicy, Job, Transfer},
+    file_undo::{FileOpResult, Step, UndoOutcome},
+};
 use pepe_ui::keys::Act;
 
 /// Потоки в трассе.

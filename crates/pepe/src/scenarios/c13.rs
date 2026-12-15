@@ -8,8 +8,8 @@ mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, fake::Replies, scenario};
     use crate::chrome::popup::msg::{MenuKey, PopupMsg};
     use crate::config::msg::ConfigMsg;
-    use crate::editor::texts::msg::Placement;
     use crate::lang::diag::msg::DiagMsg;
+    use pepe_lib::session::places::Placement;
 
     /// Поток проверок в трассе.
     const CHECKS: &str = "проверки";

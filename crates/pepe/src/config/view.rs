@@ -2,7 +2,8 @@
 
 use std::sync::Arc;
 
-use super::{Config, settings::Settings};
+use super::Config;
+use pepe_lib::config::settings::Settings;
 
 impl Config {
     /// Настройки, которые действуют.

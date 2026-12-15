@@ -31,10 +31,10 @@ use crate::editor::board::{
 use crate::editor::scroll::WheelInput;
 use crate::keymap::msg::Press;
 use crate::lang::{parse::msg::ParseMsg, syntax::Language};
-use crate::lsp::registry::{self, Install};
 use crate::paint::{self, Focus};
 use crate::platform::environment::{self, Kind, Requirement};
 use crate::text::{Phrase, Text, t};
+use pepe_lib::lsp::registry::{self, Install};
 
 impl Need {
     /// Вопрос в очередь; ответ - по очереди.

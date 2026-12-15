@@ -8,9 +8,9 @@ pub(crate) mod jump;
 pub(crate) mod keys;
 pub(crate) mod panes;
 pub(crate) mod pointer;
-pub(crate) mod scroll;
 pub(crate) mod tabs;
 pub(crate) mod texts;
 
 pub(crate) use panes::Panes;
+pub(crate) use pepe_lib::editor::scroll;
 pub(crate) use texts::Texts;

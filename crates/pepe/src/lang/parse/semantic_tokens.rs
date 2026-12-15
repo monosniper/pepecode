@@ -68,7 +68,7 @@ mod tests {
     /// Токены ответа `{"data": [...]}` на `semanticTokens/full`.
     fn tokens(data: &[u32]) -> Vec<SemanticToken> {
         let answer = json!({"resultId": "1", "data": data});
-        let parsed = crate::lsp::parse::<lsp_types::request::SemanticTokensFullRequest>(answer);
+        let parsed = pepe_lib::lsp::parse::<lsp_types::request::SemanticTokensFullRequest>(answer);
         match parsed.flatten() {
             Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
             other => panic!("не токены: {other:?}"),
