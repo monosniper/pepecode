@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::harness::{HEIGHT, Harness, LINE, WIDTH, both};
+use super::harness::{self, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
     exec::{
         Part,
@@ -28,9 +28,8 @@ fn lines() -> String {
 /// Первый нарисованный ряд текста `a.rs`.
 fn first(h: &Harness) -> (Rect, String) {
     let area = h.text_area("a.rs");
-    let drawn = h.exec.drawn(&area).next().expect("область не нарисована");
 
-    drawn.first().expect("пустой экран").clone()
+    h.rows(&area).first().expect("пустой экран").clone()
 }
 
 fn top(h: &Harness) -> f64 {
@@ -142,13 +141,16 @@ fn menu_at_the_caret(h: &mut Harness) {
 
 /// Нарисованное меню; строка курсора - прямо над ним.
 fn menu_by_its_line(h: &Harness) -> Rect {
-    let menu = h.exec.drawn(&MENU).next().expect("меню нет")[0].0;
+    let menu = h.rows(&MENU).first().expect("меню нет").0;
     let area = h.text_area("a.rs");
-    let mut rows = h.exec.drawn(&area).next().unwrap().iter();
-    let (line, _) = rows.find(|(_, text)| text == "x11").expect("строки нет");
+    let rows = h.rows(&area);
+    let (line, _) = rows
+        .iter()
+        .find(|(_, text)| text == "x11")
+        .expect("строки нет");
     assert!((menu.y - line.y - LINE).abs() < 1e-6, "{menu:?} {line:?}");
 
-    menu
+    crate::exec::place_of(&h.exec, &MENU).unwrap()
 }
 
 #[test]
@@ -263,7 +265,7 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         h.exec.send(SearchMsg::Peek(h.path("a.rs")));
         h.settle();
         assert_eq!(rows(h, "a.rs"), 2, "перенос по предпросмотру");
-        let drawn: Vec<_> = h.exec.drawn(&area).cloned().collect();
+        let drawn: Vec<_> = h.exec.drawn(&area).map(harness::lines).collect();
         assert_eq!(drawn.len(), 2);
         assert!(drawn.iter().all(|list| !list.is_empty()));
         assert_ne!(drawn[0][0].0, drawn[1][0].0);

@@ -3,6 +3,7 @@
 mod journal;
 pub mod msg;
 mod open;
+mod paint;
 pub mod view;
 
 use std::{
@@ -13,11 +14,12 @@ use std::{
 
 use pepe_core::{Command, Motion};
 use pepe_lib::infra::util::moved;
+use pepe_ui::draw::{Display, Look};
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Display, Due, Event, Family, KeyRef, Part, Seen, Tracked, feeds,
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
         input::{Act, Button, Cursor, Input, Source, Under},
         view::{Area, AreaId, AreaRef, Origin, Place, PlaceId, Point, Project, Rect, Standing},
         work::{Answer, Lane, Query, Slot},
@@ -28,7 +30,7 @@ use crate::{
     popup::msg::PopupMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
-use open::{Again, Follow, Open};
+use open::{Again, Follow, Grid, Open};
 use view::{Caret, Journal, Text, Viewport};
 
 const SCROLL_DEADLINE: &str = "прокрутка и полоса";
@@ -89,10 +91,10 @@ impl Texts {
 
     /// Видимых ячеек и целых рядов в области текста.
     fn size(path: &Path, cx: &Cx<Self>) -> Option<(f64, f64)> {
-        let (place, fonts) = (Self::place(path, cx)?, cx.fonts());
-        let rows = (place.height / fonts.line).floor();
+        let (place, grid) = (Self::place(path, cx)?, Grid::of(&cx.seen()));
+        let rows = (place.height / grid.line).floor();
 
-        Some((place.width / fonts.cell, rows.max(1.0)))
+        Some((place.width / grid.cell, rows.max(1.0)))
     }
 
     /// Текст по своему месту; места нет - стоит.
@@ -362,7 +364,7 @@ impl Component for Texts {
             return;
         };
         let locate = |open: &Open, at: Point, cx: &Cx<Self>| {
-            Some(open.locate(at, Self::place(path, cx)?, cx.now, cx.fonts()))
+            Some(open.locate(at, Self::place(path, cx)?, cx.now, &cx.seen()))
         };
         match input {
             Input::Text(text) => self.run(path, Command::Type(text), Follow::Reveal, cx),
@@ -411,8 +413,9 @@ impl Component for Texts {
                 let Some((columns, _)) = Self::size(path, cx) else {
                     return;
                 };
+                let grid = Grid::of(&cx.seen());
                 if let Some(open) = self.open.get_mut(path, cx) {
-                    open.wheel((delta, phase), columns, cx.fonts(), cx.now);
+                    open.wheel((delta, phase), columns, grid, cx.now);
                 }
                 self.stop(Some(path), cx);
             }
@@ -429,23 +432,31 @@ impl Component for Texts {
         }
     }
 
-    fn paint(&self, area: &AreaId, rect: Rect, now: Instant, seen: &Seen, out: &mut Display) {
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        now: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
         let AreaId::Text(path) = area else {
             return;
         };
         if let Some(open) = self.open.get(path) {
-            out.extend(open.paint(rect, now, seen.fonts()));
+            open.paint(rect, now, look, seen, out);
         }
     }
 
     /// Доезды и угасание полос; едущий раньше ждущего.
-    fn next_deadline(&self, now: Instant) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
         let dues = self.open.iter().filter_map(|(_, open)| open.due(now));
-        let (at, frames) = dues.min_by_key(|&(at, frames)| (!frames, at))?;
+        let (at, moves) = dues.min_by_key(|&(at, moves)| (!moves, at))?;
 
         Some(Due {
             at,
-            frames,
+            frames: if moves { Frames::Until } else { Frames::No },
             why: SCROLL_DEADLINE,
         })
     }

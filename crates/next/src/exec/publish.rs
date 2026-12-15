@@ -136,7 +136,7 @@ impl Exec {
     }
 
     fn stack_view(&mut self) -> (StackView, Vec<AreaRef>) {
-        let fonts = self.world.fonts();
+        let fonts = &self.fonts;
         let seen = super::Seen {
             published: &self.published,
             fonts,

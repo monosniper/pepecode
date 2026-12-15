@@ -95,15 +95,16 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
     let (row, column) = view.find(at)?;
-    let fonts = seen.fonts();
+    let look = seen.look();
+    let (cell, line) = (f64::from(seen.fonts().cell(look.scale)), look.line() as f64);
     let down = row as f64 + 1.0 - view.top.fract();
     let point = Point {
-        x: place.rect.x + (column as f64 - view.left) * fonts.cell,
-        y: place.rect.y + down * fonts.line,
+        x: place.rect.x + (column as f64 - view.left) * cell,
+        y: place.rect.y + down * line,
     };
     let slide = Slide {
-        across: view.across.map(|glide| glide.against(fonts.cell)),
-        down: view.glide.map(|glide| glide.against(fonts.line)),
+        across: view.across.map(|glide| glide.against(cell)),
+        down: view.glide.map(|glide| glide.against(line)),
     };
 
     Some((point, slide))

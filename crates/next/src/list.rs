@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use pepe_core::Snapshot;
 
+pub(crate) use crate::config::view::Style;
 use crate::{
     exec::{
         Msg, Seen,
@@ -73,6 +74,7 @@ macro_rules! families {
             Place: place = crate::exec::view::Place;
             Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
+            Style: style = crate::config::view::Style;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Text: text = crate::texts::view::Text;

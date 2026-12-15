@@ -16,14 +16,15 @@ fn lines() -> String {
 
 /// Нарисованный верх текста `name`, в рядах.
 fn drawn(h: &Harness, name: &str) -> f64 {
-    let frame = h.exec.drawn(&h.text_area(name)).next();
-    let (place, text) = &frame.expect("область не нарисована")[0];
+    let rows = h.rows(&h.text_area(name));
+    let (place, text) = rows.first().expect("область не нарисована");
 
     text.parse::<f64>().expect("номер ряда") + (LINE - place.y) / LINE
 }
 
+/// С точностью до точки экрана.
 fn near(one: f64, other: f64) {
-    assert!((one - other).abs() < 1e-6, "{one} {other}");
+    assert!((one - other).abs() < 1.0 / LINE, "{one} {other}");
 }
 
 fn over(h: &Harness, name: &str) -> Point {
@@ -163,7 +164,7 @@ fn typing_stops_the_glide_and_shows_the_caret_at_once() {
         h.wheel(over(h, "a.rs"), 10.0);
         h.wait(16);
         h.key("x");
-        let place = h.exec.drawn(&h.text_area("a.rs")).next().unwrap()[0].clone();
+        let place = h.rows(&h.text_area("a.rs"))[0].clone();
         assert_eq!((place.0.y, place.1.as_str()), (LINE, "x0"));
         h.wait(1000);
         near(view(h, "a.rs").0, 0.0);

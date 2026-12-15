@@ -3,7 +3,7 @@
 
 use crate::paint::{
     Face, Painter, Rect,
-    kit::{Canvas, Ghost, Icon, Role, Size, Target, blend},
+    kit::{Canvas, Ghost, Icon, Role, Size, Target},
 };
 
 /// Высота заголовка (`size-titlebar`).
@@ -119,15 +119,8 @@ impl Painter {
         if project.1 > project.0 {
             let left = project.0 + PAD * scale;
             if let Some((_, pixels)) = &self.favicon_scaled {
-                let (x, top) = (left as usize, height.saturating_sub(side) / 2);
-                for (y, source) in pixels.chunks_exact(side).enumerate() {
-                    let row = canvas.row(top + y);
-                    for (column, &pixel) in source.iter().enumerate() {
-                        if let Some(target) = row.get_mut(x + column) {
-                            *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
-                        }
-                    }
-                }
+                let at = (left as usize, height.saturating_sub(side) / 2);
+                canvas.stamp((pixels, side), at);
             }
             let at = (
                 left + (ICON + GAP) * scale,

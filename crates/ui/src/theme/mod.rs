@@ -159,77 +159,77 @@ pub struct Theme {
     /// Рама окна: заголовок, дерево, вкладки, статус (`bg-frame`).
     pub chrome: u32,
     /// Поля ввода, код в подсказке (`bg-inset`).
-    pub(crate) inset: u32,
+    pub inset: u32,
     /// Всплывающие окошки и меню (`bg-raised`).
-    pub(crate) raised: u32,
+    pub raised: u32,
     pub text: u32,
     /// Вторичный текст: строка статуса, неактивные вкладки (`ink-muted`).
-    pub(crate) muted: u32,
+    pub muted: u32,
     /// Третичный текст: номера строк, сочетания, значки (`ink-faint`).
     pub dim: u32,
-    pub(crate) disabled: u32,
+    pub disabled: u32,
     /// Разделители (`line-hair`).
-    pub(crate) hair: u32,
+    pub hair: u32,
     /// Кольцо окошек (`line-strong`).
-    pub(crate) strong: u32,
+    pub strong: u32,
     /// Рамка полей и кнопок (`line-control`).
-    pub(crate) control: u32,
+    pub control: u32,
     /// Подложка под указателем (`fill-hover`).
-    pub(crate) hover: u32,
+    pub hover: u32,
     /// Нажатое и выбранное в переключателе, кнопка под указателем (`fill-active`).
-    pub(crate) active: u32,
+    pub active: u32,
     /// Выбранная строка без фокуса, строка показанного файла (`fill-selected`).
-    pub(crate) shown: u32,
+    pub shown: u32,
     /// Фон строки курсора (`line-current`).
-    pub(crate) current: u32,
+    pub current: u32,
     pub cursor: u32,
     /// Номер строки курсора, позиция в статусе (`snout-ink`).
-    pub(crate) accent: u32,
+    pub accent: u32,
     /// Выделение текста (`snout-selection`).
-    pub(crate) selection: u32,
+    pub selection: u32,
     /// Выбранная строка списка в фокусе (`snout-row`).
-    pub(crate) picked: u32,
+    pub picked: u32,
     /// Основная кнопка, под указателем и текст на ней.
-    pub(crate) primary: u32,
-    pub(crate) primary_hover: u32,
-    pub(crate) on_primary: u32,
+    pub primary: u32,
+    pub primary_hover: u32,
+    pub on_primary: u32,
     /// Ползунок полосы прокрутки и он же под указателем.
-    pub(crate) thumb: u32,
-    pub(crate) thumb_hover: u32,
+    pub thumb: u32,
+    pub thumb_hover: u32,
     /// Вхождения поиска и текущее вхождение.
-    pub(crate) found: u32,
-    pub(crate) found_current: u32,
+    pub found: u32,
+    pub found_current: u32,
     /// Добавленные строки и слова, удалённые строки и слова в просмотре ветки.
-    pub(crate) changed: u32,
-    pub(crate) changed_word: u32,
-    pub(crate) removed: u32,
-    pub(crate) removed_word: u32,
+    pub changed: u32,
+    pub changed_word: u32,
+    pub removed: u32,
+    pub removed_word: u32,
     /// Ошибки, предупреждения, успех, сведения и их подложки.
-    pub(crate) error: u32,
-    pub(crate) error_tint: u32,
-    pub(crate) warning: u32,
-    pub(crate) warning_tint: u32,
-    pub(crate) success: u32,
-    pub(crate) info: u32,
-    pub(crate) info_tint: u32,
+    pub error: u32,
+    pub error_tint: u32,
+    pub warning: u32,
+    pub warning_tint: u32,
+    pub success: u32,
+    pub info: u32,
+    pub info_tint: u32,
     /// Подложка колонки авторов у самого свежего и самого старого коммита файла: между ними
     /// цвет идёт по давности правки.
-    pub(crate) blame_new: u32,
-    pub(crate) blame_old: u32,
+    pub blame_new: u32,
+    pub blame_old: u32,
     /// Состояния файла в git.
-    pub(crate) added: u32,
-    pub(crate) modified: u32,
-    pub(crate) deleted: u32,
-    pub(crate) untracked: u32,
-    pub(crate) conflict: u32,
+    pub added: u32,
+    pub modified: u32,
+    pub deleted: u32,
+    pub untracked: u32,
+    pub conflict: u32,
     /// Имя вкладки файла не из проекта: вне каталога проекта или в чужой библиотеке.
-    pub(crate) foreign: u32,
+    pub foreign: u32,
     /// Значки типов файлов, в порядке `FileKind`: оттенки темы, приглушённые к `dim`.
-    pub(crate) files: [u32; FILE_KINDS.len()],
+    pub files: [u32; FILE_KINDS.len()],
     /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
     pub syntax: [u32; SCOPES.len()],
     /// Начертания видов подсветки, в том же порядке.
-    pub(crate) slant: [u8; SCOPES.len()],
+    pub slant: [u8; SCOPES.len()],
 }
 
 impl Theme {

@@ -8,14 +8,14 @@ use cosmic_text::{
 };
 use pepe_core::cells;
 
-use super::{Face, FontBase, LaidOutLines, PARAGRAPH_BREAKS, Painter, TAB_WIDTH, kit};
+use super::{Face, FontBase, LaidOutLines, PARAGRAPH_BREAKS, Painter, TAB_WIDTH, code_zoom, kit};
 use crate::{
     syntax::Span,
     theme::{BOLD, ITALIC, ROMAN, Theme},
 };
 use kit::{Canvas, blend};
 
-pub(super) fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> LaidOutLines {
+pub(crate) fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> LaidOutLines {
     shape_with(fonts, text, scale, Face::Code)
 }
 
@@ -39,17 +39,27 @@ fn unbroken(text: &str) -> Cow<'_, str> {
 }
 
 /// Раскладывает строку начертанием `face`.
-pub(super) fn shape_with(
+pub(crate) fn shape_with(
     fonts: &mut FontSystem,
     text: &str,
     scale: f32,
     face: Face,
 ) -> LaidOutLines {
+    shape_at(fonts, text, face, (scale, code_zoom::get()))
+}
+
+/// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`.
+pub(crate) fn shape_at(
+    fonts: &mut FontSystem,
+    text: &str,
+    face: Face,
+    (scale, code): (f32, f32),
+) -> LaidOutLines {
     let (family, size, _, weight) = face.spec();
     let font = Font {
         family,
-        size: size * scale * face.zoom(),
-        line: face.line(scale) as f32,
+        size: size * scale * face.zoom(code),
+        line: face.line_at(scale, code) as f32,
         weight,
     };
 
@@ -68,7 +78,7 @@ pub(crate) struct Font {
 /// Раскладывает строку шрифтом `font`. Onest - полным шейпингом (у вариативного шрифта Basic
 /// берёт ширины исходного начертания, без веса), моноширинные - простым и по сетке ячеек
 /// (`grid`).
-pub(super) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLines {
+pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLines {
     let text = unbroken(text);
     let attrs = Attrs::new()
         .family(Family::Name(font.family))
@@ -228,6 +238,18 @@ fn place_run(
     }
 }
 
+/// Добавляет шрифты системы `system` запасными, кроме одноимённых встроенным.
+pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontBase) {
+    let db = fonts.db_mut();
+    for face in system.faces() {
+        let own = (face.families.iter())
+            .any(|(name, _)| matches!(name.as_str(), "JetBrains Mono" | "Onest"));
+        if !own {
+            db.push_face_info(face.clone());
+        }
+    }
+}
+
 impl Painter {
     /// Пишет подпись `text` начертанием `face` от точки `at` (верх строки начертания) цветом
     /// `color` через кэш подписей; возвращает её ширину.
@@ -260,14 +282,7 @@ impl Painter {
     /// которых нет во встроенных шрифтах. Одноимённые встроенным не берутся: код и интерфейс
     /// остаются своими шрифтами. Разложенные строки и подписи раскладываются заново.
     pub fn system_fonts(&mut self, system: FontBase) {
-        let db = self.fonts.db_mut();
-        for face in system.faces() {
-            let own = (face.families.iter())
-                .any(|(name, _)| matches!(name.as_str(), "JetBrains Mono" | "Onest"));
-            if !own {
-                db.push_face_info(face.clone());
-            }
-        }
+        add_system(&mut self.fonts, &system);
         self.rows.clear();
         self.grid.peek.0.clear();
         self.grid.other.0.clear();
@@ -278,7 +293,7 @@ impl Painter {
 }
 
 /// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
-pub(super) fn draw(
+pub(crate) fn draw(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
     glyphs: &mut SwashCache,
@@ -295,7 +310,7 @@ pub(super) fn draw(
 /// начертаниями видов; глиф вне участков рисуется цветом `color`. Курсив наклоняет глиф, а
 /// полужирный берёт вес вариативного шрифта: ширина глифа моноширинного шрифта от этого не
 /// меняется, раскладка остаётся прежней.
-pub(super) fn draw_tinted(
+pub(crate) fn draw_tinted(
     canvas: &mut Canvas,
     fonts: &mut FontSystem,
     glyphs: &mut SwashCache,
@@ -315,7 +330,7 @@ pub(super) fn draw_tinted(
 }
 
 /// Рисует разложенную строку от точки одним цветом; `slant` - курсив или полужирный поверх.
-pub(super) fn draw_slanted(
+pub(crate) fn draw_slanted(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     laid: &LaidOutLines,
@@ -325,7 +340,7 @@ pub(super) fn draw_slanted(
     draw_glyphs(canvas, (fonts, glyphs), laid, at, (color, slant), None);
 }
 
-pub(super) fn draw_glyphs(
+pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
     laid: &LaidOutLines,

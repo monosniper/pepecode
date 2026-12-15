@@ -15,8 +15,8 @@ mod code_zoom;
 pub mod drawn;
 mod editor;
 mod files;
-mod glyphs;
-mod kit;
+pub(crate) mod glyphs;
+pub(crate) mod kit;
 mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
@@ -111,13 +111,13 @@ fn on_frame(theme: &Theme, alpha: u32) -> u32 {
 }
 
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
-fn size(pixels: f32, scale: f32) -> usize {
+pub(crate) fn size(pixels: f32, scale: f32) -> usize {
     ((pixels * scale).round() as usize).max(1)
 }
 
 /// Начертание текста по стилям шрифтов дизайн-системы.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Face {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Face {
     /// Код в редакторе и области, разложенные в его ячейках (`code`): кегль следует за
     /// размером кода.
     Code,
@@ -208,16 +208,19 @@ impl Face {
 
     /// Высота строки начертания в пикселях.
     pub(crate) fn line(self, scale: f32) -> usize {
-        size(self.spec().2, scale * self.zoom())
+        self.line_at(scale, code_zoom::get())
     }
 
-    /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - размер
-    /// кода к размеру шрифта интерфейса.
-    fn zoom(self) -> f32 {
+    /// Высота строки начертания в пикселях при размере кода `code`.
+    pub(crate) fn line_at(self, scale: f32, code: f32) -> usize {
+        size(self.spec().2, scale * self.zoom(code))
+    }
+
+    /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - `code`,
+    /// размер кода к размеру шрифта интерфейса.
+    fn zoom(self, code: f32) -> f32 {
         match self {
-            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => {
-                code_zoom::get()
-            }
+            Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => code,
             _ => 1.0,
         }
     }
@@ -344,28 +347,34 @@ type ShadowKey = ((u32, usize, u32), kit::Elevation, f32, bool);
 /// строки. По ширине символа из ключа поиск места под точкой сходится с разложенным.
 type LayoutKey = (usize, f32, usize, f32);
 
-struct LaidOutLines {
+#[derive(Clone)]
+pub(crate) struct LaidOutLines {
     glyphs: Vec<LayoutGlyph>,
     /// Расстояние от верха строки до базовой линии.
     baseline: f32,
-    width: f32,
+    pub(crate) width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
-    stops: Vec<f32>,
+    pub(crate) stops: Vec<f32>,
     /// Строка, шрифт и высота строки - для списка нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, &'static str, u16, f32),
+}
+
+/// Встроенные шрифты: JetBrains Mono и Onest.
+pub(crate) fn own_fonts() -> FontSystem {
+    let mut db = fontdb::Database::new();
+    db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
+    db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
+
+    FontSystem::new_with_locale_and_db("en-US".into(), db)
 }
 
 impl Painter {
     /// Отрисовщик со встроенными шрифтами (JetBrains Mono, Onest) и тёмной темой.
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
-        let mut db = fontdb::Database::new();
-        db.load_font_source(fontdb::Source::Binary(Arc::new(CODE_FONT)));
-        db.load_font_source(fontdb::Source::Binary(Arc::new(UI_FONT)));
-
         Self {
-            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
+            fonts: own_fonts(),
             glyphs: SwashCache::new(),
             rows: HashMap::new(),
             rows_for: (0, 0.0, 0, 0.0),

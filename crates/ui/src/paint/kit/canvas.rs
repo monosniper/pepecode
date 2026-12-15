@@ -1,7 +1,7 @@
 //! Холст кадра: область рисования, заливка, скругление, копирование, смешение цветов и волна.
 
 /// Прямоугольник кадра, в пикселях.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Area {
     pub left: usize,
     pub top: usize,
@@ -23,12 +23,12 @@ impl From<Area> for crate::paint::Rect {
 /// Область кадра, в которую рисуют: координаты отсчитываются от её левого верхнего угла,
 /// за её края рисунок не выходит.
 pub struct Canvas<'a> {
-    pub(in crate::paint) pixels: &'a mut [u32],
+    pub(crate) pixels: &'a mut [u32],
     /// Ширина кадра.
-    pub(in crate::paint) stride: usize,
-    pub(in crate::paint) area: Area,
+    pub(crate) stride: usize,
+    pub(crate) area: Area,
     /// Слой, в котором лежат оставленные в карте кадра места.
-    pub(in crate::paint) layer: super::Layer,
+    pub(crate) layer: super::Layer,
 }
 
 impl<'a> Canvas<'a> {
@@ -97,7 +97,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// Пиксели строки `y` области; ниже её края - пустой срез.
-    pub(in crate::paint) fn row(&mut self, y: usize) -> &mut [u32] {
+    pub(crate) fn row(&mut self, y: usize) -> &mut [u32] {
         if y >= self.area.height {
             return &mut [];
         }
@@ -107,7 +107,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// Весь холст от его левого верхнего угла.
-    pub(in crate::paint) fn whole(&self) -> crate::paint::Rect {
+    pub(crate) fn whole(&self) -> crate::paint::Rect {
         crate::paint::Rect {
             left: 0.0,
             top: 0,
@@ -118,7 +118,7 @@ impl<'a> Canvas<'a> {
 
     /// Прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом `fill` в
     /// рамке толщиной в пиксель цветом `border`.
-    pub(in crate::paint) fn framed(
+    pub(crate) fn framed(
         &mut self,
         (left, right): (f32, f32),
         top: i32,
@@ -132,7 +132,7 @@ impl<'a> Canvas<'a> {
 
     /// Скруглённый прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом
     /// `fill` в кольце толщиной `ring` цветом `edge`.
-    pub(in crate::paint) fn ringed(
+    pub(crate) fn ringed(
         &mut self,
         (left, right): (f32, f32),
         (top, height): (i32, usize),
@@ -148,7 +148,7 @@ impl<'a> Canvas<'a> {
 
     /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний
     /// угол встаёт в `left`, `top`; что не попало в область, отрезается.
-    pub(in crate::paint) fn blit(
+    pub(crate) fn blit(
         &mut self,
         (pixels, width): (&[u32], usize),
         rows: usize,
@@ -168,15 +168,63 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
-    pub(in crate::paint) fn fill(
+    /// Кладёт колонки от `left` до `right` полосы цвета `color` долей `alpha` из 255.
+    pub(crate) fn veil(
         &mut self,
-        left: f32,
-        right: f32,
-        top: i32,
-        height: usize,
+        (left, right): (usize, usize),
+        (top, height): (usize, usize),
         color: u32,
+        alpha: u32,
     ) {
+        for y in top..top + height {
+            if let Some(pixels) = self.row(y).get_mut(left..right) {
+                for pixel in pixels {
+                    *pixel = blend(*pixel, color, alpha);
+                }
+            }
+        }
+    }
+
+    /// Прямоугольник с полукруглыми концами сверху и снизу цвета `color` долей `alpha` из 255.
+    pub(crate) fn pill(
+        &mut self,
+        (left, right): (usize, usize),
+        (top, height): (usize, usize),
+        color: u32,
+        alpha: u32,
+    ) {
+        let bottom = top + height;
+        let radius = (right - left) as f32 / 2.0;
+        for y in top..bottom {
+            // Расстояние по вертикали от центра пикселя до центра скругления ближнего конца.
+            let depth = (y - top).min(bottom - 1 - y) as f32 + 0.5;
+            let rise = (radius - depth).max(0.0);
+            let Some(pixels) = self.row(y).get_mut(left..right) else {
+                continue;
+            };
+            for (x, pixel) in pixels.iter_mut().enumerate() {
+                let run = x as f32 + 0.5 - radius;
+                // Доля пикселя внутри скругления: край сглажен на ширину пикселя.
+                let cover = (radius + 0.5 - run.hypot(rise)).clamp(0.0, 1.0);
+                *pixel = blend(*pixel, color, (alpha * (cover * 256.0) as u32) >> 8);
+            }
+        }
+    }
+
+    /// Кладёт картинку 0xAARRGGBB шириной `width` левым верхним углом в (`left`, `top`).
+    pub(crate) fn stamp(&mut self, (pixels, width): (&[u32], usize), (left, top): (usize, usize)) {
+        for (y, source) in pixels.chunks_exact(width).enumerate() {
+            let row = self.row(top + y);
+            for (column, &pixel) in source.iter().enumerate() {
+                if let Some(target) = row.get_mut(left + column) {
+                    *target = blend(*target, pixel & 0xff_ffff, pixel >> 24);
+                }
+            }
+        }
+    }
+
+    /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
+    pub(crate) fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
         self.note((left.round(), right.round()), top, height, color);
         let column = |x: f32| (x.round().max(0.0) as usize).min(self.area.width);
         let columns = column(left)..column(right);
@@ -189,7 +237,7 @@ impl<'a> Canvas<'a> {
 
     /// Закрашивает прямоугольник со скруглёнными углами радиуса `radius`; край сглажен
     /// на ширину пикселя.
-    pub(in crate::paint) fn round(
+    pub(crate) fn round(
         &mut self,
         (left, right): (f32, f32),
         top: i32,
@@ -243,7 +291,7 @@ impl<'a> Canvas<'a> {
     /// Закрашивает цветом `color` квадрат со стороной `radius` от точки `center` в сторону
     /// `toward` (знаки по осям) вне круга радиуса `radius` с центром в ней: скруглённый угол
     /// снаружи и вогнутый угол изнутри; край сглажен на ширину пикселя.
-    pub(in crate::paint) fn fillet(
+    pub(crate) fn fillet(
         &mut self,
         (x, y): (f32, f32),
         radius: f32,
@@ -269,12 +317,12 @@ impl<'a> Canvas<'a> {
 }
 
 /// Скруглённый прямоугольник: левый и правый край, верх, высота, радиус.
-pub(in crate::paint) type Shape = ((f32, f32), i32, usize, f32);
+pub(crate) type Shape = ((f32, f32), i32, usize, f32);
 
 /// Маска тени: по строкам холста - куски с первым столбцом и долями затемнения от 0 до 255.
 /// Считается раз на место и вид окошка и накладывается каждый кадр.
 #[derive(Default)]
-pub(in crate::paint) struct ShadowMask {
+pub(crate) struct ShadowMask {
     pieces: Vec<(i32, i32, Vec<u8>)>,
 }
 
@@ -282,7 +330,7 @@ impl ShadowMask {
     /// Тени под скруглённым прямоугольником `shape`: у каждой сдвиг вниз, размытие в обе
     /// стороны края и непрозрачность у края. Под самим прямоугольником маска пуста: его
     /// закроет то, что отбрасывает тень.
-    pub(in crate::paint) fn new(shape: Shape, shadows: &[(f32, f32, u32)]) -> Self {
+    pub(crate) fn new(shape: Shape, shadows: &[(f32, f32, u32)]) -> Self {
         let ((left, right), top, height, radius) = shape;
         let bottom = top as f32 + height as f32;
         let own = RoundedRect::new((left, right), (top as f32, bottom), radius);
@@ -337,7 +385,7 @@ impl ShadowMask {
     }
 
     /// Накладывает маску на холст цветом `color`, сдвинув её на `(dx, dy)`.
-    pub(in crate::paint) fn apply(&self, canvas: &mut Canvas, color: u32, (dx, dy): (i32, i32)) {
+    pub(crate) fn apply(&self, canvas: &mut Canvas, color: u32, (dx, dy): (i32, i32)) {
         for (y, start, alphas) in &self.pieces {
             let (y, start) = (y + dy, start + dx);
             let Ok(row) = usize::try_from(y) else {
@@ -361,7 +409,7 @@ impl ShadowMask {
 impl Canvas<'_> {
     /// Дуга кольца с серединой `center`, радиусом `radius` (до середины черты) и толщиной
     /// `thick`: от доли оборота `from` (ноль - верх, по часовой) на долю `sweep`; край сглажен.
-    pub(in crate::paint) fn ring(
+    pub(crate) fn ring(
         &mut self,
         (x, y): (f32, f32),
         (radius, thick): (f32, f32),
@@ -395,7 +443,7 @@ impl Canvas<'_> {
 
     /// Затемняет всю область цветом `color` с непрозрачностью `alpha`, кроме скруглённого
     /// прямоугольника `hole`: его край сглажен.
-    pub(in crate::paint) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {
+    pub(crate) fn scrim(&mut self, (color, alpha): (u32, u32), hole: Option<Shape>) {
         let hole = hole.map(|((left, right), top, height, radius)| {
             RoundedRect::new(
                 (left, right),
