@@ -41,6 +41,8 @@ use crate::{
 };
 
 pub const LINE: f64 = 20.0;
+/// Высота середины заголовка: в ней его кнопки.
+pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
@@ -332,7 +334,7 @@ pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
 
     Point {
         x: place.x + left + (cell as f64 + 0.25) * width,
-        y: place.y + (row as f64 + 0.5) * LINE,
+        y: place.y + (row as f64 + 0.5) * seen.look().line() as f64,
     }
 }
 
@@ -631,6 +633,11 @@ impl Harness {
         self.exec.key(stroke, typed.then_some(rest));
     }
 
+    /// Верх области текста `name`.
+    pub fn top(&self, name: &str) -> f64 {
+        crate::exec::place_of(&self.exec, &self.text_area(name)).map_or(0.0, |place| place.y)
+    }
+
     /// Точка области: ряд и ячейка.
     pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
         spot(&self.exec, area, row, cell)
@@ -682,14 +689,14 @@ impl Harness {
         self.press(
             Point {
                 x: WIDTH - 5.0,
-                y: 5.0,
+                y: HEAD,
             },
             Button::Left,
         );
     }
 
     pub fn menu_button(&mut self) {
-        self.press(Point { x: 5.0, y: 5.0 }, Button::Left);
+        self.press(Point { x: 5.0, y: HEAD }, Button::Left);
     }
 
     pub fn pass(&mut self, time: Duration) {

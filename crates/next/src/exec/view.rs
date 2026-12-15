@@ -64,6 +64,15 @@ impl Rect {
     }
 }
 
+impl From<pepe_ui::draw::Area> for Rect {
+    fn from(area: pepe_ui::draw::Area) -> Self {
+        let [x, y, width, height] =
+            [area.left, area.top, area.width, area.height].map(|side| side as f64);
+
+        Rect::new(x, y, width, height)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AreaRef {
     pub part: Part,
@@ -114,6 +123,8 @@ pub enum AreaKind {
         passes: bool,
     },
     Tip,
+    /// Рисуется поверх обычных областей и под остальными, ввода не берёт: рама.
+    Cover,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

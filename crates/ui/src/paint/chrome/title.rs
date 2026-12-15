@@ -34,7 +34,7 @@ pub enum Button {
 
 const WINDOW: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
-pub(crate) fn title_height(scale: f32) -> usize {
+pub fn title_height(scale: f32) -> usize {
     crate::paint::size(HEIGHT, scale)
 }
 
@@ -47,13 +47,45 @@ pub struct Heading<'a> {
     pub checkout: bool,
 }
 
-impl Painter {
-    /// Левый и правый край кнопок проекта и ветки; у отсутствующей кнопки края совпадают.
-    fn heading_places(&mut self, scale: f32, heading: Heading) -> [(f32, f32); 2] {
+/// Места кнопок заголовка.
+pub struct Title;
+
+impl Title {
+    /// Сторона значка приложения и промежуток между частями кнопки.
+    pub const ICON: f32 = ICON;
+    pub const GAP: f32 = GAP;
+    pub const PAD: f32 = PAD;
+    pub const WINDOW: [Button; 3] = WINDOW;
+
+    /// Верх и высота кнопок проекта и ветки в заголовке высотой `height`.
+    pub fn button(height: usize, scale: f32) -> (i32, usize) {
+        let button = crate::paint::size(BUTTON, scale);
+
+        ((height as i32 - button as i32) / 2, button)
+    }
+
+    /// Верх и сторона круглых кнопок окна.
+    pub fn round(height: usize, scale: f32) -> (i32, usize) {
+        let round = crate::paint::size(ROUND, scale);
+
+        ((height as i32 - round as i32) / 2, round)
+    }
+
+    /// Середина кнопки окна номер `index` в заголовке шириной `width`.
+    pub fn center(index: usize, width: usize, scale: f32) -> f32 {
+        window_center(index, width, scale)
+    }
+
+    /// Левый и правый край кнопок проекта и ветки, у отсутствующей они совпадают; `measure` - ширина текста начертанием.
+    pub fn places(
+        measure: &mut dyn FnMut(Face, &str) -> f32,
+        scale: f32,
+        heading: Heading,
+    ) -> [(f32, f32); 2] {
         let project = match heading.project {
             "" => 0.0,
             name => {
-                let name = self.measure(Face::Strong, name, scale);
+                let name = measure(Face::Strong, name);
                 let chevron = Size::S16.width(scale);
                 (2.0 * PAD + ICON + 2.0 * GAP) * scale + name + chevron
             }
@@ -61,7 +93,7 @@ impl Painter {
         let branch = match heading.branch {
             "" => 0.0,
             name => {
-                let name = self.measure(Face::Body, name, scale);
+                let name = measure(Face::Body, name);
                 let signs = Size::S16.width(scale) + Size::S16.width(scale);
                 (2.0 * PAD + 2.0 * GAP) * scale + name + signs
             }
@@ -70,6 +102,16 @@ impl Painter {
         let second = left + project + GAP * scale;
 
         [(left, left + project), (second, second + branch)]
+    }
+}
+
+impl Painter {
+    fn heading_places(&mut self, scale: f32, heading: Heading) -> [(f32, f32); 2] {
+        Title::places(
+            &mut |face, text| self.measure(face, text, scale),
+            scale,
+            heading,
+        )
     }
 
     /// Левый край кнопки ветки: под ней встаёт окошко веток.
@@ -94,8 +136,7 @@ impl Painter {
             self.favicon_scaled = Some((side, crate::picture::shrink(picture, (side, side))));
         }
         let [project, branch] = self.heading_places(scale, heading);
-        let button = crate::paint::size(BUTTON, scale);
-        let button_top = (height as i32 - button as i32) / 2;
+        let (button_top, button) = Title::button(height, scale);
         for (place, kind) in [(project, Button::Project), (branch, Button::Branch)] {
             if place.1 > place.0 {
                 let ghost = Ghost {
@@ -160,8 +201,7 @@ impl Painter {
                 theme.muted,
             );
         }
-        let round = crate::paint::size(ROUND, scale);
-        let round_top = (height as i32 - round as i32) / 2;
+        let (round_top, round) = Title::round(height, scale);
         for (index, button) in WINDOW.into_iter().enumerate() {
             let center = window_center(index, width, scale);
             let alpha = match hovered == Some(button) {

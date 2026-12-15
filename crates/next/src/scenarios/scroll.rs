@@ -19,7 +19,7 @@ fn drawn(h: &Harness, name: &str) -> f64 {
     let rows = h.rows(&h.text_area(name));
     let (place, text) = rows.first().expect("область не нарисована");
 
-    text.parse::<f64>().expect("номер ряда") + (LINE - place.y) / LINE
+    text.parse::<f64>().expect("номер ряда") + (h.top(name) - place.y) / LINE
 }
 
 /// С точностью до точки экрана.
@@ -165,7 +165,7 @@ fn typing_stops_the_glide_and_shows_the_caret_at_once() {
         h.wait(16);
         h.key("x");
         let place = h.rows(&h.text_area("a.rs"))[0].clone();
-        assert_eq!((place.0.y, place.1.as_str()), (LINE, "x0"));
+        assert_eq!((place.0.y, place.1.as_str()), (h.top("a.rs"), "x0"));
         h.wait(1000);
         near(view(h, "a.rs").0, 0.0);
     });
