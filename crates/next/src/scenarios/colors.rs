@@ -88,10 +88,10 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert_eq!((spans(h, "a.rs", 2), spans(h, "a.rs", 4)), (one, other));
         assert!(spans(h, "a.rs", 0).is_empty());
-        // Набранное посреди строки цвета не берёт, остаток строки едет с текстом.
-        h.key("Down");
+        // Набранное цвета не берёт, остаток строки едет с текстом.
         h.key("x");
-        assert!(spans(h, "a.rs", 1).concat().starts_with("fn"));
+        assert!(h.text("a.rs").starts_with("\nxfn a"));
+        assert_eq!(spans(h, "a.rs", 1)[0], "fn");
         let done = run(h, parses);
         h.finish(done);
         // Ответ о прежней ревизии догоняет нынешнюю.
