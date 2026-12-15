@@ -31,6 +31,7 @@
 
 # 3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs
+ if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
 -self.blinks = Some(cx.now);
 +self.blinks = self.blinks.or(Some(cx.now));
 
@@ -58,20 +59,6 @@
 @ texts/view.rs
 -let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
 +let own = seen.ids::<Decor>().filter(|(part, of)| of == path && *part == Part::Texts);
-
-# 3a.13 шрифты системы пришли, разложенное прежнее
-@ ../../ui/src/draw/fonts.rs
--inner.lines.clear();
-
-# 3a.14 чистка кэша забывает строки прошлого кадра
-@ ../../ui/src/draw/fonts.rs
--lines.retain(|_, (_, used)| *used >= last);
-+lines.retain(|_, (_, used)| *used > last);
-
-# 3a.15 кэш строк не чистится
-@ ../../ui/src/draw/fonts.rs
--if count > LINES {
-+if count > LINES * 1000 {
 
 # 3a.16 рама берёт ввод
 @ exec/input.rs
@@ -159,3 +146,13 @@
 @ layout/title.rs
 -within(center - half, center + half, round).then_some(button)
 +within(center - 3.0 * half, center + half, round).then_some(button)
+
+# 3a.33 мигание начинает прокрутка любого текста
+@ texts/mod.rs
+-if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
++if typed(&cx.seen()).is_some() || path.is_absolute() {
+
+# 3a.34 фокус окна мигания не начинает
+@ texts/mod.rs
+-KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
++KeyRef::Shown(()) | KeyRef::Window(()) => {}
