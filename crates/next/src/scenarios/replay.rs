@@ -4,15 +4,15 @@
 
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
-use pepe_lib::config::settings;
+use pepe_lib::{config::settings, lsp::registry};
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
     What::{self, At, Field, Job, Shot, Step as Till},
 };
-use pepe_ui::paint::{FontBase, Status, drawn};
+use pepe_ui::paint::{FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::Harness;
+use super::harness::{Harness, Recorded};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
@@ -24,7 +24,6 @@ use crate::{
     },
     panes::view::{Shown, text_area},
     popup::view::Dialog,
-    status::view::STATUS,
     texts::view::{Caret, Text},
 };
 
@@ -40,7 +39,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("окошко"), "П6", "окошки - упрощённые"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
-    (ALL, Field("работа"), "П9", "окружение не проверяется"),
     (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
     (ALL, Field("масштаб"), "П11", "размер кода не меняется"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
@@ -80,9 +78,9 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (
         "подсказка-сервера",
-        Till("начало"),
-        "П10",
-        "ответов сервера из записи нет",
+        Till("клавиша End"),
+        "П4",
+        "клавиши нет",
     ),
     ("поиск-файла", Till("начало"), "П14", "поиска файла нет"),
     ("текст-правка", Till("клавиша End"), "П4", "клавиши нет"),
@@ -130,19 +128,13 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие места вокруг текста: панель файлов, вкладки, знак проверки окружения с левого края
-/// `sign` строки статуса.
-fn around(text: Rect, sign: f64, window: WindowView) -> [Wait; 3] {
+/// Чужие места вокруг текста: панель файлов, вкладки.
+fn around(text: Rect, window: WindowView) -> [Wait; 2] {
     let head = 38.0 * window.scale;
     let below = text.y + text.height;
     let places = [
         ((0.0, head, text.x, below), "П8", "панели файлов нет"),
         ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
-        (
-            (sign, below, sign + 90.0 * window.scale, window.height),
-            "П9",
-            "окружение не проверяется",
-        ),
     ];
 
     places.map(|((left, top, right, bottom), task, reason)| Wait {
@@ -218,6 +210,10 @@ struct Player {
     harness: Harness,
     /// Взятые работы: ждут шага `работа`.
     jobs: Vec<Taken>,
+    /// Программы машины названы в записи.
+    surveyed: bool,
+    /// Корень проекта, как он пишется в JSON.
+    address: String,
     /// Точка указателя; `None` - в окне его ещё не было.
     at: Option<(f64, f64)>,
     size: (usize, usize),
@@ -243,7 +239,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.text(), player.sign(), player.window()));
+        waits.extend(around(player.text(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -265,11 +261,8 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        let none = !record.git
-            && record.programs.is_none()
-            && record.clipboard.is_none()
-            && record.servers.is_empty();
-        assert!(none, "git, программ, буфера и ответов серверов нет");
+        let none = !record.git && record.clipboard.is_none();
+        assert!(none, "git и буфера нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
@@ -284,7 +277,24 @@ impl Player {
             maximized: false,
             focused: true,
         };
+        let address = serde_json::to_string(&root.display().to_string()).expect("строка");
+        let address = address.trim_matches('"').to_owned();
+        let placed = |said: &str| said.replace("<проект>", &address);
         let mut harness = Harness::of(root, window, false);
+        let servers = record.servers.iter().map(|server| {
+            let module = registry::module(&server.language).expect("модуль языка");
+            let replies = server.replies.iter().map(|(method, said)| {
+                let said = serde_json::from_str(&placed(said)).expect("ответ сервера - JSON");
+
+                (method.clone(), said)
+            });
+
+            (module, replies.collect())
+        });
+        harness.record(Recorded {
+            programs: record.programs.clone().unwrap_or_default(),
+            servers: servers.collect(),
+        });
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
@@ -294,19 +304,43 @@ impl Player {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         harness.exec.system_fonts(&fonts);
-        for line in record.session.lines() {
-            match line.split_once(" <проект>/") {
-                Some(("tab" | "shown", name)) => harness.open(name, false),
-                _ => panic!("строки сеанса `{line}` исполнить нечем"),
-            }
-        }
-
-        Player {
+        let mut player = Player {
             harness,
             jobs: Vec::new(),
+            surveyed: record.programs.is_some(),
+            address,
             at: None,
             size: (record.width as usize, record.height as usize),
+        };
+        player.take();
+        player.open(&record.session);
+        player.work();
+        player.harness.release();
+        player.take();
+        player.work();
+
+        player
+    }
+
+    /// Файлы прошлого сеанса.
+    fn open(&mut self, session: &str) {
+        for line in session.lines() {
+            match line.split_once(" <проект>/") {
+                Some(("tab" | "shown", name)) => self.harness.ask_open(name, false),
+                _ => panic!("строки сеанса `{line}` исполнить нечем"),
+            }
+            self.take();
+            self.work();
         }
+    }
+
+    /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается, как у
+    /// main.
+    fn take(&mut self) {
+        let taken = self.harness.exec.take_works().into_iter();
+        let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
+
+        self.jobs.extend(taken.filter(|work| !idle(work)));
     }
 
     /// Место показанного текста.
@@ -315,15 +349,6 @@ impl Player {
         let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
 
         place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
-    }
-
-    /// Левый край знака работы: за путём.
-    fn sign(&self) -> f64 {
-        let mut line = self.harness.exec.drawn(&STATUS);
-        let texts = line.next().expect("строка статуса").texts();
-        let gap = Status::GAP * self.window().scale as f32;
-
-        f64::from(texts[0].left + texts[0].width + gap)
     }
 
     fn window(&self) -> WindowView {
@@ -429,16 +454,19 @@ impl Player {
             }
             Step::Close => h.exec.close_requested(),
             Step::Fall(name) => h.exec.fell(part(name)),
-            Step::Hold(_)
-            | Step::Release { .. }
-            | Step::Work(Some(_))
-            | Step::Lost(_)
-            | Step::Replies
-            | Step::Said(_) => panic!("шаг исполнить нечем: {step:?}"),
+            Step::Replies => _ = h.release(),
+            Step::Said(said) => {
+                let said = said.replace("<проект>", &self.address);
+                let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
+                h.said(&said);
+                while h.exec.arrive() {}
+            }
+            Step::Hold(_) | Step::Release { .. } | Step::Work(Some(_)) | Step::Lost(_) => {
+                panic!("шаг исполнить нечем: {step:?}")
+            }
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
-        let taken = self.harness.exec.take_works();
-        self.jobs.extend(taken);
+        self.take();
     }
 
     /// Слежка за диском сообщила о переменах.
@@ -457,7 +485,7 @@ impl Player {
                 self.harness.exec.done(done);
             }
             let arrived = self.harness.exec.arrive();
-            self.jobs.extend(self.harness.exec.take_works());
+            self.take();
             if idle && !arrived && self.jobs.is_empty() {
                 return;
             }

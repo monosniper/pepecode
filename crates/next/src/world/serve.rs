@@ -35,13 +35,15 @@ struct Doc {
     revision: u64,
 }
 
+/// Вопрос без ответа: метод и место ответа.
+type Asked = (&'static str, Later<Result<Value, String>>);
+
 /// Разговор с процессом.
 struct Talk {
     /// Сообщения серверу: поток ввода пишет их по порядку после приветствия.
     letters: Sender<Value>,
     docs: HashMap<PathBuf, Doc>,
-    /// Вопросы без ответа: метод и место ответа.
-    asked: HashMap<u64, (&'static str, Later<Result<Value, String>>)>,
+    asked: HashMap<u64, Asked>,
     number: u64,
     /// `None` - процесс ещё не запущен.
     process: Option<Child>,

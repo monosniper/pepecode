@@ -1,0 +1,385 @@
+# 9.01 правка обгоняет вопрос о месте: текст не досылается
+@ servers/questions.rs
+-            process.send(&question.path, (text, language), cx);
++            let _ = language;
+
+# 9.02 паузы набора нет
+@ servers/mod.rs
+-            self.due.insert(path.clone(), cx.now + TYPING);
++            self.settle(path, cx);
+
+# 9.03 ответ до перечитывания из кэша: правка ничего не сменила
+@ servers/mod.rs
+-                (note, Touch::File(path.clone()), false)
++                (note, Touch::Nothing, false)
+
+# 9.04 второй didOpen
+@ servers/mod.rs
+-        let known = self.docs.get(path).map(|sent| sent.revision);
++        let known = self.docs.get(path).map(|it| it.revision).filter(|it| *it == revision);
+
+# 9.05 сервер, умерший сразу, поднимается без конца
+@ servers/mod.rs
+-/// Сервер, проживший меньше, падает при запуске: сам он не поднимается.
+-const SHORT_LIFE: Duration = Duration::from_secs(60);
++const SHORT_LIFE: Duration = Duration::ZERO;
+
+# 9.06 живший долго сам не поднимается
+@ servers/mod.rs
+-/// Сервер, проживший меньше, падает при запуске: сам он не поднимается.
+-const SHORT_LIFE: Duration = Duration::from_secs(60);
++const SHORT_LIFE: Duration = Duration::from_secs(60_000);
+
+# 9.07 закрытие правленого не двигает версию
+@ servers/mod.rs
+-                let touch = match sent.same && !late {
++                let touch = match sent.same || !late {
+
+# 9.08 чужая перемена не двигает версию
+@ servers/mod.rs
+-                cx.tell(&process.sub, Touch::File(path.clone()), |_| {});
++                let _ = path;
+
+# 9.09 чужая перемена не помечает текст у сервера
+@ servers/mod.rs
+-                sent.same &= !all && !paths.contains(path);
++                let _ = (&sent, path);
+
+# 9.10 закрытие текста не отказывает ждущим вопросам о нём
+@ servers/mod.rs
+-        self.drop_waits(|wait| wait.question.path == *path, &why, cx);
++        let _ = why;
+
+# 9.11 ненужный процесс не гаснет
+@ servers/start.rs
+-            if !used.contains(&command) {
++            if !used.contains(&command) && command.is_empty() {
+
+# 9.12 замечания умершего сервера висят
+@ servers/start.rs
+-                if !held.is_some_and(|held| held.forget(server)) {
++                if held.is_none() {
+
+# 9.13 имя сервера есть до готовности
+@ servers/mod.rs
+-            name: ready.and_then(|_| lsp::server_name(command?)),
++            name: command.and_then(|it| lsp::server_name(it)),
+
+# 9.14 просьба о местах не поднимает упавший сервер
+@ servers/questions.rs
+-                .is_some_and(|it| it.stage == Stage::Deferred)
+-            {
+-                self.stage(module, Stage::Rest, cx);
+-            }
+-        }
+-        let since = cx.now;
++                .is_some_and(|it| it.stage == Stage::Deferred)
++            {}
++        }
++        let since = cx.now;
+
+# 9.15 упавший при запуске не отложен
+@ servers/start.rs
+-                self.stage(module, Stage::Deferred, cx);
+-                self.give_up(module, &Why::Died, cx);
++                self.give_up(module, &Why::Died, cx);
+
+# 9.16 ждавшему упавший сервер - без отказа
+@ servers/start.rs
+-                self.give_up(module, &Why::Died, cx);
+
+# 9.17 другая команда в настройках не замечена
+@ servers/start.rs
+-            let other = |it: &Module| it.made != tools.servers[module];
++            let other = |it: &Module| it.made != tools.servers[module] && it.command.is_none();
+
+# 9.18 настройки для чужого кода не переданы
+@ servers/start.rs
+-            options: entry.and_then(|entry| entry.review),
++            options: entry.and_then(|entry| entry.review).filter(|_| false),
+
+# 9.19 они же - и в своём проекте
+@ servers/start.rs
+-        let custom = cx.see::<Tools>(&()).filter(|_| self.review);
++        let custom = cx.see::<Tools>(&());
+
+# 9.20 вопросы не ждут конца первого чтения
+@ servers/start.rs
+-        if update == ProgressUpdate::Changed && scanning && !process.scanning() {
++        if update == ProgressUpdate::Report && scanning {
+
+# 9.21 вопросы о проекте не придержаны чтением
+@ servers/questions.rs
+-        let able = |process: &Process| !(question.kind.scans() && process.scanning());
++        let able = |_: &Process| true;
+
+# 9.22 знак индексации спорит со знаком вопроса
+@ servers/mod.rs
+-        work(Sign::Referencing, false).filter(|_| !asked)
++        work(Sign::Referencing, false).filter(|_| asked || !asked)
+
+# 9.23 ждущий вопрос без знака
+@ servers/mod.rs
+-        if let Some(lit) = work(Sign::Indexing, true).or(wanted) {
++        if let Some(lit) = work(Sign::Indexing, true).or(wanted.filter(|_| false)) {
+
+# 9.24 отказ сервера запомнен ответом
+@ exec/work.rs
+-        self.0.is_ok()
++        true
+
+# 9.25 отказ приходит вслед за сохранённым ответом
+@ exec/work.rs
+-                    return shown.is_none().then_some(fresh);
++                    return Some(fresh);
+
+# 9.26 вопрос о прежнем тексте задан о нынешнем
+@ servers/questions.rs
+-        if about && question.revision != text.revision() {
++        if about && question.revision > text.revision() {
+
+# 9.27 подсказки в коде спрошены о тексте, которого сервер не знает
+@ servers/questions.rs
+-        let ready = ready.filter(|(_, it)| !waits || it.knows(&question.path, text.revision()));
+
+# 9.28 ждать некого, а вопрос ждёт
+@ servers/questions.rs
+-            if !(waits || places) || !self.comes(module) {
++            if !(waits || places) {
+
+# 9.29 иерархия досылает текст
+@ servers/questions.rs
+-        let about = !waits && !matches!(question.kind, Kind::Types(_));
++        let about = !waits;
+
+# 9.30 нетекст показан серверу
+@ servers/mod.rs
+-    text.parsed_as().filter(|_| text.supported)
++    text.parsed_as()
+
+# 9.31 большой текст разбирается и уходит серверу
+@ texts/view.rs
+-            .filter(|language| self.snapshot.len_bytes() <= language.limit())
++            .filter(|_| true)
+
+# 9.32 язык - по пути мимо настроек
+@ texts/view.rs
+-        self.language
+-            .filter(|language| self.snapshot.len_bytes() <= language.limit())
++        crate::config::view::Language::of(self.snapshot.path())
++            .filter(|language| self.snapshot.len_bytes() <= language.limit())
+
+# 9.33 вопрос у места заодно спрашивает цвета
+@ servers/questions.rs
+-        if about {
++        if about {
++            self.due.insert(question.path.clone(), cx.now);
++        }
++        let Some(process) = self.processes.get_mut(&command, cx) else {
++            return;
++        };
++        if about {
+
+# 9.34 токены не едут за правкой
+@ servers/known.rs
+-        if let Some(moves) = moves.filter(|moves| !moves.is_empty()) {
++        if let Some(moves) = moves.filter(|moves| moves.len() > 99) {
+
+# 9.35 токены закрытого текста висят
+@ servers/mod.rs
+-        self.tokens.remove(path, cx);
+-        let why = match open {
++        let why = match open {
+
+# 9.36 замечания не едут за правкой
+@ servers/known.rs
+-                (*start, *end) = (first, at(*end).0);
++                let _ = (first, end);
+
+# 9.37 замечания закрытого висят
+@ servers/mod.rs
+-        self.problems.remove(path, cx);
+-        self.outlines.remove(path, cx);
++        self.outlines.remove(path, cx);
+
+# 9.38 снятые сервером замечания остаются
+@ servers/known.rs
+-        self.forget(from);
+-        if !all.is_empty() {
++        if !all.is_empty() {
++            self.forget(from);
+
+# 9.39 строение не спрашивается
+@ servers/mod.rs
+-        if abilities.own.symbols {
++        if abilities.own.symbols && path.as_os_str().is_empty() {
+
+# 9.40 сброс Servers забывает отложенное
+@ servers/mod.rs
+-            modules: std::mem::take(&mut self.modules),
+
+# 9.41 после сброса сервер, который ставился, не готовится
+@ servers/mod.rs
+-            let asks = |it: &Module| matches!(it.stage, Stage::Asked | Stage::Providing);
++            let asks = |it: &Module| matches!(it.stage, Stage::Deferred) && false;
+
+# 9.42 упавший Need теряет сервер
+@ servers/start.rs
+-            Reply::Gone => self.prepare(Language::TABLE[module].0, cx),
++            Reply::Gone => {}
+
+# 9.43 смена проекта серверов не гасит
+@ servers/mod.rs
+-                for command in self.processes.ids() {
+-                    self.put_out(&command, cx);
+-                }
+
+# 9.44 смена проекта отложенное не снимает
+@ servers/mod.rs
+-                        .is_some_and(|it| it.stage == Stage::Deferred)
+-                    {
+-                        self.stage(module, Stage::Rest, cx);
+-                    }
+-                }
++                        .is_some_and(|it| it.stage == Stage::Deferred)
++                    {}
++                }
+
+# 9.45 найденный сервер выключенного языка запускается
+@ servers/start.rs
+-        if command.is_empty() || !on {
++        if command.is_empty() || (!on && command.len() > 9) {
+
+# 9.46 вопрос о местах без знака
+@ servers/ask.rs
+-        Kind::Places(method, at) => places(sub, (method, place(text, at))).sign(Sign::Defining),
++        Kind::Places(method, at) => places(sub, (method, place(text, at))),
+
+# 9.47 место вопроса - в символах
+@ servers/ask.rs
+-    let units: usize = line.chars().take(at.column).map(char::len_utf16).sum();
++    let units: usize = line.chars().take(at.column).count();
+
+# 9.48 сервер без исправлений спрошен о них
+@ servers/ask.rs
+-            Kind::Fixes(..) | Kind::Resolve(_) => !it.actions,
++            Kind::Fixes(..) | Kind::Resolve(_) => false,
+
+# 9.49 использования - с самим определением
+@ servers/ask.rs
+-                    include_declaration: false,
++                    include_declaration: true,
+
+# 9.50 дополнение помнится
+@ servers/ask.rs
+-            request::<Completion>(sub, &params, None, |result| {
++            request::<Completion>(sub, &params, Some(About::Project), |result| {
+
+# 9.51 замечания к чужой версии показаны
+@ world/serve.rs
+-            Some(doc) if version.is_some_and(|version| version != doc.version) => {
++            Some(doc) if version.is_some_and(|version| version < doc.version) => {
+
+# 9.52 ответ сервера не будит цикл
+@ world/serve.rs
+                     answer.send(refusal.map_or(Ok(result.unwrap_or_default()), Err));
+-                    wake();
+
+# 9.53 отказ на приветствие принят за готовность
+@ world/said.rs
+-        if let Some(refusal) = refusal(message) {
+-            return ServerSignal::Refused(refusal);
+-        }
+
+# 9.54 окошек нехватки сразу несколько
+@ need/mod.rs
+-                Verdict::Lack(lack) if self.asking.is_none() => {
++                Verdict::Lack(lack) => {
+
+# 9.55 отказ не помнится
+@ need/mod.rs
+-                self.declined.insert(lack);
++                let _ = lack;
+
+# 9.56 разрешение ставить не помнится
+@ need/mod.rs
+-                self.allowed.insert(name);
++                let _ = name;
+
+# 9.57 поставленное до проверки не найдено
+@ need/mod.rs
+-                    needs::found(&mut now, lack.missing);
+
+# 9.58 после установки окружение не проверяется
+@ need/mod.rs
+-                self.check(cx);
+-                if let Missing::Grammar(_) = lack.missing {
++                if let Missing::Grammar(_) = lack.missing {
+
+# 9.59 поставленная грамматика разбору не сказана
+@ need/mod.rs
+-                    cx.to(ParseMsg::Restart);
+
+# 9.60 команда для терминала не скопирована
+@ need/mod.rs
+-                copy(command.clone(), None, cx);
+
+# 9.61 отказ установки молчит
+@ need/mod.rs
+-                cx.to(StatusMsg::Fail(failed));
++                let _ = failed;
+
+# 9.62 вторая проверка рядом с первой
+@ need/mod.rs
+-        let Some(tools) = cx.see::<Tools>(&()).filter(|_| !self.surveying) else {
++        let Some(tools) = cx.see::<Tools>(&()) else {
+
+# 9.63 проверка о прежних командах
+@ need/mod.rs
+-            KeyRef::Tools(()) if self.surveying => {
++            KeyRef::Tools(()) if self.surveying && self.number > 99 => {
+
+# 9.64 грамматику открытого файла не спрашивают
+@ need/mod.rs
+-                    self.grammar(path, cx);
+-                    self.next(cx);
++                    self.next(cx);
+
+# 9.65 снятый вопрос оставляет окошко
+@ need/mod.rs
+-            cx.cancel(WINDOW);
+-            self.next(cx);
++            self.next(cx);
+
+# 9.66 ушедшему отвечают установкой, окошко снятое вопрос теряет
+@ need/mod.rs
+-            return self.pending.push_front(wait);
++            return;
+
+# 9.67 сброс Need забывает отказ
+@ need/mod.rs
+-            declined: std::mem::take(&mut self.declined),
+
+# 9.68 сброс Need забывает проверку
+@ need/mod.rs
+-            survey: std::mem::take(&mut self.survey),
+
+# 9.69 чат спрашивает о программе по умолчанию
+@ need/mod.rs
+-                lacking(needs, programs, *purpose, &tools.claude)
++                lacking(needs, programs, *purpose, "claude")
+
+# 9.70 знака проверки нет
+@ need/mod.rs
+-        let survey = survey.at(SURVEY).sign(Sign::CheckingEnvironment);
++        let survey = survey.at(SURVEY);
+
+# 9.71 знака установки нет
+@ need/mod.rs
+-                cx.query(install.sign(Sign::Installing), move |done| {
++                cx.query(install, move |done| {
+
+# 9.72 правка уходит целиком
+@ servers/mod.rs
+-                    joined(&journal?.since(known)?, most)
++                    joined(&journal?.since(known)?, most.min(0))

@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     fs, io,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, MutexGuard,
@@ -68,6 +69,18 @@ pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
+/// Имя сервера из записи двойного прогона: у main такое же.
+const RECORDED: &str = "подложной сервер ";
+
+/// Обстановка записи: отвечает только она.
+#[derive(Default)]
+pub struct Recorded {
+    /// Программы, которые есть на машине.
+    pub programs: Vec<String>,
+    /// Ответы серверов по модулям языков.
+    pub servers: BTreeMap<usize, BTreeMap<String, Value>>,
+}
+
 struct Server {
     start: Start,
     since: Instant,
@@ -76,13 +89,20 @@ struct Server {
 }
 
 impl Server {
-    /// Модули, чью команду он исполняет.
     fn language(&self) -> Language {
-        let name = lsp::server_name(&self.start.command).unwrap();
-        let known = Language::TABLE.iter().position(|(_, it)| *it == name);
-
-        Language::TABLE[known.expect("команду дал подложный край")].0
+        server_of(&self.start)
     }
+}
+
+/// Первый язык сервера с командой подложного края.
+fn server_of(start: &Start) -> Language {
+    let name = lsp::server_name(&start.command).unwrap();
+    let module = match name.strip_prefix(RECORDED) {
+        Some(module) => module.parse().ok(),
+        None => Language::TABLE.iter().position(|(_, it)| *it == name),
+    };
+
+    Language::TABLE[module.expect("команду дал подложный край")].0
 }
 
 /// Ответ сервера, посчитанный и ещё не посланный.
@@ -139,6 +159,7 @@ struct State {
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     clipboard: Vec<String>,
+    recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
 }
@@ -257,7 +278,15 @@ impl World for Fake {
         let mut state = self.state();
         state.started += 1;
         state.starts.push(start.clone());
-        if let Some(able) = state.abilities.clone() {
+        let able = match &state.recorded {
+            Some(recorded) => {
+                let module = server_of(&start).module();
+
+                Some(json!({"result": recorded.servers[&module]["initialize"]}))
+            }
+            None => state.abilities.clone(),
+        };
+        if let Some(able) = able {
             feed.send(ServerSignal::greeted(&mut able.clone()));
         }
         let server = Server {
@@ -319,6 +348,11 @@ impl World for Fake {
         let scripted = state.replies.iter().find(|(on, _)| on == method);
         let said = match scripted {
             Some((_, said)) => said.clone(),
+            None if state.recorded.is_some() => match state.recorded(server, method) {
+                Some(said) => Ok(said),
+                // Без ответа в записи вопрос ждёт.
+                None => return,
+            },
             None => Ok(state.said(server, (method, &params), known)),
         };
         state.held.push(Held {
@@ -330,6 +364,15 @@ impl World for Fake {
     fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
         state.provided.push(entry.name.clone());
+        if let Some(recorded) = &state.recorded {
+            let module = entry.modules[0];
+            assert!(
+                recorded.servers.contains_key(&module),
+                "сервера в записи нет"
+            );
+
+            return Ok(vec![format!("{RECORDED}{module}").into()]);
+        }
         match &state.no_server {
             Some(error) => Err(error.clone()),
             // Модули одной записи делят одну команду.
@@ -340,6 +383,13 @@ impl World for Fake {
     fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.surveys += 1;
+        if let Some(recorded) = &state.recorded {
+            let here = |name: &str| recorded.programs.iter().any(|it| it == name);
+            let look = |name: &str| here(name).then(|| Path::new("/usr/bin").join(name));
+            let has = |path: &Path| path.extension().is_some_and(|it| it == "so");
+
+            return environment::check_environment(claude, servers, look, has, Path::new("/d"));
+        }
         let absent = state.absent.clone();
         let here = |name: &str| !absent.iter().any(|it| it == name);
         let look = |name: &str| here(name).then(|| Path::new("/bin").join(name));
@@ -414,6 +464,15 @@ fn offset(text: &str, at: Position) -> usize {
 }
 
 impl State {
+    /// Ответ записи на вопрос `method`.
+    fn recorded(&self, server: SubId, method: &str) -> Option<Value> {
+        let module = self.services.get(&server)?.language().module();
+
+        self.recorded.as_ref()?.servers[&module]
+            .get(method)
+            .cloned()
+    }
+
     /// Подсказка - слово и сколько байт во всём проекте видит сервер, строение и подсказки в коде -
     /// сколько байт в тексте.
     fn said(&self, server: SubId, (method, params): (&str, &Value), known: u64) -> Value {
@@ -594,6 +653,7 @@ impl Harness {
             replies: Vec::new(),
             heard: Vec::new(),
             clipboard: Vec::new(),
+            recorded: None,
             mark: "",
         };
         let world = Arc::new(Fake {
@@ -1095,6 +1155,11 @@ impl Harness {
         self.world.state().absent = names.iter().map(|&name| name.into()).collect();
     }
 
+    /// Край отвечает по записи.
+    pub fn record(&self, recorded: Recorded) {
+        self.world.state().recorded = Some(recorded);
+    }
+
     /// Чем кончится следующая установка.
     pub fn install_ends(&self, how: Installed) {
         self.world.state().install = how;
@@ -1149,6 +1214,20 @@ impl Harness {
     pub fn signal(&self, said: impl Fn() -> ServerSignal) {
         for server in self.world.state().services.values() {
             server.feed.send(said());
+        }
+    }
+
+    /// Все серверы прислали уведомление `said`.
+    pub fn said(&self, said: &Value) {
+        let state = self.world.state();
+        for server in state.services.values() {
+            let known = |path: &Path, _| {
+                ControlFlow::Continue(server.docs.get(path).map(Snapshot::revision))
+            };
+            let signal = ServerSignal::said(&mut said.clone(), known);
+            server
+                .feed
+                .send(signal.expect("уведомление нужно редактору"));
         }
     }
 

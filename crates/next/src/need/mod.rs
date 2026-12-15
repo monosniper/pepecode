@@ -34,8 +34,8 @@ use crate::{
 use msg::{Answer, NeedMsg, Purpose, Question};
 use view::Environment;
 
-const SURVEY: Slot = Slot::new("окружение");
-const WINDOW: Slot = Slot::new("окошко нехватки");
+const SURVEY: Slot = Slot::new("survey");
+const WINDOW: Slot = Slot::new("lack");
 
 /// Варианты окошка: отмена и установка, у Claude Code - ссылка.
 const BACK: usize = 0;

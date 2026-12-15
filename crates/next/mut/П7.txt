@@ -157,17 +157,6 @@
 -                Some(Phrase::ChangedOutside(&path.display()).to_string())
 +                Some(String::new())
 
-# 7.33 имя сервера переживает его конец
-@ servers/mod.rs
--        self.ready.remove(&language, cx);
-         let Some(service) = self.services.remove(&language) else {
-
-# 7.34 имя сервера выключенного языка остаётся
-@ servers/mod.rs
-             for (language, _) in self.services.extract_if(.., off) {
--                self.ready.remove(&language, cx);
-+                let _ = language;
-
 # 7.35 выделенное видно и при строке ввода
 @ status/bar.rs
      seen.see::<Prompt>(&())
@@ -199,8 +188,3 @@
 @ status/bar.rs
 -            .map_or(&**file, |root| relative(file, root));
 +            .map_or(&**file, |_| file);
-
-# 7.41 сервер готов, а края об этом не сказал
-@ world/serve.rs
--        feed.send(ServerSignal::Ready(name));
-+        let _ = name;
