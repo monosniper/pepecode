@@ -226,9 +226,44 @@
 
 # 4.45 упор размера кода назначает его
 @ config/mod.rs
--if step.is_none() || size != now.round() {
-+if step.is_none() || size > 0.0 {
+-(step.is_none() || size != now.round()).then_some(size)
++(step.is_none() || size > now * 0.0).then_some(size)
 
 # 4.46 действие без хозяина молчит
 @ list.rs
 -(20, &[K::ViewPreview]),
+
+# 4.47 полоса прокрутки под указателем останавливает протяжку
+@ texts/pointer.rs
+-if seen.grabbed(&area) == Some(Source::Text) {
++if seen.grabbed(&area) == Some(Source::Text) && !open.beyond(at, place, now, seen) {
+
+# 4.48 после отпускания вид указателя - ещё захваченного
+@ exec/input/pointer.rs
+-let told = self.see::<Hot>(&()).filter(|hot| hot.held != held);
++let told = self.see::<Hot>(&()).filter(|_| false);
+
+# 4.49 колесо гасит сообщение
+@ status/mod.rs
+-Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press))) => {
++Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press | Action::Wheel))) => {
+
+# 4.50 размер кода меняется молча
+@ config/mod.rs
+-cx.to(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
++let _ = (StatusMsg::Show(String::new()), Phrase::CodeSizeIs(&size));
+
+# 4.51 причина отказа не говорится
+@ status/mod.rs
+-Event::Exec(ExecEvent::Refused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
++Event::Exec(ExecEvent::Refused(_)) => {}
+
+# 4.52 кодировка под указателем не подсвечена
+@ status/bar.rs
+-if self.hot == Some(Source::Encoding) {
++if self.hot == Some(Source::Nowhere) {
+
+# 4.53 свёртка щелчком по знаку прокручивает к курсору и молчит
+@ texts/pointer.rs
+-cx.to(TextsMsg::Fold { path, head, last });
++_ = (path, head, last, cx);
