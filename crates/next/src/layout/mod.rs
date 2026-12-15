@@ -48,7 +48,7 @@ impl View<Place> for Slot {
         let Some(window) = seen.see::<Window>(&()) else {
             return PlaceView::default();
         };
-        let (width, head) = (window.width, seen.fonts().line);
+        let (width, head) = (window.width, seen.look().line() as f64);
         let line = seen.see::<Wants>(&PROMPT).copied().unwrap_or(0.0);
         let rect = match area {
             area if *area == ROOT => Rect::new(0.0, 0.0, width, window.height),

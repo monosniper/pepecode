@@ -4,6 +4,7 @@
 //! попаданий кадра.
 
 pub mod blame;
+pub mod draw;
 pub mod git_status;
 pub mod keys;
 pub mod markdown;

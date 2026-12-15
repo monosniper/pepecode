@@ -1,4 +1,4 @@
-//! Край: часы, файлы и слежка, процессы серверов языка, мерка шрифта.
+//! Край: часы, файлы и слежка, процессы серверов языка.
 
 use std::{
     io,
@@ -36,13 +36,6 @@ pub enum Watched {
     Lost,
 }
 
-/// Мерка моноширинного текста.
-#[derive(Clone, Copy, Debug)]
-pub struct Fonts {
-    pub cell: f64,
-    pub line: f64,
-}
-
 /// Уведомление серверу языка.
 #[derive(Debug)]
 pub enum Note {
@@ -53,7 +46,6 @@ pub enum Note {
 
 pub trait World: Send + Sync {
     fn now(&self) -> Instant;
-    fn fonts(&self) -> &Fonts;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;

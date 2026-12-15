@@ -457,6 +457,9 @@ impl Act {
 pub struct Labels(Vec<String>);
 
 impl Labels {
+    /// Подписей нет.
+    pub const NONE: Labels = Labels(Vec::new());
+
     /// Подписи из пар "действие - первое сочетание".
     pub fn new(firsts: impl IntoIterator<Item = (Act, Stroke)>) -> Labels {
         let mut labels = vec![String::new(); Act::ALL.len()];

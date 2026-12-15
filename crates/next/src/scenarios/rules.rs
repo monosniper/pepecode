@@ -1340,7 +1340,7 @@ fn text_opened_for_the_preview_goes_with_it() {
         |h| peek(h, "c.rs"),
         |h| {
             h.panic_at(Part::Search, At::Paint, 0);
-            h.exec.resize(700.0, 300.0);
+            h.resize(700.0, 300.0);
             h.assert_fell();
         },
     ];
@@ -1456,9 +1456,9 @@ fn preview_squeezed_to_nothing_keeps_its_text() {
         h.open("a.rs", false);
         peek(h, "b.rs");
         h.settle();
-        h.exec.resize(0.0, 0.0);
+        h.resize(0.0, 0.0);
         h.settle();
-        h.exec.resize(800.0, 400.0);
+        h.resize(800.0, 400.0);
         assert_eq!(h.text("b.rs"), "beta\n");
         h.key("Esc");
         h.settle();

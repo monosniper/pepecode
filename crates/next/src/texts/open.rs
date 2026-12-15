@@ -13,12 +13,12 @@ use crate::{
     config::view::Languages,
     disk::msg::DiskMsg,
     exec::{
-        Cx, Reader, View,
+        Cx, Reader, Seen, View,
         input::{Act, Context},
         view::{Area, AreaKind, AreaView, Glide, Keys, Point, Rect},
     },
     panes::view::text_area,
-    world::{DiskStamp, Fonts},
+    world::DiskStamp,
 };
 
 /// Действия текста; первое - только при нескольких курсорах.
@@ -187,40 +187,25 @@ impl Open {
     }
 
     /// Ряды области высотой `height` с рядом `top` вверху.
-    fn rows(&self, top: f64, height: f64, fonts: &Fonts) -> impl Iterator<Item = Row> {
+    pub(super) fn rows(&self, top: f64, height: f64, line: usize) -> impl Iterator<Item = Row> {
         let first = top.floor() as usize;
-        let last = (top + height / fonts.line).ceil() as usize;
+        let last = (top + height / line as f64).ceil() as usize;
 
         (first..last.min(self.editor.rows())).map(|row| self.row(row))
     }
 
     /// Место текста под точкой `at` области `place` в `now`.
-    pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, fonts: &Fonts) -> Cursor {
-        let row = self.drawn(now) + (at.y - place.y) / fonts.line;
+    pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+        let look = seen.look();
+        let cell = f64::from(seen.fonts().cell(look.scale));
+        let row = self.drawn(now) + (at.y - place.y) / look.line() as f64;
         let row = self.row((row.max(0.0) as usize).min(self.editor.rows() - 1));
-        let cell = ((at.x - place.x) / fonts.cell + self.editor.left()).max(0.0) as usize;
+        let cell = ((at.x - place.x) / cell + self.editor.left()).max(0.0) as usize;
 
         Cursor {
             line: row.line,
             column: (row.start + cell).min(row.end),
         }
-    }
-
-    /// Строки, нарисованные в `now`.
-    pub(super) fn paint(&self, place: Rect, now: Instant, fonts: &Fonts) -> Vec<(Rect, String)> {
-        let top = self.drawn(now);
-        let rows = self.rows(top, place.height, fonts).enumerate();
-        let draw = |(at, row): (usize, Row)| {
-            let y = place.y + (at as f64 - top.fract()) * fonts.line;
-            let text = self.editor.buffer().line(row.line, row.start..row.end);
-
-            (
-                Rect::new(place.x, y, place.width, fonts.line),
-                text.into_owned(),
-            )
-        };
-
-        rows.map(draw).collect()
     }
 }
 
@@ -252,7 +237,9 @@ impl View<Viewport> for Open {
             top: self.editor.top(),
             left: self.editor.left(),
             glide: self.glide,
-            rows: self.rows(self.editor.top(), height, seen.fonts()).collect(),
+            rows: self
+                .rows(self.editor.top(), height, seen.look().line())
+                .collect(),
         }
     }
 }

@@ -38,8 +38,7 @@ fn sane(h: &mut Harness, text: &str) {
     h.key("Ctrl+Z");
     assert_eq!(h.text("a.rs"), text);
     let area = h.text_area("a.rs");
-    let drawn = h.exec.drawn(&area).next().unwrap();
-    assert_eq!(drawn[0].1, text.lines().next().unwrap());
+    assert_eq!(h.rows(&area)[0].1, text.lines().next().unwrap());
 }
 
 /// Что делает сценарий: сначала без бомбы, затем с ней.
@@ -73,7 +72,7 @@ fn frame(h: &mut Harness) {
 }
 
 fn resize(h: &mut Harness) {
-    h.exec.resize(600.0, 300.0);
+    h.resize(600.0, 300.0);
 }
 
 fn search(h: &mut Harness) {

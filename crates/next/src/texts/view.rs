@@ -95,14 +95,15 @@ pub fn beneath(
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
     let (row, column) = view.find(at)?;
-    let fonts = seen.fonts();
+    let look = seen.look();
+    let (cell, line) = (f64::from(seen.fonts().cell(look.scale)), look.line() as f64);
     let down = row as f64 + 1.0 - view.top.fract();
     let point = Point {
-        x: place.rect.x + (column as f64 - view.left) * fonts.cell,
-        y: place.rect.y + down * fonts.line,
+        x: place.rect.x + (column as f64 - view.left) * cell,
+        y: place.rect.y + down * line,
     };
     let slide = |glide: Glide| Glide {
-        shift: -glide.shift * fonts.line,
+        shift: -glide.shift * line,
         ..glide
     };
 

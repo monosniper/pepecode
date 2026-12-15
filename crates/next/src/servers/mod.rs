@@ -15,8 +15,8 @@ use crate::{
     config::view::{Language, Languages},
     disk::msg::DiskEvent,
     exec::{
-        AskId, Asker, Component, Cx, Due, Event, Family, KeyRef, Part, Reader, Reply, Service,
-        Tracked, View, feeds,
+        AskId, Asker, Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
+        Service, Tracked, View, feeds,
         work::{About, Answer, Feed, Query, Slot, Stream, Sub, Touch},
     },
     texts::view::{Journal, Text, TextView},
@@ -383,10 +383,10 @@ impl Component for Servers {
         }
     }
 
-    fn next_deadline(&self, _: Instant) -> Option<Due> {
+    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
         Some(Due {
             at: *self.due.values().min()?,
-            frames: false,
+            frames: Frames::No,
             why: TYPING_DEADLINE,
         })
     }

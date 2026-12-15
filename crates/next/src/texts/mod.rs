@@ -3,6 +3,7 @@
 mod journal;
 pub mod msg;
 mod open;
+mod paint;
 pub mod view;
 
 use std::{
@@ -13,11 +14,12 @@ use std::{
 
 use pepe_core::{Command, Motion};
 use pepe_lib::infra::util::moved;
+use pepe_ui::draw::{Display, Look};
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Display, Due, Event, Family, KeyRef, Part, Seen, Tracked, feeds,
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
         input::{Act, Button, Cursor, Input, Source, Under},
         view::{Area, AreaId, AreaRef, Origin, Place, PlaceId, Point, Project, Rect, Standing},
         work::{Answer, Lane, Query, Slot},
@@ -89,7 +91,9 @@ impl Texts {
 
     /// Рядов в области текста.
     fn page(path: &Path, cx: &Cx<Self>) -> f64 {
-        Self::place(path, cx).map_or(0.0, |place| (place.height / cx.fonts().line).floor())
+        Self::place(path, cx).map_or(0.0, |place| {
+            (place.height / cx.look().line() as f64).floor()
+        })
     }
 
     /// Перенос по ширине места, курсор на экране.
@@ -97,7 +101,7 @@ impl Texts {
         let Some(place) = Self::place(path, cx) else {
             return;
         };
-        let width = (place.width / cx.fonts().cell).floor() as usize;
+        let width = (place.width / f64::from(cx.fonts().cell(cx.look().scale))).floor() as usize;
         if self
             .open
             .get(path)
@@ -364,7 +368,7 @@ impl Component for Texts {
             return;
         };
         let locate = |open: &Open, at: Point, cx: &Cx<Self>| {
-            Some(open.locate(at, Self::place(path, cx)?, cx.now, cx.fonts()))
+            Some(open.locate(at, Self::place(path, cx)?, cx.now, &cx.seen()))
         };
         match input {
             Input::Text(text) => self.run(path, Command::Type(text), cx),
@@ -423,17 +427,25 @@ impl Component for Texts {
         }
     }
 
-    fn paint(&self, area: &AreaId, rect: Rect, now: Instant, seen: &Seen, out: &mut Display) {
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        now: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
         let AreaId::Text(path) = area else {
             return;
         };
         if let Some(open) = self.open.get(path) {
-            out.extend(open.paint(rect, now, seen.fonts()));
+            open.paint(rect, now, look, seen, out);
         }
     }
 
     /// Конец ближайшего доезда, пока он впереди.
-    fn next_deadline(&self, now: Instant) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
         let ends = self
             .open
             .iter()
@@ -442,7 +454,7 @@ impl Component for Texts {
 
         Some(Due {
             at,
-            frames: true,
+            frames: Frames::Until,
             why: GLIDE_DEADLINE,
         })
     }

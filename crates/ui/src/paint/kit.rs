@@ -31,7 +31,7 @@ mod labels;
 mod list;
 
 pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
-pub(in crate::paint) use canvas::ShadowMask;
+pub(crate) use canvas::ShadowMask;
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, squiggle};
 pub(in crate::paint) use chip::CHIP;
@@ -44,7 +44,8 @@ pub use hits::{
     Zone, ZoomButton,
 };
 pub(crate) use hits::{Layer, TipWait};
-pub(in crate::paint) use icons::{BADGE, Rasters};
+pub(in crate::paint) use icons::BADGE;
+pub(crate) use icons::Rasters;
 pub use icons::{Icon, Size, file as file_icon};
 pub use key_chip::ChipLook;
 pub(in crate::paint) use key_chip::{KEY_CHIP, KeyChip};

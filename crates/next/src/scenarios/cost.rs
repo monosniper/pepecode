@@ -114,7 +114,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         h.exec.counts = Default::default();
         h.exec.wheel(at, 10.0);
         assert_eq!(h.see::<Viewport>(&path).unwrap().top, 10.0);
-        let drawn = |h: &Harness| h.exec.drawn(&area).next().unwrap()[0].0.y;
+        let drawn = |h: &Harness| h.rows(&area)[0].0.y;
         let first = drawn(h);
         let seen = h.exec.seen().version::<Viewport>(&path);
         assert!(h.exec.sleep_until().is_some());

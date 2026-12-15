@@ -95,7 +95,7 @@ fn search_line_narrows_the_text_below_it() {
         assert_eq!(height(h), before - super::harness::LINE);
         h.key("Esc");
         assert_eq!(height(h), before);
-        h.exec.resize(800.0, HEIGHT / 2.0);
+        h.resize(800.0, HEIGHT / 2.0);
         assert!(height(h) < before);
     });
 }
