@@ -82,7 +82,6 @@ pub struct Counts {
     pub deliveries: BTreeMap<Part, usize>,
     /// Ввод в области по порядку.
     pub inputs: Vec<(AreaRef, Input)>,
-    pub frames: usize,
 }
 
 pub struct Exec {
@@ -113,6 +112,7 @@ pub struct Exec {
     /// Когда нарисованное сменится само.
     frame_at: Option<Instant>,
     frame: Vec<(AreaRef, Display)>,
+    frames: usize,
     #[cfg(test)]
     pub counts: Counts,
     /// Порядок получателей обратный.
@@ -149,6 +149,7 @@ impl Exec {
             was_gliding: false,
             frame_at: None,
             frame: Vec::new(),
+            frames: 0,
             #[cfg(test)]
             counts: Counts::default(),
             reversed,
@@ -255,6 +256,22 @@ impl Exec {
         }
     }
 
+    /// Упал код вне компонентов: правки - в каталог восстановления, череда паник - выход.
+    pub fn stumbled(&mut self) {
+        self.begin();
+        self.rescue();
+        if self.panicked() >= PANICS {
+            self.give_up();
+        }
+    }
+
+    /// Окна больше нет: правки - в каталог восстановления, выход.
+    pub fn abandon(&mut self) {
+        self.begin();
+        self.rescue();
+        self.give_up();
+    }
+
     /// Работы, которые полосы готовы отдать.
     pub fn take_works(&mut self) -> Vec<Taken> {
         self.works.take()
@@ -286,6 +303,21 @@ impl Exec {
         self.frame.iter().map(|(_, list)| list)
     }
 
+    /// Сколько кадров нарисовано.
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Едет ли что-то: нужен кадр за кадром.
+    pub fn moving(&self) -> bool {
+        self.was_gliding
+    }
+
+    /// Время последнего такта.
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
     /// Кадр - в точки 0x00RRGGBB окна `size`.
     pub fn raster(&mut self, pixels: &mut [u32], size: (usize, usize)) {
         let seen = Seen {
@@ -304,6 +336,11 @@ impl Exec {
     /// Окно закрыто: просили выйти или череда паник, и начатые записи кончились.
     pub fn closed(&self) -> bool {
         (self.leaving || self.exiting) && !self.works.keeping()
+    }
+
+    /// Выход - из-за череды паник.
+    pub fn crashed(&self) -> bool {
+        self.exiting
     }
 
     /// Берёт ли исполнитель ввод.
@@ -344,11 +381,8 @@ impl Exec {
 
     fn paint(&mut self) {
         self.painted = Some(self.published.last());
+        self.frames += 1;
         self.fonts.next_frame();
-        #[cfg(test)]
-        {
-            self.counts.frames += 1;
-        }
         let layers = self
             .see::<view::Stack>(&())
             .map(|stack| stack::layers(&self.seen(), stack, self.now));
@@ -651,13 +685,21 @@ pub fn place_of(exec: &Exec, area: &AreaRef) -> Option<Rect> {
 
 #[cfg(test)]
 impl Exec {
-    pub fn now(&self) -> Instant {
-        self.now
-    }
-
     /// Вкладки: файл и открытие, за которым вкладка следует.
     pub fn tabs(&self) -> Vec<(PathBuf, u64)> {
         self.parts.tabs()
+    }
+
+    /// Вкладки левой и правой панели по порядку.
+    pub fn rows(&self) -> [Vec<PathBuf>; 2] {
+        self.parts.rows()
+    }
+
+    /// Компонент упал в покое.
+    pub fn fell(&mut self, part: Part) {
+        self.begin();
+        self.fall(part, Torn::default());
+        self.finish();
     }
 
     /// Открытые у исполнителя подписки.

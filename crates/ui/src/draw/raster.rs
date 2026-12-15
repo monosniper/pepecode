@@ -7,15 +7,16 @@ use super::{
     display::{Item, Tint},
 };
 use crate::paint::{
-    Canvas,
+    Canvas, Rect,
     glyphs::draw_glyphs,
-    kit::{Rasters, squiggle},
+    kit::{Rasters, Shadows, dark, squiggle},
 };
 
-/// Растры глифов и значков; всё остальное рисуется заново.
+/// Растры глифов и значков, маски теней; всё остальное рисуется заново.
 pub struct Raster {
     glyphs: SwashCache,
     icons: Rasters,
+    shadows: Shadows,
 }
 
 impl Default for Raster {
@@ -23,6 +24,7 @@ impl Default for Raster {
         Raster {
             glyphs: SwashCache::new(),
             icons: Rasters::default(),
+            shadows: Shadows::default(),
         }
     }
 }
@@ -119,6 +121,21 @@ impl Raster {
                     at,
                     color,
                 } => (self.icons).draw(canvas, look.scale.ui, icon, size, at, color),
+                Item::Shadow {
+                    edges: (left, right),
+                    top,
+                    height,
+                    lift,
+                } => {
+                    let rect = Rect {
+                        left,
+                        top,
+                        width: right - left,
+                        height,
+                    };
+                    let dark = dark(look.theme.background);
+                    (self.shadows).draw(canvas, look.scale.ui, (rect, lift), dark);
+                }
                 Item::Picture {
                     ref pixels,
                     width,
@@ -126,5 +143,91 @@ impl Raster {
                 } => canvas.stamp((pixels, width), at),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        draw::{Elevation, USUAL},
+        paint::{Icon, Size},
+    };
+
+    const SIDE: usize = 60;
+
+    /// Список, нарисованный поверх `under`.
+    fn drawn(under: u32, draw: impl FnOnce(&mut Display)) -> Vec<u32> {
+        let mut list = Display::default();
+        draw(&mut list);
+        let mut pixels = vec![under; SIDE * SIDE];
+        let fonts = Fonts::new();
+        Raster::default().draw(&list, (&USUAL, &fonts), &mut pixels, (SIDE, SIDE));
+
+        pixels
+    }
+
+    #[test]
+    fn nested_parts_shift_and_clip_and_end_in_their_order() {
+        let area = |left, top, width, height| Area {
+            left,
+            top,
+            width,
+            height,
+        };
+        let pixels = drawn(0, |out| {
+            out.part(area(10, 10, 30, 30), |out| {
+                out.part(area(5, 5, 10, 100), |out| {
+                    out.fill((-100.0, 100.0), -100, 1000, 1);
+                    out.icon(Icon::Folder, Size::S16, (-8.0, -8), 2);
+                });
+                out.fill((0.0, 100.0), 0, 2, 3);
+            });
+            out.fill((0.0, 100.0), 0, 1, 4);
+        });
+        for (at, &pixel) in pixels.iter().enumerate() {
+            let (x, y) = (at % SIDE, at / SIDE);
+            let inner = (15..25).contains(&x) && (15..40).contains(&y);
+            let strip = (10..40).contains(&x) && (10..12).contains(&y);
+            match (y, inner, strip) {
+                (0, ..) => assert_eq!(pixel, 4),
+                (_, true, _) => assert!(matches!(pixel, 1 | 2), "{x} {y}"),
+                (_, _, true) => assert_eq!(pixel, 3),
+                _ => assert_eq!(pixel, 0, "{x} {y}"),
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_darkens_around_its_surface_only() {
+        let light = 0xffffff;
+        let pixels = drawn(light, |out| {
+            out.push(Item::Shadow {
+                edges: (20.0, 40.0),
+                top: 20,
+                height: 20,
+                lift: Elevation::Low,
+            });
+        });
+        assert_eq!(pixels[30 * SIDE + 30], light, "под поверхностью");
+        assert!(
+            pixels[43 * SIDE + 30] < pixels[17 * SIDE + 30],
+            "вниз - гуще"
+        );
+        assert_eq!(pixels[0], light);
+    }
+
+    #[test]
+    fn picture_is_laid_by_its_own_transparency() {
+        let pixels = drawn(0x102030, |out| {
+            out.push(Item::Picture {
+                pixels: [0xff_aabbcc, 0x00_ffffff, 0x80_ffffff].into(),
+                width: 3,
+                at: (58, 1),
+            });
+        });
+        // Третья точка - за краем.
+        assert_eq!(&pixels[SIDE + 58..SIDE + 60], [0xaabbcc, 0x102030]);
+        assert_eq!(pixels[2 * SIDE], 0x102030);
     }
 }

@@ -13,7 +13,8 @@ pub use fonts::{Fonts, Line};
 pub use raster::Raster;
 
 pub use crate::paint::{
-    Area, DocBlock, Face, FontBase, Icon, MethodSign, Size, Start, TextDecorations, file_icon,
+    Area, DocBlock, Elevation, Face, FontBase, Icon, MethodSign, Size, Start, TextDecorations,
+    file_icon,
 };
 use crate::{keys::Labels, paint::blend, theme::Theme};
 

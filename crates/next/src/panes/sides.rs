@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 #[derive(Default)]
 pub(super) struct Sides {
-    rows: [Vec<PathBuf>; 2],
+    pub(super) rows: [Vec<PathBuf>; 2],
     pub(super) shown: [Option<PathBuf>; 2],
     pub(super) right: bool,
 }

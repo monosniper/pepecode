@@ -1697,10 +1697,13 @@ dependencies = [
 name = "pepe-next"
 version = "0.0.0"
 dependencies = [
+ "lsp-types",
  "pepe-core",
  "pepe-lib",
  "pepe-replay",
  "pepe-ui",
+ "serde_json",
+ "softbuffer",
  "winit",
 ]
 

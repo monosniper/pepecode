@@ -6,8 +6,7 @@
 
 use std::{
     collections::HashMap,
-    ffi::OsString,
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -28,6 +27,7 @@ use crate::session::msg::{Resume, SessionMsg};
 use crate::text::Phrase;
 use pepe_lib::session::places::Placement;
 use pepe_lib::session::places::place_entry;
+use pepe_lib::session::projects::session_name;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
@@ -59,22 +59,6 @@ fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
             Some((PathBuf::from(crate::platform::os_str(path)), on))
         })
         .collect()
-}
-
-/// Имя файла сеанса проекта `root`: путь с `%` вместо `/`. Длинное имя укорачивается и
-/// дополняется хешем пути: имя файла не длиннее 255 байт.
-pub(crate) fn session_name(root: &Path) -> OsString {
-    let bytes: Vec<u8> = (crate::platform::bytes(root.as_os_str()).iter())
-        .map(|&byte| if byte == b'/' { b'%' } else { byte })
-        .collect();
-    if bytes.len() <= 200 {
-        return crate::platform::os_string(bytes);
-    }
-    let hash = crate::infra::dirs::stable_hash(crate::platform::bytes(root.as_os_str()));
-    let mut name = bytes[bytes.len() - 180..].to_vec();
-    name.extend(format!("-{hash:016x}").into_bytes());
-
-    crate::platform::os_string(name)
 }
 
 /// Прошлый сеанс проекта `root` из текста его файла; файлы, которых с прошлого сеанса не стало,
@@ -708,14 +692,5 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].starts_with("tab ") && kept[0].ends_with("/a.txt\n"));
         h.copies_agree();
-    }
-
-    #[test]
-    fn session_name_keeps_short_paths_and_hashes_long_ones() {
-        assert_eq!(session_name(Path::new("/home/a/p")), "%home%a%p");
-        let deep = PathBuf::from(format!("/{}", "каталог/".repeat(40)));
-        let name = session_name(&deep);
-        assert!(name.len() <= 255, "{}", name.len());
-        assert_ne!(name, session_name(&deep.join("x")));
     }
 }

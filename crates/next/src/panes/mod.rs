@@ -134,6 +134,12 @@ impl Panes {
         tabs.map(|(path, tab)| (path.clone(), tab.opened)).collect()
     }
 
+    /// Вкладки панелей по порядку.
+    #[cfg(test)]
+    pub(crate) fn rows(&self) -> [Vec<PathBuf>; 2] {
+        (self.sides.get(&())).map_or(Default::default(), |sides| sides.rows.clone())
+    }
+
     fn put(&mut self, path: PathBuf, aside: bool, show: bool, cx: &mut Cx<Self>) {
         let Some(placed) = self.tabs.get(&path).map(|tab| tab.placed) else {
             return;

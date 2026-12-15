@@ -166,7 +166,7 @@ impl World for Fake {
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, language: Language, feed: Feed<ServerSignal>) {
+    fn serve(&self, _: &Path, language: Language, feed: Feed<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
         let docs = BTreeMap::new();
@@ -272,7 +272,7 @@ pub struct Harness {
     pressed: Option<Point>,
 }
 
-/// Компоненты редактора, без пробных.
+/// Окно без фокуса при масштабе 1.
 pub fn window(width: f64, height: f64) -> WindowView {
     WindowView {
         width,
@@ -302,6 +302,7 @@ pub fn lines(list: &Display) -> Vec<(Rect, String)> {
         .collect()
 }
 
+/// Компоненты редактора, без пробных.
 pub fn owners() -> impl Iterator<Item = Part> {
     let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
 
@@ -318,6 +319,26 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     }
 }
 
+/// Точка области: ряд и ячейка.
+pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
+    let place = crate::exec::place_of(exec, area).unwrap();
+    assert!(!place.is_empty(), "область {area:?} скрыта");
+
+    let seen = exec.seen();
+    let width = f64::from(seen.fonts().cell(seen.look().scale));
+    let left = match &area.area {
+        AreaId::Text(path) => seen
+            .see::<Viewport>(path)
+            .map_or(0.0, |it| it.grid.gutter.into()),
+        _ => 0.0,
+    };
+
+    Point {
+        x: place.x + left + (cell as f64 + 0.25) * width,
+        y: place.y + (row as f64 + 0.5) * seen.look().line() as f64,
+    }
+}
+
 impl Harness {
     pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
         let mut h = Harness::unstarted(files, reversed);
@@ -330,7 +351,6 @@ impl Harness {
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        fuse::arm(None);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
         let dir = std::env::temp_dir().join(name);
@@ -338,6 +358,13 @@ impl Harness {
         for (name, text) in files {
             fs::write(dir.join(name), text).unwrap();
         }
+
+        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Окно `window` проекта `dir`, ещё не открытое.
+    pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        fuse::arm(None);
         let state = State {
             now: Instant::now(),
             watches: BTreeMap::new(),
@@ -358,7 +385,7 @@ impl Harness {
             saved: dir.with_extension("state"),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, window(WIDTH, HEIGHT), reversed);
+        let exec = Exec::new(world.clone(), dir, window, reversed);
 
         Harness {
             exec,
@@ -598,6 +625,7 @@ impl Harness {
             "Down" => KeyName::Down,
             "PageDown" => KeyName::PageDown,
             "F3" => KeyName::F(3),
+            _ if rest.chars().count() > 1 => panic!("клавиши {name} нет"),
             _ => sign
                 .to_digit(10)
                 .map_or(KeyName::Letter(sign), |it| KeyName::Digit(it as u8)),
@@ -613,22 +641,7 @@ impl Harness {
 
     /// Точка области: ряд и ячейка.
     pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
-        let place = crate::exec::place_of(&self.exec, area).unwrap();
-        assert!(!place.is_empty(), "область {area:?} скрыта");
-
-        let seen = self.exec.seen();
-        let width = f64::from(seen.fonts().cell(seen.look().scale));
-        let left = match &area.area {
-            AreaId::Text(path) => seen
-                .see::<Viewport>(path)
-                .map_or(0.0, |it| it.grid.gutter.into()),
-            _ => 0.0,
-        };
-
-        Point {
-            x: place.x + left + (cell as f64 + 0.25) * width,
-            y: place.y + (row as f64 + 0.5) * seen.look().line() as f64,
-        }
+        spot(&self.exec, area, row, cell)
     }
 
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
@@ -648,6 +661,12 @@ impl Harness {
     /// Щелчки колеса в точке `at`, по три ряда вниз каждый.
     pub fn wheel(&mut self, at: Point, clicks: f32) {
         let delta = MouseScrollDelta::LineDelta(0.0, -clicks);
+        self.exec.wheel(at, delta, TouchPhase::Moved);
+    }
+
+    /// Щелчки колеса вбок, по три ячейки вправо каждый.
+    pub fn sideways(&mut self, at: Point, clicks: f32) {
+        let delta = MouseScrollDelta::LineDelta(-clicks, 0.0);
         self.exec.wheel(at, delta, TouchPhase::Moved);
     }
 

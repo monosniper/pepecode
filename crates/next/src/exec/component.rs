@@ -490,6 +490,10 @@ impl Parts {
     pub(super) fn tabs(&self) -> Vec<(std::path::PathBuf, u64)> {
         self.panes.opened()
     }
+
+    pub(super) fn rows(&self) -> [Vec<std::path::PathBuf>; 2] {
+        self.panes.rows()
+    }
 }
 
 macro_rules! declare_events {

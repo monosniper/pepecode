@@ -1033,7 +1033,7 @@ mod bench {
                 let dir = self
                     .state
                     .join("recovery")
-                    .join(session::session_name(root));
+                    .join(pepe_lib::session::projects::session_name(root));
                 for (path, text) in &scene.rescued {
                     let written =
                         pepe_lib::session::rescue_files::write(&dir, &root.join(path), text);
@@ -1046,7 +1046,7 @@ mod bench {
                 let file = self
                     .state
                     .join("sessions")
-                    .join(session::session_name(root));
+                    .join(pepe_lib::session::projects::session_name(root));
                 fs::create_dir_all(file.parent().expect("каталог")).expect("каталог сеансов");
                 fs::write(file, &text).expect("файл сеанса обстановки");
             }
@@ -1132,7 +1132,7 @@ mod bench {
             let file = self
                 .state
                 .join("sessions")
-                .join(session::session_name(root));
+                .join(pepe_lib::session::projects::session_name(root));
 
             String::from_utf8(fs::read(file).expect("файл сеанса")).expect("сеанс - текст")
         }
@@ -1533,7 +1533,7 @@ mod bench {
             if let Some(dir) = &self.project {
                 text = text.replace(&dir.display().to_string(), PROJECT);
                 // Файл сеанса проекта (записанный при выходе) назван по корню.
-                let name = session::session_name(dir);
+                let name = pepe_lib::session::projects::session_name(dir);
                 text = text.replace(&*name.to_string_lossy(), PROJECT);
             }
             if let Some(dir) = &self.config {

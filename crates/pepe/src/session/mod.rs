@@ -19,6 +19,7 @@ use crate::app::{Event, Fx, Keep, Proxy, Reply};
 use crate::infra::util::{STATE, read_regular};
 use crate::session::msg::SessionMsg;
 use crate::text::Phrase;
+use pepe_lib::session::projects::{parse, recent, store};
 
 /// Сколько недавних проектов помнит редактор.
 const RECENT: usize = 20;
@@ -59,39 +60,6 @@ pub(crate) fn launch(proxy: Proxy, root: PathBuf, base: Option<String>, label: O
     };
     // Ошибка отправки означает, что цикл событий уже завершён.
     let _ = proxy.send_event(Event::Chrome(ChromeEvent::Failed(failure)));
-}
-
-/// Файл со списком недавних проектов в каталоге состояния `state`: по пути в строке,
-/// последний открытый первым.
-fn store(state: &Path) -> PathBuf {
-    state.join("recent")
-}
-
-/// Проект, открытый последним, если его каталог ещё на месте. Читает диск: вызывается
-/// при запуске, до создания окна.
-pub(crate) fn last() -> Option<PathBuf> {
-    let state = crate::platform::state();
-
-    recent(state.as_deref())
-        .into_iter()
-        .next()
-        .filter(|root| root.is_dir())
-}
-
-/// Недавние проекты из каталога состояния `state`.
-pub(super) fn recent(state: Option<&Path>) -> Vec<PathBuf> {
-    let listed = state.and_then(|state| read_regular(&store(state), STATE).ok());
-
-    parse(&listed.unwrap_or_default())
-}
-
-pub(crate) fn parse(listed: &[u8]) -> Vec<PathBuf> {
-    let lines = listed.split(|&byte| byte == b'\n');
-
-    lines
-        .filter(|line| !line.is_empty())
-        .map(|line| crate::platform::os_str(line).into())
-        .collect()
 }
 
 /// Переписывает файл недавних `store`: `change` получает прежний список и отдаёт новый.

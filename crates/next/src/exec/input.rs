@@ -152,6 +152,8 @@ pub enum KeyName {
     Down,
     PageDown,
     F(u8),
+    /// Клавиша, у которой действий нет.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

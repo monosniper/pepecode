@@ -31,13 +31,14 @@ mod labels;
 mod list;
 
 pub(in crate::paint) use button::{CHECK, Fill, Ghost, Solid};
-pub(crate) use canvas::ShadowMask;
 pub use canvas::{Area, Canvas};
 pub(crate) use canvas::{blend, squiggle};
 pub(in crate::paint) use chip::CHIP;
 pub use field::{FieldSpot, Input};
 pub(in crate::paint) use field::{FieldState, Frame};
-pub(in crate::paint) use float::{Elevation, anchor};
+pub use float::Elevation;
+pub(in crate::paint) use float::anchor;
+pub(crate) use float::{Shadows, dark};
 pub(in crate::paint) use hits::Role;
 pub use hits::{
     BarButton, EmptyItem, FindButton, Hits, PointerHit, SearchToggle, Target, Tip, WelcomeSpot,

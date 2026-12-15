@@ -4,12 +4,16 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+lsp-types = { version = "0.97", default-features = false }
 pepe-core = { path = "../core" }
 pepe-lib = { path = "../lib" }
 pepe-ui = { path = "../ui" }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+softbuffer = { version = "0.4", default-features = false, features = ["wayland", "wayland-dlopen"] }
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-dlopen"] }
 
 [dev-dependencies]
-pepe-core = { path = "../core", features = ["local-revisions"] }
-pepe-replay = { path = "../../tools/replay" }
 pepe-ui = { path = "../ui", features = ["drawn"] }
+pepe-core = { path = "../core", features = ["local-revisions"] }
+pepe-lib = { path = "../lib", features = ["tests"] }
+pepe-replay = { path = "../../tools/replay" }

@@ -151,10 +151,12 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<
     Some((point, slide))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct CaretView {
     pub cursor: Cursor,
     pub selection: Option<(Cursor, Cursor)>,
+    /// Все курсоры: место и начало выделения; главный - последним.
+    pub carets: Vec<(Cursor, Cursor)>,
 }
 
 /// Последние правки текста.

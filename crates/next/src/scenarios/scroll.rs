@@ -239,13 +239,117 @@ fn bar_goes_out_after_the_scroll() {
         h.open("a.rs", false);
         assert!(h.exec.sleep_until().is_none());
         h.touch(over(h, "a.rs"), Some((0.0, -40.0)));
-        h.exec.counts = Default::default();
+        let before = h.exec.frames();
         h.wait(900);
-        assert_eq!(h.exec.counts.frames, 0, "полоса ещё видна целиком");
+        assert_eq!(h.exec.frames() - before, 0, "полоса ещё видна целиком");
         h.wait(150);
-        assert_eq!(h.exec.counts.frames, 1, "гаснет");
+        assert_eq!(h.exec.frames() - before, 1, "гаснет");
         h.wait(200);
-        assert_eq!(h.exec.counts.frames, 2, "погасла");
+        assert_eq!(h.exec.frames() - before, 2, "погасла");
         assert!(h.exec.sleep_until().is_none());
+    });
+}
+
+/// Ячеек видно в области текста `name`.
+fn columns(h: &Harness, name: &str) -> f64 {
+    let place = crate::exec::place_of(&h.exec, &h.text_area(name)).unwrap();
+    let grid = h.see::<Viewport>(&h.path(name)).unwrap().grid;
+
+    (place.width - f64::from(grid.gutter)) / f64::from(grid.cell)
+}
+
+#[test]
+fn text_rolls_sideways_to_its_longest_line() {
+    let long = format!("{}\n{}", "x".repeat(300), lines());
+    both(&[("a.rs", &long)], |h| {
+        h.open("a.rs", false);
+        let at = over(h, "a.rs");
+        let last = 301.0 - columns(h, "a.rs");
+        h.sideways(at, 4.0);
+        h.wait(1000);
+        near(view(h, "a.rs").1, 12.0);
+        near(view(h, "a.rs").0, 0.0);
+        // Пальцы ведут по одной оси - той, по которой сдвинулись дальше.
+        h.touch(at, Some((-60.0, -40.0)));
+        let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
+        near(view(h, "a.rs").1, 12.0 + 90.0 / cell);
+        near(view(h, "a.rs").0, 0.0);
+        h.touch(at, Some((-20.0, -40.0)));
+        near(view(h, "a.rs").1, 12.0 + 90.0 / cell);
+        near(view(h, "a.rs").0, 3.0);
+        h.sideways(at, 500.0);
+        h.wait(1000);
+        near(view(h, "a.rs").1, last);
+        h.configure(|settings| settings.wrap = true);
+        h.sideways(at, 2.0);
+        h.wait(1000);
+        assert_eq!(view(h, "a.rs").1, 0.0, "переносимый вбок не едет");
+    });
+}
+
+#[test]
+fn caret_beyond_the_right_edge_is_shown() {
+    let long = "слово ".repeat(60);
+    both(&[("a.rs", &format!("{long}\nx"))], |h| {
+        h.open("a.rs", false);
+        for _ in 0..150 {
+            h.key("Right");
+        }
+        near(view(h, "a.rs").1, 151.0 - columns(h, "a.rs"));
+    });
+}
+
+/// Меню у места текста едет и вбок вместе с ним.
+#[test]
+fn menu_at_the_text_rides_sideways() {
+    let long = "x".repeat(300);
+    both(&[("a.rs", &long)], |h| {
+        h.open("a.rs", false);
+        for _ in 0..40 {
+            h.key("Right");
+        }
+        h.key("Alt+Enter");
+        let menu = crate::exec::view::AreaRef::new(
+            crate::exec::Part::Popup,
+            crate::exec::view::AreaId::Menu,
+        );
+        let left = |h: &Harness| crate::exec::place_of(&h.exec, &menu).unwrap().x;
+        let before = left(h);
+        h.sideways(over(h, "a.rs"), 2.0);
+        assert!((before - left(h)).abs() <= 1.0);
+        h.wait(1000);
+        let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
+        assert!((before - 6.0 * cell - left(h)).abs() <= 1.0);
+    });
+}
+
+/// Окно другого размера и перенос к курсору не прыгают.
+#[test]
+fn resize_keeps_the_text_where_it_is() {
+    both(&[("a.rs", &lines())], |h| {
+        h.configure(|settings| settings.wrap = true);
+        h.open("a.rs", false);
+        h.wheel(over(h, "a.rs"), 10.0);
+        h.wait(1000);
+        h.resize(500.0, 300.0);
+        near(drawn(h, "a.rs"), 30.0);
+    });
+}
+
+/// Место, названное до того, как текст показан, видно вместе с ним; полосы от этого нет.
+#[test]
+fn place_asked_before_the_text_is_shown_is_seen_with_it() {
+    both(&[("a.rs", &lines())], |h| {
+        let (path, at) = (h.path("a.rs"), Some((150, 0)));
+        let how = crate::texts::msg::How {
+            show: true,
+            ..Default::default()
+        };
+        h.exec
+            .send(crate::texts::msg::TextsMsg::Open { path, at, how });
+        h.settle();
+        let view = h.see::<Viewport>(&h.path("a.rs")).unwrap();
+        assert!(view.find((150, 0)).is_some(), "{}", view.top);
+        assert!(view.top > 100.0);
     });
 }
