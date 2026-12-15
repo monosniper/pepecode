@@ -475,7 +475,6 @@
 +            gone.for_each(drop);
 
 # 2.10 сохранённый ответ доставляется и отменённому
-= отменить некому: ответ снимается со стека следующим шагом, доставки с двумя такими нет ни у кого
 @ exec/mod.rs
 -                if self.works.wanted(id) {
 +                let _ = id;
@@ -546,8 +545,8 @@
 
 # 3.03 запись не узнаёт своей прежней
 @ disk/mod.rs
--if known.is_some() && world.stamp(&file) != known && !ours() {
-+if known.is_some() && world.stamp(&file) != known && (!ours() || true) {
+-Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
++Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => return Written::Refused,
 
 # 3.04 просьба записать ещё раз забыта
 @ texts/mod.rs
@@ -1035,12 +1034,13 @@
 
 # 4.14 круг сообщений бросает весь стек
 @ exec/mod.rs
--self.stack.truncate(floor);
-+self.stack.clear();
+-let mut circle = self.stack.split_off(floor);
++let mut circle = std::mem::take(&mut self.stack);
 
 # 4.15 круг сообщений оставляет свои шаги
 @ exec/mod.rs
--self.stack.truncate(floor);
+-let mut circle = self.stack.split_off(floor);
++let mut circle = Vec::new();
 
 # 4.16 высота круга меряется с начала
 @ exec/mod.rs
@@ -1061,3 +1061,154 @@
 @ servers/mod.rs
 -self.deferred.insert(language);
 +let _ = language;
+
+# 5.01 конец записи не продлевает "своё": медленная запись - чужая перемена
+@ disk/mod.rs
+-own.at = cx.now;
++let _ = own;
+
+# 5.02 упавшая работа записи молчит: запись не кончается
+@ exec/work.rs
+-None => Some((self.table.remove(&id)?.lost)()),
++None => {
++self.table.remove(&id);
++None
++}
+
+# 5.03 паники не стареют: третья за день - выход
+@ exec/mod.rs
+-self.fallen.retain(|at| self.now - *at < SPAN);
++self.fallen.retain(|at| self.now - *at < SPAN * 10_000);
+
+# 5.04 отказ записи одного файла снимает просьбу другого
+@ texts/mod.rs
+-if let Some(open) = self.open.get_mut(path, cx) {
++let _ = path;
++for it in self.open.ids() {
++let Some(open) = self.open.get_mut(&it, cx) else { continue };
+ open.again = None;
+
+# 5.05 сервер умер в паузе набора: ждущий вопрос без отказа
+@ servers/mod.rs
+-if self.told(&path, cx).is_none() {
++let _ = self.told(&path, cx);
++if path.as_os_str().is_empty() {
+
+# 5.06 отказ записи не снимает закрытие окна
+@ guard/mod.rs
+-self.quitting = None;
+ self.closing.clear();
+
+# 5.07 отказ записи не снимает закрытие вкладки
+@ guard/mod.rs
+ self.quitting = None;
+-self.closing.clear();
+
+# 5.08 читаемое из прежнего проекта не забывается
+@ texts/mod.rs
+-.retain(|path, _| root.is_some_and(|root| path.starts_with(root)));
++.retain(|_, _| root.is_some());
+
+# 5.09 клавиши уходят в правую панель, которой нет
+@ panes/sides.rs
+-self.right = right && !self.rows[1].is_empty();
++self.right = right;
+
+# 5.10 после круга сообщений никто не сводится
+@ exec/mod.rs
+ for part in self.order().into_iter().rev() {
+-self.catch_up(part, torn.clone());
++let _ = (part, &torn);
+
+# 5.11 "Закрыть вкладку" удалённого файла спрашивает о правках
+@ disk/mod.rs
+-Some((Choice::Close, _)) => cx.to(TextsMsg::Drop { paths: vec![path] }),
++Some((Choice::Close, _)) => cx.to(TextsMsg::Close { paths: vec![path] }),
+
+# 5.12 новая отметка диска наблюдателям не видна
+@ texts/view.rs
+ it.temporary,
+-it.disk,
+ it.language,
+
+# 5.13 снято открытое окошко - ждущее не показано
+@ popup/mod.rs
+ {
+-self.next(cx);
++self.modal.remove(&(), cx);
+ }
+
+# 5.14 подсказку снимает и щелчок
+@ hints/mod.rs
+-Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
++Event::Exec(ExecEvent::Acted(Action::Key | Action::Press)) => self.clear(cx),
+
+# 5.15 ждавшее записи окно закрывается, не проверяя правок
+@ guard/mod.rs
+ self.quitting = None;
+-self.quit(cx);
++cx.exit();
+
+# 5.16 вкладки сводятся в порядке имён
+@ panes/mod.rs
+-stale.sort_by_key(|(_, now)| now.is_some());
++stale.sort_by_key(|(_, now)| now.is_none());
+
+# 5.17 замечания упавшего при запуске сервера висят
+@ servers/mod.rs
+ for path in service.docs.keys() {
+-self.problems.remove(path, cx);
++if cx.now - service.started >= SHORT_LIFE { self.problems.remove(path, cx); }
+
+# 5.18 спасение бросает правки, если корень сменился тем же тактом
+@ exec/mod.rs
+-self.world.rescue(root, text);
++if text.path().starts_with(root) { self.world.rescue(root, text); }
+
+# 5.19 ответ "Не сохранять" закрывает окно, не дожидаясь начатой записи
+@ exec/mod.rs
+-(self.leaving || self.exiting) && !self.works.keeping()
++self.leaving || self.exiting && !self.works.keeping()
+
+# 5.20 просьба записать ещё раз при закрытии вкладки забыта
+@ guard/mod.rs
+-cx.to(TextsMsg::Save { paths: save, over });
++if save.iter().all(|path| cx.see::<Writing>(path).is_none()) { cx.to(TextsMsg::Save { paths: save, over }); }
+
+# 6.01 удалённый снаружи файл не пишется
+@ disk/mod.rs
+-Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
++Some((known, Ok(now))) if now != Some(known) && !ours() => return Written::Refused,
++Some((_, Ok(None))) => return Written::Refused,
+
+# 6.02 не узнать, есть ли файл, - он удалён
+@ disk/mod.rs
+-Err(_) => return Check::Unknown,
++Err(_) => return Check::Gone,
+
+# 6.03 файл, исчезнувший перед чтением, - нечитаемый
+@ disk/mod.rs
+-Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
++Err(error) if error.kind() == io::ErrorKind::NotFound && false => return Check::Gone,
+
+# 6.04 файл, исчезнувший посреди сверки перед записью, не пишется
+@ disk/mod.rs
+-matches!(check, Check::Ours { .. } | Check::Gone)
++matches!(check, Check::Ours { .. })
+
+# 6.05 запись не глядя, когда не узнать, что на диске
+= где не взять отметку, там не создать и файла: отказ тот же
+@ disk/mod.rs
+-Some((_, Err(error))) => Err(error),
+ Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
+
+# 6.06 потерянные события слежки забыты
+@ disk/mod.rs
+-DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
++DiskMsg::Seen(Watched::Lost) => {}
+
+# 6.07 брошенное кругом исчезновение никому не сказано
+@ exec/mod.rs
+-self.catch_up(part, torn.clone());
++let _ = &torn;
++self.catch_up(part, Vec::new());
