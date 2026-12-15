@@ -4,7 +4,7 @@ use pepe_core::Buffer;
 
 use crate::{exec::work::Answer, world::DiskStamp};
 
-pub type Loaded = Result<(Buffer, Option<DiskStamp>), String>;
+pub type Loaded = Result<(Buffer, DiskStamp), String>;
 
 /// Как показать открытый файл.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

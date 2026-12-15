@@ -1,6 +1,6 @@
 //! Правила устройства, каждое - сценарием, который краснеет без него.
 
-use std::fs;
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::{
     harness::{Harness, both},
@@ -11,10 +11,10 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
     exec::{
-        At, Part, Reply,
+        At, Part, Reply, STEPS,
         fuse::{self, Bomb},
         input::Button,
-        view::{AreaId, Point},
+        view::{AreaId, Point, Standing},
     },
     hints::view::Hover,
     layout::view::PROMPT,
@@ -1539,6 +1539,31 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
 }
 
 #[test]
+#[ignore = "П23: забывает Session"]
+fn rescued_is_forgotten_after_the_write() {
+    both(FILES, |h| {
+        edited(h);
+        fall(h, Part::Hints);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.rescued("a.rs"), None);
+    });
+}
+
+/// Корень сменился, правленый текст прежнего проекта открыт: спасён и он.
+#[test]
+fn text_outside_the_project_is_rescued() {
+    both(FILES, |h| {
+        edited(h);
+        fs::create_dir(h.path("другой")).unwrap();
+        h.exec.project(h.path("другой"));
+        h.settle();
+        fall(h, Part::Hints);
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
+    });
+}
+
+#[test]
 fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
     both(FILES, |h| {
         edited(h);
@@ -1565,5 +1590,110 @@ fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
+    });
+}
+
+/// Круг оборван на любом шаге закрытия текста, в том числе на `changed`: о закрытом знают все.
+#[test]
+fn circle_cut_on_the_closing_tells_everyone() {
+    let mut closed = 0;
+    for left in STEPS - 3..STEPS {
+        let mut h = Harness::new(FILES, false);
+        h.open("a.rs", false);
+        let path = h.path("a.rs");
+        h.exec.send(WitnessMsg::CloseAfter { left, path });
+        h.settle();
+        let open = h.see::<Text>(&h.path("a.rs")).is_some();
+        assert_eq!(h.exec.tabs().len(), usize::from(open), "{left}");
+        closed += usize::from(!open);
+        h.check();
+    }
+    assert_eq!(closed, 2, "на последнем закрыть не успели");
+}
+
+/// Запись шла дольше, чем помнится своё: событие слежки о ней - не чужая перемена.
+#[test]
+fn slow_write_is_not_a_foreign_change() {
+    both(FILES, |h| {
+        edited(h);
+        h.exec.send(WitnessMsg::Window);
+        h.key("Esc");
+        h.key("Ctrl+S");
+        let written = h.start();
+        h.wait(3_000);
+        h.finish(written);
+        h.watched(&["a.rs"]);
+        h.settle();
+        assert_eq!(h.see::<Note>(&()).map(|note| note.changes), Some(0));
+    });
+}
+
+fn standing(h: &Harness, name: &str) -> Option<String> {
+    h.see::<Standing>(&(Part::Disk, h.path(name)))
+        .map(|it| it.title.clone())
+}
+
+/// Не узнать, есть ли файл: вопрос о нём прежний, запись - отказ, правки целы.
+#[test]
+fn unreachable_file_changes_nothing() {
+    both(FILES, |h| {
+        let dir = h.path("d");
+        let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
+        fs::create_dir(&dir).unwrap();
+        h.rewrite("d/e.rs", "delta\n");
+        h.open("d/e.rs", false);
+        h.key("x");
+        mode(0o000);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.questions(), h.dirty("d/e.rs")), (0, true));
+        mode(0o755);
+        h.change_on_disk("d/e.rs", "чужое\n");
+        let asked = standing(h, "d/e.rs");
+        assert!(asked.is_some());
+        mode(0o000);
+        h.watched(&["d/e.rs"]);
+        h.settle();
+        assert_eq!(standing(h, "d/e.rs"), asked);
+        mode(0o755);
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
+        assert_eq!((h.on_disk("d/e.rs"), h.questions()), ("xdelta\n".into(), 0));
+    });
+}
+
+/// Файл исчез между отметкой и чтением: он удалён, а не нечитаем.
+#[test]
+fn file_gone_before_the_reading_is_gone() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.vanish_on_read();
+        h.change_on_disk("a.rs", "чужое\n");
+        assert_eq!(h.questions(), 1);
+        h.open("b.rs", false);
+        h.key("y");
+        h.rewrite("b.rs", "чужое\n");
+        h.vanish_on_read();
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!((h.on_disk("b.rs"), h.questions()), ("ybeta\n".into(), 1));
+    });
+}
+
+/// Слежка потеряла события: сверены все открытые, о переменах сказано всем.
+#[test]
+fn lost_watch_events_are_a_full_check() {
+    both(FILES, |h| {
+        h.open("b.rs", false);
+        edited(h);
+        h.exec.send(WitnessMsg::Window);
+        h.key("Esc");
+        h.rewrite("a.rs", "чужое\n");
+        h.rewrite("b.rs", "чужое\n");
+        h.watch_lost();
+        h.settle();
+        assert_eq!((h.text("b.rs"), h.questions()), ("чужое\n".into(), 1));
+        assert_eq!(h.see::<Note>(&()).map(|note| note.changes), Some(1));
     });
 }

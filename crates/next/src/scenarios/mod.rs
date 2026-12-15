@@ -1,5 +1,6 @@
 //! Сценарии: сырой ввод, чтение только опубликованного.
 
+mod acceptance;
 mod cost;
 mod focus;
 mod harness;

@@ -196,7 +196,7 @@ impl Texts {
             return;
         };
         if let Answer::Fresh(Ok((buffer, stamp))) = answer {
-            let open = Open::new(buffer, stamp, opening.how.peek);
+            let open = Open::new(buffer, Some(stamp), opening.how.peek);
             self.open.insert(path.clone(), open, cx);
             self.lay(&path, cx);
             self.show(path, opening, cx);

@@ -3,6 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf, time::Instant};
 
 use crate::{
+    config::view::Language,
     disk::msg::DiskEvent,
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
@@ -11,7 +12,7 @@ use crate::{
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
         },
-        work::{Answer, Lane, Query, Slot},
+        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
     file_ops::msg::FileOpsEvent,
     popup::{Popup, msg::Question as PopupQuestion},
@@ -19,8 +20,8 @@ use crate::{
         Servers,
         msg::{Kind, Question},
     },
-    texts::view::Text,
-    world::ServerReply,
+    texts::{msg::TextsMsg, view::Text},
+    world::{ServerReply, ServerSignal, World},
 };
 
 /// Сколько действий пользователя видел `Echo`.
@@ -145,8 +146,22 @@ pub enum WitnessMsg {
     /// Слать это сообщение себе без конца, с пустыми между ними.
     Circle,
     Nothing,
-    /// То же - на конец записи.
+    /// Слать себе, пока не кончится `left`, затем закрыть текст.
+    CloseAfter {
+        left: usize,
+        path: PathBuf,
+    },
+    /// Слать `Circle` - на конец записи.
     CircleOnWritten,
+    /// Свой сервер.
+    Serve,
+    Signal,
+    /// Вопрос серверу с памятью; `cancel` - прежним шагом той же доставки он отменён.
+    Recall {
+        cancel: bool,
+    },
+    Recalled(Answer<ServerReply>),
+    CancelRecall,
 }
 
 /// Место вопроса о файле.
@@ -175,7 +190,20 @@ pub struct Witness {
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
     circle: bool,
+    sub: Option<Sub>,
 }
+
+struct Serve;
+
+impl Stream for Serve {
+    type Item = ServerSignal;
+
+    fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
+        world.serve(Language::Python, feed);
+    }
+}
+
+const RECALL: Slot = Slot::new("помнит");
 
 struct Watched;
 struct Tree;
@@ -380,7 +408,34 @@ impl Component for Witness {
                 cx.to(WitnessMsg::Circle);
             }
             WitnessMsg::Nothing => {}
+            WitnessMsg::CloseAfter { left: 0, path } => cx.to(TextsMsg::Drop { paths: vec![path] }),
+            WitnessMsg::CloseAfter { left, path } => cx.to(WitnessMsg::CloseAfter {
+                left: left - 1,
+                path,
+            }),
             WitnessMsg::CircleOnWritten => self.circle = true,
+            WitnessMsg::Serve => self.sub = Some(cx.subscribe(Serve, |_| WitnessMsg::Signal)),
+            WitnessMsg::Signal => {}
+            WitnessMsg::Recall { cancel } => {
+                let Some(sub) = &self.sub else {
+                    return;
+                };
+                let id = sub.id();
+                let query = Query::to(sub, move |world, answer| {
+                    world.outline(id, std::path::Path::new("нет"), answer);
+                })
+                .about(About::Project, "вопрос".into());
+                if cancel {
+                    cx.to(WitnessMsg::CancelRecall);
+                }
+                cx.query(query.at(RECALL), WitnessMsg::Recalled);
+            }
+            WitnessMsg::Recalled(_) => {
+                if let Some(note) = self.note(cx) {
+                    note.written += 1;
+                }
+            }
+            WitnessMsg::CancelRecall => cx.cancel(RECALL),
         }
     }
 

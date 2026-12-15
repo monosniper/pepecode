@@ -28,6 +28,14 @@ pub enum ServerSignal {
     Lost,
 }
 
+/// Что сказала слежка.
+#[derive(Clone, Debug)]
+pub enum Watched {
+    Paths(Vec<PathBuf>),
+    /// Часть событий потеряна: какие пути сменились, не узнать.
+    Lost,
+}
+
 /// Мерка моноширинного текста.
 #[derive(Clone, Copy, Debug)]
 pub struct Fonts {
@@ -47,19 +55,17 @@ pub trait World: Send + Sync {
     fn now(&self) -> Instant;
     fn fonts(&self) -> &Fonts;
 
-    fn stamp(&self, path: &Path) -> Option<DiskStamp>;
+    /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
+    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
     /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
-    /// чтения.
-    fn read(
-        &self,
-        path: &Path,
-        wanted: Option<Encoding>,
-    ) -> io::Result<(Buffer, Option<DiskStamp>)>;
-    fn write(&self, snapshot: &Snapshot) -> io::Result<Option<DiskStamp>>;
+    /// чтения; файла нет - `NotFound`.
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)>;
+    /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
+    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
-    /// Слежка за каталогом: пути, которые сменились.
-    fn watch(&self, root: PathBuf, feed: Feed<Vec<PathBuf>>);
+    /// Слежка за каталогом.
+    fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 
     fn serve(&self, language: Language, feed: Feed<ServerSignal>);
     fn note(&self, server: SubId, note: Note);

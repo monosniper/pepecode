@@ -5,6 +5,7 @@ pub mod view;
 
 use std::{
     collections::HashMap,
+    io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -23,7 +24,7 @@ use crate::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{DiskStamp, World},
+    world::{DiskStamp, Watched, World},
 };
 use msg::{Check, DiskEvent, DiskMsg, Written};
 use view::Writing;
@@ -130,23 +131,26 @@ impl View<Standing> for Asked {
 struct Watch(PathBuf);
 
 impl Stream for Watch {
-    type Item = Vec<PathBuf>;
+    type Item = Watched;
 
-    fn open(self, world: &dyn World, feed: Feed<Vec<PathBuf>>) {
+    fn open(self, world: &dyn World, feed: Feed<Watched>) {
         world.watch(self.0, feed);
     }
 }
 
 /// Читает файл и сравнивает с `contents`.
 fn compare(world: &dyn World, path: &Path, contents: &[Content]) -> Check {
-    let Some(stamp) = world.stamp(path) else {
-        return Check::Gone;
+    let stamp = match world.stamp(path) {
+        Ok(Some(stamp)) => stamp,
+        Ok(None) => return Check::Gone,
+        Err(_) => return Check::Unknown,
     };
     let wanted = contents.first().map(|it| it.snapshot.encoding());
-    let Ok((buffer, read)) = world.read(path, wanted) else {
-        return Check::Unread(stamp);
+    let (buffer, stamp) = match world.read(path, wanted) {
+        Ok(read) => read,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
+        Err(_) => return Check::Unread(stamp),
     };
-    let stamp = read.unwrap_or(stamp);
     let mut ours = contents.iter();
     match ours.find(|it| buffer.same_as(&it.snapshot)) {
         Some(Content { snapshot, state }) => Check::Ours {
@@ -195,8 +199,8 @@ impl Disk {
         let (path, file) = (path.clone(), path.clone());
         let slot = Slot::of(CHECK, &path);
         let query = Query::new(Lane::Reads, move |world| match world.stamp(&file) {
-            stamp if stamp == known => Check::Same(stamp),
-            Some(stamp) if Some(stamp) == unread => Check::Unread(stamp),
+            Ok(stamp) if stamp == known => Check::Same(stamp),
+            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread(stamp),
             _ => compare(world, &file, &contents),
         });
         cx.query(query.at(slot), move |answer| DiskMsg::Checked {
@@ -224,7 +228,19 @@ impl Disk {
         }
     }
 
-    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли.
+    /// Сменилось что угодно: об этом - событие; сверка всех открытых.
+    fn sweep(&mut self, cx: &mut Cx<Self>) {
+        cx.emit(DiskEvent::Changed {
+            paths: Vec::new(),
+            all: true,
+        });
+        for path in cx.ids::<Text>() {
+            self.check(path, cx);
+        }
+    }
+
+    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли. Не узнать,
+    /// есть ли файл, - всё остаётся как есть.
     fn checked(&mut self, path: PathBuf, revision: u64, check: Check, cx: &mut Cx<Self>) {
         let Some(text) = cx.see::<Text>(&path) else {
             return;
@@ -233,6 +249,7 @@ impl Disk {
             return;
         }
         let seen = match &check {
+            Check::Unknown => return,
             Check::Same(stamp) => *stamp,
             Check::Gone => None,
             Check::Ours { stamp, .. } | Check::Other { stamp, .. } | Check::Unread(stamp) => {
@@ -249,6 +266,7 @@ impl Disk {
         match check {
             // Текст с тех пор взял другую отметку.
             Check::Same(_) => self.check(&path, cx),
+            Check::Unknown => {}
             Check::Gone => self.ask(path, seen, cx),
             Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
             Check::Ours { .. } | Check::Other { .. } => self.accept(path, revision, check, cx),
@@ -344,8 +362,8 @@ impl Disk {
         }
     }
 
-    /// Запись снимка. Отметка на диске не та, что знает текст, - чужое не затирается, если там
-    /// не прежняя своя запись.
+    /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, - чужое
+    /// не затирается, если там не прежняя своя запись; не узнать, что там, - отказ.
     fn write(&mut self, snapshot: Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
         let last = Some(Content {
@@ -361,14 +379,18 @@ impl Disk {
         let known = text.and_then(|text| text.disk).filter(|_| !over);
         let file = path.clone();
         let query = Query::new(Lane::Writes, move |world| {
-            let ours = || matches!(compare(world, &file, before.as_slice()), Check::Ours { .. });
-            if known.is_some() && world.stamp(&file) != known && !ours() {
-                return Written::Refused;
-            }
+            let ours = || {
+                let check = compare(world, &file, before.as_slice());
 
-            world
-                .write(&snapshot)
-                .map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
+                matches!(check, Check::Ours { .. } | Check::Gone)
+            };
+            let written = match known.map(|known| (known, world.stamp(&file))) {
+                Some((_, Err(error))) => Err(error),
+                Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
+                _ => world.write(&snapshot),
+            };
+
+            written.map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
         });
         cx.query(query, move |answer| DiskMsg::Written {
             path: path.clone(),
@@ -397,7 +419,7 @@ impl Disk {
                     path,
                     revision,
                     state,
-                    stamp,
+                    stamp: Some(stamp),
                 });
 
                 false
@@ -435,7 +457,8 @@ impl Component for Disk {
 
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
-            DiskMsg::Seen(paths) => self.seen(paths, cx),
+            DiskMsg::Seen(Watched::Paths(paths)) => self.seen(paths, cx),
+            DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
             DiskMsg::Checked {
                 path,
                 revision,
@@ -545,13 +568,7 @@ impl Component for Disk {
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         if self.sweep.take().is_some() {
-            cx.emit(DiskEvent::Changed {
-                paths: Vec::new(),
-                all: true,
-            });
-            for path in cx.ids::<Text>() {
-                self.check(path, cx);
-            }
+            self.sweep(cx);
         }
     }
 

@@ -2,12 +2,15 @@ use std::path::PathBuf;
 
 use pepe_core::{Buffer, Snapshot};
 
-use crate::{exec::work::Answer, world::DiskStamp};
+use crate::{
+    exec::work::Answer,
+    world::{DiskStamp, Watched},
+};
 
 #[derive(Debug)]
 pub enum DiskMsg {
-    /// Слежка: пути сменились.
-    Seen(Vec<PathBuf>),
+    /// От слежки.
+    Seen(Watched),
     /// Итог сверки текста `revision`.
     Checked {
         path: PathBuf,
@@ -41,7 +44,10 @@ pub enum DiskMsg {
 pub enum Check {
     /// Отметка та же, что знает текст.
     Same(Option<DiskStamp>),
+    /// Файла нет.
     Gone,
+    /// Не узнать, есть ли файл.
+    Unknown,
     /// Содержимое - состояние `state` текста `revision`: нынешнего или последнего записанного.
     Ours {
         revision: u64,
@@ -49,17 +55,14 @@ pub enum Check {
         stamp: DiskStamp,
     },
     /// Чужое.
-    Other {
-        buffer: Buffer,
-        stamp: DiskStamp,
-    },
+    Other { buffer: Buffer, stamp: DiskStamp },
     /// Не читается.
     Unread(DiskStamp),
 }
 
 #[derive(Debug)]
 pub enum Written {
-    Done(Option<DiskStamp>),
+    Done(DiskStamp),
     /// Файл изменился на диске: не записан.
     Refused,
     Failed(String),

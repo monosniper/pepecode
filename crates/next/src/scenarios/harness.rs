@@ -31,7 +31,7 @@ use crate::{
         msg::{How, TextsMsg},
         view::Text,
     },
-    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, World},
+    world::{DiskStamp, Fonts, Note, ServerReply, ServerSignal, Watched, World},
 };
 
 pub const CELL: f64 = 10.0;
@@ -54,7 +54,7 @@ struct Held {
 
 struct State {
     now: Instant,
-    watches: BTreeMap<SubId, (PathBuf, Feed<Vec<PathBuf>>)>,
+    watches: BTreeMap<SubId, (PathBuf, Feed<Watched>)>,
     services: BTreeMap<SubId, Server>,
     held: Vec<Held>,
     /// Снятые вопросы, ответ на которые ещё держался.
@@ -68,6 +68,8 @@ struct State {
     watched: usize,
     asked: usize,
     reads: usize,
+    /// Файл исчезнет перед следующим чтением.
+    vanish: bool,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
 }
@@ -109,6 +111,10 @@ fn files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+fn stamp(file: &fs::Metadata) -> DiskStamp {
+    (file.modified().ok(), file.len())
+}
+
 impl World for Fake {
     fn now(&self) -> Instant {
         self.state().now
@@ -118,17 +124,22 @@ impl World for Fake {
         &self.fonts
     }
 
-    fn stamp(&self, path: &Path) -> Option<DiskStamp> {
-        pepe_lib::files::disk::save::stamp(path)
+    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
+        match fs::metadata(path) {
+            Ok(file) => Ok(Some(stamp(&file))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 
-    fn read(
-        &self,
-        path: &Path,
-        wanted: Option<Encoding>,
-    ) -> io::Result<(Buffer, Option<DiskStamp>)> {
-        self.state().reads += 1;
-        let stamp = self.stamp(path);
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+        let mut state = self.state();
+        state.reads += 1;
+        if std::mem::take(&mut state.vanish) {
+            fs::remove_file(path)?;
+        }
+        drop(state);
+        let stamp = stamp(&fs::metadata(path)?);
 
         Ok((Buffer::open_in(path, wanted)?, stamp))
     }
@@ -139,13 +150,15 @@ impl World for Fake {
         fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
     }
 
-    fn write(&self, snapshot: &Snapshot) -> io::Result<Option<DiskStamp>> {
-        snapshot.write_to(fs::File::create(snapshot.path())?)?;
+    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
+        assert!(!snapshot.text().contains('§'), "запись упала");
+        let file = fs::File::create(snapshot.path())?;
+        snapshot.write_to(&file)?;
 
-        Ok(self.stamp(snapshot.path()))
+        Ok(stamp(&file.metadata()?))
     }
 
-    fn watch(&self, root: PathBuf, feed: Feed<Vec<PathBuf>>) {
+    fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
         let mut state = self.state();
         state.watched += 1;
         state.watches.insert(feed.id(), (root, feed));
@@ -306,6 +319,7 @@ impl Harness {
             watched: 0,
             asked: 0,
             reads: 0,
+            vanish: false,
             mark: "",
         };
         let fonts = Fonts {
@@ -610,7 +624,16 @@ impl Harness {
 
     /// Слежка сказала о переменах.
     pub fn watched(&mut self, names: &[&str]) {
-        let paths: Vec<PathBuf> = names.iter().map(|name| self.path(name)).collect();
+        let paths = names.iter().map(|name| self.path(name)).collect();
+        self.watch_says(Watched::Paths(paths));
+    }
+
+    /// Слежка потеряла часть событий.
+    pub fn watch_lost(&mut self) {
+        self.watch_says(Watched::Lost);
+    }
+
+    fn watch_says(&mut self, what: Watched) {
         let watches = self
             .world
             .state()
@@ -618,7 +641,12 @@ impl Harness {
             .values()
             .map(|(_, feed)| feed.clone())
             .collect::<Vec<_>>();
-        watches.iter().for_each(|feed| feed.send(paths.clone()));
+        watches.iter().for_each(|feed| feed.send(what.clone()));
+    }
+
+    /// Следующее чтение файла не застанет: он исчез после взятия отметки.
+    pub fn vanish_on_read(&mut self) {
+        self.world.state().vanish = true;
     }
 
     pub fn change_on_disk(&mut self, name: &str, text: &str) {
@@ -629,7 +657,8 @@ impl Harness {
 
     /// Текст файла в каталоге восстановления.
     pub fn rescued(&self, name: &str) -> Option<String> {
-        let dir = self.world.saved.join(self.world.dir.file_name()?);
+        let root = self.see::<Project>(&())?;
+        let dir = self.world.saved.join(root.file_name()?);
 
         fs::read_to_string(dir.join(name)).ok()
     }
