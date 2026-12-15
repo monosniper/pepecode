@@ -26,7 +26,7 @@ pub use pepe_lib::{files::disk::save::Stamp as DiskStamp, lang::syntax::Language
 pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use launch::Launch;
-pub use window::run;
+pub use window::{Late, Then, run};
 
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 

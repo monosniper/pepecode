@@ -6,15 +6,12 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        mpsc::{self, Receiver},
+        mpsc::{self, Receiver, Sender},
     },
 };
 
-use pepe_lib::{infra::guard, keymap::pressed::Pressed, platform};
-use pepe_ui::{
-    draw::FontBase,
-    text::{Text, t},
-};
+use pepe_lib::{infra::guard, keymap::pressed::Pressed};
+use pepe_ui::text::{Text, t};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -29,6 +26,12 @@ use crate::exec::{Exec, input::Cursor, view::WindowView};
 
 type Failure = Box<dyn Error>;
 
+/// Что сделать исполнителю с собранным в фоне.
+pub type Then = Box<dyn FnOnce(&mut Exec) + Send>;
+
+/// Фоновая работа запуска при масштабе экрана.
+pub type Late = Box<dyn FnOnce(f64) -> Then + Send>;
+
 /// Окно и то, что в нём открыть.
 struct Desk<F> {
     root: PathBuf,
@@ -38,8 +41,9 @@ struct Desk<F> {
     wake: Wake,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     cycle: Option<Cycle>,
-    /// Шрифты системы, когда собраны.
-    fonts: Receiver<FontBase>,
+    /// Фоновые работы запуска: их начинает открытие окна.
+    late: Vec<Late>,
+    collected: (Sender<Then>, Receiver<Then>),
     failed: Option<Failure>,
 }
 
@@ -85,6 +89,14 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         let mut cycle = Cycle::new(self.edge.clone(), root, view, wake);
         begin(&mut cycle.exec);
         self.cycle = Some(cycle);
+        for work in self.late.drain(..) {
+            let (collected, wake) = (self.collected.0.clone(), self.wake.clone());
+            guard::spawn("запуск", move || {
+                // Цикла нет: собранное не нужно.
+                let _ = collected.send(work(view.scale));
+                wake();
+            });
+        }
 
         Ok(())
     }
@@ -167,8 +179,8 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
                 return Ok(());
             };
             cycle.news();
-            if let Ok(base) = desk.fonts.try_recv() {
-                cycle.exec.system_fonts(&base);
+            while let Ok(then) = desk.collected.1.try_recv() {
+                then(&mut cycle.exec);
             }
 
             Ok(())
@@ -212,10 +224,11 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
 }
 
 /// Открывает окно проекта `root` и работает, пока его не закроют; `begin` - первое, что делает
-/// исполнитель. `state` - каталог состояния.
+/// исполнитель, `late` - что собирается в фоне. `state` - каталог состояния.
 pub fn run(
     root: PathBuf,
     state: Option<PathBuf>,
+    late: Vec<Late>,
     begin: impl FnOnce(&mut Exec),
 ) -> Result<(), Failure> {
     let event_loop = EventLoop::new()?;
@@ -224,14 +237,6 @@ pub fn run(
         // Цикла нет: будить некого.
         let _ = proxy.send_event(());
     });
-    // Запасные шрифты (эмодзи, CJK) собираются в фоне: до них такие знаки - заглушкой.
-    let (found, fonts) = mpsc::channel();
-    let woke = wake.clone();
-    guard::spawn("шрифты системы", move || {
-        // Цикла нет: шрифты не нужны.
-        let _ = found.send(platform::system_fonts());
-        woke();
-    });
     let mut desk = Desk {
         root,
         begin: Some(begin),
@@ -239,7 +244,8 @@ pub fn run(
         wake,
         surface: None,
         cycle: None,
-        fonts,
+        late,
+        collected: mpsc::channel(),
         failed: None,
     };
     let ran = event_loop.run_app(&mut desk);

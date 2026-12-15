@@ -9,13 +9,23 @@ use std::{env, process::ExitCode};
 use pepe_lib::{
     config::settings,
     infra::{guard, log},
+    platform,
     session::projects,
 };
 use pepe_next::{
     config::msg::ConfigMsg,
     texts::msg::{How, TextsMsg},
-    world::{self, Launch},
+    world::{self, Late, Launch, Then},
 };
+
+/// Запасные шрифты системы (эмодзи, CJK): до них такие знаки рисуются заглушкой.
+fn fonts() -> Late {
+    Box::new(|_| -> Then {
+        let base = platform::system_fonts();
+
+        Box::new(move |exec| exec.system_fonts(&base))
+    })
+}
 
 fn main() -> ExitCode {
     let (config, state) = world::dirs().map(|dirs| (dirs.config, dirs.state)).unzip();
@@ -35,7 +45,7 @@ fn main() -> ExitCode {
     for problem in &problems {
         log!("{problem}");
     }
-    let run = world::run(launch.root, state, |exec| {
+    let run = world::run(launch.root, state, vec![fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
         if let Some(path) = launch.file {
             let how = How {
