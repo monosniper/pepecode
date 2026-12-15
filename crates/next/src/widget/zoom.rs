@@ -53,11 +53,11 @@ mod tests {
         assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), None);
         assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), Some(-1));
         assert_eq!(
-            zoom.wheel(WheelInput::Drag(-4.5)),
+            zoom.wheel(WheelInput::Drag(-6.5)),
             Some(1),
             "остаток - в счёт"
         );
-        zoom.wheel(WheelInput::Drag(2.5));
+        assert_eq!(zoom.wheel(WheelInput::Drag(5.0)), None);
         assert_eq!(zoom.wheel(WheelInput::Release), None);
         assert_eq!(zoom.wheel(WheelInput::Drag(2.5)), None);
 

@@ -312,6 +312,7 @@ impl View<Area> for Tree {
                 context: Context::Tree,
                 text: false,
             }),
+            acts: &[K::NavBack, K::NavForward],
             ..AreaView::plain(AreaKind::Pane)
         }
     }
