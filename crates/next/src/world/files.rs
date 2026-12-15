@@ -83,7 +83,7 @@ mod tests {
         let missing = read(&dir.join("a"), None).unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
         assert!(read(&dir, None).is_err());
-        assert!(read(Path::new("/dev/zero"), None).is_err());
+        assert!(read(Path::new("/dev/null"), None).is_err());
     }
 
     #[test]
