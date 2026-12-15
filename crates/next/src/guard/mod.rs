@@ -1,6 +1,7 @@
 //! Закрытие окна и вкладок с несохранёнными правками.
 
 pub mod msg;
+pub mod view;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -8,7 +9,10 @@ use pepe_ui::text::{Text as Label, t};
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
-    exec::{Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reply, feeds, work::Slot},
+    exec::{
+        Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply, Tracked, View, feeds,
+        work::Slot,
+    },
     popup::{
         Popup,
         msg::{Ask, Choice, Picked, Question},
@@ -16,6 +20,7 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
 };
 use msg::GuardMsg;
+use view::Quitting;
 
 /// Чего ждёт закрытие окна.
 enum Quit {
@@ -30,13 +35,19 @@ type Waiting = BTreeMap<PathBuf, u64>;
 
 #[derive(Default)]
 pub struct Guard {
-    quitting: Option<Quit>,
+    quitting: Tracked<Quit>,
     /// Вкладки, которые закроются после записи.
     closing: Waiting,
     asked: Option<Asked>,
 }
 
-feeds! { Guard {} }
+feeds! { Guard {
+    quitting: Quit[id: ()] => { Quitting(id) }
+} }
+
+impl View<Quitting> for Quit {
+    fn view(&self, (): &(), _: &mut Reader) {}
+}
 
 /// Место вопроса о правках.
 const ASKED: Slot = Slot::new("unsaved");
@@ -125,7 +136,7 @@ impl Guard {
     /// Закрывает окно: идёт запись - после неё, есть правки - с вопросом.
     fn quit(&mut self, cx: &mut Cx<Self>) {
         if cx.ids::<Writing>().next().is_some() {
-            self.quitting = Some(Quit::Check);
+            self.quitting.insert((), Quit::Check, cx);
             return;
         }
         let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
@@ -175,10 +186,11 @@ impl Guard {
     /// текст правлен дальше - вкладка остаётся; всё под вопросом записано или закрыто - вопрос
     /// снят, а о перечитанном с диска он стоит.
     fn settle(&mut self, cx: &mut Cx<Self>) {
-        if let Some(Quit::Confirmed(waiting)) = &mut self.quitting {
+        let waits = matches!(self.quitting.get(&()), Some(Quit::Confirmed(_)));
+        if waits && let Some(Quit::Confirmed(waiting)) = self.quitting.get_mut(&(), cx) {
             *waiting = follow(std::mem::take(waiting), cx);
             if waiting.keys().all(|path| is_written(path, cx)) {
-                self.quitting = None;
+                self.quitting.remove(&(), cx);
                 cx.exit();
             }
         }
@@ -227,7 +239,8 @@ impl Component for Guard {
                     }) => {
                         let over = false;
                         let (paths, _) = asked.split(&checks);
-                        self.quitting = Some(Quit::Confirmed(Self::waiting(paths.clone(), cx)));
+                        let waiting = Quit::Confirmed(Self::waiting(paths.clone(), cx));
+                        self.quitting.insert((), waiting, cx);
                         cx.to(TextsMsg::Save { paths, over });
                         self.settle(cx);
                     }
@@ -265,17 +278,19 @@ impl Component for Guard {
     /// пишет, - и вкладок.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => self.quitting = None,
+            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
             Event::Exec(ExecEvent::Failed(Part::Disk | Part::Texts))
-            | Event::Disk(DiskEvent::Written { failed: true, .. }) => {
-                self.quitting = None;
+            | Event::Disk(DiskEvent::Written {
+                failure: Some(_), ..
+            }) => {
+                self.quitting.remove(&(), cx);
                 self.closing.clear();
             }
-            Event::Disk(DiskEvent::Written { failed: false, .. }) => {
-                if let Some(Quit::Check) = self.quitting
+            Event::Disk(DiskEvent::Written { failure: None, .. }) => {
+                if let Some(Quit::Check) = self.quitting.get(&())
                     && cx.ids::<Writing>().next().is_none()
                 {
-                    self.quitting = None;
+                    self.quitting.remove(&(), cx);
                     self.quit(cx);
                 }
             }

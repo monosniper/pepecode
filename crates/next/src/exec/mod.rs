@@ -137,6 +137,7 @@ impl Exec {
         published.put(&KeyRef::Hot(()), Some(Value::Hot(HotView::default())));
         published.put(&KeyRef::Tip(()), Some(Value::Tip(None)));
         published.put(&KeyRef::Held(()), Some(Value::Held(Mods::NONE)));
+        published.put(&KeyRef::Working(()), Some(Value::Working(Vec::new())));
 
         Exec {
             world,
@@ -275,8 +276,9 @@ impl Exec {
         self.begin();
         self.rescue();
         if self.panicked() >= PANICS {
-            self.give_up();
+            return self.give_up();
         }
+        self.push(Step::Event(Event::Exec(ExecEvent::Stumbled)));
     }
 
     /// Окна больше нет: правки - в каталог восстановления, выход.
@@ -374,11 +376,14 @@ impl Exec {
         self.now = self.world.now();
     }
 
-    /// Тишина, перепроверка наведения, кадр; паника в них - сброс и кадр заново.
+    /// Тишина, перепроверка наведения, знаки работ, кадр; паника в них - сброс и кадр заново.
     fn finish(&mut self) {
         loop {
             self.run();
             self.hover();
+            let signs = self.works.signs();
+            self.publish([], vec![(KeyRef::Working(()), Value::Working(signs))]);
+            self.run();
             let dues: Vec<Due> = Part::ALL
                 .iter()
                 .filter_map(|&part| self.due(part))
@@ -671,6 +676,7 @@ impl Exec {
         if self.panicked() >= PANICS {
             return self.give_up();
         }
+        self.push(Step::Event(Event::Exec(ExecEvent::Stumbled)));
         let keys = circle.into_iter().flat_map(|step| match step {
             Step::Changed(keys) | Step::Catchup(_, keys) => keys,
             _ => Vec::new(),

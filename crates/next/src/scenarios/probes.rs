@@ -16,7 +16,8 @@ use crate::{
         Tracked, View, feeds,
         input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
+            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
+            PlaceId, PlaceView, Point, Rect, Sign,
         },
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
@@ -107,12 +108,12 @@ pub struct NoteView {
     pub chosen: Vec<Reply<Picked>>,
     /// Чужие перемены на диске.
     pub changes: usize,
+    /// Отказы по порядку.
+    pub refused: Vec<Label>,
     /// Цвета кусков файла: ответы по порядку.
     pub tints: Vec<Reply<FileTint>>,
     /// Отказы подсветки.
     pub failures: Vec<String>,
-    /// Отказы по порядку.
-    pub refused: Vec<Label>,
 }
 
 pub struct Note;
@@ -181,6 +182,12 @@ pub enum WitnessMsg {
     CircleOnWritten,
     /// Оформить текст.
     Decor(PathBuf, Box<TextDecorations>),
+    /// Чужой процесс, за которым следит проба; `None` - стоит.
+    Busy(Option<ActivityView>),
+    /// Своя работа со знаком: на месте с этим именем.
+    Work(Sign, &'static str),
+    /// Работа на этом месте не нужна.
+    Drop(&'static str),
     /// Спросить цвета кусков файла.
     Tint(TintQuestion),
     Tinted(Reply<FileTint>),
@@ -218,6 +225,7 @@ pub struct Witness {
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
     paints: Tracked<Paints>,
+    busy: Tracked<Busy>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
@@ -243,6 +251,7 @@ struct Line;
 struct Drawer;
 struct Screen;
 struct Paints(TextDecorations);
+struct Busy(ActivityView);
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
@@ -287,6 +296,7 @@ feeds! { Witness {
         Area(SCREEN),
         Place(PlaceId { area: SCREEN, by: SCREEN }),
     }
+    busy: Busy[id: ()] => { Activity(Part::Witness) }
     paints: Paints[path: PathBuf] => { Decor((Part::Witness, path)) }
 } }
 
@@ -333,6 +343,12 @@ impl View<Area> for Screen {
 impl View<Place> for Screen {
     fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
         Rect::new(700.0, 200.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Activity> for Busy {
+    fn view(&self, (): &(), _: &mut Reader) -> ActivityView {
+        self.0
     }
 }
 
@@ -450,6 +466,13 @@ impl Component for Witness {
             WitnessMsg::Line => _ = self.line.insert((), Line, cx),
             WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
             WitnessMsg::Decor(path, decor) => _ = self.paints.insert(path, Paints(*decor), cx),
+            WitnessMsg::Busy(Some(busy)) => _ = self.busy.insert((), Busy(busy), cx),
+            WitnessMsg::Busy(None) => _ = self.busy.remove(&(), cx),
+            WitnessMsg::Work(sign, slot) => {
+                let work = Query::new(Lane::Reads, |_| ()).sign(sign);
+                cx.query(work.at(Slot::new(slot)), |_| WitnessMsg::Nothing);
+            }
+            WitnessMsg::Drop(slot) => cx.cancel(Slot::new(slot)),
             WitnessMsg::Tint(question) => {
                 let slot = Slot::of("куски", &question.path);
                 cx.ask::<Parse>(question, slot, WitnessMsg::Tinted);

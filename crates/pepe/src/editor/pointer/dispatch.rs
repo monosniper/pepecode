@@ -7,6 +7,8 @@ use pepe_ui::keys::{Act, Context, Mods};
 
 use super::{Button, Dispatch, Drag, Left, Mouse, Pointer, Pull, commands::Sizing, old};
 use crate::app::{Cx, Fx, Layer, Layers, Place};
+use pepe_lib::keymap::Gesture;
+
 use crate::{
     chrome::popup::msg::PopupMsg,
     chrome::setup::msg::SetupMsg,
@@ -14,7 +16,7 @@ use crate::{
     editor::texts::msg::{Edge, On, ScrollAfter, TextsMsg},
     files::disk::msg::DiskMsg,
     files::msg::FilesMsg,
-    keymap::msg::{Gesture, KeymapMsg},
+    keymap::msg::KeymapMsg,
     lang::diag::msg::DiagMsg,
     lang::hints::msg::HintsMsg,
     lang::nav::msg::NavMsg,

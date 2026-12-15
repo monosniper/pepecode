@@ -25,7 +25,7 @@ use winit::{
 
 use super::{
     Edge, Language, Wake, World,
-    cycle::{Asks, Cycle},
+    cycle::{Asks, Cycle, PACE},
 };
 use crate::{
     disk::view::Writing,
@@ -36,8 +36,8 @@ use crate::{
     },
     hints::view::Hover,
     panes::view::text_area,
-    scenarios::harness::spot,
-    servers::view::{Outline, Problems},
+    scenarios::harness::{Harness, spot},
+    servers::view::{Outline, Problems, Served},
     texts::{
         msg::{How, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -51,8 +51,6 @@ struct Rig {
     home: TempDir,
     cycle: Cycle,
     woken: Receiver<()>,
-    /// Показывает ли композитор кадры.
-    visible: bool,
 }
 
 /// Серверов языка нет.
@@ -91,7 +89,6 @@ fn opened(
     let mut rig = Rig {
         cycle: Cycle::new(world, root, view(), wake),
         woken,
-        visible: true,
         home,
     };
     let (path, how) = (
@@ -119,6 +116,27 @@ fn plain(name: &str, file: (&str, &str)) -> Rig {
     })
 }
 
+/// Цикл проекта обвязки с подложным краем: диск не ждёт, часы стоят. Файл `name` открыт.
+fn faked(h: &Harness, name: &str) -> Rig {
+    let (wake, woken) = wake();
+    let mut rig = Rig {
+        cycle: Cycle::new(h.world.clone(), h.path(""), view(), wake),
+        woken,
+        home: TempDir::new("edge-faked"),
+    };
+    let (path, how) = (h.path(name), How::default());
+    rig.cycle.exec.send(TextsMsg::Open {
+        path: path.clone(),
+        at: None,
+        how: How { show: true, ..how },
+    });
+    rig.until("файл открыт", |exec| {
+        exec.see::<Text>(&path).is_some()
+    });
+
+    rig
+}
+
 impl Rig {
     fn path(&self, name: &str) -> PathBuf {
         self.home.join("p").join(name)
@@ -127,7 +145,7 @@ impl Rig {
     /// Один оборот цикла окна; спит не дольше `limit`.
     fn turn(&mut self, limit: Duration) -> Asks {
         let asks = self.cycle.rest();
-        if asks.redraw && self.visible {
+        if asks.redraw {
             self.cycle.frame();
         }
         let until = asks.until.map(|at| at - Instant::now());
@@ -140,8 +158,12 @@ impl Rig {
     }
 
     fn until(&mut self, what: &str, done: impl Fn(&Exec) -> bool) {
-        let start = Instant::now();
+        let mut start = Instant::now();
         while !done(&self.cycle.exec) {
+            // Запись ждёт диска столько, сколько он занят другими.
+            if self.cycle.exec.seen().ids::<Writing>().next().is_some() {
+                start = Instant::now();
+            }
             assert!(start.elapsed() < LIMIT, "не дождались: {what}");
             self.turn(Duration::from_secs(1));
         }
@@ -347,25 +369,8 @@ fn closed_directory_is_not_a_deleted_file() {
 
 #[test]
 fn fallen_lane_thread_fails_its_work_only() {
-    use crate::scenarios::harness::{Harness, window};
-
     let h = Harness::new(&[("a.txt", "раз")], false);
-    let (wake, woken) = wake();
-    let mut rig = Rig {
-        cycle: Cycle::new(h.world.clone(), h.path(""), window(800.0, 400.0), wake),
-        woken,
-        visible: true,
-        home: TempDir::new("edge-fallen"),
-    };
-    let (path, how) = (h.path("a.txt"), How::default());
-    rig.cycle.exec.send(TextsMsg::Open {
-        path: path.clone(),
-        at: None,
-        how: How { show: true, ..how },
-    });
-    rig.until("файл открыт", |exec| {
-        exec.see::<Text>(&path).is_some()
-    });
+    let (mut rig, path) = (faked(&h, "a.txt"), h.path("a.txt"));
     let written = |exec: &Exec| exec.see::<Writing>(&path).is_none();
     // Запись такого знака у подложного края падает.
     rig.type_in("§");
@@ -415,10 +420,11 @@ fn lost_window_waits_for_the_write_and_rescues_the_rest() {
 
 #[test]
 fn third_panic_outside_components_closes_the_window() {
-    let mut rig = plain("edge-череда", ("a.txt", "раз"));
+    let h = Harness::new(&[("a.txt", "раз")], false);
+    let mut rig = faked(&h, "a.txt");
     rig.type_in("!");
     rig.cycle.exec.stumbled();
-    assert_eq!(rescued(&rig), ["!раз"]);
+    assert_eq!(h.rescued("a.txt").as_deref(), Some("!раз"));
     rig.cycle.exec.stumbled();
     assert!(!rig.turn(Duration::ZERO).exit);
     rig.cycle.exec.stumbled();
@@ -428,26 +434,35 @@ fn third_panic_outside_components_closes_the_window() {
 
 #[test]
 fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
-    let mut rig = plain("edge-idle", ("a.txt", &lines()));
-    rig.calm();
-    assert_eq!(rig.turns(Duration::from_millis(300)), (1, false));
-    rig.point("a.txt", 3, 3);
+    let h = Harness::new(&[("a.txt", &lines())], false);
+    let mut rig = faked(&h, "a.txt");
+    rig.cycle.frame();
+    let asks = rig.cycle.rest();
+    assert_eq!((asks.until, asks.redraw), (None, false));
+    let at = spot(&rig.cycle.exec, &text_area(h.path("a.txt")), 3, 3);
+    rig.event(moved(at.x, at.y));
     rig.event(wheel(
         MouseScrollDelta::LineDelta(0.0, -3.0),
         TouchPhase::Moved,
     ));
     // Кадр - к своему времени, а не к последнему пробуждению.
     assert!(rig.cycle.rest().redraw);
-    let before = rig.cycle.exec.now();
-    std::thread::sleep(Duration::from_millis(5));
+    let (before, step) = (rig.cycle.exec.now(), Duration::from_millis(5));
+    h.tick(step);
     rig.cycle.frame();
-    assert!(rig.cycle.exec.now() > before);
-    // Кадров композитор не даёт: доезд не крутит цикл.
-    rig.visible = false;
-    let (count, redraw) = rig.turns(Duration::from_millis(200));
-    assert!(redraw && count < 20, "{count}");
-    rig.visible = true;
-    rig.calm();
+    assert_eq!(rig.cycle.exec.now(), before + step);
+    // Кадров композитор не даёт: доезд будит не чаще своего шага.
+    for _ in 0..3 {
+        let asks = rig.cycle.rest();
+        assert!(asks.redraw);
+        assert_eq!(asks.until, Some(rig.cycle.exec.now() + PACE));
+        h.tick(PACE);
+    }
+    h.tick(Duration::from_secs(5));
+    rig.cycle.rest();
+    rig.cycle.frame();
+    let asks = rig.cycle.rest();
+    assert_eq!((asks.until, asks.redraw), (None, false));
 }
 
 #[test]
@@ -579,6 +594,10 @@ fn language_server_is_told_asked_and_put_out() {
         problems.is_some_and(|it| it.iter().any(|(_, text)| text == said))
     };
     rig.until("замечание", |exec| says(exec, "😀 имя"));
+    assert!(
+        rig.cycle.exec.see::<Served>(&Language::Python).is_some(),
+        "готовый сервер назван"
+    );
     rig.until("строение", |exec| {
         let shape = exec.see::<Outline>(&path).and_then(|it| it.text.clone());
 
@@ -626,7 +645,9 @@ fn server_dead_at_once_is_not_raised_again() {
         assert!(start.elapsed() < LIMIT, "не запущен");
         rig.turn(Duration::from_millis(50));
     }
-    rig.calm();
+    // Конец процесса и решение, поднимать ли сервер снова, - один такт.
+    rig.until("подписка мёртвого снята", |exec| {
+        exec.subs().len() < 2
+    });
     assert_eq!(rig.on_disk("starts").lines().count(), 1);
-    assert!(rig.cycle.exec.subs().len() < 2, "подписка мёртвого снята");
 }

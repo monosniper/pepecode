@@ -98,6 +98,14 @@ impl Raster {
                     toward,
                     color,
                 } => canvas.fillet(center, radius, toward, color),
+                Item::Ring {
+                    center,
+                    radius,
+                    thick,
+                    from,
+                    sweep,
+                    color,
+                } => canvas.ring(center, (radius, thick), (from, sweep), color),
                 Item::Wave {
                     edges,
                     bottom,

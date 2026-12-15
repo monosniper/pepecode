@@ -33,6 +33,9 @@ pub struct TextView {
     /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
     pub disk: Option<DiskStamp>,
     pub language: Option<Language>,
+    /// Прочитан ли файл как текст.
+    pub supported: bool,
+    pub line_break: &'static str,
 }
 
 impl TextView {
@@ -159,6 +162,12 @@ pub struct CaretView {
     pub selection: Option<(Cursor, Cursor)>,
     /// Все курсоры: место и начало выделения; главный - последним.
     pub carets: Vec<(Cursor, Cursor)>,
+    /// Ячейка курсора от начала строки.
+    pub cell: usize,
+    /// Сколько символов выделено главным курсором.
+    pub selected: usize,
+    /// Шаг отступа строки курсора.
+    pub indent: &'static str,
 }
 
 /// Последние правки текста.
@@ -188,7 +197,7 @@ impl Key for Decor {
 }
 
 /// Всё оформление текста `path`.
-pub(super) fn decor(path: &PathBuf, seen: &Seen) -> TextDecorations {
+pub(crate) fn decor(path: &PathBuf, seen: &Seen) -> TextDecorations {
     let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
 
     own.filter_map(|id| seen.see::<Decor>(id))

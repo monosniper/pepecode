@@ -51,11 +51,16 @@ pub struct Job<'a> {
     pub turn: usize,
 }
 
-/// Отступ текста строки статуса от краёв и промежуток между её пунктами.
-const STATUS_LEFT: f32 = 12.0;
-const STATUS_GAP: f32 = 12.0;
-/// Поле подложки нажимаемого пункта справа от его текста.
-const ITEM_PAD: f32 = 6.0;
+impl Status<'_> {
+    /// Отступ текста от краёв.
+    pub const LEFT: f32 = 12.0;
+    /// Промежуток между пунктами.
+    pub const GAP: f32 = 12.0;
+    /// Поле подложки нажимаемого пункта справа от его текста.
+    pub const ITEM_PAD: f32 = 6.0;
+    /// Высота этой подложки.
+    pub const ITEM: f32 = INLINE;
+}
 
 impl Painter {
     /// Рисует строку статуса во всю ширину окна: слева путь файла, счётчики замечаний и
@@ -66,7 +71,7 @@ impl Painter {
         canvas.fill(0.0, width as f32, 0, height, theme.chrome);
         let top = Face::Caption.centered(0, height, scale);
         let icon_top = Size::S16.top(0, height, scale);
-        let (pad, gap) = (STATUS_LEFT * scale, STATUS_GAP * scale);
+        let (pad, gap) = (Status::LEFT * scale, Status::GAP * scale);
         let mut left = pad;
         if !status.path.is_empty() {
             left += self.write(
@@ -182,12 +187,12 @@ impl Painter {
             right -= gap + width;
             let mut color = theme.muted;
             if status.encoding == Some(index) {
-                let inline = size(INLINE, scale);
+                let inline = size(Status::ITEM, scale);
                 let ghost = kit::Ghost {
                     rect: Rect {
-                        left: right - ITEM_PAD * scale,
+                        left: right - Status::ITEM_PAD * scale,
                         top: (height as i32 - inline as i32) / 2,
-                        width: width + 2.0 * ITEM_PAD * scale,
+                        width: width + 2.0 * Status::ITEM_PAD * scale,
                         height: inline,
                     },
                     radius: 4.0,
@@ -227,14 +232,14 @@ impl Painter {
     /// Поле ввода строки статуса шириной `width` на месте сообщения, после подписи
     /// `status.text` и до пунктов справа (`size-inline-control`, утоплено, в рамке).
     fn status_spot(&mut self, width: usize, scale: f32, status: &Status) -> FieldSpot {
-        let (gap, pad) = (STATUS_GAP * scale, FIELD_PAD * scale);
+        let (gap, pad) = (Status::GAP * scale, FIELD_PAD * scale);
         let left =
-            STATUS_LEFT * scale + self.measure(Face::Caption, status.text, scale) + 2.0 * pad;
+            Status::LEFT * scale + self.measure(Face::Caption, status.text, scale) + 2.0 * pad;
         let items = (status.items.iter())
             .map(|item| self.measure(Face::Caption, item, scale) + gap)
             .sum::<f32>();
         let position = self.measure(Face::Caption, status.position, scale);
-        let right = width as f32 - STATUS_LEFT * scale - position - items - gap - pad;
+        let right = width as f32 - Status::LEFT * scale - position - items - gap - pad;
         let room = (right - left).max(1.0);
         let (height, inline) = (size(STATUS, scale), size(INLINE, scale));
 

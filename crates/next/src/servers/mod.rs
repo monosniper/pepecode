@@ -24,7 +24,7 @@ use crate::{
     world::{Note, ServerReply, ServerSignal, World},
 };
 use msg::{Kind, Question, ServersMsg};
-use view::{Outline, OutlineView, Problems, ProblemsView};
+use view::{Outline, OutlineView, Problems, ProblemsView, Served};
 
 /// Пауза набора, после которой правка уходит серверу.
 const TYPING: Duration = Duration::from_millis(300);
@@ -56,6 +56,9 @@ struct Held {
 
 struct Shape(OutlineView);
 
+/// Имя готового сервера.
+struct Ready(String);
+
 #[derive(Default)]
 pub struct Servers {
     services: BTreeMap<Language, Server>,
@@ -65,11 +68,13 @@ pub struct Servers {
     due: BTreeMap<PathBuf, Instant>,
     /// Вопросы о файле, которые ждут отправки его текста.
     waiting: Vec<(PathBuf, Asker<Servers>)>,
+    ready: Tracked<Ready>,
     problems: Tracked<Held>,
     outlines: Tracked<Shape>,
 }
 
 feeds! { Servers {
+    ready: Ready[language: Language] => { Served(language) }
     problems: Held[path: PathBuf] => { Problems(path) }
     outlines: Shape[path: PathBuf] => { Outline(path) }
 } }
@@ -82,6 +87,12 @@ impl View<Problems> for Held {
 
 impl View<Outline> for Shape {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> OutlineView {
+        self.0.clone()
+    }
+}
+
+impl View<Served> for Ready {
+    fn view(&self, _: &Language, _: &mut Reader) -> String {
         self.0.clone()
     }
 }
@@ -241,6 +252,7 @@ impl Servers {
 
     /// Процесс кончился сам: замечания его файлов забыты; живший долго поднят снова.
     fn lost(&mut self, language: Language, cx: &mut Cx<Self>) {
+        self.ready.remove(&language, cx);
         let Some(service) = self.services.remove(&language) else {
             return;
         };
@@ -314,6 +326,9 @@ impl Component for Servers {
         match msg {
             ServersMsg::Ask(question, asker) => self.ask(question, asker, cx),
             ServersMsg::Withdrawn(id) => self.waiting.retain(|(_, asker)| asker.id() != id),
+            ServersMsg::Signal(language, ServerSignal::Ready(name)) => {
+                self.ready.insert(language, Ready(name), cx);
+            }
             ServersMsg::Signal(language, ServerSignal::Lost) => self.lost(language, cx),
             ServersMsg::Signal(
                 _,
@@ -372,10 +387,12 @@ impl Component for Servers {
         let KeyRef::Text(path) = key else {
             // Сервер выключенного языка гаснет.
             let on = cx.see::<Languages>(&());
+            let off = |language: &Language, _: &mut _| on.is_none_or(|it| !it.has(*language));
+            for (language, _) in self.services.extract_if(.., off) {
+                self.ready.remove(&language, cx);
+            }
 
-            return self
-                .services
-                .retain(|language, _| on.is_some_and(|it| it.has(*language)));
+            return;
         };
         let text = cx.see::<Text>(path);
         let language = text.and_then(|text| text.language);

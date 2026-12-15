@@ -1,7 +1,5 @@
 //! Колесо и тачпад: кому достаётся прокрутка, масштаб кода с Ctrl и щипком.
 
-pub(crate) use pepe_lib::editor::scroll::{PINCH_STEP, ZOOM_LINES};
-
 /// Кому достаётся колесо.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WheelTarget {

@@ -34,6 +34,7 @@ macro_rules! components {
             Hints: hints = crate::hints::Hints;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
+            Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
@@ -100,6 +101,11 @@ macro_rules! families {
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
+            Working: working = crate::exec::view::Working;
+            Activity: activity = crate::exec::view::Activity;
+            Quitting: quitting = crate::guard::view::Quitting;
+            Served: served = crate::servers::view::Served;
+            Notice: notice = crate::status::view::Notice;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -131,7 +137,59 @@ pub enum AreaId {
     Label,
     /// Файл открывается: клавиши правки ждут.
     Opening,
+    /// Строка статуса.
+    Status,
 }
+
+/// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
+/// (`Activity`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sign {
+    Opening,
+    Listing,
+    Saving,
+    Choosing,
+    Searching,
+    Replacing,
+    SavingSettings,
+    Chatting,
+    Branching,
+    Viewing,
+    Switching,
+    Connecting,
+    Defining,
+    Providing,
+    Indexing,
+    Referencing,
+    ReadingVideoFrame,
+    Moving,
+    Copying,
+    CheckingEnvironment,
+    Installing,
+}
+
+/// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
+#[cfg(test)]
+pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
+    (8, &[Sign::Listing, Sign::Moving, Sign::Copying]),
+    (
+        9,
+        &[
+            Sign::Providing,
+            Sign::Indexing,
+            Sign::CheckingEnvironment,
+            Sign::Installing,
+        ],
+    ),
+    (13, &[Sign::SavingSettings]),
+    (14, &[Sign::Searching, Sign::Replacing]),
+    (17, &[Sign::Defining, Sign::Referencing]),
+    (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
+    (19, &[Sign::ReadingVideoFrame]),
+    (21, &[Sign::Connecting]),
+    (22, &[Sign::Chatting]),
+    (23, &[Sign::Choosing]),
+];
 
 /// Тексты с несохранёнными правками.
 pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> {

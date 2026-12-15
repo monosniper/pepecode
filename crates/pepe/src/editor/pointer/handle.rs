@@ -13,8 +13,8 @@ use super::state::{Drag, Mouse};
 use super::{Dispatch, Left, Pointer, Pull, old};
 use crate::app::{Component, Cx, Fact, Fx, InputKind, Layer, Layers, Part, Place, ask::Never};
 use crate::editor::texts::msg::Edge;
-use crate::keymap::msg::Gesture;
 use crate::paint::{self, ModalSpot, Target, Zone};
+use pepe_lib::keymap::Gesture;
 
 /// Имена сроков в трассе.
 const TIP_DEADLINE: &str = "подсказка под указателем";

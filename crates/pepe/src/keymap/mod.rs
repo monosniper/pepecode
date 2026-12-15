@@ -280,7 +280,7 @@ fn below(layers: Layers, at: usize) -> Layers {
 
 #[cfg(test)]
 mod tests {
-    use super::msg::Gesture;
+    use pepe_lib::keymap::Gesture;
     use pepe_lib::keymap::pressed::mods;
     use pepe_ui::keys::Mods;
     use winit::keyboard::ModifiersState;

@@ -9,15 +9,11 @@ use crate::{
     config::msg::ConfigMsg,
     editor::{
         panes::msg::PanesMsg,
-        pointer::{
-            msg::Scroll,
-            wheel::{PINCH_STEP, WheelTarget, ZOOM_LINES},
-        },
+        pointer::{msg::Scroll, wheel::WheelTarget},
         scroll::{TOUCHPAD_SPEED, WheelInput, wheel_of},
         texts::msg::TextsMsg,
     },
     frame::derive,
-    keymap::msg::Gesture,
     lang::diag::msg::DiagMsg,
     paint,
     paint::Zone,
@@ -27,6 +23,8 @@ use crate::{
         view::markdown_shown,
     },
 };
+use pepe_lib::editor::scroll::{PINCH_STEP, ZOOM_LINES};
+use pepe_lib::keymap::Gesture;
 
 impl App {
     /// Указатель двинулся: место текста под ним, свободна ли зона текста и подсказка отметки

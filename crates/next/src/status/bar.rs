@@ -1,0 +1,317 @@
+//! Рисование строки статуса и места под указателем в ней.
+
+use pepe_lib::infra::{guard::NOTICE, util::relative};
+use pepe_ui::{
+    draw::{
+        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        code::{FILL_ACTIVE, FILL_HOVER},
+    },
+    paint::{Status as Sizes, Tone},
+    text::{CountNoun, Phrase, Text as Label, t},
+};
+
+use super::view::{NoticeView, STATUS};
+use crate::{
+    config::view::Language,
+    exec::{
+        Seen,
+        input::Source,
+        view::{ActivityView, Point, Project, Sign},
+    },
+    panes::view::Shown,
+    search::view::Prompt,
+    servers::view::Served,
+    texts::view::{Caret, CaretView, Text, TextView, decor},
+};
+
+/// Место нажимаемого в строке: края, верх и высота.
+type Hit = (Source, (f32, f32), (i32, usize));
+
+/// Пункты показанного текста справа.
+#[derive(Default)]
+struct About {
+    path: String,
+    /// Ошибки и предупреждения.
+    problems: (usize, usize),
+    items: Vec<String>,
+    /// Номер пункта с кодировкой.
+    encoding: Option<usize>,
+    /// Работает ли сервер языка: точка перед первым пунктом.
+    served: bool,
+    position: String,
+}
+
+pub(super) struct Bar<'a> {
+    area: Area,
+    about: About,
+    notice: Option<&'a NoticeView>,
+    /// Знак работы и кадр его вращения.
+    job: Option<(ActivityView, usize)>,
+    /// Место строки под указателем.
+    hot: Option<Source>,
+    look: &'a Look,
+    fonts: &'a Fonts,
+}
+
+/// Подпись знака.
+fn label(sign: Sign) -> &'static str {
+    t(match sign {
+        Sign::Chatting => return "Claude",
+        Sign::Opening => Label::WorkOpening,
+        Sign::Listing => Label::WorkListing,
+        Sign::Saving => Label::WorkSaving,
+        Sign::Choosing => Label::WorkChoosing,
+        Sign::Searching => Label::WorkSearching,
+        Sign::Replacing => Label::WorkReplacing,
+        Sign::SavingSettings => Label::WorkSavingSettings,
+        Sign::Branching => Label::WorkBranching,
+        Sign::Viewing => Label::WorkViewing,
+        Sign::Switching => Label::WorkSwitching,
+        Sign::Connecting => Label::WorkConnecting,
+        Sign::Defining => Label::WorkDefining,
+        Sign::Providing => Label::WorkProviding,
+        Sign::Indexing => Label::WorkIndexing,
+        Sign::Referencing => Label::WorkReferencing,
+        Sign::ReadingVideoFrame => Label::WorkReadingVideoFrame,
+        Sign::Moving => Label::WorkMoving,
+        Sign::Copying => Label::WorkCopying,
+        Sign::CheckingEnvironment => Label::WorkCheckingEnvironment,
+        Sign::Installing => Label::WorkInstalling,
+    })
+}
+
+/// Сколько курсоров или выделенного; выделенное при строке ввода не показано.
+fn chosen(caret: &CaretView, seen: &Seen) -> Option<String> {
+    let count = caret.carets.len();
+    if count > 1 {
+        return Some(Phrase::Count(CountNoun::Carets, count).to_string());
+    }
+    let (start, end) = caret.selection?;
+    let selected = Phrase::Selected {
+        chars: caret.selected,
+        lines: end.line - start.line + 1,
+    };
+
+    seen.see::<Prompt>(&())
+        .is_none()
+        .then(|| selected.to_string())
+}
+
+fn named(language: Language, server: Option<&String>) -> String {
+    match server {
+        Some(server) => format!("{} · {server}", language.title()),
+        None => language.title().to_owned(),
+    }
+}
+
+impl About {
+    /// Сведения о тексте активной панели; у файла не с текстом - только путь.
+    fn shown(seen: &Seen) -> Option<About> {
+        let file = seen.see::<Shown>(&())?.active()?;
+        let (text, caret) = (seen.see::<Text>(file)?, seen.see::<Caret>(file)?);
+        let path = seen
+            .see::<Project>(&())
+            .map_or(&**file, |root| relative(file, root));
+        let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
+        let problems = decor(file, seen).problems;
+        let errors = problems.iter().filter(|problem| problem.3).count();
+        let about = About {
+            path: parts.join(" / "),
+            problems: (errors, problems.len() - errors),
+            ..About::default()
+        };
+
+        Some(match text.supported {
+            true => about.text(text, caret, seen),
+            false => about,
+        })
+    }
+
+    fn text(self, text: &TextView, caret: &CaretView, seen: &Seen) -> About {
+        let server = text.language.and_then(|it| seen.see::<Served>(&it));
+        let language = text.language.map(|language| named(language, server));
+        let mut items: Vec<String> = chosen(caret, seen).into_iter().chain(language).collect();
+        let ending = match text.line_break {
+            "\r\n" => "CRLF",
+            "\r" => "CR",
+            _ => "LF",
+        };
+        let indent = match caret.indent {
+            "\t" => t(Label::Tab).to_owned(),
+            spaces => spaces.len().to_string(),
+        };
+        let encoding = Some(items.len());
+        items.extend([
+            text.snapshot.encoding().name(),
+            format!("{ending} · {indent}"),
+        ]);
+
+        About {
+            items,
+            encoding,
+            served: server.is_some(),
+            position: format!("{}:{}", caret.cursor.line + 1, caret.cell + 1),
+            ..self
+        }
+    }
+}
+
+impl<'a> Bar<'a> {
+    pub(super) fn new(
+        area: Area,
+        notice: Option<&'a NoticeView>,
+        job: Option<(ActivityView, usize)>,
+        seen: &Seen<'a>,
+    ) -> Self {
+        Bar {
+            area,
+            about: About::shown(seen).unwrap_or_default(),
+            notice,
+            job,
+            hot: seen.hot(&STATUS),
+            look: seen.look(),
+            fonts: seen.fonts(),
+        }
+    }
+
+    pub(super) fn paint(&self, out: &mut Display) {
+        out.part(self.area, |out| _ = self.draw(out));
+    }
+
+    /// Нажимаемое под точкой окна.
+    pub(super) fn under(&self, at: Point) -> Option<Source> {
+        let x = at.x as f32 - self.area.left as f32;
+        let y = at.y - self.area.top as f64;
+        let places = self.draw(&mut Display::default());
+        let mut places = places.into_iter().flatten();
+
+        places.find_map(|(spot, (left, right), (top, height))| {
+            let down = f64::from(top)..f64::from(top) + height as f64;
+
+            ((left..right).contains(&x) && down.contains(&y)).then_some(spot)
+        })
+    }
+
+    /// Строка `text` с левого края `left`; итог - её ширина.
+    fn write(&self, out: &mut Display, face: Face, text: &str, left: f32, color: u32) -> f32 {
+        let (scale, height) = (self.look.scale, self.area.height);
+        let line = self.fonts.lay(face, text, scale);
+        out.text(&line, (left, scale.centered(face, 0, height)), color);
+
+        line.width()
+    }
+
+    fn icon(&self, out: &mut Display, icon: Icon, left: f32, color: u32) -> f32 {
+        let scale = self.look.scale;
+        let top = scale.icon_top(Size::S16, 0, self.area.height);
+        out.icon(icon, Size::S16, (left, top), color);
+
+        scale.icon(Size::S16)
+    }
+
+    /// Слева - путь, счётчики замечаний, сообщение и знак работы, справа - пункты и место
+    /// курсора. Итог - места нажимаемого.
+    fn draw(&self, out: &mut Display) -> [Option<Hit>; 2] {
+        let (theme, ui) = (&self.look.theme, self.look.scale.ui);
+        let Area { width, height, .. } = self.area;
+        let gap = Sizes::GAP * ui;
+        let About { path, problems, .. } = &self.about;
+        out.fill((0.0, width as f32), 0, height, theme.chrome);
+        let mut left = Sizes::LEFT * ui;
+        if !path.is_empty() {
+            left += self.write(out, Face::Caption, path, left, theme.dim) + gap;
+        }
+        let counters = [
+            (problems.0, Icon::Error, theme.error),
+            (problems.1, Icon::Warning, theme.warning),
+        ];
+        for (count, sign, color) in counters.into_iter().filter(|counter| counter.0 > 0) {
+            left += self.icon(out, sign, left, color) + 4.0 * ui;
+            let count = count.to_string();
+            left += self.write(out, Face::Caption, &count, left, theme.muted) + gap;
+        }
+        let mut link = None;
+        if let Some(NoticeView { text, tone }) = self.notice {
+            let start = left;
+            let (sign, color) = match tone {
+                Tone::Plain => (None, theme.muted),
+                Tone::Error => (Some((Icon::Error, theme.error)), theme.error),
+                Tone::Done => (Some((Icon::Check, theme.success)), theme.muted),
+            };
+            if let Some((sign, color)) = sign {
+                left += self.icon(out, sign, left, color) + 6.0 * ui;
+            }
+            left += self.write(out, Face::Caption, text, left, color);
+            link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
+            left += gap;
+        }
+        if let Some((lit, turn)) = self.job {
+            self.job(out, lit, turn, left);
+        }
+
+        [link, self.items(out)]
+    }
+
+    /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.
+    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) {
+        let (ui, muted) = (self.look.scale.ui, self.look.theme.muted);
+        let (from, sweep) = match lit.percent {
+            Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
+            None => ((turn % 12) as f32 / 12.0, 0.25),
+        };
+        let track = self.look.on_frame(FILL_ACTIVE);
+        for (from, sweep, color) in [(0.0, 1.0, track), (from, sweep, muted)] {
+            out.push(Item::Ring {
+                center: (left + 6.0 * ui, self.area.height as f32 / 2.0),
+                radius: 5.0 * ui,
+                thick: 1.5 * ui,
+                from,
+                sweep,
+                color,
+            });
+        }
+        let left = left + 12.0 * ui + 6.0 * ui;
+        let right = left + self.write(out, Face::Caption, label(lit.sign), left, muted);
+        if let Some(percent) = lit.percent {
+            let percent = format!("{percent}%");
+            self.write(out, Face::Small, &percent, right + 4.0 * ui, muted);
+        }
+    }
+
+    /// Пункты справа; итог - место кодировки.
+    fn items(&self, out: &mut Display) -> Option<Hit> {
+        let (theme, scale) = (&self.look.theme, self.look.scale);
+        let (height, about) = (self.area.height, &self.about);
+        let measure = |text: &str| self.fonts.width(Face::Caption, text, scale);
+        let mut right = self.area.width as f32 - Sizes::LEFT * scale.ui;
+        right -= measure(&about.position);
+        self.write(out, Face::Caption, &about.position, right, theme.accent);
+        let mut encoding = None;
+        for (index, item) in about.items.iter().enumerate().rev() {
+            let width = measure(item);
+            right -= Sizes::GAP * scale.ui + width;
+            let mut color = theme.muted;
+            if about.encoding == Some(index) {
+                let (pad, tall) = (Sizes::ITEM_PAD * scale.ui, scale.size(Sizes::ITEM));
+                let top = (height as i32 - tall as i32) / 2;
+                let edges = (right - pad, right + width + pad);
+                if self.hot == Some(Source::Encoding) {
+                    let radius = 4.0 * scale.ui;
+                    out.round(edges, (top, tall), radius, self.look.on_frame(FILL_HOVER));
+                    color = theme.text;
+                }
+                encoding = Some((Source::Encoding, edges, (top, tall)));
+            }
+            self.write(out, Face::Caption, item, right, color);
+            if index == 0 && about.served {
+                let side = scale.size(6.0);
+                let dot = right - 6.0 * scale.ui - side as f32;
+                let top = (height as i32 - side as i32) / 2;
+                let edges = (dot, dot + side as f32);
+                out.round(edges, (top, side), side as f32, theme.success);
+            }
+        }
+
+        encoding
+    }
+}

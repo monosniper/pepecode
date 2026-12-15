@@ -121,7 +121,8 @@ mod tests {
         list: impl Fn(&mut Display, &Look, &Fonts),
     ) {
         let (width, height) = SIZE;
-        for (ui, theme) in [(1.0, Theme::DARK), (1.5, Theme::LIGHT), (2.0, Theme::DARK)] {
+        for (ui, theme) in [(1.0, "dark"), (1.5, "light"), (2.0, "dark")] {
+            let theme = Theme::named(theme).unwrap();
             let look = Look {
                 theme,
                 scale: Scale { ui, code: 1.0 },

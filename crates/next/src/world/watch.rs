@@ -41,37 +41,54 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Что слушать ради каталога `root`: его и ближайшего живого предка.
-fn places(root: &Path) -> impl Iterator<Item = &Path> {
-    let above = root.ancestors().skip(1).find(|dir| dir.is_dir());
+/// Что слушать ради каталогов `roots`: каждый и его ближайшего живого предка.
+fn places(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    for root in roots.iter().filter(|root| root.is_absolute()) {
+        let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
+        let own = Some(&**root).filter(|dir| is_dir(dir));
+        found.extend([own, above].into_iter().flatten().map(Path::to_owned));
+    }
 
-    [root].into_iter().filter(|dir| dir.is_dir()).chain(above)
+    found
 }
 
-impl State {
-    /// Подписки ядра - по нынешним каталогам; `again` - подписаться и на те, что уже слушали:
-    /// по их путям могли встать другие каталоги.
-    fn arm(&mut self, again: bool) {
-        let Some(watcher) = &mut self.watcher else {
+/// Подписки ядра - по нынешним каталогам; `again` - подписаться и на те, что уже слушали: по их
+/// путям могли встать другие каталоги. Каталог, который появился, пока подписывались на его
+/// предка, ядро не назовёт: сверка - до тех пор, пока слушается всё нынешнее.
+fn arm(
+    (watcher, armed): (&mut Watcher, &mut BTreeSet<PathBuf>),
+    roots: &[PathBuf],
+    mut again: bool,
+    is_dir: impl Fn(&Path) -> bool,
+) {
+    loop {
+        let wanted = places(roots, &is_dir);
+        if !again && wanted == *armed {
             return;
-        };
-        let roots = self.watches.values().map(|watch| &watch.root);
-        let wanted: BTreeSet<PathBuf> = roots
-            .filter(|root| root.is_absolute())
-            .flat_map(|root| places(root))
-            .map(Path::to_owned)
-            .collect();
-        for dir in &self.armed {
+        }
+        for dir in armed.iter() {
             if again || !wanted.contains(dir) {
                 watcher.unwatch(dir);
             }
         }
         for dir in &wanted {
-            if again || !self.armed.contains(dir) {
+            if again || !armed.contains(dir) {
                 watcher.watch(dir);
             }
         }
-        self.armed = wanted;
+        (*armed, again) = (wanted, false);
+    }
+}
+
+impl State {
+    fn arm(&mut self, again: bool) {
+        let Some(watcher) = &mut self.watcher else {
+            return;
+        };
+        let roots = self.watches.values().map(|watch| watch.root.clone());
+        let roots: Vec<PathBuf> = roots.collect();
+        arm((watcher, &mut self.armed), &roots, again, Path::is_dir);
     }
 
     /// Пачка `batch` - слушающим. Сменился сам каталог слежки или его предок - что в нём
@@ -161,5 +178,38 @@ impl Watching {
         if state.watches.remove(&id).is_some() {
             state.arm(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, fs};
+
+    use pepe_lib::infra::util::TempDir;
+
+    use super::*;
+
+    /// Каталог появился между сверкой каталогов и подпиской на предка: событий о нём не будет.
+    #[test]
+    fn directory_made_while_its_parent_is_armed_is_heard() {
+        let home = TempDir::new("watch-gap");
+        let root = home.join("p");
+        let mut watcher = Watcher::start(Proxy::new(|_| Ok(()))).unwrap();
+        let (mut armed, made) = (BTreeSet::from([home.to_path_buf()]), Cell::new(false));
+        let is_dir = |dir: &Path| {
+            let is = dir.is_dir();
+            if dir == root && !made.replace(true) {
+                fs::create_dir(&root).unwrap();
+            }
+
+            is
+        };
+        arm(
+            (&mut watcher, &mut armed),
+            std::slice::from_ref(&root),
+            true,
+            is_dir,
+        );
+        assert_eq!(armed, BTreeSet::from([home.to_path_buf(), root]));
     }
 }

@@ -10,12 +10,16 @@ use pepe_lib::{
     keymap::Bindings,
 };
 
-use crate::exec::{Component, Cx, Family, Part, Reader, Tracked, View, feeds, view::Window};
+use crate::{
+    exec::{Component, Cx, Family, Part, Reader, Tracked, View, feeds, view::Window},
+    status::msg::StatusMsg,
+};
 use msg::ConfigMsg;
 use pepe_ui::{
     draw::{Look, Scale},
     keys::Labels,
     paint::FONT_SIZE,
+    text::Phrase,
 };
 use view::{Keymap, Language, Languages, LanguagesView, Style, Wraps};
 
@@ -42,15 +46,13 @@ impl From<Settings> for Taste {
 }
 
 impl Taste {
-    /// Размер кода на `step` пунктов другой; без шага - как у интерфейса.
-    fn code_size(&mut self, step: Option<i32>) {
+    /// Размер кода на `step` пунктов другой; без шага - как у интерфейса. `None` - упор в предел.
+    fn code_size(&self, step: Option<i32>) -> Option<f32> {
         let usual = (self.settings.zoom * FONT_SIZE).round();
         let now = self.settings.code_size();
         let size = step.map_or(usual, |step| code_size(now, step));
-        // Упор в предел размер не назначает.
-        if step.is_none() || size != now.round() {
-            self.settings.code_size = Some(size);
-        }
+
+        (step.is_none() || size != now.round()).then_some(size)
     }
 }
 
@@ -122,8 +124,10 @@ impl Component for Config {
                 }
             }
             ConfigMsg::CodeSize { step } => {
-                if let Some(taste) = self.taste.get_mut(&(), cx) {
-                    taste.code_size(step);
+                let size = self.taste.get(&()).and_then(|it| it.code_size(step));
+                if let Some((size, taste)) = size.zip(self.taste.get_mut(&(), cx)) {
+                    taste.settings.code_size = Some(size);
+                    cx.to(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
                 }
             }
             ConfigMsg::Settings(settings) => {

@@ -18,7 +18,7 @@ use crate::{
     exec::{
         Reply,
         input::{Act, Source},
-        view::{Area, EDITOR, Origin, Point},
+        view::{Area, EDITOR, Origin, Point, Working},
         work::Lane,
     },
     guard::msg::GuardMsg,
@@ -41,8 +41,27 @@ const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 /// Часть итога, которой ещё нет: состояние (пусто - любое), действия (пусто - любые), поле,
 /// задача и чего нет.
 const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
-    ("", &[], "статус", 7, "строки статуса нет"),
-    ("", &[], "работа", 7, "знака работы нет"),
+    (
+        "",
+        &[K::CodeSizeReset],
+        "работа",
+        21,
+        "файл настроек не пишется",
+    ),
+    (
+        "",
+        &[K::FileSave],
+        "работа",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск в файле",
+        &[],
+        "работа",
+        14,
+        "строка поиска - упрощённая",
+    ),
     ("", &[], "строка", 14, "строка поиска - упрощённая"),
     (
         "",
@@ -73,27 +92,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    (
-        "поиск в файле",
-        &[K::FindWord],
-        "вкладки",
-        4,
-        "Ctrl+Alt+W закрывает вкладку",
-    ),
-    (
-        "поиск в файле",
-        &[K::FindWord],
-        "текст",
-        4,
-        "Ctrl+Alt+W закрывает вкладку",
-    ),
-    (
-        "поиск в файле",
-        &[K::FindWord],
-        "курсоры",
-        4,
-        "Ctrl+Alt+W закрывает вкладку",
-    ),
     ("", &[K::CodeFixes], "меню", 15, "исправления - упрощённые"),
     (
         "вопрос о файле",
@@ -106,6 +104,13 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "меню текста",
         &[K::ListAccept, K::ListOpenAside],
         "авторы",
+        18,
+        "git нет",
+    ),
+    (
+        "меню текста",
+        &[K::ListAccept, K::ListOpenAside],
+        "статус",
         18,
         "git нет",
     ),
@@ -309,7 +314,16 @@ fn editor(h: &mut Harness) {
     h.exec.send(TextsMsg::Go { path, at });
 }
 
-/// Вкладки, текст и курсоры показанного.
+/// Показанный знак работы.
+fn sign(h: &Harness) -> String {
+    let signs = h.see::<Working>(&()).expect("знаки");
+
+    signs
+        .first()
+        .map_or(String::new(), |(sign, _)| format!("{sign:?}"))
+}
+
+/// Вкладки, текст и курсоры показанного, строка статуса.
 fn observed(h: &Harness) -> Fields {
     let shown = h.see::<Shown>(&()).expect("панели");
     let active = shown.active();
@@ -344,6 +358,12 @@ fn observed(h: &Harness) -> Fields {
         ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
         ("текст".into(), text.unwrap_or_default()),
         ("курсоры".into(), carets.unwrap_or_default()),
+        (
+            "статус".into(),
+            h.notice()
+                .map_or(String::new(), |(text, _)| text.to_owned()),
+        ),
+        ("работа".into(), sign(h)),
     ]);
     fields.extend(popups);
 
