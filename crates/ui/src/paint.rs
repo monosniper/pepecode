@@ -2,13 +2,7 @@
 //! рисование глифов - `glyphs`, общие элементы - `kit`, текст редактора - `text`, экраны -
 //! остальные модули.
 
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
-};
+use std::{collections::HashMap, sync::Arc};
 
 use cosmic_text::{FontSystem, LayoutGlyph, SwashCache, fontdb};
 use pepe_core::{Cursor, Editor};
@@ -16,6 +10,7 @@ use pepe_core::{Cursor, Editor};
 use crate::{picture::Picture, syntax::Colors, theme::Theme};
 
 mod chrome;
+mod code_zoom;
 #[cfg(any(test, feature = "drawn"))]
 pub mod drawn;
 mod editor;
@@ -96,9 +91,6 @@ const CODE_FONT: &[u8] = include_bytes!("../assets/JetBrainsMono.ttf");
 const UI_FONT: &[u8] = include_bytes!("../assets/Onest.ttf");
 /// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
 pub const FONT_SIZE: f32 = 13.0;
-/// Размер кода к размеру шрифта интерфейса (`Face::Code`). Общий на процесс: высоту строки кода
-/// спрашивают и без отрисовщика (`line_height`).
-static CODE_ZOOM: AtomicU32 = AtomicU32::new(1.0_f32.to_bits());
 /// Высота строки кода при масштабе 1.
 const LINE_HEIGHT: f32 = 20.0;
 /// Высоты по токенам ДС при масштабе 1: строка дерева, списка и шапки (`size-row`), строка
@@ -224,7 +216,7 @@ impl Face {
     fn zoom(self) -> f32 {
         match self {
             Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => {
-                f32::from_bits(CODE_ZOOM.load(Ordering::Relaxed))
+                code_zoom::get()
             }
             _ => 1.0,
         }
@@ -546,7 +538,7 @@ impl Painter {
     /// Задаёт размер кода `zoom` к размеру шрифта интерфейса: код, его ячейка и строка
     /// раскладываются заново, интерфейс не меняется.
     pub fn set_code_zoom(&mut self, zoom: f32) {
-        if CODE_ZOOM.swap(zoom.to_bits(), Ordering::Relaxed) == zoom.to_bits() {
+        if !code_zoom::set(zoom) {
             return;
         }
         self.rows.clear();
