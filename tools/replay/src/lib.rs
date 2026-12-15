@@ -4,10 +4,12 @@
 //!
 //! Эталон: `PEPE_REPLAY=<каталог> cargo test -p pepe replay::player::replay`, сравнение -
 //! `cargo run -p pepe-replay -- <эталон> <проверяемый> tools/replay/frames-allowed.txt`.
+//! Проверяемый - `PEPE_REPLAY=<каталог> cargo test -p pepe-next replay`.
 
 mod compare;
 mod outcome;
 mod record;
+mod wait;
 
 use std::{
     fs::{self, File},
@@ -17,6 +19,7 @@ use std::{
 pub use compare::{Allowed, Rect, Verdict, compare};
 pub use outcome::{Entry, Frame, Outcome};
 pub use record::{Button, FONTS, Point, Record, Server, Step, parse};
+pub use wait::{Wait, What};
 
 /// Каталог записей репозитория.
 pub fn records() -> PathBuf {

@@ -1,13 +1,13 @@
 //! Сравнение двух наборов итогов словами.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fmt::{self, Display, Formatter},
     fs, io,
     path::Path,
 };
 
-use crate::{Entry, Frame};
+use crate::{Entry, Frame, Wait, What, outcome::WAITS};
 
 /// Сторона клетки, по которым разошедшиеся точки собираются в прямоугольники.
 const CELL: usize = 8;
@@ -118,6 +118,7 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
         same: true,
     };
     let (mut frames, mut used) = (0, vec![false; allowed.len()]);
+    let mut common = BTreeSet::new();
     let records = names(ours, theirs)?;
     for (record, sides) in &records {
         if let Some(side) = missing(*sides) {
@@ -125,8 +126,24 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
             continue;
         }
         let (ours, theirs) = (ours.join(record), theirs.join(record));
+        let waits = match fs::read_to_string(theirs.join(WAITS)) {
+            Ok(text) => Wait::parse(&text).map_err(io::Error::other)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        let stops = |wait: &&Wait| matches!(wait.what, What::Step(_));
+        let stop = waits.iter().find(stops);
+        common.extend(waits.iter().filter(|wait| !stops(wait)).map(Wait::told));
+        let mut unseen = 0;
         for (file, sides) in names(&ours, &theirs)? {
             let name = file.strip_suffix(".points");
+            if file == WAITS {
+                continue;
+            }
+            if sides == (true, false) && stop.is_some() && !file.ends_with(".txt") {
+                unseen += usize::from(name.is_some());
+                continue;
+            }
             if let Some(side) = missing(sides) {
                 verdict.fails(format!("{record}: {file} нет в {side}"));
             } else if let Some(name) = name {
@@ -143,10 +160,15 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
                 verdict.frame(&title, &pair, (allowed, &known), &mut used);
             } else if file.ends_with(".txt") {
                 let read = |dir: &Path| fs::read_to_string(dir.join(&file));
-                verdict.text(record, &read(&ours)?, &read(&theirs)?);
+                verdict.text(record, &read(&ours)?, &read(&theirs)?, &waits);
             }
         }
+        if let Some(wait) = stop {
+            let told = format!("{record}: {}; кадров ждёт {unseen}", wait.told());
+            verdict.lines.push(told);
+        }
     }
+    verdict.lines.extend(common);
     for (allowed, _) in allowed.iter().zip(used).filter(|(_, used)| !used) {
         let Allowed { record, frame, .. } = allowed;
         let told = format!(
@@ -271,49 +293,89 @@ impl Verdict {
         }
     }
 
-    fn text(&mut self, record: &str, ours: &str, theirs: &str) {
-        if ours == theirs {
-            return;
-        }
-        let (ours, theirs) = (steps(ours), steps(theirs));
+    fn text(&mut self, record: &str, ours: &str, theirs: &str, waits: &[Wait]) {
+        let (ours, theirs) = (states(ours, waits), states(theirs, waits));
+        let stop = waits.iter().find_map(|wait| match &wait.what {
+            What::Step(step) => Some(step.as_str()),
+            _ => None,
+        });
+        let none = BTreeMap::new();
+        let mut before = (&none, &none);
         for at in 0..ours.len().max(theirs.len()) {
             let (Some((step, ours)), Some((other, theirs))) = (ours.get(at), theirs.get(at)) else {
-                return self.fails(format!("{record}: шагов {} и {}", ours.len(), theirs.len()));
+                let next = ours.get(at).map(|(step, _)| *step);
+                if stop.is_none() || next != stop {
+                    self.fails(format!("{record}: шагов {} и {}", ours.len(), theirs.len()));
+                }
+                return;
             };
             if step != other {
                 return self.fails(format!("{record}: другой шаг {at}: {step} -> {other}"));
             }
-            if ours == theirs {
-                continue;
-            }
-            self.fails(format!("{record}, шаг {at} `{step}`:"));
-            let names: Vec<&str> = (ours.iter().map(|(name, _)| *name))
-                .chain(
-                    (theirs.iter().map(|(name, _)| *name))
-                        .filter(|name| !ours.iter().any(|(known, _)| known == name)),
-                )
-                .collect();
-            let of = |fields: &[(&str, &str)], name: &str| {
-                let found = fields.iter().find(|(known, _)| *known == name);
-                found.map_or("как до шага".to_owned(), |(_, value)| {
-                    value.to_string()
-                })
+            let names: BTreeSet<&str> = ours.keys().chain(theirs.keys()).copied().collect();
+            let of = |(ours, theirs): (&State, &State), name: &str| {
+                [ours, theirs].map(|fields| fields.get(name).cloned().unwrap_or("нет".into()))
             };
             let told: Vec<String> = (names.into_iter())
-                .map(|name| (name, of(ours, name), of(theirs, name)))
-                .filter(|(_, ours, theirs)| ours != theirs)
-                .map(|(name, ours, theirs)| {
+                .filter(|name| of((ours, theirs), name) != of(before, name))
+                .map(|name| (name, of((ours, theirs), name)))
+                .filter(|(_, [ours, theirs])| ours != theirs)
+                .map(|(name, [ours, theirs])| {
                     let (ours, theirs) = around(&ours, &theirs);
                     format!("{name}: {ours} -> {theirs}")
                 })
                 .collect();
-            let told: Vec<&str> = told.iter().map(String::as_str).collect();
-            self.lines.extend(some(&told, "    "));
+            before = (ours, theirs);
+            if !told.is_empty() {
+                self.fails(format!("{record}, шаг {at} `{step}`:"));
+                let told: Vec<&str> = told.iter().map(String::as_str).collect();
+                self.lines.extend(some(&told, "    "));
+            }
         }
     }
 }
 
-type Fields<'a> = Vec<(&'a str, &'a str)>;
+/// Наблюдаемое: имя и значение.
+type State<'a> = BTreeMap<&'a str, String>;
+
+/// Наблюдаемое после каждого шага `итог.txt`, кроме того, что ждёт.
+fn states<'a>(text: &'a str, waits: &[Wait]) -> Vec<(&'a str, State<'a>)> {
+    let mut all = State::new();
+    let shown = |step: &str, all: &State<'a>| {
+        let mut state = all.clone();
+        for wait in waits {
+            match &wait.what {
+                What::Field(name) => _ = state.remove(name.as_str()),
+                What::At(name, at) if at == step => _ = state.remove(name.as_str()),
+                What::Job(job) => {
+                    if let Some(jobs) = state.get_mut("работы") {
+                        let left: Vec<&str> = jobs.split(", ").filter(|it| it != job).collect();
+                        *jobs = left.join(", ");
+                    }
+                }
+                What::At(..) | What::Step(_) => {}
+            }
+        }
+
+        state
+    };
+
+    (steps(text).into_iter())
+        .map(|(step, fields)| {
+            for (name, value) in fields {
+                match value {
+                    Some(value) => _ = all.insert(name, value.to_owned()),
+                    None => _ = all.remove(name),
+                }
+            }
+
+            (step, shown(step, &all))
+        })
+        .collect()
+}
+
+/// Сменившееся: имя и значение; пропало - `None`.
+type Fields<'a> = Vec<(&'a str, Option<&'a str>)>;
 
 /// Шаги `итог.txt` и сменившееся в них: имя и значение.
 fn steps(text: &str) -> Vec<(&str, Fields<'_>)> {
@@ -323,8 +385,9 @@ fn steps(text: &str) -> Vec<(&str, Fields<'_>)> {
             steps.push((step, Vec::new()));
         } else if let Some((_, fields)) = steps.last_mut() {
             let line = line.trim_start();
-            let gone = line.strip_suffix(" - нет").map(|name| (name, "нет"));
-            fields.push(gone.unwrap_or_else(|| line.split_once(": ").unwrap_or((line, ""))));
+            let gone = line.strip_suffix(" - нет").map(|name| (name, None));
+            let (name, value) = line.split_once(": ").unwrap_or((line, ""));
+            fields.push(gone.unwrap_or((name, Some(value))));
         }
     }
 
@@ -654,23 +717,54 @@ mod tests {
         assert!(Allowed::parse("проба один 0 0 16x16 4.6").is_err());
     }
 
-    #[test]
-    fn seen_is_compared_by_steps() {
-        let ours = "== начало\n  текст a.txt: \"один\"\n  меню - нет\n== работа\n";
-        let theirs = "== начало\n  текст a.txt: \"одно\"\n== работа\n  статус: ой\n";
+    fn told(ours: &str, theirs: &str, waits: &str) -> Verdict {
         let mut verdict = Verdict {
             lines: Vec::new(),
             same: true,
         };
-        verdict.text("проба", ours, theirs);
-        let told = [
+        verdict.text("проба", ours, theirs, &Wait::parse(waits).unwrap());
+
+        verdict
+    }
+
+    #[test]
+    fn seen_is_compared_by_steps() {
+        let ours = "== начало\n  текст a.txt: \"один\"\n  меню: м\n== работа\n  меню - нет\n";
+        let theirs = "== начало\n  текст a.txt: \"одно\"\n  меню: м\n== работа\n  статус: ой\n";
+        let verdict = told(ours, theirs, "");
+        let lines = [
             "проба, шаг 0 `начало`:",
             "    текст a.txt: \"один\" -> \"одно\"",
-            "    меню: нет -> как до шага",
             "проба, шаг 1 `работа`:",
-            "    статус: как до шага -> ой",
+            "    меню: нет -> м",
+            "    статус: нет -> ой",
         ];
-        assert_eq!(verdict.lines, told);
+        assert_eq!(verdict.lines, lines);
         assert!(!verdict.same);
+    }
+
+    /// Ждущее не сравнивается, остальное - до последнего слова.
+    #[test]
+    fn waiting_is_left_out_and_nothing_else() {
+        let ours = "== начало\n  дерево: д\n  указатель: край\n== шаг\n  указатель: текст\n  работы: разбор, чтение\n== ещё\n  работы: \n== дальше\n";
+        let theirs = "== начало\n  указатель: стрелка\n== шаг\n  указатель: текст\n  работы: чтение\n== ещё\n  работы: \n";
+        let waits = [
+            "поле\tдерево\tП8\tдерева нет",
+            "поле в шаге\tуказатель\tначало\tП4\tкраёв нет",
+            "работа\tразбор\tП5\tразбора нет",
+            "шаг\tдальше\tП4\tклавиши нет",
+        ];
+        assert!(told(ours, theirs, &waits.join("\n")).same);
+        for at in 0..waits.len() {
+            let mut waits = waits.to_vec();
+            waits.remove(at);
+            assert!(!told(ours, theirs, &waits.join("\n")).same, "{at}");
+        }
+        // Остановка не там, где сказано.
+        let early = theirs.split("== ещё").next().unwrap();
+        assert!(!told(ours, early, &waits.join("\n")).same);
+        let wait = Wait::parse(waits[1]).unwrap().remove(0);
+        assert_eq!(wait.to_string(), waits[1]);
+        assert!(Wait::parse("шаг дальше").is_err());
     }
 }
