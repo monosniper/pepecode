@@ -202,8 +202,8 @@
 
 # b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs
--        let at = self.rows.iter().rposition(has)?;
-+        let at = self.rows.iter().position(has)?;
+-        let ends = |row: &Row| column < row.end || row.last && column == row.end;
++        let ends = |row: &Row| column <= row.end;
 
 # b.39 колесо над другим текстом не останавливает прежний
 @ texts/mod.rs
