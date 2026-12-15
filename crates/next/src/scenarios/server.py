@@ -1,4 +1,4 @@
-import json, os, sys
+import json, os, sys, time
 open('starts', 'a').write(str(os.getpid()) + '\n')
 def send(message):
     body = json.dumps(dict(message, jsonrpc='2.0')).encode()
@@ -22,6 +22,8 @@ while True:
         if 'умри' in text or doc['version'] <= known:
             sys.exit(1)
         known = doc['version']
+        # Замечание приходит, когда остальные итоги уже забраны.
+        time.sleep(0.1)
         zero = {'line': 0, 'character': 0}
         for version, said in ((doc['version'], text.strip()), (doc['version'] + 1, 'чужая версия')):
             send({'method': 'textDocument/publishDiagnostics', 'params': {
