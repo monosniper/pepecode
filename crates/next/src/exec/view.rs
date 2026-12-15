@@ -7,7 +7,7 @@ use super::{
     input::{Act, Context, K, Mods, Source, Tip as Told},
     key::{ByExec, Key, Many, Owned},
 };
-pub use crate::list::AreaId;
+pub use crate::list::{AreaId, Sign};
 use crate::widget::scroll::Glide;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -342,6 +342,38 @@ impl Key for Project {
     type Pub = ByExec;
     type Id = ();
     type Value = PathBuf;
+}
+
+/// Знаки наших работ: вид и с какого времени горит.
+pub struct Working;
+
+impl Key for Working {
+    type Pub = ByExec;
+    type Id = ();
+    type Value = Vec<(Sign, Instant)>;
+}
+
+/// Что делает чужой процесс, за которым следит компонент `Part`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ActivityView {
+    pub sign: Sign,
+    pub since: Instant,
+    /// Сделанная доля в процентах, если процесс её сказал.
+    pub percent: Option<u64>,
+}
+
+pub struct Activity;
+
+impl Key for Activity {
+    type Pub = Many;
+    type Id = Part;
+    type Value = ActivityView;
+}
+
+impl Owned for Part {
+    fn part(&self) -> Part {
+        *self
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

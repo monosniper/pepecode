@@ -17,4 +17,5 @@ mod replay;
 mod review2;
 mod rules;
 mod scroll;
+mod status;
 mod typing;

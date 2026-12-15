@@ -63,4 +63,6 @@ pub enum TextsMsg {
 pub enum TextsEvent {
     /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
     Pointed(Option<(PathBuf, (usize, usize))>),
+    /// Переход к месту текста.
+    Jumped { path: PathBuf },
 }

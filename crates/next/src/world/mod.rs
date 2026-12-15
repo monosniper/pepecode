@@ -59,6 +59,8 @@ pub enum ServerSignal {
         revision: u64,
         lines: Vec<(usize, String)>,
     },
+    /// Сервер готов к вопросам; его имя.
+    Ready(String),
     /// Процесс кончился.
     Lost,
 }

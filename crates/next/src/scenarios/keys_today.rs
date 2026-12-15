@@ -11,7 +11,7 @@ use super::harness::Harness;
 use crate::{
     exec::{
         input::{Act, Source},
-        view::{Area, EDITOR},
+        view::{Area, EDITOR, Sign, Working},
         work::Lane,
     },
     list::{LATER, home},
@@ -29,8 +29,27 @@ const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 /// Часть итога, которой ещё нет: состояние (пусто - любое), действия (пусто - любые), поле,
 /// задача и чего нет.
 const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
-    ("", &[], "статус", 7, "строки статуса нет"),
-    ("", &[], "работа", 7, "знака работы нет"),
+    (
+        "",
+        &[K::CodeSizeReset],
+        "работа",
+        21,
+        "файл настроек не пишется",
+    ),
+    (
+        "",
+        &[K::FileSave],
+        "работа",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск в файле",
+        &[],
+        "работа",
+        14,
+        "строка поиска - упрощённая",
+    ),
     ("", &[], "строка", 14, "строка поиска - упрощённая"),
     (
         "",
@@ -114,7 +133,14 @@ fn editor(h: &mut Harness) {
     h.exec.send(TextsMsg::Go { path, at });
 }
 
-/// Вкладки, текст и курсоры показанного.
+/// Горящие знаки работ.
+fn signs(h: &Harness) -> Vec<Sign> {
+    let working = h.see::<Working>(&()).expect("знаки").iter();
+
+    working.map(|(sign, _)| *sign).collect()
+}
+
+/// Вкладки, текст и курсоры показанного, строка статуса.
 fn observed(h: &Harness) -> Fields {
     let shown = h.see::<Shown>(&()).expect("панели");
     let active = shown.active();
@@ -148,6 +174,12 @@ fn observed(h: &Harness) -> Fields {
         ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
         ("текст".into(), text.unwrap_or_default()),
         ("курсоры".into(), carets.unwrap_or_default()),
+        (
+            "статус".into(),
+            h.notice()
+                .map_or(String::new(), |(text, _)| text.to_owned()),
+        ),
+        ("работа".into(), format!("{:?}", signs(h))),
     ])
 }
 

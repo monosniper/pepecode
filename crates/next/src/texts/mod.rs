@@ -25,7 +25,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{Display, Look},
-    text::Text as Label,
+    text::{Phrase, Text as Label},
 };
 
 use crate::{
@@ -36,7 +36,7 @@ use crate::{
         input::{Act, Button, Context, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Origin, Place, PlaceId,
-            PlaceView, Point, Project, Rect, Stack, Standing, Window,
+            PlaceView, Point, Project, Rect, Sign, Stack, Standing, Window,
         },
         work::{Answer, Lane, Query, Slot},
     },
@@ -47,6 +47,7 @@ use crate::{
         view::{Shown, text_area},
     },
     popup::msg::PopupMsg,
+    status::msg::StatusMsg,
 };
 use msg::{How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
@@ -54,6 +55,11 @@ use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
 
 use crate::widget::zoom::Zoom;
+
+/// Место чтения открываемого файла.
+fn opening_slot(path: &Path) -> Slot {
+    Slot::of("open", path)
+}
 
 const BLINK_DEADLINE: &str = "мигание курсора";
 const SCROLL_DEADLINE: &str = "прокрутка и полоса";
@@ -249,6 +255,7 @@ impl Texts {
         let cursor = pepe_core::Cursor { line, column };
         let select = false;
         self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
+        cx.emit(TextsEvent::Jumped { path: path.clone() });
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
@@ -303,9 +310,11 @@ impl Texts {
         self.wait(cx);
         let file = path.clone();
         let read = Query::new(Lane::Reads, move |world| {
-            world.read(&file, None).map_err(|error| error.to_string())
+            let read = world.read(&file, None);
+
+            read.map_err(|error| format!("{}: {error}", file.display()))
         });
-        let read = read.at(Slot::of("open", &path));
+        let read = read.at(opening_slot(&path)).sign(Sign::Opening);
         cx.query(read, move |answer| {
             let path = path.clone();
 
@@ -319,12 +328,19 @@ impl Texts {
             return;
         };
         self.wait(cx);
-        if let Answer::Fresh(Ok((buffer, stamp))) = answer {
-            let open = Open::new(buffer, Some(stamp), opening.how.peek);
-            self.open.insert(path.clone(), open, cx);
-            self.lay(&path, cx);
-            self.show(path, opening, cx);
-        }
+        let (buffer, stamp) = match answer {
+            Answer::Fresh(Ok(read)) => read,
+            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
+            Answer::Cached(_) | Answer::Failed => {
+                let failed = Phrase::ReadFailed(&path.display()).to_string();
+
+                return cx.to(StatusMsg::Fail(failed));
+            }
+        };
+        let open = Open::new(buffer, Some(stamp), opening.how.peek);
+        self.open.insert(path.clone(), open, cx);
+        self.lay(&path, cx);
+        self.show(path, opening, cx);
     }
 
     /// Открытый файл - на место в нём и во вкладку.
@@ -378,7 +394,9 @@ impl Texts {
 
     fn drop_all(&mut self, paths: &[PathBuf], cx: &mut Cx<Self>) {
         for path in paths {
-            self.opening.remove(path);
+            if self.opening.remove(path).is_some() {
+                cx.cancel(opening_slot(path));
+            }
             self.open.remove(path, cx);
         }
         self.wait(cx);
@@ -467,7 +485,10 @@ impl Component for Texts {
     /// Отказ записи снимает просьбу записать ещё раз; переехавший файл - тот же текст.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Disk(DiskEvent::Written { path, failed: true }) => {
+            Event::Disk(DiskEvent::Written {
+                path,
+                failure: Some(_),
+            }) => {
                 if let Some(open) = self.open.get_mut(path, cx) {
                     open.again = None;
                 }
@@ -508,8 +529,11 @@ impl Component for Texts {
             KeyRef::Writing(path) => self.save_again(path, cx),
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
-                self.opening
-                    .retain(|path, _| root.is_some_and(|root| path.starts_with(root)));
+                let foreign =
+                    |path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
+                for (path, _) in self.opening.extract_if(foreign) {
+                    cx.cancel(opening_slot(&path));
+                }
                 self.wait(cx);
             }
             _ => {}

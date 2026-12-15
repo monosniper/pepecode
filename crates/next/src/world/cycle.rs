@@ -18,7 +18,7 @@ use crate::exec::{
 
 /// Не чаще этого будит срок, который пробуждение не сняло, и доезд в окне, которому композитор
 /// кадров не даёт.
-const PACE: Duration = Duration::from_millis(50);
+pub(super) const PACE: Duration = Duration::from_millis(50);
 
 /// Точка вне окна.
 const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };

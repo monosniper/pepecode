@@ -364,6 +364,10 @@ fn listen(
     let params = InitializedParams {};
     let ready = json!({"jsonrpc": "2.0", "method": Initialized::METHOD, "params": params});
     lsp::write(&mut input, &ready).map_err(|error| error.to_string())?;
+    if let Some(name) = lsp::server_name(command) {
+        feed.send(ServerSignal::Ready(name));
+        wake();
+    }
     guard::spawn("ввод сервера", move || {
         for letter in queue {
             if lsp::write(&mut input, &letter).is_err() {
