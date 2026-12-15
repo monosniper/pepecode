@@ -19,8 +19,8 @@ use pepe_ui::{
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
-        View, feeds,
+        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen,
+        Tracked, View, feeds,
         input::{Button, Cursor, Input, Source, Under},
         view::{Activity, ActivityView, Area, AreaId, AreaKind, AreaView, Point, Rect, Working},
     },
@@ -180,7 +180,7 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => {
+            Event::Exec(ExecEvent::Acted(Action::Key | Action::Press)) => {
                 self.pressed = cx.see::<Notice>(&()).cloned().flatten();
                 self.hush(cx);
             }

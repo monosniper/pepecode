@@ -5,12 +5,15 @@ use std::time::{Duration, Instant};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{Act, Button, Cursor, Grab, Input, K, Source, Under, keys::giver, tips::TipWait};
-use crate::exec::{
-    Exec,
-    component::{Action, Part, Step},
-    key::{KeyRef, Seen, Value},
-    stack,
-    view::{Area, AreaKind, AreaRef, AreaView, HotView, Point, Stack, TipView},
+use crate::{
+    exec::{
+        Exec,
+        component::{Action, Part, Step},
+        key::{KeyRef, Seen, Value},
+        stack,
+        view::{Area, AreaKind, AreaRef, AreaView, Hot, HotView, Point, Stack, TipView},
+    },
+    list::later_place,
 };
 
 /// Наибольшее время между нажатиями двойного щелчка.
@@ -368,6 +371,9 @@ impl Exec {
     /// Нажатие - владельцу области под точкой.
     fn deliver_press(&mut self, (area, under): (AreaRef, Under), at: Point, button: Button) {
         let source = under.source;
+        if let Some(task) = later_place(source) {
+            log!("нажатие в {source:?} - с задачей П{task}");
+        }
         let clicks = self.pointing.clicked(self.now, (area.clone(), under.spot));
         if button == Button::Left {
             self.pointing.pressed = Some((area.clone(), source, at));
@@ -482,6 +488,17 @@ impl Exec {
         if self.pointing.grabbed.as_ref().is_some_and(gone) {
             self.pointing.grabbed = None;
         }
+        let held = self.pointing.grabbed.as_ref();
+        let held = held.map(|it| (it.area.clone(), it.source));
+        // Владелец отвечает, что под точкой, уже зная, держат ли его.
+        let told = self.see::<Hot>(&()).filter(|hot| hot.held != held);
+        if let Some(over) = told.map(|hot| hot.over.clone()) {
+            let hot = HotView {
+                over,
+                held: held.clone(),
+            };
+            self.publish([], vec![(KeyRef::Hot(()), Value::Hot(hot))]);
+        }
         let hit = self.pointing.at.and_then(|at| self.hit(at));
         let (over, under) = match hit {
             Some((area, under)) => (Some((area, under.source)), under),
@@ -491,9 +508,8 @@ impl Exec {
         let place = over.clone().zip(tip.as_ref().map(|tip| &tip.text));
         let due = self.pointing.tips.due(place, self.now);
         self.pointing.tip_at = due.filter(|at| *at > self.now);
-        let held = self.pointing.grabbed.as_ref();
-        let carried = held.is_some_and(|it| it.grab == Grab::Carry && it.moved);
-        let held = held.map(|it| (it.area.clone(), it.source));
+        let grabbed = self.pointing.grabbed.as_ref();
+        let carried = grabbed.is_some_and(|it| it.grab == Grab::Carry && it.moved);
         match held {
             _ if carried => self.pointing.cursor = Cursor::Grabbing,
             Some(_) => {}

@@ -231,11 +231,10 @@ fn message_lives_until_the_next_act() {
         h.change_on_disk("a.txt", "с диска\n");
         assert_eq!(h.notice().unwrap().0, "сказано");
         assert_eq!(shown(h)[1], "сказано");
+        h.wheel(h.at(&area, 0, 0), 1.0);
+        assert_eq!(h.notice().unwrap().0, "сказано", "колесо");
 
-        let acts: [&dyn Fn(&mut Harness); 3] =
-            [&|h| h.key("Down"), &|h| h.click(&area, 0, 0), &|h| {
-                h.wheel(h.at(&area, 0, 0), 1.0)
-            }];
+        let acts: [&dyn Fn(&mut Harness); 2] = [&|h| h.key("Down"), &|h| h.click(&area, 0, 0)];
         for act in acts {
             show(h, "сказано");
             act(h);
