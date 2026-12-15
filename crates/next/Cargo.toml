@@ -17,3 +17,4 @@ pepe-ui = { path = "../ui", features = ["drawn"] }
 pepe-core = { path = "../core", features = ["local-revisions"] }
 pepe-lib = { path = "../lib", features = ["tests"] }
 pepe-replay = { path = "../../tools/replay" }
+pepe-ui = { path = "../ui", features = ["drawn"] }
