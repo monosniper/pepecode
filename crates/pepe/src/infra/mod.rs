@@ -1,13 +1,8 @@
-//! Общая обвязка: лог, кэш долгих ответов, граница паник, дочерние процессы, итоги фоновых потоков, рабочая очередь, буфер обмена, ссылки, имена файлов, мелочи.
+//! Общая обвязка `pepe`: кэш долгих ответов, предохранитель от череды паник, рабочая очередь;
+//! остальное - в `pepe_lib::infra`.
 
-#[macro_use]
-pub(crate) mod log;
 pub(crate) mod answers;
-pub(crate) mod clipboard;
-pub(crate) mod dirs;
 pub(crate) mod guard;
-pub(crate) mod process;
-pub(crate) mod proxy;
-pub(crate) mod url;
-pub(crate) mod util;
 pub(crate) mod work_queue;
+
+pub(crate) use pepe_lib::infra::{clipboard, dirs, log, process, proxy, util};

@@ -85,7 +85,7 @@ struct Scene {
     setup: Option<Setup>,
     steps: Option<(usize, Vec<(String, String)>)>,
     head: status::PanelHead,
-    authors: Option<Arc<crate::vcs::git::Blames>>,
+    authors: Option<Arc<pepe_lib::vcs::git::Blames>>,
     pdf_frame: Option<Frame>,
     animated: Option<(std::path::PathBuf, usize, std::time::Instant)>,
     heading: (String, String),

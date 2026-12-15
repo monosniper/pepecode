@@ -176,7 +176,7 @@ fn command(
         return 1;
     }
     let res = ctx.model.resolve(Krate::Pepe, &file.module, &segs(&p.path));
-    if !matches!(res, Res::Local(Krate::Pepe | Krate::Ui, ..)) {
+    if !matches!(res, Res::Local(Krate::Pepe | Krate::Lib | Krate::Ui, ..)) {
         return 1;
     }
     let Some(def) = ctx.model.def(&res) else {

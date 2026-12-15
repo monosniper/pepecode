@@ -19,21 +19,14 @@ use crate::text::{Phrase, Text, t};
 pub(crate) mod flow;
 pub(crate) mod peek;
 pub(crate) mod replace;
-pub(crate) mod scan;
 
 use crate::lang::syntax::Colors;
-use crate::search::msg::{Line, SearchResults};
+use crate::search::msg::SearchResults;
 pub(crate) use peek::PreviewTab;
+use pepe_lib::search::project_search::Line;
 
-/// Наибольшее число найденных строк в списке.
-const LINES: usize = 1000;
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
 pub(crate) const TYPING_PAUSE: Duration = Duration::from_millis(120);
-/// Сколько знаков строки вокруг найденного остаётся в списке.
-const AROUND: usize = 200;
-/// Файл крупнее этого не просматривается.
-pub(crate) const BIG: u64 = 2 << 20;
-
 /// Состояние окошка поиска по проекту.
 #[derive(Debug, Default)]
 pub(crate) struct Grep {
@@ -212,6 +205,7 @@ mod tests {
     use crate::lang::parse::msg::ParseMsg;
     use crate::lang::syntax::pieces::Spot;
     use crate::search::msg::SearchMsg;
+    use pepe_lib::search::project_search::scan;
 
     #[test]
     fn status_tells_what_the_search_found() {

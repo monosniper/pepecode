@@ -1,5 +1,4 @@
-//! Сообщения `Mouse` и их данные: кнопка, сдвиг колеса как его дало окно, что сделали колесо
-//! или тачпад.
+//! Сообщения `Mouse` и их данные: кнопка, сдвиг колеса как его дало окно.
 
 use crate::app::{
     Answer, Layers,
@@ -51,17 +50,6 @@ pub(crate) struct Scroll {
     pub(crate) along: f64,
     pub(crate) pixels: bool,
     pub(crate) ended: bool,
-}
-
-/// Что сделали колесо или тачпад, в строках.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum WheelInput {
-    /// Щелчок колеса: путь доезда.
-    Push(f64),
-    /// Движение пальцев: путь сразу.
-    Drag(f64),
-    /// Пальцы оторваны: дальше - инерция.
-    Release,
 }
 
 impl Message for MouseMsg {

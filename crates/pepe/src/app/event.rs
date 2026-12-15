@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::viewers::picture::Picture;
+use pepe_lib::viewers::picture::Picture;
 
 /// Отправка событий фоновых потоков в цикл событий окна.
 pub type Proxy = crate::infra::proxy::Proxy<Event>;

@@ -8,9 +8,9 @@
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-    use crate::editor::pointer::msg::WheelInput;
     use crate::editor::texts::msg::{How, TextsMsg};
     use crate::viewers::msg::{Pane, ViewersMsg};
+    use pepe_lib::editor::scroll::WheelInput;
 
     /// Потоки в трассе.
     const READ: &str = "открытие файла";

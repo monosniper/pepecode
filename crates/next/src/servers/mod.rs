@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use pepe_lib::lang::syntax::follow::moved_line;
+
 use crate::{
     config::view::{Language, Languages},
     disk::msg::DiskEvent,
@@ -17,7 +19,6 @@ use crate::{
         Tracked, View, feeds,
         work::{About, Answer, Feed, Query, Slot, Stream, Sub, Touch},
     },
-    follow,
     texts::view::{Journal, Text, TextView},
     world::{Note, ServerReply, ServerSignal, World},
 };
@@ -287,7 +288,7 @@ impl Servers {
         held.revision = text.revision();
         match moves {
             Some(moves) => held.view.lines.retain_mut(|(line, _)| {
-                let moved = follow::moved_line(*line, &moves);
+                let moved = moved_line(*line, &moves);
                 *line = moved.unwrap_or(*line);
 
                 moved.is_some()

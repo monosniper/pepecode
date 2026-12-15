@@ -8,11 +8,11 @@ use winit::{event_loop::OwnedDisplayHandle, window::Window};
 use crate::app::Proxy;
 use crate::{
     chat::Talk,
-    config::settings,
     guard,
     paint::{self, Painter, Zone},
 };
 use guard::Guard;
+use pepe_lib::config::settings;
 
 /// Пустое поле ввода.
 pub(crate) const EMPTY: paint::Input = paint::Input {

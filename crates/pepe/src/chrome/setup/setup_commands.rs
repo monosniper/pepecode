@@ -14,11 +14,11 @@ use crate::chrome::setup::settings_dialog::{
     CONNECTIONS, ENVIRONMENT, KEYS, RowAction, SECTIONS, sections::Around,
 };
 use crate::config::msg::ConfigMsg;
-use crate::config::settings::Settings;
 use crate::editor::panes::msg::PanesMsg;
 use crate::keymap::msg::Press;
 use crate::paint::{self, Part, Spot};
 use crate::{chrome::setup::Setup, editor::scroll::WheelInput};
+use pepe_lib::config::settings::Settings;
 
 /// Имя срока доезда колонки раздела.
 const GLIDE_DEADLINE: &str = "доезд колонки";

@@ -7,6 +7,13 @@ use std::path::PathBuf;
 use lsp_types::CompletionItemKind as K;
 use pepe_core::{Change, Command, Cursor, Snapshot, is_word};
 
+use pepe_lib::lang::hints::completion::{
+    Completing, Item,
+    insert::{Insertion, insertion},
+    server, shifted,
+    words::{self, PHRASE, PhraseCache},
+};
+
 use crate::app::{Answer, Cx, Fx, Part, ask::Ticket};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::chrome::popup::{
@@ -18,45 +25,6 @@ use crate::lang::hints::{Asked, Hints};
 use crate::lang::syntax::Language;
 use crate::lsp::msg::{Cancelled, Kind, ServersAnswer, ServersMsg, Why};
 use crate::text::{CountNoun, Phrase, Text, t};
-use insert::{Insertion, insertion};
-
-mod insert;
-mod server;
-mod words;
-
-use words::{PHRASE, PhraseCache};
-
-/// Вариант дополнения.
-#[derive(Debug, Clone, PartialEq)]
-struct Item {
-    label: String,
-    hint: String,
-    /// Текст, по которому вариант сравнивается с набранным.
-    filter: String,
-    /// Что встаёт вместо набранного начала слова.
-    text: String,
-    /// Где встаёт курсор после вставки: от и до (выделение) в символах от начала `text`.
-    caret: Option<(usize, usize)>,
-    /// Колонка, с которой заменяется набранное, если сервер назвал её сам.
-    from: Option<usize>,
-    /// Ключевое слово: после него ставится пробел.
-    keyword: bool,
-    /// Фраза кода, развёрнутая из сокращения.
-    phrase: bool,
-    /// Вид по языковому серверу; у слов файла его нет.
-    kind: Option<K>,
-    /// Правки в других местах файла (импорт класса): начало, конец и текст.
-    edits: Vec<(Cursor, Cursor, String)>,
-}
-
-/// Список дополнения у `Popup`: файл, строка, начало слова, варианты по порядку строк.
-#[derive(Debug)]
-struct Completing {
-    file: PathBuf,
-    line: usize,
-    start: usize,
-    items: Vec<Item>,
-}
 
 /// Ждущий вопрос о вариантах, свой список у `Popup`, вставка до своей правки, кэш фраз и слов.
 #[derive(Debug, Default)]
@@ -230,7 +198,7 @@ impl Hints {
         let Ok(Insertion { all, word, text }) = insertion else {
             return fx.to(NoticeMsg::Show(t(Text::CompletionClash).into()));
         };
-        let at = |offset| shifted(word, &text[..crate::search::fuzzy::byte(&text, offset)]);
+        let at = |offset| shifted(word, &text[..pepe_lib::search::fuzzy::byte(&text, offset)]);
         let (from, to) = item.caret.unwrap_or((text.chars().count(), 0));
         let (path, revision) = (held.doc.path.clone(), held.doc.revision);
         let places = (at(from), (to > from).then(|| at(to)));
@@ -324,16 +292,6 @@ fn summary(items: &[Item]) -> String {
     parts.join(" · ")
 }
 
-/// Колонка конца слова, в котором стоит колонка `column` строки `line`.
-fn word_end(line: &str, column: usize) -> usize {
-    column
-        + line
-            .chars()
-            .skip(column)
-            .take_while(|&sign| is_word(sign))
-            .count()
-}
-
 /// Строка до курсора `cursor` текста `text`, колонка начала набираемого слова и набранное
 /// начало слова.
 fn typing(text: &Snapshot, cursor: Cursor) -> (String, usize, String) {
@@ -403,41 +361,8 @@ fn trigger(before: &str, typed: &str, dot: bool) -> bool {
 fn matches(filter: &str, prefix: &str) -> bool {
     let filter = filter.trim_start_matches('$');
 
-    crate::search::fuzzy::find(prefix, filter)
+    pepe_lib::search::fuzzy::find(prefix, filter)
         .is_some_and(|found| found.marks.first().is_none_or(|&(from, _)| from == 0))
-}
-
-/// Место `at` после правки `edit` (начало, конец и новый текст), которая кончается не позже
-/// него; правка после места его не сдвигает.
-fn moved(at: Cursor, (start, end, text): &(Cursor, Cursor, String)) -> Cursor {
-    if (at.line, at.column) < (end.line, end.column) {
-        return at;
-    }
-    let after = shifted(*start, text);
-    match at.line == end.line {
-        true => Cursor {
-            line: after.line,
-            column: after.column + at.column - end.column,
-        },
-        false => Cursor {
-            line: at.line + after.line - end.line,
-            column: at.column,
-        },
-    }
-}
-
-/// Место после вставки текста `text` в место `at`.
-fn shifted(at: Cursor, text: &str) -> Cursor {
-    match text.rsplit_once('\n') {
-        Some((head, tail)) => Cursor {
-            line: at.line + head.matches('\n').count() + 1,
-            column: tail.chars().count(),
-        },
-        None => Cursor {
-            line: at.line,
-            column: at.column + text.chars().count(),
-        },
-    }
 }
 
 #[cfg(test)]
@@ -474,13 +399,13 @@ mod tests {
     }
 
     /// Ждёт ли сервер `command` вопроса о вариантах.
-    fn asking(app: &App, command: &crate::lsp::Program) -> bool {
+    fn asking(app: &App, command: &pepe_lib::lsp::Program) -> bool {
         !asked(app, command, complete).1.is_empty()
     }
 
     /// Открытый список дополнения в `a.php` (подложной сервер ответил на набор "fo") и ждущий
     /// вопрос о вариантах после набора "r": прогон и команда сервера.
-    fn completing() -> (Harness, crate::lsp::Program) {
+    fn completing() -> (Harness, pepe_lib::lsp::Program) {
         let files = [("a.php", "<?php\nf")];
         let (mut h, command) = serving(&files, serde_json::json!({}), "inlay_hints = off\n");
         h.with_app(|app| {
@@ -499,8 +424,9 @@ mod tests {
     #[test]
     fn every_way_of_closing_completion_cancels_the_question() {
         use crate::chrome::setup::toggle_buttons::Source;
-        let closed =
-            |app: &App, command: &crate::lsp::Program| list(app).is_none() && !asking(app, command);
+        let closed = |app: &App, command: &pepe_lib::lsp::Program| {
+            list(app).is_none() && !asking(app, command)
+        };
         let (mut h, command) = completing();
         h.with_app(|app| {
             close_list(app);
@@ -584,31 +510,6 @@ mod tests {
         assert!(matches("CollectionsService", "colser"));
         assert!(!matches("ReturnTag", "tag"));
         assert!(matches("anything", ""));
-    }
-
-    #[test]
-    fn edits_before_the_word_move_it_and_edits_after_do_not() {
-        let at = |line, column| Cursor { line, column };
-        let edit = |start, end, text: &str| (start, end, text.to_owned());
-        let word = at(5, 8);
-        // Импорт строкой выше: слово уходит на строку ниже.
-        assert_eq!(moved(word, &edit(at(2, 0), at(2, 0), "use A;\n")), at(6, 8));
-        // Удалены две строки выше.
-        assert_eq!(moved(word, &edit(at(1, 0), at(3, 0), "")), at(3, 8));
-        // Вставка в той же строке перед словом.
-        assert_eq!(moved(word, &edit(at(5, 0), at(5, 2), "abcd")), at(5, 10));
-        // Вставка прямо перед словом.
-        assert_eq!(moved(word, &edit(at(5, 8), at(5, 8), "$")), at(5, 9));
-        // Правка после слова.
-        assert_eq!(moved(word, &edit(at(5, 9), at(5, 9), "()")), word);
-        assert_eq!(moved(word, &edit(at(7, 0), at(7, 0), "x\n")), word);
-    }
-
-    #[test]
-    fn word_end_takes_the_rest_of_the_word() {
-        assert_eq!(word_end("$this->rev", 10), 10);
-        assert_eq!(word_end("$this->revoked();", 10), 14);
-        assert_eq!(word_end("строка", 2), 6);
     }
 
     #[test]

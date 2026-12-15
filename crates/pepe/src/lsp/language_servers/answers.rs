@@ -8,7 +8,7 @@ use lsp_types::{
 use serde_json::Value;
 
 use super::Places;
-use crate::lsp;
+use pepe_lib::lsp;
 
 /// Ответ `result` на вопрос о местах `method`: использования - список мест, определение и
 /// реализации - одно место, список мест или связей.

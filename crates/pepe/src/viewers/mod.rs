@@ -2,19 +2,14 @@
 //! предпросмотр справа от текста (Markdown, таблица, SVG). Всё, что о виде известно, лежит в
 //! одном месте по пути файла: закрытие и переименование вкладки трогают одну запись.
 
-pub(crate) mod archive;
 pub(crate) mod archive_viewer;
 pub(crate) mod msg;
 pub(crate) mod pdf;
 pub(crate) mod pdf_viewer;
-pub(crate) mod picture;
 pub(crate) mod picture_viewer;
-pub(crate) mod preview;
-pub(crate) mod preview_images;
 #[cfg(test)]
 mod preview_selection;
 mod state;
-pub(crate) mod video;
 pub(crate) mod view;
 
 pub(crate) use state::Viewers;
@@ -25,11 +20,9 @@ use std::{
     time::Instant,
 };
 
+use crate::paint::{BarButton, Icon, Zoom};
 use crate::viewers::{archive_viewer::ArchiveView, pdf_viewer::PdfView};
-use crate::{
-    paint::{BarButton, Icon, Zoom},
-    viewers::picture::Picture,
-};
+use pepe_lib::viewers::picture::Picture;
 
 /// Вид вкладки вместо текста.
 #[derive(Debug)]
@@ -142,18 +135,18 @@ pub(crate) enum ViewKind {
     Picture,
     Video,
     Pdf,
-    Archive(crate::viewers::msg::Format),
+    Archive(pepe_lib::viewers::archive::Format),
 }
 
 impl ViewKind {
     pub(crate) fn of(path: &Path) -> Self {
-        if let Some(format) = crate::viewers::archive::format(path) {
+        if let Some(format) = pepe_lib::viewers::archive::format(path) {
             return Self::Archive(format);
         }
         match () {
-            _ if crate::viewers::pdf::is_pdf(path) => Self::Pdf,
-            _ if crate::viewers::video::is_video(path) => Self::Video,
-            _ if crate::viewers::picture::is_picture(path) => Self::Picture,
+            _ if pepe_lib::viewers::pdf::is_pdf(path) => Self::Pdf,
+            _ if pepe_lib::viewers::video::is_video(path) => Self::Video,
+            _ if pepe_lib::viewers::picture::is_picture(path) => Self::Picture,
             _ => Self::Text,
         }
     }
@@ -348,7 +341,7 @@ mod tests {
         assert_eq!(kind("a.PDF"), ViewKind::Pdf);
         assert_eq!(
             kind("a.tar.gz"),
-            ViewKind::Archive(crate::viewers::msg::Format::TarGz)
+            ViewKind::Archive(pepe_lib::viewers::archive::Format::TarGz)
         );
         assert_eq!(kind("a.mp4"), ViewKind::Video);
         assert_eq!(kind("a.png"), ViewKind::Picture);

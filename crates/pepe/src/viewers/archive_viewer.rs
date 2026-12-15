@@ -3,11 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::text::{CountNoun, Phrase, Text, t};
-use crate::{
-    editor::scroll::List,
-    paint,
-    viewers::msg::{Format, Listing},
-};
+use crate::{editor::scroll::List, paint};
+use pepe_lib::viewers::archive::{Format, Listing};
 
 /// Открытый архив: формат, содержимое (`None` - ещё читается), прокрутка списка и идёт ли
 /// распаковка.

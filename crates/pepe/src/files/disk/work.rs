@@ -3,10 +3,6 @@
 //! кодировки и окошко о знаке вне кодировки, вопрос о диске и перечитывание (`question`),
 //! перемены на диске и сверка (`changes`), копии фактов открытых текстов.
 
-use std::{path::PathBuf, time::Instant};
-
-use pepe_core::{Command, Encoding, Snapshot};
-
 use super::{Disk, Popped, Running, Task};
 use crate::app::ask::{Asker, Pending, Ticket};
 use crate::app::{Answer, Component, Cx, Fact, Fx, Keep, Layer, Layers, Part, Reply};
@@ -21,12 +17,14 @@ use crate::chrome::{
 use crate::editor::texts::msg::{On, ScrollAfter, TextsMsg};
 use crate::files::disk::{
     changes::DiskChange,
-    msg::{DiskAnswer, DiskMsg, SaveError},
-    save::{self, Job},
+    msg::{DiskAnswer, DiskMsg},
 };
 use crate::guard::msg::GuardMsg;
 use crate::paint::Focus;
 use crate::text::{Phrase, Text, t};
+use pepe_core::{Command, Encoding, Snapshot};
+use pepe_lib::files::disk::save::{self, Job, SaveError};
+use std::{path::PathBuf, time::Instant};
 
 /// Поток записи текстов в трассе.
 const FILES_THREAD: &str = "запись файлов";
@@ -91,7 +89,7 @@ impl Disk {
             .map(|job| (job.snapshot.path().to_owned(), Err(lost_write())))
             .collect();
         begin(BackgroundWork::Saving, fx);
-        let job = move |reply| save::write_files(jobs, reply);
+        let job = move |reply| crate::files::disk::save::write_files(jobs, reply);
         fx.stream(FILES_THREAD, job, DiskMsg::Written(lost), Keep::JoinOnExit);
     }
 

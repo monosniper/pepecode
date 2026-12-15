@@ -20,7 +20,7 @@ mod work;
 
 pub(crate) use naming::tree_edit;
 
-use msg::Transfer;
+use pepe_lib::files::file_moves::Transfer;
 
 /// Что спрошено по билету: строка имени у `Prompt`, окошко у `Popup`.
 #[derive(Debug)]
@@ -120,7 +120,8 @@ mod tests {
     use std::path::PathBuf;
 
     use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-    use crate::files::file_ops::msg::{FileOpResult, FileOpsMsg};
+    use crate::files::file_ops::msg::FileOpsMsg;
+    use pepe_lib::files::file_undo::FileOpResult;
 
     #[test]
     fn made_file_opens_and_takes_the_keys_from_the_tree() {

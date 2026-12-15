@@ -46,7 +46,7 @@ pub(crate) enum TextsMsg {
     V30,
     V31,
     V32,
-    Do(crate::infra::util::Cmd),
+    Do(crate::infra::answers::Cmd),
     Answered(Ticket, Answer),
 }
 

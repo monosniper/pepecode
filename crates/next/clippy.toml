@@ -1,4 +1,4 @@
-# Часы, файлы, процессы и потоки - только в world/.
+# Часы, файлы, процессы и потоки - только в world/, язык пути - только в config/.
 disallowed-methods = [
     { path = "std::time::Instant::now", reason = "время - cx.now" },
     { path = "std::time::SystemTime::now", reason = "время - cx.now" },
@@ -25,6 +25,7 @@ disallowed-methods = [
     { path = "std::path::Path::metadata", reason = "диск - World" },
     { path = "std::path::Path::canonicalize", reason = "диск - World" },
     { path = "std::path::Path::read_dir", reason = "диск - World" },
+    { path = "pepe_lib::lang::syntax::Language::of", reason = "язык пути - Languages" },
 ]
 disallowed-types = [
     { path = "std::fs::File", reason = "диск - World" },

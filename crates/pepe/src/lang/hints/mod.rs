@@ -29,10 +29,10 @@ use crate::lang::{
 use crate::lsp::language_servers::Servers;
 use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg, Why, WordSpan};
 use crate::viewers::ViewKind;
+use pepe_lib::lang::hints::docblock;
 
 pub(crate) mod completion;
 pub(crate) mod crumbs;
-pub(crate) mod docblock;
 pub(crate) mod docs;
 pub(crate) mod hover;
 pub(crate) mod inlays;

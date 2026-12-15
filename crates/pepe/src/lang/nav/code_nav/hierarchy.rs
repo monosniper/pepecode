@@ -20,10 +20,10 @@ use serde_json::Value;
 use crate::app::Fx;
 use crate::lang::nav::msg::Type;
 use crate::lsp::{
-    self,
     language_servers::Servers,
     msg::{Kind, Question, ServersMsg},
 };
+use pepe_lib::lsp;
 
 /// Глубже стольких звеньев иерархия не проходится: защита от петли.
 pub(crate) const DEPTH: usize = 32;

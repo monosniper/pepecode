@@ -12,8 +12,7 @@ use pepe_ui::keys::Act;
 use crate::{
     app::{Answer, Cx, Fx, Keep, ask::Ticket},
     chrome::{
-        busy::msg::BackgroundWork,
-        busy::msg::BusyMsg,
+        busy::msg::{BackgroundWork, BusyMsg},
         need::msg::{NeedAnswer, Purpose},
         notice::msg::NoticeMsg,
     },
@@ -21,15 +20,18 @@ use crate::{
     paint::{self, Area, ZoomButton},
     text::Phrase,
     viewers::{
-        View, ViewKind, archive,
-        msg::{Format, Listing, Pane, ViewTarget, ViewersMsg},
+        View, ViewKind,
+        msg::{Pane, ViewTarget, ViewersMsg},
         pdf,
         pdf_viewer::{ARROW, Frame, PdfPart, part_at, pdf_size, strip_size},
-        picture::{self, Picture},
         picture_viewer::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
-        video,
         view::pdf_frame,
     },
+};
+use pepe_lib::viewers::{
+    archive::{self, Format, Listing},
+    picture::{self, Picture},
+    video,
 };
 
 use super::{Retry, Viewers, sheet};

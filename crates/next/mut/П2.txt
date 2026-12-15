@@ -395,8 +395,9 @@
 
 # 1.69 взятое по прежнему вопросу снимает новый
 @ disk/mod.rs
--                if asked.is_some_and(|asked| asked.taking == Some(revision))
-+                if asked.is_some()
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
++asked.taking = None;
++if self.writing_now.get(&path).is_some() {
 
 # 1.70 нечитаемый файл читается на каждую сверку
 @ disk/mod.rs
@@ -538,7 +539,7 @@
 
 # 3.02 сверка не узнаёт своей записи
 @ disk/mod.rs
--[now].into_iter().chain(own).collect()
+-[now].into_iter().chain(own.filter(of(text))).collect()
 +[now].into_iter().chain(own.filter(|_| false)).collect()
 
 # 3.03 запись не узнаёт своей прежней
@@ -548,8 +549,8 @@
 
 # 3.04 просьба записать ещё раз забыта
 @ texts/mod.rs
--None => open.write(again.over, cx),
-+None => {}
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None if again.over && false => open.write(again.over, cx),
 
 # 3.05 содержимое сравнивается только у чистого
 @ disk/mod.rs
@@ -639,9 +640,8 @@
 
 # 3.19 круг сообщений правок не спасает
 @ exec/mod.rs
- self.stack.clear();
+ fn circled(&mut self) {
 -self.rescue();
- if self.panicked() >= PANICS {
 
 # 3.20 паника правок не спасает
 @ exec/mod.rs
@@ -707,9 +707,8 @@
 
 # 3.30 перечитанный текст помнит свою запись
 @ disk/mod.rs
- // История правок записанного с перечитыванием кончается.
--if let Some(own) = self.own.get_mut(&path) {
-+if let Some(own) = self.own.get_mut(&path).filter(|_| false) {
+-move |it| it.snapshot.revision() >= loaded
++move |it| it.snapshot.revision() >= loaded || true
 
 # 3.31 закрытый текст помнит свою запись
 @ disk/mod.rs
@@ -729,11 +728,10 @@
 -let recent = |own: &Own| now - own.at < OWN;
 +let recent = |own: &Own| now - own.at < OWN * 1_000;
 
-# 3.34 второе "взять с диска" первого не заменяет
+# 3.34 второе "взять с диска" заменяет первое
 @ disk/mod.rs
--cx.query(query.at(slot), move |answer| DiskMsg::Taken {
-+let _ = slot;
-+cx.query(query, move |answer| DiskMsg::Taken {
+-if asked.taking.is_some() {
++if asked.taking.is_some() && false {
 
 # 3.35 "Записать мой" чтения не отменяет
 = прочитанное и так отброшено: вопроса, который его ждал, нет
@@ -742,8 +740,15 @@
 
 # 3.36 взятое принимается без вопроса
 @ disk/mod.rs
--if asked.is_some_and(|asked| asked.taking == Some(revision))
-+if asked.is_none_or(|asked| asked.taking == Some(revision))
+-let Some(asked) = self.asked.get_mut(&path, cx) else {
+-return;
+-};
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
+-return;
+-}
++if let Some(asked) = self.asked.get_mut(&path, cx) {
++asked.taking = None;
++}
 
 # 3.37 сброс Texts ждущего чтения не забывает
 @ disk/mod.rs
@@ -769,8 +774,8 @@
 
 # 3.41 вопрос об удалённом держит чистый текст
 @ disk/mod.rs
--Check::Other { .. } if text.dirty && !take => self.ask(path, seen, cx),
-+Check::Other { .. } if (text.dirty || self.asked.get(&path).is_some()) && !take => {
+-Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
++Check::Other { .. } if text.dirty || self.asked.get(&path).is_some() => {
 +self.ask(path, seen, cx)
 +}
 
@@ -784,10 +789,10 @@
 -false => _ = self.asked.remove(&path, cx),
 +false => {}
 
-# 3.44 взятое с диска при новой ревизии перечитывается поверх
+# 3.44 прочитанное о прежнем тексте перечитывается поверх
 @ disk/mod.rs
--if text.revision() != revision {
-+if text.revision() != revision && path.as_os_str().is_empty() {
+-Check::Other { buffer, stamp } if text.revision() == asked => {
++Check::Other { buffer, stamp } => {
 
 # 3.45 сброс Texts не снимает отложенное закрытие
 @ guard/mod.rs
@@ -804,8 +809,8 @@
 
 # 3.47 вопрос без правок стоит
 @ guard/mod.rs
--if self.asked.as_ref().is_some_and(|paths| !edited(paths)) {
-+if self.asked.as_ref().is_some_and(|paths| !edited(paths) && paths.is_empty()) {
+-.all(|(path, known)| same(path, known) && !is_dirty(path, cx))
++.all(|(path, known)| same(path, known) && path.as_os_str().is_empty())
 
 # 3.48 ждущее закрытие не следует за переименованным
 @ guard/mod.rs
@@ -879,7 +884,7 @@
 +let _ = (open, to);
 
 # 3.61 соседняя по имени папка переезжает тоже
-@ follow.rs
+@ ../../lib/src/infra/util.rs
 -let rest = path.strip_prefix(old).ok()?;
 +let rest = path.to_str()?.strip_prefix(old.to_str()?)?.trim_start_matches('/');
 +let rest = Path::new(rest);
@@ -906,16 +911,16 @@
 
 # 3.66 просьба записать ещё раз снята до того, как следующая запись видна
 @ texts/mod.rs
--None => open.write(again.over, cx),
-+None => {
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None if open.editor().is_dirty() => {
 +open.again = None;
 +open.write(again.over, cx);
 +}
 
 # 3.67 просьба записать ещё раз не снимается никогда
 @ texts/mod.rs
--Some(_) => open.again = None,
-+Some(_) => {}
+-_ => open.again = None,
++_ => {}
 
 # 3.68 подписка, чьё значение не дошло до поля, видна краю
 @ exec/work.rs
@@ -927,21 +932,130 @@
 -let newest = lines.pop().filter(|(_, number)| **number > last);
 +let newest = lines.last().copied().filter(|(_, number)| **number > last);
 
-# 3.70 сервер, упавший при запуске, поднимается любым известием о тексте
+# 3.70 сервер, упавший при запуске, поднимается известием о тексте
 @ servers/mod.rs
--if self.fell.get(path) != Some(&text.revision()) {
-+if self.fell.get(path) != Some(&text.revision()) || true {
+-if !self.deferred.contains(&language) {
++if !self.deferred.contains(&language) || true {
 
-# 3.71 сервер, упавший при запуске, не поднимается и с включённым языком
+# 3.71 сброс Servers забывает отложенные языки
 @ servers/mod.rs
--self.fell.remove(path);
+-deferred: std::mem::take(&mut self.deferred),
++deferred: BTreeSet::new(),
 
-# 3.72 поднятый сервер знает только правленый текст
+# 3.72 поднятый сервер знает не все тексты
 @ servers/mod.rs
 -if cx.see::<Text>(path).and_then(|text| text.language) == Some(language) {
-+if self.fell.get(path).is_none() {
++if cx.see::<Text>(path).is_some_and(|text| text.dirty && text.language == Some(language)) {
 
 # 3.73 окошко того же спросившего встаёт в очередь
 @ popup/mod.rs
 -let same = |it: &Modal| it.asker.owner() == modal.asker.owner();
 +let same = |it: &Modal| it.asker.id() == modal.asker.id();
+
+# 4.01 перечитанный с диска снимает вопрос о закрытии
+@ guard/mod.rs
+-.all(|(path, known)| same(path, known) && !is_dirty(path, cx))
++.all(|(path, known)| (same(path, known) || true) && !is_dirty(path, cx))
+
+# 4.02 вопрос не следует за переименованным
+@ guard/mod.rs
+-*asked = follow(std::mem::take(asked), cx);
++asked.retain(|path, _| revision(path, cx).is_some());
+
+# 4.03 чистый текст пишется
+@ texts/mod.rs
+-if during.is_none() && open.editor().is_dirty() {
++if during.is_none() {
+
+# 4.04 чистый текст пишется ещё раз
+@ texts/mod.rs
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None => open.write(again.over, cx),
+
+# 4.05 просьба о чистом тексте посреди записи забыта
+@ texts/mod.rs
+-open.again = during.map(|during| Again {
++let dirty = open.editor().is_dirty();
++open.again = during.filter(|_| dirty).map(|during| Again {
+
+# 4.06 отказ чтения оставляет ожидание взятого
+@ disk/mod.rs
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
++let gone = matches!(answer, Answer::Fresh(Check::Gone | Check::Unread(_)));
++let waited = asked.taking;
++if !gone {
++asked.taking = None;
++}
++if waited != Some(revision) || self.writing_now.get(&path).is_some() {
+
+# 4.07 взятое пишет отметку сверки
+@ disk/mod.rs
+-if let Answer::Fresh(check) = answer {
+-self.accept(path, revision, check, cx);
++if let Answer::Fresh(check) = answer {
++if let Check::Other { stamp, .. } = &check {
++asked.seen = Some(*stamp);
++}
++self.accept(path, revision, check, cx);
+
+# 4.08 чистый текст с другой отметкой не сверяется
+@ disk/mod.rs
+-|asked: &Asked| asked.seen.is_some() && text.is_some_and(|text| !text.dirty);
++|asked: &Asked| asked.seen.is_some() && text.is_none();
+
+# 4.09 отказ взятого сверки не просит
+@ disk/mod.rs
+-_ => self.check(&path, cx),
+-}
+-}
++Check::Gone | Check::Unread(_) => {}
++_ => self.check(&path, cx),
++}
++}
+
+# 4.10 итог о своей записи прежней истории принимается
+@ disk/mod.rs
+-} if revision >= text.loaded => cx.to(TextsMsg::Saved {
++} => cx.to(TextsMsg::Saved {
+
+# 4.11 тексту принадлежат все ревизии открытия
+@ texts/open.rs
+-revision >= self.loaded
++revision >= self.opened
+
+# 4.12 перечитанный истории не начинает
+@ texts/open.rs
+-self.loaded = self.editor.buffer().revision();
+
+# 4.13 запись берёт за прежнюю свою любую
+@ disk/mod.rs
+-let before = before.filter(|it| text.is_some_and(|text| of(text)(it)));
+
+# 4.14 круг сообщений бросает весь стек
+@ exec/mod.rs
+-self.stack.truncate(floor);
++self.stack.clear();
+
+# 4.15 круг сообщений оставляет свои шаги
+@ exec/mod.rs
+-self.stack.truncate(floor);
+
+# 4.16 высота круга меряется с начала
+@ exec/mod.rs
+-if steps > STEPS / 2 {
++if steps > 0 {
+
+# 4.17 строка вместо строки вернёт клавиши ей самой
+@ exec/stack.rs
+-let back = self.back.get(&before).filter(|_| line(area) && gone);
++let back = self.back.get(&before).filter(|_| line(area) && gone && false);
+
+# 4.18 место прежнего хозяина клавиш берёт любая область
+@ exec/stack.rs
+-let gone = line(&before) || !self.opened.contains_key(&before);
++let gone = true;
+
+# 4.19 упавший при запуске не отложен
+@ servers/mod.rs
+-self.deferred.insert(language);
++let _ = language;

@@ -4,7 +4,6 @@ pub mod config;
 pub mod disk;
 pub mod exec;
 pub mod file_ops;
-pub mod follow;
 pub mod guard;
 pub mod hints;
 pub mod layout;

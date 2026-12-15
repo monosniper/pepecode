@@ -7,12 +7,10 @@ use std::{cell::RefCell, process::ExitCode};
 use pepe_core::{Command, Cursor};
 use pepe_ui::paint::measure::{BUDGET, By, Measure, editor, floats, frames, time};
 
-use crate::lang::hints::completion::{
-    PhraseCache,
-    words::{phrases, words},
-};
 use crate::lang::syntax::{Language, snippet_colors};
-use crate::search::{files::FILES, fuzzy::rank};
+use crate::search::files::FILES;
+use pepe_lib::lang::hints::completion::words::{PhraseCache, phrases, words};
+use pepe_lib::search::fuzzy::rank;
 
 /// Включение переноса и смена ширины на 300 тыс. строк, мс: одиночное действие.
 const WRAP: f64 = 150.0;
@@ -226,7 +224,7 @@ fn ranking() -> Vec<Measure> {
 /// Установленные грамматики (`tools/grammars.py`): загрузка с настоящего пути и первая
 /// подсветка. Ошибка загрузки - превышение.
 fn grammars() -> Vec<Measure> {
-    let rust = include_str!("lang/syntax/mod.rs");
+    let rust = include_str!("../../lib/src/lang/syntax/mod.rs");
     let all = Language::TABLE.iter().map(|&(language, _)| language);
     let (mut out, mut seen) = (Vec::new(), std::collections::HashSet::new());
     for language in all.chain([Language::Tsx]) {
@@ -242,7 +240,7 @@ fn grammars() -> Vec<Measure> {
             "x"
         };
         let mut loaded = Ok(());
-        let spent = time(|| loaded = crate::lang::grammars::load(name).map(drop))
+        let spent = time(|| loaded = pepe_lib::lang::grammars::load(name).map(drop))
             + time(|| _ = std::hint::black_box(snippet_colors(language, text)));
         let spent = match loaded {
             Ok(()) => spent,

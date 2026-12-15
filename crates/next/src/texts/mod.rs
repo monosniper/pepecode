@@ -12,6 +12,7 @@ use std::{
 };
 
 use pepe_core::{Command, Motion};
+use pepe_lib::infra::util::moved;
 
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
@@ -22,7 +23,6 @@ use crate::{
         work::{Answer, Lane, Query, Slot},
     },
     file_ops::msg::FileOpsEvent,
-    follow::moved_path,
     guard::msg::GuardMsg,
     panes::{msg::PanesMsg, view::text_area},
     popup::msg::PopupMsg,
@@ -231,7 +231,7 @@ impl Texts {
 
     /// Файл или папка `old` переехали в `new`.
     fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
-        let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved_path(path, old, new)?));
+        let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved(path, old, new)?));
         for (from, to) in self.open.iter().filter_map(moves).collect::<Vec<_>>() {
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));

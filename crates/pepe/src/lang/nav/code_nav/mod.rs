@@ -11,7 +11,8 @@ use crate::lsp::language_servers::Places;
 use crate::text::{Text, t};
 
 pub(crate) mod hierarchy;
-pub(crate) mod links;
+#[cfg(test)]
+mod links;
 pub(crate) mod marks;
 
 pub(crate) use hierarchy::Step;

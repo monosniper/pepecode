@@ -12,19 +12,24 @@ use crate::{
     },
     chrome::{busy::msg::BackgroundWork, notice::msg::NoticeMsg},
     editor::texts::msg::{Aim, How, TextsMsg},
-    infra::{answers::Key, process::LOCAL, process::call},
-    search::{
-        fuzzy,
-        prompt::{
-            Prompt,
-            msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget},
-        },
+    infra::{
+        answers::Key,
+        process::{LOCAL, call},
+    },
+    search::prompt::{
+        Prompt,
+        msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget},
     },
     vcs::{
-        Vcs,
-        branch_review::{NETWORK, Target, prepare},
-        fell, git,
+        Vcs, fell,
         msg::{VcsEvent, VcsMsg},
+    },
+};
+use pepe_lib::{
+    search::fuzzy,
+    vcs::{
+        branch_review::{NETWORK, Target, prepare},
+        git,
     },
 };
 

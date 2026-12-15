@@ -9,10 +9,8 @@ use std::{
 use pepe_core::Tree;
 
 use crate::editor::scroll::WheelInput;
-use crate::files::{
-    Files,
-    file_moves::{TreeDrag, droppable},
-};
+use crate::files::{Files, file_moves::TreeDrag};
+use pepe_lib::files::file_moves::droppable;
 
 impl Files {
     /// Открыт проект `root`: дерево - с одним корнем, прокрутка стоит, слежка - только за

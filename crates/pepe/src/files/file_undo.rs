@@ -1,22 +1,9 @@
 //! Отмена и повтор действий с файлами в дереве: перенос, копирование, переименование, создание,
-//! удаление в корзину. История - на сеанс; шаги идут на диске в фоне, вкладки и дерево следуют
-//! за ними тем же путём, что и за самим действием (`FileOpsMsg::Done`).
+//! удаление в корзину. История - на сеанс; шаги (`pepe_lib::files::file_undo`) идут на диске в
+//! фоне, вкладки и дерево следуют за ними тем же путём, что и за самим действием
+//! (`FileOpsMsg::Done`).
 
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
-
-use crate::files::file_ops::msg::{FileOpResult, Mark, Step, UndoOutcome};
-use crate::infra::util::name;
-use crate::text::{Phrase, Text};
-
-/// Одно действие: как оно называется и шаги его отмены по порядку.
-#[derive(Debug)]
-pub(crate) struct Record {
-    pub(super) what: String,
-    pub(super) steps: Vec<Step>,
-}
+use pepe_lib::files::file_undo::{Record, Step};
 
 /// История действий с файлами.
 #[derive(Debug, Default)]
@@ -38,128 +25,10 @@ impl History {
     }
 }
 
-/// Делает шаги записи по порядку до первого отказа.
-pub(crate) fn run(record: Record, back: bool) -> UndoOutcome {
-    let mut ran = UndoOutcome {
-        what: record.what,
-        back,
-        effects: Vec::new(),
-        inverse: Vec::new(),
-        left: Vec::new(),
-        failed: None,
-    };
-    let mut steps = record.steps.into_iter();
-    for step in steps.by_ref() {
-        match take(&step) {
-            Ok((effect, inverse)) => {
-                ran.effects.push(effect);
-                ran.inverse.splice(0..0, inverse);
-            }
-            Err(reason) => {
-                ran.failed = Some(reason);
-                ran.left.push(step);
-                break;
-            }
-        }
-    }
-    ran.left.extend(steps);
-
-    ran
-}
-
-/// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
-/// с тех пор, не трогается.
-pub(crate) fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
-    let exists = |path: &Path| path.symlink_metadata().is_ok();
-    match step {
-        Step::Move { from, to } => {
-            if !exists(from) {
-                return Err(Phrase::NotInPlace(&name(from)).to_string());
-            }
-            if exists(to) {
-                return Err(Phrase::PlaceTaken(&name(to)).to_string());
-            }
-            crate::files::file_moves::move_one(from, to)
-                .map_err(|error| format!("{}: {error}", name(from)))?;
-            let effect = FileOpResult::Transferred {
-                copy: false,
-                pairs: vec![(from.clone(), to.clone())],
-                failed: Vec::new(),
-                undo: Vec::new(),
-            };
-            let inverse = Step::Move {
-                from: to.clone(),
-                to: from.clone(),
-            };
-
-            Ok((effect, Some(inverse)))
-        }
-        Step::Trash { path, mark: was } => {
-            if !exists(path) {
-                return Err(Phrase::Gone(&name(path)).to_string());
-            }
-            if mark(path) != *was {
-                return Err(Phrase::ChangedSince(&name(path)).to_string());
-            }
-            let id = crate::platform::trash(path)?;
-            let inverse = id.map(|id| Step::Restore {
-                path: path.clone(),
-                id,
-            });
-
-            Ok((FileOpResult::Trashed(path.clone(), Vec::new()), inverse))
-        }
-        Step::Restore { path, id } => {
-            if exists(path) {
-                return Err(Phrase::PlaceTaken(&name(path)).to_string());
-            }
-            crate::platform::restore(id)
-                .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
-            let inverse = Step::Trash {
-                path: path.clone(),
-                mark: mark(path),
-            };
-
-            Ok((
-                FileOpResult::Created(path.clone(), path.is_dir(), Vec::new()),
-                Some(inverse),
-            ))
-        }
-    }
-}
-
-/// Отпечаток `path` со всем содержимым; ссылки не раскрываются.
-pub(crate) fn mark(path: &Path) -> Option<Mark> {
-    let meta = path.symlink_metadata().ok()?;
-    let mut sum = (meta.modified().ok()?, 1, meta.len());
-    if meta.is_dir() {
-        for entry in fs::read_dir(path).ok()? {
-            let (time, count, bytes) = mark(&entry.ok()?.path())?;
-            sum = (sum.0.max(time), sum.1 + count, sum.2 + bytes);
-        }
-    }
-
-    Some(sum)
-}
-
-/// Название действия над парами путей для строки статуса.
-pub(crate) fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
-    match pairs {
-        [(from, _)] => Phrase::Act {
-            act,
-            name: &name(from),
-        }
-        .to_string(),
-        _ => Phrase::ActCount {
-            act,
-            count: pairs.len(),
-        }
-        .to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::app::App;
     use crate::app::Event;
@@ -329,24 +198,5 @@ mod tests {
         undo(&mut app, false);
         settle(&mut app, &events);
         assert!(dir.join("new/b.rs").exists());
-    }
-
-    #[test]
-    fn run_keeps_the_steps_after_a_refusal() {
-        let dir = TempDir::new("undo-run");
-        fs::write(dir.join("a"), "a").unwrap();
-        let step = |from: &str, to: &str| Step::Move {
-            from: dir.join(from),
-            to: dir.join(to),
-        };
-        let record = Record {
-            what: "перенос".into(),
-            steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
-        };
-        let ran = run(record, true);
-        assert!(dir.join("b").exists());
-        assert_eq!(ran.inverse, vec![step("b", "a")]);
-        assert_eq!(ran.left, vec![step("x", "y"), step("b", "c")]);
-        assert_eq!(ran.failed.as_deref(), Some("x уже не на месте"));
     }
 }

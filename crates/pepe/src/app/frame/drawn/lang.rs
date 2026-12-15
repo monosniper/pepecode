@@ -14,7 +14,7 @@ fn signature_tip_stands_above_the_typed_line_with_the_current_parameter_lit() {
     h.with_app(|app| signature(app, &command));
 }
 
-fn signature(app: &mut App, command: &crate::lsp::Program) {
+fn signature(app: &mut App, command: &pepe_lib::lsp::Program) {
     let at = Cursor { line: 4, column: 5 };
     let place = Command::Place {
         cursor: at,
@@ -66,7 +66,7 @@ fn crumbs_stand_below_the_text_and_lead_to_the_start_of_their_part() {
     h.with_app(|app| crumbs(app, &command));
 }
 
-fn crumbs(app: &mut App, command: &crate::lsp::Program) {
+fn crumbs(app: &mut App, command: &pepe_lib::lsp::Program) {
     let (_, list) = frame(app);
     assert!(
         drawn::text(&list, "A").is_none(),
@@ -144,7 +144,7 @@ fn inheritance_signs_are_blue_arrows_at_their_methods_and_interface_ones_stay_gr
     h.with_app(|app| signs(app, &command, &dir));
 }
 
-fn signs(app: &mut App, command: &crate::lsp::Program, dir: &std::path::Path) {
+fn signs(app: &mut App, command: &pepe_lib::lsp::Program, dir: &std::path::Path) {
     use crate::lang::nav::code_nav::hierarchy::tests::{Fake, serve};
     let fake = |file, name, interface, methods, supers, subs| Fake {
         file,

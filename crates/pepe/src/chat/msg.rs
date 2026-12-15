@@ -1,8 +1,8 @@
-//! Сообщения `Talk` (чаты Claude) и данные событий чата.
+//! Сообщения `Talk` (чаты Claude).
 
-use std::{ffi::OsString, path::PathBuf};
+use std::path::PathBuf;
 
-use serde_json::Value;
+use pepe_lib::chat::{ChatUpdate, Launch};
 
 use crate::app::ask::{Message, Ticket};
 use crate::search::prompt::msg::Hit;
@@ -51,29 +51,4 @@ impl Message for TalkMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(TalkMsg::Answered(ticket, answer))
     }
-}
-
-/// Что произошло в чате.
-#[derive(Debug)]
-pub enum ChatUpdate {
-    /// Текст, дописанный в стенограмму.
-    Appended(String),
-    /// Claude изменил файл по этому пути.
-    FileEdited(PathBuf),
-    /// Claude просит разрешения на вызов инструмента: номер запроса, вопрос для строки статуса
-    /// и входные данные вызова, которые возвращаются с согласием.
-    PermissionAsked(String, String, Value),
-    /// Ход окончен.
-    Done,
-    /// Процесс завершился.
-    Ended,
-}
-
-/// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
-/// ли записанная сессия.
-#[derive(Debug)]
-pub struct Launch {
-    pub(crate) command: String,
-    pub(crate) words: Vec<OsString>,
-    pub(crate) resume: bool,
 }

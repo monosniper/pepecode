@@ -10,8 +10,8 @@ use std::{
 
 use crate::app::ask::{Never, Ticket};
 use crate::app::{Answer, Component, Cx, Fact, Fx, Keep, Layer, Layers, Part};
-use crate::chat::msg::{ChatUpdate, Launch, TalkMsg};
-use crate::chat::{self, Chat, PermissionRequest, Talk, Talking};
+use crate::chat::msg::TalkMsg;
+use crate::chat::{PermissionRequest, Talk, Talking};
 use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
     need::{
@@ -27,6 +27,7 @@ use crate::search::prompt::{
     msg::{Hit, PromptAnswer, PromptKind, PromptMsg},
 };
 use crate::text::{Text, t};
+use pepe_lib::chat::{self, Chat, ChatUpdate, Launch};
 
 impl Talk {
     pub(crate) fn new() -> Self {
@@ -151,7 +152,7 @@ impl Talk {
             .into_owned();
         let how = (cx.settings.claude.clone(), root, session);
         let lost = TalkMsg::Update(script.clone(), ChatUpdate::Ended);
-        let job = move |reply| chat::run(feed, how, script, reply);
+        let job = move |reply| crate::chat::run(feed, how, script, reply);
         fx.stream("чат", job, lost, Keep::Detach);
     }
 

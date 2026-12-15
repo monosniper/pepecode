@@ -20,11 +20,12 @@ use crate::chrome::{
 };
 use crate::editor::texts::msg::{Doc, TextsMsg};
 use crate::files::disk::changes::{DiskChange, Reply, reply};
-use crate::files::disk::msg::{DiskMsg, Stamp, stamp};
+use crate::files::disk::msg::DiskMsg;
 use crate::guard::msg::GuardMsg;
 use crate::paint::Focus;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
+use pepe_lib::files::disk::save::{Stamp, stamp};
 
 pub(crate) mod changes;
 pub(crate) mod encodings;

@@ -16,7 +16,7 @@ use crate::app::{Cx, Fact, Fx, Part};
 use crate::editor::texts::msg::{Caret, Doc, Held, TextsMsg};
 use crate::lang::{
     diag::{
-        checks::{Checks, Target},
+        checks::Checks,
         fixes::Wait,
         msg::DiagMsg,
         problems::{ProblemLines, Problems, Tip, Underlines},
@@ -24,6 +24,7 @@ use crate::lang::{
     syntax::{Language, follow},
 };
 use crate::viewers::ViewKind;
+use pepe_lib::lang::diag::checks::Target;
 
 pub(crate) mod checks;
 mod fixes;

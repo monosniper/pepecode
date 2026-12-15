@@ -3,19 +3,13 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
+pub use pepe_lib::{files::disk::save::Stamp as DiskStamp, lang::syntax::Language};
 
 use crate::exec::work::{Feed, Later, RequestId, SubId};
-
-/// Язык, для которого есть модуль; в каком языке путь, говорит `config`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Language {
-    Rust,
-    Python,
-}
 
 /// Ответ сервера языка; `None` - сказать нечего.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,9 +27,6 @@ pub enum ServerSignal {
     /// Процесс кончился.
     Lost,
 }
-
-/// Время правки и размер файла: по ним видно, что он изменился.
-pub type DiskStamp = (Option<SystemTime>, u64);
 
 /// Мерка моноширинного текста.
 #[derive(Clone, Copy, Debug)]

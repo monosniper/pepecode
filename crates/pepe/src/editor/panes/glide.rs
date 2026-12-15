@@ -10,9 +10,10 @@ use super::{
 };
 use crate::{
     app::{Cx, Fx},
-    editor::{commands::reveal, pointer::msg::WheelInput},
+    editor::commands::reveal,
     paint::{self, Area, Rect},
 };
+use pepe_lib::editor::scroll::WheelInput;
 
 /// Указатель в окне.
 type Point = (f64, f64);

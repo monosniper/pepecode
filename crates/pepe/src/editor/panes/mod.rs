@@ -30,9 +30,9 @@ use crate::editor::tabs::slot;
 use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
 use crate::layout::msg::LayoutMsg;
-use crate::session::msg::entry;
 use crate::text::{Phrase, Text, t};
 use msg::{Closing, Keys, PanesMsg, PanesResume, PathForm, Pick};
+use pepe_lib::session::places::entry;
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.
 #[derive(Debug)]

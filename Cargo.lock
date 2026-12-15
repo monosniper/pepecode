@@ -1607,6 +1607,44 @@ dependencies = [
 name = "pepe"
 version = "0.0.0"
 dependencies = [
+ "hayro",
+ "lsp-types",
+ "pepe-core",
+ "pepe-lib",
+ "pepe-ui",
+ "png",
+ "serde_json",
+ "softbuffer",
+ "winit",
+]
+
+[[package]]
+name = "pepe-arch"
+version = "0.0.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "regex",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "pepe-core"
+version = "0.0.0"
+dependencies = [
+ "chardetng",
+ "encoding_rs",
+ "regex",
+ "regex-syntax",
+ "ropey",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
+name = "pepe-lib"
+version = "0.0.0"
+dependencies = [
  "flate2",
  "gif",
  "hayro",
@@ -1615,13 +1653,13 @@ dependencies = [
  "lsp-types",
  "open",
  "pepe-core",
+ "pepe-lib",
  "pepe-ui",
  "png",
  "resvg",
  "rfd",
  "serde_json",
  "smithay-clipboard",
- "softbuffer",
  "tar",
  "trash",
  "tree-sitter",
@@ -1655,33 +1693,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "pepe-arch"
-version = "0.0.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "regex",
- "syn 3.0.10",
-]
-
-[[package]]
-name = "pepe-core"
-version = "0.0.0"
-dependencies = [
- "chardetng",
- "encoding_rs",
- "regex",
- "regex-syntax",
- "ropey",
- "unicode-segmentation",
- "unicode-width",
-]
-
-[[package]]
 name = "pepe-next"
 version = "0.0.0"
 dependencies = [
  "pepe-core",
+ "pepe-lib",
  "pepe-ui",
 ]
 

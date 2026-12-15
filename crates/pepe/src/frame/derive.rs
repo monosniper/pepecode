@@ -21,8 +21,9 @@ use crate::search::Search;
 use crate::search::prompt::msg::{PromptKind, RowTarget};
 use crate::text::{Text, t};
 use crate::vcs::Vcs;
-use crate::viewers::{msg::Preview, picture_viewer::Spot, preview};
+use crate::viewers::picture_viewer::Spot;
 use crate::{chrome::busy::msg::BackgroundWork, frame::status::PanelHead};
+use pepe_lib::viewers::preview::{self, Preview};
 
 /// Части окна при доставке: масштаб интерфейса, панель файлов, области текста своей и другой
 /// панели, полосы вкладок, предпросмотр, заголовок; рисуется ли курсор текста.

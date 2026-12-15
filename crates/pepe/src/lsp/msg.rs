@@ -11,8 +11,9 @@ use pepe_core::{Cursor, Snapshot};
 use serde_json::Value;
 
 use crate::app::ask::{Asker, Message, Ticket};
-use crate::lang::{diag::msg::Problem, hints::msg::Call, nav::code_nav::Step, syntax::Language};
+use crate::lang::{hints::msg::Call, nav::code_nav::Step, syntax::Language};
 use crate::lsp::language_servers::{Places, Servers};
+use pepe_lib::lang::diag::Problem;
 
 /// Сообщение языковым серверам.
 #[derive(Debug)]

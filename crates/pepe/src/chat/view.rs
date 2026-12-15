@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use crate::chat::{self, Talk};
+use crate::chat::Talk;
+use pepe_lib::chat;
 
 impl Talk {
     /// Запрос разрешения Claude для строки статуса.

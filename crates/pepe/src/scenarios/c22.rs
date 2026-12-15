@@ -72,7 +72,7 @@ mod tests {
         setup(h).keys_tab()
     }
 
-    fn settings(h: &Harness) -> &crate::config::settings::Settings {
+    fn settings(h: &Harness) -> &pepe_lib::config::settings::Settings {
         h.view::<crate::config::Config>().settings()
     }
 

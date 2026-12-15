@@ -1,26 +1,18 @@
-//! Раскладка: умолчания и переопределения пользователя, поиск действия по сочетанию,
-//! столкновения и перекрытия, запись сочетаний в файл настроек; компонент `Keymap` - нажатие
-//! по слоям в действие и действие в сообщение владельцу.
-// `Bindings::collisions` читают только проверки реестра в тестах.
-#![allow(dead_code)]
+//! Компонент `Keymap`: нажатие по слоям в действие и действие в сообщение владельцу; раскладка -
+//! `pepe_lib::keymap`.
 
-mod defaults;
 mod dispatch;
 pub(crate) mod msg;
 #[cfg(test)]
 mod outside;
-pub(crate) mod pressed;
 #[cfg(test)]
 mod today;
-
-pub(crate) use defaults::{
-    Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
-};
 
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part, ask::Never};
 use crate::paint::SearchToggle;
 use crate::search::prompt::msg::PromptKey;
 use msg::{KeymapMsg, Press};
+use pepe_lib::keymap::parent;
 use pepe_ui::keys::{Act, Context, Mods};
 
 /// Перевод нажатия в действие по слоям и действия в сообщение владельцу (C26). Своего состояния
@@ -336,204 +328,17 @@ fn below(layers: Layers, at: usize) -> Layers {
 
 #[cfg(test)]
 mod tests {
-    use super::defaults::changeable;
-    use super::*;
-    use pepe_ui::keys::{Act, Context, KeyName, Mods, Stroke};
-    use pepe_ui::keys::{Group, KeyName::*};
-
-    fn ctrl(letter: u8) -> Stroke {
-        Stroke::new(Mods::CTRL, Letter(letter))
-    }
+    use super::msg::Gesture;
+    use pepe_lib::keymap::pressed::mods;
+    use pepe_ui::keys::Mods;
+    use winit::keyboard::ModifiersState;
 
     #[test]
-    fn registry_is_consistent() {
-        let mut ids: Vec<&str> = Act::ALL.iter().map(|act| act.id()).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), Act::ALL.len());
-        for &act in Act::ALL {
-            let (group, name) = act.id().split_once('.').unwrap();
-            assert!(!group.is_empty() && !name.is_empty(), "{act:?}");
-            assert!(!act.name().is_empty() && !act.group().name().is_empty());
-            assert!(
-                DEFAULTS.iter().any(|row| row.act == act),
-                "{act:?} без строки"
-            );
-            let rows = DEFAULTS.iter().filter(|row| row.act == act && !row.fixed);
-            assert!(rows.count() <= 1, "{act:?}");
-            assert_eq!(
-                act.group() == Group::Fixed,
-                changeable(act).is_none(),
-                "{act:?}"
-            );
-        }
-        let keymap = Bindings::default();
-        assert_eq!(keymap.collisions(), []);
-        // Умолчания не нарушают запретов назначения: каждое назначается заново.
-        for row in DEFAULTS.iter().filter(|row| !row.fixed) {
-            let mut fresh = Bindings::default();
-            assert_eq!(
-                fresh.set(row.act, row.strokes.to_vec()),
-                Ok(()),
-                "{:?}",
-                row.act
-            );
-        }
-        // Перекрытия в умолчаниях - только подсказка параметров и дополнение над редактором.
-        for (context, stroke, near, far) in keymap.overlaps() {
-            let allowed = matches!(context, Context::Signature | Context::Completion)
-                && matches!(
-                    far,
-                    Act::CaretUp
-                        | Act::CaretDown
-                        | Act::CaretPageUp
-                        | Act::CaretPageDown
-                        | Act::EditIndent
-                        | Act::EditNewline
-                );
-            assert!(allowed, "{context:?} {stroke}: {near:?} над {far:?}");
-        }
-    }
-
-    #[test]
-    fn values_are_written_and_read_back() {
-        for key in KeyName::all() {
-            let strokes = vec![
-                Stroke::new(Mods::CTRL.with(Mods::SUPER), key),
-                Stroke::new(Mods::NONE, key),
-            ];
-            assert_eq!(parse(&write(&strokes)), Ok(strokes), "{key:?}");
-        }
-        assert_eq!(
-            write(&[ctrl(b'D'), Stroke::new(Mods::ALT, Comma)]),
-            "Ctrl+D, Alt+Comma"
-        );
-        assert_eq!(
-            write(&[Stroke::new(Mods(15), F(5))]),
-            "Ctrl+Alt+Shift+Super+F5"
-        );
-        assert_eq!(
-            parse("shift+CTRL+d, alt+s"),
-            Ok(vec![
-                Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D')),
-                Stroke::new(Mods::ALT, Letter(b'S'))
-            ])
-        );
-        assert_eq!(parse("Ctrl+Comma, Alt+S").unwrap().len(), 2);
-        assert_eq!(parse("None"), Ok(Vec::new()));
-        assert_eq!(parse("Ctrl+,"), Err("Ctrl+".into()));
-        assert_eq!(parse("Ctrl+Д"), Err("Ctrl+Д".into()));
-        assert_eq!(parse("Hyper+D"), Err("Hyper+D".into()));
-        assert_eq!(parse("Ctrl+D,"), Err(String::new()));
-        assert_eq!(Stroke::new(Mods::CTRL, Comma).to_string(), "Ctrl+,");
-        assert_eq!(
-            Stroke::new(Mods::ALT.with(Mods::SHIFT), Left).to_string(),
-            "Alt+Shift+←"
-        );
-        assert_eq!(Stroke::new(Mods::NONE, NumAdd).to_string(), "Num+");
-    }
-
-    #[test]
-    fn find_prefers_exact_strokes_then_the_closest_held_modifiers() {
-        let keymap = Bindings::default();
-        let editor = [Context::Editor, Context::Global];
-        assert_eq!(keymap.find(ctrl(b'D'), &editor), Some(Act::EditDuplicate));
-        // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует, Shift+Enter - новая строка.
-        let shifted = Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
-        assert_eq!(keymap.find(shifted, &editor), Some(Act::EditDuplicate));
-        assert_eq!(
-            keymap.find(Stroke::new(Mods::SHIFT, Enter), &editor),
-            Some(Act::EditNewline)
-        );
-        // Точное совпадение важнее: Ctrl+Shift+Z - повтор, а не отмена.
-        let redo = Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'Z'));
-        assert_eq!(keymap.find(redo, &editor), Some(Act::EditRedo));
-        // Из нестрогих - с наибольшим числом совпавших: Ctrl+Alt+Shift+Z - повтор.
-        let all = Stroke::new(Mods(7), Letter(b'Z'));
-        assert_eq!(keymap.find(all, &editor), Some(Act::EditRedo));
-        assert_eq!(keymap.find(ctrl(b'Q'), &editor), None);
-        // Ближний контекст важнее: ↑ при подсказке параметров - перегрузка.
-        let up = Stroke::new(Mods::NONE, Up);
-        let signature = [Context::Signature, Context::Editor, Context::Global];
-        assert_eq!(keymap.find(up, &signature), Some(Act::SignaturePrev));
-        assert_eq!(keymap.find(up, &editor), Some(Act::CaretUp));
-        assert!(
-            keymap
-                .same(Stroke::new(Mods::NONE, Enter))
-                .contains(&(Act::ListAccept, Context::Tree))
-        );
-    }
-
-    #[test]
-    fn overrides_take_strokes_from_defaults_and_refuse_what_they_cannot() {
-        let mut keymap = Bindings::default();
-        let alt_d = Stroke::new(Mods::ALT, Letter(b'D'));
-        assert_eq!(keymap.set(Act::EditDuplicate, vec![alt_d]), Ok(()));
-        let editor = [Context::Editor, Context::Global];
-        assert_eq!(keymap.find(ctrl(b'D'), &editor), None);
-        assert_eq!(keymap.find(alt_d, &editor), Some(Act::EditDuplicate));
-        assert!(keymap.changed(Act::EditDuplicate));
-        // Пользовательское снимает умолчание другого действия в том же контексте.
-        assert_eq!(keymap.set(Act::CodeSignature, vec![ctrl(b'B')]), Ok(()));
-        assert_eq!(keymap.strokes(Act::CodeDefinition), []);
-        assert_eq!(keymap.labels().get(Act::CodeDefinition), "");
-        assert_eq!(keymap.labels().get(Act::CodeSignature), "Ctrl+B");
-        assert_eq!(keymap.collisions(), []);
-        // Два пользовательских в одном контексте - столкновение, работает первое.
-        assert_eq!(
-            keymap.set(Act::ViewWrap, vec![alt_d]),
-            Err(Refusal::Collision {
-                stroke: alt_d,
-                context: Context::Editor,
-                first: Act::EditDuplicate
-            })
-        );
-        // Соседние контексты не мешают друг другу: Alt+D в дереве свободно.
-        assert_eq!(keymap.set(Act::TreeNewFolder, vec![alt_d]), Ok(()));
-        // Неизменяемое в том же контексте - отказ, во вложенном - перекрытие.
-        let ctrl_left = Stroke::new(Mods::CTRL, Left);
-        assert_eq!(
-            keymap.set(Act::TreeNewFile, vec![Stroke::new(Mods::NONE, Left)]),
-            Err(Refusal::Locked(
-                Stroke::new(Mods::NONE, Left),
-                Context::Tree
-            ))
-        );
-        assert_eq!(keymap.set(Act::FileSave, vec![ctrl_left]), Ok(()));
-        let overlap = (
-            Context::Prompt,
-            ctrl_left,
-            Act::CaretWordLeft,
-            Act::FileSave,
-        );
-        assert!(keymap.overlaps().contains(&overlap));
-        assert!(keymap.overlaps().contains(&(
-            Context::Editor,
-            ctrl_left,
-            Act::CaretWordLeft,
-            Act::FileSave
-        )));
-        // Esc - всегда отмена; буква без Ctrl набирает текст; неизменяемое не назначается.
-        let esc = Stroke::new(Mods::NONE, Esc);
-        assert_eq!(
-            keymap.set(Act::ViewZoomIn, vec![esc]),
-            Err(Refusal::Locked(esc, Context::Viewer))
-        );
-        let q = Stroke::new(Mods::SHIFT, Letter(b'Q'));
-        assert_eq!(
-            keymap.set(Act::FindFile, vec![q]),
-            Err(Refusal::Types(q, Context::Global))
-        );
-        assert_eq!(keymap.set(Act::ViewZoomIn, vec![q]), Ok(()));
-        assert_eq!(
-            keymap.set(Act::ListUp, vec![q]),
-            Err(Refusal::Fixed(Act::ListUp))
-        );
-        // Список, равный умолчанию, снимает переопределение.
-        assert_eq!(keymap.set(Act::EditDuplicate, vec![ctrl(b'D')]), Ok(()));
-        assert!(!keymap.changed(Act::EditDuplicate));
-        assert_eq!(act("edit.duplicate"), Some(Act::EditDuplicate));
-        assert_eq!(act("edit.nope"), None);
+    fn window_modifiers_become_stroke_modifiers() {
+        let state = ModifiersState::CONTROL | ModifiersState::SHIFT;
+        assert_eq!(mods(state), Mods::CTRL.with(Mods::SHIFT));
+        assert!(Gesture::Jump.held(mods(state)));
+        assert!(!Gesture::AddCaret.held(mods(state)));
     }
 
     #[test]

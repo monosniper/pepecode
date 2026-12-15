@@ -32,7 +32,7 @@ pub fn check(ctx: &Ctx, found: &mut Found) {
         format!("строк route/, requests.rs, event.rs {route}"),
         "только вниз, 0 к Т23",
     );
-    let total: usize = ctx.model.pepe().map(|(_, f)| ctx.model.code_lines(f)).sum();
+    let total: usize = ctx.model.code().map(|(_, f)| ctx.model.code_lines(f)).sum();
     // К9 до Т23 - сообщение (переход держит оба пути); с Т23 - ошибка по итоговому числу мастера.
     let limit = ctx.frozen.limit("К9");
     let last = ctx.frozen.order.iter().position(|t| t == "Т23");
@@ -240,7 +240,7 @@ fn effect(ctx: &Ctx, found: &mut Found) {
         return;
     };
     let six: Vec<String> = ctx.frozen.names("Effect");
-    let rel = format!("crates/pepe/src/{place}");
+    let rel = crate::rel_of(place);
     let Some(file) = ctx.model.by_rel(&rel) else {
         found.row("К5", 0, format!("ровно {}", six.len()));
         return;
@@ -281,7 +281,7 @@ fn effect(ctx: &Ctx, found: &mut Found) {
 fn long_fns(ctx: &Ctx, found: &mut Found) {
     let limit = ctx.frozen.limit("К8");
     let mut long = Vec::new();
-    for (_, file) in ctx.model.pepe() {
+    for (_, file) in ctx.model.code() {
         for (name, start, end, test) in fns_full(file) {
             let len = end + 1 - start;
             if !test && len > limit {

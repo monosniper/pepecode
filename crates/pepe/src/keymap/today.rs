@@ -17,17 +17,17 @@ mod tests {
         editor::texts::msg::ScrollAfter,
         files::disk::msg::{DiskCheck, DiskMsg},
         infra::{guard, util::TempDir},
+        paint,
+        search::{msg::SearchMsg, prompt::msg::Hit},
+        session::msg::SessionMsg,
+        viewers::{ViewKind, msg::ViewersMsg},
+    };
+    use pepe_lib::{
         keymap::pressed::{
             Pressed,
             press::{of, pressed},
         },
-        paint,
-        search::{msg::SearchMsg, prompt::msg::Hit},
-        session::msg::SessionMsg,
-        viewers::{
-            ViewKind,
-            msg::{Listing, ViewersMsg},
-        },
+        viewers::archive::Listing,
     };
 
     /// Итоги нажатий: состояние, сочетание и то, что после него стало другим.

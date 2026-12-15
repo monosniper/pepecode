@@ -119,9 +119,7 @@ impl World for Fake {
     }
 
     fn stamp(&self, path: &Path) -> Option<DiskStamp> {
-        let file = fs::metadata(path).ok()?;
-
-        Some((file.modified().ok(), file.len()))
+        pepe_lib::files::disk::save::stamp(path)
     }
 
     fn read(

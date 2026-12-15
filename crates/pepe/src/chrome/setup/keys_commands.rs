@@ -10,19 +10,24 @@ use crate::{
     chrome::{
         notice::msg::NoticeMsg,
         popup::{Popup, modal::reset_keys, msg::PopupMsg},
-        setup::settings_dialog::{
-            KEYS, SECTIONS,
-            keys::{self, ENTER, ESC, Facts, Heard, Line, Values},
-            keys_view::slot,
+        setup::{
+            Asked, Setup,
+            settings_dialog::{
+                KEYS, SECTIONS,
+                keys::{self, ENTER, ESC, Facts, Heard, Line, Values},
+                keys_view::slot,
+            },
         },
-        setup::{Asked, Setup},
     },
-    config::{msg::ConfigMsg, settings::Settings},
-    editor::board::{Board, msg::BoardMsg},
-    editor::input_field::KeyOutcome,
-    keymap::{Bindings, msg::Press},
+    config::msg::ConfigMsg,
+    editor::{
+        board::{Board, msg::BoardMsg},
+        input_field::KeyOutcome,
+    },
+    keymap::msg::Press,
     paint::{self, Focus, KeySpot},
 };
+use pepe_lib::{config::settings::Settings, keymap::Bindings};
 
 /// Что делается после команды вкладки.
 #[derive(Debug, PartialEq)]
