@@ -87,7 +87,7 @@ impl Rect {
     }
 
     /// Лежит ли точка внутри: левый и верхний края - внутри, правый и нижний - снаружи.
-    pub(crate) fn contains(&self, (x, y): (f64, f64)) -> bool {
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= f64::from(self.left)
             && x < f64::from(self.right())
             && y >= f64::from(self.top)

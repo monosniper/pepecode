@@ -108,6 +108,11 @@ impl List {
         self.at += self.scroll.wheel(wheel, span, now);
     }
 
+    /// Место, в котором список встанет.
+    pub fn top(&self) -> f64 {
+        self.at
+    }
+
     /// Место, нарисованное в `now`.
     pub fn drawn(&self, now: Instant) -> f64 {
         self.scroll.drawn(self.at, now)
