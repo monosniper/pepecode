@@ -239,7 +239,6 @@ fn bar_shows_after_the_scroll_and_fades() {
         let (full, end) = (frame(h), h.exec.sleep_until().unwrap());
         h.pass(end - h.exec.now());
         assert!(frame(h) == full, "ещё не гаснет");
-        let frames = h.exec.frames();
         h.pass(BAR_FADE / 2);
         let half = frame(h);
         h.pass(BAR_FADE);

@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 use pepe_lib::config::settings;
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, At, Field, Job, Step as Till},
+    What::{self, At, Field, Job, Shot, Step as Till},
 };
 use pepe_ui::paint::{FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -18,10 +18,11 @@ use crate::{
     exec::{
         Part,
         input::{Button, Cursor},
-        view::{Point, Stack, Standing, WindowView},
+        place_of,
+        view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView},
         work::{Lane, Taken},
     },
-    panes::view::Shown,
+    panes::view::{Shown, text_area},
     popup::view::Dialog,
     texts::view::{Caret, Text},
 };
@@ -58,6 +59,22 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П12",
         "вкладки не тянутся, панели не делятся",
     ),
+    ("вопрос-о-диске", Shot("*"), "П6", "окошко другого размера"),
+    ("текст-правка", Shot("*"), "П5", "цветов разбора нет"),
+    ("текст-прокрутка", Shot("*"), "П5", "цветов разбора нет"),
+    ("текст-свёртки", Shot("*"), "П5", "цветов разбора нет"),
+    (
+        "текст-широкие-знаки-x2",
+        Shot("*"),
+        "П5",
+        "цветов разбора нет",
+    ),
+    (
+        "вопрос-о-диске",
+        Field("вопрос"),
+        "П6",
+        "имя файла - в заголовке",
+    ),
     (
         "вопрос-о-диске",
         Till("указатель 600 240"),
@@ -87,9 +104,9 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (
         "текст-прокрутка-с-переносом",
-        Till("указатель 800 700"),
-        "П4",
-        "протяжки нет",
+        Till("начало"),
+        "П20",
+        "предпросмотра справа нет",
     ),
     (
         "текст-свёртки",
@@ -110,6 +127,31 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "сочетания нет",
     ),
 ];
+
+/// Чужие области вокруг текста: панель файлов, вкладки, строка статуса.
+fn around(text: Rect, window: WindowView) -> [Wait; 3] {
+    let head = 38.0 * window.scale;
+    let below = text.y + text.height;
+    let places = [
+        (
+            (0.0, head, text.x, window.height),
+            "П8",
+            "панели файлов нет",
+        ),
+        ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
+        (
+            (0.0, below, window.width, window.height),
+            "П7",
+            "строки статуса нет",
+        ),
+    ];
+
+    places.map(|((left, top, right, bottom), task, reason)| Wait {
+        what: What::Place([left, top, right, bottom].map(|side| side as usize)),
+        task: task.into(),
+        reason: reason.into(),
+    })
+}
 
 /// Имена работ: места запросов и то, что пишет main.
 const JOBS: [(&str, &str); 3] = [
@@ -179,12 +221,12 @@ struct Player {
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
 fn play(name: &str, record: &Record, place: &Path, out: &Path) {
     let mut out = Outcome::new(out).expect("каталог итога");
-    let waits = waits(name);
-    out.waits(&waits).expect("ждущее записано");
+    let mut waits = waits(name);
     let stop = waits.iter().find_map(|wait| match &wait.what {
-        What::Step(step) => Some(step.as_str()),
+        What::Step(step) => Some(step.clone()),
         _ => None,
     });
+    let stop = stop.as_deref();
     if stop != Some("начало") {
         let steps = record.steps.iter();
         let ready = steps.take_while(|(line, _)| Some(line.as_str()) != stop);
@@ -196,6 +238,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
+        waits.extend(around(player.text(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -211,6 +254,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
             out.step(line, player.seen());
         }
     }
+    out.waits(&waits).expect("ждущее записано");
     out.finish().expect("итог записан");
 }
 
@@ -258,6 +302,18 @@ impl Player {
             at: None,
             size: (record.width as usize, record.height as usize),
         }
+    }
+
+    /// Место показанного текста.
+    fn text(&self) -> Rect {
+        let h = &self.harness;
+        let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
+
+        place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
+    }
+
+    fn window(&self) -> WindowView {
+        *self.harness.see::<Window>(&()).expect("окно")
     }
 
     fn go(&mut self, at: (f64, f64)) -> Point {
@@ -353,11 +409,9 @@ impl Player {
                 self.changed(&[from, to]);
             }
             Step::Focus(focused) => {
-                let window = h.see::<crate::exec::view::Window>(&()).copied();
-                h.exec.window(WindowView {
-                    focused: *focused,
-                    ..window.expect("окно")
-                });
+                let focused = *focused;
+                let window = self.window();
+                self.harness.exec.window(WindowView { focused, ..window });
             }
             Step::Close => h.exec.close_requested(),
             Step::Fall(name) => h.exec.fell(part(name)),
@@ -401,22 +455,12 @@ impl Player {
         let mut points = vec![0; width * height];
         drawn::clear();
         self.harness.exec.raster(&mut points, self.size);
-        let list = drawn::list().into_iter().map(|drawn| Entry {
-            what: drawn.kind.told(),
-            place: [
-                drawn.place.left,
-                drawn.place.top,
-                drawn.place.right,
-                drawn.place.bottom,
-            ],
-            color: drawn.color,
-        });
 
         Frame {
             width,
             height,
             points,
-            list: list.collect(),
+            list: drawn::list().into_iter().map(Entry::from).collect(),
         }
     }
 
@@ -484,7 +528,7 @@ impl Player {
         let h = &self.harness;
         let order = &h.see::<Stack>(&()).expect("области").order;
         let shown = order.iter().find_map(|area| match &area.area {
-            crate::exec::view::AreaId::Standing(key) => {
+            AreaId::Standing(key) => {
                 h.see::<Standing>(key)?;
                 h.see::<Dialog>(&area.area)
             }

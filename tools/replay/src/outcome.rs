@@ -10,6 +10,7 @@ use std::{
 
 use crate::Wait;
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
+use pepe_ui::paint::drawn::{Drawn, Kind};
 
 /// Чего у проверяемого нет.
 pub(crate) const WAITS: &str = "ждёт.txt";
@@ -20,6 +21,25 @@ pub struct Entry {
     pub what: String,
     pub place: [f32; 4],
     pub color: u32,
+}
+
+impl From<Drawn> for Entry {
+    fn from(Drawn { kind, place, color }: Drawn) -> Self {
+        let what = match kind {
+            Kind::Rect => "прямоугольник".into(),
+            Kind::Text {
+                text,
+                family,
+                weight,
+            } => format!("текст {text:?} {family} {weight}"),
+            Kind::Icon(icon) => format!("значок {icon:?}"),
+            Kind::Picture => "картинка".into(),
+            Kind::ColorGlyph => "цветной знак".into(),
+        };
+        let place = [place.left, place.top, place.right, place.bottom];
+
+        Entry { what, place, color }
+    }
 }
 
 impl Display for Entry {

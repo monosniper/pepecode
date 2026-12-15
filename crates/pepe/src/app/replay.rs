@@ -363,20 +363,12 @@ mod player {
         /// Кадр с подсветкой места, которое под указателем нашлось по карте прошлого.
         fn picture(&mut self) -> Frame {
             self.draw();
-            let list = drawn::list().into_iter().map(|drawn| {
-                let place = drawn.place;
-                Entry {
-                    what: drawn.kind.told(),
-                    place: [place.left, place.top, place.right, place.bottom],
-                    color: drawn.color,
-                }
-            });
 
             Frame {
                 width: self.size.0,
                 height: self.size.1,
                 points: self.points.clone(),
-                list: list.collect(),
+                list: drawn::list().into_iter().map(Entry::from).collect(),
             }
         }
 

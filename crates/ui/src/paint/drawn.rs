@@ -25,23 +25,6 @@ pub enum Kind {
     ColorGlyph,
 }
 
-impl Kind {
-    /// Словами, для сравнения кадров.
-    pub fn told(&self) -> String {
-        match self {
-            Kind::Rect => "прямоугольник".into(),
-            Kind::Text {
-                text,
-                family,
-                weight,
-            } => format!("текст {text:?} {family} {weight}"),
-            Kind::Icon(icon) => format!("значок {icon:?}"),
-            Kind::Picture => "картинка".into(),
-            Kind::ColorGlyph => "цветной знак".into(),
-        }
-    }
-}
-
 /// Место в кадре, в пикселях от его левого верхнего угла; правый и нижний края - снаружи.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
