@@ -217,12 +217,13 @@ fn save_asked_again_remembers_over() {
         h.key("Ctrl+S");
         h.key("Left");
         h.key("Enter");
+        h.key("y");
         h.key("Ctrl+S");
         let first = h.start();
         h.rewrite("a.rs", "чужое после первой\n");
         h.finish(first);
         h.settle();
-        written(h, "xalpha\n");
+        written(h, "xyalpha\n");
     });
 }
 
@@ -549,43 +550,227 @@ fn check_of_the_former_text_is_repeated() {
     });
 }
 
-/// Второе нажатие заменяет первое чтение, набранное после ответа цело.
+/// Чтение отказало - ожидание кончилось: второе нажатие читает и берёт.
 #[test]
-fn second_take_replaces_the_first() {
+fn refused_take_lets_take_again() {
     both(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
+        fs::rename(h.path("a.rs"), h.path("away")).unwrap();
+        fs::create_dir(h.path("a.rs")).unwrap();
         h.key("Enter");
-        let first = h.start();
-        h.key("Enter");
-        let second = h.start();
-        h.finish(first);
+        h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
-        h.finish(second);
+        fs::remove_dir(h.path("a.rs")).unwrap();
+        fs::rename(h.path("away"), h.path("a.rs")).unwrap();
+        h.key("Enter");
+        h.settle();
         assert_eq!((h.text("a.rs"), h.questions()), ("с диска\n".into(), 0));
+    });
+}
+
+/// Взятый файл удалён, пока его читали, слежка молчит: вопрос говорит об удалении.
+#[test]
+fn file_deleted_before_it_is_taken_is_checked_again() {
+    both(FILES, |h| {
+        edited(h);
+        h.change_on_disk("a.rs", "с диска\n");
+        let title = |h: &Harness| {
+            let question = AreaId::Standing((Part::Disk, h.path("a.rs")));
+
+            h.see::<Dialog>(&question).unwrap().title.clone()
+        };
+        let changed = title(h);
+        fs::remove_file(h.path("a.rs")).unwrap();
+        h.key("Enter");
+        h.settle();
+        assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
+        assert_ne!(title(h), changed);
+    });
+}
+
+/// Файл сменился ещё раз, пока его брали: в тексте последнее, в каком бы порядке ни пришли итоги.
+#[test]
+fn file_changed_again_while_taken_is_read_again() {
+    for checked_first in [true, false] {
+        both(FILES, |h| {
+            edited(h);
+            h.change_on_disk("a.rs", "раз\n");
+            h.key("Enter");
+            let taken = h.start();
+            h.rewrite("a.rs", "два два\n");
+            h.watched(&["a.rs"]);
+            while h.exec.arrive() {}
+            let check = h.start();
+            let (first, second) = match checked_first {
+                true => (check, taken),
+                false => (taken, check),
+            };
+            h.finish(first);
+            h.finish(second);
+            h.settle();
+            assert_eq!(
+                (h.text("a.rs"), h.questions(), h.dirty("a.rs")),
+                ("два два\n".into(), 0, false)
+            );
+        });
+    }
+}
+
+/// Берётся чужое, а на диск вернулась прежняя своя запись: она другой истории правок.
+#[test]
+fn own_write_returned_while_the_foreign_is_taken_is_read() {
+    for checked_first in [true, false] {
+        both(FILES, |h| {
+            edited(h);
+            h.key("Ctrl+S");
+            h.settle();
+            h.key("y");
+            h.change_on_disk("a.rs", "чужое\n");
+            assert_eq!(h.questions(), 1);
+            h.key("Enter");
+            let taken = h.start();
+            h.rewrite("a.rs", "xalpha\n");
+            h.watched(&["a.rs"]);
+            while h.exec.arrive() {}
+            let check = h.start();
+            let (first, second) = match checked_first {
+                true => (check, taken),
+                false => (taken, check),
+            };
+            h.finish(first);
+            h.finish(second);
+            h.settle();
+            let text = match checked_first {
+                // Вопрос ушёл раньше, чем прочитано: брать нечего.
+                true => "xyalpha\n",
+                false => "xalpha\n",
+            };
+            let dirty = checked_first;
+            assert_eq!(
+                (h.text("a.rs"), h.questions(), h.dirty("a.rs")),
+                (text.into(), 0, dirty)
+            );
+        });
+    }
+}
+
+/// Пока пишется, правка отменена и снова просят записать: на диске то, что в тексте.
+#[test]
+fn undone_while_written_is_written_again() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        let first = h.start();
+        h.key("Ctrl+Z");
+        assert!(!h.dirty("a.rs"));
+        h.key("Ctrl+S");
+        h.finish(first);
+        h.settle();
+        written(h, "alpha\n");
+    });
+}
+
+/// Ctrl+S чистого текста файл не трогает, и повторная просьба о записанном - тоже.
+#[test]
+fn clean_text_is_not_written() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.rewrite("a.rs", "чужое\n");
+        h.key("Ctrl+S");
+        assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
+        h.settle();
+        assert_eq!((h.on_disk("a.rs"), h.questions()), ("чужое\n".into(), 0));
+        h.watched(&["a.rs"]);
+        h.settle();
+        assert_eq!(h.text("a.rs"), "чужое\n");
+        h.key("x");
+        h.key("Ctrl+S");
+        let first = h.start();
+        h.key("Ctrl+S");
+        h.finish(first);
+        assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
         h.key("y");
         h.settle();
-        assert!(h.text("a.rs").contains('y'), "набранное цело");
+        assert_eq!(
+            (h.on_disk("a.rs"), h.dirty("a.rs")),
+            ("xчужое\n".into(), true)
+        );
     });
 }
 
 // Закрытие.
 
-/// Правок под вопросом о закрытии окна не осталось - вопрос снят, окно открыто.
+/// Спрошенное о закрытии вкладки записано, пока вопрос стоял: вопрос снят, вкладка на месте.
 #[test]
-fn question_without_edits_is_taken_off() {
+fn question_about_saved_texts_is_taken_off() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+S");
+        h.key("y");
+        h.key("Ctrl+S");
+        h.key("Ctrl+W");
+        assert!(h.popup(AreaId::Modal));
+        h.settle();
+        assert!(!h.popup(AreaId::Modal));
+        assert_eq!(h.text("a.rs"), "xyalpha\n");
+        written(h, "xyalpha\n");
+        h.key("z");
+        h.key("Ctrl+W");
+        assert!(h.popup(AreaId::Modal), "о новых правках спрошено");
+    });
+}
+
+/// Под вопросом о закрытии окна то же записал другой: вопрос снят, окно открыто.
+#[test]
+fn question_about_the_text_written_by_another_is_taken_off() {
+    both(FILES, |h| {
+        edited(h);
+        h.key("Ctrl+Q");
+        assert!(h.popup(AreaId::Modal));
+        h.change_on_disk("a.rs", "xalpha\n");
+        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        written(h, "xalpha\n");
+    });
+}
+
+/// Файл под вопросом переименован: "Сохранить" пишет его под новым именем.
+#[test]
+fn renamed_text_under_the_question_is_saved() {
+    for key in ["Ctrl+Q", "Ctrl+W"] {
+        both(FILES, |h| {
+            edited(h);
+            h.key(key);
+            h.rename("a.rs", "d.rs");
+            assert!(h.popup(AreaId::Modal));
+            h.key("Enter");
+            h.settle();
+            assert_eq!(h.on_disk("d.rs"), "xalpha\n");
+            assert_eq!(h.exec.closed(), key == "Ctrl+Q");
+            assert_eq!(h.text("d.rs") == "<закрыт>", key == "Ctrl+W");
+        });
+    }
+}
+
+/// Из двух файлов под вопросом один перечитан, второй записан: вопрос ждёт ответа о первом;
+/// первый закрыт - спрашивать не о чем.
+#[test]
+fn question_stands_while_a_taken_text_is_under_it() {
     both(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
         let taken = h.start();
+        h.open("b.rs", false);
+        h.key("y");
         h.key("Ctrl+Q");
         assert!(h.popup(AreaId::Modal));
         h.finish(taken);
+        h.change_on_disk("b.rs", &h.text("b.rs"));
+        assert!(!h.dirty("a.rs") && !h.dirty("b.rs"));
+        assert!(h.popup(AreaId::Modal));
+        drop_text(h, "a.rs");
         assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
-        h.key("y");
-        h.key("Ctrl+Q");
-        assert!(h.popup(AreaId::Modal), "о новых правках спрошено");
     });
 }
 
@@ -723,7 +908,6 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
 }
 
 #[test]
-#[ignore = "вопрос В22: строка, открытая вместо другой, не помнит, откуда взяты клавиши"]
 fn second_line_returns_the_keys_to_where_the_first_took_them() {
     both(FILES, |h| {
         h.open("a.rs", false);
@@ -772,43 +956,48 @@ fn server_that_lived_long_is_raised_with_all_its_texts() {
     });
 }
 
+/// Упавший при запуске сервер сам не поднимается, что бы ни делалось с файлами.
 #[test]
-fn server_that_fell_at_the_start_waits_for_an_edit() {
+fn server_that_fell_at_the_start_is_not_raised() {
     both(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.wait(59_000);
         h.servers_die();
         h.settle();
-        h.key("Ctrl+S");
-        h.settle();
-        h.exec.repeats(&[Part::Servers]);
-        h.point("b.rs", 0, 0);
-        h.settle();
-        assert_eq!((h.started(), h.servers().len(), h.hint()), (1, 0, None));
-        h.notes();
+        let down = |h: &Harness| assert_eq!((h.started(), h.servers().len()), (1, 0));
+        down(h);
         h.key("x");
         h.settle();
-        assert_eq!((h.started(), h.servers().len()), (2, 1));
-        let mut notes = h.notes();
-        notes.sort();
-        assert_eq!(notes, ["open a.rs", "open b.rs"]);
+        h.wait(1_000);
+        down(h);
+        h.key("Ctrl+S");
+        h.settle();
+        down(h);
+        h.open("c.rs", false);
+        down(h);
+        h.point("c.rs", 0, 0);
+        h.settle();
+        assert_eq!(h.hint(), None);
+        down(h);
+        fall(h, Part::Servers);
+        h.settle();
+        down(h);
     });
 }
 
-/// Выключенный и включённый язык поднимает сервер и без правки.
+/// Выключенный и включённый язык упавший при запуске сервер не поднимает.
 #[test]
-fn server_that_fell_at_the_start_is_raised_with_its_language() {
+fn server_that_fell_at_the_start_is_not_raised_with_its_language() {
     both(FILES, |h| {
         h.open("a.rs", false);
         h.servers_die();
         h.settle();
-        assert_eq!(h.servers().len(), 0);
         for _ in 0..2 {
             h.exec.send(ConfigMsg::Flip(Language::Rust));
         }
         h.settle();
-        assert_eq!((h.started(), h.servers().len()), (2, 1));
+        assert_eq!((h.started(), h.servers().len()), (1, 0));
     });
 }
 
@@ -1255,18 +1444,6 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
 }
 
 #[test]
-#[ignore = "вопрос В23: забывает спасённое Session, в пилоте её нет"]
-fn rescued_is_forgotten_after_the_write() {
-    both(FILES, |h| {
-        edited(h);
-        fall(h, Part::Hints);
-        h.key("Ctrl+S");
-        h.settle();
-        assert_eq!(h.rescued("a.rs"), None);
-    });
-}
-
-#[test]
 fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
     both(FILES, |h| {
         edited(h);
@@ -1285,7 +1462,6 @@ fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
 }
 
 #[test]
-#[ignore = "вопрос В24: брошенный остаток стека уносит конец записи, запись идёт вечно"]
 fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
     both(FILES, |h| {
         edited(h);

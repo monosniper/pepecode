@@ -328,6 +328,11 @@ fn edit_closed_inside_the_pause_outdates_the_answers() {
 #[test]
 fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
     both(FILES, |h| {
+        h.open("b.rs", false);
+        h.key("x");
+        h.settle();
+        h.wait(300);
+        h.settle();
         let hint = learnt(h);
         let again = |h: &mut Harness| {
             h.close("a.rs");
@@ -344,9 +349,11 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
         };
         assert_eq!(again(h), (true, Some(hint.clone())));
         h.settle();
-        h.open("b.rs", true);
-        h.key("Ctrl+S");
+        let paths = vec![h.path("b.rs")];
+        let over = false;
+        h.exec.send(TextsMsg::Save { paths, over });
         h.settle();
+        assert!(h.on_disk("b.rs").starts_with('x'));
         h.watched(&["b.rs"]);
         h.settle();
         assert_eq!(again(h), (true, Some(hint)), "записан другой файл");

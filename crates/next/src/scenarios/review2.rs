@@ -63,7 +63,6 @@ fn s03_last_tab_of_the_left_side_closed() {
 
 /// "Взять с диска", сразу Ctrl+Q; текст перечитан, правок нет. "Сохранить" обязано закрыть окно.
 #[test]
-#[ignore = "вопрос В20: правок под вопросом нет - вопрос снят, нажать нечего"]
 fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
     both(FILES, |h| {
         h.open("a.rs", false);
@@ -102,7 +101,6 @@ fn s05_saved_tab_closes_whatever_is_pressed_meanwhile() {
 
 /// Enter дважды по "Взять с диска"; после первого итога набрано.
 #[test]
-#[ignore = "вопрос В21: второе нажатие заменяет первое чтение, набирать рано"]
 fn s06_taken_twice_keeps_the_typed() {
     both(FILES, |h| {
         h.open("a.rs", false);

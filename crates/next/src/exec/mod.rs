@@ -385,13 +385,18 @@ impl Exec {
         parts
     }
 
-    /// Стек до тишины.
+    /// Стек до тишины. Круг сообщений - то, что выше наименьшей высоты стека за вторую половину
+    /// предела: ниже неё он не опускался.
     fn run(&mut self) {
-        let mut steps = 0;
+        let (mut steps, mut floor) = (0, usize::MAX);
         while let Some(step) = self.stack.pop() {
             steps += 1;
+            if steps > STEPS / 2 {
+                floor = floor.min(self.stack.len());
+            }
             if steps > STEPS {
-                steps = 0;
+                self.stack.truncate(floor);
+                (steps, floor) = (0, usize::MAX);
                 self.circled();
                 continue;
             }
@@ -560,9 +565,8 @@ impl Exec {
         }
     }
 
-    /// Круг сообщений: остаток стека брошен, счёт - как у паники, всем - `changed` по живому.
+    /// Круг сообщений брошен: счёт - как у паники, всем - `changed` по живому.
     fn circled(&mut self) {
-        self.stack.clear();
         self.rescue();
         if self.panicked() >= PANICS {
             return self.give_up();

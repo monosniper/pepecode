@@ -34,7 +34,7 @@ pub struct Guard {
     /// Вкладки, которые закроются после записи.
     closing: Waiting,
     /// Файлы открытого вопроса.
-    asked: Option<Vec<PathBuf>>,
+    asked: Option<Waiting>,
 }
 
 feeds! { Guard {} }
@@ -100,10 +100,9 @@ impl Guard {
         if dirty.is_empty() {
             return cx.exit();
         }
-        self.asked = Some(dirty.clone());
-        cx.ask::<Popup>(question(Label::SaveBeforeQuit), ASKED, move |answer| {
-            GuardMsg::QuitAnswered(dirty.clone(), answer)
-        });
+        self.asked = Some(Self::waiting(dirty, cx));
+        let question = question(Label::SaveBeforeQuit);
+        cx.ask::<Popup>(question, ASKED, GuardMsg::QuitAnswered);
     }
 
     /// Закрывает правленые тексты: чьё нынешнее уже пишется - после записи, прочие - с вопросом.
@@ -114,10 +113,9 @@ impl Guard {
         if asked.is_empty() {
             return;
         }
-        self.asked = Some(asked.clone());
-        cx.ask::<Popup>(question(Label::SaveBeforeClose), ASKED, move |answer| {
-            GuardMsg::CloseAnswered(asked.clone(), answer)
-        });
+        self.asked = Some(Self::waiting(asked, cx));
+        let question = question(Label::SaveBeforeClose);
+        cx.ask::<Popup>(question, ASKED, GuardMsg::CloseAnswered);
     }
 
     fn waiting(paths: Vec<PathBuf>, cx: &Cx<Self>) -> Waiting {
@@ -133,7 +131,8 @@ impl Guard {
     }
 
     /// Отложенное - по опубликованному: записано всё, о чём ответили "Сохранить", - сделано;
-    /// текст правлен дальше - вкладка остаётся; правок под вопросом нет - вопрос снят.
+    /// текст правлен дальше - вкладка остаётся; всё под вопросом записано или закрыто - вопрос
+    /// снят, а о перечитанном с диска он стоит.
     fn settle(&mut self, cx: &mut Cx<Self>) {
         if let Some(Quit::Confirmed(waiting)) = &mut self.quitting {
             *waiting = follow(std::mem::take(waiting), cx);
@@ -150,8 +149,15 @@ impl Guard {
         if !paths.is_empty() {
             cx.to(TextsMsg::Drop { paths });
         }
-        let edited = |paths: &Vec<PathBuf>| paths.iter().any(|path| is_dirty(path, cx));
-        if self.asked.as_ref().is_some_and(|paths| !edited(paths)) {
+        let Some(asked) = &mut self.asked else {
+            return;
+        };
+        *asked = follow(std::mem::take(asked), cx);
+        let same = |path, known: &u64| revision(path, cx) == Some(*known);
+        if asked
+            .iter()
+            .all(|(path, known)| same(path, known) && !is_dirty(path, cx))
+        {
             self.asked = None;
             cx.cancel(ASKED);
         }
@@ -169,11 +175,14 @@ impl Component for Guard {
         match msg {
             GuardMsg::Quit => self.quit(cx),
             GuardMsg::Close(paths) => self.close(paths, cx),
-            GuardMsg::QuitAnswered(paths, answer) => {
-                self.asked = None;
+            GuardMsg::QuitAnswered(answer) => {
+                let Some(waiting) = self.asked.take() else {
+                    return;
+                };
                 match answer {
                     Reply::Answered(SAVE) => {
                         let over = false;
+                        let paths: Vec<PathBuf> = waiting.into_keys().collect();
                         self.quitting = Some(Quit::Confirmed(Self::waiting(paths.clone(), cx)));
                         cx.to(TextsMsg::Save { paths, over });
                         self.settle(cx);
@@ -182,8 +191,11 @@ impl Component for Guard {
                     _ => {}
                 }
             }
-            GuardMsg::CloseAnswered(paths, answer) => {
-                self.asked = None;
+            GuardMsg::CloseAnswered(answer) => {
+                let Some(waiting) = self.asked.take() else {
+                    return;
+                };
+                let paths: Vec<PathBuf> = waiting.into_keys().collect();
                 match answer {
                     Reply::Answered(SAVE) => {
                         let over = false;

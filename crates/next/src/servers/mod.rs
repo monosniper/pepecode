@@ -4,7 +4,7 @@ pub mod msg;
 pub mod view;
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -27,8 +27,7 @@ use view::{Outline, OutlineView, Problems, ProblemsView};
 /// Пауза набора, после которой правка уходит серверу.
 const TYPING: Duration = Duration::from_millis(300);
 
-/// Сервер, проживший меньше, после остановки поднимает только следующая правка: он падает при
-/// запуске.
+/// Сервер, проживший меньше, падает при запуске: сам он не поднимается.
 const SHORT_LIFE: Duration = Duration::from_secs(60);
 
 const TYPING_DEADLINE: &str = "пауза набора";
@@ -58,8 +57,8 @@ struct Shape(OutlineView);
 #[derive(Default)]
 pub struct Servers {
     services: BTreeMap<Language, Server>,
-    /// Тексты сервера, который упал при запуске: с ними он снова не поднимается.
-    fell: BTreeMap<PathBuf, u64>,
+    /// Языки, чей сервер упал при запуске.
+    deferred: BTreeSet<Language>,
     /// Правленые тексты и когда их отправить.
     due: BTreeMap<PathBuf, Instant>,
     /// Вопросы о файле, которые ждут отправки его текста.
@@ -228,7 +227,6 @@ impl Servers {
 
     fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.due.remove(path);
-        self.fell.remove(path);
         self.refuse(path, cx);
         self.problems.remove(path, cx);
         self.outlines.remove(path, cx);
@@ -243,9 +241,7 @@ impl Servers {
             self.problems.remove(path, cx);
         }
         if cx.now - service.started < SHORT_LIFE {
-            let docs = service.docs.into_iter();
-            self.fell
-                .extend(docs.map(|(path, told)| (path, told.revision)));
+            self.deferred.insert(language);
             return;
         }
         self.raise(language, cx);
@@ -265,7 +261,7 @@ impl Servers {
     /// Новый для сервера текст уходит сразу, правка - после паузы набора.
     fn prepare(&mut self, path: &PathBuf, language: Language, text: &TextView, cx: &mut Cx<Self>) {
         let Some(service) = self.services.get(&language) else {
-            if self.fell.get(path) != Some(&text.revision()) {
+            if !self.deferred.contains(&language) {
                 self.raise(language, cx);
             }
             return;
@@ -404,8 +400,11 @@ impl Component for Servers {
         }
     }
 
-    /// Серверы гаснут с состоянием.
+    /// Серверы гаснут с состоянием; упавшие при запуске не поднимаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Servers::default();
+        *self = Servers {
+            deferred: std::mem::take(&mut self.deferred),
+            ..Servers::default()
+        };
     }
 }

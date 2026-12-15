@@ -41,6 +41,7 @@ pub const HEIGHT: f64 = 400.0;
 
 struct Server {
     language: Language,
+    since: Instant,
     docs: BTreeMap<PathBuf, Snapshot>,
     feed: Feed<ServerSignal>,
 }
@@ -61,6 +62,8 @@ struct State {
     /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
     notes: Vec<String>,
     started: usize,
+    /// Языки, чей сервер упал при запуске: его не поднимает ничто.
+    deferred: BTreeSet<Language>,
     /// Сколько слежек открыто за всё время.
     watched: usize,
     asked: usize,
@@ -156,6 +159,7 @@ impl World for Fake {
         let docs = BTreeMap::new();
         let server = Server {
             language,
+            since: state.now,
             docs,
             feed: feed.clone(),
         };
@@ -300,6 +304,7 @@ impl Harness {
             withdrawn: 0,
             notes: Vec::new(),
             started: 0,
+            deferred: BTreeSet::new(),
             watched: 0,
             asked: 0,
             reads: 0,
@@ -393,7 +398,7 @@ impl Harness {
         for path in texts {
             let language = seen.see::<Text>(path).and_then(|text| text.language);
             assert!(
-                language.is_none_or(|it| languages.contains(&it)),
+                language.is_none_or(|it| languages.contains(&it) != state.deferred.contains(&it)),
                 "нет сервера {path:?}"
             );
         }
@@ -701,7 +706,11 @@ impl Harness {
 
     /// Процессы всех серверов кончились сами.
     pub fn servers_die(&self) {
-        for server in self.world.state().services.values() {
+        let state = &mut *self.world.state();
+        for server in state.services.values() {
+            if state.now - server.since < Duration::from_secs(60) {
+                state.deferred.insert(server.language);
+            }
             server.feed.send(ServerSignal::Lost);
         }
     }

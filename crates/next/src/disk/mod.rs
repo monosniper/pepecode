@@ -56,7 +56,7 @@ struct Content {
 /// Своя запись файла.
 struct Own {
     at: Instant,
-    /// Последнее записанное; закрытый или перечитанный текст его не помнит.
+    /// Последнее записанное; с текстом забыто.
     last: Option<Content>,
 }
 
@@ -158,6 +158,13 @@ fn compare(world: &dyn World, path: &Path, contents: &[Content]) -> Check {
     }
 }
 
+/// Записанное - той же истории правок, что у текста: он с тех пор не перечитан.
+fn of(text: &TextView) -> impl Fn(&Content) -> bool {
+    let loaded = text.loaded;
+
+    move |it| it.snapshot.revision() >= loaded
+}
+
 /// Места работ о файле.
 const CHECK: &str = "check";
 const TAKE: &str = "take";
@@ -171,7 +178,7 @@ impl Disk {
         };
         let own = self.own.get(path).and_then(|own| own.last.clone());
 
-        [now].into_iter().chain(own).collect()
+        [now].into_iter().chain(own.filter(of(text))).collect()
     }
 
     /// Сверяет открытый файл с диском; пишущийся сверит конец записи. Файл, который с этой
@@ -217,16 +224,8 @@ impl Disk {
         }
     }
 
-    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли. `take` -
-    /// пользователь велел взять прочитанное.
-    fn checked(
-        &mut self,
-        path: PathBuf,
-        revision: u64,
-        check: Check,
-        take: bool,
-        cx: &mut Cx<Self>,
-    ) {
+    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли.
+    fn checked(&mut self, path: PathBuf, revision: u64, check: Check, cx: &mut Cx<Self>) {
         let Some(text) = cx.see::<Text>(&path) else {
             return;
         };
@@ -251,32 +250,8 @@ impl Disk {
             // Текст с тех пор взял другую отметку.
             Check::Same(_) => self.check(&path, cx),
             Check::Gone => self.ask(path, seen, cx),
-            Check::Ours {
-                revision,
-                state,
-                stamp,
-            } => cx.to(TextsMsg::Saved {
-                path,
-                revision,
-                state,
-                stamp: Some(stamp),
-            }),
-            Check::Other { .. } if text.dirty && !take => self.ask(path, seen, cx),
-            Check::Other { buffer, stamp } => {
-                if text.revision() != revision {
-                    return self.check(&path, cx);
-                }
-                // История правок записанного с перечитыванием кончается.
-                if let Some(own) = self.own.get_mut(&path) {
-                    own.last = None;
-                }
-                cx.to(TextsMsg::Reload {
-                    path,
-                    revision,
-                    buffer,
-                    stamp: Some(stamp),
-                });
-            }
+            Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
+            Check::Ours { .. } | Check::Other { .. } => self.accept(path, revision, check, cx),
             Check::Unread(stamp) => {
                 self.unread.insert(path.clone(), stamp);
                 match text.dirty {
@@ -284,6 +259,34 @@ impl Disk {
                     false => _ = self.asked.remove(&path, cx),
                 }
             }
+        }
+    }
+
+    /// Прочитанное - тексту; о другом тексте - сверка заново, как и о том, чего не прочесть.
+    fn accept(&mut self, path: PathBuf, asked: u64, check: Check, cx: &mut Cx<Self>) {
+        let Some(text) = cx.see::<Text>(&path) else {
+            return;
+        };
+        match check {
+            Check::Ours {
+                revision,
+                state,
+                stamp,
+            } if revision >= text.loaded => cx.to(TextsMsg::Saved {
+                path,
+                revision,
+                state,
+                stamp: Some(stamp),
+            }),
+            Check::Other { buffer, stamp } if text.revision() == asked => {
+                cx.to(TextsMsg::Reload {
+                    path,
+                    revision: asked,
+                    buffer,
+                    stamp: Some(stamp),
+                });
+            }
+            _ => self.check(&path, cx),
         }
     }
 
@@ -295,7 +298,8 @@ impl Disk {
         }
     }
 
-    /// Читает файл, чтобы заменить им текст; вопрос стоит, пока текст не взял прочитанное.
+    /// Читает файл, чтобы заменить им текст; вопрос стоит, пока текст не взял прочитанное, а
+    /// чтение одно.
     fn take(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.see::<Text>(&path) else {
             return;
@@ -304,6 +308,9 @@ impl Disk {
         let Some(asked) = self.asked.get_mut(&path, cx) else {
             return;
         };
+        if asked.taking.is_some() {
+            return;
+        }
         asked.taking = Some(revision);
         let file = path.clone();
         let slot = Slot::of(TAKE, &path);
@@ -313,6 +320,19 @@ impl Disk {
             revision,
             answer,
         });
+    }
+
+    /// Чтение вместо текста кончилось, чем бы ни кончилось.
+    fn taken(&mut self, path: PathBuf, revision: u64, answer: Answer<Check>, cx: &mut Cx<Self>) {
+        let Some(asked) = self.asked.get_mut(&path, cx) else {
+            return;
+        };
+        if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
+            return;
+        }
+        if let Answer::Fresh(check) = answer {
+            self.accept(path, revision, check, cx);
+        }
     }
 
     /// Прочитанного вместо текста никто не ждёт.
@@ -336,10 +356,9 @@ impl Disk {
         let before = self.own.insert(path.clone(), own).and_then(|it| it.last);
         self.writing_now
             .insert(path.clone(), Pending { revision }, cx);
-        let known = cx
-            .see::<Text>(&path)
-            .and_then(|text| text.disk)
-            .filter(|_| !over);
+        let text = cx.see::<Text>(&path);
+        let before = before.filter(|it| text.is_some_and(|text| of(text)(it)));
+        let known = text.and_then(|text| text.disk).filter(|_| !over);
         let file = path.clone();
         let query = Query::new(Lane::Writes, move |world| {
             let ours = || matches!(compare(world, &file, before.as_slice()), Check::Ours { .. });
@@ -423,7 +442,7 @@ impl Component for Disk {
                 answer,
             } => {
                 if let Answer::Fresh(check) = answer {
-                    self.checked(path, revision, check, false, cx);
+                    self.checked(path, revision, check, cx);
                 }
             }
             DiskMsg::Write {
@@ -442,14 +461,7 @@ impl Component for Disk {
                 path,
                 revision,
                 answer,
-            } => {
-                let asked = self.asked.get(&path);
-                if asked.is_some_and(|asked| asked.taking == Some(revision))
-                    && let Answer::Fresh(check) = answer
-                {
-                    self.checked(path, revision, check, true, cx);
-                }
-            }
+            } => self.taken(path, revision, answer, cx),
         }
     }
 
@@ -477,8 +489,13 @@ impl Component for Disk {
             KeyRef::Text(path) => {
                 let text = cx.see::<Text>(path);
                 let solved = |asked: &Asked| text.is_none_or(|text| text.disk == asked.seen);
+                // Взято не то, что видела сверка: файл сменился, пока его читали.
+                let passed =
+                    |asked: &Asked| asked.seen.is_some() && text.is_some_and(|text| !text.dirty);
                 if self.asked.get(path).is_some_and(solved) {
                     self.asked.remove(path, cx);
+                } else if self.asked.get(path).is_some_and(passed) {
+                    self.check(path, cx);
                 }
                 if text.is_none() {
                     self.unread.remove(path);

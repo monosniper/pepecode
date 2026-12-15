@@ -109,6 +109,11 @@ impl StackState {
     /// открыта одна.
     pub(super) fn recompute(&mut self, seen: &Seen) -> (StackView, Vec<AreaRef>) {
         let last = self.next;
+        let line = |area: &AreaRef| {
+            let view = seen.see::<Area>(area);
+
+            view.is_some_and(|view| view.kind == AreaKind::Line)
+        };
         let live: Vec<&AreaRef> = seen
             .ids::<Area>()
             .filter(|area| alive(seen, area))
@@ -122,7 +127,11 @@ impl StackState {
             self.opened.insert(area.clone(), self.next);
             if seen.see::<Area>(area).is_some_and(|view| view.take) {
                 let before = std::mem::replace(&mut self.top, area.clone());
-                self.back.insert(area.clone(), before);
+                // Строка вместо строки вернёт клавиши туда, откуда их взяла прежняя.
+                let gone = line(&before) || !self.opened.contains_key(&before);
+                let back = self.back.get(&before).filter(|_| line(area) && gone);
+                let back = back.cloned().unwrap_or(before);
+                self.back.insert(area.clone(), back);
             }
         }
         if !self.opened.contains_key(&self.top) {
@@ -133,11 +142,6 @@ impl StackState {
             self.top = back.cloned().unwrap_or(EDITOR);
         }
         self.back.retain(|area, _| self.opened.contains_key(area));
-        let line = |area: &AreaRef| {
-            let view = seen.see::<Area>(area);
-
-            view.is_some_and(|view| view.kind == AreaKind::Line)
-        };
         let mut lines: Vec<(&AreaRef, &u64)> =
             self.opened.iter().filter(|(area, _)| line(area)).collect();
         lines.sort_by_key(|(_, number)| **number);

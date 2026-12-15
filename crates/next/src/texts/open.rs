@@ -46,6 +46,8 @@ pub(super) struct Open {
     journal: Chain,
     /// Первая ревизия: у прежних открытий файла все меньше.
     opened: u64,
+    /// Ревизия, с которой идёт история правок.
+    loaded: u64,
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
     pub(super) again: Option<Again>,
@@ -70,6 +72,7 @@ impl Open {
             disk,
             journal: Chain::new(opened),
             opened,
+            loaded: opened,
             temporary,
             again: None,
         }
@@ -83,9 +86,9 @@ impl Open {
         self.glide
     }
 
-    /// Этому ли открытию файла принадлежит `revision`.
+    /// Нынешней ли истории правок принадлежит `revision`.
     pub(super) fn owns(&self, revision: u64) -> bool {
-        revision >= self.opened
+        revision >= self.loaded
     }
 
     /// Доезд прерван на нарисованном в `now`.
@@ -109,6 +112,12 @@ impl Open {
     pub(super) fn synced(&mut self, command: Command, disk: Option<DiskStamp>) {
         self.apply(command);
         self.disk = disk;
+    }
+
+    /// Прочитанное с диска вместо текста: история правок - заново.
+    pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<DiskStamp>) {
+        self.synced(Command::Reload(buffer), disk);
+        self.loaded = self.editor.buffer().revision();
     }
 
     /// Несколько ли курсоров.
@@ -221,6 +230,7 @@ impl View<Text> for Open {
 
         TextView {
             opened: self.opened,
+            loaded: self.loaded,
             state: self.editor.state(),
             temporary: self.temporary,
             dirty: self.editor.is_dirty(),

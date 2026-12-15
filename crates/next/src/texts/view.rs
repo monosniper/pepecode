@@ -20,6 +20,8 @@ pub struct TextView {
     pub snapshot: Snapshot,
     /// Номер открытия: первая ревизия. Не меняется до закрытия, как бы файл ни звался.
     pub opened: u64,
+    /// Первая ревизия истории правок: перечитанный с диска начинает её заново.
+    pub loaded: u64,
     /// Состояние текста в его истории правок.
     pub state: u64,
     /// Открыт только ради предпросмотра.
@@ -40,8 +42,17 @@ impl TextView {
 /// Содержимое сравнивается по ревизии.
 impl PartialEq for TextView {
     fn eq(&self, other: &Self) -> bool {
-        let content = |it: &Self| (it.revision(), it.opened, it.state, it.snapshot.encoding());
-        let rest = |it: &Self| (it.dirty, it.temporary, it.disk, it.language);
+        let content = |it: &Self| (it.revision(), it.state, it.snapshot.encoding());
+        let rest = |it: &Self| {
+            (
+                it.opened,
+                it.loaded,
+                it.dirty,
+                it.temporary,
+                it.disk,
+                it.language,
+            )
+        };
 
         content(self) == content(other) && rest(self) == rest(other)
     }

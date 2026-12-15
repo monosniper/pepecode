@@ -129,7 +129,7 @@ impl Texts {
         self.run(path, Command::Place { cursor, select }, cx);
     }
 
-    /// Запись нынешнего текста; файл уже пишется - ещё раз после неё.
+    /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
     fn save(&mut self, path: &PathBuf, over: bool, cx: &mut Cx<Self>) {
         let during = cx.seen().version::<Writing>(path);
         let Some(open) = self.open.get_mut(path, cx) else {
@@ -139,13 +139,13 @@ impl Texts {
             over: over || open.again.is_some_and(|again| again.over),
             during,
         });
-        if during.is_none() {
+        if during.is_none() && open.editor().is_dirty() {
             open.write(over, cx);
         }
     }
 
     /// Запись файла кончилась, а просили ещё раз, - пишется; просьба снята, когда видно, что
-    /// следующая запись началась.
+    /// следующая запись началась или писать нечего.
     fn save_again(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(again) = self.open.get(path).and_then(|open| open.again) else {
             return;
@@ -156,8 +156,8 @@ impl Texts {
         }
         if let Some(open) = self.open.get_mut(path, cx) {
             match writing {
-                Some(_) => open.again = None,
-                None => open.write(again.over, cx),
+                None if open.editor().is_dirty() => open.write(again.over, cx),
+                _ => open.again = None,
             }
         }
     }
@@ -297,7 +297,7 @@ impl Component for Texts {
                 if self.open.get(&path).is_some_and(same)
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
-                    open.synced(Command::Reload(buffer), stamp);
+                    open.reload(buffer, stamp);
                 }
             }
             TextsMsg::Save { paths, over } => {
