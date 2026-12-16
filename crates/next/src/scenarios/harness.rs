@@ -1357,6 +1357,13 @@ impl Harness {
         }
     }
 
+    /// Знак работы в строке статуса.
+    pub fn sign(&self) -> String {
+        let lit = crate::status::view::lit(&self.exec.seen());
+
+        lit.map_or(String::new(), |lit| format!("{:?}", lit.sign))
+    }
+
     /// Все серверы прислали уведомление `said`.
     pub fn said(&self, said: &Value) {
         let state = self.world.state();

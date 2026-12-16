@@ -18,7 +18,7 @@ use crate::{
     exec::{
         Reply,
         input::{Act, Button, Source},
-        view::{Area, EDITOR, Point, Working},
+        view::{Area, EDITOR, Point},
         work::Lane,
     },
     guard::msg::GuardMsg,
@@ -304,15 +304,6 @@ fn editor(h: &mut Harness) {
     });
 }
 
-/// Показанный знак работы.
-fn sign(h: &Harness) -> String {
-    let signs = h.see::<Working>(&()).expect("знаки");
-
-    signs
-        .first()
-        .map_or(String::new(), |(sign, _)| format!("{sign:?}"))
-}
-
 /// Вкладки, текст и курсоры показанного, строка статуса.
 fn observed(h: &Harness) -> Fields {
     let shown = h.see::<Shown>(&()).expect("панели");
@@ -353,7 +344,7 @@ fn observed(h: &Harness) -> Fields {
             h.notice()
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
-        ("работа".into(), sign(h)),
+        ("работа".into(), h.sign()),
         ("перенос".into(), h.wrapped().to_string()),
     ]);
     fields.extend(popups);

@@ -27,7 +27,7 @@ use crate::{
         Part, WindowOp,
         input::{Button, Mods},
         place_of,
-        view::{EDITOR, Point, Rect, Window, WindowView, Working},
+        view::{EDITOR, Point, Rect, Window, WindowView},
         work::{Lane, Taken},
     },
     panes::view::Shown,
@@ -648,9 +648,7 @@ impl Player {
         seen.push(("статус".into(), notice));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
-        let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
-        let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
-        seen.push(("работа".into(), sign));
+        seen.push(("работа".into(), h.sign()));
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));
         seen.push(("выход".into(), h.exec.closed().to_string()));
