@@ -292,7 +292,7 @@ fn text_menu(h: &mut Harness) {
     editor(h);
     h.exec.send(PopupMsg::Menu {
         origin: Origin {
-            act: Act::TextMenu,
+            act: Act::Menu,
             source: Source::Text,
         },
         at: h.text_area("a.txt"),

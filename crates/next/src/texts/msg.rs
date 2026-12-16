@@ -1,6 +1,6 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Cursor};
+use pepe_core::{Buffer, Command, Cursor};
 
 use crate::{exec::work::Answer, world::DiskStamp};
 
@@ -70,6 +70,14 @@ pub enum TextsMsg {
         at: (usize, usize),
         cause: Cause,
     },
+    /// Команда чужого владельца тексту `revision`; текст уже другой - ничего. `reveal` - область
+    /// идёт за курсором.
+    Edit {
+        path: PathBuf,
+        revision: u64,
+        command: Command,
+        reveal: bool,
+    },
     /// Свернуть строки после `head` по `last`, свёрнутые - развернуть; текст не едет.
     Fold {
         path: PathBuf,
@@ -78,8 +86,33 @@ pub enum TextsMsg {
     },
 }
 
+/// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Did {
+    /// Набрано с клавиатуры.
+    Typed(Arc<str>),
+    /// Стёрто клавишей.
+    Erased,
+    /// Прочее: курсор, вставка, отмена, правка чужого владельца.
+    Other,
+}
+
+impl From<&Command> for Did {
+    fn from(command: &Command) -> Self {
+        match command {
+            Command::Type(text) => Did::Typed(text.as_str().into()),
+            Command::Delete(_) => Did::Erased,
+            _ => Did::Other,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum TextsEvent {
+    /// Команда тексту исполнена; отказанная - нет.
+    Ran { path: PathBuf, did: Did },
+    /// Текст просят записать.
+    Saving,
     /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
     Pointed(Option<(PathBuf, (usize, usize))>),
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.

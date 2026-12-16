@@ -141,7 +141,7 @@ impl Texts {
     /// принимает клавиши: нажатие в другой сперва отдаёт ему клавиши.
     pub(super) fn point_at(&self, path: &PathBuf, at: Point, now: Instant, seen: &Seen) -> Under {
         let text = Under {
-            menu: Some(Act::TextMenu),
+            menu: Some(Act::Menu),
             source: Source::Text,
             ..Under::default()
         };
@@ -300,11 +300,14 @@ impl Texts {
     /// Ползунок ведут к точке `at`; `None` - отпущен.
     pub(super) fn thumb(&mut self, path: &PathBuf, at: Option<Point>, cx: &mut Cx<Self>) {
         let place = Self::place(path, cx);
-        let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+        let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
+        let Some((at, place)) = at.zip(place) else {
+            return open.release_bar();
+        };
         let bar = open.scrollbar(place, &cx.seen());
-        open.drag_bar(at.map(|at| at.y - place.y), bar, cx.now);
+        open.drag_bar(at.y - place.y, bar, cx.now);
     }
 
     /// Размер кода - на `step` пунктов.

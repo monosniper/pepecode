@@ -19,7 +19,7 @@ use crate::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
             PlaceId, PlaceView, Point, Rect, Sign,
         },
-        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
+        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
     file_ops::msg::FileOpsEvent,
     parse::{
@@ -35,7 +35,7 @@ use crate::{
         msg::{Kind, Question},
     },
     texts::{
-        msg::TextsMsg,
+        msg::{Did, TextsEvent, TextsMsg},
         view::{Decor, Text},
     },
     world::{ServerReply, ServerSignal, World},
@@ -114,6 +114,8 @@ pub struct NoteView {
     pub tints: Vec<Reply<FileTint>>,
     /// Отказы подсветки.
     pub failures: Vec<String>,
+    /// Команды текстам по порядку.
+    pub did: Vec<Did>,
 }
 
 pub struct Note;
@@ -152,6 +154,8 @@ pub enum WitnessMsg {
     },
     /// Работа, которую отменить нельзя.
     Keep,
+    /// Сохранённые цвета файла устарели.
+    Outdate(PathBuf),
     /// Вопрос о файле не нужен.
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
@@ -484,6 +488,7 @@ impl Component for Witness {
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
             WitnessMsg::List { strokes } => _ = self.list.insert((), Listing { strokes }, cx),
+            WitnessMsg::Outdate(path) => cx.outdate(Lane::Highlight, Touch::File(path)),
             WitnessMsg::Keep => {
                 let work = Query::new(Lane::Reads, |_| ()).keep();
                 cx.query(work.at(Slot::new("хранит")), |_| WitnessMsg::Nothing);
@@ -573,6 +578,11 @@ impl Component for Witness {
                     note.failures.push(error.clone());
                 }
             }
+            Event::Texts(TextsEvent::Ran { did, .. }) => {
+                if let Some(note) = self.note(cx) {
+                    note.did.push(did.clone());
+                }
+            }
             Event::Exec(ExecEvent::Acted(_)) => {
                 let mark = cx.see::<Mark>(&()).copied();
                 if let Some(note) = self.note(cx) {
@@ -637,7 +647,7 @@ impl Component for Witness {
     /// Левая и правая половины области - разные цели.
     fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
         Some(Under {
-            menu: Some(Act::TextMenu),
+            menu: Some(Act::Menu),
             source: Source::Row(usize::from(at.x >= 750.0)),
             cursor: Cursor::Pointer,
             ..Under::default()

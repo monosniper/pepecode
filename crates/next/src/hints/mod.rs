@@ -20,7 +20,7 @@ use crate::{
     },
     texts::{
         msg::TextsEvent,
-        view::{Text, Viewport, beneath},
+        view::{Beneath, Text, Viewport, beneath},
     },
 };
 use msg::{HintsMsg, Word};
@@ -68,7 +68,7 @@ impl View<Area> for Tip {
 impl View<Place> for Tip {
     /// Под словом, пока оно видно. Прокрутка подсказку снимает: с текстом она не едет.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let Some((at, _)) = beneath(&self.view.path, self.view.at, seen) else {
+        let Some(Beneath::Seen(at, _)) = beneath(&self.view.path, self.view.at, seen) else {
             return PlaceView::default();
         };
         let look = seen.look();

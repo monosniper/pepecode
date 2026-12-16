@@ -20,10 +20,9 @@ pub(super) use pointer::Pointing;
 pub enum Act {
     /// Действие раскладки клавиш.
     Key(K),
-    /// Меню текста.
-    TextMenu,
-    /// Меню вкладки.
-    TabMenu,
+    /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `Source`, открывает его
+    /// владелец области.
+    Menu,
     MainMenu,
     Quit,
 }
@@ -126,13 +125,6 @@ impl Default for Under {
             beyond: false,
             tip: None,
         }
-    }
-}
-
-impl Act {
-    /// Меню встаёт под точкой нажатия: открывает его владелец области, ему и доставка.
-    fn pointed(self) -> bool {
-        self == Act::TabMenu
     }
 }
 

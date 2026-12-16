@@ -29,7 +29,7 @@ use crate::{
         },
     },
     panes::view::{Shown, text_area},
-    texts::view::beneath,
+    texts::view::{Beneath, beneath},
 };
 use menu::{Kind, Menu, USAGES};
 use modal::Dialogue;
@@ -212,7 +212,7 @@ fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
 }
 
 impl View<Place> for Menu {
-    /// Под своим местом текста, пока оно видно, и едет с ним.
+    /// Под своим местом текста и едет с ним; место за краем - у края текста.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
         let (at, slide) = match &self.anchor {
             Anchor::Point(at) => {
@@ -220,7 +220,8 @@ impl View<Place> for Menu {
                 (*at, Slide::default())
             }
             Anchor::Text(path, at) => match beneath(path, *at, seen) {
-                Some(found) => found,
+                Some(Beneath::Seen(at, slide)) => (at, slide),
+                Some(Beneath::Beyond(at)) => (at, Slide::default()),
                 None => return PlaceView::default(),
             },
         };

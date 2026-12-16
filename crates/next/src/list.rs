@@ -300,8 +300,8 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
     let menu = |origin| PopupMsg::menu(origin, at);
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu | Act::TextMenu => return Some(menu(origin).into()),
-        Act::TabMenu => return None,
+        Act::MainMenu => return Some(menu(origin).into()),
+        Act::Menu => return None,
         Act::Key(key) => key,
     };
     let close = |action| PanesMsg::Close(action).into();

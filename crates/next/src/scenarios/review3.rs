@@ -1,17 +1,21 @@
 //! Сценарии независимой проверки основания.
 
+use pepe_lib::keymap::pressed::press;
+
 use super::{
-    harness::{Harness, both, pressed},
-    probes::{LIST, WitnessMsg},
+    harness::{HEAD, Harness, WIDTH, both, pressed},
+    probes::{LIST, Note, NoteView, WitnessMsg},
 };
 use crate::{
     exec::{
-        Part,
-        input::{Button, Cursor, Input, K, Stroke},
+        At, Part,
+        input::{Act, Button, Cursor, Input, K, Source, Stroke},
         place_of,
-        view::{AreaId, AreaRef, Point},
+        view::{Area, AreaId, AreaRef, Hot, Point},
     },
+    parse::msg::Question,
     status::msg::StatusMsg,
+    texts::msg::{Did, TextsMsg},
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -79,6 +83,15 @@ fn r03_press_outside_closes_the_line_of_files() {
         h.click(&h.text_area("a.txt"), 1, 2);
         assert!(!h.visible(&crate::layout::view::PROMPT));
     });
+}
+
+fn note(h: &Harness) -> NoteView {
+    h.see::<Note>(&()).cloned().unwrap_or_default()
+}
+
+/// Нажат один модификатор.
+fn lone(h: &mut Harness) {
+    h.exec.key(&press::modifier());
 }
 
 /// План П10: список дополнения - оверлей с `passing`, набор идёт в текст.
@@ -185,8 +198,13 @@ fn list_is_told_what_the_passing_press_does() {
         assert!(matches!(&typed[1].1, Input::Text(text) if text == "x"));
         assert_eq!(told("Backspace")[0], passed(Some(K::EditBackspace), None));
         assert_eq!(told("Home")[0].0, LIST);
-        assert_eq!(told("Ctrl"), []);
-        assert!(matches!(told("Down")[..], [(LIST, Input::Act(..))]));
+        assert!(matches!(
+            &told("Down")[..],
+            [(_, Input::Act(K::ListDown, _))]
+        ));
+        h.exec.counts.inputs.clear();
+        lone(h);
+        assert_eq!(h.exec.counts.inputs, []);
     });
 }
 
@@ -198,7 +216,7 @@ fn recording_takes_strokes_instead_of_acts() {
         h.key("x");
         h.exec.send(WitnessMsg::List { strokes: true });
         h.exec.counts.inputs.clear();
-        h.key("Ctrl");
+        lone(h);
         h.key("Ctrl+Z");
         h.key("Esc");
         let heard = |name: &str| {
@@ -271,5 +289,207 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
                 _ => None,
             });
         assert_eq!(at.collect::<Vec<_>>(), [over, over]);
+    });
+}
+
+/// Отказ под вопросом о файле остаётся, что бы под ним ни нажимали.
+#[test]
+fn message_outlives_keys_that_do_not_reach_the_text() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        lone(h);
+        h.press(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
+        assert!(h.notice().is_some(), "меню открыто, команды тексту нет");
+        h.press(h.at(&h.text_area("a.txt"), 1, 2), Button::Left);
+        assert!(h.notice().is_none(), "курсор поставлен");
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.key("Ctrl+S");
+        assert!(
+            h.notice().is_none(),
+            "main гасит и просьбой записать чистый"
+        );
+    });
+}
+
+/// Компонент, упавший на правке, - от неё же и сказан.
+#[test]
+fn failure_by_an_edit_is_seen_after_it() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.panic_at(Part::Parse, At::Changed, 0);
+        h.key("x");
+        h.assert_fell();
+        assert!(h.notice().is_some());
+        h.key("y");
+        assert!(h.notice().is_none());
+    });
+}
+
+/// Дополнение и подсказка параметров спрашиваются о наборе, а не о вставке, отмене и чужой правке.
+#[test]
+fn text_tells_typing_from_other_commands() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let mut did = |act: &dyn Fn(&mut Harness)| {
+            let before = note(h).did.len();
+            act(h);
+
+            note(h).did[before..].to_vec()
+        };
+        assert_eq!(did(&|h| h.key("x")), [Did::Typed("x".into())]);
+        assert_eq!(did(&|h| h.key("Backspace")), [Did::Erased]);
+        assert_eq!(did(&|h| h.key("Ctrl+Z")), [Did::Other]);
+        assert_eq!(did(&|h| h.key("F5")), []);
+    });
+}
+
+/// Правка чужого владельца - о ревизии: текст сменился - её нет.
+#[test]
+fn edit_of_another_owner_is_about_a_revision() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let path = h.path("a.txt");
+        let edit = |revision| TextsMsg::Edit {
+            path: path.clone(),
+            revision,
+            command: pepe_core::Command::Insert("z".into()),
+            reveal: false,
+        };
+        let revision = h.see::<crate::texts::view::Text>(&path).unwrap().revision();
+        h.exec.send(edit(revision));
+        assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
+        assert_eq!(note(h).did.last(), Some(&Did::Other));
+        h.exec.send(edit(revision));
+        assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
+    });
+}
+
+/// Место ниже экрана: меню у нижнего края, целиком в тексте, и едет к своей строке обратно.
+#[test]
+fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
+    let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
+    both(&[("a.txt", &long)], |h| {
+        h.open("a.txt", false);
+        let over = h.at(&h.text_area("a.txt"), 5, 5);
+        h.wheel(over, 30.0);
+        h.wait(3000);
+        h.click(&h.text_area("a.txt"), 5, 1);
+        h.wheel(over, -1000.0);
+        h.wait(3000);
+        h.key("Alt+Enter");
+        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+        let (text, place) = (
+            place_of(&h.exec, &h.text_area("a.txt")).unwrap(),
+            place_of(&h.exec, &menu).unwrap(),
+        );
+        assert!((text.y + text.height - place.y - place.height).abs() < 1.0);
+        h.wheel(over, 30.0);
+        h.wait(3000);
+        assert!(
+            place_of(&h.exec, &menu).unwrap().y < place.y,
+            "встало у строки"
+        );
+    });
+}
+
+/// Повторная работа на том же месте начатую перемену мира не выбрасывает.
+#[test]
+fn kept_work_is_not_taken_off_by_another_in_its_slot() {
+    both(FILES, |h| {
+        h.exec.send(WitnessMsg::Keep);
+        h.exec.send(WitnessMsg::Keep);
+        assert_eq!(h.start().len(), 2);
+    });
+}
+
+/// Память полосы старит её хозяин и без процесса: команда git, чужая перемена.
+#[test]
+fn memory_of_a_lane_is_outdated_without_a_process() {
+    both(&[("a.rs", "fn a() {}\n")], |h| {
+        let path = h.path("a.rs");
+        let ask = |h: &mut Harness| {
+            let (path, from_tabs) = (path.clone(), false);
+            h.exec.send(WitnessMsg::Tint(Question { path, from_tabs }));
+            let told = note(h).tints.len();
+            h.settle();
+
+            told
+        };
+        assert_eq!([ask(h), ask(h)], [0, 2], "второй ответ - из памяти");
+        h.exec.send(WitnessMsg::Outdate(path.clone()));
+        assert_eq!(ask(h), 2, "память устарела");
+        assert_eq!(note(h).tints.len(), 3);
+    });
+}
+
+/// Меню под точкой - одно действие у всех: нажатие приходит владельцу области, а не дому.
+#[test]
+fn menu_under_the_pointer_is_asked_of_the_owner() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let places = [(h.tab("a.txt"), Part::Panes), {
+            let text = h.text_area("a.txt");
+
+            (h.at(&text, 1, 2), Part::Texts)
+        }];
+        for (at, part) in places {
+            h.exec.counts.inputs.clear();
+            h.press(at, Button::Right);
+            let right = |(area, input): &(AreaRef, Input)| {
+                let button = Button::Right;
+
+                area.part == part
+                    && matches!(input, Input::Pointer { button: it, .. } if *it == button)
+            };
+            assert!(h.exec.counts.inputs.iter().any(right));
+            let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+            let origin = h.see::<Area>(&menu).and_then(|it| it.origin.clone());
+            assert_eq!(origin.map(|it| it.act), Some(Act::Menu));
+            h.key("Esc");
+        }
+    });
+}
+
+/// Рамка окна под окошком отвечает: закрыть и свернуть окно можно всегда.
+#[test]
+fn title_answers_the_pointer_under_a_window() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.key("Ctrl+W");
+        let (x, y) = (WIDTH - 88.0, HEAD);
+        h.exec.pointer(Point { x, y });
+        let hot = h.see::<Hot>(&()).unwrap().over.clone();
+        assert_eq!(hot.map(|(_, source)| source), Some(Source::Minimize));
+    });
+}
+
+/// Вкладку сменили, пока вели ползунок: он отпущен, и взятый снова стоит под указателем.
+#[test]
+fn thumb_is_let_go_when_its_text_is_hidden() {
+    let long = "строка\n".repeat(300);
+    both(&[("a.txt", &long), ("b.txt", "b")], |h| {
+        h.open("b.txt", false);
+        h.open("a.txt", false);
+        let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
+        let on = |y: f64| Point {
+            x: place.x + place.width - 7.0,
+            y: place.y + y,
+        };
+        h.exec.pointer(on(5.0));
+        h.exec.press(on(5.0), Button::Left);
+        h.exec.pointer(on(105.0));
+        h.key("Ctrl+Tab");
+        h.settle();
+        assert!(!h.visible(&h.text_area("a.txt")));
+        h.exec.release(on(105.0), Button::Left);
+        h.key("Ctrl+Tab");
+        h.settle();
+        let top = h.top("a.txt");
+        assert!(top > 0.0);
+        h.exec.pointer(on(112.0));
+        h.exec.press(on(112.0), Button::Left);
+        assert_eq!(h.top("a.txt"), top);
     });
 }

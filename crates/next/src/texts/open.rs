@@ -307,15 +307,14 @@ impl Open {
         self.shift(shift);
     }
 
-    /// Ползунок полосы `bar` ведут на высоте `y` области; `None` - отпущен.
-    pub(super) fn drag_bar(&mut self, y: Option<f64>, bar: Bar, now: Instant) {
-        match y {
-            Some(y) => {
-                let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
-                self.shift((0.0, rows));
-            }
-            None => self.down.release_bar(),
-        }
+    /// Ползунок полосы `bar` ведут на высоте `y` области.
+    pub(super) fn drag_bar(&mut self, y: f64, bar: Bar, now: Instant) {
+        let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
+        self.shift((0.0, rows));
+    }
+
+    pub(super) fn release_bar(&mut self) {
+        self.down.release_bar();
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.

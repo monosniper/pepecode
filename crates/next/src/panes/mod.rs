@@ -443,7 +443,7 @@ impl Panes {
                 ..Item::default()
             }
         };
-        let act = Act::TabMenu;
+        let act = Act::Menu;
         let listing = Listing {
             origin: Some(Origin { act, source }),
             anchor: Anchor::Point(at),
@@ -664,7 +664,7 @@ impl Component for Panes {
                 };
 
                 Some(Under {
-                    menu: Some(Act::TabMenu),
+                    menu: Some(Act::Menu),
                     spot: (index, usize::from(cross)),
                     tip,
                     ..hand(None, source)

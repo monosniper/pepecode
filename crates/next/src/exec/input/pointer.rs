@@ -368,7 +368,7 @@ impl Exec {
             self.run();
         }
         match act {
-            Some(act) if !act.pointed() => self.route(act, under.source, area),
+            Some(act) if act != Act::Menu => self.route(act, under.source, area),
             _ => self.deliver_press((area, under), at, button),
         }
     }

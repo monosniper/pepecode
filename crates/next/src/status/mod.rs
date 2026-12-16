@@ -19,13 +19,10 @@ use pepe_ui::{
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen,
-        Tracked, View, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
+        View, feeds,
         input::{Button, Cursor, Input, Source, Under},
-        view::{
-            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Hot, Point, Rect,
-            Working,
-        },
+        view::{Activity, ActivityView, Area, AreaId, AreaKind, AreaView, Point, Rect, Working},
     },
     guard::view::Quitting,
     parse::msg::ParseEvent,
@@ -58,9 +55,8 @@ pub struct Status {
     /// С какого времени без перерыва горит какой-нибудь знак: по нему знак вращается.
     since: Option<Instant>,
     journal: Option<PathBuf>,
-    /// Сообщение, которое было видно в начале последнего действия: нажатие по нему приходит, когда
-    /// оно снято.
-    pressed: Option<NoticeView>,
+    /// Сообщение - о сбое последнего действия: команда тексту от него же его не снимает.
+    fell: bool,
 }
 
 feeds! { Status {
@@ -99,7 +95,7 @@ impl Default for Status {
             failures: Vec::new(),
             since: None,
             journal: None,
-            pressed: None,
+            fell: false,
         }
     }
 }
@@ -121,6 +117,7 @@ fn lit(seen: &Seen) -> Option<ActivityView> {
 impl Status {
     fn say(&mut self, text: String, tone: Tone, cx: &mut Cx<Self>) {
         log!("сообщение: {text}");
+        self.fell = false;
         if let Some(said) = self.said.get_mut(&(), cx) {
             said.notice = Some(NoticeView { text, tone });
         }
@@ -166,22 +163,6 @@ impl Status {
     }
 }
 
-/// Достаётся ли действие открытому окошку или меню: сообщения оно не снимает.
-fn to_popup(action: &Action, seen: &Seen) -> bool {
-    let part = Part::Popup;
-    let open = |area| seen.see::<Area>(&AreaRef { part, area }).is_some();
-    let over = || {
-        let hot = seen.see::<Hot>(&()).and_then(|hot| hot.over.as_ref());
-
-        hot.is_some_and(|(area, _)| area.part == part)
-    };
-
-    match action {
-        Action::Press => over(),
-        _ => open(AreaId::Modal) || open(AreaId::Menu),
-    }
-}
-
 impl Component for Status {
     const PART: Part = Part::Status;
     const WATCHES: &'static [Family] = &[Family::Writing, Family::Working, Family::Activity];
@@ -199,15 +180,13 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press))) => {
-                self.pressed = cx.see::<Notice>(&()).cloned().flatten();
-                if !to_popup(action, &cx.seen()) {
-                    self.hush(cx);
-                }
+            Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
+            Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving) if !self.fell => {
+                self.hush(cx);
             }
-            Event::Texts(TextsEvent::Jumped { to: Some(_), .. }) => self.hush(cx),
             Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
                 self.say(NOTICE.into(), Tone::Error, cx);
+                self.fell = true;
             }
             Event::Exec(ExecEvent::Refused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
             Event::Parse(ParseEvent::Failed(text)) => self.say(text.clone(), Tone::Error, cx),
@@ -244,8 +223,7 @@ impl Component for Status {
         let Some((_, place)) = seen.place(&STATUS) else {
             return;
         };
-        let bar = Bar::new(place.rect.area(), self.pressed.as_ref(), None, &seen);
-        let spot = bar.under(at);
+        let spot = self.bar(place.rect, cx.now, &seen).under(at);
         if let (Some(Source::Notice), Some(path)) = (spot, self.journal.clone()) {
             let how = How {
                 show: true,
