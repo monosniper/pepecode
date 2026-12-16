@@ -1,9 +1,10 @@
 //! Вкладки и панели: ряды, прокрутка, протяжка, перенос, закрытие, меню, границы, пустой редактор.
 
+use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
-    draw::Item,
+    draw::{Face, FontBase, Item},
     keys::Act as K,
-    paint::Tone,
+    paint::{Tone, tab_row_top, tab_width},
     text::{Phrase, Text as Label, t},
 };
 
@@ -650,6 +651,33 @@ fn empty_editor_offers_the_searches() {
         assert_eq!(words(h), [] as [String; 0], "есть вкладка");
         h.key("Ctrl+W");
         assert_eq!(words(h)[0], t(Label::NoOpenFiles));
+    });
+}
+
+/// Имена знаками, которых в своих шрифтах нет, ждут шрифтов системы.
+#[test]
+fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
+    let names: Vec<String> = (0..6).map(|at| format!("漢字漢字漢字漢字{at}")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "x")).collect();
+    both(&files, |h| {
+        for name in &names {
+            h.open(name, false);
+        }
+        let mut fonts = FontBase::new();
+        for path in pepe_replay::FONTS {
+            fonts.load_font_file(path).expect("шрифт прочитан");
+        }
+        h.exec.system_fonts(&fonts);
+        let seen = h.exec.seen();
+        let island = h.see::<Islands>(&()).unwrap().0[0].unwrap();
+        let wide = |name: &String| {
+            let name = seen.fonts().width(Face::Body, name, seen.look().scale);
+
+            tab_width(name, 1.0)
+        };
+        let widths: Vec<f32> = names.iter().map(wide).collect();
+        let (rows, _) = tab_row(1.0, &widths, island.tabs.width, 0);
+        assert_eq!(island.tabs.height, tab_row_top(rows.min(3), 1.0));
     });
 }
 
