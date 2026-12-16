@@ -779,6 +779,9 @@ fn rows_are_picked_by_one_press_and_opened_by_two() {
         assert_eq!((picked(h).1, peek(h).as_deref()), (2, Some("b.txt")));
         h.click(&h.text_area("b.txt"), 0, 0);
         assert_eq!(h.focus(), h.text_area("b.txt"));
+        h.click_label(&PROMPT, t(Label::ProjectSearch));
+        assert_eq!(h.focus(), PROMPT, "окошко берёт клавиши у предпросмотра");
+        h.click(&h.text_area("b.txt"), 0, 0);
         h.press(h.label(&PROMPT, "third foo"), Button::Left);
         assert_eq!((picked(h).1, h.focus()), (1, PROMPT), "клавиши - строке");
         h.work();
@@ -1058,6 +1061,22 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
         h.finish(planned);
         h.settle();
         assert_eq!(h.text("closed.txt"), "x x\r\nx\n");
+    });
+}
+
+/// Файл открыли, но не правят, пока его замена ждёт записи: заменён на диске, текст - с него.
+#[test]
+fn file_opened_before_its_turn_takes_the_replaced_text() {
+    both(SWAPS, |h| {
+        swapping(h);
+        swap(h);
+        let planned = h.start();
+        h.open("closed.txt", false);
+        h.finish(planned);
+        h.settle();
+        assert_eq!(h.on_disk("closed.txt"), "x n3\r\nn4\n");
+        assert_eq!(h.text("closed.txt"), "x n3\r\nn4\n");
+        assert_eq!((h.dirty("closed.txt"), h.questions()), (false, 0));
     });
 }
 

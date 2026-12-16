@@ -16,9 +16,7 @@
     показанный foo
     текст
 сеанс
-    tab <проект>/shown.txt
     tab <проект>/a.txt
-    shown <проект>/a.txt
 ---
 клавиша Ctrl+F
 набрать "foo"
