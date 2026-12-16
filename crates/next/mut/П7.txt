@@ -24,23 +24,25 @@
 -                    cx.cancel(opening_slot(&path));
 +                    let _ = path;
 
-# 7.06 сообщение переживает переход
-@ status/mod.rs
--Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
-+Event::Texts(TextsEvent::Jumped { .. }) => {}
-
 # 7.07 переход не объявлен
 @ texts/mod.rs
--        cx.emit(TextsEvent::Jumped { path: path.clone() });
+-cx.emit(TextsEvent::Jumped {
+-path: path.clone(),
+-from,
+-to,
+-cause,
+-});
++let _ = (from, to, cause);
 
-# 7.08 сообщение переживает действие
+# 7.08 сообщение переживает команду тексту
 @ status/mod.rs
-                 if !to_popup(action, &cx.seen()) {
--                    self.hush(cx);
+ Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving) if !self.fell => {
+-self.hush(cx);
 
-# 7.09 нажатие по снятому сообщению журнала не открывает
+# 7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
--                self.pressed = cx.see::<Notice>(&()).cloned().flatten();
+-source: Source::Notice,
++source: Source::Encoding,
 
 # 7.10 вид чужого процесса не показан
 @ status/mod.rs
@@ -123,8 +125,8 @@
 
 # 7.26 нажимается любое сообщение
 @ status/bar.rs
--link = (text == NOTICE).then_some((Spot::Notice, (start, left), (0, height)));
-+link = Some((Spot::Notice, (start, left), (0, height)));
+-link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
++link = Some((Source::Notice, (start, left), (0, height)));
 
 # 7.27 файл не открылся молча
 @ texts/mod.rs

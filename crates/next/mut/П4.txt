@@ -95,13 +95,13 @@
 
 # 4.19 после отпускания за краем последнего шага нет
 @ exec/input/pointer.rs
--if beyond.is_some() {
+-if beyond.is_some() && self.shows(&area) {
 +if beyond.is_some() && moved && !moved {
 
 # 4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs
--let passes = self.press_past(&area);
-+let passes = framed || self.press_past(&area);
+-let passes = self.press_past(&area, button);
++let passes = self.framed(&area) || self.press_past(&area, button);
 
 # 4.21 вид указателя меняется посреди протяжки
 @ exec/input/pointer.rs
@@ -193,17 +193,17 @@
 
 # 4.38 у границы панели нет наименьшего
 @ layout/mod.rs
--self.set_panel(width.min(half).max(PANEL_MIN), cx);
-+self.set_panel(width.min(half), cx);
+-self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
++self.resize(cx, |sizes| sizes.panel = width.min(half));
 
 # 4.39 граница уходит дальше середины
 @ layout/mod.rs
--self.set_panel(width.min(half).max(PANEL_MIN), cx);
-+self.set_panel(width.max(PANEL_MIN) + half * 0.0, cx);
+-self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
++self.resize(cx, |sizes| sizes.panel = width.max(PANEL_MIN) + half * 0.0);
 
 # 4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
--(_, Source::Grip) if clicks > 1 => self.set_panel(PANEL, cx),
+-(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = PANEL),
 
 # 4.41 двойной щелчок по заголовку ведёт окно
 @ layout/mod.rs
@@ -220,7 +220,7 @@
 -(_, true, _, true) => SouthEast,
 
 # 4.44 остаток пути колеса на шаг размера теряется
-@ widget/zoom.rs
+@ widget/scroll.rs
 -*path -= steps * unit;
 +*path = if steps == 0.0 { *path } else { 0.0 };
 
@@ -245,8 +245,8 @@
 
 # 4.49 колесо гасит сообщение
 @ status/mod.rs
--Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press))) => {
-+Event::Exec(ExecEvent::Acted(action @ (Action::Key | Action::Press | Action::Wheel))) => {
++Event::Exec(ExecEvent::Acted(crate::exec::Action::Wheel)) => self.hush(cx),
+ Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
 
 # 4.50 размер кода меняется молча
 @ config/mod.rs

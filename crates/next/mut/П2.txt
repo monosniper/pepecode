@@ -24,17 +24,14 @@
 -            self.hover();
 
 # 1.05 Leave не доставляется
-@ exec/input.rs
--            self.push(Step::Input(area, Input::Leave));
-+            let _ = area;
+@ exec/input/pointer.rs
+-self.push(Step::Input(area, Input::Leave(source)));
++let _ = (area, source);
 
 # 1.06 повтор с тем же местом не отменяет прежний
 @ exec/work.rs
--        self.drop_requests(
--            |it| it.owner == owner && it.slot.as_ref() == Some(slot),
--            world,
--        );
-+        let _ = world;
+-self.vacate(owner, slot, going, world, steps);
++let _ = (slot, going);
 
 # 1.07 виды, прочитавшие сменившееся, не пересчитываются
 @ exec/publish.rs
@@ -57,18 +54,16 @@
 -                self.project += 1;
 +                self.files.entry(path).or_default();
 
-# 1.11 таблица предков не держит клавиши
-@ exec/input.rs
--            if keys.context.parent(stroke).is_none() {
--                return;
--            }
-+
+# 1.11 звенья, которые держат клавиши, пускают их вниз
+@ exec/input/keys.rs
+-| Context::PromptList => Next::Stop,
++| Context::PromptList => Next::Down,
 
 # 1.12 кадры доезда не рисуются
 @ exec/mod.rs
--            if moved || self.painted != Some(self.published.last()) {
-+            let _ = moved;
-+            if self.painted != Some(self.published.last()) {
+-if moved || came || self.painted != Some(self.published.last()) {
++let _ = moved;
++if came || self.painted != Some(self.published.last()) {
 
 # 1.13 оборванные экземпляры не возвращаются
 @ exec/mod.rs
@@ -116,9 +111,10 @@
 
 # 1.21 снятый вопрос доставляется
 @ exec/mod.rs
--                if self.works.asking(id) {
-+                let _ = id;
-+                {
+ Step::Ask { id, msg } => {
+-if self.works.asking(id) {
++let _ = id;
++{
 
 # 1.22 серверу не говорят, что ответ не нужен
 @ exec/work.rs
@@ -137,8 +133,8 @@
 
 # 1.25 место не едет с текстом
 @ exec/view.rs
--        let y = self.rect.y + self.slide.map_or(0.0, |slide| slide.left(now));
-+        let y = self.rect.y + self.slide.map_or(0.0, |slide| slide.left(now) * 0.0);
+-y: self.rect.y + left(self.slide.down),
++y: self.rect.y + left(self.slide.down) * 0.0,
 
 # 1.26 рисуется одно место из двух
 @ exec/stack.rs
@@ -157,15 +153,15 @@
 -        }
 +        let _ = before;
 
-# 1.29 у действия нет дома по контекстам цепочки
-@ exec/input.rs
--            passed.push(keys.context);
-+
+# 1.29 действия окна не находятся, когда нажатия никто не взял
+@ exec/input/keys.rs
+-let act = table.find(&table.lineage(Context::Editor))?;
++let act = table.find(&[Context::Editor])?;
 
 # 1.30 действие меню идёт от фокуса
-@ exec/input.rs
--        match stack::path(&seen, &at).into_iter().find(takes) {
-+        match stack::path(&seen, &self.leaf()).into_iter().find(takes) {
+@ exec/input/keys.rs
+-if let Some(area) = stack::path(&seen, &at).into_iter().find(takes) {
++if let Some(area) = stack::path(&seen, &self.leaf()).into_iter().find(takes) {
 
 # 1.31 читаемый файл читается снова
 @ texts/mod.rs
@@ -205,23 +201,13 @@
 
 # 1.36 под вопросом о диске текст правится
 @ texts/mod.rs
--        if command.changes_text() && held(cx) {
-+        if command.changes_text() && held(cx) && false {
+-if command.changes_text() && Self::held(path, cx) {
++if command.changes_text() && Self::held(path, cx) && false {
 
 # 1.37 журнал режется на один кусок
 @ texts/journal.rs
 -        while self.full.len() > CHUNKS {
 +        if self.full.len() > CHUNKS {
-
-# 1.38 доезд не прижат к пределам текста
-@ texts/open.rs
--            glide.shift = (top + glide.shift).clamp(0.0, last) - top;
-+            let _ = (top, last, glide);
-
-# 1.39 правка бросает доезд на конечном месте
-@ texts/open.rs
--            self.editor.apply(Command::Scroll(glide.left(now)));
-+            let _ = (glide, now);
 
 # 1.40 доезд другого текста не прерван
 @ texts/mod.rs
@@ -274,24 +260,27 @@
 
 # 1.55 закрытие окна не ждёт записи
 @ guard/mod.rs
--self.quitting = Some(Quit::Check);
+-self.quitting.insert((), Quit::Check, cx);
 +cx.exit();
 
 # 1.56 проверок после записи нет
 @ guard/mod.rs
- self.quitting = None;
+ && cx.ids::<Writing>().next().is_none()
+ {
+ self.quitting.remove(&(), cx);
 -self.quit(cx);
 
 # 1.57 действие не отменяет отложенное закрытие окна
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => self.quitting = None,
+-Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
 +Event::Exec(ExecEvent::Acted(_)) => {}
 
 # 1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
-             open: std::mem::take(&mut self.open),
--            ..Texts::default()
-+            opening: std::mem::take(&mut self.opening),
+ wraps: std::mem::take(&mut self.wraps),
+-..Texts::default()
++opening: std::mem::take(&mut self.opening),
++..Texts::default()
 
 # 1.59 changed у Hints не повторяем
 @ hints/mod.rs
@@ -300,8 +289,8 @@
 
 # 1.60 нет кадра после паники в рисовании
 @ exec/mod.rs
--                    self.painted = None;
-+
+ self.fall(area.part, Torn::default());
+-self.painted = None;
 
 # 1.61 череды нет
 @ exec/mod.rs
@@ -330,9 +319,9 @@
 +        if self.sweep.take().is_some() && false {
 
 # 1.65 Enter при смене цели не доставляется
-@ exec/input.rs
--            self.push(Step::Input(area, Input::Enter));
-+            let _ = area;
+@ exec/input/pointer.rs
+-self.push(Step::Input(area, Input::Enter(source)));
++let _ = (area, source);
 
 # 1.66 переключатель действует и для клавиши Ctrl+F
 @ search/mod.rs
@@ -345,14 +334,12 @@
 
 # 1.67 вид места текста у Viewport от одной вкладки
 @ texts/mod.rs
--        let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
-+        let id = PlaceId {
-+            area: text_area(path.to_owned()),
-+            by: crate::exec::view::EDITOR,
-+        };
-+        let place = cx.see::<crate::exec::view::Place>(&id)?;
- 
-         Some(place.rect)
+-let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
++let id = PlaceId {
++area: text_area(path.to_owned()),
++by: EDITOR,
++};
++let place = cx.see::<Place>(&id)?;
 
 # 1.68 вкладка убрана раньше места в ряду
 @ panes/mod.rs
@@ -379,8 +366,8 @@
 
 # 1.72 отмена места не снимает работу
 @ exec/work.rs
--            WorkOp::Cancel { owner, slot } => self.vacate(owner, &slot, world, steps),
-+            WorkOp::Cancel { .. } => {}
+-self.vacate(owner, &slot, |_| false, world, steps);
++let _ = (owner, slot);
 
 # 1.73 исчезнувшая строка не возвращает клавиши
 @ exec/stack.rs
@@ -388,9 +375,9 @@
 +            let _ = back;
 
 # 1.74 модальное окошко пропускает нажатие мышью
-@ exec/input.rs
--                passes &= lets;
-+                passes |= lets;
+@ exec/input/pointer.rs
+-let passes = missed.iter().all(|(_, (_, passes))| *passes);
++let passes = true;
 
 # 2.01 сверка после своей записи не делается
 @ disk/mod.rs
@@ -455,8 +442,9 @@
 
 # 2.13 заменённому вопросу не сказано, что он снят
 @ popup/mod.rs
--            cx.answer(modal.asker, Reply::Withdrawn);
-+            drop(modal);
+ if let Some(modal) = replaced {
+-cx.answer(modal.asker, Reply::Withdrawn);
++drop(modal);
 
 # 2.14 снятый ждущий вопрос остаётся в очереди Popup
 @ popup/mod.rs
@@ -468,10 +456,10 @@
 -            out.touched.extend(self.published.of(part));
 +    
 
-# 2.16 нажатие после закрытия меню идёт в уехавшую область
-@ exec/input.rs
+# 2.16 клавиши после закрытия меню идут в уехавшую область
+@ exec/input/pointer.rs
  // Закрытое могло сдвинуть области: под точкой - нынешняя.
--let Some((area, under)) = self.hit(at) else {
+-let Some((area, _)) = self.hit(at) else {
 -return;
 -};
 
@@ -594,6 +582,8 @@
 
 # 3.18 круг сообщений - паника без счёта
 @ exec/mod.rs
+ fn circled(&mut self, circle: Vec<Step>) {
+ self.rescue();
 -if self.panicked() >= PANICS {
 +if self.panicked() >= PANICS * 9 {
 
@@ -650,8 +640,8 @@
 
 # 3.27 отказ записи приходит после её конца
 @ disk/mod.rs
--if failed {
-+if failed && path.as_os_str().is_empty() {
+-if failure.is_some() {
++if failure.is_some() && path.as_os_str().is_empty() {
 
 # 3.28 отказ записи просьбу записать ещё раз не снимает
 @ texts/mod.rs
@@ -745,8 +735,9 @@
 
 # 3.43 нечитаемый чистый файл оставляет вопрос
 @ disk/mod.rs
--false => _ = self.asked.remove(&path, cx),
-+false => {}
+-self.asked.remove(&path, cx);
+ if let Some(error) = error {
+ let (path, error) = (&path.display(), &error);
 
 # 3.44 прочитанное о прежнем тексте перечитывается поверх
 @ disk/mod.rs
@@ -760,9 +751,9 @@
 
 # 3.46 действие снимает и закрытие вкладок
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => self.quitting = None,
+-Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
 +Event::Exec(ExecEvent::Acted(_)) => {
-+self.quitting = None;
++self.quitting.remove(&(), cx);
 +self.closing.clear();
 +}
 
@@ -817,8 +808,8 @@
 
 # 3.59 вместо предпросмотра закрывается строка
 @ search/mod.rs
--Input::Act(Act::Cancel, _) | Input::Close if *area == AreaId::Preview => {
-+Input::Act(Act::Cancel, _) if *area == AreaId::Preview => {
+-Input::Act(K::CommonCancel, _) | Input::Close if *area == AreaId::Preview => {
++Input::Act(K::CommonCancel, _) if *area == AreaId::Preview => {
 
 # 3.60 переименованный пишется под прежним именем
 @ texts/mod.rs
@@ -833,8 +824,8 @@
 
 # 3.62 место просьбы "в соседней панели" забыто
 @ panes/mod.rs
--true if aside => sides.carry(&path),
-+true if aside => {}
+-if placed && aside && self.sides.get(&()).is_some_and(here) {
++if placed && aside && self.sides.get(&()).is_some_and(here) && false {
 
 # 3.63 вкладка ставится заново каждым открытием
 @ panes/mod.rs
@@ -848,8 +839,8 @@
 
 # 3.65 курсор открытого файла не ставится на место
 @ texts/mod.rs
--if let Some(at) = at {
-+if let Some(at) = at.filter(|_| false) {
+-let to = aim.and_then(|aim| self.aim(path, aim, cx));
++let to = aim.filter(|_| false).and_then(|aim| self.aim(path, aim, cx));
 
 # 3.66 просьба записать ещё раз снята до того, как следующая запись видна
 @ texts/mod.rs
@@ -917,13 +908,12 @@
 
 # 4.07 взятое пишет отметку сверки
 @ disk/mod.rs
--if let Answer::Fresh(check) = answer {
--self.accept(path, revision, check, cx);
-+if let Answer::Fresh(check) = answer {
+ cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+ }
 +if let Check::Other { stamp, .. } = &check {
 +asked.seen = Some(*stamp);
 +}
-+self.accept(path, revision, check, cx);
+ self.accept(path, revision, check, cx);
 
 # 4.08 чистый текст с другой отметкой не сверяется
 @ disk/mod.rs
@@ -1011,22 +1001,22 @@
 
 # 5.06 отказ записи не снимает закрытие окна
 @ guard/mod.rs
--self.quitting = None;
+-self.quitting.remove(&(), cx);
  self.closing.clear();
 
 # 5.07 отказ записи не снимает закрытие вкладки
 @ guard/mod.rs
- self.quitting = None;
+ self.quitting.remove(&(), cx);
 -self.closing.clear();
 
 # 5.08 читаемое из прежнего проекта не забывается
 @ texts/mod.rs
--.retain(|path, _| root.is_some_and(|root| path.starts_with(root)));
-+.retain(|_, _| root.is_some());
+-|path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
++|_: &PathBuf, _: &mut _| root.is_none();
 
 # 5.09 клавиши уходят в правую панель, которой нет
 @ panes/sides.rs
--self.right = right && !self.rows[1].is_empty();
+-self.right = right && !self.alone();
 +self.right = right;
 
 # 5.10 после круга сообщений никто не сводится
@@ -1048,10 +1038,9 @@
 
 # 5.13 снято открытое окошко - ждущее не показано
 @ popup/mod.rs
- {
+ if (self.modal.get(&())).is_some_and(|modal| modal.asker.id() == id) {
 -self.next(cx);
 +self.modal.remove(&(), cx);
- }
 
 # 5.14 подсказку снимает и щелчок
 @ hints/mod.rs
@@ -1060,7 +1049,9 @@
 
 # 5.15 ждавшее записи окно закрывается, не проверяя правок
 @ guard/mod.rs
- self.quitting = None;
+ && cx.ids::<Writing>().next().is_none()
+ {
+ self.quitting.remove(&(), cx);
 -self.quit(cx);
 +cx.exit();
 
@@ -1081,8 +1072,11 @@
 
 # 5.20 просьба записать ещё раз при закрытии вкладки забыта
 @ guard/mod.rs
--cx.to(TextsMsg::Save { paths: save, over });
-+if save.iter().all(|path| cx.see::<Writing>(path).is_none()) { cx.to(TextsMsg::Save { paths: save, over }); }
+ let paths = save.clone();
+-cx.to(TextsMsg::Save { paths, over });
++if save.iter().all(|path| cx.see::<Writing>(path).is_none()) {
++cx.to(TextsMsg::Save { paths, over });
++}
 
 # 6.01 удалённый снаружи файл не пишется
 @ disk/mod.rs

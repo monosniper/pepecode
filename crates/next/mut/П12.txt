@@ -31,7 +31,10 @@
 
 # 12.7 шаг стоит на месте курсора
 @ history/mod.rs
--while from.last().is_some_and(|place| Some(place) == here.as_ref()) {
+-while from
+-.last()
+-.is_some_and(|place| Some(place) == here.as_ref())
+-{
 -from.pop();
 -}
 
@@ -251,8 +254,8 @@
 
 # 12.46 доля без пределов
 @ layout/mod.rs
--            sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
-+            sizes.share = share;
+-sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
++sizes.share = share
 
 # 12.47 граница панелей прыгает на половину зазора
 @ layout/mod.rs

@@ -31,18 +31,18 @@
 
 # 3c.07 слежка не слушает предка
 @ world/watch.rs
--    [root].into_iter().filter(|dir| dir.is_dir()).chain(above)
-+    [root].into_iter().filter(|dir| dir.is_dir()).chain(above.filter(|_| false))
+-found.extend([own, above].into_iter().flatten().map(Path::to_owned));
++found.extend([own, above.filter(|_| false)].into_iter().flatten().map(Path::to_owned));
 
 # 3c.08 предок - только прямой
 @ world/watch.rs
--    let above = root.ancestors().skip(1).find(|dir| dir.is_dir());
-+    let above = root.ancestors().nth(1).filter(|dir| dir.is_dir());
+-let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
++let above = root.ancestors().nth(1).filter(|dir| is_dir(dir));
 
 # 3c.09 прежняя подписка на унесённый каталог остаётся
 @ world/watch.rs
--            if again || !self.armed.contains(dir) {
-+            if !self.armed.contains(dir) {
+-if again || !armed.contains(dir) {
++if !armed.contains(dir) {
 
 # 3c.10 каталоги - рабочего редактора
 @ world/first.rs
@@ -118,12 +118,12 @@
 
 # 3c.23 череда паник вне компонентов окна не закрывает
 @ exec/mod.rs
--        if self.panicked() >= PANICS {
--            self.give_up();
--        }
--    }
-+        let _ = self.panicked();
-+    }
+ self.begin();
+ self.rescue();
+-if self.panicked() >= PANICS {
+-return self.give_up();
+-}
++let _ = self.panicked();
 
 # 3c.24 окно пропало - исполнитель об этом не знает
 @ world/cycle.rs
@@ -147,18 +147,18 @@
 
 # 3c.28 указатель, ушедший из окна, остаётся над текстом
 @ world/cycle.rs
--            WindowEvent::CursorLeft { .. } => self.point(OUTSIDE),
-+            WindowEvent::CursorLeft { .. } => {}
+ self.at = OUTSIDE;
+-self.exec.pointer_left();
 
 # 3c.29 с Super набирают
-@ world/cycle.rs
--    let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
-+    let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
+@ exec/input/keys.rs
+-let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
++let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
 
 # 3c.30 управляющий знак набирается
-@ world/cycle.rs
--    text.filter(|text| plain && !text.chars().any(char::is_control))
-+    text.filter(|_| plain)
+@ exec/input/keys.rs
+-text.filter(|text| plain && !text.chars().any(char::is_control))
++text.filter(|_| plain)
 
 # 3c.31 средняя кнопка - левая
 @ world/cycle.rs

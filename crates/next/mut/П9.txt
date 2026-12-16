@@ -37,8 +37,8 @@
 
 # 9.08 чужая перемена не двигает версию
 @ servers/mod.rs
--                cx.tell(&process.sub, Touch::File(path.clone()), |_| {});
-+                let _ = path;
+-cx.outdate(process.sub.lane(), Touch::File(path.clone()));
++let _ = path;
 
 # 9.09 чужая перемена не помечает текст у сервера
 @ servers/mod.rs
@@ -322,7 +322,7 @@
 
 # 9.60 команда для терминала не скопирована
 @ need/mod.rs
--                copy(command.clone(), None, cx);
+-cx.copy(command.clone());
 
 # 9.61 отказ установки молчит
 @ need/mod.rs

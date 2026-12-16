@@ -168,14 +168,10 @@
 +                let _ = asked;
 +                if self.menu.get(&()).is_some()
 
-# 6.28 меню закрывает и одиночный модификатор
-@ exec/input/keys.rs
--                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
-+                _ if keys.passing => Some((None, to(Input::Passed))),
-
 # 6.29 нажатие, которого в меню нет, меню не закрывает
-@ exec/input/keys.rs
--                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
+@ popup/mod.rs
+-Input::Passed { .. } => menu.passed(),
++Input::Passed { .. } => menu::Step::Stay,
 
 # 6.30 не последний ответ снимает вопрос
 @ exec/mod.rs
@@ -274,17 +270,13 @@
 +        self.at = row as f64;
      }
 
-# 6.49 клавиша меню снимает сообщение строки статуса
+# 6.49 клавиша мимо текста снимает сообщение строки статуса
 @ status/mod.rs
--        _ => open(AreaId::Modal) || open(AreaId::Menu),
-+        _ => open(AreaId::Modal),
++Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => self.hush(cx),
+ Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
 
 # 6.50 нажатие в меню снимает сообщение строки статуса
 @ status/mod.rs
--        Action::Press => over(),
-+        Action::Press => false && over(),
++Event::Exec(ExecEvent::Acted(crate::exec::Action::Press)) => self.hush(cx),
+ Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
 
-# 6.51 нажатие мимо меню сообщение оставляет
-@ status/mod.rs
--        Action::Press => over(),
-+        Action::Press => over() || open(AreaId::Menu),

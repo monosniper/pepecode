@@ -29,8 +29,8 @@
 
 # 11.06 смена кодировки - правка текста
 @ texts/mod.rs
--Command::Recode(encoding)
-+Command::Encode(encoding)
+-self.run(&path, Command::Recode(encoding), Follow::Stay, cx);
++self.run(&path, Command::Encode(encoding), Follow::Stay, cx);
 
 # 11.07 копия во время чтения отказывает
 @ texts/clip.rs
@@ -77,13 +77,13 @@
 
 # 11.15 строки нескольких курсоров после копии сводятся к одному
 @ texts/clip.rs
--(false, true) if lone =>
-+(false, true) if lone || line > 0 =>
+-(false, true) if lone => self.select_line(path, line, cx),
++(false, true) if lone || !lone => self.select_line(path, line, cx),
 
 # 11.16 строка вставляется поверх выделенного целиком
 @ texts/clip.rs
--match spot.selection.is_none() && lines {
-+match lines {
+-let command = match spot.selection.is_none() && lines {
++let command = match lines {
 
 # 11.17 перенос переключается у всех
 @ texts/mod.rs
@@ -130,18 +130,18 @@
 
 # 11.26 меню не знает о включённом переносе
 @ texts/pointer.rs
--then_some(K::ViewWrap);
-+then_some(K::ViewWrap).filter(|_| false);
+-let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
++let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap).filter(|_| false);
 
 # 11.27 переход к видимой строке стоит на месте
 @ texts/mod.rs
--Follow::Land { center: aim.center }
-+Follow::Land { center: false }
+-let land = Follow::Land { center: aim.center };
++let land = Follow::Land { center: false };
 
 # 11.28 шаг поиска всегда ставит строку в середину
 @ texts/mod.rs
--Follow::Land { center: aim.center }
-+Follow::Land { center: true }
+-let land = Follow::Land { center: aim.center };
++let land = Follow::Land { center: true };
 
 # 11.29 место скрытого текста забыто
 @ texts/open.rs
@@ -155,8 +155,8 @@
 
 # 11.31 прочитанное встаёт в другую строку ввода
 @ search/mod.rs
--line.filter(|line| line.number == number)
-+line.filter(|line| line.number >= number)
+-if let Some(line) = line.filter(|line| line.number == number) {
++if let Some(line) = line.filter(|line| line.number >= number) {
 
 # 11.32 вырезанное из поля остаётся
 @ widget/field.rs
