@@ -2,6 +2,8 @@
 
 use super::harness::{HEIGHT, Harness, both};
 use super::probes::{TREE, WitnessMsg};
+use pepe_ui::draw::{Face, Scale};
+
 use crate::{
     disk::view::Writing,
     exec::{
@@ -36,7 +38,7 @@ fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
         assert_eq!(h.focus(), PROMPT);
         h.key("f");
         assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.key("x");
         assert_eq!(h.text("a.rs"), "xa\n");
         assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f", "строка открыта");
@@ -57,7 +59,7 @@ fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
 fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
     both(TWO, |h| {
         sides(h);
-        h.key("Ctrl+F");
+        h.key("Ctrl+Shift+N");
         h.key("Ctrl+2");
         assert_eq!(h.focus(), PROMPT, "клавиши у строки, как в main");
         h.key("Esc");
@@ -66,6 +68,11 @@ fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
             (h.text("a.rs"), h.text("b.rs")),
             ("a\n".into(), "xb\n".into())
         );
+        // Искали в тексте другой панели: строка закрыта.
+        h.key("Ctrl+F");
+        h.key("Ctrl+1");
+        assert!(h.see::<Prompt>(&()).is_none());
+        assert_eq!(h.focus(), h.text_area("a.rs"));
     });
 }
 
@@ -86,15 +93,14 @@ fn panel_chosen_by_keys_after_a_click_gets_the_typing() {
 }
 
 #[test]
-fn search_line_narrows_the_text_below_it() {
+fn search_line_stands_over_the_text_and_does_not_narrow_it() {
     both(TWO, |h| {
         h.open("a.rs", false);
         let height = |h: &Harness| crate::exec::place_of(&h.exec, &EDITOR).unwrap().height;
         let before = height(h);
         h.key("Ctrl+F");
-        assert_eq!(height(h), before - super::harness::LINE);
-        h.key("Esc");
         assert_eq!(height(h), before);
+        h.key("Esc");
         h.resize(800.0, HEIGHT / 2.0);
         assert!(height(h) < before);
     });
@@ -295,7 +301,7 @@ fn esc_in_the_text_closes_the_open_search_line() {
     both(TWO, |h| {
         sides(h);
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.key("Esc");
         assert!(h.see::<Prompt>(&()).is_none());
         h.key("Esc");
@@ -309,21 +315,29 @@ fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
         h.open("a.rs", false);
         h.key("Ctrl+F");
         h.key("b");
+        h.work();
         let caret = |h: &Harness| {
             let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
 
             (cursor.line, cursor.column)
         };
-        h.key("F3");
-        assert_eq!((caret(h), h.focus()), ((0, 1), PROMPT));
-        h.click(&h.text_area("a.rs"), 1, 0);
-        h.key("F3");
-        assert_eq!((caret(h), h.focus()), ((2, 1), h.text_area("a.rs")));
-        h.key("F3");
-        h.key("F3");
-        assert_eq!(caret(h), (0, 1), "с конца - к началу");
+        assert_eq!(
+            (caret(h), h.focus()),
+            ((0, 2), PROMPT),
+            "ближайшее выделено"
+        );
         h.key("Shift+F3");
-        assert_eq!(caret(h), (2, 4));
+        h.key("F3");
+        assert_eq!((caret(h), h.focus()), ((0, 2), PROMPT));
+        h.below("a.rs");
+        h.key("Down");
+        h.key("F3");
+        assert_eq!((caret(h), h.focus()), ((2, 2), h.text_area("a.rs")));
+        h.key("F3");
+        h.key("F3");
+        assert_eq!(caret(h), (0, 2), "с конца - к началу");
+        h.key("Shift+F3");
+        assert_eq!(caret(h), (2, 5));
     });
 }
 
@@ -332,7 +346,7 @@ fn esc_drops_the_carets_before_the_search_line() {
     both(&[("a.rs", "ab ab\n")], |h| {
         h.open("a.rs", false);
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.key("Alt+J");
         h.key("Alt+J");
         h.key("x");
@@ -381,7 +395,7 @@ fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since()
         h.key("Esc");
         assert_eq!(h.focus(), TREE, "вернулись туда, откуда взяты");
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.key("Ctrl+F");
         assert_eq!(h.focus(), PROMPT);
         h.key("Esc");
@@ -492,12 +506,15 @@ fn search_line_is_edited_as_a_field() {
         h.key("x");
         assert_eq!(typed(h).text, "x два");
         // Нажатие ставит курсор, протяжка и двойное - выделяют.
+        let left = h.rows(&PROMPT);
+        let left = left.iter().find(|(_, text)| text == "x два").unwrap().0.x;
         let cell = |h: &Harness, at: f64| {
             let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
-            let wide = f64::from(h.exec.seen().fonts().cell(pepe_ui::draw::Scale::USUAL));
+            let seen = h.exec.seen();
+            let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::USUAL));
 
             Point {
-                x: place.x + at * wide + 1.0,
+                x: left + at * wide + 1.0,
                 y: place.y + 5.0,
             }
         };

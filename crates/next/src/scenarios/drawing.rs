@@ -3,14 +3,20 @@
 
 use std::time::Duration;
 
-use pepe_core::{Buffer, Command, Cursor, Editor};
-use pepe_lib::editor::{
-    blink::BLINK,
-    scroll::{BAR_FADE, BAR_HOLD},
+use pepe_core::{Buffer, Command, Cursor, Editor, Tree};
+use pepe_lib::{
+    editor::{
+        blink::BLINK,
+        scroll::{BAR_FADE, BAR_HOLD},
+    },
+    files::file_ops,
 };
 use pepe_ui::{
     draw::{Item, TextDecorations},
-    paint::{Area, Canvas, Heading, Layout, Painter, PaneSplit, Status, layout},
+    paint::{
+        Area, Canvas, Head, Heading, Layout, Painter, PaneSplit, Status, TreeMarks, footer_height,
+        layout,
+    },
     picture::Picture,
     theme::Theme,
 };
@@ -27,7 +33,6 @@ use crate::{
         view::{Point, WindowView},
     },
     layout::msg::LayoutMsg,
-    search::msg::SearchMsg,
     texts::{
         msg::{Cause, TextsMsg},
         view::Viewport,
@@ -120,6 +125,32 @@ fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32)
     }
     let root = h.path("");
     painter.names(&root, Default::default(), false);
+    let mut tree = Tree::new(root.clone());
+    tree.list(&root, file_ops::read(&root).unwrap());
+    let marks = TreeMarks {
+        shown: Some(editor.buffer().path()),
+        found: None,
+        focused: false,
+        drop: None,
+        cut: &[],
+    };
+    let segments = [("Файлы".to_owned(), None)];
+    let head = Head {
+        segments: &segments,
+        on: 0,
+        add: true,
+    };
+    canvas(own.panel, &mut |canvas| painter.header(canvas, scale, head));
+    canvas(own.panel, &mut |canvas| painter.footer(canvas, scale));
+    let side = footer_height(scale);
+    let inner = Area {
+        top: own.panel.top + side,
+        height: own.panel.height - 2 * side,
+        ..own.panel
+    };
+    canvas(inner, &mut |canvas| {
+        painter.tree(canvas, scale, (&tree, None), marks)
+    });
     let strips = std::iter::once((&own, editor, true));
     for (layout, editor, own) in strips.chain(other.iter().map(|other| (other, editors[0], false)))
     {
@@ -339,7 +370,7 @@ fn caret_and_bar_are_only_where_the_keys_are() {
         h.click(&h.text_area("a.txt"), 2, 0);
         assert_eq!((carets(h, "a.txt"), carets(h, "b.txt")), (vec![1], vec![0]));
 
-        h.exec.send(SearchMsg::Peek(h.path("a.txt")));
+        h.peek("a.txt");
         h.settle();
         assert_eq!(carets(h, "a.txt"), [0, 0], "клавиши у окошка");
         let at = h.at(&h.text_area("a.txt"), 2, 0);

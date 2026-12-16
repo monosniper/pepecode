@@ -16,19 +16,19 @@ use crate::text::{Phrase, Text, t};
 
 /// Размеры при масштабе 1 (`pc-search.is-floating`): ширина окошка и высота его строки, поля
 /// слева и справа, отступ от верха и от полосы прокрутки, кнопка-значок, промежуток.
-const WIDTH: f32 = 560.0;
-const HEIGHT: f32 = 36.0;
-const LEFT: f32 = 6.0;
-const RIGHT: f32 = 4.0;
-const TOP: f32 = 8.0;
-const AWAY: f32 = 22.0;
-const BUTTON: f32 = 24.0;
-const GAP: f32 = 4.0;
+pub(crate) const WIDTH: f32 = 560.0;
+pub(crate) const HEIGHT: f32 = 36.0;
+pub(crate) const LEFT: f32 = 6.0;
+pub(crate) const RIGHT: f32 = 4.0;
+pub(crate) const TOP: f32 = 8.0;
+pub(crate) const AWAY: f32 = 22.0;
+pub(crate) const BUTTON: f32 = 24.0;
+pub(crate) const GAP: f32 = 4.0;
 /// Самый широкий счётчик: место под него не зависит от числа найденного.
-const WIDEST: &str = t(Text::NoMatchesTitle);
+pub(crate) const WIDEST: &str = t(Text::NoMatchesTitle);
 
 /// Кнопки окошка по порядку и их действия.
-const BUTTONS: [(FindButton, Icon, Act); 3] = [
+pub(crate) const BUTTONS: [(FindButton, Icon, Act); 3] = [
     (FindButton::Previous, Icon::ArrowUp, Act::FindPrev),
     (FindButton::Next, Icon::ArrowDown, Act::FindNext),
     (FindButton::Close, Icon::X, Act::CommonCancel),

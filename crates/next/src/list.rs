@@ -14,6 +14,7 @@ use crate::{
         input::{Act, K, Source},
         view::{AreaRef, Origin, StandingId},
     },
+    files::msg::FilesMsg,
     guard::msg::GuardMsg,
     history::msg::HistoryMsg,
     panes::msg::PanesMsg,
@@ -32,6 +33,8 @@ macro_rules! components {
             Texts: texts = crate::texts::Texts;
             History: history = crate::history::History;
             Disk: disk = crate::disk::Disk;
+            Files: files = crate::files::Files;
+            FileOps: file_ops = crate::file_ops::FileOps;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
             Need: need = crate::need::Need;
@@ -83,7 +86,6 @@ macro_rules! families {
             Stack: stack = crate::exec::view::Stack;
             Area: area = crate::exec::view::Area;
             Place: place = crate::exec::view::Place;
-            Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
             Hot: hot = crate::exec::view::Hot;
             Tip: tip = crate::exec::view::Tip;
@@ -108,6 +110,12 @@ macro_rules! families {
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
+            Listing: listing = crate::files::view::Listing;
+            Folders: folders = crate::files::view::Folders;
+            Tree: tree = crate::files::view::Tree;
+            NamePlace: name_place = crate::files::view::NamePlace;
+            Naming: naming = crate::file_ops::view::Naming;
+            Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
@@ -141,12 +149,12 @@ pub enum AreaId {
     Strip {
         right: bool,
     },
-    /// Протягиваемая вкладка.
+    /// Несомое под указателем: вкладка, строки дерева.
     Ghost,
     Text(PathBuf),
     Prompt,
-    /// Окошко предпросмотра файла.
-    Preview,
+    /// Затемнение под окошком поиска по проекту.
+    Veil,
     Modal,
     Menu,
     /// Окошко стоящего вопроса.
@@ -158,6 +166,16 @@ pub enum AreaId {
     Opening,
     /// Строка статуса.
     Status,
+    /// Панель файлов.
+    Panel,
+    /// Дерево в панели файлов.
+    Tree,
+    /// Список владельца на месте дерева.
+    Listing,
+    /// Полоска спрятанной панели файлов.
+    Rail,
+    /// Поле имени в строке дерева.
+    Name,
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -190,9 +208,7 @@ pub enum Sign {
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
-    (8, &[Sign::Listing, Sign::Moving, Sign::Copying]),
     (13, &[Sign::SavingSettings]),
-    (14, &[Sign::Searching, Sign::Replacing]),
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
@@ -212,33 +228,7 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
-    (
-        8,
-        &[
-            K::PanelFiles,
-            K::TreeNewFile,
-            K::TreeNewFolder,
-            K::TreeRename,
-            K::TreeDelete,
-            K::TreeCollapse,
-            K::TreeExpand,
-            K::ListExtendUp,
-            K::ListExtendDown,
-        ],
-    ),
     (10, &[K::CompletionInsert]),
-    (
-        14,
-        &[
-            K::FindProject,
-            K::ReplaceProject,
-            K::ReplaceInFile,
-            K::FindCase,
-            K::FindWord,
-            K::FindRegex,
-            K::FindSelectFound,
-        ],
-    ),
     (
         16,
         &[
@@ -312,12 +302,22 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::PathCopy => copy(PathForm::Full),
         K::PathCopyFromRoot => copy(PathForm::FromRoot),
         K::PathCopyName => copy(PathForm::Name),
+        K::PanelFiles => FilesMsg::Panel.into(),
         K::NavBack => HistoryMsg::Step { back: true }.into(),
         K::NavForward => HistoryMsg::Step { back: false }.into(),
         K::CommonCancel => SearchMsg::Cancel.into(),
         K::FindNext => SearchMsg::Step { back: false }.into(),
         K::FindPrev => SearchMsg::Step { back: true }.into(),
-        K::FindInFile => SearchMsg::Find(origin).into(),
+        K::FindInFile | K::ReplaceInFile => {
+            let replace = key == K::ReplaceInFile;
+
+            SearchMsg::Find { origin, replace }.into()
+        }
+        K::FindProject | K::ReplaceProject => {
+            let replace = key == K::ReplaceProject;
+
+            SearchMsg::Grep { origin, replace }.into()
+        }
         K::FindFile => SearchMsg::File(origin).into(),
         K::PaneLeft => PanesMsg::Side { right: false }.into(),
         K::PaneRight => PanesMsg::Side { right: true }.into(),

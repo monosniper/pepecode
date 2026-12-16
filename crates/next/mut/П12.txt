@@ -127,8 +127,11 @@
 
 # 12.23 уход с вкладки не сказан
 @ panes/mod.rs
--            cx.emit(PanesEvent::Left((path, cursor)));
-+            let _ = (path, cursor);
+-            cx.emit(PanesEvent::Left {
+-                from: (path, cursor),
+-                searching,
+-            });
++            let _ = (path, cursor, searching);
 
 # 12.24 щелчок в текст другой панели - не уход
 @ panes/mod.rs

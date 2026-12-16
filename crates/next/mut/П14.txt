@@ -1,0 +1,304 @@
+# 14.01 поиск в тексте: отменённый ответ не снят, прежний запрос показан
+@ search/find.rs
+-        cx.query(seek.at(FIND).sign(Sign::Searching), move |answer| {
++        cx.query(seek.sign(Sign::Searching), move |answer| {
+
+# 14.02 по проекту: ответ прежнего запроса показан
+@ search/grep.rs
+-            query.about(About::Project, question).at(GREP),
++            query.about(About::Project, question),
+
+# 14.03 ранжирование прежнего набора показано
+@ search/files.rs
+-cx.query(rank.at(RANK), SearchMsg::Ranked);
++cx.query(rank, SearchMsg::Ranked);
+
+# 14.04 файл, сменившийся между чтением и записью замены, затёрт
+@ world/project.rs
+-        ready.map_or(Ok(0), |ready| ready.write())
++        let _ = ready;
++
++        ready_again(path, swap)
+@ world/project.rs
+ /// Есть ли в файле что менять; знак не его кодировки - есть: о нём скажет запись.
++fn ready_again(path: &Path, swap: &Swap) -> Result<usize, Refusal> {
++    ready(path, swap.by())?.map_or(Ok(0), |ready| ready.write())
++}
+
+# 14.05 временный текст остаётся после закрытия окошка
+@ search/grep.rs
+-        self.unpeek(cx);
+-        self.kept.grep = grep.rest();
++        self.kept.grep = grep.rest();
+
+# 14.06 повторный Ctrl+R теряет поле замены
+@ search/find.rs
+-        let with = with.or(replace.then(String::new));
++        let with = replace.then(String::new);
+
+# 14.07 Ctrl+F из предпросмотра не берёт выделенное
+@ search/find.rs
+-            Some(path) => path,
+-            None => seen.see::<Shown>(&())?.active()?,
++            _ => seen.see::<Shown>(&())?.active()?,
+
+# 14.08 Ctrl+F из поля окошка берёт найденное, выделенное предпросмотром
+@ search/find.rs
+-            Some(_) if grepping && focused(&PROMPT, &seen) => return None,
++            Some(_) if grepping && false => return None,
+
+# 14.09 шаг начинает искать заново с каждой строкой: уход в историю пишется всякий раз
+@ search/find.rs
+-            find.stepped = true;
++            find.stepped = false;
+
+# 14.10 правка текста выделяет вхождение
+@ search/find.rs
+-            self.seek(Then::Stay, cx);
++            self.seek(Then::Select, cx);
+
+# 14.11 правка текста поиска не повторяет
+@ search/find.rs
+-            && now.is_some_and(|now| now != find.asked)
++            && now.is_some_and(|now| now < find.asked)
+
+# 14.12 замена по найденному в прежнем тексте
+@ search/find.rs
+-        if self.found.get(&find.path)?.revision != text.revision() {
++        if self.found.get(&find.path)?.revision > text.revision() {
+
+# 14.13 замена всех говорит итог раньше, чем выделение его погасит
+@ search/find.rs
+-        if let Then::Say(count) = then {
+-            let said = Phrase::Replaced { count, files: 1 }.to_string();
+-            cx.to(StatusMsg::Done(said));
+-        }
+@ search/find.rs
+-        if then != Then::Stay {
++        if let Then::Say(count) = then {
++            let said = Phrase::Replaced { count, files: 1 }.to_string();
++            cx.to(StatusMsg::Done(said));
++        }
++        if then != Then::Stay {
+
+# 14.14 отказанная замена сходит за сделанную
+@ search/find.rs
+-        if now.is_some_and(|text| text.revision() != revision) {
++        if now.is_some_and(|text| text.revision() >= revision) {
+
+# 14.15 показан другой файл - строка поиска остаётся
+@ search/mod.rs
+-            KeyRef::Shown(()) => self.shown_changed(cx),
++            KeyRef::Shown(()) => {}
+
+# 14.16 переключатели у каждой строки свои
+@ search/mod.rs
+-        self.kept.flags = line.flags;
+-        match line.of {
++        match line.of {
+
+# 14.17 кнопка отнимает клавиши
+@ exec/input/pointer.rs
+-        if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
++        if let Some(area) = self.takes_keys(&area) {
+
+# 14.18 колесо над окошком поиска в тексте - ему
+@ search/paint.rs
+-            wheel: matches!(line.of, Of::Find(_)),
++            wheel: false,
+
+# 14.19 колесо рядом с окошком файлов листает текст
+@ search/paint.rs
+-                        hover: true,
+-                        wheel: false,
++                        hover: true,
++                        wheel: true,
+
+# 14.20 под затемнением есть наведение
+@ search/paint.rs
+-                    return Err(Past {
+-                        press: true,
+-                        ..Past::default()
+-                    });
++                    return Err(Past {
++                        press: true,
++                        hover: true,
++                        wheel: false,
++                    });
+
+# 14.21 нажатие мимо окошка - ему
+@ exec/input/pointer.rs
+-        let pressed = |past: Past| past.press;
++        let pressed = |past: Past| past.press && past.wheel;
+
+# 14.22 поиск по проекту на каждую букву
+@ search/grep.rs
+-        if due.is_none_or(|due| due > cx.now) {
++        if due.is_none() {
+@ search/grep.rs
+-            true => grep.due = Some(due),
++            true => grep.due = Some(due - PAUSE),
+
+# 14.23 сохранённый ответ переживает перемену на диске
+@ search/grep.rs
+-        cx.outdate(Lane::Search, crate::exec::work::Touch::All);
++        cx.outdate(Lane::Search, crate::exec::work::Touch::Nothing);
+
+# 14.24 список, показанный до перемены на диске, - за свежий
+@ search/grep.rs
+-        self.kept.grep.stale = true;
++        self.kept.grep.stale = false;
+
+# 14.25 свежий ответ на то же искомое сбивает выбор
+@ search/grep.rs
+-        let again = !grep.busy && grep.of.as_ref() == Some(&found.of);
++        let again = grep.busy && grep.of.as_ref() == Some(&found.of);
+
+# 14.26 снятая работа идёт до конца
+@ exec/work.rs
+-        self.0.strong_count() > 0
++        self.0.strong_count() < 9
+
+# 14.27 выбранное в предпросмотре закрыто вместе с ним
+@ search/grep.rs
+-        cx.to(TextsMsg::Open { path, at, how });
+-        cx.to(SearchMsg::Cancel);
++        cx.to(SearchMsg::Cancel);
++        let _ = (path, at, how);
+
+# 14.28 предпросмотр ставит найденное в середину
+@ texts/mod.rs
+-                true => Follow::Third,
+-                false => Follow::Land { center },
++                _ => Follow::Land { center: center || peek },
+
+# 14.29 Ctrl+щелчок в предпросмотре окошка не закрывает
+@ search/mod.rs
+-                cause: Cause::Chosen,
++                cause: Cause::Jump,
+
+# 14.30 клавиши у предпросмотра, а строка берёт свои сочетания
+@ search/line.rs
+-                _ if peeking => PEEK_ACTS,
++                Of::Find(_) if peeking => PEEK_ACTS,
+
+# 14.31 нажатие в окошко клавиш от предпросмотра не забирает
+@ search/mod.rs
+-        if !still && let Some(grep) = self.grep_mut(cx) {
++        if still && let Some(grep) = self.grep_mut(cx) {
+
+# 14.32 удержание Enter открывает найденное
+@ exec/input/keys.rs
+-                        once = view.once;
++                        once = ONCE;
+
+# 14.33 снятый флажок не снимает файл с замены
+@ search/swap.rs
+-    for path in files.filter(|path| !skipped(path)) {
++    for path in files.filter(|path| !skipped(path) || path.exists()) {
+
+# 14.34 открытый текст заменён на диске, а не правкой
+@ search/swap.rs
+-        let open: HashMap<PathBuf, Snapshot> = open.collect();
++        let open: HashMap<PathBuf, Snapshot> = open.take(0).collect();
+
+# 14.35 правка текста, который сменился, сходит за сделанную
+@ search/swap.rs
+-            let why = match now == Some(revision) {
++            let why = match now >= Some(revision) {
+
+# 14.36 файл, открытый с правками, затёрт под ними
+@ disk/mod.rs
+-            if cx.see::<Text>(&path).is_some_and(|text| text.dirty) {
++            if cx.see::<Text>(&path).is_some_and(|text| text.dirty && text.temporary) {
+
+# 14.37 замена чистого открытого файла до текста не доходит
+@ disk/mod.rs
+-        self.check(path, cx);
+-        self.swaps_end(cx);
++        self.swaps_end(cx);
+
+# 14.38 счёт замены не переживает падения Disk
+@ disk/mod.rs
+-            swapping: self.swapping.take(),
++            swapping: None,
+
+# 14.39 отказ записи не сказан
+@ disk/mod.rs
+-                Answer::Fresh(Err(error)) => tally.failed.push(error),
++                Answer::Fresh(Err(_)) => {}
+
+# 14.40 упавшая запись замены держит итог
+@ disk/mod.rs
+-            *left = left.saturating_sub(1);
+-            match answer {
++            if !matches!(answer, Answer::Failed) {
++                *left = left.saturating_sub(1);
++            }
++            match answer {
+
+# 14.41 после замены окошко показывает прежнее
+@ search/swap.rs
+-        if self.grep().is_some() {
++        if self.grep().is_none() {
+
+# 14.42 выбор файла не стоит на месте при новом обходе
+@ search/files.rs
+-        let kept = (files.ranked.as_ref() == Some(&text))
++        let kept = (files.ranked.as_ref() > Some(&text))
+
+# 14.43 выбор файла остаётся при другом набранном
+@ search/files.rs
+-        let kept = (files.ranked.as_ref() == Some(&text))
++        let kept = files.ranked.is_some()
+
+# 14.44 обход идёт и при закрытой строке
+@ search/files.rs
+-        if self.files().is_some() {
+-            self.walk(cx);
+-        }
++        self.walk(cx);
+
+# 14.45 упавший обход оставляет прежние файлы
+@ search/files.rs
+-            Answer::Failed => Default::default(),
++            Answer::Failed => return,
+
+# 14.46 два нажатия по имени файла и его первой найденной - не подряд
+@ search/paint.rs
+-            Entry::File(first, _) | Entry::Hit(first) => *first,
++            Entry::File(..) | Entry::Hit(_) => row,
+
+# 14.47 главный курсор после Alt+Enter - последний, а не ближайший
+@ search/find.rs
+-        let main = spots.remove(next(&found.places, Self::from(&path, cx), 0));
++        let main = spots.remove(spots.len() - 1);
+
+# 14.48 предпросмотр уходит вместе со списком прежнего искомого
+@ search/grep.rs
+-        PlaceView {
+-            over: true,
++        PlaceView {
++            over: rect.is_some(),
+
+# 14.49 строка статуса говорит о вкладке под окошком
+@ status/bar.rs
+-let file = facing(seen)?;
++let file = seen.see::<crate::panes::view::Shown>(&())?.active()?;
+
+# 14.50 цвета найденного не приходят
+@ search/grep.rs
+-        self.tint(cx);
+-        self.peek(cx);
++        self.peek(cx);
+
+# 14.51 после падения Search переключатели сброшены
+@ search/mod.rs
+-            flags: line.map_or(self.kept.flags, |line| line.flags),
+-            files: files.spared(),
++            files: files.spared(),
+
+# 14.52 нечего заменять, а файл записан
+@ world/project.rs
+-    !matches!(swapped(path, swap.by()), Ok(None))
++    swapped(path, swap.by()).is_ok()

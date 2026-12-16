@@ -54,7 +54,7 @@ pub(crate) struct FileOps {
     /// Скопированное или вырезанное (`true`) в дереве до вставки.
     pub(super) clip: Option<(Vec<PathBuf>, bool)>,
     /// Отмена и повтор действий с файлами.
-    pub(super) history: crate::files::file_undo::History,
+    pub(super) history: pepe_lib::files::file_undo::History,
 }
 
 impl FileOps {

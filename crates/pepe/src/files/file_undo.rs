@@ -3,33 +3,12 @@
 //! фоне, вкладки и дерево следуют за ними тем же путём, что и за самим действием
 //! (`FileOpsMsg::Done`).
 
-use pepe_lib::files::file_undo::{Record, Step};
-
-/// История действий с файлами.
-#[derive(Debug, Default)]
-pub(crate) struct History {
-    pub(super) undo: Vec<Record>,
-    pub(super) redo: Vec<Record>,
-    /// Отмена или повтор идут на диске.
-    pub(super) busy: bool,
-}
-
-impl History {
-    /// Сделано новое действие `what` с шагами отмены `steps`: повторять больше нечего.
-    pub(crate) fn record(&mut self, what: String, steps: Vec<Step>) {
-        if steps.is_empty() {
-            return;
-        }
-        self.undo.push(Record { what, steps });
-        self.redo.clear();
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use super::*;
+    use pepe_lib::files::file_undo::Step;
+
     use crate::app::App;
     use crate::app::Event;
     use crate::app::tests::files_done as settle;

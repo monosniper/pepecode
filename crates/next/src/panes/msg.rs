@@ -35,5 +35,9 @@ pub enum PanesMsg {
 #[derive(Debug)]
 pub enum PanesEvent {
     /// Пользователь ушёл с места другой вкладкой или панелью.
-    Left((PathBuf, Cursor)),
+    Left {
+        from: (PathBuf, Cursor),
+        /// В нём искали: строка поиска закрывается раньше, чем о событии узнают.
+        searching: bool,
+    },
 }

@@ -10,7 +10,7 @@ use std::{collections::VecDeque, path::Path, time::Instant};
 
 use pepe_ui::{
     draw::{
-        self, Area as Field, Display, Fonts, Look,
+        self, Area as Field, Display, Look,
         pen::{Pen, PopupPlace},
     },
     keys::{Act as K, Mods},
@@ -30,6 +30,7 @@ use crate::{
     },
     panes::view::{Shown, text_area},
     texts::view::{Beneath, beneath},
+    widget::measured,
 };
 use menu::{Kind, Menu, USAGES};
 use modal::Dialogue;
@@ -519,13 +520,6 @@ impl Popup {
             using(list, place, room)
         }))
     }
-}
-
-/// Чем нарисовано: мерка без рисунка.
-fn measured<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
-    let out = &mut Display::default();
-
-    using(&Pen { out, look, fonts })
 }
 
 fn modal_source(spot: ModalSpot) -> Source {

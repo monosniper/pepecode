@@ -8,19 +8,20 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_core::{Buffer, Encoding, Entry, Snapshot};
 use pepe_lib::{
-    files::disk::save,
+    files::{Bin, SystemBin, disk::save, file_ops},
     infra::{clipboard::Link, process},
-    lsp::registry::{self, Entry},
+    lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
+    search::files::listed,
 };
 use serde_json::Value;
 
 use super::{
-    Clip, DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Pasting, Request,
-    Requirement, ServerSignal, Start, Wake, Watched, World, board::Board, files, serve::Serving,
-    watch::Watching,
+    Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
+    Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World, board::Board, project,
+    serve::Serving, store, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -65,17 +66,31 @@ impl Edge {
     }
 }
 
+impl Bin for Edge {
+    fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
+        SystemBin.put(path)
+    }
+
+    fn back(&self, id: &OsStr) -> Result<(), String> {
+        SystemBin.back(id)
+    }
+}
+
 impl World for Edge {
+    fn list(&self, dir: &Path) -> io::Result<Vec<Entry>> {
+        file_ops::read(dir)
+    }
+
     fn now(&self) -> Instant {
         Instant::now()
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
-        files::stamp(path)
+        store::stamp(path)
     }
 
     fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
-        files::read(path, wanted)
+        store::read(path, wanted)
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
@@ -83,7 +98,7 @@ impl World for Edge {
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
-        files::rescue(self.state.as_deref(), root, text);
+        store::rescue(self.state.as_deref(), root, text);
     }
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
@@ -96,6 +111,22 @@ impl World for Edge {
 
     fn paste(&self) -> Pasting {
         self.board().paste()
+    }
+
+    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+        listed(root, &|| !still())
+    }
+
+    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
+        project::grep(grep, still)
+    }
+
+    fn fits(&self, path: &Path, swap: &Swap) -> bool {
+        project::fits(path, swap)
+    }
+
+    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String> {
+        project::swap(path, swap, || {})
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -124,11 +155,11 @@ impl World for Edge {
         self.serving.withdraw(server, request);
     }
 
-    fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
+    fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String> {
         registry::provide(entry)
     }
 
-    fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
+    fn survey(&self, claude: &str, servers: &[Served]) -> Vec<Requirement> {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let look = |name: &str| process::tool(name, &home);

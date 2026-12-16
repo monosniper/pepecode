@@ -120,8 +120,8 @@
 
 # 4.24 колесо идёт области с фокусом, а не под указателем
 @ exec/input/pointer.rs
--if let Some((area, _)) = self.hit(at) {
-+if let Some(area) = Some(self.leaf()) {
+-        if let Some((area, _)) = self.hit(at, |past| past.wheel) {
++        if let Some(area) = Some(self.leaf()) {
 
 # 4.25 "назад" и "вперёд" перепутаны
 @ exec/input/pointer.rs
@@ -132,13 +132,13 @@
 
 # 4.26 удержание повторяет любое действие
 @ exec/input/keys.rs
--let silent = |act| press.repeat && ONCE.contains(&act) || strays(act, press.mods);
-+let silent = |act| strays(act, press.mods);
+-let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
++let silent = |act| once.is_empty() || strays(act, press.mods);
 
 # 4.27 лишний модификатор действию не мешает
 @ exec/input/keys.rs
--let silent = |act| press.repeat && ONCE.contains(&act) || strays(act, press.mods);
-+let silent = |act| press.repeat && ONCE.contains(&act);
+-let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
++let silent = |act| press.repeat && once.contains(&act);
 
 # 4.28 набор с Ctrl+Alt идёт в текст
 @ exec/input/keys.rs
@@ -203,7 +203,7 @@
 
 # 4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
--(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = PANEL),
+-(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = WIDTH),
 
 # 4.41 двойной щелчок по заголовку ведёт окно
 @ layout/mod.rs
@@ -270,16 +270,7 @@
 
 # 4.54 нажатие в другой текст - по ответу, данному до перехода клавиш
 @ exec/input/pointer.rs
--let Some((area, _)) = self.hit(at) else {
-+let Some((area, under)) = self.hit(at) else {
- return;
- };
- if let Some(area) = self.takes_keys(&area) {
- let pointer = button == Button::Left;
- self.push(Step::Focus { area, pointer });
- self.run();
- }
  // Область с клавишами отвечает о точке иначе, чем без них.
--let Some((area, under)) = self.hit(at) else {
+-let Some((area, under)) = self.hit(at, pressed) else {
 -return;
 -};

@@ -10,11 +10,11 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 /// Сторона кнопки и промежуток между кнопками при масштабе 1.
-const SIDE: f32 = 24.0;
-const GAP: f32 = 2.0;
+pub(crate) const SIDE: f32 = 24.0;
+pub(crate) const GAP: f32 = 2.0;
 
 /// Переключатели по порядку: значок, название и клавиша подсказки.
-const SWITCHES: [(SearchToggle, Icon, Text, Act); 3] = [
+pub(crate) const SWITCHES: [(SearchToggle, Icon, Text, Act); 3] = [
     (
         SearchToggle::Case,
         Icon::MatchCase,
@@ -36,7 +36,7 @@ const SWITCHES: [(SearchToggle, Icon, Text, Act); 3] = [
 ];
 
 /// Ширина ряда переключателей.
-pub(super) fn switches_width(scale: f32) -> f32 {
+pub(crate) fn switches_width(scale: f32) -> f32 {
     (3.0 * SIDE + 2.0 * GAP) * scale
 }
 

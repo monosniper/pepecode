@@ -125,8 +125,10 @@ pub enum AreaKind {
         passes: bool,
     },
     Tip,
-    /// Рисуется поверх обычных областей и под остальными: рама.
+    /// Рисуется поверх обычных областей и строк ввода и под остальными: рама.
     Cover,
+    /// Затемнение окна вместе с рамкой, под меню и окошками; указателя не берёт.
+    Veil,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -156,6 +158,8 @@ pub struct AreaView {
     pub active: Option<AreaRef>,
     /// Действия раскладки, которые область берёт сейчас.
     pub acts: &'static [K],
+    /// Какие из них удержание клавиши не повторяет.
+    pub once: &'static [K],
     /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
     /// окошком вопроса молчит.
     pub strokes: bool,
@@ -171,6 +175,7 @@ impl AreaView {
             take: false,
             active: None,
             acts: &[],
+            once: &[],
             strokes: false,
         }
     }
@@ -265,15 +270,6 @@ impl Owned for PlaceId {
     fn part(&self) -> Part {
         self.by.part
     }
-}
-
-/// Желаемая высота области по её содержимому.
-pub struct Wants;
-
-impl Key for Wants {
-    type Pub = Many;
-    type Id = AreaRef;
-    type Value = f64;
 }
 
 /// Стоящий вопрос владельца `Part` о пути.
@@ -410,6 +406,15 @@ pub struct StackView {
     pub top: AreaRef,
     /// Лист спуска от `top`.
     pub focus: AreaRef,
+    /// Куда клавиши вернутся от `top`, который их взял.
+    pub beneath: Option<AreaRef>,
+}
+
+impl StackView {
+    /// У кого клавиши, если не считать строки ввода, которая их взяла.
+    pub fn ground(&self) -> &AreaRef {
+        self.beneath.as_ref().unwrap_or(&self.top)
+    }
 }
 
 pub struct Stack;

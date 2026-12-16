@@ -174,9 +174,12 @@ impl Table<'_> {
                 let strokes = |act: &K| self.bindings.strokes(*act);
                 let chord = |act: &K| strokes(act).iter().any(|it| it.mods.has(Mods::CTRL));
                 let window = |act: &K| ctrl && chord(act) || *act == K::PanelFiles;
+                // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
+                let shift = context == Context::Tree && self.held(Mods::SHIFT);
+                let text = |act: &K| shift && matches!(act, K::EditCopy | K::EditCut);
                 match global.filter(window) {
                     Some(act) => Reading::Window(act),
-                    None => reading(own()),
+                    None => reading(own().filter(|act| !text(act))),
                 }
             }
             Context::Question if ctrl => Reading::Past,
@@ -207,7 +210,10 @@ impl Table<'_> {
     /// Нажатие над текстом под экраном, который держит клавиши.
     fn under(&self, context: Context, reading: &Reading, (text, silent): (Text, &[K])) -> Next {
         let opening = context == Context::Opening;
-        if *reading != Reading::Nothing && !opening {
+        // Правка, которой список на месте дерева не берёт, - о тексте под ним.
+        let edit = |act: &K| EDITS.contains(act) || *act == K::EditCopy;
+        let passed = matches!(reading, Reading::Own(act) if context == Context::Tree && edit(act));
+        if *reading != Reading::Nothing && !opening && !passed {
             return Next::Stop;
         }
         let (ctrl, shift) = (self.held(Mods::CTRL), self.held(Mods::SHIFT));
@@ -339,6 +345,7 @@ impl Exec {
         }
         let (source, leaf) = (Source::Keyboard, self.leaf());
         let (mut step, mut passed, mut stopped) = (None, Vec::new(), false);
+        let mut once = ONCE;
         for (area, view) in links {
             let Some(keys) = view.keys else {
                 continue;
@@ -348,6 +355,9 @@ impl Exec {
             let text = typed(press, keys.context);
             step = match (&reading, text) {
                 (Reading::Own(act) | Reading::Window(act), _) if view.acts.contains(act) => {
+                    if view.once.contains(act) {
+                        once = view.once;
+                    }
                     Some((Some(*act), to(Input::Act(*act, source))))
                 }
                 (Reading::Window(act), _) => {
@@ -390,7 +400,7 @@ impl Exec {
 
             Some((Some(act), Step::Act(Act::Key(act), source, leaf.clone())))
         };
-        let silent = |act| press.repeat && ONCE.contains(&act) || strays(act, press.mods);
+        let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
         let done = (step.or_else(last)).filter(|(act, _)| !act.is_some_and(silent));
         let act = done.as_ref().and_then(|(act, _)| *act);
         if let Some((_, step)) = done {

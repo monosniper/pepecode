@@ -47,6 +47,7 @@ use crate::{
         Popup,
         msg::{Anchor, Ask, Item, Listing, Picked},
     },
+    search::view::searching,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
@@ -300,7 +301,11 @@ impl Panes {
         step(sides);
         let now = sides.active();
         if let Some((path, cursor)) = here.filter(|(path, _)| Some(path) != now) {
-            cx.emit(PanesEvent::Left((path, cursor)));
+            let searching = searching(&cx.seen());
+            cx.emit(PanesEvent::Left {
+                from: (path, cursor),
+                searching,
+            });
             cx.to(PanesMsg::Reveal);
         }
     }
@@ -525,16 +530,11 @@ impl Panes {
     }
 }
 
-/// Клавиши - у редактора или у строки ввода над ним, а не у панели рядом.
+/// Клавиши - у редактора или у строки ввода, взявшей их у него, а не у панели рядом.
 fn focused(seen: &Seen) -> bool {
-    let top = seen.see::<Stack>(&()).map(|stack| &stack.top);
-    let line = |area: &AreaRef| {
-        let view = seen.see::<Area>(area);
+    let stack = seen.see::<Stack>(&());
 
-        view.is_some_and(|view| matches!(view.kind, AreaKind::Line { .. }))
-    };
-
-    top.is_none_or(|top| *top == EDITOR || line(top))
+    stack.is_none_or(|stack| *stack.ground() == EDITOR)
 }
 
 impl Component for Panes {

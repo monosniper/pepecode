@@ -21,7 +21,7 @@ pub(crate) mod kit;
 pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
-mod search;
+pub(crate) mod search;
 mod vcs;
 mod viewers;
 
@@ -105,7 +105,7 @@ const LINE_HEIGHT: f32 = 20.0;
 /// статуса (`size-statusbar`), ряд вкладок и подвал панели (`size-head`).
 const ROW: f32 = 24.0;
 pub const STATUS: f32 = 24.0;
-const HEAD: f32 = 36.0;
+pub(crate) const HEAD: f32 = 36.0;
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
 /// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
@@ -243,8 +243,8 @@ const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}
 
 pub const CURSOR_WIDTH: f32 = 2.0;
 /// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
-const INLINE: f32 = 20.0;
-const FIELD_PAD: f32 = 6.0;
+pub(crate) const INLINE: f32 = 20.0;
+pub(crate) const FIELD_PAD: f32 = 6.0;
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
 /// Меньше стольких символов места - подпись строки не рисуется.

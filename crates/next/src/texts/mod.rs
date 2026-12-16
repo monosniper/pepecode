@@ -54,7 +54,7 @@ use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
-use view::{Caret, Journal, Text, Viewport, decor};
+use view::{Caret, Journal, Text, Viewport, decor, peeked};
 
 use crate::widget::zoom::Zoom;
 
@@ -80,6 +80,8 @@ pub struct Texts {
     pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
+    /// Клавиши у соседа редактора: курсора в тексте нет.
+    away: bool,
 }
 
 /// Слой клавиш, пока файл открывается.
@@ -135,7 +137,7 @@ impl View<Place> for Waits {
 }
 
 /// Место текста, в котором рисуется курсор: предпросмотр поверх вкладок, если клавиши в нём, без
-/// предпросмотра - вкладка активной панели.
+/// предпросмотра - вкладка активной панели; под затемнением его нет.
 #[derive(PartialEq)]
 struct Typed<'a> {
     path: &'a PathBuf,
@@ -143,25 +145,29 @@ struct Typed<'a> {
 }
 
 fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
-    let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
-    let peeked = seen
-        .ids::<Place>()
-        .filter(over)
-        .find_map(|id| match &id.area {
-            AreaRef {
-                part: Part::Texts,
-                area: AreaId::Text(path),
-            } => Some((path, &id.area)),
-            _ => None,
-        });
-    if let Some((path, area)) = peeked {
-        let typed = seen.see::<Stack>(&())?.focus == *area;
+    if let Some(path) = peeked(seen) {
+        let typed = seen.see::<Stack>(&())?.focus == text_area(path.clone());
 
         return typed.then_some(Typed { path, over: true });
+    }
+    let veils = |area: &AreaRef| {
+        let view = seen.see::<Area>(area);
+
+        view.is_some_and(|view| view.kind == AreaKind::Veil)
+    };
+    if seen.see::<Stack>(&())?.order.iter().any(veils) {
+        return None;
     }
     let path = seen.see::<Shown>(&())?.active()?;
 
     Some(Typed { path, over: false })
+}
+
+/// Рисуется ли курсор в тексте `typed`: клавиши у него или у строки ввода, взявшей их у редактора.
+fn written(typed: &Typed, seen: &Seen) -> bool {
+    let stack = seen.see::<Stack>(&());
+
+    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
 }
 
 /// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
@@ -242,8 +248,11 @@ impl Texts {
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
-            let path = path.clone();
-            cx.emit(TextsEvent::Ran { path, did });
+            // Предпросмотр ставит место сам: команды пользователя не было.
+            if !matches!(follow, Follow::Third) {
+                let path = path.clone();
+                cx.emit(TextsEvent::Ran { path, did });
+            }
         }
     }
 
@@ -294,10 +303,25 @@ impl Texts {
         Some((path.clone(), self.open.get(path)?.editor().cursor()))
     }
 
-    /// Переход к файлу `path`, а с `at` - к месту в нём.
-    fn jump(&mut self, path: &PathBuf, aim: Option<Aim>, cause: Cause, cx: &mut Cx<Self>) {
+    /// Переход к файлу `path`, а с `aim` - к месту в нём; предпросмотр (`peek`) ставит его в
+    /// треть области.
+    fn jump(
+        &mut self,
+        path: &PathBuf,
+        (aim, peek): (Option<Aim>, bool),
+        cause: Cause,
+        cx: &mut Cx<Self>,
+    ) {
         let from = self.here(cx);
-        let to = aim.and_then(|aim| self.aim(path, aim, cx));
+        let to = aim.and_then(|aim| {
+            let center = aim.center;
+            let follow = match peek {
+                true => Follow::Third,
+                false => Follow::Land { center },
+            };
+
+            self.aim(path, aim, follow, cx)
+        });
         cx.emit(TextsEvent::Jumped {
             path: path.clone(),
             from,
@@ -307,7 +331,13 @@ impl Texts {
     }
 
     /// Курсор - на место `aim`; место в самом тексте - итогом.
-    fn aim(&mut self, path: &PathBuf, aim: Aim, cx: &mut Cx<Self>) -> Option<Cursor> {
+    fn aim(
+        &mut self,
+        path: &PathBuf,
+        aim: Aim,
+        follow: Follow,
+        cx: &mut Cx<Self>,
+    ) -> Option<Cursor> {
         let buffer = self.open.get(path)?.editor().buffer();
         let within = |at: Cursor| match aim.utf16 {
             true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
@@ -315,13 +345,16 @@ impl Texts {
         };
         let (cursor, end) = (within(aim.at), aim.end.map(within));
         let place = |cursor, select| Command::Place { cursor, select };
-        let land = Follow::Land { center: aim.center };
         match end {
             Some(end) => {
-                self.run(path, place(cursor, false), Follow::Stay, cx);
-                self.run(path, place(end, true), land, cx);
+                let start = match follow {
+                    Follow::Third => follow,
+                    _ => Follow::Stay,
+                };
+                self.run(path, place(cursor, false), start, cx);
+                self.run(path, place(end, true), follow, cx);
             }
-            None => self.run(path, place(cursor, false), land, cx),
+            None => self.run(path, place(cursor, false), follow, cx),
         }
 
         Some(cursor)
@@ -361,10 +394,13 @@ impl Texts {
         }
     }
 
-    /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ничего не меняет.
+    /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ставит его на место и
+    /// вкладок не меняет, читаемого не ради него - не трогает.
     fn read(&mut self, path: PathBuf, at: Option<Aim>, how: How, cx: &mut Cx<Self>) {
-        let known = self.open.get(&path).is_some() || self.opening.contains_key(&path);
-        if known && how.peek {
+        if how.peek && self.open.get(&path).is_some() {
+            return self.jump(&path, (at, true), Cause::Quiet, cx);
+        }
+        if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
             return;
         }
         if self.open.get(&path).is_some() {
@@ -427,7 +463,7 @@ impl Texts {
         } = how;
         // Предпросмотр клавиш не уводит.
         let cause = if peek { Cause::Quiet } else { cause };
-        self.jump(&path, at, cause, cx);
+        self.jump(&path, (at, peek), cause, cx);
         cx.to(PanesMsg::Put { path, aside, show });
     }
 
@@ -445,10 +481,14 @@ impl Texts {
         }
     }
 
-    /// Файл или папка `old` переехали в `new`.
+    /// Файл или папка `old` переехали в `new`. Текст с правками, который уже открыт под новым
+    /// путём, не замещается: оба остаются, и о перемене на диске каждого спросит `Disk`.
     fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved(path, old, new)?));
-        for (from, to) in self.open.iter().filter_map(moves).collect::<Vec<_>>() {
+        let kept = |to: &PathBuf| self.open.get(to).is_some_and(|it| it.editor().is_dirty());
+        let moves = self.open.iter().filter_map(moves);
+        let moves = moves.filter(|(_, to)| !kept(to));
+        for (from, to) in moves.collect::<Vec<_>>() {
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
             }
@@ -514,6 +554,7 @@ impl Component for Texts {
         Family::Viewport,
         Family::Shown,
         Family::Window,
+        Family::Stack,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -553,7 +594,9 @@ impl Component for Texts {
                     open.synced(Command::Saved(state), stamp, cx.now);
                 }
             }
-            TextsMsg::Go { path, at, cause } => self.jump(&path, Some(at), cause, cx),
+            TextsMsg::Go { path, at, cause } => {
+                self.jump(&path, (Some(at), false), cause, cx);
+            }
             TextsMsg::Edit {
                 path,
                 revision,
@@ -607,6 +650,13 @@ impl Component for Texts {
                 }
             }
             KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
+            KeyRef::Stack(()) => {
+                let stack = cx.see::<Stack>(&());
+                let away = stack.is_some_and(|stack| *stack.ground() != EDITOR);
+                if std::mem::replace(&mut self.away, away) && !away {
+                    self.blinks = Some(cx.now);
+                }
+            }
             KeyRef::Place(PlaceId {
                 area:
                     AreaRef {
@@ -748,7 +798,9 @@ impl Component for Texts {
             let pane = Pane {
                 sheet: open.sheet(rect, now, seen),
                 decor: &decor(path, seen),
-                caret: typed && self.blink(open, now, seen).is_none_or(|blink| blink.0),
+                caret: typed
+                    && written(&here, seen)
+                    && self.blink(open, now, seen).is_none_or(|blink| blink.0),
                 bar: (typed && !here.over).then(|| open.bar(now)),
                 hot: seen.hot(&area).filter(|_| typed),
             };
@@ -763,7 +815,8 @@ impl Component for Texts {
             true => (Frames::Until, at, SCROLL_DEADLINE),
             false => (Frames::Once, at, SCROLL_DEADLINE),
         });
-        let typed = typed(seen).and_then(|typed| self.open.get(typed.path));
+        let typed = typed(seen).filter(|typed| written(typed, seen));
+        let typed = typed.and_then(|typed| self.open.get(typed.path));
         let blink = typed.and_then(|open| self.blink(open, now, seen));
         let blink = blink.map(|(_, at)| (Frames::Once, at, BLINK_DEADLINE));
         let (frames, at, why) =

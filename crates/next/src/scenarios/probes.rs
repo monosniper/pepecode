@@ -13,11 +13,12 @@ use crate::{
         input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
         view::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
-            PlaceId, PlaceView, Point, Rect, Sign,
+            PlaceId, PlaceView, Point, Project, Rect, Sign,
         },
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
     file_ops::msg::FileOpsEvent,
+    files::view::{Listing, ListingView},
     need::{Need, msg as need},
     parse::{
         Parse,
@@ -32,9 +33,10 @@ use crate::{
         msg::{Kind, Question, Told},
     },
     texts::{
-        msg::{Did, TextsEvent, TextsMsg},
+        msg::{Did, How, TextsEvent, TextsMsg},
         view::{Decor, Text},
     },
+    widget::list::{List, Rows},
     world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
 };
 
@@ -216,6 +218,8 @@ pub enum WitnessMsg {
     },
     Recalled(Answer<ServerReply>),
     CancelRecall,
+    /// Список файлов на месте дерева; стрелки ходят по нему, Enter открывает, Esc закрывает.
+    Hits(Vec<String>),
 }
 
 /// Место вопроса о файле.
@@ -237,12 +241,13 @@ pub struct Witness {
     note: Tracked<NoteView>,
     has: Tracked<Watched>,
     tree: Tracked<Tree>,
-    list: Tracked<Listing>,
+    list: Tracked<Completion>,
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
     paints: Tracked<Paints>,
     busy: Tracked<Busy>,
+    hits: Tracked<Hits>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
@@ -284,7 +289,7 @@ const RECALL: Slot = Slot::new("помнит");
 
 struct Watched;
 struct Tree;
-struct Listing {
+struct Completion {
     strokes: bool,
 }
 
@@ -297,6 +302,9 @@ struct Drawer;
 struct Screen;
 struct Paints(TextDecorations);
 struct Busy(ActivityView);
+
+/// Строки списка и выбранная.
+struct Hits(Vec<String>, List);
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
@@ -329,7 +337,7 @@ feeds! { Witness {
         Area(TREE),
         Place(PlaceId { area: TREE, by: TREE }),
     }
-    list: Listing[id: ()] => {
+    list: Completion[id: ()] => {
         Area(LIST),
         Place(PlaceId { area: LIST, by: LIST }),
     }
@@ -346,6 +354,10 @@ feeds! { Witness {
         Place(PlaceId { area: SCREEN, by: SCREEN }),
     }
     busy: Busy[id: ()] => { Activity(Part::Witness) }
+    hits: Hits[id: ()] => {
+        Listing(Part::Witness),
+        Area(AreaRef { part: Part::Witness, area: AreaId::Listing }),
+    }
     paints: Paints[path: PathBuf] => { Decor((Part::Witness, path)) }
 } }
 
@@ -361,7 +373,7 @@ impl View<Has> for Watched {
     }
 }
 
-impl View<Area> for Listing {
+impl View<Area> for Completion {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         let (dismiss, passes) = (true, true);
 
@@ -378,7 +390,7 @@ impl View<Area> for Listing {
     }
 }
 
-impl View<Place> for Listing {
+impl View<Place> for Completion {
     fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
         Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
@@ -416,6 +428,64 @@ impl View<Area> for Screen {
 impl View<Place> for Screen {
     fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
         Rect::new(700.0, 200.0, 100.0, 100.0).into()
+    }
+}
+
+impl View<Listing> for Hits {
+    fn view(&self, (): &(), _: &mut Reader) -> ListingView {
+        ListingView {
+            label: Label::List,
+            count: self.0.len(),
+        }
+    }
+}
+
+impl View<Area> for Hits {
+    fn view(&self, (): &(), seen: &mut Reader) -> AreaView {
+        AreaView {
+            acts: &[
+                K::ListUp,
+                K::ListDown,
+                K::ListPageUp,
+                K::ListPageDown,
+                K::ListFirst,
+                K::ListLast,
+                K::ListAccept,
+                K::ListOpenAside,
+                K::CommonCancel,
+            ],
+            ..View::<Area>::view(&Tree, &(), seen)
+        }
+    }
+}
+
+impl Witness {
+    fn hit(&mut self, act: K, cx: &mut Cx<Self>) {
+        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let Some(Hits(rows, list)) = self.hits.get_mut(&(), cx) else {
+            return;
+        };
+        match act {
+            K::CommonCancel => _ = self.hits.remove(&(), cx),
+            K::ListAccept | K::ListOpenAside => {
+                let (path, at) = (root.join(&rows[list.picked()]), None);
+                let how = How {
+                    show: true,
+                    aside: act == K::ListOpenAside,
+                    ..How::default()
+                };
+                cx.to(TextsMsg::Open { path, at, how });
+            }
+            _ => {
+                let shape = Rows::Cut {
+                    count: rows.len(),
+                    page: 9.5,
+                };
+                if let Some(row) = list.step(act, shape, true, |_| false) {
+                    list.choose(row, shape, cx.now);
+                }
+            }
+        }
     }
 }
 
@@ -525,7 +595,7 @@ impl Component for Witness {
             }
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
-            WitnessMsg::List { strokes } => _ = self.list.insert((), Listing { strokes }, cx),
+            WitnessMsg::List { strokes } => _ = self.list.insert((), Completion { strokes }, cx),
             WitnessMsg::Outdate(path) => cx.outdate(Lane::Highlight, Touch::File(path)),
             WitnessMsg::Keep => {
                 let work = Query::new(Lane::Reads, |_| ()).keep();
@@ -607,6 +677,7 @@ impl Component for Witness {
                 }
             }
             WitnessMsg::CancelRecall => cx.cancel(RECALL),
+            WitnessMsg::Hits(rows) => _ = self.hits.insert((), Hits(rows, List::default()), cx),
         }
     }
 
@@ -677,6 +748,9 @@ impl Component for Witness {
         ) = (area, &input)
         {
             cx.grab(Grab::Carry);
+        }
+        if let (AreaId::Listing, Input::Act(act, _)) = (area, &input) {
+            self.hit(*act, cx);
         }
         if let (AreaId::Prompt, Input::Close | Input::Act(K::CommonCancel, _)) = (area, input) {
             self.line.remove(&(), cx);

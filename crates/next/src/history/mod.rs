@@ -9,13 +9,10 @@ use pepe_core::Cursor;
 use pepe_lib::infra::util::moved;
 
 use crate::{
-    exec::{
-        Component, Cx, Event, Family, KeyRef, Part, Seen, feeds,
-        view::{AreaId, AreaRef, Project, Stack},
-    },
+    exec::{Component, Cx, Event, Family, KeyRef, Part, Seen, feeds, view::Project},
     file_ops::msg::FileOpsEvent,
     panes::{msg::PanesEvent, view::Shown},
-    search::view::{Kind, PREVIEW, Prompt},
+    search::view::searching,
     texts::{
         msg::{Cause, How, TextsEvent, TextsMsg},
         view::Caret,
@@ -38,20 +35,6 @@ pub struct History {
 }
 
 feeds! { History {} }
-
-/// Ищут ли в тексте: открыта строка поиска в файле или предпросмотр найденного.
-fn searching(seen: &Seen) -> bool {
-    let open = |area: &AreaRef| {
-        let stack = seen.see::<Stack>(&());
-
-        stack.is_some_and(|stack| stack.order.contains(area))
-    };
-    let find = seen
-        .see::<Prompt>(&())
-        .is_some_and(|line| line.kind == Kind::Find);
-
-    find && open(&AreaRef::new(Part::Search, AreaId::Prompt)) || open(&PREVIEW)
-}
 
 impl History {
     /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
@@ -135,7 +118,13 @@ impl Component for History {
                 cause,
                 ..
             }) => self.left(from, *cause, &cx.seen()),
-            Event::Panes(PanesEvent::Left(from)) => self.left(from, Cause::Jump, &cx.seen()),
+            Event::Panes(PanesEvent::Left { from, searching }) => {
+                let cause = match searching {
+                    true => Cause::Quiet,
+                    false => Cause::Jump,
+                };
+                self.left(from, cause, &cx.seen());
+            }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new),
             _ => {}
         }

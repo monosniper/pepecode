@@ -110,7 +110,7 @@ fn sign_of_the_former_project_goes_out() {
         let root = h.path("другой");
         fs::create_dir_all(&root).unwrap();
         h.exec.project(root);
-        assert_eq!(signs(h), []);
+        assert_eq!(signs(h), [Sign::Listing], "каталог нового");
         h.settle();
         assert_eq!(h.text("a.txt"), "<закрыт>");
     });
@@ -585,6 +585,7 @@ fn line_counts_carets_and_the_selected() {
         h.key("Alt+j");
         assert_eq!(shown(h)[1], "выделено: 3");
         h.key("Ctrl+F");
+        h.work();
         assert_eq!(shown(h)[1], "UTF-8", "при строке ввода - нет");
         h.key("Esc");
         assert_eq!(shown(h)[1], "выделено: 3");
@@ -680,7 +681,12 @@ fn line_is_drawn_as_before() {
 fn every_sign_is_lit_or_awaited() {
     let lit = [
         Sign::Opening,
+        Sign::Listing,
+        Sign::Moving,
+        Sign::Copying,
         Sign::Saving,
+        Sign::Searching,
+        Sign::Replacing,
         Sign::Defining,
         Sign::Providing,
         Sign::Indexing,

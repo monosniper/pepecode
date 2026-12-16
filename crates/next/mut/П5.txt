@@ -39,9 +39,9 @@
 
 # 5.09 пула нет
 @ exec/work.rs
--Lane::Reads | Lane::Highlight => 4,
-+Lane::Reads => 4,
-+Lane::Highlight => 100,
+-            Lane::Reads | Lane::Highlight => 4,
++            Lane::Reads => 4,
++            Lane::Highlight => 100,
 
 # 5.11 поставленные грамматики не готовятся заново
 @ parse/mod.rs

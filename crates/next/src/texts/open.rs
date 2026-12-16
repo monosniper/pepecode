@@ -118,6 +118,8 @@ pub(super) enum Follow {
     Reveal,
     /// Место перехода: ряд курсора в середине, без `center` - только виден с запасом.
     Land { center: bool },
+    /// Начало выделенного - в трети области, колонки - с первой.
+    Third,
     /// Проезжает столько рядов вместе с курсором.
     Page(f64),
 }
@@ -282,7 +284,9 @@ impl Open {
     pub(super) fn follow(&mut self, follow: Follow, room: Option<Room>, now: Instant) {
         match (follow, room) {
             (Follow::Stay, _) => {}
-            (Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
+            (Follow::Reveal | Follow::Land { .. } | Follow::Third, None) => {
+                self.unseen = Some(follow)
+            }
             (Follow::Page(_), None) => {}
             (Follow::Reveal, Some(room)) => self.reveal(room, now),
             (Follow::Land { center }, Some(Room { columns, page, .. })) => {
@@ -290,6 +294,12 @@ impl Open {
                 let rows = (self.down).land((row, center), page, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
                 self.shift((cells, rows));
+            }
+            (Follow::Third, Some(Room { page, .. })) => {
+                let caret = self.editor.cursor();
+                let start = self.editor.selection().map_or(caret, |(start, _)| start);
+                let row = self.editor.row_at(start) as f64 - (page / 3.0).floor();
+                self.shift((-self.editor.left(), row - self.editor.top()));
             }
             (Follow::Page(lines), Some(Room { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor()) as f64;

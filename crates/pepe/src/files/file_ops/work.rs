@@ -1,8 +1,6 @@
 //! Работа `FileOps`: строка имени и окошки по вопросам, потоки работы с диском и их итоги -
 //! запись отмены, дерево, тексты, строка статуса.
 
-use std::fs::{self, OpenOptions};
-use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::app::Answer;
@@ -16,7 +14,6 @@ use crate::chrome::popup::modal::{self, BOTH, GO, REPLACE, SKIP};
 use crate::chrome::popup::msg::{PopupAnswer, PopupMsg};
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::files::file_ops::msg::{FileOpsAnswer, FileOpsMsg};
-use crate::files::file_ops::naming::{name, refusal, stem};
 use crate::files::file_ops::{Asked, FileOps};
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
@@ -25,10 +22,12 @@ use crate::paint::Focus;
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
 use crate::text::{Phrase, Text, t};
-use pepe_lib::files::file_moves::{check, plan, transfer_one};
-use pepe_lib::files::file_undo::{Record, about, mark, run};
+use pepe_lib::files::SystemBin;
+use pepe_lib::files::file_moves::{check, plan};
+use pepe_lib::files::file_ops::{act, create, moved, name, renamed, stem, transferred_what, trash};
+use pepe_lib::files::file_undo::{Record, run};
 use pepe_lib::files::{
-    file_moves::{CollisionPolicy, Job, Transfer},
+    file_moves::{CollisionPolicy, Transfer},
     file_undo::{FileOpResult, Step, UndoOutcome},
 };
 use pepe_ui::keys::Act;
@@ -169,7 +168,7 @@ impl FileOps {
             failed: Some(NOTICE.into()),
         };
         let lost = FileOpsMsg::Done(Ok(FileOpResult::Undone(lost)));
-        let job = move || FileOpsMsg::Done(Ok(FileOpResult::Undone(run(record, back))));
+        let job = move || FileOpsMsg::Done(Ok(FileOpResult::Undone(run(record, back, &SystemBin))));
         fx.background(UNDO_THREAD, job, lost);
     }
 
@@ -241,7 +240,11 @@ impl FileOps {
         };
         if !rename {
             let (path, dir) = (self.target.join(name), self.folder || text.ends_with('/'));
-            return fx.background(CREATE_THREAD, move || create(path, dir), lost());
+            return fx.background(
+                CREATE_THREAD,
+                move || FileOpsMsg::Done(create(path, dir)),
+                lost(),
+            );
         }
         let (old, new) = (self.target.clone(), self.target.with_file_name(name));
         if new == old {
@@ -262,7 +265,8 @@ impl FileOps {
         };
         match asked {
             Asked::Trash(path) if button == GO => {
-                fx.background(TRASH_THREAD, move || trash(path), lost())
+                let job = move || FileOpsMsg::Done(trash(path, &SystemBin));
+                fx.background(TRASH_THREAD, job, lost())
             }
             Asked::Taken(mut transfer) => {
                 let take = match button {
@@ -299,7 +303,8 @@ impl FileOps {
         self.moving = Some(work);
         let by = fx.by();
         fx.to(BusyMsg::Begin { work, by });
-        fx.background(TRANSFER_THREAD, move || moved(transfer), lost());
+        let job = move || FileOpsMsg::Done(Ok(moved(transfer, &SystemBin)));
+        fx.background(TRANSFER_THREAD, job, lost());
     }
 
     /// Работа с диском кончилась: итог - дереву, текстам и отмене; отказ - под полем имени или в
@@ -495,97 +500,4 @@ impl Component for FileOps {
 /// Отказ упавшего потока.
 fn lost() -> FileOpsMsg {
     FileOpsMsg::Done(Err(NOTICE.into()))
-}
-
-/// Название действия `act` над путём `path` для отмены и строки статуса.
-fn act(act: Text, path: &Path) -> String {
-    Phrase::Act {
-        act,
-        name: &util::name(path),
-    }
-    .to_string()
-}
-
-/// Название переноса, переименования или копирования (`copy`) пар `pairs`.
-fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
-    match (copy, pairs) {
-        (true, _) => about(Text::ActCopying, pairs),
-        (false, [(old, new)]) if old.parent() == new.parent() => about(Text::ActRenaming, pairs),
-        (false, _) => about(Text::ActMoving, pairs),
-    }
-}
-
-/// Создаёт файл или папку (`dir`) `path` с недостающими каталогами над ним; занятое место -
-/// отказ.
-fn create(path: PathBuf, dir: bool) -> FileOpsMsg {
-    let top = (path.ancestors())
-        .take_while(|path| path.symlink_metadata().is_err())
-        .last()
-        .unwrap_or(&path)
-        .to_owned();
-    let made = match dir {
-        // Папка на месте существующей - тоже занятое место.
-        true if path.symlink_metadata().is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
-        true => fs::create_dir_all(&path),
-        false => (path.parent().map_or(Ok(()), fs::create_dir_all))
-            .and_then(|()| OpenOptions::new().write(true).create_new(true).open(&path))
-            .map(|_| ()),
-    };
-    let made = made.map(|()| {
-        let mark = mark(&top);
-        FileOpResult::Created(path.clone(), dir, vec![Step::Trash { path: top, mark }])
-    });
-
-    FileOpsMsg::Done(made.map_err(|error| refusal(&path, &error)))
-}
-
-/// Переименование `old` в `new` - перенос в ту же папку; занятое имя - отказ.
-fn renamed(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
-    if new.symlink_metadata().is_ok() {
-        return Err(refusal(&new, &io::ErrorKind::AlreadyExists.into()));
-    }
-    let jobs = vec![Job {
-        from: old,
-        to: new,
-        take: CollisionPolicy::Free,
-    }];
-
-    Ok(FileOpResult::DestinationsChecked(Transfer {
-        copy: false,
-        jobs,
-    }))
-}
-
-/// Убирает `path` в корзину.
-fn trash(path: PathBuf) -> FileOpsMsg {
-    let trashed = crate::platform::trash(&path).map(|id| {
-        let undo = id.map(|id| Step::Restore {
-            path: path.clone(),
-            id,
-        });
-        FileOpResult::Trashed(path, undo.into_iter().collect())
-    });
-
-    FileOpsMsg::Done(trashed)
-}
-
-/// Переносит или копирует пути `transfer`; шаги отмены - в обратном порядке.
-fn moved(transfer: Transfer) -> FileOpsMsg {
-    let Transfer { copy, jobs } = transfer;
-    let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
-    for job in &jobs {
-        match transfer_one(job, copy, &mut undo) {
-            Ok(Some(to)) => pairs.push((job.from.clone(), to)),
-            Ok(None) => {}
-            Err(error) => failed.push(error),
-        }
-    }
-    undo.reverse();
-
-    FileOpsMsg::Done(Ok(FileOpResult::Transferred {
-        copy,
-        pairs,
-        failed,
-        undo,
-    }))
 }

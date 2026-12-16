@@ -20,10 +20,7 @@ use crate::{
     layout::view::PROMPT,
     panes::view::Shown,
     popup::{msg::Picked, view::Dialog},
-    search::{
-        msg::SearchMsg,
-        view::{PREVIEW, Prompt},
-    },
+    search::view::Prompt,
     servers::{msg::Kind, view::Problems},
     texts::{
         msg::{How, TextsMsg},
@@ -981,12 +978,16 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
         h.key("Ctrl+F");
         assert!(!h.visible(&LINE_AREA));
         assert_eq!(h.focus(), PROMPT);
-        h.exec.send(SearchMsg::Peek(h.path("b.rs")));
+        h.peek("b.rs");
         h.settle();
-        assert!(
-            h.see::<Prompt>(&()).is_none(),
+        assert_eq!(
+            h.prompt().unwrap().kind,
+            crate::search::view::Kind::Grep,
             "окошко поиска - тоже строка"
         );
+        h.exec.send(WitnessMsg::Line);
+        assert!(h.prompt().is_none());
+        assert_eq!(h.text("b.rs"), "<закрыт>");
         h.key("Esc");
         h.settle();
     });
@@ -1337,7 +1338,7 @@ fn rename_is_survived_wherever_panes_or_texts_fall() {
 // Предпросмотр.
 
 fn peek(h: &mut Harness, name: &str) {
-    h.exec.send(SearchMsg::Peek(h.path(name)));
+    h.peek(name);
 }
 
 #[test]
@@ -1409,7 +1410,7 @@ fn text_of_the_preview_stays_when_edited_or_chosen() {
             let reads = h.reads();
             keep(h);
             h.settle();
-            assert!(!h.visible(&PREVIEW), "{case}");
+            assert!(!h.visible(&PROMPT), "{case}");
             assert_eq!(h.text("b.rs"), "beta\n", "{case}");
             if case == 1 {
                 assert_eq!(h.reads(), reads, "открытый не перечитан");

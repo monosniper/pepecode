@@ -226,8 +226,8 @@
 
 # 1.43 слежка не меняется с корнем
 @ disk/mod.rs
--                if self.watch.as_ref().map(|(root, _)| root) != root {
-+                if self.watch.is_none() {
+-            KeyRef::Project(()) | KeyRef::Folders(()) => self.listen(cx),
++            KeyRef::Project(()) if self.watch.is_empty() => self.listen(cx),
 
 # 1.44 сверка не сравнивается с нынешней отметкой
 @ disk/mod.rs
@@ -324,13 +324,12 @@
 +let _ = (area, source);
 
 # 1.66 переключатель действует и для клавиши Ctrl+F
-@ search/mod.rs
--        if self.line.get(&()).is_none_or(|line| line.kind != kind) {
-+        if self.line.get(&()).is_some() {
-+            self.line.remove(&(), cx);
-+            return;
+@ search/find.rs
+-        let (text, with, stepped) = open.unwrap_or_default();
++        if open.is_some() {
++            return self.close(cx);
 +        }
-+        {
++        let (text, with, stepped) = open.unwrap_or_default();
 
 # 1.67 вид места текста у Viewport от одной вкладки
 @ texts/mod.rs
@@ -361,7 +360,7 @@
 
 # 1.71 одинаковый ответ не помнится: сохранённого нет
 @ exec/work.rs
--                    memory.cache.put(key, fresh.clone());
+-                    memory.cache.put(key, fresh.clone(), V::LIMIT);
 +                    let _ = (memory, key);
 
 # 1.72 отмена места не снимает работу
@@ -389,6 +388,7 @@
 @ disk/mod.rs
 -            cx.emit(DiskEvent::Changed {
 -                paths: Vec::new(),
+-                moved: Vec::new(),
 -                all: true,
 -            });
 +
@@ -459,7 +459,7 @@
 # 2.16 клавиши после закрытия меню идут в уехавшую область
 @ exec/input/pointer.rs
  // Закрытое могло сдвинуть области: под точкой - нынешняя.
--let Some((area, _)) = self.hit(at) else {
+-let Some((area, under)) = self.hit(at, pressed) else {
 -return;
 -};
 
@@ -540,10 +540,8 @@
 
 # 3.12 отметка временного ставится и открытому
 @ texts/mod.rs
--if known && how.peek {
--return;
--}
-+let _ = known;
+-        if how.peek && self.open.get(&path).is_some() {
++        if how.peek && self.open.get(&path).is_some_and(|it| it.temporary) {
 @ texts/mod.rs
 -open.temporary &= how.peek;
 +open.temporary = how.peek;
@@ -555,20 +553,15 @@
 
 # 3.14 предпросмотр отменяет обычное открытие читаемого
 @ texts/mod.rs
--let known = self.open.get(&path).is_some() || self.opening.contains_key(&path);
-+let known = self.open.get(&path).is_some();
+-        if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
++        if how.peek && self.opening.get(&path).is_some_and(|it| it.how.aside) {
 
 # 3.15 сжатое до точки место предпросмотра - не место предпросмотра
-@ search/mod.rs
--let over = true;
- let Some((_, place)) = seen.place(&PREVIEW) else {
-+let over = false;
- let rect = Rect::default();
-@ search/mod.rs
--over,
--..Rect::new(x, y + head, width, height - head).into()
-+over: true,
-+..Rect::new(x, y + head, width, height - head).into()
+@ search/grep.rs
+-            over: true,
+-            ..rect.unwrap_or_default().into()
++            over: rect.is_some_and(|rect| !rect.is_empty()),
++            ..rect.unwrap_or_default().into()
 
 # 3.16 правила одной строки ввода нет
 @ exec/publish.rs
@@ -799,17 +792,11 @@
 +if false {
 
 # 3.58 предпросмотр закрыт раньше, чем файл выбран
-@ search/mod.rs
--open(window.path.clone(), cx);
--cx.to(SearchMsg::Leave);
-+let path = window.path.clone();
-+cx.to(SearchMsg::Leave);
-+open(path, cx);
-
-# 3.59 вместо предпросмотра закрывается строка
-@ search/mod.rs
--Input::Act(K::CommonCancel, _) | Input::Close if *area == AreaId::Preview => {
-+Input::Act(K::CommonCancel, _) if *area == AreaId::Preview => {
+@ search/grep.rs
+-        cx.to(TextsMsg::Open { path, at, how });
+-        cx.to(SearchMsg::Cancel);
++        cx.to(SearchMsg::Cancel);
++        cx.to(TextsMsg::Open { path, at, how });
 
 # 3.60 переименованный пишется под прежним именем
 @ texts/mod.rs
@@ -839,8 +826,8 @@
 
 # 3.65 курсор открытого файла не ставится на место
 @ texts/mod.rs
--let to = aim.and_then(|aim| self.aim(path, aim, cx));
-+let to = aim.filter(|_| false).and_then(|aim| self.aim(path, aim, cx));
+-        let to = aim.and_then(|aim| {
++        let to = aim.filter(|_| peek).and_then(|aim| {
 
 # 3.66 просьба записать ещё раз снята до того, как следующая запись видна
 @ texts/mod.rs

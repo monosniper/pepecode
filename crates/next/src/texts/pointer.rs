@@ -15,10 +15,10 @@ use pepe_ui::draw::{
 use super::{
     Texts,
     grid::Sheet,
-    msg::TextsMsg,
+    msg::{Cause, How, TextsMsg},
     open::{Follow, Open},
     typed,
-    view::{Row, decor},
+    view::{Row, decor, peeked},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -248,6 +248,16 @@ impl Texts {
                     cx.grab(Grab::Hold);
                 }
                 self.run(path, command, Follow::Stay, cx);
+                // Переход из предпросмотра: его файл открыт насовсем.
+                if jump && peeked(&cx.seen()) == Some(path) {
+                    let how = How {
+                        show: true,
+                        cause: Cause::Chosen,
+                        ..How::default()
+                    };
+                    let (path, at) = (path.clone(), Some((line, cursor.column).into()));
+                    cx.to(TextsMsg::Open { path, at, how });
+                }
             }
             2 => {
                 let word = Command::SelectWord(sheet.letter(at, place));

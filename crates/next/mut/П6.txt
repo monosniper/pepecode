@@ -181,8 +181,8 @@
 
 # 6.31 окошко рисуется под заголовком окна
 @ exec/stack.rs
--        FRAME => COVER,
-+        FRAME => FRAME,
+-            COVER | FRAME => LINE,
++            COVER => LINE,
 
 # 6.32 меню у края окна едет за своим местом за край
 @ exec/view.rs
@@ -247,12 +247,13 @@
 
 # 6.44 строка поиска: протяжка не выделяет
 @ search/mod.rs
--            Input::Drag { at, .. } => self.point(at, cx, Field::pull),
+-            } => self.aim_field((id, at), cx, Field::pull),
++            } => _ = (id, at),
 
 # 6.45 строка поиска: нажатия подряд в разных местах - одно место
-@ search/mod.rs
--            spot: (0, sign),
-+            spot: (0, sign * 0),
+@ search/paint.rs
+-                (1 + id, self.sign(id, at, seen))
++                (1 + id, self.sign(id, at, seen) * 0)
 
 # 6.46 шапка отвечает на второй щелчок по кнопке рядом
 @ popup/mod.rs
@@ -279,4 +280,3 @@
 @ status/mod.rs
 +Event::Exec(ExecEvent::Acted(crate::exec::Action::Press)) => self.hush(cx),
  Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
-

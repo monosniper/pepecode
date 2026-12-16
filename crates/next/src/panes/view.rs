@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pepe_ui::paint::Island;
 
 use crate::exec::{
-    Key, One, Part,
+    Key, One, Part, Seen,
     view::{AreaId, AreaRef, Rect},
 };
 
@@ -70,6 +70,15 @@ impl IslandsView {
 }
 
 pub struct Islands;
+
+/// Место текста активной панели.
+pub fn pane(seen: &Seen) -> pepe_ui::draw::Area {
+    let right = seen.see::<Shown>(&()).is_some_and(|shown| shown.right);
+    let islands = seen.see::<Islands>(&());
+    let island = islands.and_then(|it| it.0[usize::from(right)]);
+
+    island.map_or(Default::default(), |island| island.text)
+}
 
 impl Key for Islands {
     type Pub = One<super::Panes>;

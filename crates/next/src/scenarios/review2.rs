@@ -386,8 +386,7 @@ fn s21_renamed_file_keeps_its_tab() {
 fn s22_preview_of_the_fallen_search_leaves_no_tab() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec
-            .send(crate::search::msg::SearchMsg::Peek(h.path("b.rs")));
+        h.peek("b.rs");
         h.settle();
         h.panic_at(Part::Search, At::Paint, 0);
         h.resize(700.0, 300.0);

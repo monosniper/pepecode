@@ -6,120 +6,26 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::Cursor;
-
 use crate::app::ask::Ticket;
 use crate::app::{Answer, Cx, Fx};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
 use crate::files::disk::msg::DiskEventBatch;
-use crate::infra::process::LOCAL;
 use crate::search::Search;
 use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{Hit, PromptAnswer, PromptKind, PromptMsg, RowTarget};
 use crate::text::Phrase;
 use pepe_lib::search::{
-    files::{WALKED, walk},
+    files::{FILES, WALKED, by_tail, listed, split_place},
     fuzzy,
 };
-use pepe_lib::vcs::git;
 
 /// Поток обхода проекта в трассе.
 const INDEX_THREAD: &str = "индекс файлов";
 /// Поток ранжирования файлов в трассе.
 const RANK_THREAD: &str = "ранжирование";
-
-/// Наибольшее число файлов в списке быстрого открытия.
-pub(crate) const FILES: usize = 200;
-/// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
-/// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
-/// короче и раньше по алфавиту; не больше `FILES`.
-fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
-    let typed: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
-    let tail = |file: &String| {
-        let parts = file.split('/').rev().zip(typed.iter().rev());
-        parts.take_while(|(part, typed)| part == *typed).count()
-    };
-    let mut found: Vec<_> = (names.iter())
-        .map(|file| (tail(file), file))
-        .filter(|(tail, _)| *tail > 0)
-        .collect();
-    found.sort_by(|a, b| {
-        (b.0.cmp(&a.0))
-            .then_with(|| a.1.len().cmp(&b.1.len()))
-            .then_with(|| a.1.cmp(b.1))
-    });
-    found.truncate(FILES);
-
-    found.into_iter().map(|(_, file)| file).collect()
-}
-
-/// Набранное в поиске файла без хвоста места (`путь:строка`, `путь:строка:колонка`,
-/// `путь(строка)`, `путь#Lстрока`; строка и колонка с единицы) и место с нуля. Путь внутри
-/// проекта `root` и путь от его корня с `/` в начале - от корня.
-fn split_place<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<Cursor>) {
-    let typed = typed.trim();
-    let number = |text: &str| {
-        let digits = text.bytes().all(|byte| byte.is_ascii_digit());
-        digits
-            .then(|| text.parse::<usize>().ok())?
-            .map(|n| n.saturating_sub(1))
-    };
-    let tail = |rest: &'a str, line: Option<usize>, column| Some((rest, line?, column));
-    let split = typed
-        .strip_suffix(')')
-        .and_then(|head| head.rsplit_once('('))
-        .and_then(|(rest, line)| tail(rest, number(line), 0))
-        .or_else(|| {
-            let (rest, line) = typed.rsplit_once("#L")?;
-            tail(rest, number(line), 0)
-        })
-        .or_else(|| {
-            let (rest, last) = typed.rsplit_once(':')?;
-            match rest
-                .rsplit_once(':')
-                .map(|(path, line)| (path, number(line)))
-            {
-                Some((path, Some(line))) => tail(path, Some(line), number(last)?),
-                _ => tail(rest, number(last), 0),
-            }
-        });
-    let (path, place) = match split {
-        Some((path, line, column)) => (path, Some(Cursor { line, column })),
-        None => (typed, None),
-    };
-    let inside = (root.to_str())
-        .and_then(|root| path.strip_prefix(root.trim_end_matches('/')))
-        .filter(|rest| rest.starts_with('/'));
-    let path = inside.unwrap_or(path).trim_start_matches('/');
-
-    (path, place)
-}
-
-/// Файлы проекта, пути от его корня: по git, если это репозиторий (с учётом `.gitignore`),
-/// иначе обходом каталогов.
-fn files(root: &Path) -> (Vec<PathBuf>, bool) {
-    let listed = ["ls-files", "-co", "--exclude-standard", "-z"];
-    match git::output(root, &listed, LOCAL) {
-        Ok(listed) => {
-            let paths = listed.split(|&byte| byte == 0);
-            let paths = paths.filter(|path| !path.is_empty());
-
-            let paths = paths.map(|path| PathBuf::from(crate::platform::os_str(path)));
-
-            (paths.collect(), false)
-        }
-        _ => {
-            let mut files = Vec::new();
-            walk(root, Path::new(""), &mut files, &|| false);
-            let cut = files.len() >= WALKED;
-
-            (files, cut)
-        }
-    }
-}
 
 /// Строка поиска файла по имени (C17): индекс файлов проекта и ранжирование по набранному -
 /// своими потоками, список - строке по её билету и номеру набора.
@@ -204,7 +110,7 @@ impl Search {
             cut: false,
         };
         let job = move || {
-            let (files, cut) = files(&root);
+            let (files, cut) = listed(&root, &|| false);
             let files = (files.into_iter())
                 .map(|file| file.to_string_lossy().into_owned())
                 .collect();
@@ -309,12 +215,13 @@ impl Search {
 
 #[cfg(test)]
 mod tests {
+    use pepe_core::Cursor;
+
     use super::*;
     use crate::app::harness::{Harness, Part, Scene, scenario};
     use crate::chat::msg::TalkMsg;
     use crate::editor::{Texts, panes::Panes};
     use crate::search::prompt::msg::{PromptKey, PromptMsg};
-    use pepe_lib::search::fuzzy::rank;
 
     /// Строка поиска файла с набранным `typed`; файлы прочитаны, список предложен.
     fn typed(h: &mut Harness, typed: &str) {
@@ -355,29 +262,6 @@ mod tests {
         let (a, b) = (h.path("a.txt"), h.path("b.txt"));
         let side = |path| panes.sides().right(panes.index_of(path).unwrap());
         assert_ne!(side(&a), side(&b));
-    }
-
-    #[test]
-    fn place_tail_is_split_off_the_typed_path() {
-        let root = Path::new("/home/me/proj");
-        let at = |line, column| Some(Cursor { line, column });
-        let split = |typed| split_place(typed, root);
-        assert_eq!(split("app/x.php:158"), ("app/x.php", at(157, 0)));
-        assert_eq!(split(" x.php:3:7 "), ("x.php", at(2, 6)));
-        assert_eq!(split("x.php(12)"), ("x.php", at(11, 0)));
-        assert_eq!(split("x.php#L5"), ("x.php", at(4, 0)));
-        assert_eq!(split("x.php:0"), ("x.php", at(0, 0)));
-        // Абсолютный путь внутри проекта и путь от корня с `/` - от корня проекта.
-        assert_eq!(split("/home/me/proj/app/x.php:2"), ("app/x.php", at(1, 0)));
-        assert_eq!(split("/app/x.php"), ("app/x.php", None));
-        assert_eq!(
-            split("/home/me/project/x.php"),
-            ("home/me/project/x.php", None)
-        );
-        // Без числа хвоста нет.
-        assert_eq!(split("std::fs"), ("std::fs", None));
-        assert_eq!(split("x.php:"), ("x.php:", None));
-        assert_eq!(split("f(a)"), ("f(a)", None));
     }
 
     #[test]
@@ -430,27 +314,6 @@ mod tests {
     }
 
     #[test]
-    fn foreign_path_finds_project_files_by_the_longest_tail() {
-        let names = [
-            "app/libs/x.php",
-            "old/libs/x.php",
-            "src/x.php",
-            "x.php",
-            "app/libs/y.php",
-        ]
-        .map(String::from);
-        let tail = |typed| by_tail(&names, typed);
-        // Однозначный хвост: файл первым.
-        assert_eq!(tail("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
-        // Одинаковый хвост у нескольких: все первыми, дальше - по длине совпадения.
-        assert_eq!(
-            tail("var/www/libs/x.php"),
-            ["app/libs/x.php", "old/libs/x.php", "x.php", "src/x.php"]
-        );
-        assert!(tail("var/www/z.php").is_empty());
-    }
-
-    #[test]
     fn foreign_path_with_line_opens_the_project_file_there() {
         let scene = |s: Scene| s.project(&[("a.txt", "one\ntwo\n")]).open("a.txt");
         let steps = |h: &mut Harness| {
@@ -459,18 +322,5 @@ mod tests {
         };
         let h = scenario!(C17, scene: scene, steps: steps);
         assert_eq!(cursor(&h, "a.txt"), Cursor { line: 1, column: 0 });
-    }
-
-    #[test]
-    fn files_are_ranked_best_first_and_cut_to_the_limit() {
-        let names = ["src/b.rs", "src/a.rs", "lib/deep/a.rs", "readme.md"].map(String::from);
-        assert_eq!(
-            rank(&names, "a.rs", true, 10),
-            ["src/a.rs", "lib/deep/a.rs"]
-        );
-        assert_eq!(rank(&names, "rs", true, 2).len(), 2);
-        // Опечатка: близкое имя файла, но не у веток.
-        assert_eq!(rank(&names, "raedme", true, 10), ["readme.md"]);
-        assert!(rank(&names, "raedme", false, 10).is_empty());
     }
 }

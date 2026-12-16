@@ -5,8 +5,9 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_core::{Cursor, Flags, Query};
 
-use super::{Grep, PreviewTab, SearchResults, TYPING_PAUSE};
+use super::{PreviewTab, SearchResults, TYPING_PAUSE};
 use crate::infra::{answers::Shared, work_queue::Latest};
+use pepe_lib::search::project_search::rows::{Entry, entry_of};
 
 /// Что сделал набор в окошке поиска по проекту.
 pub(crate) enum Typed {
@@ -114,7 +115,7 @@ impl crate::search::Search {
     /// `page` видимых.
     pub(crate) fn pick_line(&mut self, index: usize, page: usize) {
         self.grep.picked = index;
-        let row = Grep::entry_of(&self.grep.entries(), index);
+        let row = entry_of(&self.grep.entries(), index);
         self.grep.scroll.show(row, page);
     }
 
@@ -151,7 +152,7 @@ impl crate::search::Search {
     /// не файл.
     pub(crate) fn check_file(&mut self, row: usize) -> bool {
         let entries = self.grep.entries();
-        let Some(super::Entry::File(first, _)) = entries.get(row) else {
+        let Some(Entry::File(first, _)) = entries.get(row) else {
             return false;
         };
         let path = self.grep.lines[*first].path.clone();

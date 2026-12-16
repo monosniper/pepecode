@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Act, Button, Cursor, Grab, Input, K, Source, Under, keys::giver, tips::TipWait};
+use super::{Act, Button, Cursor, Grab, Input, K, Past, Source, Under, keys::giver, tips::TipWait};
 use crate::{
     exec::{
         Exec,
@@ -164,7 +164,7 @@ impl Exec {
         self.begin();
         self.pointing.at = Some(at);
         self.acted(Action::Wheel);
-        if let Some((area, _)) = self.hit(at) {
+        if let Some((area, _)) = self.hit(at, |past| past.wheel) {
             self.push(Step::Input(area, Input::Wheel { at, delta, phase }));
         }
         self.finish();
@@ -177,7 +177,7 @@ impl Exec {
         }
         self.begin();
         if let Some(at) = self.pointing.at
-            && let Some((area, _)) = self.hit(at)
+            && let Some((area, _)) = self.hit(at, |past| past.wheel)
         {
             self.push(Step::Input(area, Input::Pinch { at, delta, phase }));
         }
@@ -317,15 +317,17 @@ impl Exec {
         place.is_some_and(|(_, place)| place.at(self.now).has(at))
     }
 
-    /// Область под точкой и что в ней под точкой.
-    fn hit(&mut self, at: Point) -> Option<(AreaRef, Under)> {
+    /// Область под точкой и что в ней под точкой; `past` - что из ввода идёт мимо неё.
+    fn hit(&mut self, at: Point, past: impl Fn(Past) -> bool) -> Option<(AreaRef, Under)> {
         let order = self.see::<Stack>(&())?.order.clone();
         for area in order {
             if !self.covers(&area, at) {
                 continue;
             }
             // Владелец упал - ввода нет.
-            if let Some(under) = self.under(&area, at).ok()? {
+            if let Some(under) = self.under(&area, at).ok()?
+                && !past(under.past)
+            {
                 return Some((area, under));
             }
         }
@@ -338,7 +340,8 @@ impl Exec {
             self.lost();
             self.run();
         }
-        let Some((area, under)) = self.hit(at) else {
+        let pressed = |past: Past| past.press;
+        let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
         let act = under.act(button);
@@ -358,16 +361,16 @@ impl Exec {
             return;
         }
         // Закрытое могло сдвинуть области: под точкой - нынешняя.
-        let Some((area, _)) = self.hit(at) else {
+        let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
-        if let Some(area) = self.takes_keys(&area) {
+        if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
             let pointer = button == Button::Left;
             self.push(Step::Focus { area, pointer });
             self.run();
         }
         // Область с клавишами отвечает о точке иначе, чем без них.
-        let Some((area, under)) = self.hit(at) else {
+        let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
         let act = under.act(button);
@@ -538,7 +541,8 @@ impl Exec {
             };
             self.publish([], vec![(KeyRef::Hot(()), Value::Hot(hot))]);
         }
-        let hit = self.pointing.at.and_then(|at| self.hit(at));
+        let at = self.pointing.at;
+        let hit = at.and_then(|at| self.hit(at, |past| past.hover));
         let hit = hit.filter(|(area, _)| !self.barred(area));
         let (over, under) = match hit {
             Some((area, under)) => (Some((area, under.source)), under),

@@ -159,8 +159,8 @@
 
 # b.29 курсор текста, открытого без места, не показан
 @ texts/open.rs
--(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
-+(Follow::Reveal | Follow::Land { .. }, None) => {}
+-                self.unseen = Some(follow)
++                self.unseen = Some(follow).filter(|_| false)
 
 # b.30 полоса не гаснет
 @ widget/scroll.rs

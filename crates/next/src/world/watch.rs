@@ -16,6 +16,7 @@ use super::{Wake, Watched};
 use crate::exec::work::{Feed, SubId};
 
 struct Watch {
+    /// Каталог: слышно о том, что лежит прямо в нём.
     root: PathBuf,
     feed: Feed<Watched>,
 }
@@ -92,7 +93,7 @@ impl State {
     }
 
     /// Пачка `batch` - слушающим. Сменился сам каталог слежки или его предок - что в нём
-    /// сменилось, не узнать. `true` - кому-то сказано.
+    /// сменилось, не узнать: об этом говорится одной из слежек. `true` - кому-то сказано.
     fn heard(&mut self, batch: Batch) -> bool {
         let (changes, lost) = match batch {
             Ok(heard) => heard,
@@ -114,18 +115,18 @@ impl State {
             self.arm(true);
         }
         let mut told = false;
-        for watch in self.watches.values() {
-            if moved(watch) {
-                watch.feed.send(Watched::Lost);
-                told = true;
-                continue;
-            }
+        if let Some(watch) = self.watches.values().find(|watch| moved(watch)) {
+            watch.feed.send(Watched::Lost);
+            told = true;
+        }
+        for watch in self.watches.values().filter(|watch| !moved(watch)) {
             let temporary = |path: &Path| path.file_name().is_some_and(is_temporary);
-            let inside = |path: &&PathBuf| path.starts_with(&watch.root) && !temporary(path);
-            let paths = changes.iter().map(|change| &change.path).filter(inside);
-            let paths: Vec<PathBuf> = paths.cloned().collect();
-            if !paths.is_empty() {
-                watch.feed.send(Watched::Paths(paths));
+            let inside = |change: &&Change| {
+                change.path.parent() == Some(&*watch.root) && !temporary(&change.path)
+            };
+            let inside: Vec<Change> = changes.iter().filter(inside).cloned().collect();
+            if !inside.is_empty() {
+                watch.feed.send(Watched::Paths(inside));
                 told = true;
             }
         }

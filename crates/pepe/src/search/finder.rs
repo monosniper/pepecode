@@ -21,6 +21,7 @@ use crate::search::msg::{SearchKind, SearchMsg};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{Entered, PromptAnswer, PromptKind, PromptMsg};
 use crate::text::Phrase;
+use pepe_lib::search::find::{next, selected_line, swaps_in_line};
 
 mod input;
 mod peek;
@@ -155,7 +156,8 @@ impl Search {
             return;
         };
         self.find.path = path;
-        let selected = selected_line(self.shown_caret(), &shown.snapshot);
+        let selection = self.shown_caret().and_then(|caret| caret.selection);
+        let selected = selected_line(selection, &shown.snapshot);
         let open = self.finding();
         let text =
             (selected.or_else(|| open.then(|| self.find.typed.0.clone()))).unwrap_or_default();
@@ -384,35 +386,6 @@ impl Search {
     }
 }
 
-/// Выделенный курсором `caret` текст `snapshot`, если он в одну строку.
-fn selected_line(caret: Option<&Caret>, snapshot: &Snapshot) -> Option<String> {
-    let (start, end) = caret?.selection?;
-    let line = snapshot.line(start.line);
-
-    (start.line == end.line)
-        .then(|| {
-            line.chars()
-                .skip(start.column)
-                .take(end.column - start.column)
-        })
-        .map(Iterator::collect)
-}
-
-/// Номер вхождения для курсора в месте `at` (строка, столбец): ближайшее не раньше него
-/// (`step` 0), следующее за ним (1) или предыдущее (-1), по кругу. `found` не пуст.
-fn next(found: &[(usize, usize, usize)], at: (usize, usize), step: isize) -> usize {
-    let count = found.len();
-    let ahead = found.partition_point(|&(line, start, _)| (line, start) < at);
-    let on = found
-        .get(ahead)
-        .is_some_and(|&(line, start, _)| (line, start) == at);
-    match step {
-        1 if on => (ahead + 1) % count,
-        -1 => (ahead + count - 1) % count,
-        _ => ahead % count,
-    }
-}
-
 /// Замена найденного в показанном тексте и курсоры на всё найденное.
 impl Search {
     /// Номер вхождения, которое выделено в показанном тексте.
@@ -531,19 +504,6 @@ impl Search {
             scroll: ScrollAfter::Reveal,
         });
     }
-}
-
-/// Замены вхождений строки `line` текста `snapshot`: места и тексты.
-fn swaps_in_line(
-    snapshot: &Snapshot,
-    (query, with): (&Query, &str),
-    line: usize,
-) -> Vec<(Cursor, Cursor, String)> {
-    let at = |column| Cursor { line, column };
-
-    (query.swaps(&snapshot.line(line), with).into_iter())
-        .map(|(start, end, swap)| (at(start), at(end), swap))
-        .collect()
 }
 
 #[cfg(test)]
@@ -669,25 +629,6 @@ mod tests {
         let h = scenario!(Search, scene: scene, steps: fall);
         assert!(h.view::<Search>().finding());
         h.copies_agree();
-    }
-
-    #[test]
-    fn search_steps_over_matches_in_a_circle() {
-        let found = [(1, 4, 6), (1, 9, 11), (5, 0, 2)];
-
-        // Ближайшее не раньше курсора; с конца файла - первое.
-        assert_eq!(next(&found, (0, 0), 0), 0);
-        assert_eq!(next(&found, (1, 4), 0), 0);
-        assert_eq!(next(&found, (1, 5), 0), 1);
-        assert_eq!(next(&found, (9, 0), 0), 0);
-        // Следующее и предыдущее от выделенного вхождения.
-        assert_eq!(next(&found, (1, 4), 1), 1);
-        assert_eq!(next(&found, (5, 0), 1), 0);
-        assert_eq!(next(&found, (1, 4), -1), 2);
-        assert_eq!(next(&found, (5, 0), -1), 1);
-        // Курсор между вхождениями.
-        assert_eq!(next(&found, (3, 0), 1), 2);
-        assert_eq!(next(&found, (3, 0), -1), 1);
     }
 
     #[test]

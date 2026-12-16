@@ -15,21 +15,21 @@ use crate::paint::{
 };
 use crate::text::{Phrase, Text, t};
 
-mod head;
+pub(crate) mod head;
 
 pub use head::{Head, HeadSpot, footer_height};
 
 /// Место значка в строке и промежуток после значка или стрелки.
-const ICON: f32 = 16.0;
+pub(crate) const ICON: f32 = 16.0;
 pub(crate) const GAP: f32 = 6.0;
 /// Отступ имени от правого края строки дерева.
-const NAME_RIGHT: f32 = 8.0;
+pub(crate) const NAME_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
-const BUTTON: f32 = 24.0;
+pub(crate) const BUTTON: f32 = 24.0;
 /// Полоска спрятанной панели файлов у левого края окна.
 pub(in crate::paint) const RAIL: f32 = 30.0;
 /// Волосяная черта на раме (`line-hair`): доля `text` из 255.
-const HAIR: u32 = 0x17;
+pub(crate) const HAIR: u32 = 0x17;
 
 /// Число строк дерева, помещающихся в панель высотой `height`.
 pub fn tree_page(height: usize, scale: f32) -> f64 {
@@ -418,7 +418,7 @@ pub struct TreeEdit<'a> {
 
 /// Что в показанной строке дерева с полем имени.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum RowContent {
+pub(crate) enum RowContent {
     /// Строка дерева с этим номером.
     Node(usize),
     /// Строка нового.
@@ -429,12 +429,12 @@ enum RowContent {
 
 impl TreeEdit<'_> {
     /// Сколько строк поле добавляет к дереву: строку нового и строку ошибки.
-    fn extra(&self) -> usize {
+    pub(crate) fn extra(&self) -> usize {
         usize::from(self.new.is_some()) + usize::from(self.error.is_some())
     }
 
     /// Что в показанной строке `line`.
-    fn slot(&self, line: usize) -> RowContent {
+    pub(crate) fn slot(&self, line: usize) -> RowContent {
         match line {
             _ if line < self.at => RowContent::Node(line),
             _ if line == self.at && self.new.is_some() => RowContent::New,

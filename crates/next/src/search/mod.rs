@@ -1,85 +1,82 @@
-//! Строка поиска над редактором и предпросмотр файла.
+//! Поиск: в тексте активной вкладки, файла по имени, по проекту с предпросмотром; замена.
+//! Открыта одна строка, закрытая оставляет следующей переключатели, файлы проекта и найденное.
 
+mod files;
+mod find;
+mod grep;
+mod line;
 pub mod msg;
+mod paint;
+mod swap;
 pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::Snapshot;
-use pepe_ui::text::{Phrase, Text as Label, t};
-
+use pepe_core::Flags;
+use pepe_lib::keymap::Gesture;
 use pepe_ui::{
     draw::{
-        self, Display, Face, FieldSpot, Fonts, Input as Typed, Look, Scale,
-        pen::{FieldLook, Pen, field_at},
+        Display, FieldSpot, Fonts, Look, Scale,
+        pen::{FindSpot, FinderSpot},
     },
     keys::Mods,
+    paint::{FindButton, SearchToggle},
+    text::Phrase,
 };
 
-use crate::widget::{
-    field::{self, Field},
-    joined,
-};
 use crate::{
+    disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Family, Part, Reader, Seen, Tracked, View, feeds,
-        input::{Button, Context, Cursor, Grab, Input, K, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Keys, Origin, Place, PlaceId,
-            PlaceView, Point, Project, Rect, Stack, Wants, Window,
-        },
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
+        input::{Button, Grab, Input, K, Source, Under},
+        view::{Area, AreaId, AreaRef, Held, Origin, Place, PlaceId, Point, Project, Rect},
     },
+    file_ops::msg::FileOpsEvent,
     layout::view::PROMPT,
-    panes::view::{Shown, text_area},
     status::msg::StatusMsg,
     texts::{
-        msg::{Aim, Cause, How, TextsMsg},
-        view::{Caret, Text},
+        msg::{Cause, TextsEvent},
+        view::Decor,
     },
+    widget::field::{Field, Outcome},
     world::Pasted,
 };
-use msg::SearchMsg;
-use view::{Kind, PREVIEW, Prompt, PromptView};
+use files::{Files, RANK, WALK};
+use find::{Find, Found};
+use grep::{Grep, Peeked, Veil};
+use line::{Line, Of};
+use msg::{SearchMsg, Then};
+use view::Prompt;
 
-struct Line {
-    /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
-    number: u64,
-    kind: Kind,
-    field: Field,
-    origin: Origin,
-}
+#[cfg(test)]
+pub(crate) use line::ACTS;
 
-/// Свои действия строки поиска и строки файла, кроме действий поля.
-const FIND: &[K] = &[K::CommonCancel, K::FindInFile, K::FindNext, K::FindPrev];
-const FILE: &[K] = &[K::CommonCancel, K::FindInFile, K::ListAccept];
-const FIND_ACTS: &[K] = &joined::<{ FIND.len() + field::ACTS.len() }>(&[FIND, field::ACTS]);
-const FILE_ACTS: &[K] = &joined::<{ FILE.len() + field::ACTS.len() }>(&[FILE, field::ACTS]);
+const VEIL: AreaRef = AreaRef {
+    part: Part::Search,
+    area: AreaId::Veil,
+};
 
-/// Поле строки в `place` окна: пока вид строки упрощён, оно - вся строка.
-fn field_spot(place: Rect) -> FieldSpot {
-    let area = place.area();
-    let rect = draw::Rect {
-        left: area.left as f32,
-        top: area.top as i32,
-        width: area.width as f32,
-        height: area.height,
-    };
+const TYPING_DEADLINE: &str = "набор";
+const GLIDE_DEADLINE: &str = "доезд списка";
 
-    FieldSpot {
-        rect,
-        text: (rect.left, rect.width),
-        face: Face::Code,
-        frame: None,
-    }
+/// Что закрытая строка оставляет следующей.
+#[derive(Default)]
+struct Kept {
+    flags: Flags,
+    files: Files,
+    grep: Grep,
 }
 
 #[derive(Default)]
 pub struct Search {
     line: Tracked<Line>,
-    window: Tracked<Peek>,
+    found: Tracked<Found>,
     peeked: Tracked<Peeked>,
-    /// По найденному уже шагали: уход с места, где начали искать, - в истории.
-    stepped: bool,
+    /// Есть, пока открыто окошко поиска по проекту.
+    veil: Tracked<Veil>,
+    kept: Kept,
+    /// Проект, о котором `kept`.
+    root: Option<PathBuf>,
     /// Сколько строк открыто за всё время.
     opened: u64,
 }
@@ -88,385 +85,437 @@ feeds! { Search {
     line: Line[id: ()] => {
         Prompt(id),
         Area(AreaRef { part: Part::Search, area: AreaId::Prompt }),
-        Wants(AreaRef { part: Part::Search, area: AreaId::Prompt }),
+        Place(PlaceId { area: AreaRef { part: Part::Search, area: AreaId::Prompt }, .. })
+            = PlaceId::own(PROMPT),
     }
-    window: Peek[id: ()] => {
-        Area(AreaRef { part: Part::Search, area: AreaId::Preview }),
-        Place(PlaceId { area: PREVIEW, by: PREVIEW }),
+    found: Found[path: PathBuf] => { Decor((Part::Search, path)) }
+    veil: Veil[id: ()] => {
+        Area(VEIL),
+        Place(PlaceId { area: VEIL, by: VEIL }),
     }
     peeked: Peeked[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: PREVIEW }),
+        Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: PROMPT }),
     }
 } }
 
-impl View<Prompt> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> PromptView {
-        let Typed {
-            caret, selection, ..
-        } = self.field.input();
-
-        PromptView {
-            kind: self.kind,
-            text: self.field.text().to_owned(),
-            caret,
-            selection,
-        }
-    }
-}
-
-impl View<Area> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView {
-            origin: Some(self.origin.clone()),
-            keys: Some(Keys {
-                context: Context::Prompt,
-                text: true,
-                passing: false,
-            }),
-            take: true,
-            acts: match self.kind {
-                Kind::Find => FIND_ACTS,
-                Kind::File => FILE_ACTS,
-            },
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: self.kind == Kind::File,
-            })
-        }
-    }
-}
-
-impl View<Wants> for Line {
-    fn view(&self, (): &(), seen: &mut Reader) -> f64 {
-        seen.look().line() as f64
-    }
-}
-
-/// Окошко предпросмотра: даёт место тексту файла поверх места во вкладке.
-struct Peek {
-    path: PathBuf,
-    /// Клавиши у текста, а не у самого окошка.
-    inside: bool,
-}
-
-/// Файл в предпросмотре.
-struct Peeked;
-
-impl View<Area> for Peek {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView {
-            keys: Some(Keys {
-                context: Context::Prompt,
-                text: false,
-                passing: false,
-            }),
-            take: true,
-            active: self.inside.then(|| text_area(self.path.clone())),
-            acts: &[K::CommonCancel, K::ListAccept],
-            ..AreaView::plain(AreaKind::Line { dismiss: true })
-        }
-    }
-}
-
-/// Левая нижняя четверть окна.
-impl View<Place> for Peek {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let Some(window) = seen.see::<Window>(&()) else {
-            return PlaceView::default();
-        };
-        let (width, height) = (window.width / 2.0, window.height / 2.0);
-
-        Rect::new(0.0, height, width, height).into()
-    }
-}
-
-/// Под заголовком окошка.
-impl View<Place> for Peeked {
-    fn view(&self, _: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let over = true;
-        let Some((_, place)) = seen.place(&PREVIEW) else {
-            let rect = Rect::default();
-            return PlaceView {
-                rect,
-                over,
-                ..PlaceView::default()
-            };
-        };
-        let (
-            Rect {
-                x,
-                y,
-                width,
-                height,
-            },
-            head,
-        ) = (place.rect, seen.look().line() as f64);
-
-        PlaceView {
-            over,
-            ..Rect::new(x, y + head, width, height - head).into()
-        }
-    }
-}
-
-/// Найденное `what` в `text` за местом `from` или перед ним; с края - с другого края.
-// ponytail: проход по всему тексту на каждый шаг; с переносом Search - его готовый список.
-fn found(text: &Snapshot, what: &str, from: (usize, usize), back: bool) -> Option<(usize, usize)> {
-    let mut all = Vec::new();
-    for at in 0..text.line_count() {
-        let line = text.line(at);
-        let column = |(byte, _): (usize, &str)| (at, line[..byte].chars().count());
-        all.extend(line.match_indices(what).map(column));
-    }
-    let next = match back {
-        true => all.iter().rfind(|it| **it < from).or(all.last()),
-        false => all.iter().find(|it| **it > from).or(all.first()),
-    };
-
-    next.copied()
-}
-
-/// Файл `path` - во вкладку.
-fn open(path: PathBuf, cx: &mut Cx<Search>) {
-    let (at, show, cause) = (None, true, Cause::Chosen);
-    let how = How {
-        show,
-        cause,
-        ..How::default()
-    };
-    cx.to(TextsMsg::Open { path, at, how });
-}
-
+/// Открытие и закрытие.
 impl Search {
-    fn open(&mut self, kind: Kind, origin: Origin, cx: &mut Cx<Self>) {
-        if self.line.get(&()).is_none_or(|line| line.kind != kind) {
-            let field = Field::new("");
-            self.opened += 1;
-            let line = Line {
-                number: self.opened,
-                kind,
-                field,
-                origin,
-            };
-            self.line.insert((), line, cx);
-            self.stepped = false;
+    /// Строка вместо открытой, клавиши - ей.
+    fn open(
+        &mut self,
+        origin: Origin,
+        (text, with): (String, Option<String>),
+        of: Of,
+        cx: &mut Cx<Self>,
+    ) {
+        self.opened += 1;
+        let flags = self.line.get(&()).map_or(self.kept.flags, |it| it.flags);
+        let line = Line::new((self.opened, origin), text, with, flags, of);
+        let again = matches!(line.of, Of::Find(_));
+        if matches!(line.of, Of::Grep(_)) {
+            self.veil.insert((), Veil, cx);
+        }
+        match self.line.insert((), line, cx) {
+            // Найденное стоит, пока ищут заново.
+            Some(Line {
+                of: Of::Find(_), ..
+            }) if again => {}
+            Some(former) => self.shut(former, cx),
+            None => {}
         }
         cx.focus(PROMPT);
     }
 
-    fn step(&mut self, back: bool, cx: &mut Cx<Self>) {
-        let line = self.line.get(&()).filter(|it| it.kind == Kind::Find);
-        let active = cx.see::<Shown>(&()).and_then(|shown| shown.active());
-        let (Some(line), Some(path)) = (line.filter(|it| !it.field.text().is_empty()), active)
-        else {
+    /// Открытая строка закрыта.
+    fn close(&mut self, cx: &mut Cx<Self>) {
+        if let Some(line) = self.line.remove(&(), cx) {
+            self.shut(line, cx);
+        }
+    }
+
+    /// Работы закрытой строки не нужны, нужное следующей - остаётся.
+    fn shut(&mut self, line: Line, cx: &mut Cx<Self>) {
+        self.kept.flags = line.flags;
+        match line.of {
+            Of::Find(_) => {
+                cx.cancel(find::FIND);
+                for path in self.found.ids() {
+                    self.found.remove(&path, cx);
+                }
+            }
+            Of::File(files) => {
+                cx.cancel(RANK);
+                self.kept.files = files;
+            }
+            Of::Grep(grep) => {
+                self.veil.remove(&(), cx);
+                self.rest_grep(*grep, cx);
+            }
+        }
+    }
+
+    /// Что остаётся после падения.
+    fn spared(&self) -> Kept {
+        let line = self.line.get(&());
+        let files = match line.map(|line| &line.of) {
+            Some(Of::File(files)) => files,
+            _ => &self.kept.files,
+        };
+
+        Kept {
+            flags: line.map_or(self.kept.flags, |line| line.flags),
+            files: files.spared(),
+            ..Kept::default()
+        }
+    }
+
+    /// Проект другой: строка закрыта, файлы и найденное прежнего забыты.
+    fn forget_project(&mut self, cx: &mut Cx<Self>) {
+        self.close(cx);
+        cx.cancel(WALK);
+        self.kept = Kept {
+            flags: self.kept.flags,
+            ..Kept::default()
+        };
+    }
+}
+
+/// Поля и кнопки.
+impl Search {
+    /// Действие строки или окошка.
+    fn act(&mut self, act: K, cx: &mut Cx<Self>) {
+        let Some(line) = self.line.get(&()) else {
             return;
         };
-        let (text, caret) = (cx.see::<Text>(path), cx.see::<Caret>(path));
-        if let Some((text, caret)) = text.zip(caret)
-            && let from = (caret.cursor.line, caret.cursor.column)
-            && let Some(at) = found(&text.snapshot, line.field.text(), from, back)
-        {
-            let (path, first) = (path.clone(), !self.stepped);
-            self.stepped = true;
-            let cause = Cause::Found { first };
-            let at = Aim {
-                center: false,
-                ..at.into()
-            };
-            cx.to(TextsMsg::Go { path, at, cause });
+        let (finds, files) = (
+            matches!(line.of, Of::Find(_)),
+            matches!(line.of, Of::File(_)),
+        );
+        let aside = act == K::ListOpenAside || cx.seen().held(Gesture::Aside.mods());
+        match act {
+            K::CommonCancel | K::FindInFile | K::FindProject | K::FindFile => self.close(cx),
+            K::ReplaceInFile | K::ReplaceProject => self.flip_replace(cx),
+            K::FindCase => self.switch(SearchToggle::Case, cx),
+            K::FindWord => self.switch(SearchToggle::Word, cx),
+            K::FindRegex => self.switch(SearchToggle::Regex, cx),
+            K::FocusNext | K::FocusPrev => {
+                if let Some(line) = self.line.get_mut(&(), cx) {
+                    line.on_replace = line.with.is_some() && !line.on_replace;
+                }
+            }
+            K::ListAccept | K::ListOpenAside | K::FindSelectFound if finds => match act {
+                _ if line.on_replace => self.replace_one(cx),
+                K::FindSelectFound => self.select_found(cx),
+                _ => self.jump(if aside { -1 } else { 1 }, cx),
+            },
+            K::ListAccept | K::ListOpenAside | K::FindSelectFound if files => {
+                self.open_file(aside, cx);
+            }
+            K::ListAccept | K::ListOpenAside | K::FindSelectFound => self.accept(aside, cx),
+            K::FindNext | K::ListDown if finds => self.jump(1, cx),
+            K::FindPrev | K::ListUp if finds => self.jump(-1, cx),
+            _ if self.step(act, cx) => {}
+            _ => self.edit(cx, |field, number, cx| {
+                let pasted = move |pasted| SearchMsg::Pasted(number, pasted);
+
+                field.serve(act, pasted, cx)
+            }),
         }
     }
 
-    /// Предпросмотр показывает файл `path` или закрыт.
-    fn peek(&mut self, path: Option<PathBuf>, cx: &mut Cx<Self>) {
-        for old in self
-            .peeked
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect::<Vec<_>>()
-        {
-            self.peeked.remove(&old, cx);
+    /// Действие списка под строкой; `false` - оно не списка.
+    fn step(&mut self, act: K, cx: &mut Cx<Self>) -> bool {
+        let (rows, now) = (self.file_rows(cx), cx.now);
+        match self.line.get(&()).map(|line| &line.of) {
+            Some(Of::Grep(_)) => return self.grep_step(act, cx),
+            Some(Of::File(files)) => {
+                let Some(row) = files.list.step(act, rows, false, |_| false) else {
+                    return false;
+                };
+                if row != files.list.picked()
+                    && let Some(line) = self.line.get_mut(&(), cx)
+                    && let Of::File(files) = &mut line.of
+                {
+                    files.list.choose(row, rows, now);
+                }
+            }
+            _ => return false,
         }
-        self.window.remove(&(), cx);
-        if let Some(path) = path {
-            let window = Peek {
-                path: path.clone(),
-                inside: false,
-            };
-            self.window.insert((), window, cx);
-            self.peeked.insert(path.clone(), Peeked, cx);
-            let (at, peek) = (None, true);
-            let how = How {
-                peek,
-                ..How::default()
-            };
-            cx.to(TextsMsg::Open { path, at, how });
-        }
+
+        true
     }
 
-    /// Файл предпросмотра - во вкладку; предпросмотр закрывается, когда `Texts` об этом знает.
-    fn choose(&mut self, cx: &mut Cx<Self>) {
-        if let Some(window) = self.window.get(&()) {
-            open(window.path.clone(), cx);
-            cx.to(SearchMsg::Leave);
-        }
-    }
-
-    /// Указатель в точке `at` строки - её полю.
-    fn point(
+    /// Правка поля, у которого клавиши; другое искомое ищется.
+    fn edit(
         &mut self,
-        at: Point,
+        cx: &mut Cx<Self>,
+        edit: impl FnOnce(&mut Field, u64, &mut Cx<Self>) -> Outcome,
+    ) {
+        let Some(line) = self.line.get_mut(&(), cx) else {
+            return;
+        };
+        let (number, before) = (line.number, line.query.text().to_owned());
+        let edited = edit(line.typing(), number, cx) == Outcome::Edited;
+        // Файлы ранжируются на каждую правку, как в main.
+        if line.query.text() != before || edited && matches!(line.of, Of::File(_)) {
+            self.retyped(cx);
+        }
+    }
+
+    /// Искомое другое.
+    fn retyped(&mut self, cx: &mut Cx<Self>) {
+        match self.line.get(&()).map(|line| &line.of) {
+            Some(Of::Find(_)) => self.seek(Then::Select, cx),
+            Some(Of::Grep(_)) => self.retype(cx),
+            Some(Of::File(_)) => self.rank(cx),
+            None => {}
+        }
+    }
+
+    fn switch(&mut self, switch: SearchToggle, cx: &mut Cx<Self>) {
+        if let Some(line) = self.line.get_mut(&(), cx) {
+            line.flip(switch);
+            self.retyped(cx);
+        }
+    }
+
+    fn flip_replace(&mut self, cx: &mut Cx<Self>) {
+        if let Some(line) = self.line.get_mut(&(), cx) {
+            line.flip_replace();
+        }
+    }
+
+    /// Указатель в точке `at` - полю `id`.
+    fn aim_field(
+        &mut self,
+        (id, at): (usize, Point),
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
     ) {
-        let place = cx.seen().place(&PROMPT).map(|(_, place)| place.at(cx.now));
+        let Some((spot, left)) = self.field_spot(id, &cx.seen()) else {
+            return;
+        };
         let by = (cx.fonts(), cx.look().scale);
-        if let Some((line, place)) = self.line.get_mut(&(), cx).zip(place) {
-            give(&mut line.field, (at.x, field_spot(place)), by);
+        if let Some(line) = self.line.get_mut(&(), cx) {
+            give(line.field(id), (at.x - left, spot), by);
+        }
+    }
+
+    /// Нажатие в место `source`, `clicks`-е подряд.
+    fn press(&mut self, at: Point, (source, clicks): (Source, usize), cx: &mut Cx<Self>) {
+        let shift = cx
+            .see::<Held>(&())
+            .is_some_and(|held| held.has(Mods::SHIFT));
+        let spot = match source {
+            Source::Finder(spot) => Some(spot),
+            _ => None,
+        };
+        let button = match spot {
+            Some(FinderSpot::Find(FindSpot::Button(button))) => Some(button),
+            _ => None,
+        };
+        // Кнопки клавиш не берут: они остаются у поля или у предпросмотра.
+        let still = matches!(
+            spot,
+            Some(
+                FinderSpot::Find(FindSpot::Button(_) | FindSpot::Switch(_)) | FinderSpot::Check(_)
+            )
+        );
+        if !still && let Some(grep) = self.grep_mut(cx) {
+            grep.inside = None;
+        }
+        match button {
+            Some(FindButton::Close) => return self.close(cx),
+            Some(FindButton::Expand) => return self.flip_replace(cx),
+            Some(FindButton::Previous) => return self.jump(-1, cx),
+            Some(FindButton::Next) => return self.jump(1, cx),
+            Some(FindButton::Replace) => return self.replace_one(cx),
+            Some(FindButton::ReplaceAll) if self.grep().is_some() => {
+                return self.replace_project(cx);
+            }
+            Some(FindButton::ReplaceAll) => return self.replace_all(cx),
+            None => {}
+        }
+        match spot {
+            Some(FinderSpot::Find(FindSpot::Field(id))) => {
+                self.aim_field((id, at), cx, |field, at, by| {
+                    field.press(at, (clicks, shift), by);
+                });
+                if let Some(line) = self.line.get_mut(&(), cx) {
+                    line.on_replace = id == 1;
+                }
+                cx.grab(Grab::Hold);
+            }
+            Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.switch(switch, cx),
+            Some(FinderSpot::Check(row)) => self.flip_check(row, cx),
+            Some(FinderSpot::Line(row)) if self.grep().is_some() => {
+                self.press_row(row, (clicks, shift), cx);
+            }
+            Some(FinderSpot::Line(row)) => {
+                if let Some(line) = self.line.get_mut(&(), cx)
+                    && let Of::File(files) = &mut line.of
+                {
+                    files.list.mark(row);
+                }
+                self.open_file(shift, cx);
+            }
+            _ => {}
         }
     }
 
     /// Прочитанное из буфера обмена - строке `number`, если она ещё открыта.
     fn pasted(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
         match pasted {
-            Ok(Some(clip)) => {
-                let line = self.line.get_mut(&(), cx);
-                if let Some(line) = line.filter(|line| line.number == number) {
-                    line.field.paste(&clip.text);
-                }
-            }
-            Ok(None) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
-        }
-    }
+            Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
+                self.edit(cx, |field, _, _| {
+                    field.paste(&clip.text);
 
-    /// Открывает файл проекта, чьё имя набрано в строке.
-    fn enter(&mut self, cx: &mut Cx<Self>) {
-        let Some(line) = self.line.remove(&(), cx) else {
-            return;
-        };
-        if let Some(root) = cx.see::<Project>(&()) {
-            open(root.join(line.field.text()), cx);
+                    Outcome::Edited
+                });
+            }
+            Ok(_) => {}
+            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }
 
 impl Component for Search {
     const PART: Part = Part::Search;
-    const WATCHES: &'static [Family] = &[];
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Project];
     type Msg = SearchMsg;
     type Event = crate::exec::Never;
 
     fn handle(&mut self, msg: SearchMsg, cx: &mut Cx<Self>) {
         match msg {
-            SearchMsg::Find(origin) => self.open(Kind::Find, origin, cx),
-            SearchMsg::File(origin) => self.open(Kind::File, origin, cx),
-            SearchMsg::Cancel => _ = self.line.remove(&(), cx),
-            SearchMsg::Step { back } => self.step(back, cx),
-            SearchMsg::Peek(path) => self.peek(Some(path), cx),
-            SearchMsg::Leave => self.peek(None, cx),
+            SearchMsg::Find { origin, replace } => self.open_find(origin, replace, cx),
+            SearchMsg::Grep { origin, replace } => self.open_grep(origin, replace, cx),
+            SearchMsg::File(origin) => self.open_files(origin, cx),
+            SearchMsg::Cancel => self.close(cx),
+            SearchMsg::Step { back } => self.jump(if back { -1 } else { 1 }, cx),
+            SearchMsg::Found {
+                revision,
+                then,
+                answer,
+            } => self.sought(revision, then, answer, cx),
+            SearchMsg::Replaced { revision, all } => self.replaced(revision, all, cx),
+            SearchMsg::Walked { root, answer } => self.walked(root, answer, cx),
+            SearchMsg::Ranked(answer) => self.ranked(answer, cx),
+            SearchMsg::Grepped(answer) => self.grepped(answer, cx),
+            SearchMsg::Tinted { path, reply } => self.tinted(&path, reply, cx),
+            SearchMsg::Planned(answer) => self.planned(answer, cx),
             SearchMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
         }
     }
 
-    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+    /// Файл предпросмотра открыт насовсем - окошко закрыто; диск сменился - найденное устарело.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Texts(TextsEvent::Jumped {
+                path,
+                cause: Cause::Chosen,
+                ..
+            }) if self.grep().is_some() && self.peeked.get(path).is_some() => self.close(cx),
+            Event::Disk(DiskEvent::Changed { .. }) => {
+                self.outdate(cx);
+                self.files_moved(cx);
+            }
+            Event::Disk(DiskEvent::Swapped) => self.swapped(cx),
+            Event::FileOps(FileOpsEvent::Moved { .. }) => self.files_moved(cx),
+            _ => {}
+        }
+    }
+
+    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        match key {
+            KeyRef::Text(path) => self.text_changed(path, cx),
+            KeyRef::Shown(()) => self.shown_changed(cx),
+            KeyRef::Project(()) => {
+                let root = cx.see::<Project>(&()).cloned();
+                if root != self.root {
+                    self.root = root;
+                    self.forget_project(cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(K::CommonCancel, _) | Input::Close if *area == AreaId::Preview => {
-                self.peek(None, cx);
-            }
-            Input::Act(K::ListAccept, _) if *area == AreaId::Preview => self.choose(cx),
-            Input::Activate(_) => {
-                if let Some(window) = self.window.get_mut(&(), cx) {
-                    window.inside = true;
-                }
-            }
-            Input::Text(text) => {
-                if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.field.typed(&text);
-                }
-            }
-            Input::Act(act @ (K::FindNext | K::FindPrev), _) => self.step(act == K::FindPrev, cx),
-            Input::Act(K::ListAccept, _) => self.enter(cx),
-            Input::Act(K::CommonCancel | K::FindInFile, _) | Input::Close => {
-                self.line.remove(&(), cx);
-            }
-            Input::Act(act, _) => {
-                if let Some(line) = self.line.get_mut(&(), cx) {
-                    let line_number = line.number;
-                    let pasted = move |pasted| SearchMsg::Pasted(line_number, pasted);
-                    line.field.serve(act, pasted, cx);
+            Input::Act(act, _) => self.act(act, cx),
+            Input::Text(text) => self.edit(cx, |field, _, _| field.typed(&text)),
+            Input::Close => self.close(cx),
+            Input::Activate(child) => {
+                if let Some(grep) = self.grep_mut(cx) {
+                    grep.inside = Some(child);
                 }
             }
             Input::Pointer {
                 at,
                 button: Button::Left,
+                source,
                 clicks,
+            } => self.press(at, (source, clicks), cx),
+            Input::Drag {
+                at,
+                source: Source::Finder(FinderSpot::Find(FindSpot::Field(id))),
                 ..
-            } if *area == AreaId::Prompt => {
-                let extend = cx.see::<Held>(&()).is_some_and(|it| it.has(Mods::SHIFT));
-                self.point(at, cx, |field, at, by| {
-                    field.press(at, (clicks, extend), by)
-                });
-                cx.grab(Grab::Hold);
-            }
-            Input::Drag { at, .. } => self.point(at, cx, Field::pull),
+            } => self.aim_field((id, at), cx, Field::pull),
+            Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
             _ => {}
         }
     }
 
-    /// Нажатия подряд считаются в одно место поля.
     fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        let line = self.line.get(&()).filter(|_| *area == AreaId::Prompt);
-        let sign = line.map_or(0, |line| {
-            let place = seen.place(&PROMPT).map(|(_, place)| place.at(now));
-            let by = (seen.fonts(), seen.look().scale);
-
-            field_at(
-                by,
-                field_spot(place.unwrap_or_default()),
-                line.field.input(),
-                at.x,
-            )
-        });
-
-        Some(Under {
-            cursor: Cursor::Text,
-            spot: (0, sign),
-            ..Under::default()
-        })
+        (*area == AreaId::Prompt).then(|| self.point(at, now, seen))
     }
 
     fn paint(
         &self,
         area: &AreaId,
-        rect: Rect,
-        _: Instant,
+        _: Rect,
+        now: Instant,
         look: &Look,
         seen: &Seen,
         out: &mut Display,
     ) {
-        let (area, title) = (rect.area(), *area == AreaId::Preview);
-        let place = field_spot(rect).rect;
-        let edges = (place.left, place.right());
-        out.fill(edges, place.top, area.height, look.theme.raised);
-        let fonts = seen.fonts();
-        let mut pen = Pen { out, look, fonts };
-        if title {
-            let at = (place.left, place.top);
-            pen.write(Face::Code, t(Label::FindFile), at, look.theme.text);
-        } else if let Some(line) = self.line.get(&()) {
-            let focus = seen.see::<Stack>(&()).is_some_and(|it| it.focus == PROMPT);
-            let state = FieldLook {
-                focus,
-                ..FieldLook::default()
-            };
-            pen.field(field_spot(rect), line.field.input(), state);
+        match area {
+            AreaId::Veil => self.shade((look, seen), out),
+            _ => self.draw(now, (look, seen), out),
         }
     }
 
+    /// Поиск по проекту после паузы набора; список едет - кадры.
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+        let (list, due) = match &self.line.get(&())?.of {
+            Of::Find(_) => return None,
+            Of::File(files) => (&files.list, None),
+            Of::Grep(grep) => (&grep.list, grep.due),
+        };
+        let glide = list.due(now).map(|at| Due {
+            at,
+            frames: Frames::Until,
+            why: GLIDE_DEADLINE,
+        });
+
+        glide.or(due.map(|at| Due {
+            at,
+            frames: Frames::No,
+            why: TYPING_DEADLINE,
+        }))
+    }
+
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        self.grep_due(cx);
+    }
+
+    /// Строка закрыта, найденное забыто; переключатели и файлы проекта остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Search {
+        *self = Self {
+            kept: self.spared(),
+            root: self.root.take(),
             opened: self.opened,
-            ..Search::default()
+            ..Self::default()
         };
     }
 }

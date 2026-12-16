@@ -4,7 +4,7 @@ use super::Pen;
 use crate::{
     draw::{Elevation, Face, Icon, Item},
     paint::{
-        FILL_HOVER, Rect, blend,
+        FILL_ACTIVE, FILL_HOVER, Rect, blend,
         kit::{HAIR, TOPLIGHT, dark, file_icon, focus_ring::FOCUS, kind},
     },
 };
@@ -18,6 +18,11 @@ impl Pen<'_> {
     /// Подложка на поднятой поверхности: клавиша, имя плашкой, строка под указателем.
     pub fn raised_hover(&self) -> u32 {
         self.on_raised(FILL_HOVER)
+    }
+
+    /// Нажатая или включённая кнопка на поднятой поверхности.
+    pub fn raised_active(&self) -> u32 {
+        self.on_raised(FILL_ACTIVE)
     }
 
     /// Волосяная черта на поднятой поверхности.

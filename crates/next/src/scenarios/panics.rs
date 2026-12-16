@@ -83,9 +83,18 @@ fn resize(h: &mut Harness) {
 }
 
 fn search(h: &mut Harness) {
-    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "Esc"] {
+    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "b"] {
         h.key(key);
+        h.work();
     }
+    h.key("Esc");
+    grep(h);
+    h.key("Esc");
+}
+
+fn grep(h: &mut Harness) {
+    h.grep("beta");
+    h.work();
 }
 
 fn line(h: &mut Harness) {
@@ -95,7 +104,7 @@ fn line(h: &mut Harness) {
 
 /// Указатель над строкой ввода под рамкой.
 fn over_line(h: &mut Harness) {
-    h.exec.pointer(Point { x: 300.0, y: 45.0 });
+    h.exec.pointer(Point { x: 400.0, y: 106.0 });
 }
 
 fn quitting(h: &mut Harness) {
@@ -266,6 +275,56 @@ fn recheck(h: &mut Harness) {
     h.settle();
 }
 
+/// Клавиши - дереву и обратно.
+fn to_tree(h: &mut Harness) {
+    for key in ["Alt+1", "Down", "Esc"] {
+        h.key(key);
+    }
+    h.settle();
+}
+
+/// Открытый `b.rs` переименован полем в дереве.
+fn renaming(h: &mut Harness) {
+    h.key("Alt+1");
+    let at = h.row("b.rs");
+    h.exec.pointer(at);
+    h.exec.press(at, Button::Right);
+    for key in ["Esc", "Shift+F6", "d", "Enter"] {
+        h.key(key);
+        h.settle();
+    }
+}
+
+/// Поле имени открыто, указатель над ним.
+fn naming(h: &mut Harness) {
+    h.key("Alt+1");
+    let at = h.row("b.rs");
+    h.exec.pointer(at);
+    h.exec.press(at, Button::Right);
+    for key in ["Esc", "Shift+F6"] {
+        h.key(key);
+    }
+    h.press(at, Button::Left);
+}
+
+fn folder(h: &mut Harness) {
+    text(h);
+    std::fs::create_dir_all(h.path("папка")).unwrap();
+    h.watched(&["папка"]);
+    h.settle();
+}
+
+/// Файл держат над свёрнутой папкой, затем кладут в неё.
+fn carrying(h: &mut Harness) {
+    let to = h.row("папка");
+    h.exec.press(h.row("c.rs"), Button::Left);
+    h.exec.pointer(to);
+    h.wait(700);
+    h.settle();
+    h.exec.release(to, Button::Left);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -278,6 +337,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (_, At::Due) => (text, letter),
 
         (Part::Layout, At::Handle) => (text, hiding),
+        (Part::Files | Part::FileOps, At::Handle | At::Input) => (two_sides, renaming),
+        (Part::FileOps, At::View | At::Paint) => (two_sides, renaming),
+        (Part::FileOps, At::Under) => (text, naming),
+        (Part::Files, At::Under) => (two_sides, renaming),
+        (Part::Files, At::Changed | At::View | At::Paint) => (text, to_tree),
+        (Part::Files, At::Deadline) => (folder, carrying),
         (Part::History, At::Handle) => (two_sides, back),
         (Part::Config, At::Handle) => (text, language),
         (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
@@ -290,8 +355,9 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
 
-        (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
+        (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
+        (Part::Search, At::Changed) => (text, search),
         (
             Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
             At::Changed,
@@ -319,6 +385,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
         (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Search, At::Deadline) => (text, grep),
         (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
         (Part::Texts, At::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
@@ -398,14 +465,24 @@ fn whole(h: &mut Harness, name: &str) {
 }
 
 /// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
-pub fn sweep(part: Part, at: At, (setup, act): Way, after: impl Fn(&mut Harness, &str)) -> usize {
+pub fn sweep(part: Part, at: At, way: Way, after: impl Fn(&mut Harness, &str)) -> usize {
+    sweep_in(FILES, (part, at), way, after)
+}
+
+/// То же в проекте из файлов `files`.
+pub fn sweep_in(
+    files: &[(&str, &str)],
+    (part, at): (Part, At),
+    (setup, act): Way,
+    after: impl Fn(&mut Harness, &str),
+) -> usize {
     let mut fell = 0;
     for reversed in [false, true] {
         for call in 0.. {
             let mut step = 0;
             loop {
                 pepe_core::local_revisions(1);
-                let mut h = Harness::new(FILES, reversed);
+                let mut h = Harness::new(files, reversed);
                 setup(&mut h);
                 let times = 1;
                 fuse::arm(Some(Bomb {
@@ -509,25 +586,30 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
     fn watched(h: &mut Harness) {
         text(h);
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.exec.send(WitnessMsg::Has(h.path("a.rs")));
+        VERSION.set(has(h));
     }
-    let version = std::cell::Cell::new(None);
-    let has = |h: &Harness| h.exec.seen().version::<Has>(&h.path("a.rs"));
+    thread_local! {
+        static VERSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+    }
+    fn has(h: &Harness) -> Option<u64> {
+        h.exec.seen().version::<Has>(&h.path("a.rs"))
+    }
     let mut h = Harness::new(FILES, false);
     watched(&mut h);
     let before = h.exec.seen().version::<Text>(&h.path("a.rs"));
     h.key("x");
     assert_ne!(h.exec.seen().version::<Text>(&h.path("a.rs")), before);
-    version.set(has(&h));
     let fell = sweep(
         Part::Texts,
         At::View,
         (watched, |h| h.key("x")),
         |h, name| {
-            assert_eq!(has(h), version.get(), "{name}");
-            sane(h, "xalpha\n");
+            assert_eq!(has(h), VERSION.get(), "{name}");
             assert!(h.see::<Prompt>(&()).is_some(), "остальные целы");
+            h.key("Esc");
+            sane(h, "xalpha\n");
         },
     );
     assert!(fell > 4, "{fell}");
