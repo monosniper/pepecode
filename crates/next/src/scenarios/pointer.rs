@@ -21,7 +21,6 @@ use crate::{
         view::{AreaId, AreaRef, EDITOR, Point, ROOT, Rect, Tip, WindowView},
     },
     layout::view::{FRAME, Split},
-    popup::view::Dialog,
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -882,8 +881,8 @@ fn back_and_forward_of_the_mouse_are_acts() {
 fn press_in_the_title_closes_the_menu_and_moves_the_window() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.tap(cell(h, "a.txt", 0, 2), Button::Right, 1);
-        let open = |h: &Harness| h.see::<Dialog>(&AreaId::Menu).is_some();
+        h.key("Alt+Enter");
+        let open = |h: &Harness| h.popup(AreaId::Menu);
         assert!(open(h));
         h.tap(Point { x: 600.0, y: 15.0 }, Button::Left, 1);
         assert!(!open(h));
