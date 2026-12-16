@@ -27,11 +27,13 @@ use pepe_lib::{
         registry::{self, Entry},
     },
     platform::environment,
+    search::files::listed,
 };
 use pepe_ui::{
     draw::{Display, Raster},
     keys::{Act, KeyName, Mods, Stroke},
     paint::{Focus, Tone},
+    text::{Text as Label, t},
 };
 use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -54,17 +56,19 @@ use crate::{
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
+    layout::view::PROMPT,
     panes::view::{Shown, Tabs, strip, text_area},
     popup::view::{Dialog, Listed},
+    search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
-        view::{Text, Viewport},
+        view::{Text, Viewport, peeked},
     },
     world::{
-        Board, Clip, DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
-        Request, Requirement, ServerSignal, Start, Watched, World,
+        self, Board, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note,
+        ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched, World,
     },
 };
 
@@ -170,6 +174,15 @@ struct State {
     board: Board,
     /// Отказ буфера обмена.
     broken_board: Option<String>,
+    /// Файл, который сменят снаружи между чтением и записью замены, и его текст.
+    meddled: Option<(PathBuf, String)>,
+    /// Обходов проекта и поисков по нему было.
+    walks: usize,
+    greps: usize,
+    /// Поисков, которые начались уже ненужными.
+    dropped: usize,
+    /// Обход говорит, что его обрезали.
+    cut: bool,
 }
 
 pub struct Fake {
@@ -287,6 +300,58 @@ impl World for Fake {
             Some(error) => Box::new(|| Err(error)),
             None => state.board.paste(),
         }
+    }
+
+    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+        assert!(!root.join("упадёт.txt").exists(), "обход упал");
+        let mut state = self.state();
+        state.walks += 1;
+        let (cut, sorted) = (state.cut, state.recorded.is_none());
+        drop(state);
+        let (mut files, _) = listed(root, &|| !still());
+        // Записи сверяются с main: порядок обхода - его.
+        if sorted {
+            files.sort();
+        }
+
+        (files, cut)
+    }
+
+    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
+        assert!(!grep.text.contains('¶'), "поиск упал");
+        let mut state = self.state();
+        state.greps += 1;
+        state.dropped += usize::from(!still());
+        drop(state);
+        let mut found = world::grep(grep, still);
+        if self.state().recorded.is_none() {
+            let mut lines = found.lines.to_vec();
+            lines.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
+            found.lines = lines.into();
+        }
+
+        found
+    }
+
+    fn fits(&self, path: &Path, swap: &Swap) -> bool {
+        world::fits(path, swap)
+    }
+
+    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String> {
+        let text = fs::read_to_string(path).unwrap_or_default();
+        assert!(!text.contains('§'), "запись упала");
+        let mut state = self.state();
+        if state.no_writes {
+            return Err(swap.refused(path, "нет прав"));
+        }
+        let meddled = state.meddled.take_if(|(it, _)| it == path);
+        drop(state);
+
+        world::swap(path, swap, || {
+            if let Some((path, text)) = meddled {
+                fs::write(path, text).unwrap();
+            }
+        })
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -694,6 +759,11 @@ impl Harness {
             mark: "",
             board: Board::default(),
             broken_board: None,
+            meddled: None,
+            walks: 0,
+            greps: 0,
+            dropped: 0,
+            cut: false,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -942,13 +1012,101 @@ impl Harness {
         self.settle();
     }
 
-    /// Файл открыт строкой "открыть файл".
+    /// Файл открыт строкой "открыть файл"; его чтение ждёт `work`.
     pub fn open_typed(&mut self, name: &str) {
         self.key("Ctrl+Shift+N");
-        for letter in name.chars() {
-            self.key(&letter.to_string());
-        }
+        self.type_in(name);
+        self.work();
         self.key("Enter");
+    }
+
+    /// Набирает `text` по знаку.
+    pub fn type_in(&mut self, text: &str) {
+        for sign in text.chars() {
+            self.key(&sign.to_string());
+        }
+    }
+
+    /// Открытая строка поиска.
+    pub fn prompt(&self) -> Option<&PromptView> {
+        self.see::<Prompt>(&())
+    }
+
+    /// Окошко поиска по проекту ищет `text`; найденное пришло, прочее начатое ждёт `work`.
+    pub fn grep(&mut self, text: &str) {
+        let open = self.prompt().is_some_and(|it| it.kind == Kind::Grep);
+        if !open || self.focus() != PROMPT {
+            self.key("Ctrl+Shift+F");
+        }
+        self.key("Ctrl+A");
+        self.type_in(text);
+        self.wait(120);
+        let found = self.start();
+        self.finish(found);
+    }
+
+    /// Файл `name` - в предпросмотре окошка поиска по проекту: ищется его первое слово.
+    pub fn peek(&mut self, name: &str) {
+        let (path, text) = (self.path(name), self.on_disk(name));
+        let word = |sign: char| !sign.is_alphanumeric();
+        let word = text.split(word).find(|it| !it.is_empty()).unwrap();
+        self.grep(word);
+        for _ in 0..self.prompt().unwrap().rows.unwrap().count {
+            if peeked(&self.exec.seen()) == Some(&path) {
+                return;
+            }
+            self.key("Down");
+        }
+        assert_eq!(peeked(&self.exec.seen()), Some(&path), "не найден");
+    }
+
+    /// Слова строки ввода и её списка, какими их пишет `App::observed`; `was` - прежние слова
+    /// списка: main помнит его и после закрытия строки.
+    pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
+        let Some(line) = self.prompt() else {
+            return [("строка", String::new()), ("список", was.into())];
+        };
+        let label = t(match line.kind {
+            Kind::Find => Label::AskFind,
+            Kind::Grep => Label::AskGrep,
+            Kind::File => Label::AskFile,
+        });
+        let with = line.with.as_ref().map(|with| format!(" -> {with:?}"));
+        let (text, switches, on) = (&line.text, line.switches, line.on_replace);
+        let with = with.unwrap_or_default();
+        let words = format!("{label} {text:?}{with} {switches:?} замена в фокусе {on}");
+        let rows = line.rows.filter(|_| line.kind == Kind::File);
+        let listed = rows.map(|rows| match rows.count {
+            0 => String::new(),
+            count => format!("{count} строк, выбрана {}, в панели false", rows.picked),
+        });
+
+        [("строка", words), ("список", listed.unwrap_or(was.into()))]
+    }
+
+    /// Обходов проекта и поисков по нему с прошлого вызова.
+    pub fn walks(&self) -> (usize, usize) {
+        let mut state = self.world.state();
+
+        (
+            std::mem::take(&mut state.walks),
+            std::mem::take(&mut state.greps),
+        )
+    }
+
+    /// Поисков по проекту с прошлого вызова, которые взялись снятыми.
+    pub fn dropped(&self) -> usize {
+        std::mem::take(&mut self.world.state().dropped)
+    }
+
+    /// Обход проекта говорит, что его обрезали.
+    pub fn cut_walks(&self) {
+        self.world.state().cut = true;
+    }
+
+    /// Файл `name` сменят снаружи на `text` посреди его замены.
+    pub fn meddle(&self, name: &str, text: &str) {
+        self.world.state().meddled = Some((self.path(name), text.into()));
     }
 
     pub fn close(&mut self, name: &str) {
@@ -1026,6 +1184,14 @@ impl Harness {
     pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
         let at = self.at(area, row, cell);
         self.press(at, Button::Left);
+    }
+
+    /// Клавиши - тексту `name` под строкой поиска, курсор - в его начале.
+    pub fn below(&mut self, name: &str) {
+        let area = self.text_area(name);
+        self.click(&area, 12, 0);
+        assert_eq!(self.focus(), area);
+        self.key("Ctrl+Home");
     }
 
     /// Щелчок; повторный в той же точке - не двойной: между ними проходит время.

@@ -7,6 +7,7 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -27,9 +28,9 @@ use crate::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{DiskStamp, Watched, World},
+    world::{DiskStamp, Swap, Watched, World},
 };
-use msg::{Check, DiskEvent, DiskMsg, Written};
+use msg::{Check, DiskEvent, DiskMsg, Tally, Written};
 use view::Writing;
 
 /// Сколько после записи файла его перемены считаются своими.
@@ -73,6 +74,8 @@ pub struct Disk {
     own: HashMap<PathBuf, Own>,
     /// Отметки, с которыми файл прочесть не удалось.
     unread: HashMap<PathBuf, DiskStamp>,
+    /// Замена по проекту: сколько файлов впереди и что сделано.
+    swapping: Option<(usize, Tally)>,
     /// Срок полной сверки.
     sweep: Option<Instant>,
     /// Клавиши были у окна.
@@ -485,6 +488,65 @@ impl Disk {
         }
     }
 
+    /// Замена в файлах `files`: каждый пишется своей работой, если с тех пор, как его прочли для
+    /// замены, он тот же; у открытого с правками файл не трогается.
+    fn swap(&mut self, files: Vec<PathBuf>, swap: &Arc<Swap>, done: Tally, cx: &mut Cx<Self>) {
+        let (left, tally) = self.swapping.get_or_insert_default();
+        tally.count += done.count;
+        tally.files += done.files;
+        tally.failed.extend(done.failed);
+        for path in files {
+            if cx.see::<Text>(&path).is_some_and(|text| text.dirty) {
+                let why = t(Label::ChangedMeanwhile);
+                tally.failed.push(swap.refused(&path, why));
+                continue;
+            }
+            *left += 1;
+            let (file, swap) = (path.clone(), swap.clone());
+            let query = Query::new(Lane::Writes, move |world| world.swap(&file, &swap));
+            cx.query(query.sign(Sign::Replacing), move |answer| {
+                DiskMsg::Swapped {
+                    path: path.clone(),
+                    answer,
+                }
+            });
+        }
+        self.swaps_end(cx);
+    }
+
+    /// Файл `path` заменён или нет; открытый - сверяется.
+    fn swapped(
+        &mut self,
+        path: &PathBuf,
+        answer: Answer<Result<usize, String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        if let Some((left, tally)) = &mut self.swapping {
+            *left = left.saturating_sub(1);
+            match answer {
+                Answer::Fresh(Ok(0)) => {}
+                Answer::Fresh(Ok(count)) => {
+                    tally.count += count;
+                    tally.files += 1;
+                }
+                Answer::Fresh(Err(error)) => tally.failed.push(error),
+                Answer::Cached(_) | Answer::Failed => {
+                    tally.failed.push(format!("{}: {NOTICE}", path.display()));
+                }
+            }
+        }
+        self.check(path, cx);
+        self.swaps_end(cx);
+    }
+
+    /// Заменены все файлы: итог.
+    fn swaps_end(&mut self, cx: &mut Cx<Self>) {
+        if let Some((_, tally)) = self.swapping.take_if(|(left, _)| *left == 0) {
+            cx.emit(DiskEvent::Swapped);
+            cx.to(tally.said());
+        }
+    }
+
     /// Запись кончилась, если не начата следующая; затем сверка с тем, что сменилось за её время.
     fn ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
         let this = |it: &Pending| it.revision == revision;
@@ -525,6 +587,8 @@ impl Component for Disk {
                 state,
                 answer,
             } => self.written(path, revision, state, answer, cx),
+            DiskMsg::Swap { files, swap, done } => self.swap(files, &swap, done, cx),
+            DiskMsg::Swapped { path, answer } => self.swapped(&path, answer, cx),
             DiskMsg::Ended { path, revision } => self.ended(path, revision, cx),
             DiskMsg::Taken {
                 path,
@@ -625,12 +689,13 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы и свои записи остаются; перемены упавшей пачки потеряны - полная сверка.
+    /// Слежка, вопросы, свои записи и счёт замены, чьи файлы ещё пишутся, остаются; перемены упавшей пачки потеряны - полная сверка.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
             watch: self.watch.take(),
             asked: std::mem::take(&mut self.asked),
             own: std::mem::take(&mut self.own),
+            swapping: self.swapping.take(),
             sweep: Some(cx.now),
             focused: self.focused,
             ..Disk::default()

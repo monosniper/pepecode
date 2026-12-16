@@ -12,8 +12,8 @@ use crate::{
         view::{AreaId, AreaRef, Point, Rect, WindowView},
     },
     layout::view::FRAME,
+    layout::view::PROMPT,
     panes::view::Shown,
-    search::{msg::SearchMsg, view::PREVIEW},
     texts::view::{Caret, Viewport},
 };
 
@@ -325,29 +325,29 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
             h.see::<Viewport>(&path).unwrap().rows.len()
         };
         assert_eq!(rows(h, "a.rs"), 1);
-        h.exec.send(SearchMsg::Peek(h.path("a.rs")));
+        h.peek("a.rs");
         h.settle();
-        assert_eq!(rows(h, "a.rs"), 2, "перенос по предпросмотру");
+        assert_eq!(rows(h, "a.rs"), 3, "перенос по предпросмотру");
         let drawn: Vec<_> = h.exec.drawn(&area).map(harness::lines).collect();
         assert_eq!(drawn.len(), 2);
         assert!(drawn.iter().all(|list| !list.is_empty()));
         assert_ne!(drawn[0][0].0, drawn[1][0].0);
-        assert_eq!(h.focus(), PREVIEW);
+        assert_eq!(h.focus(), PROMPT);
 
         // Нажатие в предпросмотре - по его переносу, клавиши - тексту в нём.
         h.click(&area, 1, 2);
         let column = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column;
-        assert!(column > 30, "{column}");
+        assert!(column > 20, "{column}");
         assert_eq!(h.focus(), area);
         h.key("Esc");
-        assert!(!h.visible(&PREVIEW));
+        assert!(!h.visible(&PROMPT));
         assert_eq!((rows(h, "a.rs"), h.focus()), (1, area.clone()));
         assert_eq!(h.exec.drawn(&area).count(), 1);
 
         // Файла нет во вкладке панели: показан только в предпросмотре.
-        h.exec.send(SearchMsg::Peek(h.path("b.rs")));
+        h.peek("b.rs");
         h.settle();
-        assert_eq!(rows(h, "b.rs"), 2);
+        assert_eq!(rows(h, "b.rs"), 3);
         assert_eq!(h.exec.drawn(&h.text_area("b.rs")).count(), 1);
         let shown = h.see::<Shown>(&()).unwrap().active().cloned();
         assert_eq!(shown, Some(h.path("a.rs")));

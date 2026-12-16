@@ -14,13 +14,14 @@ use pepe_lib::{
     infra::{clipboard::Link, process},
     lsp::registry::{self, Entry},
     platform::{self, environment, needs},
+    search::files::listed,
 };
 use serde_json::Value;
 
 use super::{
-    Clip, DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Pasting, Request,
-    Requirement, ServerSignal, Start, Wake, Watched, World, board::Board, files, serve::Serving,
-    watch::Watching,
+    Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
+    Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World, board::Board, files,
+    project, serve::Serving, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -96,6 +97,22 @@ impl World for Edge {
 
     fn paste(&self) -> Pasting {
         self.board().paste()
+    }
+
+    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+        listed(root, &|| !still())
+    }
+
+    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
+        project::grep(grep, still)
+    }
+
+    fn fits(&self, path: &Path, swap: &Swap) -> bool {
+        project::fits(path, swap)
+    }
+
+    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String> {
+        project::swap(path, swap, || {})
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {

@@ -6,7 +6,17 @@ pub mod list;
 pub mod scroll;
 pub mod zoom;
 
-use pepe_ui::keys::Act;
+use pepe_ui::{
+    draw::{Display, Fonts, Look, pen::Pen},
+    keys::Act,
+};
+
+/// Мерка без рисунка.
+pub fn measured<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
+    let out = &mut Display::default();
+
+    using(&Pen { out, look, fonts })
+}
 
 /// Действия `parts` одним списком из `N`: область берёт действия поля или списка и свои.
 pub const fn joined<const N: usize>(parts: &[&[Act]]) -> [Act; N] {

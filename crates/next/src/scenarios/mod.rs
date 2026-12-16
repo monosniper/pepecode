@@ -21,6 +21,7 @@ mod review2;
 mod review3;
 mod rules;
 mod scroll;
+mod search;
 mod servers;
 mod status;
 mod tabs;

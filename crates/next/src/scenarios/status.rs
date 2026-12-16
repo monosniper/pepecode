@@ -585,6 +585,7 @@ fn line_counts_carets_and_the_selected() {
         h.key("Alt+j");
         assert_eq!(shown(h)[1], "выделено: 3");
         h.key("Ctrl+F");
+        h.work();
         assert_eq!(shown(h)[1], "UTF-8", "при строке ввода - нет");
         h.key("Esc");
         assert_eq!(shown(h)[1], "выделено: 3");
@@ -681,6 +682,8 @@ fn every_sign_is_lit_or_awaited() {
     let lit = [
         Sign::Opening,
         Sign::Saving,
+        Sign::Searching,
+        Sign::Replacing,
         Sign::Defining,
         Sign::Providing,
         Sign::Indexing,

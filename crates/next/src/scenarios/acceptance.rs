@@ -195,7 +195,7 @@ fn p09_refusal_of_one_file_leaves_the_request_of_another() {
         h.key("y");
         h.rewrite("b.rs", "чужое\n");
         h.key("Ctrl+S");
-        h.open_typed("a.rs");
+        h.ask_open("a.rs", false);
         let refused = h.start();
         h.finish(refused.into_iter().collect());
         h.settle();

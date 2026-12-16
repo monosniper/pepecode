@@ -83,7 +83,6 @@ macro_rules! families {
             Stack: stack = crate::exec::view::Stack;
             Area: area = crate::exec::view::Area;
             Place: place = crate::exec::view::Place;
-            Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
             Hot: hot = crate::exec::view::Hot;
             Tip: tip = crate::exec::view::Tip;
@@ -145,8 +144,8 @@ pub enum AreaId {
     Ghost,
     Text(PathBuf),
     Prompt,
-    /// Окошко предпросмотра файла.
-    Preview,
+    /// Затемнение под окошком поиска по проекту.
+    Veil,
     Modal,
     Menu,
     /// Окошко стоящего вопроса.
@@ -192,7 +191,6 @@ pub enum Sign {
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (8, &[Sign::Listing, Sign::Moving, Sign::Copying]),
     (13, &[Sign::SavingSettings]),
-    (14, &[Sign::Searching, Sign::Replacing]),
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
@@ -227,18 +225,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         ],
     ),
     (10, &[K::CompletionInsert]),
-    (
-        14,
-        &[
-            K::FindProject,
-            K::ReplaceProject,
-            K::ReplaceInFile,
-            K::FindCase,
-            K::FindWord,
-            K::FindRegex,
-            K::FindSelectFound,
-        ],
-    ),
     (
         16,
         &[
@@ -317,7 +303,16 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::CommonCancel => SearchMsg::Cancel.into(),
         K::FindNext => SearchMsg::Step { back: false }.into(),
         K::FindPrev => SearchMsg::Step { back: true }.into(),
-        K::FindInFile => SearchMsg::Find(origin).into(),
+        K::FindInFile | K::ReplaceInFile => {
+            let replace = key == K::ReplaceInFile;
+
+            SearchMsg::Find { origin, replace }.into()
+        }
+        K::FindProject | K::ReplaceProject => {
+            let replace = key == K::ReplaceProject;
+
+            SearchMsg::Grep { origin, replace }.into()
+        }
         K::FindFile => SearchMsg::File(origin).into(),
         K::PaneLeft => PanesMsg::Side { right: false }.into(),
         K::PaneRight => PanesMsg::Side { right: true }.into(),

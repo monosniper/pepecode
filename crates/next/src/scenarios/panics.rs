@@ -83,9 +83,18 @@ fn resize(h: &mut Harness) {
 }
 
 fn search(h: &mut Harness) {
-    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "Esc"] {
+    for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "b"] {
         h.key(key);
+        h.work();
     }
+    h.key("Esc");
+    grep(h);
+    h.key("Esc");
+}
+
+fn grep(h: &mut Harness) {
+    h.grep("beta");
+    h.work();
 }
 
 fn line(h: &mut Harness) {
@@ -95,7 +104,7 @@ fn line(h: &mut Harness) {
 
 /// Указатель над строкой ввода под рамкой.
 fn over_line(h: &mut Harness) {
-    h.exec.pointer(Point { x: 300.0, y: 45.0 });
+    h.exec.pointer(Point { x: 400.0, y: 106.0 });
 }
 
 fn quitting(h: &mut Harness) {
@@ -290,8 +299,9 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
 
-        (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
+        (Part::Config | Part::Layout, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
+        (Part::Search, At::Changed) => (text, search),
         (
             Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
             At::Changed,
@@ -319,6 +329,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
         (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Search, At::Deadline) => (text, grep),
         (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
         (Part::Texts, At::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
@@ -398,14 +409,24 @@ fn whole(h: &mut Harness, name: &str) {
 }
 
 /// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
-pub fn sweep(part: Part, at: At, (setup, act): Way, after: impl Fn(&mut Harness, &str)) -> usize {
+pub fn sweep(part: Part, at: At, way: Way, after: impl Fn(&mut Harness, &str)) -> usize {
+    sweep_in(FILES, (part, at), way, after)
+}
+
+/// То же в проекте из файлов `files`.
+pub fn sweep_in(
+    files: &[(&str, &str)],
+    (part, at): (Part, At),
+    (setup, act): Way,
+    after: impl Fn(&mut Harness, &str),
+) -> usize {
     let mut fell = 0;
     for reversed in [false, true] {
         for call in 0.. {
             let mut step = 0;
             loop {
                 pepe_core::local_revisions(1);
-                let mut h = Harness::new(FILES, reversed);
+                let mut h = Harness::new(files, reversed);
                 setup(&mut h);
                 let times = 1;
                 fuse::arm(Some(Bomb {
@@ -509,7 +530,7 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
     fn watched(h: &mut Harness) {
         text(h);
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 0, 0);
+        h.below("a.rs");
         h.exec.send(WitnessMsg::Has(h.path("a.rs")));
     }
     let version = std::cell::Cell::new(None);
@@ -526,8 +547,9 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
         (watched, |h| h.key("x")),
         |h, name| {
             assert_eq!(has(h), version.get(), "{name}");
-            sane(h, "xalpha\n");
             assert!(h.see::<Prompt>(&()).is_some(), "остальные целы");
+            h.key("Esc");
+            sane(h, "xalpha\n");
         },
     );
     assert!(fell > 4, "{fell}");

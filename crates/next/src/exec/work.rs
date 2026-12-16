@@ -13,7 +13,7 @@ use super::{
     component::{Step, withdrawn},
 };
 pub use crate::list::Sign;
-use crate::world::{FileColors, Pasted, ServerReply, World};
+use crate::world::{FileColors, Grepped, Pasted, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,6 +26,8 @@ pub enum Lane {
     Highlight,
     /// Поиск и установка программ, просьбы системе.
     Tools,
+    /// Обход файлов проекта и поиск в них и в тексте.
+    Search,
     /// Чтение буфера обмена: по порядку.
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
@@ -40,7 +42,7 @@ impl Lane {
     /// Сколько работ полосы идёт сразу.
     fn limit(self) -> usize {
         match self {
-            Lane::Reads | Lane::Highlight => 4,
+            Lane::Reads | Lane::Highlight | Lane::Search => 4,
             // Установка длится минутами и остальных не держит.
             Lane::Tools => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
@@ -142,8 +144,19 @@ type Recall<V> = Box<dyn FnOnce(&mut Caches, Lane) -> ([Option<V>; 2], Remember<
 /// Свежий ответ запомнен; `None` - он совпал с показанным сохранённым.
 type Remember<V> = Box<dyn FnOnce(&mut Caches, V) -> Option<V> + Send>;
 
+/// Нужен ли ещё ответ: запрос снят или заменён - работа бросается на полпути.
+pub struct Wanted(Weak<()>);
+
+impl Wanted {
+    pub fn still(&self) -> bool {
+        self.0.strong_count() > 0
+    }
+}
+
 pub struct Query<V> {
     lane: Lane,
+    /// Живо, пока запрос в таблице работ: по нему работа узнаёт, что её сняли.
+    alive: Arc<()>,
     slot: Option<Slot>,
     keep: bool,
     sign: Option<Sign>,
@@ -154,6 +167,21 @@ pub struct Query<V> {
 impl<V> Query<V> {
     pub fn new(lane: Lane, run: impl FnOnce(&dyn World) -> V + Send + 'static) -> Self {
         Self::with(lane, Job::Here(Box::new(run)))
+    }
+
+    /// Долгая работа, которая бросается, когда её ответ больше не нужен.
+    pub fn droppable(
+        lane: Lane,
+        run: impl FnOnce(&dyn World, &Wanted) -> V + Send + 'static,
+    ) -> Self {
+        let alive = Arc::new(());
+        let wanted = Wanted(Arc::downgrade(&alive));
+        let job = Job::Here(Box::new(move |world: &dyn World| run(world, &wanted)));
+
+        Query {
+            alive,
+            ..Self::with(lane, job)
+        }
     }
 
     /// Вопрос процессу подписки `sub`.
@@ -177,6 +205,7 @@ impl<V> Query<V> {
     fn with(lane: Lane, job: Job<V>) -> Self {
         Query {
             lane,
+            alive: Arc::new(()),
             slot: None,
             keep: lane == Lane::Writes,
             sign: None,
@@ -224,7 +253,7 @@ impl<V> Query<V> {
                     return shown.is_none().then_some(fresh);
                 }
                 if let Some(memory) = V::memory(caches, lane) {
-                    memory.cache.put(key, fresh.clone());
+                    memory.cache.put(key, fresh.clone(), V::LIMIT);
                 }
 
                 (shown.as_ref() != Some(&fresh)).then_some(fresh)
@@ -265,7 +294,7 @@ pub enum About {
 type Version = (u64, u64);
 type CacheKey = (String, About, Version);
 
-/// Сколько ответов помнит полоса.
+/// Сколько ответов помнит полоса, если их вид не говорит иного.
 const LIMIT: usize = 256;
 
 /// Ответы полосы; лишние вытесняются по давности.
@@ -283,10 +312,10 @@ impl<V: Clone> Cache<V> {
         Some(value.clone())
     }
 
-    fn put(&mut self, key: CacheKey, value: V) {
+    fn put(&mut self, key: CacheKey, value: V, limit: usize) {
         self.tick += 1;
         self.entries.insert(key, (value, self.tick));
-        if self.entries.len() > LIMIT {
+        if self.entries.len() > limit {
             let oldest = self.entries.iter().min_by_key(|(_, (_, used))| *used);
             if let Some(key) = oldest.map(|(key, _)| key.clone()) {
                 self.entries.remove(&key);
@@ -342,6 +371,7 @@ impl<V> Memory<V> {
 pub struct Caches {
     server: BTreeMap<SubId, Memory<ServerReply>>,
     colors: Memory<FileColors>,
+    found: Memory<Grepped>,
 }
 
 impl Caches {
@@ -349,6 +379,7 @@ impl Caches {
         match lane {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
+            Lane::Search => self.found.touch(touch),
             Lane::Reads | Lane::Writes | Lane::Tools | Lane::Clipboard => {}
         }
     }
@@ -356,6 +387,9 @@ impl Caches {
 
 /// Ответ, который помнит полоса.
 pub trait Cached: Clone + PartialEq + Send + 'static {
+    /// Сколько таких ответов помнит полоса.
+    const LIMIT: usize = LIMIT;
+
     /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
 
@@ -384,6 +418,14 @@ impl Cached for FileColors {
     }
 }
 
+impl Cached for Grepped {
+    const LIMIT: usize = 32;
+
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
+        (lane == Lane::Search).then_some(&mut caches.found)
+    }
+}
+
 type ReplyTo<V> = Arc<dyn Fn(Answer<V>) -> Msg + Send + Sync>;
 /// Итог работы на потоке исполнителя: сообщение хозяину.
 type Finish = Box<dyn FnOnce(&mut Caches) -> Option<Msg> + Send>;
@@ -402,6 +444,7 @@ type Begin =
 /// Запрос до постановки в полосу.
 pub struct Start {
     lane: Lane,
+    alive: Arc<()>,
     slot: Option<Slot>,
     keep: bool,
     sign: Option<Sign>,
@@ -414,6 +457,7 @@ impl Start {
     pub(super) fn new<V: Send + 'static>(query: Query<V>, reply: ReplyTo<V>) -> Self {
         let Query {
             lane,
+            alive,
             slot,
             keep,
             sign,
@@ -468,6 +512,7 @@ impl Start {
 
         Start {
             lane,
+            alive,
             slot,
             keep,
             sign,
@@ -613,6 +658,7 @@ pub(super) enum WorkOp {
 
 struct Request {
     owner: Part,
+    _alive: Arc<()>,
     lane: Lane,
     slot: Option<Slot>,
     lost: Box<dyn FnOnce() -> Msg + Send>,
@@ -785,6 +831,7 @@ impl Works {
     ) {
         let Start {
             lane,
+            alive,
             slot,
             keep,
             sign,
@@ -802,6 +849,7 @@ impl Works {
         steps.extend(first.map(|msg| Step::Ready { id, msg }));
         let request = Request {
             owner,
+            _alive: alive,
             lane,
             slot,
             lost,

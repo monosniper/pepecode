@@ -18,7 +18,7 @@ use crate::exec::{
     input::{Act, Button as Finger, Cursor, Grab, Input, ResizeDirection, Source, TipText, Under},
     view::{
         Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
-        Project, ROOT, Rect, Tip, Wants, Window,
+        Project, ROOT, Rect, Tip, Window,
     },
 };
 use crate::{
@@ -27,9 +27,7 @@ use crate::{
 };
 use msg::LayoutMsg;
 use title::Head;
-use view::{
-    EDGES, FRAME, Favicon, FaviconView, LABEL, PROMPT, RIM, Rooms, RoomsView, Split, SplitView,
-};
+use view::{EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Rooms, RoomsView, Split, SplitView};
 
 /// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
 /// наименьшая.
@@ -162,7 +160,6 @@ impl View<Place> for Slot {
         let scale = seen.look().scale;
         let (width, height) = (window.width, window.height);
         let head = paint::title_height(scale.ui) as f64;
-        let line = seen.see::<Wants>(&PROMPT).copied().unwrap_or(0.0);
         let [own, other] = seen
             .see::<Rooms>(&())
             .map_or_else(Default::default, |rooms| rooms.columns);
@@ -178,10 +175,9 @@ impl View<Place> for Slot {
             }
             area if [ROOT, RIM, LABEL].contains(area) => Rect::new(0.0, 0.0, width, height),
             area if *area == FRAME => Rect::new(0.0, 0.0, width, head),
-            area if *area == PROMPT => Rect::new(left, head, room, line),
             area if *area == STATUS => Rect::new(0.0, height - status, width, status),
             area if *area == EDGES => Rect::new(0.0, head, width, middle),
-            _ => Rect::new(left, head + line, room, (middle - line).max(0.0)),
+            _ => Rect::new(left, head, room, middle),
         };
 
         rect.into()
@@ -211,7 +207,7 @@ impl Default for Layout {
             sizes: Tracked::starting([((), Sizes::default())]),
             favicon: Tracked::default(),
             slots: Tracked::starting(
-                [ROOT, FRAME, RIM, PROMPT, EDITOR, EDGES, LABEL, STATUS].map(|area| (area, Slot)),
+                [ROOT, FRAME, RIM, EDITOR, EDGES, LABEL, STATUS].map(|area| (area, Slot)),
             ),
         }
     }

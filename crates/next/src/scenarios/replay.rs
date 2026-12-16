@@ -34,7 +34,7 @@ use crate::{
     popup::msg::Ask,
     texts::{
         msg::{Cause, How, TextsMsg},
-        view::{Caret, Text},
+        view::{Caret, Text, peeked},
     },
 };
 
@@ -44,8 +44,6 @@ const ALL: &str = "*";
 /// Чего нет: запись, что именно, задача плана, причина. Задача, которая это делает, убирает
 /// свои строки.
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
-    (ALL, Field("строка"), "П14", "строка поиска - упрощённая"),
-    (ALL, Field("список"), "П14", "найденного списком нет"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
@@ -85,7 +83,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П10",
         "списка дополнения нет",
     ),
-    ("поиск-файла", Till("начало"), "П14", "поиска файла нет"),
     (
         "текст-прокрутка-с-переносом",
         Till("начало"),
@@ -132,6 +129,15 @@ const JOBS: [(&str, &str); 3] = [
     ("take", "перечитать файл"),
 ];
 
+/// То же у полосы поиска.
+const SEARCHES: [(&str, &str); 5] = [
+    ("find", "поиск в файле"),
+    ("grep", "поиск по проекту"),
+    ("walk", "индекс файлов"),
+    ("rank", "ранжирование"),
+    ("swap", "замена по проекту"),
+];
+
 /// Имя работы в итогах; уведомления серверам языков не показываются.
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
@@ -142,6 +148,12 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Clipboard, _) => Some("чтение буфера"),
+        (Lane::Search, name) => {
+            let name = name.expect("у поиска есть место");
+            let known = SEARCHES.iter().find(|(own, _)| *own == name);
+
+            Some(known.unwrap_or_else(|| panic!("поиска `{name}` нет")).1)
+        }
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
@@ -223,6 +235,8 @@ struct Player {
     size: (usize, usize),
     /// Просьбы к окну на последнем шаге.
     asked: Vec<String>,
+    /// Слова последнего списка строки ввода.
+    listed: String,
 }
 
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
@@ -322,6 +336,7 @@ impl Player {
             at: None,
             size: (record.width as usize, record.height as usize),
             asked: vec![format!("заголовок {title:?}")],
+            listed: String::new(),
         };
         // До первого движения main считает указатель в углу окна.
         player.harness.exec.pointer(Point::default());
@@ -439,6 +454,8 @@ impl Player {
                         '\t' => self.key(press::pressed("Tab")),
                         sign => self.harness.exec.key(&press::text(&sign.to_string())),
                     }
+                    // Работа, начатая каждым знаком, в списке своя, как у main.
+                    self.take();
                 }
             }
             Step::Move(at) => _ = self.go(*at),
@@ -598,8 +615,10 @@ impl Player {
     }
 
     /// Наблюдаемое: имена полей - как у main.
-    fn seen(&self) -> Vec<(String, String)> {
+    fn seen(&mut self) -> Vec<(String, String)> {
         let h = &self.harness;
+        let prompted = h.prompted(&self.listed);
+        self.listed.clone_from(&prompted[1].1);
         let root = h.path("");
         let short = |path: &Path| {
             let path = path.strip_prefix(&root).unwrap_or(path);
@@ -607,10 +626,15 @@ impl Player {
             path.display().to_string()
         };
         let shown = h.see::<Shown>(&()).expect("панели");
+        let peeked = peeked(&h.exec.seen());
         let rows = h.exec.rows();
         let tab = |(side, path): (usize, &std::path::PathBuf)| {
             let text = h.see::<Text>(path).expect("текст вкладки");
-            let on = shown.shown[side].as_ref() == Some(path);
+            let on = match peeked {
+                // Показанной вкладкой main делает файл предпросмотра (4.6).
+                Some(peeked) => peeked == path,
+                None => shown.shown[side].as_ref() == Some(path),
+            };
             let active = usize::from(shown.right) == side;
             let signs = [(text.dirty, "+"), (on && active, "*"), (on && !active, "'")];
             let signs = signs
@@ -641,7 +665,8 @@ impl Player {
             let carets = carets.collect::<Vec<_>>().join(" ");
             seen.push((format!("курсоры {name}"), carets));
         }
-        seen.extend(h.popups().map(|(name, words)| (name.to_owned(), words)));
+        let popups = h.popups().into_iter().chain(prompted);
+        seen.extend(popups.map(|(name, words)| (name.to_owned(), words)));
         let notice = h
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());

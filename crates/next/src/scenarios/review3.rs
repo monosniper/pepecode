@@ -80,7 +80,7 @@ fn r03_press_outside_closes_the_line_of_files() {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         assert!(h.visible(&crate::layout::view::PROMPT));
-        h.click(&h.text_area("a.txt"), 1, 2);
+        h.click(&h.text_area("a.txt"), 12, 2);
         assert!(!h.visible(&crate::layout::view::PROMPT));
     });
 }
@@ -243,10 +243,10 @@ fn line_is_closed_only_by_a_left_press_outside() {
         let prompt = crate::layout::view::PROMPT;
         let text = h.text_area("a.txt");
         h.key("Ctrl+Shift+N");
-        h.press(h.at(&text, 1, 2), Button::Right);
+        h.press(h.at(&text, 12, 2), Button::Right);
         h.key("Esc");
         assert!(h.visible(&prompt), "правая кнопка");
-        h.press(h.at(&text, 1, 2), Button::Right);
+        h.press(h.at(&text, 12, 2), Button::Right);
         let menu = AreaRef::new(Part::Popup, AreaId::Menu);
         let place = place_of(&h.exec, &menu).unwrap();
         let row = Point {
@@ -257,14 +257,14 @@ fn line_is_closed_only_by_a_left_press_outside() {
         assert!(h.visible(&prompt), "строка меню");
         let place = place_of(&h.exec, &prompt).unwrap();
         let own = Point {
-            x: place.x + 5.0,
-            y: place.y + 5.0,
+            x: place.x + 30.0,
+            y: place.y + 25.0,
         };
         h.press(own, Button::Left);
         assert!(h.visible(&prompt), "она сама");
         h.key("Esc");
         h.key("Ctrl+F");
-        h.click(&text, 1, 2);
+        h.click(&text, 12, 2);
         assert!(h.visible(&prompt), "поиск в файле");
     });
 }

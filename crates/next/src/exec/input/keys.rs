@@ -339,6 +339,7 @@ impl Exec {
         }
         let (source, leaf) = (Source::Keyboard, self.leaf());
         let (mut step, mut passed, mut stopped) = (None, Vec::new(), false);
+        let mut once = ONCE;
         for (area, view) in links {
             let Some(keys) = view.keys else {
                 continue;
@@ -348,6 +349,9 @@ impl Exec {
             let text = typed(press, keys.context);
             step = match (&reading, text) {
                 (Reading::Own(act) | Reading::Window(act), _) if view.acts.contains(act) => {
+                    if view.once.contains(act) {
+                        once = view.once;
+                    }
                     Some((Some(*act), to(Input::Act(*act, source))))
                 }
                 (Reading::Window(act), _) => {
@@ -390,7 +394,7 @@ impl Exec {
 
             Some((Some(act), Step::Act(Act::Key(act), source, leaf.clone())))
         };
-        let silent = |act| press.repeat && ONCE.contains(&act) || strays(act, press.mods);
+        let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
         let done = (step.or_else(last)).filter(|(act, _)| !act.is_some_and(silent));
         let act = done.as_ref().and_then(|(act, _)| *act);
         if let Some((_, step)) = done {

@@ -8,6 +8,7 @@ mod first;
 mod grammars;
 mod lanes;
 mod launch;
+mod project;
 mod said;
 #[cfg(test)]
 #[path = "../scenarios/edge.rs"]
@@ -44,6 +45,9 @@ pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
 pub use launch::Launch;
+pub use project::{Grep, Grepped, Swap};
+#[cfg(test)]
+pub(crate) use project::{fits, grep, swap};
 pub use said::{Abilities, Found, Inlays, Note, ServerReply, ServerSignal, Start, notice, refusal};
 #[cfg(test)]
 pub(crate) use window::title;
@@ -88,6 +92,14 @@ pub trait World: Send + Sync {
     fn copy(&self, clip: Clip);
     /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
     fn paste(&self) -> Pasting;
+    /// Файлы проекта `root`, пути от него, и обрезан ли обход; `still` - нужны ли они ещё.
+    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool);
+    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped;
+    /// Есть ли в файле `path` что менять.
+    fn fits(&self, path: &Path, swap: &Swap) -> bool;
+    /// Замена в файле `path`: сколько их сделано или отказ словами. Файл, сменившийся за время
+    /// замены, не пишется.
+    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String>;
     /// Слежка за каталогом.
     fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 

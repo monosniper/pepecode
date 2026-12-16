@@ -55,21 +55,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    (
-        "поиск в файле",
-        &[],
-        "работа",
-        14,
-        "строка поиска - упрощённая",
-    ),
-    ("", &[], "строка", 14, "строка поиска - упрощённая"),
-    (
-        "",
-        &[],
-        "поиск в файле",
-        14,
-        "список найденного не строится",
-    ),
     ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
         "редактор",
@@ -87,6 +72,20 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ),
     (
         "поиск в файле",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "поиск по проекту",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "выбор файла",
         &[K::FileSave],
         "запись файлов",
         13,
@@ -177,20 +176,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         23,
         "проект не меняется",
     ),
-    (
-        "поиск в файле",
-        &[
-            K::FindNext,
-            K::FindPrev,
-            K::ListUp,
-            K::ListDown,
-            K::ListAccept,
-            K::ListOpenAside,
-        ],
-        "курсоры",
-        14,
-        "найденное не выделяется",
-    ),
 ];
 
 /// Страница: эталон снят с main без окна, и она не листается. Её ход - в записях
@@ -202,8 +187,14 @@ const PAGES: &[K] = &[
     K::CaretPageDownSelect,
 ];
 
+/// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
+const PROJECT: &[K] = &[K::FindProject, K::ReplaceProject, K::FindFile];
+
 /// Переключатели строки поиска: с Ctrl нажатие не о них.
 const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
+
+/// Состояния, в которых у эталона не кончилось чтение проекта: под его знаком прочих не видно.
+const READING: &[&str] = &["поиск по проекту", "выбор файла"];
 
 type Fields = BTreeMap<String, String>;
 
@@ -216,7 +207,7 @@ type State = (
 
 const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 
-const STATES: [State; 7] = [
+const STATES: [State; 9] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -230,9 +221,27 @@ const STATES: [State; 7] = [
         "поиск в файле",
         |h| {
             editor(h);
-            for key in ["Ctrl+F", "f", "o", "o"] {
-                h.key(key);
-            }
+            h.key("Ctrl+F");
+            h.type_in("foo");
+            h.work();
+        },
+        &[&[Context::Prompt], &[Context::Global]],
+    ),
+    (
+        "поиск по проекту",
+        |h| {
+            h.open("a.txt", false);
+            h.key("Ctrl+Shift+F");
+            h.type_in("foo");
+        },
+        &[&[Context::Prompt], &[Context::Global]],
+    ),
+    (
+        "выбор файла",
+        |h| {
+            h.open("a.txt", false);
+            h.key("Ctrl+Shift+N");
+            h.work();
         },
         &[&[Context::Prompt], &[Context::Global]],
     ),
@@ -304,8 +313,9 @@ fn editor(h: &mut Harness) {
     });
 }
 
-/// Вкладки, текст и курсоры показанного, строка статуса.
-fn observed(h: &Harness) -> Fields {
+/// Вкладки, текст и курсоры показанного, строка ввода, строка статуса; `was` - прежние слова
+/// списка строки.
+fn observed(h: &Harness, was: &str) -> Fields {
     let shown = h.see::<Shown>(&()).expect("панели");
     let active = shown.active();
     let tabs = h.exec.rows().concat().into_iter().map(|path| {
@@ -334,7 +344,8 @@ fn observed(h: &Harness) -> Fields {
         carets.collect::<Vec<_>>().join(" ")
     });
 
-    let popups = h.popups().map(|(name, words)| (name.to_owned(), words));
+    let popups = h.popups().into_iter().chain(h.prompted(was));
+    let popups = popups.map(|(name, words)| (name.to_owned(), words));
     let mut fields = Fields::from([
         ("вкладки".into(), tabs.collect::<Vec<_>>().join(" ")),
         ("текст".into(), text.unwrap_or_default()),
@@ -354,7 +365,7 @@ fn observed(h: &Harness) -> Fields {
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
 fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
-    let before = observed(h);
+    let before = observed(h, "");
     h.exec.key(&of(stroke));
     let note = h.see::<Note>(&());
     if let Some(Reply::Answered(Picked::Forget(row))) = note.and_then(|it| it.chosen.last()) {
@@ -362,7 +373,7 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
         rest.remove(*row);
         h.exec.send(WitnessMsg::Reload(rest));
     }
-    let after = observed(h);
+    let after = observed(h, &before["список"]);
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
@@ -370,6 +381,12 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
             Lane::Writes => "запись файлов",
             Lane::Clipboard => "чтение буфера",
             Lane::Server(_) => continue,
+            Lane::Search => match work.name() {
+                Some("find") => "поиск в файле",
+                Some("walk") => "индекс файлов",
+                Some("rank") => "ранжирование",
+                name => panic!("{name:?}: работы нет в эталоне"),
+            },
             lane => panic!("{lane:?}: работы нет в эталоне"),
         };
         changed.insert(name.into(), String::new());
@@ -408,7 +425,7 @@ fn later(act: K) -> Option<u8> {
 fn check(name: &str) {
     let keys = Bindings::default();
     let (mut differ, mut waited) = (Vec::new(), BTreeMap::<u8, usize>::new());
-    let files = [("a.txt", TEXT)];
+    let files = [("a.txt", TEXT), ("b.txt", "b\n")];
     let state = STATES.iter().find(|(of, ..)| *of == name);
     let (_, build, reads) = state.expect("состояние");
     {
@@ -436,6 +453,10 @@ fn check(name: &str) {
                 assert_eq!(was, Fields::new());
                 continue;
             }
+            if act.is_some_and(|act| PROJECT.contains(&act)) && !READING.contains(&name) {
+                assert_eq!(was, Fields::new());
+                continue;
+            }
             if let Some(task) = act.and_then(later) {
                 *waited.entry(task).or_default() += 1;
                 was.clear();
@@ -454,7 +475,11 @@ fn check(name: &str) {
                         && act.is_some_and(|act| acts.contains(&act))
                 })
             };
-            let now: Fields = now.into_iter().filter(|(field, _)| !waits(field)).collect();
+            let hidden = |field: &str| field == "работа" && READING.contains(&name);
+            let now = now.into_iter();
+            let now: Fields = now
+                .filter(|(field, _)| !waits(field) && !hidden(field))
+                .collect();
             if now != was {
                 differ.push(format!(
                     "{name} | {} | {now:?}\n  main: {was:?}",
@@ -491,6 +516,8 @@ states! {
     editor_today = "редактор";
     carets_today = "курсоры";
     find_today = "поиск в файле";
+    grep_today = "поиск по проекту";
+    files_today = "выбор файла";
     window_today = "окошко";
     question_today = "вопрос о файле";
     text_menu_today = "меню текста";
@@ -523,7 +550,8 @@ fn every_act_has_one_owner() {
     let acts = h.see::<Area>(&h.text_area("a.txt")).expect("область").acts;
     for &act in K::ALL {
         let home = home(Act::Key(act), Source::Keyboard, EDITOR).is_some();
-        let owned = acts.contains(&act) || POPUP.contains(&act) || home;
+        let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act));
+        let owned = acts.contains(&act) || POPUP.contains(&act) || home || finds;
         assert!(owned != later(act).is_some(), "{act:?}");
     }
 }

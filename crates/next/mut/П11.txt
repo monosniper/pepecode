@@ -135,18 +135,18 @@
 
 # 11.27 переход к видимой строке стоит на месте
 @ texts/mod.rs
--let land = Follow::Land { center: aim.center };
-+let land = Follow::Land { center: false };
+-                false => Follow::Land { center },
++                false => Follow::Land { center: center && false },
 
 # 11.28 шаг поиска всегда ставит строку в середину
 @ texts/mod.rs
--let land = Follow::Land { center: aim.center };
-+let land = Follow::Land { center: true };
+-                false => Follow::Land { center },
++                false => Follow::Land { center: center || !peek },
 
 # 11.29 место скрытого текста забыто
 @ texts/open.rs
--(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
-+(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(Follow::Reveal),
+-                self.unseen = Some(follow)
++                self.unseen = Some(Follow::Reveal)
 
 # 11.30 колонки сервера приняты за символы
 @ texts/mod.rs
@@ -155,8 +155,8 @@
 
 # 11.31 прочитанное встаёт в другую строку ввода
 @ search/mod.rs
--if let Some(line) = line.filter(|line| line.number == number) {
-+if let Some(line) = line.filter(|line| line.number >= number) {
+-            Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
++            Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number >= number) => {
 
 # 11.32 вырезанное из поля остаётся
 @ widget/field.rs

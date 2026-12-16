@@ -1,17 +1,19 @@
-use crate::exec::{
-    Key, One, Part,
-    view::{AreaId, AreaRef},
+use crate::{
+    exec::{
+        Key, One, Seen,
+        view::{Stack, StackView},
+    },
+    layout::view::PROMPT,
 };
 
-/// Окошко предпросмотра.
-pub const PREVIEW: AreaRef = AreaRef {
-    part: Part::Search,
-    area: AreaId::Preview,
-};
-
+/// Что ищет строка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
+    /// В тексте активной вкладки.
     Find,
+    /// По файлам проекта.
+    Grep,
+    /// Файл по имени.
     File,
 }
 
@@ -19,16 +21,45 @@ pub enum Kind {
 pub struct PromptView {
     pub kind: Kind,
     pub text: String,
-    /// Курсор и выделение поля, в символах.
+    /// Замена, если её поле открыто.
+    pub with: Option<String>,
+    /// Клавиши строки - у поля замены.
+    pub on_replace: bool,
+    /// Включены ли учёт регистра, целое слово, регулярное выражение.
+    pub switches: [bool; 3],
+    /// Ошибка в выражении словами.
+    pub bad: Option<String>,
+    /// Курсор и выделение поля с клавишами, в символах.
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
+    /// Список под строкой; у поиска в тексте его нет.
+    pub rows: Option<RowsView>,
 }
 
-/// Открытая строка ввода.
+/// Список окошка поиска.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RowsView {
+    pub count: usize,
+    pub picked: usize,
+    /// Место, в котором список встанет.
+    pub top: f64,
+    /// Номер перемены содержимого.
+    pub version: u64,
+}
+
+/// Открытая строка поиска.
 pub struct Prompt;
 
 impl Key for Prompt {
     type Pub = One<super::Search>;
     type Id = ();
     type Value = PromptView;
+}
+
+/// Ищут ли в тексте: открыта строка поиска в файле или окошко поиска по проекту.
+pub fn searching(seen: &Seen) -> bool {
+    let finds = |line: &PromptView| line.kind != Kind::File;
+    let open = |stack: &StackView| stack.order.contains(&PROMPT);
+
+    seen.see::<Prompt>(&()).is_some_and(finds) && seen.see::<Stack>(&()).is_some_and(open)
 }

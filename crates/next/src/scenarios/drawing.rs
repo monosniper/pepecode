@@ -27,7 +27,6 @@ use crate::{
         view::{Point, WindowView},
     },
     layout::msg::LayoutMsg,
-    search::msg::SearchMsg,
     texts::{
         msg::{Cause, TextsMsg},
         view::Viewport,
@@ -339,7 +338,7 @@ fn caret_and_bar_are_only_where_the_keys_are() {
         h.click(&h.text_area("a.txt"), 2, 0);
         assert_eq!((carets(h, "a.txt"), carets(h, "b.txt")), (vec![1], vec![0]));
 
-        h.exec.send(SearchMsg::Peek(h.path("a.txt")));
+        h.peek("a.txt");
         h.settle();
         assert_eq!(carets(h, "a.txt"), [0, 0], "клавиши у окошка");
         let at = h.at(&h.text_area("a.txt"), 2, 0);

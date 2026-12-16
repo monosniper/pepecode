@@ -7,6 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
+use pepe_ui::draw::pen::FinderSpot;
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
@@ -80,6 +81,8 @@ pub enum Source {
     Filter(usize),
     /// Имя в шапке, которое не влезло.
     Name,
+    /// Часть строки или окошка поиска.
+    Finder(FinderSpot),
 }
 
 /// Подсказка места под указателем.
@@ -111,7 +114,20 @@ pub struct Under {
     pub spot: (usize, usize),
     /// Точка за краем того, что тянут: владелец получает шаги протяжки и без движения указателя.
     pub beyond: bool,
+    /// Что в этой точке идёт мимо области.
+    pub past: Past,
+    /// Нажатие клавиш области не отдаёт: кнопка.
+    pub still: bool,
     pub tip: Option<Tip>,
+}
+
+/// Ввод, который область в этой точке не берёт: он достаётся тому, кто под ней.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Past {
+    /// Нажатие - мимо области: строку ввода оно закрывает.
+    pub press: bool,
+    pub hover: bool,
+    pub wheel: bool,
 }
 
 impl Default for Under {
@@ -123,6 +139,8 @@ impl Default for Under {
             cursor: Cursor::Default,
             spot: (0, 0),
             beyond: false,
+            past: Past::default(),
+            still: false,
             tip: None,
         }
     }

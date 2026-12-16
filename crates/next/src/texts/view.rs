@@ -10,9 +10,9 @@ use crate::{
     config::view::Language,
     exec::{
         Key, Many, One, Part, Reader, Seen,
-        view::{Point, Slide},
+        view::{AreaId, AreaRef, Place, PlaceId, Point, Slide},
     },
-    panes::view::text_area,
+    panes::view::{Shown, text_area},
     widget::scroll::Glide,
     world::DiskStamp,
 };
@@ -228,6 +228,25 @@ impl Key for Decor {
     type Pub = Many;
     type Id = (Part, PathBuf);
     type Value = TextDecorations;
+}
+
+/// Текст, показанный предпросмотром поверх вкладок.
+pub fn peeked<'a>(seen: &Seen<'a>) -> Option<&'a PathBuf> {
+    let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+    let mut places = seen.ids::<Place>().filter(over);
+
+    places.find_map(|id| match &id.area {
+        AreaRef {
+            part: Part::Texts,
+            area: AreaId::Text(path),
+        } => Some(path),
+        _ => None,
+    })
+}
+
+/// Текст перед пользователем: предпросмотр, без него - вкладка активной панели.
+pub fn facing<'a>(seen: &Seen<'a>) -> Option<&'a PathBuf> {
+    peeked(seen).or_else(|| seen.see::<Shown>(&())?.active())
 }
 
 /// Всё оформление текста `path`.

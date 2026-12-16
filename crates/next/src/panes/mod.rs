@@ -47,6 +47,7 @@ use crate::{
         Popup,
         msg::{Anchor, Ask, Item, Listing, Picked},
     },
+    search::view::searching,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
@@ -300,7 +301,11 @@ impl Panes {
         step(sides);
         let now = sides.active();
         if let Some((path, cursor)) = here.filter(|(path, _)| Some(path) != now) {
-            cx.emit(PanesEvent::Left((path, cursor)));
+            let searching = searching(&cx.seen());
+            cx.emit(PanesEvent::Left {
+                from: (path, cursor),
+                searching,
+            });
             cx.to(PanesMsg::Reveal);
         }
     }

@@ -18,10 +18,9 @@ use crate::{
         input::Source,
         view::{ActivityView, Point, Project, Sign},
     },
-    panes::view::Shown,
     search::view::Prompt,
     servers::view::Served,
-    texts::view::{Caret, CaretView, Text, TextView, decor},
+    texts::view::{Caret, CaretView, Text, TextView, decor, facing},
 };
 
 /// Место нажимаемого в строке: края, верх и высота.
@@ -105,9 +104,9 @@ fn named(language: Language, server: Option<&String>) -> String {
 }
 
 impl About {
-    /// Сведения о тексте активной панели; у файла не с текстом - только путь.
+    /// Сведения о тексте перед пользователем; у файла не с текстом - только путь.
     fn shown(seen: &Seen) -> Option<About> {
-        let file = seen.see::<Shown>(&())?.active()?;
+        let file = facing(seen)?;
         let (text, caret) = (seen.see::<Text>(file)?, seen.see::<Caret>(file)?);
         let path = seen
             .see::<Project>(&())

@@ -3,7 +3,6 @@
 use super::harness::{Harness, both};
 use crate::{
     exec::{At, Part, input::Button},
-    search::msg::SearchMsg,
     texts::{
         msg::{Cause, How, TextsMsg},
         view::Caret,
@@ -173,7 +172,8 @@ fn jumps_while_searching_leave_no_history() {
         }),
         // Из поля Ctrl+Tab ходит по частям строки: вкладки листаются из текста.
         ("следующая вкладка", |h| {
-            h.click(&h.text_area("a.txt"), 1, 0);
+            h.below("a.txt");
+            h.key("Down");
             h.key("Ctrl+Tab");
         }),
         ("щелчок по вкладке", |h| {
@@ -213,7 +213,9 @@ fn search_leaves_the_place_it_began_at() {
         h.open("a.txt", false);
         go(h, "a.txt", 1);
         h.key("Ctrl+F");
-        for key in ["f", "o", "o", "F3", "F3", "F3"] {
+        h.type_in("foo");
+        h.work();
+        for key in ["F3", "F3"] {
             h.key(key);
         }
         assert_eq!(here(h), at("a.txt", 5));
@@ -221,9 +223,9 @@ fn search_leaves_the_place_it_began_at() {
         assert_eq!(way(h), [at("a.txt", 1), at("a.txt", 0)]);
         // Искать начали снова - место снова в истории.
         h.key("Ctrl+F");
-        for key in ["f", "o", "o", "F3", "F3"] {
-            h.key(key);
-        }
+        h.type_in("foo");
+        h.work();
+        h.key("F3");
         h.key("Esc");
         assert_eq!(way(h), [at("a.txt", 0)]);
     });
@@ -234,15 +236,14 @@ fn chosen_in_the_preview_is_a_leaving_and_the_preview_is_not() {
     both(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
-        let peek = h.path("b.txt");
-        h.exec.send(SearchMsg::Peek(peek.clone()));
+        h.peek("b.txt");
         h.settle();
         h.key("Esc");
         assert_eq!(here(h), at("a.txt", 3));
         h.key("Alt+Left");
         assert_eq!(here(h), at("a.txt", 0), "предпросмотр ухода не пишет");
         h.key("Alt+Right");
-        h.exec.send(SearchMsg::Peek(peek));
+        h.peek("b.txt");
         h.settle();
         h.key("Enter");
         h.settle();
