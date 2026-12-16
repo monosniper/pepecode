@@ -650,7 +650,9 @@ impl Component for Panes {
                     rect.width.into(),
                     rect.height as f64,
                 );
-                let tip = (!cross && seen.grabbed(&band).is_none()).then(|| {
+                // Нажатую вкладку повели - подсказки нет.
+                let pulled = self.held.as_ref().is_some_and(|held| held.from != at);
+                let tip = (!cross && !pulled).then(|| {
                     let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
                     let home = platform::home().unwrap_or_default();
                     let text = TipText::Text(located(path, root, &home).into());

@@ -72,6 +72,8 @@ impl Shift {
 /// Нажатая вкладка: её можно понести.
 pub(super) struct Held {
     pub(super) path: PathBuf,
+    /// Где нажата.
+    pub(super) from: Point,
     /// Левый верх вкладки от указателя.
     grip: Spot,
 }
@@ -173,6 +175,7 @@ impl Panes {
             place.and_then(|(side, index)| self.strips(&cx.seen())[side].as_ref()?.spot(index));
         self.held = spot.map(|(left, top)| Held {
             path,
+            from: at,
             grip: (left - at.x as f32, top - at.y as f32),
         });
     }
@@ -201,7 +204,7 @@ impl Panes {
 
     /// Нажатую вкладку ведут в точку `at`.
     pub(super) fn pull(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let Some(Held { path, grip }) = &self.held else {
+        let Some(Held { path, grip, .. }) = &self.held else {
             return;
         };
         let (path, spot) = (path.clone(), (at.x as f32 + grip.0, at.y as f32 + grip.1));

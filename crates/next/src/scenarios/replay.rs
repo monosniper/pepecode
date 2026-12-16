@@ -10,7 +10,7 @@ use pepe_lib::{
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, Field, Job, Shot, Step as Till},
+    What::{self, Field, Job, Step as Till},
 };
 use pepe_ui::paint::{FONT_SIZE, FontBase, Status, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -92,8 +92,24 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "git нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
-    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
-    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
+    (
+        "текст-правка",
+        Field("буфер"),
+        "П11",
+        "текст в буфер не копируется",
+    ),
+    (
+        "вкладки-пусто",
+        What::Place([12, 100, 100, 120]),
+        "П9",
+        "окружение не проверяется: окно ниже",
+    ),
+    (
+        "вкладки-меню",
+        What::Place([139, 580, 280, 600]),
+        "П9",
+        "окружение не проверяется: знак за сообщением",
+    ),
     (
         "меню",
         Till("начало"),
@@ -157,15 +173,15 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие места вокруг текста: панель файлов, знак проверки окружения с левого края
-/// `sign` строки статуса.
-fn around(editor: Rect, sign: f64, window: WindowView) -> [Wait; 2] {
+/// Чужие места вокруг текста: панель файлов и знак проверки окружения; его левый край в кадрах
+/// записи - в `signs`, по длине пути.
+fn around(editor: Rect, signs: (f64, f64), window: WindowView) -> [Wait; 2] {
     let head = 38.0 * window.scale;
     let below = editor.y + editor.height;
     let places = [
         ((0.0, head, editor.x, below), "П8", "панели файлов нет"),
         (
-            (sign, below, sign + 90.0 * window.scale, window.height),
+            (signs.0, below, signs.1 + 90.0 * window.scale, window.height),
             "П9",
             "окружение не проверяется",
         ),
@@ -271,34 +287,9 @@ struct Player {
     asked: Vec<String>,
 }
 
-/// Вкладки прошлого сеанса: файлы по порядку, правые - в правой панели, показанные показаны.
-fn session(h: &mut Harness, lines: &str) {
-    let mut last = [None, None];
-    for line in lines.lines() {
-        let (aside, name) = match line.split_once(" <проект>/") {
-            Some(("tab", name)) => (false, name),
-            Some(("side", name)) => (h.exec.rows()[1].is_empty(), name),
-            Some(("other", name)) => {
-                last[0] = Some(name);
-                continue;
-            }
-            Some(("shown", name)) => {
-                last[1] = Some(name);
-                continue;
-            }
-            _ if line == "share 0.5" => continue,
-            _ => panic!("строки сеанса `{line}` исполнить нечем"),
-        };
-        show(h, name, aside);
-    }
-    for name in last.into_iter().flatten() {
-        show(h, name, false);
-    }
-}
-
-fn show(h: &mut Harness, name: &str, aside: bool) {
+/// Вкладка прошлого сеанса: ухода в истории нет.
+fn resume(h: &mut Harness, name: &str) {
     let how = How {
-        aside,
         show: true,
         cause: Cause::Quiet,
         ..How::default()
@@ -328,7 +319,8 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.editor(), player.sign(), player.window()));
+        let (editor, window) = (player.editor(), player.window());
+        let mut signs = (f64::MAX, 0.0_f64);
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -337,12 +329,15 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
             println!("{name}, шаг {}: {line}", number + 1);
             assert!(!player.harness.exec.closed(), "окно закрыто, а шаги есть");
             if let Step::Frame(name) = step {
+                let sign = player.sign();
+                signs = (signs.0.min(sign), signs.1.max(sign));
                 out.frame(name, &player.picture()).expect("кадр записан");
                 continue;
             }
             player.step(step);
             out.step(line, player.seen());
         }
+        waits.extend(around(editor, signs, window));
     }
     out.waits(&waits).expect("ждущее записано");
     out.finish().expect("итог записан");
@@ -382,7 +377,12 @@ impl Player {
         harness.exec.system_fonts(&fonts);
         // До первого движения main считает указатель в углу окна.
         harness.exec.pointer(Point::default());
-        session(&mut harness, &record.session);
+        for line in record.session.lines() {
+            match line.split_once(" <проект>/") {
+                Some(("tab" | "shown", name)) => resume(&mut harness, name),
+                _ => panic!("строки сеанса `{line}` исполнить нечем"),
+            }
+        }
 
         Player {
             harness,
@@ -399,8 +399,12 @@ impl Player {
         place_of(&self.harness.exec, &EDITOR).expect("место")
     }
 
-    /// Левый край знака работы: за путём.
+    /// Левый край знака работы: за путём, а без него - у края.
     fn sign(&self) -> f64 {
+        let shown = self.harness.see::<Shown>(&());
+        if shown.is_none_or(|shown| shown.active().is_none()) {
+            return 12.0 * self.window().scale;
+        }
         let mut line = self.harness.exec.drawn(&STATUS);
         let texts = line.next().expect("строка статуса").texts();
         let gap = Status::GAP * self.window().scale as f32;

@@ -1,0 +1,290 @@
+# 12.1 история пишет шаги поиска
+@ history/mod.rs
+-Cause::Found { first } => first,
++Cause::Found { .. } => true,
+
+# 12.2 переход при открытом поиске пишет уход
+@ history/mod.rs
+-Cause::Jump => !searching(seen),
++Cause::Jump => true,
+
+# 12.3 уход с места, где начали искать, не записан
+@ history/mod.rs
+-Cause::Found { first } => first,
++Cause::Found { .. } => false,
+
+# 12.4 выбранное в предпросмотре ухода не пишет
+@ history/mod.rs
+-Cause::Chosen => true,
++Cause::Chosen => !searching(seen),
+
+# 12.5 шаг истории сам пишет уход
+@ history/mod.rs
+-Cause::Quiet => false,
++Cause::Quiet => true,
+
+# 12.6 переход не забывает путь вперёд
+@ history/mod.rs
+-self.back.push(from.clone());
+-self.forward.clear();
++self.back.push(from.clone());
+
+# 12.7 шаг стоит на месте курсора
+@ history/mod.rs
+-while from.last().is_some_and(|place| Some(place) == here.as_ref()) {
+-from.pop();
+-}
+
+# 12.8 места не едут за переименованным
+@ history/mod.rs
+-Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new),
+
+# 12.9 история прежнего проекта жива в другом
+@ history/mod.rs
+-if root != self.root {
++if self.root.is_none() && root != self.root {
+
+# 12.10 повтор о проекте стирает историю
+@ history/mod.rs
+-if root != self.root {
++if root.is_some() {
+
+# 12.11 сброс теряет историю
+@ history/mod.rs
+-            back: std::mem::take(&mut self.back),
+-            forward: std::mem::take(&mut self.forward),
+-            root: self.root.take(),
++            root: self.root.take(),
++            ..History::default()
+
+# 12.12 история растёт без предела
+@ history/mod.rs
+-if self.back.len() > PLACES {
++if self.back.len() > 2 * PLACES {
+
+# 12.13 панель не закрывается с последней вкладкой
+@ panes/sides.rs
+-        if self.rows[0].is_empty() {
+-            self.swap();
+-            self.right = false;
+-        }
+
+# 12.14 закрыта показанная - показана первая, а не соседняя
+@ panes/sides.rs
+-self.shown[side] = row.get(at).or(row.last()).cloned();
++self.shown[side] = row.first().cloned();
+
+# 12.15 перенос теряет прокрутку рядов
+@ panes/sides.rs
+-        self.rows[to].push(path.clone());
+-        self.settle();
+-        self.show(path);
++        self.rows[to].push(path.clone());
++        self.tops = [0, 0];
++        self.settle();
++        self.show(path);
+
+# 12.16 ряды остаются, а панель сменила сторону
+@ panes/sides.rs
+-        self.tops.swap(0, 1);
+
+# 12.17 протяжка бросает вкладку по старому ряду
+@ panes/sides.rs
+-let slot = slot - usize::from(to == from && at < slot);
++let slot = slot.min(self.rows[to].len() - usize::from(to == from));
+
+# 12.18 место броска считается вместе с самой вкладкой
+@ panes/drag.rs
+-let slot = strip.slot(at, (side == from).then_some(index));
++let slot = strip.slot(at, None);
++let _ = index;
+
+# 12.19 одна вкладка уносится в новую панель
+@ panes/sides.rs
+-if alone && self.rows[0].len() < 2 || !alone && to == from {
++if !alone && to == from {
+
+# 12.20 влево при одной панели - вправо
+@ panes/sides.rs
+-        if alone && to == 0 {
+-            // Остальные - по другую сторону от перенесённой.
+-            self.swap();
+-        }
+
+# 12.21 предыдущая - следующая
+@ list.rs
+-K::TabsPrev => PanesMsg::Cycle(-1).into(),
++K::TabsPrev => PanesMsg::Cycle(1).into(),
+
+# 12.22 выбор той же панели отдаёт ей клавиши заново
+= клавиши и так у редактора: дерева ещё нет
+@ panes/mod.rs
+-let other = |sides: &Sides| !sides.alone() && sides.right != right;
++let other = |sides: &Sides| !sides.alone();
+
+# 12.23 уход с вкладки не сказан
+@ panes/mod.rs
+-            cx.emit(PanesEvent::Left((path, cursor)));
++            let _ = (path, cursor);
+
+# 12.24 щелчок в текст другой панели - не уход
+@ panes/mod.rs
+-            ) => self.go(cx, |sides| sides.show(&path)),
++            ) => {
++                if let Some(sides) = self.sides.get_mut(&(), cx) {
++                    sides.show(&path);
++                }
++            }
+
+# 12.25 переход к вкладке её ряда не показывает
+@ panes/mod.rs
+-PanesMsg::Reveal => self.roll(0, true, cx),
++PanesMsg::Reveal => {}
+
+# 12.26 показанная другой панели уходит с экрана
+@ panes/mod.rs
+-tops[side] = strip.rolled(shift, at.filter(|_| show || !own));
++tops[side] = strip.rolled(shift, at.filter(|_| show && own));
+
+# 12.27 колесо листает и полосу без клавиш
+@ panes/mod.rs
+-let shift = if own { shift } else { 0 };
++let _ = own;
+@ panes/mod.rs
+-                if own {
++                if own || !own {
+
+# 12.28 рядов на экране сколько угодно
+@ panes/strip.rs
+-    rows.min(TAB_ROWS)
++    rows
+
+# 12.29 размер окна рядов не меняет
+@ panes/mod.rs
+-KeyRef::Rooms(()) | KeyRef::Style(()) => self.roll(0, false, cx),
++KeyRef::Rooms(()) | KeyRef::Style(()) => {}
+
+# 12.30 протяжка с первого движения
+@ panes/mod.rs
+-                cx.grab(Grab::Carry);
++                cx.grab(Grab::Hold);
+
+# 12.31 соседи встают сразу
+@ panes/drag.rs
+-                let slide = slide(from, to, start);
++                let slide = Slide::default();
++                let _ = (from, start);
+
+# 12.32 отпущенная не доезжает
+@ panes/drag.rs
+-            Some(start) => (home, slide(self.spot, home, start)),
++            Some(_) => (home, Slide::default()),
+
+# 12.33 призрак остаётся над окном
+@ panes/mod.rs
+-            self.ghost.remove(&(), cx);
++            let _ = &cx;
+
+# 12.34 срока у доезда нет
+@ panes/mod.rs
+-let at = self.moving(now).chain(self.landed(seen)).min()?;
++let at = self.landed(seen)?;
++let _ = now;
+
+# 12.35 отменённая брошена в цель
+@ panes/drag.rs
+-let landing = ghost.landing.take().filter(|_| !cancelled);
++let landing = ghost.landing.take();
++let _ = cancelled;
+
+# 12.36 новая панель - с любой половины
+@ panes/drag.rs
+-let half = at.x >= sheet.x + sheet.width / 2.0;
++let half = at.x >= sheet.x;
+
+# 12.37 протяжка забывает переименованную
+@ panes/mod.rs
+-                    self.renamed(&path, now, cx);
+
+# 12.38 закрытую всё несут
+@ panes/mod.rs
+-                    self.forget(&path, cx);
+
+# 12.39 протягиваемая осталась и в ряду
+@ panes/mod.rs
+-let row = row.filter(|(_, path)| Some(*path) != hidden);
++let _ = hidden;
+
+# 12.40 меню вкладки - о показанной
+@ panes/mod.rs
+-let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
+-let path = tab.map(|(path, _)| path.clone());
++let _ = opened;
++let path = self.shown();
+
+# 12.41 повторное нажатие открывает меню заново
+@ panes/mod.rs
+-                    menu: Some(Act::TabMenu),
++                    menu: None,
+
+# 12.42 меню левой и правой вкладки - одно место
+@ panes/mod.rs
+-                let source = Source::Tab {
+-                    right: *right,
++                let source = Source::Tab {
++                    right: false,
+
+# 12.43 крестик показывает, а не закрывает
+@ panes/mod.rs
+-            Button::Left if cross => {
++            Button::Left if cross && index > 9 => {
+
+# 12.44 подсказка и у крестика
+@ panes/mod.rs
+-let tip = (!cross && !pulled).then(|| {
++let tip = (!pulled).then(|| {
+
+# 12.45 черта вкладки яркая в обеих панелях
+@ panes/mod.rs
+-let focused = *right == sides.right && focused(seen);
++let focused = focused(seen);
+
+# 12.46 доля без пределов
+@ layout/mod.rs
+-            sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN);
++            sizes.share = share;
+
+# 12.47 граница панелей прыгает на половину зазора
+@ layout/mod.rs
+-let from = left.left as f64 + gap.width as f64 / 2.0;
++let from = left.left as f64 - 4.0 * gap.width as f64;
+
+# 12.48 двойной щелчок по границе панелей молчит
+@ layout/mod.rs
+-            (_, Source::PaneGrip) if clicks > 1 => self.resize(cx, |sizes| sizes.share = SHARE),
+
+# 12.49 спрятанная панель теряет ширину редактора
+@ layout/mod.rs
+-            panel: if there { self.panel } else { 0.0 },
++            panel: self.panel,
++            // `there` не в счёт
+@ layout/mod.rs
+-        let there = !self.hidden && opened(seen.see::<Project>(&()));
++        let _ = (self.hidden, opened(seen.see::<Project>(&())));
+
+# 12.50 путь в буфере - всегда полный
+@ panes/mod.rs
+-let text = form.of(path, root);
++let text = PathForm::Full.of(path, root);
++let _ = form;
+
+# 12.51 пустой редактор и с вкладкой
+@ panes/mod.rs
+-let there = none && !project.as_os_str().is_empty();
++let there = none || !project.as_os_str().is_empty();
+
+# 12.52 сдвинутая вкладка нажимается на прежнем месте
+@ panes/mod.rs
+-let shift = self.tabs.get(path)?.shift.at(now);
++let shift = (0.0, 0.0);
++let _ = now;
