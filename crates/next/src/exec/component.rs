@@ -10,7 +10,9 @@ use super::{
     key::{Family, KeyRef, Seen, Stored},
     tracked::Publishes,
     view::{AreaId, AreaRef, Point, Rect, StandingId},
-    work::{Answer, Asked, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp},
+    work::{
+        Answer, Asked, Lane, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp,
+    },
 };
 use crate::world::World;
 use pepe_ui::{
@@ -342,7 +344,14 @@ impl<'a, C: Component> Cx<'a, C> {
         self.out.works.push(WorkOp::Tell { lane, touch, run });
     }
 
-    /// Запрос или вопрос с местом `slot` не нужен.
+    /// Мир сменился не нашей работой или нашей командой: сохранённые ответы полосы `lane` о том,
+    /// что назвал `touch`, устарели. Уведомление процесса старит их само: `tell`.
+    pub fn outdate(&mut self, lane: Lane, touch: Touch) {
+        fuse::tick();
+        self.out.works.push(WorkOp::Outdate { lane, touch });
+    }
+
+    /// Запрос или вопрос с местом `slot` не нужен; работу, которая меняет мир, это не снимает.
     pub fn cancel(&mut self, slot: Slot) {
         fuse::tick();
         let owner = C::PART;

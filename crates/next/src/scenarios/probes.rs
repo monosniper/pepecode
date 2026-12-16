@@ -15,7 +15,7 @@ use crate::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
             PlaceId, PlaceView, Point, Rect, Sign,
         },
-        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
+        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
     file_ops::msg::FileOpsEvent,
     need::{Need, msg as need},
@@ -32,7 +32,7 @@ use crate::{
         msg::{Kind, Question, Told},
     },
     texts::{
-        msg::TextsMsg,
+        msg::{Did, TextsEvent, TextsMsg},
         view::{Decor, Text},
     },
     world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
@@ -115,6 +115,8 @@ pub struct NoteView {
     pub tints: Vec<Reply<FileTint>>,
     /// Отказы подсветки.
     pub failures: Vec<String>,
+    /// Команды текстам по порядку.
+    pub did: Vec<Did>,
 }
 
 pub struct Note;
@@ -152,6 +154,14 @@ pub enum WitnessMsg {
     Has(PathBuf),
     /// Показать область дерева.
     Tree,
+    /// Список дополнения; `strokes` - вместо него запись сочетаний.
+    List {
+        strokes: bool,
+    },
+    /// Работа, которую отменить нельзя.
+    Keep,
+    /// Сохранённые цвета файла устарели.
+    Outdate(PathBuf),
     /// Вопрос о файле не нужен.
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
@@ -227,6 +237,7 @@ pub struct Witness {
     note: Tracked<NoteView>,
     has: Tracked<Watched>,
     tree: Tracked<Tree>,
+    list: Tracked<Listing>,
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
@@ -273,6 +284,14 @@ const RECALL: Slot = Slot::new("помнит");
 
 struct Watched;
 struct Tree;
+struct Listing {
+    strokes: bool,
+}
+
+pub const LIST: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Menu,
+};
 struct Line;
 struct Drawer;
 struct Screen;
@@ -310,6 +329,10 @@ feeds! { Witness {
         Area(TREE),
         Place(PlaceId { area: TREE, by: TREE }),
     }
+    list: Listing[id: ()] => {
+        Area(LIST),
+        Place(PlaceId { area: LIST, by: LIST }),
+    }
     line: Line[id: ()] => {
         Area(LINE_AREA),
         Place(PlaceId { area: LINE_AREA, by: LINE_AREA }),
@@ -335,6 +358,29 @@ impl View<Note> for NoteView {
 impl View<Has> for Watched {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> bool {
         seen.see::<Text>(path).is_some()
+    }
+}
+
+impl View<Area> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        let (dismiss, passes) = (true, true);
+
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Completion,
+                text: false,
+                passing: true,
+            }),
+            acts: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
+            strokes: self.strokes,
+            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+        }
+    }
+}
+
+impl View<Place> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
 }
 
@@ -413,7 +459,7 @@ impl View<Area> for Line {
             }),
             take: true,
             acts: &[K::CommonCancel],
-            ..AreaView::plain(AreaKind::Line)
+            ..AreaView::plain(AreaKind::Line { dismiss: false })
         }
     }
 }
@@ -479,6 +525,12 @@ impl Component for Witness {
             }
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            WitnessMsg::List { strokes } => _ = self.list.insert((), Listing { strokes }, cx),
+            WitnessMsg::Outdate(path) => cx.outdate(Lane::Highlight, Touch::File(path)),
+            WitnessMsg::Keep => {
+                let work = Query::new(Lane::Reads, |_| ()).keep();
+                cx.query(work.at(Slot::new("хранит")), |_| WitnessMsg::Nothing);
+            }
             WitnessMsg::Cancel => cx.cancel(ASKED),
             WitnessMsg::Window => {
                 self.note(cx);
@@ -565,6 +617,11 @@ impl Component for Witness {
                     note.failures.push(error.clone());
                 }
             }
+            Event::Texts(TextsEvent::Ran { did, .. }) => {
+                if let Some(note) = self.note(cx) {
+                    note.did.push(did.clone());
+                }
+            }
             Event::Exec(ExecEvent::Acted(_)) => {
                 let mark = cx.see::<Mark>(&()).copied();
                 if let Some(note) = self.note(cx) {
@@ -629,7 +686,7 @@ impl Component for Witness {
     /// Левая и правая половины области - разные цели.
     fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
         Some(Under {
-            menu: Some(Act::TextMenu),
+            menu: Some(Act::Menu),
             source: Source::Row(usize::from(at.x >= 750.0)),
             cursor: Cursor::Pointer,
             ..Under::default()

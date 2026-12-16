@@ -185,8 +185,8 @@ impl<V> Query<V> {
         }
     }
 
-    /// Работа меняет мир: сброс хозяина её не снимает, окно ждёт её конца. У полосы записи -
-    /// всегда.
+    /// Работа меняет мир: ни отмена, ни повтор на её месте, ни сброс хозяина её не снимают, итог
+    /// приходит, окно ждёт её конца. У полосы записи - всегда.
     pub fn keep(self) -> Self {
         Query { keep: true, ..self }
     }
@@ -332,8 +332,10 @@ pub struct Caches {
 
 impl Caches {
     fn touch(&mut self, lane: Lane, touch: Touch) {
-        if let Lane::Server(Process(server)) = lane {
-            self.server.entry(server).or_default().touch(touch);
+        match lane {
+            Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
+            Lane::Highlight => self.colors.touch(touch),
+            Lane::Reads | Lane::Writes | Lane::Tools => {}
         }
     }
 }
@@ -518,7 +520,8 @@ impl Sub {
         self.id
     }
 
-    pub(super) fn lane(&self) -> Lane {
+    /// Полоса процесса.
+    pub fn lane(&self) -> Lane {
         Lane::Server(Process(self.id))
     }
 
@@ -566,6 +569,11 @@ pub(super) enum WorkOp {
         lane: Lane,
         touch: Touch,
         run: Work<()>,
+    },
+    /// Ответы памяти полосы `lane` о том, что назвал `touch`, устарели.
+    Outdate {
+        lane: Lane,
+        touch: Touch,
     },
     Ask {
         id: AskId,
@@ -716,6 +724,7 @@ impl Works {
                     run,
                 });
             }
+            WorkOp::Outdate { lane, touch } => self.caches.touch(lane, touch),
             WorkOp::Ask { id, asked } => {
                 self.vacate(asked.owner, &asked.slot, |_| false, world, steps);
                 self.asks.insert(id, asked);
@@ -794,7 +803,7 @@ impl Works {
         }
     }
 
-    /// Освобождает место: запрос, кроме `but`, и вопрос, которые его держат, сняты.
+    /// Освобождает место: запрос, кроме `but` и меняющего мир, и вопрос, которые его держат, сняты.
     fn vacate(
         &mut self,
         owner: Part,
@@ -804,7 +813,7 @@ impl Works {
         steps: &mut Vec<Step>,
     ) {
         self.drop_requests(
-            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
+            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.keep && !but(it),
             world,
         );
         let closed = self

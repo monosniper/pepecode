@@ -563,7 +563,7 @@ fn line_tells_about_the_shown_text() {
         h.settle();
         let notice = h.notice().map(|(text, _)| text.to_owned());
         assert!(notice.unwrap().contains("Ctrl+B"));
-        h.key("Esc");
+        h.key("Right");
         assert_eq!(shown(h)[1], "Rust");
 
         let decor = TextDecorations {

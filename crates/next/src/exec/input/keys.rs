@@ -269,6 +269,19 @@ fn chain<'a>(seen: &Seen<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     over.into_iter().chain(path).chain(below).collect()
 }
 
+/// Звено, которое берёт все нажатия сочетаниями; под окошком вопроса его нет.
+fn recorder<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a AreaRef> {
+    let modal = |view: &AreaView| view.keys.is_some_and(|keys| keys.context == Context::Modal);
+    if links.iter().any(|(_, view)| modal(view)) {
+        return None;
+    }
+
+    links
+        .iter()
+        .find(|(_, view)| view.strokes)
+        .map(|(area, _)| *area)
+}
+
 /// Есть ли у действия `act` у области `at` хозяин: она сама, предок или дом.
 pub fn offers(seen: &mut Reader, act: K, at: &AreaRef) -> bool {
     let mut next = Some(at);
@@ -314,18 +327,26 @@ impl Exec {
             bindings: seen.see::<Keymap>(&()).map_or(&usual, |it| it),
             stroke: press.stroke(),
         };
+        let links = chain(&seen);
+        if let Some(area) = recorder(&links).cloned() {
+            if !press.is_modifier() {
+                self.push(Step::Input(area, Input::Stroke(press.stroke())));
+            }
+            return;
+        }
         if self.pointing.carries() && table.find(&[Context::Drag]).is_some() {
             return self.cancel_grab();
         }
         let (source, leaf) = (Source::Keyboard, self.leaf());
-        let mut step = None;
-        for (area, view) in chain(&seen) {
+        let (mut step, mut passed, mut stopped) = (None, Vec::new(), false);
+        for (area, view) in links {
             let Some(keys) = view.keys else {
                 continue;
             };
             let reading = table.read(keys.context);
             let to = |input| Step::Input(area.clone(), input);
-            step = match (&reading, typed(press, keys.context)) {
+            let text = typed(press, keys.context);
+            step = match (&reading, text) {
                 (Reading::Own(act) | Reading::Window(act), _) if view.acts.contains(act) => {
                     Some((Some(*act), to(Input::Act(*act, source))))
                 }
@@ -335,35 +356,49 @@ impl Exec {
                 (Reading::Nothing | Reading::Own(_), Some(text)) if keys.text => {
                     Some((None, to(Input::Text(text.to_owned()))))
                 }
-                _ if keys.passing && !press.is_modifier() => Some((None, to(Input::Passed))),
-                _ => match table.next(keys.context, &reading) {
-                    Next::Down => continue,
-                    Next::Stop => return,
-                    Next::Text(act) => {
-                        let to = self.text_area();
-
-                        Some((Some(act), Step::Act(Act::Key(act), source, to)))
+                _ => {
+                    if keys.passing && !press.is_modifier() {
+                        passed.push((area.clone(), text.map(str::to_owned)));
                     }
-                    Next::Refuse(text) => {
-                        let refused = Event::Exec(ExecEvent::Refused(text));
+                    match table.next(keys.context, &reading) {
+                        Next::Down => continue,
+                        Next::Stop => {
+                            stopped = true;
 
-                        Some((None, Step::Event(refused)))
+                            None
+                        }
+                        Next::Text(act) => {
+                            let to = self.text_area();
+
+                            Some((Some(act), Step::Act(Act::Key(act), source, to)))
+                        }
+                        Next::Refuse(text) => {
+                            let refused = Event::Exec(ExecEvent::Refused(text));
+
+                            Some((None, Step::Event(refused)))
+                        }
                     }
-                },
+                }
             };
             break;
         }
         let last = || {
+            if stopped {
+                return None;
+            }
             let act = table.find(&table.lineage(Context::Editor))?;
 
             Some((Some(act), Step::Act(Act::Key(act), source, leaf.clone())))
         };
-        let Some((act, step)) = step.or_else(last) else {
-            return;
-        };
         let silent = |act| press.repeat && ONCE.contains(&act) || strays(act, press.mods);
-        if !act.is_some_and(silent) {
+        let done = (step.or_else(last)).filter(|(act, _)| !act.is_some_and(silent));
+        let act = done.as_ref().and_then(|(act, _)| *act);
+        if let Some((_, step)) = done {
             self.push(step);
+        }
+        // Стек отдаёт последний шаг первым: о нажатии узнают до того, как оно исполнено.
+        for (area, text) in passed.into_iter().rev() {
+            self.push(Step::Input(area, Input::Passed { act, text }));
         }
     }
 

@@ -565,10 +565,10 @@ impl Component for Servers {
                 sent.same &= !all && !paths.contains(path);
             }
             if *all {
-                cx.tell(&process.sub, Touch::All, |_| {});
+                cx.outdate(process.sub.lane(), Touch::All);
             }
             for path in paths {
-                cx.tell(&process.sub, Touch::File(path.clone()), |_| {});
+                cx.outdate(process.sub.lane(), Touch::File(path.clone()));
             }
         }
     }

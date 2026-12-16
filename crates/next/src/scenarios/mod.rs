@@ -18,6 +18,7 @@ pub mod probes;
 mod races;
 mod replay;
 mod review2;
+mod review3;
 mod rules;
 mod scroll;
 mod servers;

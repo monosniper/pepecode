@@ -49,7 +49,7 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
-use msg::{Cause, How, Loaded, TextsEvent, TextsMsg};
+use msg::{Cause, Did, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
@@ -220,7 +220,7 @@ impl Texts {
         if command.changes_text() && held(cx) {
             return cx.refuse(Label::EditNotEditable);
         }
-        let place = Self::place(path, cx);
+        let (place, did) = (Self::place(path, cx), Did::from(&command));
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
             open.stop(cx.now);
@@ -232,6 +232,8 @@ impl Texts {
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
+            let path = path.clone();
+            cx.emit(TextsEvent::Ran { path, did });
         }
     }
 
@@ -286,6 +288,7 @@ impl Texts {
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
+        cx.emit(TextsEvent::Saving);
         open.again = during.map(|during| Again {
             over: over || open.again.is_some_and(|again| again.over),
             during,
@@ -503,6 +506,21 @@ impl Component for Texts {
                 }
             }
             TextsMsg::Go { path, at, cause } => self.jump(&path, Some(at), cause, cx),
+            TextsMsg::Edit {
+                path,
+                revision,
+                command,
+                reveal,
+            } => {
+                let now = |open: &Open| open.editor().buffer().revision() == revision;
+                let follow = match reveal {
+                    true => Follow::Reveal,
+                    false => Follow::Stay,
+                };
+                if self.open.get(&path).is_some_and(now) {
+                    self.run(&path, command, follow, cx);
+                }
+            }
             TextsMsg::Fold { path, head, last } => {
                 self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
             }
@@ -600,6 +618,17 @@ impl Component for Texts {
                 source,
                 clicks,
             } => self.press(path, at, (source, clicks), cx),
+            Input::Pointer {
+                button: Button::Right,
+                source,
+                ..
+            } => {
+                let origin = Origin {
+                    act: Act::Menu,
+                    source,
+                };
+                cx.to(PopupMsg::menu(origin, text_area(path.clone())));
+            }
             Input::Drag { at, source, pull } => self.drag(path, at, (source, pull), cx),
             Input::Drop {
                 source: Source::Scrollbar,
@@ -620,11 +649,11 @@ impl Component for Texts {
                 }
                 cx.emit(TextsEvent::Pointed(None));
             }
-            Input::Wheel { delta, phase } if cx.seen().held(Gesture::CodeSize.mods()) => {
+            Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
                 let line = cx.look().line() as f64;
                 Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
             }
-            Input::Wheel { delta, phase } => {
+            Input::Wheel { delta, phase, .. } => {
                 let place = Self::place(path, cx);
                 let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
                     return;
@@ -632,7 +661,7 @@ impl Component for Texts {
                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
                 self.stop(Some(path), cx);
             }
-            Input::Pinch { delta, phase } => Self::zoom(self.zoom.pinch(delta, phase), cx),
+            Input::Pinch { delta, phase, .. } => Self::zoom(self.zoom.pinch(delta, phase), cx),
             _ => {}
         }
     }

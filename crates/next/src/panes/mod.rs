@@ -443,7 +443,7 @@ impl Panes {
                 ..Item::default()
             }
         };
-        let act = Act::TabMenu;
+        let act = Act::Menu;
         let listing = Listing {
             origin: Some(Origin { act, source }),
             anchor: Anchor::Point(at),
@@ -531,7 +531,7 @@ fn focused(seen: &Seen) -> bool {
     let line = |area: &AreaRef| {
         let view = seen.see::<Area>(area);
 
-        view.is_some_and(|view| view.kind == AreaKind::Line)
+        view.is_some_and(|view| matches!(view.kind, AreaKind::Line { .. }))
     };
 
     top.is_none_or(|top| *top == EDITOR || line(top))
@@ -608,7 +608,7 @@ impl Component for Panes {
             (AreaId::Strip { .. }, Input::Drop { .. }) => self.release(false, cx),
             (AreaId::Strip { .. }, Input::Cancel(_)) => self.release(true, cx),
             // Листаются ряды панели с клавишами.
-            (AreaId::Strip { right }, Input::Wheel { delta, phase }) => {
+            (AreaId::Strip { right }, Input::Wheel { delta, phase, .. }) => {
                 let own = self.sides.get(&()).is_some_and(|it| it.right == *right);
                 let wheel = wheel_of(delta, phase, cx.look().line() as f64);
                 if own {
@@ -666,7 +666,7 @@ impl Component for Panes {
                 };
 
                 Some(Under {
-                    menu: Some(Act::TabMenu),
+                    menu: Some(Act::Menu),
                     spot: (index, usize::from(cross)),
                     tip,
                     ..hand(None, source)

@@ -142,12 +142,37 @@ impl ViewportView {
     }
 }
 
-/// Точка под местом `at` текста `path` и доезд текста; `None` - места не видно.
-pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<(Point, Slide)> {
+/// Где место показанного текста.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Beneath {
+    /// Видно: точка под ним и доезд текста.
+    Seen(Point, Slide),
+    /// За верхним или нижним краем: точка под ближайшим к нему рядом за краем.
+    Beyond(Point),
+}
+
+/// Где место `at` текста `path`; `None` - текста на экране нет.
+pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<Beneath> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.see::<Viewport>(path)?;
-    let spot = view.find(at)?;
+    let first = view.rows.first()?;
     let (cell, line) = (f64::from(view.grid.cell), view.grid.line as f64);
+    let Some(spot) = view.find(at) else {
+        let above = at < (first.line, first.start);
+        let text = (seen.see::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
+        // ponytail: у продолжения перенесённой строки ячейка - от начала всей строки; край текста
+        // её всё равно держит. Мешает - взять ряд у `Texts`.
+        let before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
+        let cells = pepe_core::cells::advance(&before, 0) as f64;
+
+        return Some(Beneath::Beyond(Point {
+            x: place.rect.x + f64::from(view.grid.gutter) + (cells - view.left) * cell,
+            y: match above {
+                true => place.rect.y,
+                false => place.rect.y + place.rect.height + line,
+            },
+        }));
+    };
     // Ряды нарисованы по округлённому верху: место - по точному, и едет с рядами точка в точку.
     let part = |exact: f64| exact.round() - exact;
     let point = Point {
@@ -159,7 +184,7 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<
         down: view.glide.map(|glide| glide.against(line)),
     };
 
-    Some((point, slide))
+    Some(Beneath::Seen(point, slide))
 }
 
 #[derive(Clone, Debug, PartialEq)]

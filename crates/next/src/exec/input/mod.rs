@@ -7,7 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
-pub use pepe_ui::keys::{Act as K, Context, Mods};
+pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
@@ -20,10 +20,9 @@ pub(super) use pointer::Pointing;
 pub enum Act {
     /// Действие раскладки клавиш.
     Key(K),
-    /// Меню текста.
-    TextMenu,
-    /// Меню вкладки.
-    TabMenu,
+    /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `Source`, открывает его
+    /// владелец области.
+    Menu,
     MainMenu,
     Quit,
 }
@@ -129,13 +128,6 @@ impl Default for Under {
     }
 }
 
-impl Act {
-    /// Меню встаёт под точкой нажатия: открывает его владелец области, ему и доставка.
-    fn pointed(self) -> bool {
-        self == Act::TabMenu
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Left,
@@ -174,8 +166,14 @@ pub enum Grab {
 pub enum Input {
     Act(K, Source),
     Text(String),
-    /// Нажатие клавиши, которой область не берёт.
-    Passed,
+    /// Нажатие, которого область не берёт: действие, которое оно сделает ниже, и набранное им.
+    /// Приходит раньше самого действия.
+    Passed {
+        act: Option<K>,
+        text: Option<String>,
+    },
+    /// Нажатие области, которая берёт сочетания; `None` - у клавиши сочетания нет.
+    Stroke(Option<Stroke>),
     /// Нажатие в место `source`, `clicks`-е подряд.
     Pointer {
         at: Point,
@@ -203,11 +201,13 @@ pub enum Input {
     Cancel(Source),
     /// Колесо или тачпад, как их отдаёт окно.
     Wheel {
+        at: Point,
         delta: MouseScrollDelta,
         phase: TouchPhase,
     },
     /// Щипок тачпада.
     Pinch {
+        at: Point,
         delta: f64,
         phase: TouchPhase,
     },
