@@ -8,8 +8,8 @@ use pepe_core::{Command, Cursor};
 use pepe_ui::paint::measure::{BUDGET, By, Measure, editor, floats, frames, time};
 
 use crate::lang::syntax::{Language, snippet_colors};
-use crate::search::files::FILES;
 use pepe_lib::lang::hints::completion::words::{PhraseCache, phrases, words};
+use pepe_lib::search::files::FILES;
 use pepe_lib::search::fuzzy::rank;
 
 /// Включение переноса и смена ширины на 300 тыс. строк, мс: одиночное действие.

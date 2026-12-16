@@ -21,7 +21,7 @@ pub(crate) mod kit;
 pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
-mod search;
+pub(crate) mod search;
 mod vcs;
 mod viewers;
 

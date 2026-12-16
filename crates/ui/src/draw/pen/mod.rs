@@ -4,6 +4,8 @@
 mod button;
 mod empty;
 mod field;
+mod find;
+mod finder;
 mod key_chip;
 mod list;
 mod modal;
@@ -14,6 +16,8 @@ mod tabs;
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at};
+pub use find::{FindPlace, FindSpot};
+pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
 pub use modal::ModalPlace;
@@ -101,7 +105,16 @@ pub(super) mod tests {
         by: impl Fn(&mut Painter, &mut Canvas, f32),
         list: impl Fn(&mut Pen),
     ) {
-        let (width, height) = SIZE;
+        same_in(SIZE, by, list);
+    }
+
+    /// То же на холсте `size`.
+    pub(in crate::draw) fn same_in(
+        size: (usize, usize),
+        by: impl Fn(&mut Painter, &mut Canvas, f32),
+        list: impl Fn(&mut Pen),
+    ) {
+        let (width, height) = size;
         let enter = Stroke {
             mods: Mods::NONE,
             key: KeyName::Enter,
@@ -118,7 +131,7 @@ pub(super) mod tests {
                 look: &look,
                 fonts: &fonts,
             });
-            Raster::default().draw(&out, (&look, &fonts), &mut own, SIZE);
+            Raster::default().draw(&out, (&look, &fonts), &mut own, size);
             let mut theirs = vec![theme.raised; width * height];
             let mut painter = Painter::new();
             painter.set_theme(theme);

@@ -11,20 +11,20 @@ use crate::paint::{
 };
 use crate::text::{Text, t};
 
-mod grep;
+pub(crate) mod grep;
 mod grep_head;
 
 pub use grep::{GrepRow, GrepView, grep_rows};
 
 /// Окно поиска файла при масштабе 1 (`pc-pal`): ширина, отступ сверху, верхняя строка, строка
 /// запроса, отступ списка, строка списка и промежуток между строками, наибольшее число строк.
-const FILES_WIDTH: f32 = 720.0;
-const FILES_TOP: f32 = 16.0;
-const NAME_ROW: f32 = 30.0;
-const QUERY: f32 = 44.0;
-const LIST_PAD: f32 = 4.0;
-const TALL: f32 = 36.0;
-const ROW_GAP: f32 = 1.0;
+pub(crate) const FILES_WIDTH: f32 = 720.0;
+pub(crate) const FILES_TOP: f32 = 16.0;
+pub(crate) const NAME_ROW: f32 = 30.0;
+pub(crate) const QUERY: f32 = 44.0;
+pub(crate) const LIST_PAD: f32 = 4.0;
+pub(crate) const TALL: f32 = 36.0;
+pub(crate) const ROW_GAP: f32 = 1.0;
 const FILES_ROWS: usize = 10;
 
 /// Сколько строк из `count` видно в окне поиска файла посреди области высотой `height`.

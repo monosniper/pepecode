@@ -128,7 +128,7 @@ pub enum EmptyItem {
 }
 
 /// Кнопка окошка поиска по файлу.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FindButton {
     /// К предыдущему найденному.
     Previous,

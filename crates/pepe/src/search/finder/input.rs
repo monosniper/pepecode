@@ -13,7 +13,6 @@ use std::{
 use pepe_core::{Command, Cursor, Encoding, Snapshot};
 use pepe_ui::keys::Act;
 
-use super::selected_line;
 use crate::app::ask::{Never, Pending, Ticket};
 use crate::app::{Answer, Cx, Fact, Fx, Keep, Layer, Layers, Part, Reply};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
@@ -25,13 +24,17 @@ use crate::lang::parse::msg::ParseMsg;
 use crate::lang::syntax::Colors;
 use crate::search::Search;
 use crate::search::msg::{ReplaceResult, SearchKind, SearchMsg, SearchResults};
-use crate::search::project_search::{Entry, flow::Typed, replace::replace_files};
+use crate::search::project_search::{flow::Typed, replace::replace_files};
 use crate::search::prompt::Prompt;
 use crate::search::prompt::msg::{PromptAnswer, PromptKind, PromptMsg};
 use crate::text::{Phrase, Text, t};
 use crate::viewers::ViewKind;
 use pepe_lib::editor::scroll::WheelInput;
-use pepe_lib::search::project_search::scan;
+use pepe_lib::search::{
+    files::listed,
+    find::selected_line,
+    project_search::{rows::Entry, scan},
+};
 
 /// Имя срока в трассе.
 const TYPING_DEADLINE: &str = "набор";
@@ -236,7 +239,7 @@ impl Search {
         let shown = self.find.shown.clone();
         let caret = (self.find.caret.as_ref()).filter(|caret| Some(&caret.path) == shown.as_ref());
         let text = (self.text(shown.as_ref()))
-            .and_then(|text| selected_line(caret, &text.snapshot))
+            .and_then(|text| selected_line(caret?.selection, &text.snapshot))
             .unwrap_or_else(|| self.grep.query.clone());
         if self.finding() {
             self.close_find(fx);
@@ -533,7 +536,7 @@ impl Search {
             by,
         });
         let job = move || {
-            let files = scan::project_files(&root, &|| false);
+            let (files, _) = listed(&root, &|| false);
             let replaced = replace_files(&root, &files, (&query, &with), (&open, &skipped));
 
             SearchMsg::Replaced(replaced)

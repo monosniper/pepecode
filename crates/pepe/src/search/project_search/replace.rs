@@ -1,64 +1,17 @@
-//! Замена по проекту: флажки файлов в списке, строка списка с заменой на месте найденного,
-//! замена в фоне по всем файлам проекта с искомым - открытые вкладки правкой с отменой
+//! Замена по проекту: замена в фоне по всем файлам проекта с искомым - открытые вкладки правкой с отменой
 //! (вкладка становится несохранённой), остальные файлы записью в их кодировке через
 //! `files/disk/save.rs`; итог и ошибки записи - в строке статуса.
 
 use std::{
-    borrow::Cow,
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 
 use pepe_core::{Query, Snapshot};
 
-use super::{Grep, Line};
 use crate::search::msg::ReplaceResult;
 use crate::text::Phrase;
-use pepe_lib::search::project_search::BIG;
-
-impl Grep {
-    /// Найденная строка `line` в списке; при замене шаблоном `with` на месте найденного -
-    /// замена: подсветка до неё остаётся, после - сдвигается, найденное отмечает замену.
-    pub(super) fn hit_row<'a>(
-        &self,
-        line: &'a Line,
-        with: Option<&str>,
-    ) -> crate::paint::GrepRow<'a> {
-        let (Some(with), Some(query)) = (with, &self.matcher) else {
-            return crate::paint::GrepRow::Hit {
-                line: line.line,
-                text: Cow::Borrowed(&line.text),
-                colors: Cow::Borrowed(&line.colors),
-                found: line.found,
-            };
-        };
-        let (start, end) = line.found;
-        let swap = query.swap_at(&line.text, start, with);
-        let byte = |index| pepe_ui::util::byte(&line.text, index);
-        let (from, to) = (byte(start), byte(end));
-        let text = format!("{}{swap}{}", &line.text[..from], &line.text[to..]);
-        let shift = |at: u32| (at as usize + from + swap.len()).saturating_sub(to) as u32;
-        let colors = (line.colors.iter())
-            .filter_map(|&(left, right, class)| match () {
-                _ if right as usize <= from => Some((left, right, class)),
-                _ if left as usize >= to => Some((shift(left), shift(right), class)),
-                _ => None,
-            })
-            .collect();
-
-        crate::paint::GrepRow::Hit {
-            line: line.line,
-            text: Cow::Owned(text),
-            colors: Cow::Owned(colors),
-            found: (start, start + swap.chars().count()),
-        }
-    }
-
-    /// Отмечен ли файл `path` к замене.
-    pub(super) fn checked(&self, path: &Path) -> bool {
-        !self.skipped.contains(path)
-    }
-}
+use pepe_lib::search::project_search::swap::swapped;
 
 /// Заменяет искомое шаблоном `with` в файлах `files` проекта `root`, кроме `skipped`: правки
 /// открытых (`open` - их тексты) возвращает, остальные файлы пишет в их кодировке
@@ -83,27 +36,17 @@ pub(crate) fn replace_files(
             }
             continue;
         }
-        let bytes = crate::infra::util::read_regular(&path, BIG).unwrap_or_default();
-        if bytes.contains(&0) {
-            continue;
-        }
-        let Some((text, encoding)) = pepe_core::decode(&bytes, None) else {
-            continue;
+        let (text, encoding, count) = match swapped(&path, (query, with)) {
+            Ok(Some(swapped)) => swapped,
+            Ok(None) => continue,
+            Err(sign) => {
+                let name = file.display();
+                replaced
+                    .failed
+                    .push(Phrase::Unencodable(&name, sign).to_string());
+                continue;
+            }
         };
-        if !query.may_be_in(&text) {
-            continue;
-        }
-        let (text, count) = query.replace_text(&text, with);
-        if count == 0 {
-            continue;
-        }
-        if let Some(sign) = encoding.unencodable(std::iter::once(text.as_str())) {
-            let name = file.display();
-            replaced
-                .failed
-                .push(Phrase::Unencodable(&name, sign).to_string());
-            continue;
-        }
         let write =
             |writer: &mut dyn std::io::Write| encoding.write(std::iter::once(&*text), writer);
         match pepe_lib::files::disk::save::replace(&path, write) {
@@ -121,7 +64,6 @@ mod tests {
     use crate::search::msg::SearchMsg;
     use pepe_core::Command;
     use pepe_core::{Buffer, Editor, Flags};
-    use pepe_ui::syntax::Class;
     use std::fs;
 
     #[test]
@@ -201,37 +143,5 @@ mod tests {
             .apply(app.parts.panes.get(0), Command::Type("!".into()));
         app.send(SearchMsg::Replaced(replaced));
         assert_eq!(crate::app::tests::text(&app), "!id\n");
-    }
-
-    #[test]
-    fn listed_line_shows_the_swap_in_place_of_the_match() {
-        let mut grep = Grep::default();
-        let flags = Flags {
-            regex: true,
-            ..Flags::default()
-        };
-        grep.matcher = Some(Query::new(r"(\w+)\(", flags).unwrap().into());
-        let line = Line {
-            path: PathBuf::from("a"),
-            name: "a".into(),
-            line: 0,
-            column: 0,
-            text: "let x = run(1);".into(),
-            found: (8, 12),
-            colors: vec![(0, 3, Class(1)), (12, 13, Class(2))],
-            spot: Default::default(),
-        };
-        let crate::paint::GrepRow::Hit {
-            text,
-            colors,
-            found,
-            ..
-        } = grep.hit_row(&line, Some("go_$1("))
-        else {
-            panic!("строка найденного");
-        };
-        assert_eq!(text, "let x = go_run(1);");
-        assert_eq!(found, (8, 15));
-        assert_eq!(&*colors, [(0, 3, Class(1)), (15, 16, Class(2))]);
     }
 }

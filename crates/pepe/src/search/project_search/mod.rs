@@ -14,7 +14,6 @@ use std::{
 use pepe_core::{Flags, Query};
 
 use crate::editor::pointer::Clicks;
-use crate::text::{Phrase, Text, t};
 
 pub(crate) mod flow;
 pub(crate) mod peek;
@@ -23,7 +22,10 @@ pub(crate) mod replace;
 use crate::lang::syntax::Colors;
 use crate::search::msg::SearchResults;
 pub(crate) use peek::PreviewTab;
-use pepe_lib::search::project_search::Line;
+use pepe_lib::search::project_search::{
+    Line,
+    rows::{self, Entry, entries},
+};
 
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
 pub(crate) const TYPING_PAUSE: Duration = Duration::from_millis(120);
@@ -66,94 +68,29 @@ pub(crate) struct Grep {
     pub(crate) typed: (String, Option<String>),
 }
 
-/// Строка списка окошка: файл (номер его первой найденной строки и сколько их) или
-/// найденная строка.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Entry {
-    File(usize, usize),
-    Hit(usize),
-}
-
-/// Строки списка по найденным строкам в файлах `paths` (по порядку, строки одного файла
-/// подряд): перед строками каждого файла - строка файла.
-pub(crate) fn entries<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<Entry> {
-    let mut entries = Vec::new();
-    let mut last: Option<(&Path, usize)> = None;
-    for (index, path) in paths.enumerate() {
-        match last {
-            Some((file, header)) if file == path => {
-                if let Entry::File(_, count) = &mut entries[header] {
-                    *count += 1;
-                }
-            }
-            _ => {
-                last = Some((path, entries.len()));
-                entries.push(Entry::File(index, 1));
-            }
-        }
-        entries.push(Entry::Hit(index));
-    }
-
-    entries
-}
-
 impl Grep {
     /// Строки списка окошка.
     pub(crate) fn entries(&self) -> Vec<Entry> {
         entries(self.lines.iter().map(|line| line.path.as_path()))
     }
 
-    /// Строка `entry` окошка: файл с числом найденного (при замене шаблоном `with` - с
-    /// флажком) или найденная строка с подсветкой (при замене - с заменой на месте найденного).
+    /// Строка `entry` окошка; `with` - шаблон замены.
     pub(crate) fn row(&self, entry: Entry, with: Option<&str>) -> crate::paint::GrepRow<'_> {
-        match entry {
-            Entry::File(first, count) => {
-                let line = &self.lines[first];
-                let name = &line.name;
-                let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
+        let swap = with.map(|with| (self.matcher.as_deref(), with));
 
-                crate::paint::GrepRow::File {
-                    path: &line.path,
-                    name: file,
-                    dir,
-                    count,
-                    checked: with.map(|_| self.checked(&line.path)),
-                }
-            }
-            Entry::Hit(index) => self.hit_row(&self.lines[index], with),
-        }
-    }
-
-    /// Номер строки списка с найденной строкой `index`.
-    pub(crate) fn entry_of(entries: &[Entry], index: usize) -> usize {
-        (entries.iter())
-            .position(|&entry| entry == Entry::Hit(index))
-            .unwrap_or(0)
+        rows::row(&self.lines, entry, swap, |path| {
+            !self.skipped.contains(path)
+        })
     }
 
     /// Сводка в поле запроса; `typed` - набрано ли что-то.
     pub(crate) fn status(&self, typed: bool) -> String {
-        let files = self.entries().len() - self.lines.len();
-        match (self.busy, self.lines.len()) {
-            (true, _) => t(Text::Searching).to_owned(),
-            (_, 0) if !typed => String::new(),
-            (_, 0) => t(Text::NoMatches).to_owned(),
-            (_, matches) => Phrase::MatchesInFiles {
-                matches,
-                more: self.more,
-                files,
-            }
-            .to_string(),
-        }
+        rows::status((self.busy, typed), &self.lines, self.more)
     }
 
     /// Надпись на месте пустого списка; `typed` - набрано ли что-то.
     pub(crate) fn empty(&self, typed: bool) -> &'static str {
-        match (self.busy, typed) {
-            (true, _) => t(Text::Searching),
-            (_, false) => t(Text::WhatToSearch),
-            (_, true) => t(Text::NothingFound),
-        }
+        rows::empty(self.busy, typed)
     }
 
     /// Цвета строк файла `path` готовы: его найденные строки перекрашиваются. `true` - такие
@@ -229,24 +166,6 @@ mod tests {
         assert_eq!(grep.status(true), "3+ совпадения · 2 файла");
         grep.busy = true;
         assert_eq!(grep.status(true), "ищу…");
-    }
-
-    #[test]
-    fn lines_of_one_file_go_under_its_row() {
-        let paths = ["a", "a", "b", "a"].map(Path::new);
-        assert_eq!(
-            entries(paths.into_iter()),
-            [
-                Entry::File(0, 2),
-                Entry::Hit(0),
-                Entry::Hit(1),
-                Entry::File(2, 1),
-                Entry::Hit(2),
-                Entry::File(3, 1),
-                Entry::Hit(3),
-            ]
-        );
-        assert_eq!(Grep::entry_of(&entries(paths.into_iter()), 2), 4);
     }
 
     #[test]

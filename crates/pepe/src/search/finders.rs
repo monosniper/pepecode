@@ -6,8 +6,9 @@ use crate::text::Phrase;
 use crate::{
     app::EMPTY,
     paint::{self, Canvas, Painter},
-    search::{Search, project_search, prompt::Prompt},
+    search::{Search, prompt::Prompt},
 };
+use pepe_lib::search::project_search::rows::entry_of;
 
 /// Рисует на холсте редактора `pane` окошко поиска файла (`modal`) или поиска по проекту
 /// (`grepping`) с предпросмотром показанной вкладки `editor`.
@@ -78,7 +79,7 @@ pub(crate) fn paint_finders(
             count: entries.len(),
             row_at: &row,
             top: search.grep.scroll.top(),
-            picked: project_search::Grep::entry_of(&entries, search.grep.picked),
+            picked: entry_of(&entries, search.grep.picked),
             status: &status,
             empty: search.grep.empty(typed),
             guess: search.grep.guess.as_deref().filter(|_| entries.is_empty()),

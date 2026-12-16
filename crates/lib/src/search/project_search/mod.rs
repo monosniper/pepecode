@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use crate::lang::syntax::{Span, pieces::Spot};
 
+pub mod rows;
 pub mod scan;
+pub mod swap;
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;

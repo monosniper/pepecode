@@ -18,7 +18,7 @@ use std::{
 use pepe_core::{Encoding, Query};
 
 use super::{AROUND, BIG, LINES, Line};
-use crate::infra::process::LOCAL;
+use crate::search::files::listed;
 
 /// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
 pub type Encodings = HashMap<PathBuf, Encoding>;
@@ -32,28 +32,9 @@ pub fn search(
     encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
 ) -> (Vec<Line>, bool) {
-    let files = project_files(root, stale);
+    let (files, _) = listed(root, stale);
 
     limit(look_all(root, &files, query, encodings, LINES + 1, stale))
-}
-
-/// Файлы проекта `root` для поиска, пути от корня: в репозитории git - отслеживаемые
-/// и неотслеживаемые не из `.gitignore`, без git - обход каталогов.
-pub fn project_files(root: &Path, stale: &(dyn Fn() -> bool + Sync)) -> Vec<PathBuf> {
-    let listed = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
-    let Ok(listed) = crate::vcs::git::output(root, &listed, LOCAL) else {
-        let mut files = Vec::new();
-        crate::search::files::walk(root, Path::new(""), &mut files, stale);
-        return files;
-    };
-    let mut files: Vec<PathBuf> = (listed.split(|&byte| byte == 0))
-        .filter(|path| !path.is_empty())
-        .map(|file| PathBuf::from(crate::platform::os_str(file)))
-        .collect();
-    // Файл с конфликтом слияния git перечисляет по разу на каждую сторону.
-    files.dedup();
-
-    files
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
