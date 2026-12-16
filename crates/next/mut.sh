@@ -13,7 +13,9 @@
 #   +строка              - добавлена
 # Отступы при поиске не важны, место в файле обязано быть одно.
 #
-# MUT_DIR - копия (её target остаётся между прогонами), MUT_CARGO - чем звать cargo.
+# MUT_DIR - копия (её target остаётся между прогонами), MUT_CARGO - чем звать cargo,
+# MUT_TESTS - фильтры тестов через пробел (незамеченные ими - прогнать всеми),
+# MUT_TIMEOUT - предел одного прогона тестов в секундах.
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
 import os, re, subprocess, sys
 
@@ -27,6 +29,8 @@ root = os.path.dirname(os.path.dirname(crate))
 home = os.path.expanduser('~/claude-work')
 copy = os.environ.get('MUT_DIR', home + '/pepe-wt/.mut')
 cargo = os.environ.get('MUT_CARGO', 'cargo')
+filters = os.environ.get('MUT_TESTS', '').split()
+limit = int(os.environ.get('MUT_TIMEOUT', '180'))
 env = dict(os.environ, PEPE_DIR=copy, RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
 src = os.path.join(copy, os.path.relpath(crate, root), 'src')
 
@@ -84,8 +88,8 @@ def tests():
     if build.returncode or not binary:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
     try:
-        run = subprocess.run(['nice', '-n', '19', os.path.join(copy, binary[1])], cwd=copy,
-                             env=env, capture_output=True, text=True, timeout=180)
+        run = subprocess.run(['nice', '-n', '19', os.path.join(copy, binary[1]), *filters], cwd=copy,
+                             env=env, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired:
         return 'red', 'зависание'
     red = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)

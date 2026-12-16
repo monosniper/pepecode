@@ -353,15 +353,19 @@ impl Exec {
             return;
         }
         // Закрытое могло сдвинуть области: под точкой - нынешняя.
-        let Some((area, under)) = self.hit(at) else {
+        let Some((area, _)) = self.hit(at) else {
             return;
         };
-        let act = under.act(button);
         if let Some(area) = self.takes_keys(&area) {
             let pointer = button == Button::Left;
             self.push(Step::Focus { area, pointer });
             self.run();
         }
+        // Область с клавишами отвечает о точке иначе, чем без них.
+        let Some((area, under)) = self.hit(at) else {
+            return;
+        };
+        let act = under.act(button);
         match act {
             Some(act) if !act.pointed() => self.route(act, under.source, area),
             _ => self.deliver_press((area, under), at, button),

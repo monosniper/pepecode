@@ -320,6 +320,7 @@ impl View<Area> for Tree {
                 text: false,
                 passing: false,
             }),
+            acts: &[K::NavBack, K::NavForward],
             ..AreaView::plain(AreaKind::Pane)
         }
     }
