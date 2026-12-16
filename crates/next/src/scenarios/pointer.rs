@@ -780,6 +780,20 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
     });
 }
 
+/// Колесо листает текст под указателем, клавиши остаются в своём.
+#[test]
+fn wheel_over_the_other_side_rolls_it_and_keeps_the_keys() {
+    both(&[("a.txt", &long()), ("b.txt", &long())], |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        let focus = h.focus();
+        assert_eq!(focus, h.text_area("b.txt"));
+        h.wheel(cell(h, "a.txt", 1, 1), 1.0);
+        assert!(top(h, "a.txt") > 0.0);
+        assert_eq!((top(h, "b.txt"), h.focus()), (0.0, focus));
+    });
+}
+
 #[test]
 fn wheel_with_shift_goes_sideways() {
     both(
@@ -973,5 +987,31 @@ fn own_strokes_from_the_settings_replace_the_usual() {
         assert_eq!(h.text("b.txt"), "bbb\n");
         h.key("Alt+D");
         assert_eq!(h.text("b.txt"), "bbb\nbbb\n");
+    });
+}
+
+/// Сочетание, которым открывают строку, в ней её закрывает, даже если у поля на нём своё действие.
+#[test]
+fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
+    use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
+
+    both(FILES, |h| {
+        h.configure(|settings| {
+            let keys = [KeyName::Letter(b'F'), KeyName::Backspace];
+            let strokes = keys.map(|key| Stroke::new(Mods::CTRL, key));
+            settings
+                .keymap
+                .set(K::FindInFile, strokes.to_vec())
+                .unwrap();
+        });
+        h.open("a.txt", false);
+        let text = h.focus();
+        for key in ["Ctrl+F", "f", "o"] {
+            h.key(key);
+        }
+        assert_ne!(h.focus(), text);
+        h.key("Ctrl+Backspace");
+        assert_eq!(h.focus(), text);
+        assert_eq!(h.text("a.txt"), FILES[0].1);
     });
 }
