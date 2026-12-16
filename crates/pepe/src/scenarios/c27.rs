@@ -7,7 +7,7 @@
 #[cfg(test)]
 mod tests {
     use crate::app::harness::{
-        Button, Harness, Mods, Part, Scene, Step, Target, WheelInput, Zone, scenario,
+        Button, Harness, Mods, Order, Part, Scene, Step, Target, WheelInput, Zone, scenario,
     };
 
     type Texts = crate::editor::Texts;
@@ -183,5 +183,31 @@ mod tests {
             click(h);
         };
         scenario!(C27, scene: shown, steps: fall).copies_agree();
+    }
+
+    /// Нажатие в тексте панели без клавиш: клавиши ей и курсор на место нажатия - с первого раза;
+    /// протяжка от него выделяет.
+    #[test]
+    fn press_in_the_text_of_the_other_pane_places_the_caret_at_once() {
+        for order in [Order::Forward, Order::Reverse] {
+            let text = "одно слово\n".repeat(100);
+            let mut h = (Scene::new())
+                .project(&[("a.txt", text.as_str()), ("b.txt", text.as_str())])
+                .session("tab <проект>/a.txt\ntab <проект>/b.txt\n")
+                .build(order);
+            h.key("Alt+Shift+Right");
+            h.key("Ctrl+1");
+            let at = h.spot(Target::Zone(Zone::Other));
+            h.press(at, Button::Left, Mods::NONE);
+            h.pointer((at.0, at.1 + 40.0));
+            h.release((at.0, at.1 + 40.0));
+            let seen = h.observed();
+            let carets = &(seen.iter().find(|(name, _)| *name == "курсоры"))
+                .expect("курсоры показанного текста")
+                .1;
+            // Выделение от места нажатия на две строки вниз.
+            let (from, to) = carets.split_once('-').expect("протяжка выделяет");
+            assert!(!from.starts_with("0:") && from != to, "{carets}");
+        }
     }
 }
