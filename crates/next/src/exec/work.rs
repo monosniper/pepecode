@@ -42,9 +42,9 @@ impl Lane {
     /// Сколько работ полосы идёт сразу.
     fn limit(self) -> usize {
         match self {
-            Lane::Reads | Lane::Highlight | Lane::Search => 4,
-            // Установка длится минутами и остальных не держит.
-            Lane::Tools => 16,
+            Lane::Reads | Lane::Highlight => 4,
+            // Установка длится минутами и остальных не держит, снятые поиски бросаются сами.
+            Lane::Tools | Lane::Search => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }

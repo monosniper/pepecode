@@ -983,6 +983,8 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         h.wait(120);
         h.work();
         assert_eq!(picked(h).0, 2);
+        let said = h.notice().map(|it| it.0.to_owned());
+        assert_eq!(said, Some(done(4, 2)), "предпросмотр сообщения не гасит");
         h.key("Esc");
         h.open("a-open.txt", false);
         h.key("Ctrl+Z");

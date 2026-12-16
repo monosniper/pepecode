@@ -239,8 +239,11 @@ impl Texts {
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
-            let path = path.clone();
-            cx.emit(TextsEvent::Ran { path, did });
+            // Предпросмотр ставит место сам: команды пользователя не было.
+            if !matches!(follow, Follow::Third) {
+                let path = path.clone();
+                cx.emit(TextsEvent::Ran { path, did });
+            }
         }
     }
 
@@ -335,7 +338,11 @@ impl Texts {
         let place = |cursor, select| Command::Place { cursor, select };
         match end {
             Some(end) => {
-                self.run(path, place(cursor, false), Follow::Stay, cx);
+                let start = match follow {
+                    Follow::Third => follow,
+                    _ => Follow::Stay,
+                };
+                self.run(path, place(cursor, false), start, cx);
                 self.run(path, place(end, true), follow, cx);
             }
             None => self.run(path, place(cursor, false), follow, cx),

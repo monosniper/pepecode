@@ -197,7 +197,10 @@ impl Search {
         let (names, text) = (files.names.clone(), line.query.text());
         let absolute = text.trim_start().starts_with('/');
         let typed = split_place(text, root).0.to_owned();
-        let rank = Query::new(Lane::Search, move |_| {
+        let rank = Query::droppable(Lane::Search, move |_, wanted| {
+            if !wanted.still() {
+                return Vec::new();
+            }
             let mut found = match absolute {
                 true => by_tail(&names, &typed),
                 false => Vec::new(),

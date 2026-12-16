@@ -630,7 +630,7 @@ impl Player {
         let rows = h.exec.rows();
         let tab = |(side, path): (usize, &std::path::PathBuf)| {
             let text = h.see::<Text>(path).expect("текст вкладки");
-            let on = match peeked {
+            let on = match peeked.filter(|path| h.see::<Text>(path).is_some()) {
                 // Показанной вкладкой main делает файл предпросмотра (4.6).
                 Some(peeked) => peeked == path,
                 None => shown.shown[side].as_ref() == Some(path),
