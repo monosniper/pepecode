@@ -286,18 +286,22 @@ fn esc_in_the_tree_scrolls_to_the_chosen() {
 #[test]
 fn press_past_a_menu_selects_the_row() {
     both(FILES, |h| {
-        h.press(h.row("a.txt"), Button::Right);
+        h.press(h.row("b.txt"), Button::Right);
         assert!(h.see::<Listed>(&()).is_some());
-        let (from, to) = (h.row("b.txt"), h.row("b.txt"));
-        h.exec.press(from, Button::Left);
+        let at = h.row("a.txt");
+        h.exec.press(at, Button::Left);
         assert!(h.see::<Listed>(&()).is_none());
-        assert_eq!(h.tree(), ["src>", "a.txt", "b.txt*"]);
-        h.exec.release(to, Button::Left);
+        assert_eq!(h.tree(), ["src>", "a.txt*", "b.txt"]);
+        h.exec.release(at, Button::Left);
         h.settle();
-        assert_eq!(shown(h).as_deref(), Some("b.txt"));
+        assert_eq!(shown(h).as_deref(), Some("a.txt"));
         // Правой кнопкой в ту же строку меню закрывается, в другую - переезжает к ней.
-        h.press(h.row("a.txt"), Button::Right);
-        h.press(h.row("a.txt"), Button::Right);
+        h.press(at, Button::Right);
+        let beside = Point {
+            x: at.x - 30.0,
+            ..at
+        };
+        h.press(beside, Button::Right);
         assert!(h.see::<Listed>(&()).is_none());
         h.press(h.row("a.txt"), Button::Right);
         h.press(h.row("src"), Button::Right);
@@ -380,6 +384,38 @@ fn panel_hides_comes_back_and_takes_the_keys() {
         assert_eq!((split(h), h.focus()), (0.0, h.text_area("a.txt")));
         key(h, "Alt+1");
         assert_eq!(h.focus(), TREE, "спрятанная показана сразу с клавишами");
+    });
+}
+
+/// Пока клавиши у дерева, курсора в тексте нет; строка ввода, открытая из дерева, их ему
+/// возвращает.
+#[test]
+fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let keys = |h: &Harness| h.see::<Tree>(&()).unwrap().keys;
+        let drawn = |h: &Harness| h.pixels();
+        let own = drawn(h);
+        key(h, "Alt+1");
+        let tree = drawn(h);
+        assert_ne!(tree, own);
+        assert!(h.exec.sleep_until().is_none(), "мигать нечему");
+        assert!(keys(h));
+        key(h, "Ctrl+F");
+        assert!(keys(h), "строка поиска клавиши вернёт");
+        key(h, "Esc");
+        assert_eq!(h.focus(), TREE);
+        assert_eq!(drawn(h), tree);
+        // Вернувшийся курсор виден сразу, сколько бы его ни было: мигание - сначала.
+        h.focus_window(true);
+        let lit = drawn(h);
+        h.wait(700);
+        key(h, "Esc");
+        assert!(!keys(h));
+        assert_eq!(drawn(h), own);
+        assert_ne!(lit, own);
+        key(h, "Ctrl+F");
+        assert!(!keys(h));
     });
 }
 
@@ -1374,6 +1410,8 @@ fn fallen_tree_keeps_its_rows_and_drops_what_it_carried() {
         assert!(h.see::<Clip>(&()).is_some(), "запомненное остаётся");
         key(h, "Ctrl+V");
         assert!(exists(h, "a копия.txt"));
+        // Три паники подряд закрыли бы редактор.
+        h.wait(20_000);
         h.exec.fell(Part::FileOps);
         key(h, "Ctrl+Z");
         assert!(!exists(h, "a копия.txt"), "история - тоже: {:?}", said(h));

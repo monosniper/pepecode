@@ -720,7 +720,7 @@ impl Files {
         let Some(stack) = cx.see::<Stack>(&()) else {
             return;
         };
-        let keys = stack.top == PANEL || stack.beneath == Some(PANEL);
+        let keys = *stack.ground() == PANEL;
         if self.shelf.get(&()).is_none_or(|shelf| shelf.keys == keys) {
             return;
         }

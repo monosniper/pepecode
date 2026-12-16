@@ -414,6 +414,13 @@ pub struct StackView {
     pub beneath: Option<AreaRef>,
 }
 
+impl StackView {
+    /// У кого клавиши, если не считать строки ввода, которая их взяла.
+    pub fn ground(&self) -> &AreaRef {
+        self.beneath.as_ref().unwrap_or(&self.top)
+    }
+}
+
 pub struct Stack;
 
 impl Key for Stack {

@@ -203,7 +203,7 @@
 
 # 4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
--(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = PANEL),
+-(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = WIDTH),
 
 # 4.41 двойной щелчок по заголовку ведёт окно
 @ layout/mod.rs

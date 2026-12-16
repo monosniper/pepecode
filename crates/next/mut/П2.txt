@@ -226,8 +226,8 @@
 
 # 1.43 слежка не меняется с корнем
 @ disk/mod.rs
--                if self.watch.as_ref().map(|(root, _)| root) != root {
-+                if self.watch.is_none() {
+-            KeyRef::Project(()) | KeyRef::Folders(()) => self.listen(cx),
++            KeyRef::Project(()) if self.watch.is_empty() => self.listen(cx),
 
 # 1.44 сверка не сравнивается с нынешней отметкой
 @ disk/mod.rs
@@ -389,6 +389,7 @@
 @ disk/mod.rs
 -            cx.emit(DiskEvent::Changed {
 -                paths: Vec::new(),
+-                moved: Vec::new(),
 -                all: true,
 -            });
 +

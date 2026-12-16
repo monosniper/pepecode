@@ -1,4 +1,4 @@
-//! Движение курсора и выделение: цель движения, постановка курсора, слово под курсором.
+//! Движение курсора и выделение: цель движения, постановка курсора, слово под курсором, сдвиг области.
 
 use super::{Editor, Motion};
 use crate::{
@@ -8,6 +8,25 @@ use crate::{
 };
 
 impl Editor {
+    pub(super) fn scroll(&mut self, lines: f64) -> bool {
+        if !lines.is_finite() {
+            return false;
+        }
+        let last = self.rows() - 1;
+        let top = (self.top + lines).max(0.0).min(last as f64);
+
+        std::mem::replace(&mut self.top, top) != top
+    }
+
+    pub(super) fn shift(&mut self, columns: f64) -> bool {
+        if !columns.is_finite() || self.wraps.width > 0 {
+            return false;
+        }
+        let left = (self.left + columns).max(0.0);
+
+        std::mem::replace(&mut self.left, left) != left
+    }
+
     /// Выделяет слово, знаки или пробелы, в которые входит символ справа от места `cursor`
     /// (в конце строки - слева).
     pub(super) fn select_word(&mut self, cursor: Cursor) -> bool {

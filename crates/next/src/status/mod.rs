@@ -22,7 +22,7 @@ use crate::{
         Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
         View, feeds,
         input::{Button, Cursor, Input, Source, Under},
-        view::{Activity, ActivityView, Area, AreaId, AreaKind, AreaView, Point, Rect, Working},
+        view::{Area, AreaId, AreaKind, AreaView, Point, Rect},
     },
     guard::view::Quitting,
     parse::msg::ParseEvent,
@@ -30,7 +30,7 @@ use crate::{
 };
 use bar::Bar;
 use msg::StatusMsg;
-use view::{Notice, NoticeView, STATUS};
+use view::{Notice, NoticeView, STATUS, lit};
 
 /// Время одного кадра вращающегося знака работы.
 const SPIN: Duration = Duration::from_millis(120);
@@ -98,20 +98,6 @@ impl Default for Status {
             fell: false,
         }
     }
-}
-
-/// Горящий знак: наша работа или чужой процесс, что началось раньше.
-fn lit(seen: &Seen) -> Option<ActivityView> {
-    let ours = seen.see::<Working>(&()).into_iter().flatten();
-    let ours = ours.map(|&(sign, since)| ActivityView {
-        sign,
-        since,
-        percent: None,
-    });
-    let others = seen.ids::<Activity>();
-    let others = others.filter_map(|part| *seen.see::<Activity>(part)?);
-
-    ours.chain(others).min_by_key(|it| it.since)
 }
 
 impl Status {

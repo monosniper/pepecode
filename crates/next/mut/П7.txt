@@ -45,13 +45,13 @@
 +source: Source::Encoding,
 
 # 7.10 вид чужого процесса не показан
-@ status/mod.rs
+@ status/view.rs
 -    ours.chain(others).min_by_key(|it| it.since)
 +    let _ = others;
 +    ours.min_by_key(|it| it.since)
 
 # 7.11 показана последняя работа, а не первая
-@ status/mod.rs
+@ status/view.rs
 -    ours.chain(others).min_by_key(|it| it.since)
 +    ours.chain(others).max_by_key(|it| it.since)
 

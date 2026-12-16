@@ -557,25 +557,6 @@ impl Editor {
         }
     }
 
-    fn scroll(&mut self, lines: f64) -> bool {
-        if !lines.is_finite() {
-            return false;
-        }
-        let last = self.rows() - 1;
-        let top = (self.top + lines).max(0.0).min(last as f64);
-
-        std::mem::replace(&mut self.top, top) != top
-    }
-
-    fn shift(&mut self, columns: f64) -> bool {
-        if !columns.is_finite() || self.wraps.width > 0 {
-            return false;
-        }
-        let left = (self.left + columns).max(0.0);
-
-        std::mem::replace(&mut self.left, left) != left
-    }
-
     /// Курсор без выделения на символ с номером `index`.
     fn collapse_to(&mut self, index: usize) {
         let cursor = self.buffer.cursor(index);

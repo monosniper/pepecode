@@ -74,6 +74,7 @@
 @ file_ops/mod.rs
 -                    open.starts_with(&path) && cx.see::<Text>(open).is_some_and(|it| !it.dirty)
 +                    open.starts_with(&path)
+@ file_ops/mod.rs
 -                    cx.to(TextsMsg::Close { paths });
 +                    cx.to(TextsMsg::Drop { paths });
 
@@ -139,8 +140,8 @@
 
 # 8.28 нажатие мимо поля имени его не закрывает
 @ file_ops/name.rs
--AreaView::plain(AreaKind::Line { dismiss: true })
-+AreaView::plain(AreaKind::Line { dismiss: false })
+-..AreaView::plain(AreaKind::Line { dismiss: true })
++..AreaView::plain(AreaKind::Line { dismiss: false })
 
 # 8.29 несомое не раскрывает папку под собой
 @ files/mod.rs
@@ -256,3 +257,26 @@
 # 8.50 сброс дерева теряет строки
 @ files/mod.rs
 -            shelf: std::mem::take(&mut self.shelf),
+
+# 8.51 курсор в тексте рисуется, когда клавиши у дерева
+@ texts/mod.rs
+-    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
++    typed.over || stack.is_some() || typed.over
+
+# 8.52 вернувшийся курсор мигает со старой фазы
+@ texts/mod.rs
+-                if std::mem::replace(&mut self.away, away) && !away {
+-                    self.blinks = Some(cx.now);
+-                }
++                self.away = away;
+
+# 8.53 занявшая место папка уносит в корзину переносимое: правка в pepe-lib, здесь - выбор "заменить"
+@ file_ops/mod.rs
+-    CollisionPolicy::Replace,
+-    CollisionPolicy::Skip,
+-    CollisionPolicy::Copy,
+-];
++    CollisionPolicy::Skip,
++    CollisionPolicy::Replace,
++    CollisionPolicy::Copy,
++];

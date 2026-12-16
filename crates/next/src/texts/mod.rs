@@ -80,6 +80,8 @@ pub struct Texts {
     pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
+    /// Клавиши у соседа редактора: курсора в тексте нет.
+    away: bool,
 }
 
 /// Слой клавиш, пока файл открывается.
@@ -162,6 +164,13 @@ fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
     let path = seen.see::<Shown>(&())?.active()?;
 
     Some(Typed { path, over: false })
+}
+
+/// Рисуется ли курсор в тексте `typed`: клавиши у него или у строки ввода, взявшей их у редактора.
+fn written(typed: &Typed, seen: &Seen) -> bool {
+    let stack = seen.see::<Stack>(&());
+
+    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
 }
 
 /// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
@@ -518,6 +527,7 @@ impl Component for Texts {
         Family::Viewport,
         Family::Shown,
         Family::Window,
+        Family::Stack,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -611,6 +621,13 @@ impl Component for Texts {
                 }
             }
             KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
+            KeyRef::Stack(()) => {
+                let stack = cx.see::<Stack>(&());
+                let away = stack.is_some_and(|stack| *stack.ground() != EDITOR);
+                if std::mem::replace(&mut self.away, away) && !away {
+                    self.blinks = Some(cx.now);
+                }
+            }
             KeyRef::Place(PlaceId {
                 area:
                     AreaRef {
@@ -752,7 +769,9 @@ impl Component for Texts {
             let pane = Pane {
                 sheet: open.sheet(rect, now, seen),
                 decor: &decor(path, seen),
-                caret: typed && self.blink(open, now, seen).is_none_or(|blink| blink.0),
+                caret: typed
+                    && written(&here, seen)
+                    && self.blink(open, now, seen).is_none_or(|blink| blink.0),
                 bar: (typed && !here.over).then(|| open.bar(now)),
                 hot: seen.hot(&area).filter(|_| typed),
             };
@@ -767,7 +786,8 @@ impl Component for Texts {
             true => (Frames::Until, at, SCROLL_DEADLINE),
             false => (Frames::Once, at, SCROLL_DEADLINE),
         });
-        let typed = typed(seen).and_then(|typed| self.open.get(typed.path));
+        let typed = typed(seen).filter(|typed| written(typed, seen));
+        let typed = typed.and_then(|typed| self.open.get(typed.path));
         let blink = typed.and_then(|open| self.blink(open, now, seen));
         let blink = blink.map(|(_, at)| (Frames::Once, at, BLINK_DEADLINE));
         let (frames, at, why) =

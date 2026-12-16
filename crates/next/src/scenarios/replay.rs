@@ -26,7 +26,7 @@ use crate::{
     exec::{
         Part, WindowOp,
         input::{Button, Mods},
-        view::{Point, Window, WindowView, Working},
+        view::{Point, Window, WindowView},
         work::{Lane, Taken},
     },
     panes::view::Shown,
@@ -646,9 +646,7 @@ impl Player {
         seen.push(("перенос".into(), h.wrapped().to_string()));
         seen.push(("дерево".into(), h.tree_words()));
         seen.push(("панель".into(), h.panel_words()));
-        let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
-        let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
-        seen.push(("работа".into(), sign));
+        seen.push(("работа".into(), h.sign()));
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));
         seen.push(("выход".into(), h.exec.closed().to_string()));
