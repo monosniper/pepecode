@@ -24,32 +24,34 @@
 -                    cx.cancel(opening_slot(&path));
 +                    let _ = path;
 
-# 7.06 сообщение переживает переход
-@ status/mod.rs
--Event::Texts(TextsEvent::Jumped { .. }) => self.hush(cx),
-+Event::Texts(TextsEvent::Jumped { .. }) => {}
-
 # 7.07 переход не объявлен
 @ texts/mod.rs
--        cx.emit(TextsEvent::Jumped { path: path.clone() });
+-cx.emit(TextsEvent::Jumped {
+-path: path.clone(),
+-from,
+-to,
+-cause,
+-});
++let _ = (from, to, cause);
 
-# 7.08 сообщение переживает действие
+# 7.08 сообщение переживает команду тексту
 @ status/mod.rs
-                 if !to_popup(action, &cx.seen()) {
--                    self.hush(cx);
+ Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving) if !self.fell => {
+-self.hush(cx);
 
-# 7.09 нажатие по снятому сообщению журнала не открывает
+# 7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
--                self.pressed = cx.see::<Notice>(&()).cloned().flatten();
+-source: Source::Notice,
++source: Source::Encoding,
 
 # 7.10 вид чужого процесса не показан
-@ status/mod.rs
+@ status/view.rs
 -    ours.chain(others).min_by_key(|it| it.since)
 +    let _ = others;
 +    ours.min_by_key(|it| it.since)
 
 # 7.11 показана последняя работа, а не первая
-@ status/mod.rs
+@ status/view.rs
 -    ours.chain(others).min_by_key(|it| it.since)
 +    ours.chain(others).max_by_key(|it| it.since)
 
@@ -123,8 +125,8 @@
 
 # 7.26 нажимается любое сообщение
 @ status/bar.rs
--link = (text == NOTICE).then_some((Spot::Notice, (start, left), (0, height)));
-+link = Some((Spot::Notice, (start, left), (0, height)));
+-link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
++link = Some((Source::Notice, (start, left), (0, height)));
 
 # 7.27 файл не открылся молча
 @ texts/mod.rs
@@ -157,17 +159,6 @@
 -                Some(Phrase::ChangedOutside(&path.display()).to_string())
 +                Some(String::new())
 
-# 7.33 имя сервера переживает его конец
-@ servers/mod.rs
--        self.ready.remove(&language, cx);
-         let Some(service) = self.services.remove(&language) else {
-
-# 7.34 имя сервера выключенного языка остаётся
-@ servers/mod.rs
-             for (language, _) in self.services.extract_if(.., off) {
--                self.ready.remove(&language, cx);
-+                let _ = language;
-
 # 7.35 выделенное видно и при строке ввода
 @ status/bar.rs
      seen.see::<Prompt>(&())
@@ -199,8 +190,3 @@
 @ status/bar.rs
 -            .map_or(&**file, |root| relative(file, root));
 +            .map_or(&**file, |_| file);
-
-# 7.41 сервер готов, а края об этом не сказал
-@ world/serve.rs
--        feed.send(ServerSignal::Ready(name));
-+        let _ = name;

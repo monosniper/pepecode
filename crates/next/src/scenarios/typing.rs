@@ -8,7 +8,6 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::Writing,
     exec::{Family, KeyRef, Part, input::Button},
-    servers::view::{Outline, Problems},
     texts::view::{Caret, Journal, Text},
 };
 
@@ -28,8 +27,8 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
 
         assert_eq!(h.text("a.rs"), "\nfn a() {}\nlet b;\n");
         assert_eq!(
-            h.see::<Problems>(&a).unwrap().iter().next(),
-            Some((2, "замечание 1")),
+            h.noted("a.rs"),
+            [(2, "замечание 1".into())],
             "замечание сдвинуто тем же тактом"
         );
         assert_eq!(h.see::<Caret>(&a).unwrap().cursor.line, 1);
@@ -99,7 +98,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
             [Language::Rust],
             "сервер выключенного языка погашен"
         );
-        assert!(h.see::<Outline>(&h.path("a.py")).is_none());
+        assert!(h.outline("a.py").is_none());
 
         h.exec.send(ConfigMsg::Flip(Language::Python));
         h.settle();

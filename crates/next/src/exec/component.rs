@@ -10,12 +10,14 @@ use super::{
     key::{Family, KeyRef, Seen, Stored},
     tracked::Publishes,
     view::{AreaId, AreaRef, Point, Rect, StandingId},
-    work::{Answer, Asked, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp},
+    work::{
+        Answer, Asked, Lane, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp,
+    },
 };
-use crate::world::World;
+use crate::world::{Clip, Pasted, World};
 use pepe_ui::{
     draw::{Display, Fonts, Look},
-    text::Text,
+    text::{Text, t},
 };
 
 /// Срок владельца.
@@ -145,6 +147,8 @@ pub(super) enum Step {
     /// Компоненту захваченный указатель не нужен.
     LetGo(Part),
     Window(WindowOp),
+    /// Текст - в буфер обмена.
+    Copy(Clip),
     /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: AskId,
@@ -295,6 +299,22 @@ impl<'a, C: Component> Cx<'a, C> {
         self.out.steps.push(Step::Window(op));
     }
 
+    /// Текст - в буфер обмена: его ждать не надо, а прежнее чтение буфера запись не обгонит.
+    pub fn copy(&mut self, clip: impl Into<Clip>) {
+        fuse::tick();
+        self.out.steps.push(Step::Copy(clip.into()));
+    }
+
+    /// Чтение буфера обмена: несколько идут по порядку просьб, копия за ними их не меняет.
+    pub fn paste(&mut self, reply: impl Fn(Pasted) -> C::Msg + Send + Sync + 'static) {
+        self.query(Query::paste(), move |answer| {
+            reply(match answer {
+                Answer::Fresh(pasted) | Answer::Cached(pasted) => pasted,
+                Answer::Failed => Err(t(Text::ClipboardStopped).into()),
+            })
+        });
+    }
+
     /// Действия не сделать: причина - пользователю.
     pub fn refuse(&mut self, why: Text) {
         fuse::tick();
@@ -334,7 +354,14 @@ impl<'a, C: Component> Cx<'a, C> {
         self.out.works.push(WorkOp::Tell { lane, touch, run });
     }
 
-    /// Запрос или вопрос с местом `slot` не нужен.
+    /// Мир сменился не нашей работой или нашей командой: сохранённые ответы полосы `lane` о том,
+    /// что назвал `touch`, устарели. Уведомление процесса старит их само: `tell`.
+    pub fn outdate(&mut self, lane: Lane, touch: Touch) {
+        fuse::tick();
+        self.out.works.push(WorkOp::Outdate { lane, touch });
+    }
+
+    /// Запрос или вопрос с местом `slot` не нужен; работу, которая меняет мир, это не снимает.
     pub fn cancel(&mut self, slot: Slot) {
         fuse::tick();
         let owner = C::PART;
@@ -400,7 +427,7 @@ impl<'a, C: Component> Cx<'a, C> {
         &mut self,
         asker: Asker<C>,
         query: Query<V>,
-        reply: fn(Answer<V>) -> C::Reply,
+        reply: impl Fn(Answer<V>) -> C::Reply + Send + Sync + 'static,
     ) where
         C: Service,
     {

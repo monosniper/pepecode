@@ -114,8 +114,10 @@ pub enum AreaKind {
     /// Рамка окна: выше всех оверлеев, модальность её не держит.
     Frame,
     Pane,
-    /// Строка ввода.
-    Line,
+    /// Строка ввода; `dismiss` - её закрывает нажатие левой кнопкой мимо неё и её детей.
+    Line {
+        dismiss: bool,
+    },
     Overlay {
         /// Нажатие мимо закрывает.
         dismiss: bool,
@@ -132,7 +134,7 @@ pub struct Keys {
     pub context: Context,
     /// Принимает набор текста.
     pub text: bool,
-    /// Видит нажатия, которых не берёт (`Input::Passed`).
+    /// Видит нажатия, которых не берёт, кроме одних модификаторов (`Input::Passed`).
     pub passing: bool,
 }
 
@@ -154,6 +156,9 @@ pub struct AreaView {
     pub active: Option<AreaRef>,
     /// Действия раскладки, которые область берёт сейчас.
     pub acts: &'static [K],
+    /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
+    /// окошком вопроса молчит.
+    pub strokes: bool,
 }
 
 impl AreaView {
@@ -166,6 +171,7 @@ impl AreaView {
             take: false,
             active: None,
             acts: &[],
+            strokes: false,
         }
     }
 }
@@ -372,7 +378,7 @@ impl Key for Working {
     type Value = Vec<(Sign, Instant)>;
 }
 
-/// Что делает чужой процесс, за которым следит компонент `Part`.
+/// Что делают чужие процессы, за которыми следит компонент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivityView {
     pub sign: Sign,
@@ -381,12 +387,13 @@ pub struct ActivityView {
     pub percent: Option<u64>,
 }
 
+/// Знак чужих процессов компонента `Part`; `None` - они стоят.
 pub struct Activity;
 
 impl Key for Activity {
     type Pub = Many;
     type Id = Part;
-    type Value = ActivityView;
+    type Value = Option<ActivityView>;
 }
 
 impl Owned for Part {

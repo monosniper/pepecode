@@ -7,16 +7,17 @@ use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 use pepe_lib::{
     config::settings,
     keymap::pressed::{Pressed, press},
+    lsp::registry,
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, Field, Job, Shot, Step as Till},
+    What::{self, Field, Job, Step as Till},
 };
-use pepe_ui::paint::{FONT_SIZE, FontBase, Status, drawn};
+use pepe_ui::paint::{FONT_SIZE, FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    harness::{Harness, mods},
+    harness::{Harness, Recorded, mods},
     probes::WitnessMsg,
     windows,
 };
@@ -26,13 +27,15 @@ use crate::{
         Part, WindowOp,
         input::{Button, Mods},
         place_of,
-        view::{Point, Rect, Window, WindowView, Working},
+        view::{EDITOR, Point, Rect, Window, WindowView},
         work::{Lane, Taken},
     },
-    panes::view::{Shown, text_area},
+    panes::view::Shown,
     popup::msg::Ask,
-    status::view::STATUS,
-    texts::view::{Caret, Text},
+    texts::{
+        msg::{Cause, How, TextsMsg},
+        view::{Caret, Text},
+    },
 };
 
 /// Все записи.
@@ -45,13 +48,10 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("список"), "П14", "найденного списком нет"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
-    (ALL, Field("работа"), "П9", "окружение не проверяется"),
-    (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
-    (ALL, Field("буфер"), "П11", "буфера обмена нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
     (
         ALL,
@@ -61,32 +61,18 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
-        "вкладки-две-панели",
-        Till("начало"),
-        "П12",
-        "вкладки не тянутся, панели не делятся",
+        "текст-меню",
+        What::Place([412, 109, 530, 168]),
+        "П18",
+        "git нет",
     ),
     (
-        "текст-правка",
-        Till("клавиша Ctrl+V"),
-        "П11",
-        "буфера обмена нет",
-    ),
-    (
-        "текст-свёртки",
-        Till("щелчок 860 118"),
-        "П12",
-        "вкладок нет",
-    ),
-    (
-        "текст-широкие-знаки",
-        Till("клавиша Alt+Z"),
-        "П11",
-        "переключателя переноса нет",
+        "текст-меню",
+        What::Place([632, 109, 760, 168]),
+        "П18",
+        "git нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
-    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
-    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
     (
         "меню",
         Till("начало"),
@@ -94,34 +80,10 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "меню проекта, дерева и вкладок нет",
     ),
     (
-        "меню-с-данными",
-        What::Place([340, 476, 440, 500]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "меню-с-данными-x1.5",
-        What::Place([510, 714, 660, 750]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "окошки",
-        What::Place([340, 476, 440, 500]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "окошки-x1.5",
-        What::Place([510, 714, 660, 750]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
         "подсказка-сервера",
-        Till("начало"),
+        Till("набрать \".\""),
         "П10",
-        "ответов сервера из записи нет",
+        "списка дополнения нет",
     ),
     ("поиск-файла", Till("начало"), "П14", "поиска файла нет"),
     (
@@ -129,12 +91,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "указатель-выделение",
-        Till("нажать 450 160 право"),
-        "П11",
-        "состава меню текста нет",
     ),
     (
         "указатель-ползунок",
@@ -156,26 +112,17 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие места вокруг текста: панель файлов, вкладки, знак проверки окружения с левого края
-/// `sign` строки статуса.
-fn around(text: Rect, sign: f64, window: WindowView) -> [Wait; 3] {
+/// Чужое место рядом с редактором: панель файлов.
+fn around(editor: Rect, window: WindowView) -> Wait {
     let head = 38.0 * window.scale;
-    let below = text.y + text.height;
-    let places = [
-        ((0.0, head, text.x, below), "П8", "панели файлов нет"),
-        ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
-        (
-            (sign, below, sign + 90.0 * window.scale, window.height),
-            "П9",
-            "окружение не проверяется",
-        ),
-    ];
+    let below = editor.y + editor.height;
+    let place = [0.0, head, editor.x, below].map(|side| side as usize);
 
-    places.map(|((left, top, right, bottom), task, reason)| Wait {
-        what: What::Place([left, top, right, bottom].map(|side| side as usize)),
-        task: task.into(),
-        reason: reason.into(),
-    })
+    Wait {
+        what: What::Place(place),
+        task: "П8".into(),
+        reason: "панели файлов нет".into(),
+    }
 }
 
 /// Имена работ: места запросов и то, что пишет main.
@@ -189,8 +136,12 @@ const JOBS: [(&str, &str); 3] = [
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
+        (Lane::Tools, Some("server")) => Some("сервер языка"),
+        (Lane::Tools, Some(_)) => Some("проверка окружения"),
+        (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
+        (Lane::Clipboard, _) => Some("чтение буфера"),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
@@ -229,6 +180,7 @@ fn part(name: &str) -> Part {
     match name {
         "тексты" => Part::Texts,
         "вкладки" => Part::Panes,
+        "история" => Part::History,
         "закрытие" => Part::Guard,
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
@@ -260,6 +212,10 @@ struct Player {
     harness: Harness,
     /// Взятые работы: ждут шага `работа`.
     jobs: Vec<Taken>,
+    /// Программы машины названы в записи.
+    surveyed: bool,
+    /// Корень проекта, как он пишется в JSON.
+    address: String,
     /// Модификаторы шага `держать`.
     held: Mods,
     /// Точка указателя; `None` - в окне его ещё не было.
@@ -289,7 +245,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.text(), player.sign(), player.window()));
+        waits.push(around(player.editor(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -311,11 +267,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        let none = !record.git
-            && record.programs.is_none()
-            && record.clipboard.is_none()
-            && record.servers.is_empty();
-        assert!(none, "git, программ, буфера и ответов серверов нет");
+        assert!(!record.git, "git нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
@@ -330,8 +282,28 @@ impl Player {
             maximized: false,
             focused: true,
         };
+        let address = serde_json::to_string(&root.display().to_string()).expect("строка");
+        let address = address.trim_matches('"').to_owned();
+        let placed = |said: &str| said.replace("<проект>", &address);
         let title = crate::world::title(&root);
         let mut harness = Harness::of(root, window, false);
+        let servers = record.servers.iter().map(|server| {
+            let module = registry::module(&server.language).expect("модуль языка");
+            let replies = server.replies.iter().map(|(method, said)| {
+                let said = serde_json::from_str(&placed(said)).expect("ответ сервера - JSON");
+
+                (method.clone(), said)
+            });
+
+            (module, replies.collect())
+        });
+        harness.record(Recorded {
+            programs: record.programs.clone().unwrap_or_default(),
+            servers: servers.collect(),
+        });
+        if let Some(text) = &record.clipboard {
+            harness.foreign(text);
+        }
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
@@ -341,40 +313,58 @@ impl Player {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         harness.exec.system_fonts(&fonts);
-        // До первого движения main считает указатель в углу окна.
-        harness.exec.pointer(Point::default());
-        for line in record.session.lines() {
-            match line.split_once(" <проект>/") {
-                Some(("tab" | "shown", name)) => harness.open(name, false),
-                _ => panic!("строки сеанса `{line}` исполнить нечем"),
-            }
-        }
-
-        Player {
+        let mut player = Player {
             harness,
             jobs: Vec::new(),
+            surveyed: record.programs.is_some(),
+            address,
             held: Mods::NONE,
             at: None,
             size: (record.width as usize, record.height as usize),
             asked: vec![format!("заголовок {title:?}")],
+        };
+        // До первого движения main считает указатель в углу окна.
+        player.harness.exec.pointer(Point::default());
+        player.take();
+        player.open(&record.session);
+        player.work();
+        player.harness.release();
+        player.take();
+        player.work();
+
+        player
+    }
+
+    /// Файлы прошлого сеанса: ухода в истории нет.
+    fn open(&mut self, session: &str) {
+        for line in session.lines() {
+            let Some(("tab" | "shown", name)) = line.split_once(" <проект>/") else {
+                panic!("строки сеанса `{line}` исполнить нечем");
+            };
+            let how = How {
+                show: true,
+                cause: Cause::Quiet,
+                ..How::default()
+            };
+            let (path, at) = (self.harness.path(name), None);
+            self.harness.exec.send(TextsMsg::Open { path, at, how });
+            self.take();
+            self.work();
         }
     }
 
-    /// Место показанного текста.
-    fn text(&self) -> Rect {
-        let h = &self.harness;
-        let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
+    /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается, как у
+    /// main.
+    fn take(&mut self) {
+        let taken = self.harness.exec.take_works().into_iter();
+        let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
 
-        place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
+        self.jobs.extend(taken.filter(|work| !idle(work)));
     }
 
-    /// Левый край знака работы: за путём.
-    fn sign(&self) -> f64 {
-        let mut line = self.harness.exec.drawn(&STATUS);
-        let texts = line.next().expect("строка статуса").texts();
-        let gap = Status::GAP * self.window().scale as f32;
-
-        f64::from(texts[0].left + texts[0].width + gap)
+    /// Место редактора.
+    fn editor(&self) -> Rect {
+        place_of(&self.harness.exec, &EDITOR).expect("место")
     }
 
     fn window(&self) -> WindowView {
@@ -553,13 +543,19 @@ impl Player {
                 h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
             }
             Step::Fall(name) => h.exec.fell(part(name)),
-            Step::Work(Some(_)) | Step::Lost(_) | Step::Replies | Step::Said(_) => {
+            Step::Replies => _ = h.release(),
+            Step::Said(said) => {
+                let said = said.replace("<проект>", &self.address);
+                let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
+                h.said(&said);
+                while h.exec.arrive() {}
+            }
+            Step::Work(Some(_)) | Step::Lost(_) => {
                 panic!("шаг исполнить нечем: {step:?}")
             }
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
-        let taken = self.harness.exec.take_works();
-        self.jobs.extend(taken);
+        self.take();
         let asked = self.harness.exec.take_window();
         self.asked = asked.into_iter().map(words).collect();
     }
@@ -580,7 +576,7 @@ impl Player {
                 self.harness.exec.done(done);
             }
             let arrived = self.harness.exec.arrive();
-            self.jobs.extend(self.harness.exec.take_works());
+            self.take();
             if idle && !arrived && self.jobs.is_empty() {
                 return;
             }
@@ -651,9 +647,10 @@ impl Player {
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
         seen.push(("масштаб".into(), self.sizes()));
-        let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
-        let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
-        seen.push(("работа".into(), sign));
+        seen.push(("перенос".into(), h.wrapped().to_string()));
+        seen.push(("работа".into(), h.sign()));
+        let copied = h.copied().unwrap_or_default();
+        seen.push(("буфер".into(), format!("{copied:?}")));
         seen.push(("выход".into(), h.exec.closed().to_string()));
         seen.push(("указатель".into(), h.exec.cursor().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));

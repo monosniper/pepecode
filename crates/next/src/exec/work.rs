@@ -13,7 +13,7 @@ use super::{
     component::{Step, withdrawn},
 };
 pub use crate::list::Sign;
-use crate::world::{FileColors, ServerReply, World};
+use crate::world::{FileColors, Pasted, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -24,6 +24,10 @@ pub enum Lane {
     Writes,
     /// Разбор текстов.
     Highlight,
+    /// Поиск и установка программ, просьбы системе.
+    Tools,
+    /// Чтение буфера обмена: по порядку.
+    Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
 }
@@ -37,7 +41,9 @@ impl Lane {
     fn limit(self) -> usize {
         match self {
             Lane::Reads | Lane::Highlight => 4,
-            Lane::Writes | Lane::Server(_) => 1,
+            // Установка длится минутами и остальных не держит.
+            Lane::Tools => 16,
+            Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
 
@@ -96,12 +102,28 @@ impl<V> Later<V> {
     pub fn send(self, value: V) {
         (self.send)(value);
     }
+
+    /// То же место для ответа, который читает `read`: там, где ответ пришёл.
+    pub fn reading<U>(self, read: impl FnOnce(U) -> V + Send + 'static) -> Later<U>
+    where
+        V: 'static,
+    {
+        let send = self.send;
+
+        Later {
+            id: self.id,
+            send: Box::new(move |value| send(read(value))),
+        }
+    }
 }
 
 type Work<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
 
 type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
 
+/// Ожидание ответа на поданную просьбу.
+type Wait<V> = Box<dyn FnOnce() -> V + Send>;
+type Ahead<V> = Box<dyn FnOnce(&dyn World) -> Wait<V>>;
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
 
 enum Job<V> {
@@ -109,6 +131,8 @@ enum Job<V> {
     Here(Work<V>),
     /// То же, но работа видит сохранённый ответ.
     Again(Renewal<V>),
+    /// Просьба уходит миру, когда работа встаёт в полосу, поток ждёт ответа.
+    Ahead(Ahead<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
 }
@@ -168,8 +192,8 @@ impl<V> Query<V> {
         }
     }
 
-    /// Работа меняет мир: сброс хозяина её не снимает, окно ждёт её конца. У полосы записи -
-    /// всегда.
+    /// Работа меняет мир: ни отмена, ни повтор на её месте, ни сброс хозяина её не снимают, итог
+    /// приходит, окно ждёт её конца. У полосы записи - всегда.
     pub fn keep(self) -> Self {
         Query { keep: true, ..self }
     }
@@ -196,6 +220,9 @@ impl<V> Query<V> {
             let known = memory.cache.get(&key);
             let shown = known.clone();
             let remember = move |caches: &mut Caches, fresh: V| {
+                if !fresh.lasts() {
+                    return shown.is_none().then_some(fresh);
+                }
                 if let Some(memory) = V::memory(caches, lane) {
                     memory.cache.put(key, fresh.clone());
                 }
@@ -210,6 +237,13 @@ impl<V> Query<V> {
             recall: Some(recall),
             ..self
         }
+    }
+}
+
+impl Query<Pasted> {
+    /// Чтение буфера обмена.
+    pub fn paste() -> Self {
+        Self::with(Lane::Clipboard, Job::Ahead(Box::new(|world| world.paste())))
     }
 }
 
@@ -312,8 +346,10 @@ pub struct Caches {
 
 impl Caches {
     fn touch(&mut self, lane: Lane, touch: Touch) {
-        if let Lane::Server(Process(server)) = lane {
-            self.server.entry(server).or_default().touch(touch);
+        match lane {
+            Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
+            Lane::Highlight => self.colors.touch(touch),
+            Lane::Reads | Lane::Writes | Lane::Tools | Lane::Clipboard => {}
         }
     }
 }
@@ -322,6 +358,11 @@ impl Caches {
 pub trait Cached: Clone + PartialEq + Send + 'static {
     /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
+
+    /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.
+    fn lasts(&self) -> bool {
+        true
+    }
 }
 
 impl Cached for ServerReply {
@@ -330,6 +371,10 @@ impl Cached for ServerReply {
             Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
             _ => None,
         }
+    }
+
+    fn lasts(&self) -> bool {
+        self.0.is_ok()
     }
 }
 
@@ -351,7 +396,8 @@ enum Done {
 
 type Run = Work<Done>;
 /// Сохранённый ответ и работа.
-type Begin = Box<dyn FnOnce(&mut Caches, RequestId, Sender<Arrival>) -> (Option<Msg>, Run)>;
+type Begin =
+    Box<dyn FnOnce(&mut Caches, RequestId, Sender<Arrival>, &dyn World) -> (Option<Msg>, Run)>;
 
 /// Запрос до постановки в полосу.
 pub struct Start {
@@ -375,7 +421,7 @@ impl Start {
             recall,
         } = query;
         let lost = reply.clone();
-        let begin: Begin = Box::new(move |caches, id, sender| {
+        let begin: Begin = Box::new(move |caches, id, sender, world| {
             let ([shown, known], remember) = recall
                 .map(|recall| recall(caches, lane))
                 .map_or(([None, None], None), |(known, remember)| {
@@ -395,6 +441,11 @@ impl Start {
             let run: Run = match job {
                 Job::Here(job) => Box::new(move |world| Done::Answer(finish(job(world)))),
                 Job::Again(job) => Box::new(move |world| Done::Answer(finish(job(world, known)))),
+                Job::Ahead(ask) => {
+                    let wait = ask(world);
+
+                    Box::new(move |_| Done::Answer(finish(wait())))
+                }
                 Job::Sent(send) => Box::new(move |world| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
@@ -489,7 +540,8 @@ impl Sub {
         self.id
     }
 
-    pub(super) fn lane(&self) -> Lane {
+    /// Полоса процесса.
+    pub fn lane(&self) -> Lane {
         Lane::Server(Process(self.id))
     }
 
@@ -537,6 +589,11 @@ pub(super) enum WorkOp {
         lane: Lane,
         touch: Touch,
         run: Work<()>,
+    },
+    /// Ответы памяти полосы `lane` о том, что назвал `touch`, устарели.
+    Outdate {
+        lane: Lane,
+        touch: Touch,
     },
     Ask {
         id: AskId,
@@ -687,6 +744,7 @@ impl Works {
                     run,
                 });
             }
+            WorkOp::Outdate { lane, touch } => self.caches.touch(lane, touch),
             WorkOp::Ask { id, asked } => {
                 self.vacate(asked.owner, &asked.slot, |_| false, world, steps);
                 self.asks.insert(id, asked);
@@ -740,7 +798,7 @@ impl Works {
         if !self.open(lane) {
             return steps.push(Step::Msg(lost()));
         }
-        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone());
+        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone(), world);
         steps.extend(first.map(|msg| Step::Ready { id, msg }));
         let request = Request {
             owner,
@@ -765,7 +823,7 @@ impl Works {
         }
     }
 
-    /// Освобождает место: запрос, кроме `but`, и вопрос, которые его держат, сняты.
+    /// Освобождает место: запрос, кроме `but` и меняющего мир, и вопрос, которые его держат, сняты.
     fn vacate(
         &mut self,
         owner: Part,
@@ -775,7 +833,7 @@ impl Works {
         steps: &mut Vec<Step>,
     ) {
         self.drop_requests(
-            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
+            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.keep && !but(it),
             world,
         );
         let closed = self

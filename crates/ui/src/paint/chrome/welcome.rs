@@ -38,13 +38,13 @@ pub(in crate::paint) const FORGET_TIP: Tip = Tip::Button {
 
 /// Пустой редактор при масштабе 1: знак 56, промежутки между знаком, заголовком и сочетаниями
 /// 16, строки сочетаний 18 через 8, колонки через 24.
-const QUIET_LOGO: f32 = 56.0;
-const EMPTY_GAP: f32 = 16.0;
-const KEY_ROW: f32 = 18.0;
-const KEY_ROW_GAP: f32 = 8.0;
-const KEY_COLUMN_GAP: f32 = 24.0;
+pub(crate) const QUIET_LOGO: f32 = 56.0;
+pub(crate) const EMPTY_GAP: f32 = 16.0;
+pub(crate) const KEY_ROW: f32 = 18.0;
+pub(crate) const KEY_ROW_GAP: f32 = 8.0;
+pub(crate) const KEY_COLUMN_GAP: f32 = 24.0;
 /// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
-const EMPTY_KEYS: [(EmptyItem, &str, Act); 2] = [
+pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, Act); 2] = [
     (EmptyItem::File, t(Text::FindFile), Act::FindFile),
     (EmptyItem::Grep, t(Text::ProjectSearch), Act::FindProject),
 ];

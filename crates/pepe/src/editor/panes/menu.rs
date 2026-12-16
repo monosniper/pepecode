@@ -2,13 +2,13 @@
 
 use crate::app::ask::Ticket;
 use crate::app::{Answer, Cx, Fx};
-use crate::chrome::popup::menu::actions::TabAction;
 use crate::chrome::popup::{
     Popup,
     msg::{Item, MenuView, PopupAnswer, PopupMsg},
 };
 use crate::editor::panes::{Panes, msg::Closing};
 use crate::editor::texts::msg::TextsMsg;
+use pepe_lib::editor::tabs::TabAction;
 
 impl Panes {
     /// Правая кнопка на вкладке `index` у точки окна `at`: меню вкладки.

@@ -5,10 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use lsp_types::{
-    CodeActionContext, CodeActionKind, CodeActionParams, CompletionContext, CompletionParams,
-    CompletionTriggerKind, Diagnostic, DiagnosticSeverity, DocumentSymbolParams,
-    GotoDefinitionParams, HoverParams, InlayHintParams, NumberOrString, PartialResultParams,
-    Position, ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
+    CompletionContext, CompletionParams, CompletionTriggerKind, DocumentSymbolParams,
+    GotoDefinitionParams, HoverParams, InlayHintParams, PartialResultParams, Position,
+    ReferenceContext, ReferenceParams, SemanticTokensParams, SignatureHelpParams,
     TextDocumentIdentifier, TextDocumentPositionParams, WorkDoneProgressParams,
     request::{
         CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
@@ -20,8 +19,7 @@ use lsp_types::{
 use super::{PendingRequest, Places, Servers, Service, send_text};
 use crate::app::{Fx, ask::Asker};
 use crate::lsp::msg::{Kind, Question, ServersAnswer, Why};
-use pepe_lib::lang::diag::{Code, Problem};
-use pepe_lib::lsp;
+use pepe_lib::lsp::{self, problems::fixes};
 
 /// Спрашивает семантические токены текста `revision` файла `file`; прежний вопрос о них
 /// отменяется и у сервера: ответ устарел бы.
@@ -200,6 +198,20 @@ pub(crate) fn send(
     id
 }
 
+/// Вид вопроса, ответа на который ждут.
+pub(super) fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
+    let kind = match asked {
+        PendingRequest::Signature(..) => Kind::Signature(pepe_lib::lsp::Call::Moved),
+        PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
+        PendingRequest::Info(_, _, word) => Kind::Info(*word),
+        PendingRequest::Complete(..) => Kind::Complete,
+        PendingRequest::Target(_, _, word) => Kind::Target(*word),
+        _ => return None,
+    };
+
+    Some(std::mem::discriminant(&kind))
+}
+
 impl Servers {
     /// Ждущие вопросы о закрытых файлах - отказ `Gone`, о языке без сервера - `NoServer`.
     pub(super) fn unserved(&mut self, fx: &mut Fx<Servers>) {
@@ -220,74 +232,5 @@ impl Servers {
                 fx.answer(asker, ServersAnswer::Refused(why));
             }
         }
-    }
-}
-
-/// Параметры вопроса о быстрых исправлениях у места `at` (строка и позиция UTF-16) с
-/// замечаниями сервера `problems` у него: исправления сервер привязывает только к замечаниям
-/// из контекста вопроса.
-fn fixes(at: TextDocumentPositionParams, problems: &[Problem]) -> CodeActionParams {
-    let point = lsp_types::Range::new(at.position, at.position);
-    let place = |at: pepe_core::Cursor| Position::new(at.line as u32, at.column as u32);
-    let diagnostic = |problem: &Problem| {
-        let range = lsp_types::Range::new(place(problem.start), place(problem.end));
-        let severity = match problem.error {
-            true => DiagnosticSeverity::ERROR,
-            false => DiagnosticSeverity::WARNING,
-        };
-        let code = (problem.code.clone()).map(|code| match code {
-            Code::Number(number) => NumberOrString::Number(number),
-            Code::Text(text) => NumberOrString::String(text),
-        });
-        let message = problem.message.clone();
-
-        Diagnostic::new(range, Some(severity), code, None, message, None, None)
-    };
-
-    CodeActionParams {
-        text_document: at.text_document,
-        range: point,
-        context: CodeActionContext {
-            diagnostics: problems.iter().map(diagnostic).collect(),
-            only: Some(vec![CodeActionKind::QUICKFIX]),
-            trigger_kind: None,
-        },
-        work_done_progress_params: WorkDoneProgressParams::default(),
-        partial_result_params: PartialResultParams::default(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::*;
-
-    /// Вопрос об исправлениях несёт замечания места с их кодом и просит только `quickfix`.
-    #[test]
-    fn fixes_question_carries_the_problems_and_asks_only_quick_fixes() {
-        let at = |column| pepe_core::Cursor { line: 99, column };
-        let problem = Problem {
-            start: at(62),
-            end: at(87),
-            error: false,
-            message: "m".into(),
-            code: Some(Code::Text("c".into())),
-        };
-        let document = TextDocumentIdentifier::new(lsp::uri(Path::new("/p/a.php")));
-        let place = TextDocumentPositionParams::new(document, Position::new(99, 67));
-        let asked = serde_json::to_value(fixes(place, &[problem])).unwrap();
-        let range = json!({"start": {"line": 99, "character": 62},
-                           "end": {"line": 99, "character": 87}});
-        assert_eq!(
-            asked.pointer("/context/diagnostics/0/code"),
-            Some(&json!("c"))
-        );
-        assert_eq!(asked.pointer("/context/diagnostics/0/range"), Some(&range));
-        assert_eq!(
-            asked.pointer("/context/diagnostics/0/severity"),
-            Some(&json!(2))
-        );
-        assert_eq!(asked.pointer("/context/only"), Some(&json!(["quickfix"])));
     }
 }

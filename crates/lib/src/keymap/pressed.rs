@@ -424,6 +424,17 @@ pub mod press {
         }
     }
 
+    /// Нажат один Ctrl.
+    pub fn modifier() -> Pressed {
+        Pressed {
+            logical: Key::Named(NamedKey::Control),
+            physical: PhysicalKey::Code(KeyCode::ControlLeft),
+            text: None,
+            repeat: false,
+            mods: Mods::NONE,
+        }
+    }
+
     /// Нажатие по записи сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub fn pressed(stroke: &str) -> Pressed {
         let strokes =

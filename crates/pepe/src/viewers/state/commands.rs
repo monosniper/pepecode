@@ -13,7 +13,7 @@ use crate::{
     app::{Answer, Cx, Fx, Keep, ask::Ticket},
     chrome::{
         busy::msg::{BackgroundWork, BusyMsg},
-        need::msg::{NeedAnswer, Purpose},
+        need::msg::NeedAnswer,
         notice::msg::NoticeMsg,
     },
     editor::{keys::scroll_lines, scroll::WheelInput},
@@ -28,6 +28,7 @@ use crate::{
         view::pdf_frame,
     },
 };
+use pepe_lib::platform::needs::Purpose;
 use pepe_lib::viewers::{
     archive::{self, Format, Listing},
     picture::{self, Picture},

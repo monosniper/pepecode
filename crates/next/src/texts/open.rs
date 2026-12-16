@@ -45,6 +45,9 @@ const ACTS: &[K] = &[
     K::EditUndo,
     K::EditRedo,
     K::EditSelectAll,
+    K::EditCopy,
+    K::EditCut,
+    K::EditPaste,
     K::CaretLeft,
     K::CaretRight,
     K::CaretUp,
@@ -83,8 +86,10 @@ pub(super) struct Open {
     down: Scroll,
     /// Прокрутка вбок, в ячейках.
     across: Scroll,
-    /// Показать курсор, когда у текста появится место.
-    unseen: bool,
+    /// Как показать курсор, когда у текста появится место.
+    unseen: Option<Follow>,
+    /// Перенос строк, если его переключали у этого текста.
+    pub(super) wraps: Option<bool>,
     disk: Option<DiskStamp>,
     journal: Chain,
     /// Первая ревизия: у прежних открытий файла все меньше.
@@ -111,6 +116,8 @@ pub(super) enum Follow {
     Stay,
     /// Курсор виден сразу.
     Reveal,
+    /// Место перехода: ряд курсора в середине, без `center` - только виден с запасом.
+    Land { center: bool },
     /// Проезжает столько рядов вместе с курсором.
     Page(f64),
 }
@@ -132,7 +139,8 @@ impl Open {
             editor: Editor::new(buffer),
             down: Scroll::default(),
             across: Scroll::default(),
-            unseen: false,
+            unseen: None,
+            wraps: None,
             disk,
             journal: Chain::new(opened),
             opened,
@@ -215,8 +223,8 @@ impl Open {
         if self.editor.wrap_width() != room.wrap {
             self.under_way(Command::Wrap(room.wrap), now);
         }
-        if std::mem::take(&mut self.unseen) {
-            self.reveal(room, now);
+        if let Some(follow) = self.unseen.take() {
+            self.follow(follow, Some(room), now);
             self.hide(now);
         }
     }
@@ -243,8 +251,15 @@ impl Open {
         self.loaded = self.editor.buffer().revision();
     }
 
+    /// Переносятся ли строки: своё переключение важнее настройки.
+    pub(super) fn wrapped(&self, seen: &Seen) -> bool {
+        let usual = || seen.see::<Wraps>(&()).is_some_and(|wraps| *wraps);
+
+        self.wraps.unwrap_or_else(usual)
+    }
+
     /// Несколько ли курсоров.
-    fn many(&self) -> bool {
+    pub(super) fn many(&self) -> bool {
         self.editor.carets().nth(1).is_some()
     }
 
@@ -267,9 +282,15 @@ impl Open {
     pub(super) fn follow(&mut self, follow: Follow, room: Option<Room>, now: Instant) {
         match (follow, room) {
             (Follow::Stay, _) => {}
-            (Follow::Reveal, None) => self.unseen = true,
+            (Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
             (Follow::Page(_), None) => {}
             (Follow::Reveal, Some(room)) => self.reveal(room, now),
+            (Follow::Land { center }, Some(Room { columns, page, .. })) => {
+                let row = self.editor.row_at(self.editor.cursor());
+                let rows = (self.down).land((row, center), page, self.rows_span(), now);
+                let cells = self.reveal_cell(columns, now);
+                self.shift((cells, rows));
+            }
             (Follow::Page(lines), Some(Room { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor()) as f64;
                 let rows = self.down.page((row, page), lines, self.rows_span(), now);
@@ -307,15 +328,14 @@ impl Open {
         self.shift(shift);
     }
 
-    /// Ползунок полосы `bar` ведут на высоте `y` области; `None` - отпущен.
-    pub(super) fn drag_bar(&mut self, y: Option<f64>, bar: Bar, now: Instant) {
-        match y {
-            Some(y) => {
-                let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
-                self.shift((0.0, rows));
-            }
-            None => self.down.release_bar(),
-        }
+    /// Ползунок полосы `bar` ведут на высоте `y` области.
+    pub(super) fn drag_bar(&mut self, y: f64, bar: Bar, now: Instant) {
+        let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
+        self.shift((0.0, rows));
+    }
+
+    pub(super) fn release_bar(&mut self) {
+        self.down.release_bar();
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.
@@ -398,10 +418,10 @@ impl Open {
         Room {
             columns,
             page: (place.area().height / sheet.grid.line).max(1) as f64,
-            wrap: match seen.see::<Wraps>(&()) {
+            wrap: match self.wrapped(seen) {
                 // Ячейка справа остаётся курсору в конце ряда.
-                Some(true) => (columns as usize - 1).max(1),
-                _ => 0,
+                true => (columns as usize - 1).max(1),
+                false => 0,
             },
         }
     }
@@ -435,6 +455,7 @@ impl View<Text> for Open {
                 .and_then(|languages| languages.of(path)),
             supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
+            wraps: self.wraps,
             snapshot,
         }
     }

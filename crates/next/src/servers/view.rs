@@ -1,32 +1,41 @@
 //! Опубликованное серверов языка.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use crate::{
-    config::view::Language,
-    exec::{Key, One},
-};
+use lsp_types::DocumentSymbolResponse;
+use pepe_core::Cursor;
+use pepe_lib::{lang::diag::Problem, lsp::Program};
 
-/// Замечания к нынешнему тексту файла: номера строк рядом с общими текстами.
+use crate::exec::{Key, One};
+
+/// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
 #[derive(Clone, Debug)]
-pub struct ProblemsView {
-    /// Строка и номер текста замечания.
-    pub(super) lines: Vec<(usize, usize)>,
-    pub(super) texts: Arc<[String]>,
+pub struct Noted {
+    /// Начало, конец и номер замечания.
+    pub(super) spots: Vec<(Cursor, Cursor, usize)>,
+    pub(super) all: Arc<[Problem]>,
 }
 
-impl ProblemsView {
-    pub fn iter(&self) -> impl Iterator<Item = (usize, &str)> {
-        let text = |&(line, at): &(usize, usize)| (line, &*self.texts[at]);
-
-        self.lines.iter().map(text)
+/// Сами замечания сравниваются по куску, а не по содержимому.
+impl PartialEq for Noted {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.all, &other.all) && self.spots == other.spots
     }
 }
 
-/// Тексты сравниваются по куску, а не по содержимому.
-impl PartialEq for ProblemsView {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.texts, &other.texts) && self.lines == other.lines
+/// Замечания серверов к файлу, открытому или нет: у открытого места едут за правками. Позиции в
+/// строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного текста.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProblemsView(pub(super) Vec<Noted>);
+
+impl ProblemsView {
+    /// Начало, конец и замечание.
+    pub fn iter(&self) -> impl Iterator<Item = (Cursor, Cursor, &Problem)> {
+        self.0.iter().flat_map(|noted| {
+            let spots = noted.spots.iter();
+
+            spots.map(|&(start, end, at)| (start, end, &noted.all[at]))
+        })
     }
 }
 
@@ -38,22 +47,73 @@ impl Key for Problems {
     type Value = ProblemsView;
 }
 
-/// Имя сервера языка, который готов к вопросам.
+/// Что с сервером модуля языка; экземпляра нет - сервер поднимется с первым файлом.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ServerState {
+    /// Поднимется с первым файлом или по просьбе.
+    Waits,
+    /// Находится или ставится.
+    Preparing,
+    /// Сервера нет: только подсветка.
+    Absent,
+    /// Процесс запущен.
+    Running,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ServedView {
+    pub state: ServerState,
+    /// Имя сервера, который готов к вопросам.
+    pub name: Option<String>,
+    /// Готовый сервер отдаёт строение файлов.
+    pub symbols: bool,
+    /// Сервер готов и прочёл проект: отвечает и на вопросы обо всём проекте.
+    pub scanned: bool,
+}
+
+/// Сервер модуля языка по номеру модуля.
 pub struct Served;
 
 impl Key for Served {
     type Pub = One<super::Servers>;
-    type Id = Language;
-    type Value = String;
+    type Id = usize;
+    type Value = ServedView;
+}
+
+/// Чем занят процесс сервера.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RunningView {
+    pub ready: bool,
+    pub symbols: bool,
+    /// С какого времени идут его работы и первая ли это - чтение проекта.
+    pub busy: Option<(Instant, bool)>,
+    /// Доля сделанного в процентах, если сервер её назвал.
+    pub percent: Option<u64>,
+}
+
+/// Процесс сервера по его команде: модули с одной командой делят один.
+pub struct Running;
+
+impl Key for Running {
+    type Pub = One<super::Servers>;
+    type Id = Program;
+    type Value = RunningView;
 }
 
 /// Строение текста `revision`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct OutlineView {
     pub revision: u64,
-    pub text: Option<String>,
+    pub symbols: Arc<DocumentSymbolResponse>,
 }
 
+impl PartialEq for OutlineView {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision && Arc::ptr_eq(&self.symbols, &other.symbols)
+    }
+}
+
+/// Строение открытого файла: спрашивается о каждом тексте, который сервер узнал после паузы набора.
 pub struct Outline;
 
 impl Key for Outline {

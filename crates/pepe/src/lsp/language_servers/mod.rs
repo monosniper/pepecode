@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lsp_types::{CancelParams, NumberOrString, OneOf, notification::Cancel};
+use lsp_types::{CancelParams, NumberOrString, notification::Cancel};
 use pepe_core::{Change, Cursor};
 
 use crate::text::{Text, t};
@@ -25,18 +25,25 @@ use crate::{
         },
     },
     editor::texts::msg::{Doc, Held},
-    lang::{hints::msg::Call, syntax::Language},
+    lang::syntax::Language,
     lsp::{
         Server,
         msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, ServersMsg, Why, WordSpan},
     },
 };
-use pepe_lib::lsp::{self, registry};
+use pepe_lib::lsp::Call;
+pub(crate) use pepe_lib::lsp::Places;
+use pepe_lib::lsp::{
+    self,
+    abilities::ServerCapabilities,
+    indexing::{Indexing, ProgressUpdate},
+    registry,
+};
 
-pub(crate) mod answers;
 mod asks;
 pub(crate) mod lifecycle;
 mod places;
+mod prepare;
 pub(crate) mod questions;
 pub(crate) mod replies;
 pub(crate) mod sync;
@@ -90,133 +97,10 @@ pub(crate) struct Service {
     pub(crate) started: Instant,
 }
 
-/// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
-#[derive(Debug, Default)]
-pub(crate) struct ServerCapabilities {
-    /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
-    pub(crate) sync: Option<sync::PositionEncoding>,
-    /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
-    pub(crate) signature: Option<Vec<char>>,
-    /// Сервер отдаёт структуру файла (`documentSymbol`).
-    pub(crate) symbols: bool,
-    /// Сервер отдаёт действия у места (`codeAction`).
-    pub(crate) actions: bool,
-    /// Сервер отдаёт подсказки в коде (`inlayHint`).
-    pub(crate) inlays: bool,
-    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов знаки.
-    pub(crate) hierarchy: bool,
-}
-
-impl ServerCapabilities {
-    /// Возможности, объявленные сервером в ответе на `initialize`.
-    pub(crate) fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
-        let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
-            (provider.trigger_characters.iter().flatten())
-                .filter_map(|it| it.chars().next())
-                .collect()
-        });
-        let actions = match capabilities.code_action_provider {
-            Some(lsp_types::CodeActionProviderCapability::Simple(offered)) => offered,
-            Some(lsp_types::CodeActionProviderCapability::Options(_)) => true,
-            None => false,
-        };
-
-        Self {
-            sync: sync::incremental(capabilities),
-            signature,
-            symbols: matches!(
-                capabilities.document_symbol_provider,
-                Some(OneOf::Left(true) | OneOf::Right(_))
-            ),
-            actions,
-            inlays: matches!(
-                capabilities.inlay_hint_provider,
-                Some(OneOf::Left(true) | OneOf::Right(_))
-            ),
-            hierarchy: false,
-        }
-    }
-}
-
 /// Сервер, проработавший меньше, после остановки сам не перезапускается: он падает при запуске.
 pub(crate) const SHORT_LIFE: Duration = Duration::from_secs(60);
 /// Пауза набора, после которой правка уходит языковому серверу.
 pub(crate) const TYPING: Duration = Duration::from_millis(300);
-
-/// Работы сервера (индексация проекта) по его уведомлениям `$/progress`.
-#[derive(Debug, Default)]
-pub(crate) struct Indexing {
-    /// Сколько работ сервер начал и не закончил.
-    working: usize,
-    /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
-    /// без которого ответ был бы по неполному индексу. Следующие работы (полная индексация
-    /// ради поиска использований) идут минутами, и вопросы их не ждут.
-    scanned: bool,
-    /// Доля сделанного у каждой идущей работы по её метке: работ бывает несколько сразу, и
-    /// подпись показывает их среднее, а не долю той, что сообщила последней.
-    shares: HashMap<String, u64>,
-}
-
-/// Что уведомление сделало с работами сервера.
-#[derive(Debug, PartialEq)]
-pub(crate) enum ProgressUpdate {
-    /// Работа началась или закончилась.
-    Changed,
-    /// Ход работы: меняется только доля сделанного.
-    Report,
-    /// Уведомление не о работе.
-    Other,
-}
-
-impl Indexing {
-    /// Сервер занят работой.
-    pub(crate) fn busy(&self) -> bool {
-        self.working > 0
-    }
-
-    /// Доля сделанного всех идущих работ: среднее по работам, назвавшим свою долю.
-    pub(crate) fn share(&self) -> Option<u64> {
-        let count = self.shares.len() as u64;
-        (count > 0).then(|| self.shares.values().sum::<u64>() / count)
-    }
-
-    /// Запоминает долю `done` работы с меткой `token` (`kind` - вид уведомления); законченная
-    /// работа забывается.
-    pub(crate) fn note_share(
-        &mut self,
-        kind: Option<&lsp::Progress>,
-        token: String,
-        done: Option<u64>,
-    ) {
-        match (kind, done) {
-            (Some(lsp::Progress::End), _) => {
-                self.shares.remove(&token);
-            }
-            (Some(_), Some(done)) => {
-                self.shares.insert(token, done.min(100));
-            }
-            _ => {}
-        }
-        if self.working == 0 {
-            self.shares.clear();
-        }
-    }
-
-    /// Уведомление о ходе работы `progress`; `None` - уведомление не о работе.
-    pub(crate) fn note(&mut self, progress: Option<lsp::Progress>) -> ProgressUpdate {
-        match progress {
-            Some(lsp::Progress::Begin) => self.working += 1,
-            Some(lsp::Progress::End) => {
-                self.working = self.working.saturating_sub(1);
-                self.scanned = true;
-            }
-            Some(lsp::Progress::Report) => return ProgressUpdate::Report,
-            None => return ProgressUpdate::Other,
-        }
-
-        ProgressUpdate::Changed
-    }
-}
 
 impl Service {
     /// Вопросы к серверу пока придержаны: он ещё не закончил первый скан проекта.
@@ -247,14 +131,6 @@ impl Service {
             self.server.notify::<Cancel>(params, None);
         }
     }
-}
-
-/// Какие места кода спрашиваются у сервера.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Places {
-    Definition,
-    Implementation,
-    References,
 }
 
 /// Языковые серверы: запущенные, готовые и готовящиеся команды, ход индексации, отложенный вопрос.
@@ -457,7 +333,7 @@ impl Servers {
             return refuse((asker, fresh), why, fx);
         }
         let kind = std::mem::discriminant(&question.kind);
-        service.cancel(|asked| asked_kind(asked).is_some_and(|asked| asked == kind));
+        service.cancel(|asked| questions::asked_kind(asked).is_some_and(|asked| asked == kind));
         let held =
             (self.docs.get(&question.file)).filter(|held| held.doc.revision == question.revision);
         let id = questions::send(service, question, |known, most| {
@@ -560,292 +436,6 @@ impl Servers {
         }
     }
 }
-
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::app::App;
-    use crate::app::harness::{Harness, Order, Scene, fake::Replies};
-    use serde_json::json;
-
-    /// Проект с файлами `files` (путь от корня, текст), первый открыт и показан; подложной
-    /// сервер PHP с возможностями `capabilities` (ответ `initialize`) готов и знает текст, сам
-    /// на вопросы не отвечает - ответы даёт тест (`App::server_replied`); `settings` - файл
-    /// настроек сверх команды сервера. Прогон и команда сервера.
-    pub(crate) fn serving(
-        files: &[(&str, &str)],
-        capabilities: serde_json::Value,
-        settings: &str,
-    ) -> (Harness, lsp::Program) {
-        let replies = Replies::new().on("initialize", json!({"capabilities": capabilities}));
-        let settings = format!("server.php = intelephense --stdio\n{settings}");
-        let scene = (Scene::new().project(files).settings(&settings))
-            .server("php", replies)
-            .open(files[0].0);
-        let h = scene.build(Order::Forward);
-        let command = (h.view::<Servers>().command(Language::Php.module()))
-            .expect("сервер PHP готов")
-            .clone();
-
-        (h, command)
-    }
-
-    /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
-    pub(crate) fn asked(
-        app: &App,
-        command: &lsp::Program,
-        which: impl Fn(&PendingRequest) -> bool,
-    ) -> (u64, Vec<u64>) {
-        let service = servers(app).service(command).unwrap();
-        let ids = (service.asked.iter())
-            .filter(|(_, asked)| which(asked))
-            .map(|(id, _)| *id)
-            .collect();
-
-        (service.server.id, ids)
-    }
-
-    /// Серверы окна для чтения тестом.
-    pub(crate) fn servers(app: &App) -> &Servers {
-        crate::app::component::Has::part(&app.parts)
-    }
-
-    #[test]
-    fn language_row_tells_what_its_server_is_doing() {
-        let php = Language::Php.module();
-        let mut lsp = Servers::default();
-        assert_eq!(lsp.language_state(php, false, true), "выключен");
-        assert_eq!(
-            lsp.language_state(php, true, true),
-            "сервер - с первым файлом"
-        );
-        lsp.providing.insert(php);
-        assert_eq!(lsp.language_state(php, true, true), "готовлю сервер…");
-        lsp.providing.clear();
-        lsp.provided.insert(php, Vec::new());
-        assert_eq!(lsp.language_state(php, true, true), "только подсветка");
-        let markdown = Language::Markdown.module();
-        assert_eq!(lsp.language_state(markdown, true, false), "");
-    }
-
-    #[test]
-    fn abilities_are_read_from_the_initialize_answer() {
-        let of = |capabilities: serde_json::Value| {
-            let answer = serde_json::json!({"capabilities": capabilities});
-            let answer = lsp::parse::<lsp_types::request::Initialize>(answer).unwrap();
-
-            ServerCapabilities::of(&answer.capabilities)
-        };
-        let abilities = of(serde_json::json!({
-            "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
-            "documentSymbolProvider": {"label": "x"},
-            "codeActionProvider": {"codeActionKinds": ["quickfix"]},
-            "inlayHintProvider": {"resolveProvider": false},
-        }));
-        assert_eq!(abilities.signature, Some(vec!['(', ',']));
-        assert!(abilities.symbols && abilities.sync.is_none());
-        assert!(abilities.actions && abilities.inlays);
-        let bare = of(serde_json::json!({
-            "documentSymbolProvider": false,
-            "codeActionProvider": false,
-            "inlayHintProvider": {"documentSelector": null},
-        }));
-        assert!(bare.signature.is_none() && !bare.symbols && !bare.actions);
-        assert!(bare.inlays, "параметры регистрации - тоже согласие");
-        let simple = of(serde_json::json!({"codeActionProvider": true, "inlayHintProvider": true}));
-        assert!(simple.actions && simple.inlays);
-    }
-
-    #[test]
-    fn edit_reaches_the_server_after_the_typing_pause() {
-        let (mut h, _) = serving(
-            &[("typed.php", "<?php\n")],
-            json!({}),
-            "inlay_hints = off\n",
-        );
-        let due = |h: &Harness| h.view::<Servers>().due.len();
-        h.key("A");
-        assert_eq!(due(&h), 1);
-        h.advance(TYPING / 2);
-        assert_eq!(due(&h), 1, "пауза набора не кончилась");
-        h.advance(TYPING);
-        assert_eq!(due(&h), 0);
-    }
-}
-
-#[cfg(test)]
-mod indexing_tests {
-    use super::*;
-
-    #[test]
-    fn share_of_several_works_is_their_average_not_the_last_report() {
-        let mut indexing = Indexing::default();
-        let begin = Some(&lsp::Progress::Begin);
-        let report = Some(&lsp::Progress::Report);
-        indexing.note(Some(lsp::Progress::Begin));
-        indexing.note_share(begin, "a".into(), Some(10));
-        indexing.note(Some(lsp::Progress::Begin));
-        indexing.note_share(begin, "b".into(), Some(90));
-        assert_eq!(indexing.share(), Some(50));
-        // Отчёты двух работ вперемешку не дёргают подпись туда-обратно.
-        indexing.note_share(report, "a".into(), Some(20));
-        assert_eq!(indexing.share(), Some(55));
-        indexing.note_share(report, "b".into(), Some(91));
-        assert_eq!(indexing.share(), Some(55));
-        indexing.note(Some(lsp::Progress::End));
-        indexing.note_share(Some(&lsp::Progress::End), "b".into(), None);
-        assert_eq!(indexing.share(), Some(20));
-        indexing.note(Some(lsp::Progress::End));
-        indexing.note_share(Some(&lsp::Progress::End), "a".into(), None);
-        assert_eq!(indexing.share(), None);
-    }
-}
-
-impl Servers {
-    /// Сервер модуля `module` готовится или ждёт Ctrl+B: открытие файла его не запускает.
-    fn waits(&self, module: usize) -> bool {
-        self.providing.contains(&module) || self.deferred_start.contains(&module)
-    }
-
-    /// Сервер языка `language` готовится (C9 шаг 1): без проекта, у выключенного языка, уже
-    /// готовящегося или ждущего Ctrl+B - ничего; команда известна - запуск; сервер, который
-    /// ставит редактор, - по ответу `Need`; иначе - свой поток "сервер языка".
-    fn prepare(&mut self, language: Language, cx: &Cx, fx: &mut Fx<Servers>) {
-        let module = language.module();
-        if cx.root.is_none() || !cx.settings.languages[module] || self.waits(module) {
-            return;
-        }
-        if let Some(command) = self.provided.get(&module).cloned() {
-            return self.serve(&command, module, cx, fx);
-        }
-        let entry = registry::entry(module, &cx.settings.servers);
-        match &entry {
-            Some(entry) if entry.install != registry::Install::Nothing => self.need(language, fx),
-            _ => self.provide_command(module, Err(entry), fx),
-        }
-    }
-
-    /// Сервер модуля `module` готовится в потоке "сервер языка": команда известна (`Ok` -
-    /// остановившийся сервер запускается заново) или находится либо ставится по записи
-    /// реестра (`Err`, знак подготовки); итог - `Provided`.
-    fn provide_command(
-        &mut self,
-        module: usize,
-        command: Result<lsp::Program, Option<registry::Entry>>,
-        fx: &mut Fx<Servers>,
-    ) {
-        if command.is_err() {
-            self.providing.insert(module);
-            fx.to(BusyMsg::Begin {
-                work: BackgroundWork::Providing,
-                by: fx.by(),
-            });
-        }
-        #[cfg(test)]
-        let command = crate::app::harness::fake::command(module).map_or(command, Ok);
-        let job = move || {
-            let command = match command {
-                Ok(command) => Ok(Some(command)),
-                Err(entry) => entry.map(|entry| registry::provide(&entry)).transpose(),
-            };
-
-            ServersMsg::Provided { module, command }
-        };
-        let command = Err(crate::infra::guard::NOTICE.into());
-        fx.background(
-            PROVIDE_THREAD,
-            job,
-            ServersMsg::Provided { module, command },
-        );
-    }
-    /// Запускает сервер модуля `module` командой `command` (C9 шаг 5): пустая команда, уже
-    /// запущенный, выключенный язык, нет проекта - ничего; вывод процесса читает поток
-    /// "языковой сервер", `Initialize` ждёт ответа; не запустился - строка статуса.
-    fn serve(
-        &mut self,
-        command: &[std::ffi::OsString],
-        module: usize,
-        cx: &Cx,
-        fx: &mut Fx<Servers>,
-    ) {
-        let Some(root) = cx.root.clone() else {
-            return;
-        };
-        if command.is_empty()
-            || self.services.contains_key(command)
-            || !cx.settings.languages[module]
-        {
-            return;
-        }
-        // В окне просмотра открыт чужой код: настройки сервера для него - из записи реестра.
-        let options = (self.review)
-            .then(|| registry::entry(module, &cx.settings.servers))
-            .flatten()
-            .and_then(|entry| entry.review);
-        log!("запуск языкового сервера: {}", lsp::shown(command));
-        self.launched += 1;
-        let (mut server, listen) = match Server::start(command, &root, self.launched) {
-            Ok(started) => started,
-            Err(error) => return fx.to(crate::chrome::notice::msg::NoticeMsg::Fail(error)),
-        };
-        let asked = server
-            .request::<lsp_types::request::Initialize>(lsp::initialize::params(&root, options));
-        let lost = ServersMsg::Stopped { id: server.id };
-        let service = Service {
-            server,
-            ready: false,
-            asked: HashMap::from([(asked, PendingRequest::Start)]),
-            opened: HashMap::new(),
-            indexing: Default::default(),
-            legend: Vec::new(),
-            abilities: Default::default(),
-            started: cx.now,
-        };
-        self.services.insert(command.to_vec(), service);
-        fx.stream(SERVER_THREAD, listen, lost, crate::app::Keep::Detach);
-    }
-}
-
-impl Servers {
-    /// Сервер языка `language` ставит редактор: можно ли его готовить - вопрос `Need`; о его
-    /// модуле уже спрошено - ничего.
-    fn need(&mut self, language: Language, fx: &mut Fx<Self>) {
-        let module = language.module();
-        if self.needing.asks().any(|&asked| asked == module) {
-            return;
-        }
-        let (ticket, asker) = fx.ask::<Need>();
-        self.needing.wait(ticket, module);
-        fx.to(NeedMsg::Server { language, asker });
-    }
-
-    /// Ответ `Need`: можно - сервер модуля готовится в потоке "сервер языка" (находится или
-    /// ставится), команда приходит `Provided`; отказ - модуль не ждёт, следующее открытие
-    /// файла спросит снова.
-    fn need_answered(&mut self, ticket: Ticket, answer: Answer, cx: &Cx, fx: &mut Fx<Self>) {
-        let Some(module) = self.needing.take(ticket) else {
-            return;
-        };
-        let Answer::Need(answer) = answer else {
-            return;
-        };
-        let (NeedAnswer::Present | NeedAnswer::Installed) = *answer else {
-            return;
-        };
-        if self.waits(module)
-            || self.provided.contains_key(&module)
-            || !cx.settings.languages[module]
-        {
-            return;
-        }
-        let entry = registry::entry(module, &cx.settings.servers);
-        self.provide_command(module, Err(entry), fx);
-    }
-}
-
-/// Потоки в трассе: подготовка команды сервера и чтение работающего сервера.
-const PROVIDE_THREAD: &str = "сервер языка";
-const SERVER_THREAD: &str = "языковой сервер";
 
 /// Имя срока в трассе.
 const PAUSE_DEADLINE: &str = "пауза набора";
@@ -1006,16 +596,86 @@ fn refuse(
     fx.answer(asker, ServersAnswer::Refused(why));
 }
 
-/// Вид вопроса, ответа на который ждут.
-fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
-    let kind = match asked {
-        PendingRequest::Signature(..) => Kind::Signature(Call::Moved),
-        PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
-        PendingRequest::Info(_, _, word) => Kind::Info(*word),
-        PendingRequest::Complete(..) => Kind::Complete,
-        PendingRequest::Target(_, _, word) => Kind::Target(*word),
-        _ => return None,
-    };
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::app::harness::{Harness, Order, Scene, fake::Replies};
+    use serde_json::json;
 
-    Some(std::mem::discriminant(&kind))
+    /// Проект с файлами `files` (путь от корня, текст), первый открыт и показан; подложной
+    /// сервер PHP с возможностями `capabilities` (ответ `initialize`) готов и знает текст, сам
+    /// на вопросы не отвечает - ответы даёт тест (`App::server_replied`); `settings` - файл
+    /// настроек сверх команды сервера. Прогон и команда сервера.
+    pub(crate) fn serving(
+        files: &[(&str, &str)],
+        capabilities: serde_json::Value,
+        settings: &str,
+    ) -> (Harness, lsp::Program) {
+        let replies = Replies::new().on("initialize", json!({"capabilities": capabilities}));
+        let settings = format!("server.php = intelephense --stdio\n{settings}");
+        let scene = (Scene::new().project(files).settings(&settings))
+            .server("php", replies)
+            .open(files[0].0);
+        let h = scene.build(Order::Forward);
+        let command = (h.view::<Servers>().command(Language::Php.module()))
+            .expect("сервер PHP готов")
+            .clone();
+
+        (h, command)
+    }
+
+    /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
+    pub(crate) fn asked(
+        app: &App,
+        command: &lsp::Program,
+        which: impl Fn(&PendingRequest) -> bool,
+    ) -> (u64, Vec<u64>) {
+        let service = servers(app).service(command).unwrap();
+        let ids = (service.asked.iter())
+            .filter(|(_, asked)| which(asked))
+            .map(|(id, _)| *id)
+            .collect();
+
+        (service.server.id, ids)
+    }
+
+    /// Серверы окна для чтения тестом.
+    pub(crate) fn servers(app: &App) -> &Servers {
+        crate::app::component::Has::part(&app.parts)
+    }
+
+    #[test]
+    fn language_row_tells_what_its_server_is_doing() {
+        let php = Language::Php.module();
+        let mut lsp = Servers::default();
+        assert_eq!(lsp.language_state(php, false, true), "выключен");
+        assert_eq!(
+            lsp.language_state(php, true, true),
+            "сервер - с первым файлом"
+        );
+        lsp.providing.insert(php);
+        assert_eq!(lsp.language_state(php, true, true), "готовлю сервер…");
+        lsp.providing.clear();
+        lsp.provided.insert(php, Vec::new());
+        assert_eq!(lsp.language_state(php, true, true), "только подсветка");
+        let markdown = Language::Markdown.module();
+        assert_eq!(lsp.language_state(markdown, true, false), "");
+    }
+
+    #[test]
+    fn edit_reaches_the_server_after_the_typing_pause() {
+        let (mut h, _) = serving(
+            &[("typed.php", "<?php\n")],
+            json!({}),
+            "inlay_hints = off\n",
+        );
+        let due = |h: &Harness| h.view::<Servers>().due.len();
+        h.key("A");
+        assert_eq!(due(&h), 1);
+        h.advance(TYPING / 2);
+        assert_eq!(due(&h), 1, "пауза набора не кончилась");
+        h.advance(TYPING);
+        assert_eq!(due(&h), 0);
+    }
 }

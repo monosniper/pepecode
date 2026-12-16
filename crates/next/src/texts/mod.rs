@@ -1,5 +1,6 @@
 //! Открытые тексты: правки, курсор, перенос, прокрутка.
 
+mod clip;
 mod grid;
 mod journal;
 pub mod msg;
@@ -9,12 +10,12 @@ mod pointer;
 pub mod view;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::Instant,
 };
 
-use pepe_core::{Command, Motion};
+use pepe_core::{Command, Cursor, Motion};
 use pepe_lib::{
     editor::{
         blink::{caret, turn},
@@ -49,7 +50,8 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
-use msg::{How, Loaded, TextsEvent, TextsMsg};
+use clip::Spot;
+use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
@@ -72,6 +74,10 @@ pub struct Texts {
     /// Есть, пока читается хоть один.
     waits: Tracked<Waits>,
     zoom: Zoom,
+    /// Перенос закрытых файлов, у которых его переключали.
+    wraps: HashMap<PathBuf, bool>,
+    /// Вставки, которые ждут чтения буфера обмена, по порядку просьб.
+    pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
 }
@@ -81,7 +87,7 @@ struct Waits;
 
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
-    at: Option<(usize, usize)>,
+    at: Option<Aim>,
     how: How,
 }
 
@@ -214,13 +220,17 @@ impl Texts {
         }
     }
 
+    /// Под вопросом о диске ли текст: он не правится.
+    fn held(path: &Path, cx: &Cx<Self>) -> bool {
+        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+    }
+
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
     fn run(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
-        let held = |cx: &Cx<Self>| cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
-        if command.changes_text() && held(cx) {
+        if command.changes_text() && Self::held(path, cx) {
             return cx.refuse(Label::EditNotEditable);
         }
-        let place = Self::place(path, cx);
+        let (place, did) = (Self::place(path, cx), Did::from(&command));
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
             open.stop(cx.now);
@@ -232,6 +242,8 @@ impl Texts {
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
+            let path = path.clone();
+            cx.emit(TextsEvent::Ran { path, did });
         }
     }
 
@@ -243,6 +255,29 @@ impl Texts {
         self.run(path, command, follow, cx);
     }
 
+    /// Строка `line` выделена целиком, область стоит.
+    fn select_line(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+        let Some(open) = self.open.get(path) else {
+            return;
+        };
+        let end = open.editor().buffer().line_len(line);
+        for (column, select) in [(0, false), (end, true)] {
+            let cursor = Cursor { line, column };
+            self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+        }
+    }
+
+    /// Перенос строк текста с клавишами - противоположный нынешнему.
+    fn wrap(&mut self, cx: &mut Cx<Self>) {
+        let Some(path) = typed(&cx.seen()).map(|typed| typed.path.clone()) else {
+            return;
+        };
+        if let Some(open) = self.open.get_mut(&path, cx) {
+            open.wraps = Some(!open.wrapped(&cx.seen()));
+            self.lay(&path, cx);
+        }
+    }
+
     /// Слой открытия стоит, пока что-то читается.
     fn wait(&mut self, cx: &mut Cx<Self>) {
         match (self.opening.is_empty(), self.waits.get(&()).is_some()) {
@@ -252,11 +287,44 @@ impl Texts {
         }
     }
 
-    fn go(&mut self, path: &PathBuf, (line, column): (usize, usize), cx: &mut Cx<Self>) {
-        let cursor = pepe_core::Cursor { line, column };
-        let select = false;
-        self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
-        cx.emit(TextsEvent::Jumped { path: path.clone() });
+    /// Показанное место: файл с клавишами и курсор в нём.
+    fn here(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
+        let path = cx.see::<Shown>(&())?.active()?;
+
+        Some((path.clone(), self.open.get(path)?.editor().cursor()))
+    }
+
+    /// Переход к файлу `path`, а с `at` - к месту в нём.
+    fn jump(&mut self, path: &PathBuf, aim: Option<Aim>, cause: Cause, cx: &mut Cx<Self>) {
+        let from = self.here(cx);
+        let to = aim.and_then(|aim| self.aim(path, aim, cx));
+        cx.emit(TextsEvent::Jumped {
+            path: path.clone(),
+            from,
+            to,
+            cause,
+        });
+    }
+
+    /// Курсор - на место `aim`; место в самом тексте - итогом.
+    fn aim(&mut self, path: &PathBuf, aim: Aim, cx: &mut Cx<Self>) -> Option<Cursor> {
+        let buffer = self.open.get(path)?.editor().buffer();
+        let within = |at: Cursor| match aim.utf16 {
+            true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
+            false => at,
+        };
+        let (cursor, end) = (within(aim.at), aim.end.map(within));
+        let place = |cursor, select| Command::Place { cursor, select };
+        let land = Follow::Land { center: aim.center };
+        match end {
+            Some(end) => {
+                self.run(path, place(cursor, false), Follow::Stay, cx);
+                self.run(path, place(end, true), land, cx);
+            }
+            None => self.run(path, place(cursor, false), land, cx),
+        }
+
+        Some(cursor)
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
@@ -265,6 +333,7 @@ impl Texts {
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
+        cx.emit(TextsEvent::Saving);
         open.again = during.map(|during| Again {
             over: over || open.again.is_some_and(|again| again.over),
             during,
@@ -293,7 +362,7 @@ impl Texts {
     }
 
     /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ничего не меняет.
-    fn read(&mut self, path: PathBuf, at: Option<(usize, usize)>, how: How, cx: &mut Cx<Self>) {
+    fn read(&mut self, path: PathBuf, at: Option<Aim>, how: How, cx: &mut Cx<Self>) {
         let known = self.open.get(&path).is_some() || self.opening.contains_key(&path);
         if known && how.peek {
             return;
@@ -338,7 +407,8 @@ impl Texts {
                 return cx.to(StatusMsg::Fail(failed));
             }
         };
-        let open = Open::new(buffer, Some(stamp), opening.how.peek);
+        let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
+        open.wraps = self.wraps.remove(&path);
         self.open.insert(path.clone(), open, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
@@ -349,10 +419,15 @@ impl Texts {
         if let Some(open) = self.open.get_mut(&path, cx) {
             open.temporary &= how.peek;
         }
-        if let Some(at) = at {
-            self.go(&path, at, cx);
-        }
-        let How { aside, show, .. } = how;
+        let How {
+            aside,
+            show,
+            cause,
+            peek,
+        } = how;
+        // Предпросмотр клавиш не уводит.
+        let cause = if peek { Cause::Quiet } else { cause };
+        self.jump(&path, at, cause, cx);
         cx.to(PanesMsg::Put { path, aside, show });
     }
 
@@ -398,7 +473,9 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
-            self.open.remove(path, cx);
+            if let Some(wraps) = self.open.remove(path, cx).and_then(|open| open.wraps) {
+                self.wraps.insert(path.clone(), wraps);
+            }
         }
         self.wait(cx);
     }
@@ -476,10 +553,30 @@ impl Component for Texts {
                     open.synced(Command::Saved(state), stamp, cx.now);
                 }
             }
-            TextsMsg::Go { path, at } => self.go(&path, at, cx),
+            TextsMsg::Go { path, at, cause } => self.jump(&path, Some(at), cause, cx),
+            TextsMsg::Edit {
+                path,
+                revision,
+                command,
+                reveal,
+            } => {
+                let now = |open: &Open| open.editor().buffer().revision() == revision;
+                let follow = match reveal {
+                    true => Follow::Reveal,
+                    false => Follow::Stay,
+                };
+                if self.open.get(&path).is_some_and(now) {
+                    self.run(&path, command, follow, cx);
+                }
+            }
             TextsMsg::Fold { path, head, last } => {
                 self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
             }
+            TextsMsg::Encode { path, encoding } => {
+                self.run(&path, Command::Recode(encoding), Follow::Stay, cx);
+            }
+            TextsMsg::Wrap => self.wrap(cx),
+            TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
         }
     }
 
@@ -562,6 +659,10 @@ impl Component for Texts {
                     on: Vec::new(),
                 });
             }
+            Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
+                self.copy(path, act == K::EditCut, cx);
+            }
+            Input::Act(K::EditPaste, _) => self.paste(path, cx),
             Input::Act(act, _) => {
                 let page = self.room(path, cx).map_or(1.0, |room| room.page);
                 if let Some((command, follow)) = command(act, page) {
@@ -574,6 +675,12 @@ impl Component for Texts {
                 source,
                 clicks,
             } => self.press(path, at, (source, clicks), cx),
+            Input::Pointer {
+                at,
+                button: Button::Right,
+                source,
+                ..
+            } => self.menu(path, at, source, cx),
             Input::Drag { at, source, pull } => self.drag(path, at, (source, pull), cx),
             Input::Drop {
                 source: Source::Scrollbar,
@@ -594,11 +701,11 @@ impl Component for Texts {
                 }
                 cx.emit(TextsEvent::Pointed(None));
             }
-            Input::Wheel { delta, phase } if cx.seen().held(Gesture::CodeSize.mods()) => {
+            Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
                 let line = cx.look().line() as f64;
                 Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
             }
-            Input::Wheel { delta, phase } => {
+            Input::Wheel { delta, phase, .. } => {
                 let place = Self::place(path, cx);
                 let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
                     return;
@@ -606,7 +713,7 @@ impl Component for Texts {
                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
                 self.stop(Some(path), cx);
             }
-            Input::Pinch { delta, phase } => Self::zoom(self.zoom.pinch(delta, phase), cx),
+            Input::Pinch { delta, phase, .. } => Self::zoom(self.zoom.pinch(delta, phase), cx),
             _ => {}
         }
     }
@@ -665,10 +772,11 @@ impl Component for Texts {
         Some(Due { at, frames, why })
     }
 
-    /// Тексты остаются, доезды прерваны.
+    /// Тексты и их перенос остаются, доезды прерваны.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open: std::mem::take(&mut self.open),
+            wraps: std::mem::take(&mut self.wraps),
             ..Texts::default()
         };
         self.stop(None, cx);

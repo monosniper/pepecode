@@ -21,7 +21,7 @@ use crate::lang::{
         crumbs::FileSymbols,
         hover::{HoverState, lines, markdown},
         known::Known,
-        msg::{Call, HintsMsg, Info},
+        msg::{HintsMsg, Info},
         signature::SignatureAnchor,
     },
     syntax::{Language, follow},
@@ -30,6 +30,7 @@ use crate::lsp::language_servers::Servers;
 use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg, Why, WordSpan};
 use crate::viewers::ViewKind;
 use pepe_lib::lang::hints::docblock;
+use pepe_lib::lsp::Call;
 
 pub(crate) mod completion;
 pub(crate) mod crumbs;

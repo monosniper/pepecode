@@ -18,9 +18,9 @@ use crate::{
         At as Call, Part, WindowOp,
         input::{Button, Cursor, Input, ResizeDirection, Source, TipText},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, ROOT, Rect, Tip, WindowView},
+        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tip, WindowView},
     },
-    layout::view::{FRAME, Split},
+    layout::view::{EDGES, FRAME, Split},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -664,7 +664,7 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
         };
         h.exec.pointer(grip);
         assert_eq!(h.exec.cursor(), Cursor::EwResize);
-        assert_eq!(h.exec.seen().hot(&ROOT), Some(Source::Grip));
+        assert_eq!(h.exec.seen().hot(&EDGES), Some(Source::Grip));
         h.exec.press(grip, Button::Left);
         assert_eq!(panel(h), usual, "нажатие не двигает");
         h.exec.pointer(Point { x: 209.0, y: 400.0 });
@@ -881,7 +881,7 @@ fn back_and_forward_of_the_mouse_are_acts() {
 fn press_in_the_title_closes_the_menu_and_moves_the_window() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.key("Alt+Enter");
+        h.tap(cell(h, "a.txt", 0, 2), Button::Right, 1);
         let open = |h: &Harness| h.popup(AreaId::Menu);
         assert!(open(h));
         h.tap(Point { x: 600.0, y: 15.0 }, Button::Left, 1);

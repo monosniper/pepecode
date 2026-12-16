@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::exec::view::Origin;
+use crate::{exec::view::Origin, world::Pasted};
 
 #[derive(Debug)]
 pub enum SearchMsg {
@@ -16,4 +16,6 @@ pub enum SearchMsg {
     Peek(PathBuf),
     /// Предпросмотр закрыт.
     Leave,
+    /// Буфер обмена прочитан для строки с этим номером.
+    Pasted(u64, Pasted),
 }

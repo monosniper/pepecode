@@ -3,30 +3,53 @@
 
 use std::path::PathBuf;
 
+use pepe_lib::editor::tabs::CloseAction;
+
+/// Куда бросят протягиваемую вкладку.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Landing {
+    /// В ряд левой или правой панели перед вкладкой `slot` этого ряда.
+    Row { right: bool, slot: usize },
+    /// В новую правую панель.
+    Split,
+}
+
 #[derive(Default)]
 pub(super) struct Sides {
     pub(super) rows: [Vec<PathBuf>; 2],
     pub(super) shown: [Option<PathBuf>; 2],
+    /// Верхний видимый ряд полосы.
+    pub(super) tops: [usize; 2],
     pub(super) right: bool,
 }
 
 impl Sides {
+    /// Активная панель.
+    pub(super) fn own(&self) -> usize {
+        usize::from(self.right)
+    }
+
     /// Файл активной панели.
     pub(super) fn active(&self) -> Option<&PathBuf> {
-        self.shown[usize::from(self.right)].as_ref()
+        self.shown[self.own()].as_ref()
     }
 
     /// Панель и место вкладки в ней.
-    fn find(&self, path: &PathBuf) -> Option<(usize, usize)> {
+    pub(super) fn find(&self, path: &PathBuf) -> Option<(usize, usize)> {
         let at = |side: usize| self.rows[side].iter().position(|it| it == path);
 
         [0, 1].into_iter().find_map(|side| Some((side, at(side)?)))
     }
 
+    /// Панель одна.
+    pub(super) fn alone(&self) -> bool {
+        self.rows[1].is_empty()
+    }
+
     /// Вкладка появилась - в конце активной панели.
     pub(super) fn add(&mut self, path: PathBuf) {
         if self.find(&path).is_none() {
-            self.rows[usize::from(self.right)].push(path);
+            self.rows[self.own()].push(path);
             self.settle();
         }
     }
@@ -65,15 +88,56 @@ impl Sides {
         self.settle();
     }
 
-    /// Вкладка активной панели - в конец соседней, показана и с клавишами; единственная остаётся.
-    pub(super) fn carry(&mut self, path: &PathBuf) {
-        let here = usize::from(self.right);
-        let alone = self.rows.iter().map(Vec::len).sum::<usize>() < 2;
-        if alone || self.find(path).is_none_or(|(side, _)| side != here) {
-            return;
+    /// Вкладка - в конец другой панели (`to` - правой или левой, `None` - соседней), показана и с
+    /// клавишами; при одной панели появляется вторая. `false` - переносить некуда.
+    pub(super) fn carry(&mut self, path: &PathBuf, to: Option<bool>) -> bool {
+        let Some((from, _)) = self.find(path) else {
+            return false;
+        };
+        let alone = self.alone();
+        let to = match to {
+            Some(right) => usize::from(right),
+            None => 1 - from,
+        };
+        if alone && self.rows[0].len() < 2 || !alone && to == from {
+            return false;
         }
-        self.put(path, true);
+        self.take(path);
+        if alone && to == 0 {
+            // Остальные - по другую сторону от перенесённой.
+            self.swap();
+        }
+        self.rows[to].push(path.clone());
+        self.settle();
         self.show(path);
+
+        true
+    }
+
+    /// Бросок вкладки `path`: в своей панели меняется порядок, в другую она переезжает. Вкладка
+    /// показана и с клавишами; `false` - ничего не изменилось.
+    pub(super) fn drop(&mut self, path: &PathBuf, landing: Landing) -> bool {
+        let Some((from, at)) = self.find(path) else {
+            return false;
+        };
+        let (to, slot) = match landing {
+            Landing::Split => return self.carry(path, Some(true)),
+            Landing::Row { right, slot } => (usize::from(right), slot),
+        };
+        // Место в ряду без самой вкладки.
+        let slot = slot - usize::from(to == from && at < slot);
+        if (to, slot) == (from, at) {
+            return false;
+        }
+        match to == from {
+            true => _ = self.rows[from].remove(at),
+            false => self.take(path),
+        }
+        self.rows[to].insert(slot, path.clone());
+        self.settle();
+        self.show(path);
+
+        true
     }
 
     /// Показывает вкладку вместе с переходом клавиш в её панель.
@@ -85,25 +149,46 @@ impl Sides {
     }
 
     pub(super) fn select(&mut self, right: bool) {
-        self.right = right && !self.rows[1].is_empty();
+        self.right = right && !self.alone();
     }
 
-    /// Следующая за показанной вкладка активной панели.
-    pub(super) fn next(&self) -> Option<PathBuf> {
-        let row = &self.rows[usize::from(self.right)];
-        let at = row.iter().position(|it| Some(it) == self.active())?;
+    /// Вкладка активной панели на `step` дальше показанной по кругу.
+    pub(super) fn cycled(&self, step: isize) -> Option<PathBuf> {
+        let row = &self.rows[self.own()];
+        let at = row.iter().position(|it| Some(it) == self.active())? as isize + step;
 
-        row.get((at + 1) % row.len()).cloned()
+        row.get(at.rem_euclid(row.len() as isize) as usize).cloned()
+    }
+
+    /// Вкладки, которые закрывает пункт `action` вкладки `path`: её панели, показанные - последними.
+    pub(super) fn closing(&self, path: &PathBuf, action: CloseAction) -> Vec<PathBuf> {
+        let Some((side, at)) = self.find(path) else {
+            return Vec::new();
+        };
+        let picked = self.rows[side].iter().enumerate();
+        let picked = picked.filter(|(other, _)| action.closes(at, *other));
+        let shown = self.shown[side].as_ref();
+        let (last, mut first): (Vec<_>, Vec<_>) = picked
+            .map(|(_, path)| path.clone())
+            .partition(|path| Some(path) == shown);
+        first.extend(last);
+
+        first
+    }
+
+    fn swap(&mut self) {
+        self.rows.swap(0, 1);
+        self.shown.swap(0, 1);
+        self.tops.swap(0, 1);
     }
 
     /// Опустевшая панель закрыта: остаётся одна, она и активна.
     fn settle(&mut self) {
         if self.rows[0].is_empty() {
-            self.rows.swap(0, 1);
-            self.shown.swap(0, 1);
+            self.swap();
             self.right = false;
         }
-        self.right &= !self.rows[1].is_empty();
+        self.right &= !self.alone();
         for (row, shown) in self.rows.iter().zip(&mut self.shown) {
             if shown.is_none() {
                 *shown = row.last().cloned();
@@ -157,7 +242,7 @@ mod tests {
     fn single_tab_has_no_neighbour_panel() {
         assert_eq!(picture(&opened(&[("a", true)])), "*[a]|");
         let mut sides = opened(&[("a", false)]);
-        sides.carry(&"a".into());
+        assert!(!sides.carry(&"a".into(), None));
         assert_eq!(picture(&sides), "*[a]|");
     }
 
@@ -165,10 +250,10 @@ mod tests {
     fn aside_is_the_neighbour_of_the_active_panel() {
         let mut sides = opened(&[("a", false), ("b", false), ("c", true)]);
         assert_eq!(picture(&sides), "a [b]|*[c]");
-        sides.carry(&"c".into());
+        assert!(sides.carry(&"c".into(), None));
         assert_eq!(picture(&sides), "*a b [c]|");
         sides.show(&"a".into());
-        sides.carry(&"a".into());
+        assert!(sides.carry(&"a".into(), None));
         assert_eq!(picture(&sides), "[b] c|*[a]");
         sides.add("d".into());
         sides.put(&"d".into(), true);
@@ -188,5 +273,76 @@ mod tests {
         let mut sides = opened(&[("a", false), ("b", true)]);
         sides.close(&"a".into());
         assert_eq!(picture(&sides), "*[b]|");
+    }
+
+    #[test]
+    fn carried_tab_goes_where_it_is_told_and_the_rest_stay_on_the_other_side() {
+        let mut sides = opened(&[("a", false), ("b", false), ("c", false)]);
+        assert!(sides.carry(&"b".into(), Some(false)));
+        assert_eq!(picture(&sides), "*[b]|a [c]");
+        assert!(!sides.carry(&"b".into(), Some(false)), "уже там");
+        assert!(sides.carry(&"c".into(), Some(false)));
+        assert_eq!(picture(&sides), "*b [c]|[a]");
+        // Опустевшая панель закрыта.
+        assert!(sides.carry(&"a".into(), Some(false)));
+        assert_eq!(picture(&sides), "*b c [a]|");
+        assert!(sides.carry(&"c".into(), Some(true)));
+        assert_eq!(picture(&sides), "b [a]|*[c]");
+    }
+
+    #[test]
+    fn dropped_tab_takes_the_slot_under_the_pointer() {
+        let row = |right, slot| Landing::Row { right, slot };
+        let mut sides = opened(&[("a", false), ("b", false), ("c", false)]);
+        assert!(!sides.drop(&"b".into(), row(false, 1)), "перед собой");
+        assert!(!sides.drop(&"b".into(), row(false, 2)), "за собой");
+        assert!(sides.drop(&"a".into(), row(false, 3)));
+        assert_eq!(picture(&sides), "*b c [a]|");
+        assert!(sides.drop(&"a".into(), row(false, 0)));
+        assert_eq!(picture(&sides), "*[a] b c|");
+        assert!(sides.drop(&"a".into(), Landing::Split));
+        assert_eq!(picture(&sides), "[b] c|*[a]");
+        assert!(sides.drop(&"c".into(), row(true, 0)));
+        assert_eq!(picture(&sides), "[b]|*[c] a");
+        assert!(sides.drop(&"b".into(), row(true, 1)));
+        assert_eq!(picture(&sides), "*c [b] a|");
+    }
+
+    #[test]
+    fn rows_stay_scrolled_with_their_panel() {
+        let mut sides = opened(&[("a", false), ("b", false), ("c", true)]);
+        sides.tops = [1, 2];
+        assert!(sides.carry(&"b".into(), None));
+        assert_eq!(sides.tops, [1, 2]);
+        // Левая опустела: полоса правой - с её рядами.
+        sides.close(&"a".into());
+        assert_eq!(sides.tops[0], 2);
+    }
+
+    #[test]
+    fn cycle_goes_round_its_own_panel() {
+        let mut sides = opened(&[("a", false), ("b", false), ("c", true), ("d", false)]);
+        assert_eq!(picture(&sides), "a [b]|*c [d]");
+        assert_eq!(sides.cycled(1), Some("c".into()));
+        sides.show(&"a".into());
+        assert_eq!(sides.cycled(-1), Some("b".into()));
+        assert_eq!(sides.cycled(1), Some("b".into()));
+    }
+
+    #[test]
+    fn closing_takes_the_panel_of_the_tab_and_the_shown_one_last() {
+        let mut sides = opened(&[("a", false), ("b", false), ("c", false), ("d", true)]);
+        sides.show(&"b".into());
+        let closing = |action| {
+            let paths = sides.closing(&"b".into(), action).into_iter();
+
+            paths
+                .map(|path| path.display().to_string())
+                .collect::<String>()
+        };
+        assert_eq!(closing(CloseAction::This), "b");
+        assert_eq!(closing(CloseAction::Others), "ac");
+        assert_eq!(closing(CloseAction::Right), "c");
+        assert_eq!(closing(CloseAction::All), "acb");
     }
 }

@@ -10,10 +10,12 @@ use super::{
 };
 use crate::{
     app::{Cx, Fx},
-    editor::commands::reveal,
     paint::{self, Area, Rect},
 };
-use pepe_lib::editor::scroll::WheelInput;
+use pepe_lib::editor::{
+    scroll::WheelInput,
+    tabs::{tab_row, tab_top},
+};
 
 /// Указатель в окне.
 type Point = (f64, f64);
@@ -451,25 +453,6 @@ fn sheet(cx: &Cx) -> Area {
     }
 }
 
-/// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
-fn tab_row(scale: f32, sizes: &[f32], width: usize, shown: usize) -> (usize, Option<usize>) {
-    let placed = paint::tab_places(scale, sizes, width);
-    let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
-
-    (rows, placed.get(shown).map(|&(row, ..)| row))
-}
-
-/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
-/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
-fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
-    let mut top = top.saturating_add_signed(shift) as f64;
-    if let Some(row) = show.map(|row| row as f64) {
-        top += reveal(row, row + 1.0, top, page as f64);
-    }
-
-    (top as usize).min(rows - page)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -538,18 +521,5 @@ mod tests {
         assert!(tabs.pull_drag((10.0, 0.0), 5.0, row));
         let drag = tabs.drag.expect("протяжка");
         assert_eq!((drag.at, drag.target.is_some()), ((10.0, 0.0), true));
-    }
-
-    #[test]
-    fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
-        // Пять рядов, на экране три.
-        assert_eq!(tab_top(0, 1, 5, 3, None), 1);
-        assert_eq!(tab_top(1, 9, 5, 3, None), 2);
-        assert_eq!(tab_top(1, -9, 5, 3, None), 0);
-        assert_eq!(tab_top(0, 0, 5, 3, Some(4)), 2);
-        assert_eq!(tab_top(2, 0, 5, 3, Some(0)), 0);
-        assert_eq!(tab_top(1, 0, 5, 3, Some(2)), 1);
-        // Рядов стало меньше, чем было прокручено.
-        assert_eq!(tab_top(2, 0, 1, 1, None), 0);
     }
 }

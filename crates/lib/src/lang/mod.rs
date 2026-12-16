@@ -5,4 +5,5 @@ pub mod diag;
 pub mod grammars;
 pub mod hints;
 pub mod nav;
+pub mod semantic_tokens;
 pub mod syntax;

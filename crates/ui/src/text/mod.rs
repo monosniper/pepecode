@@ -333,6 +333,7 @@ pub enum Text {
     FfmpegNoFrame,
     VideoFrameNotParsed,
     SplitEven,
+    ClipboardStopped,
     ClipboardBusy,
     NotNow,
     EditInSettings,

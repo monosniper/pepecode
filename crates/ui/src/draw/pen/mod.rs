@@ -2,19 +2,23 @@
 //! поле ввода. Состояние - под указателем ли, выбрано ли - говорит владелец области.
 
 mod button;
+mod empty;
 mod field;
 mod key_chip;
 mod list;
 mod modal;
 mod popup;
 mod surface;
+mod tabs;
 
 pub use button::{CHECK, Fill, Ghost, Solid};
+pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
 pub use modal::ModalPlace;
 pub use popup::PopupPlace;
+pub use tabs::{Tab, tab_cross};
 
 pub use crate::paint::kit::{Frame, anchor_by};
 

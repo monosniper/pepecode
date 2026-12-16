@@ -1027,7 +1027,7 @@ fn line_over_a_screen_returns_the_keys_to_the_screen() {
 fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Outline));
+        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
         h.key("x");
         h.settle();
         assert_eq!(note(h).answers, []);
@@ -1478,7 +1478,7 @@ fn chosen_file_opens_with_the_caret_at_its_place() {
     both(FILES, |h| {
         h.open("a.rs", false);
         for name in ["b.rs", "b.rs", "a.rs"] {
-            let (path, at) = (h.path(name), Some((0, 2)));
+            let (path, at) = (h.path(name), Some((0, 2).into()));
             let how = How {
                 show: true,
                 ..How::default()

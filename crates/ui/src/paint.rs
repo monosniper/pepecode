@@ -15,7 +15,7 @@ mod decor;
 #[cfg(any(test, feature = "drawn"))]
 pub mod drawn;
 pub(crate) mod editor;
-mod files;
+pub(crate) mod files;
 pub(crate) mod glyphs;
 pub(crate) mod kit;
 pub(crate) mod lang;
@@ -571,7 +571,7 @@ pub(super) mod tests {
     const BACKGROUND: u32 = Theme::DARK.background;
     const WIDTH: usize = 400;
 
-    pub(super) fn editor(name: &str, content: &str) -> Editor {
+    pub(crate) fn editor(name: &str, content: &str) -> Editor {
         let dir = crate::util::TempDir::new("paint");
         let path = dir.join(name);
         std::fs::write(&path, content).unwrap();

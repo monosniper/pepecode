@@ -1,15 +1,11 @@
 //! Пробные компоненты: то, чего не показать на настоящих.
 
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
+use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
 use pepe_ui::{draw::TextDecorations, text::Text as Label};
 
 use crate::{
-    config::view::Language,
     disk::msg::DiskEvent,
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
@@ -19,9 +15,10 @@ use crate::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
             PlaceId, PlaceView, Point, Rect, Sign,
         },
-        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub},
+        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
     file_ops::msg::FileOpsEvent,
+    need::{Need, msg as need},
     parse::{
         Parse,
         msg::{FileTint, ParseEvent, Question as TintQuestion},
@@ -32,13 +29,13 @@ use crate::{
     },
     servers::{
         Servers,
-        msg::{Kind, Question},
+        msg::{Kind, Question, Told},
     },
     texts::{
-        msg::TextsMsg,
+        msg::{Did, TextsEvent, TextsMsg},
         view::{Decor, Text},
     },
-    world::{ServerReply, ServerSignal, World},
+    world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
 };
 
 /// Сколько действий пользователя видел `Echo`.
@@ -100,8 +97,12 @@ impl Component for Echo {
 pub struct NoteView {
     /// `Mark` на каждом действии пользователя.
     pub marks: Vec<Option<usize>>,
-    /// Ответы сервера по порядку.
+    /// Ответы сервера по порядку; отказ - `None`.
     pub answers: Vec<Option<String>>,
+    /// Они же, как пришли.
+    pub told: Vec<Reply<Told>>,
+    /// Ответы о программах по порядку.
+    pub needs: Vec<Reply<need::Answer>>,
     /// Сколько раз просили записать.
     pub written: usize,
     /// Ответы на окошко по порядку.
@@ -114,6 +115,8 @@ pub struct NoteView {
     pub tints: Vec<Reply<FileTint>>,
     /// Отказы подсветки.
     pub failures: Vec<String>,
+    /// Команды текстам по порядку.
+    pub did: Vec<Did>,
 }
 
 pub struct Note;
@@ -137,7 +140,12 @@ impl Key for Has {
 pub enum WitnessMsg {
     /// Спрашивать сервер о месте правленого текста.
     Ask(Kind),
-    Answered(Reply<Answer<ServerReply>>),
+    /// Спросить сервер сейчас.
+    AskNow(Question),
+    Answered(Reply<Told>),
+    /// Спросить о программах; место вопроса - имя.
+    Need(&'static str, need::Question),
+    Needed(Reply<need::Answer>),
     /// На конец записи файла писать свой.
     Write(PathBuf),
     Now,
@@ -146,6 +154,14 @@ pub enum WitnessMsg {
     Has(PathBuf),
     /// Показать область дерева.
     Tree,
+    /// Список дополнения; `strokes` - вместо него запись сочетаний.
+    List {
+        strokes: bool,
+    },
+    /// Работа, которую отменить нельзя.
+    Keep,
+    /// Сохранённые цвета файла устарели.
+    Outdate(PathBuf),
     /// Вопрос о файле не нужен.
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
@@ -221,6 +237,7 @@ pub struct Witness {
     note: Tracked<NoteView>,
     has: Tracked<Watched>,
     tree: Tracked<Tree>,
+    list: Tracked<Listing>,
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
@@ -233,13 +250,33 @@ pub struct Witness {
     sub: Option<Sub>,
 }
 
+/// Слова ответа: подсказка и подсказки в коде, остальное - видом.
+fn words(found: &Found) -> String {
+    match found {
+        Found::Info(Some(hover)) => match &hover.contents {
+            HoverContents::Scalar(MarkedString::String(text)) => text.clone(),
+            other => format!("{other:?}"),
+        },
+        Found::Inlays(Inlays(hints)) => match hints.first().map(|it| &it.label) {
+            Some(InlayHintLabel::String(text)) => text.clone(),
+            _ => String::new(),
+        },
+        other => format!("{other:?}"),
+    }
+}
+
 struct Serve;
 
 impl Stream for Serve {
     type Item = ServerSignal;
 
     fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
-        world.serve(Path::new(""), Language::Python, feed);
+        let start = Start {
+            root: PathBuf::new(),
+            command: vec!["python".into()],
+            options: None,
+        };
+        world.serve(start, feed);
     }
 }
 
@@ -247,6 +284,14 @@ const RECALL: Slot = Slot::new("помнит");
 
 struct Watched;
 struct Tree;
+struct Listing {
+    strokes: bool,
+}
+
+pub const LIST: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Menu,
+};
 struct Line;
 struct Drawer;
 struct Screen;
@@ -284,6 +329,10 @@ feeds! { Witness {
         Area(TREE),
         Place(PlaceId { area: TREE, by: TREE }),
     }
+    list: Listing[id: ()] => {
+        Area(LIST),
+        Place(PlaceId { area: LIST, by: LIST }),
+    }
     line: Line[id: ()] => {
         Area(LINE_AREA),
         Place(PlaceId { area: LINE_AREA, by: LINE_AREA }),
@@ -309,6 +358,29 @@ impl View<Note> for NoteView {
 impl View<Has> for Watched {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> bool {
         seen.see::<Text>(path).is_some()
+    }
+}
+
+impl View<Area> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        let (dismiss, passes) = (true, true);
+
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Completion,
+                text: false,
+                passing: true,
+            }),
+            acts: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
+            strokes: self.strokes,
+            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+        }
+    }
+}
+
+impl View<Place> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
 }
 
@@ -348,8 +420,8 @@ impl View<Place> for Screen {
 }
 
 impl View<Activity> for Busy {
-    fn view(&self, (): &(), _: &mut Reader) -> ActivityView {
-        self.0
+    fn view(&self, (): &(), _: &mut Reader) -> Option<ActivityView> {
+        Some(self.0)
     }
 }
 
@@ -387,7 +459,7 @@ impl View<Area> for Line {
             }),
             take: true,
             acts: &[K::CommonCancel],
-            ..AreaView::plain(AreaKind::Line)
+            ..AreaView::plain(AreaKind::Line { dismiss: false })
         }
     }
 }
@@ -417,14 +489,25 @@ impl Component for Witness {
     fn handle(&mut self, msg: WitnessMsg, cx: &mut Cx<Self>) {
         match msg {
             WitnessMsg::Ask(kind) => self.ask = Some(kind),
-            WitnessMsg::Answered(Reply::Answered(Answer::Cached(it) | Answer::Fresh(it))) => {
+            WitnessMsg::AskNow(question) => {
+                cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
+            }
+            WitnessMsg::Need(name, question) => {
+                cx.ask::<Need>(question, Slot::new(name), WitnessMsg::Needed);
+            }
+            WitnessMsg::Needed(said) => {
                 if let Some(note) = self.note(cx) {
-                    note.answers.push(it.0);
+                    note.needs.push(said);
                 }
             }
-            WitnessMsg::Answered(_) => {
+            WitnessMsg::Answered(said) => {
+                let words = match &said {
+                    Reply::Answered(Told::Cached(it) | Told::Fresh(it)) => Some(words(&it.found)),
+                    _ => None,
+                };
                 if let Some(note) = self.note(cx) {
-                    note.answers.push(None);
+                    note.answers.push(words);
+                    note.told.push(said);
                 }
             }
             WitnessMsg::Write(path) => self.write = Some(path),
@@ -442,6 +525,12 @@ impl Component for Witness {
             }
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            WitnessMsg::List { strokes } => _ = self.list.insert((), Listing { strokes }, cx),
+            WitnessMsg::Outdate(path) => cx.outdate(Lane::Highlight, Touch::File(path)),
+            WitnessMsg::Keep => {
+                let work = Query::new(Lane::Reads, |_| ()).keep();
+                cx.query(work.at(Slot::new("хранит")), |_| WitnessMsg::Nothing);
+            }
             WitnessMsg::Cancel => cx.cancel(ASKED),
             WitnessMsg::Window => {
                 self.note(cx);
@@ -503,7 +592,8 @@ impl Component for Witness {
                 };
                 let id = sub.id();
                 let query = Query::to(sub, move |world, answer| {
-                    world.outline(id, std::path::Path::new("нет"), answer);
+                    let read = |_| ServerReply(Ok(Arc::new(Found::Info(None))));
+                    world.ask(id, "нет", serde_json::Value::Null, answer.reading(read));
                 })
                 .about(About::Project, "вопрос".into());
                 if cancel {
@@ -525,6 +615,11 @@ impl Component for Witness {
             Event::Parse(ParseEvent::Failed(error)) => {
                 if let Some(note) = self.note(cx) {
                     note.failures.push(error.clone());
+                }
+            }
+            Event::Texts(TextsEvent::Ran { did, .. }) => {
+                if let Some(note) = self.note(cx) {
+                    note.did.push(did.clone());
                 }
             }
             Event::Exec(ExecEvent::Acted(_)) => {
@@ -554,7 +649,7 @@ impl Component for Witness {
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        let (KeyRef::Text(path), Some(kind)) = (key, self.ask) else {
+        let (KeyRef::Text(path), Some(kind)) = (key, self.ask.clone()) else {
             return;
         };
         let Some(revision) = cx.see::<Text>(path).map(|text| text.revision()) else {
@@ -591,7 +686,7 @@ impl Component for Witness {
     /// Левая и правая половины области - разные цели.
     fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
         Some(Under {
-            menu: Some(Act::TextMenu),
+            menu: Some(Act::Menu),
             source: Source::Row(usize::from(at.x >= 750.0)),
             cursor: Cursor::Pointer,
             ..Under::default()

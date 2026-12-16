@@ -23,7 +23,7 @@ use crate::{
         work::{About, Answer, Lane, Query, Slot},
     },
     panes::view::Shown,
-    texts::view::{Decor, Journal, Text, TextView},
+    texts::view::{Decor, Journal, Text},
     world::{FileColors, ParseResult, Request, World},
 };
 use msg::{FileTint, ParseEvent, ParseMsg, Question};
@@ -97,12 +97,6 @@ fn slot(path: &Path) -> Slot {
     Slot::of("colors", path)
 }
 
-/// Язык, которым разбирается текст: язык файла, если текст не больше его порога.
-fn parsed_as(text: &TextView) -> Option<Language> {
-    text.language
-        .filter(|language| text.snapshot.len_bytes() <= language.limit())
-}
-
 /// Цвета файла на диске; `known` - прежние: файл тот же - они и есть.
 fn file_colors(
     world: &dyn World,
@@ -131,7 +125,7 @@ impl Parse {
     /// Текст сменился, появился или закрыт: известное едет за правками, разбор - заново.
     fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.see::<Text>(path);
-        let Some((text, language)) = text.and_then(|text| Some((text, parsed_as(text)?))) else {
+        let Some((text, language)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
             return self.forget(path, cx);
         };
         let revision = text.revision();

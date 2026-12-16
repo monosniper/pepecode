@@ -61,13 +61,13 @@
 +let own = seen.ids::<Decor>().filter(|(part, of)| of == path && *part == Part::Texts);
 
 # 3a.16 рама берёт ввод
-@ exec/input.rs
--let cover = |view: &AreaView| view.kind == AreaKind::Cover;
-+let cover = |_: &AreaView| false;
+@ layout/mod.rs
+-source: GRIPS[gaps.iter().position(on)?],
++source: GRIPS[gaps.iter().position(on).unwrap_or(0)],
 
 # 3a.17 рама под текстом
 @ exec/stack.rs
--AreaKind::Cover => 1,
+-AreaKind::Cover => COVER,
 -AreaKind::Pane => 0,
 +AreaKind::Cover => 0,
 +AreaKind::Pane => 1,
@@ -103,8 +103,8 @@
 
 # 3a.23 масштаб окна не входит в вид
 @ config/mod.rs
--ui: window as f32 * self.scale.ui,
-+ui: window.min(1.0) as f32 * self.scale.ui,
+-ui: window as f32 * self.settings.zoom,
++ui: window.min(1.0) as f32 * self.settings.zoom,
 
 # 3a.24 конец ряда переноса - место в нём, а не в следующем
 @ texts/view.rs
@@ -123,7 +123,7 @@
 
 # 3a.27 размер кода не входит в вид
 @ config/mod.rs
--code: settings.code_zoom(),
+-code: self.settings.code_zoom(),
 +code: 1.0,
 
 # 3a.28 подпись строки заходит на полосу прокрутки
@@ -144,9 +144,11 @@
 +if true {
 
 # 3a.31 правая панель - во всю ширину
-@ panes/view.rs
--[area(0, left), area(from, right)].map(|area| Some(Island::new(area, scale.ui, rows)))
-+[area(0, left), area(0, from + right)].map(|area| Some(Island::new(area, scale.ui, rows)))
+@ panes/mod.rs
+-left: column.left,
+-width: column.width,
++left: if side == 1 { editor.left } else { column.left },
++width: if side == 1 { editor.width } else { column.width },
 
 # 3a.32 кнопка заголовка нажимается мимо своего круга
 @ layout/title.rs

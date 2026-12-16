@@ -1,0 +1,174 @@
+//! Вкладки редактора: ряды и их прокрутка, пункты меню вкладки, виды копируемого пути.
+
+use std::path::Path;
+
+use pepe_ui::{
+    keys::Act,
+    paint,
+    text::{Text, t},
+};
+
+use super::commands::reveal;
+use crate::infra::util;
+
+/// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
+pub fn tab_row(scale: f32, sizes: &[f32], width: usize, shown: usize) -> (usize, Option<usize>) {
+    let placed = paint::tab_places(scale, sizes, width);
+    let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
+
+    (rows, placed.get(shown).map(|&(row, ..)| row))
+}
+
+/// Верхний видимый ряд вкладок после прокрутки на `shift` рядов, если рядов `rows`, а на экране
+/// их `page`: не дальше последнего ряда и так, чтобы ряд `show` был виден.
+pub fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<usize>) -> usize {
+    let mut top = top.saturating_add_signed(shift) as f64;
+    if let Some(row) = show.map(|row| row as f64) {
+        top += reveal(row, row + 1.0, top, page as f64);
+    }
+
+    (top as usize).min(rows - page)
+}
+
+/// Какие вкладки панели закрывает пункт меню вкладки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CloseAction {
+    This,
+    Others,
+    Right,
+    All,
+}
+
+impl CloseAction {
+    /// Закрывает ли пункт меню вкладки `index` вкладку `other`.
+    pub fn closes(self, index: usize, other: usize) -> bool {
+        match self {
+            Self::This => other == index,
+            Self::Others => other != index,
+            Self::Right => other > index,
+            Self::All => true,
+        }
+    }
+}
+
+/// Вид копируемого пути.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PathForm {
+    /// Абсолютный путь.
+    Full,
+    /// От корня проекта; вне проекта - абсолютный.
+    FromRoot,
+    /// Имя файла или папки.
+    Name,
+}
+
+impl PathForm {
+    /// Вид пути пункта копирования пути `act`.
+    pub fn of_act(act: Act) -> Option<Self> {
+        match act {
+            Act::PathCopy => Some(Self::Full),
+            Act::PathCopyFromRoot => Some(Self::FromRoot),
+            Act::PathCopyName => Some(Self::Name),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> (&'static str, Act) {
+        match self {
+            Self::Full => (t(Text::CopyPath), Act::PathCopy),
+            Self::FromRoot => (t(Text::CopyPathFromRoot), Act::PathCopyFromRoot),
+            Self::Name => (t(Text::CopyName), Act::PathCopyName),
+        }
+    }
+
+    pub fn of(self, path: &Path, root: &Path) -> String {
+        match self {
+            Self::Full => path.display().to_string(),
+            Self::FromRoot => util::relative(path, root).display().to_string(),
+            Self::Name => util::name(path),
+        }
+    }
+}
+
+/// Строка меню вкладки.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TabAction {
+    Close,
+    Others,
+    Right,
+    All,
+    /// Перенести в соседнюю панель редактора.
+    Carry,
+    /// Копировать путь файла вкладки.
+    Path(PathForm),
+}
+
+impl TabAction {
+    pub const ALL: [TabAction; 8] = [
+        Self::Close,
+        Self::Others,
+        Self::Right,
+        Self::All,
+        Self::Carry,
+        Self::Path(PathForm::Full),
+        Self::Path(PathForm::FromRoot),
+        Self::Path(PathForm::Name),
+    ];
+
+    /// Подпись и действие раскладки; `right` - вкладка в правой панели.
+    pub fn label(self, right: bool) -> (&'static str, Act) {
+        match self {
+            Self::Close => (t(Text::CloseItem), Act::TabsClose),
+            Self::Others => (t(Text::CloseOthers), Act::TabsCloseOthers),
+            Self::Right => (t(Text::CloseRight), Act::TabsCloseRight),
+            Self::All => (t(Text::CloseAll), Act::TabsClosePane),
+            Self::Carry if right => (t(Text::MoveToOtherPane), Act::TabsToLeftPane),
+            Self::Carry => (t(Text::MoveToOtherPane), Act::TabsToRightPane),
+            Self::Path(form) => form.label(),
+        }
+    }
+
+    /// Какие вкладки закрывает действие; не закрывает - `None`.
+    pub fn close(self) -> Option<CloseAction> {
+        match self {
+            Self::Close => Some(CloseAction::This),
+            Self::Others => Some(CloseAction::Others),
+            Self::Right => Some(CloseAction::Right),
+            Self::All => Some(CloseAction::All),
+            Self::Carry | Self::Path(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_menu_closes_the_right_tabs() {
+        let closed = |action: TabAction| -> Vec<usize> {
+            let close = action.close();
+            (0..4)
+                .filter(|&other| close.is_some_and(|close| close.closes(1, other)))
+                .collect()
+        };
+        assert_eq!(closed(TabAction::Close), [1]);
+        assert_eq!(closed(TabAction::Others), [0, 2, 3]);
+        assert_eq!(closed(TabAction::Right), [2, 3]);
+        assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
+        assert!(closed(TabAction::Carry).is_empty());
+    }
+
+    #[test]
+    fn tab_rows_scroll_within_their_count_and_keep_the_shown_row_visible() {
+        // Пять рядов, на экране три.
+        assert_eq!(tab_top(0, 1, 5, 3, None), 1);
+        assert_eq!(tab_top(1, 9, 5, 3, None), 2);
+        assert_eq!(tab_top(1, -9, 5, 3, None), 0);
+        assert_eq!(tab_top(0, 0, 5, 3, Some(4)), 2);
+        assert_eq!(tab_top(2, 0, 5, 3, Some(0)), 0);
+        assert_eq!(tab_top(1, 0, 5, 3, Some(2)), 1);
+        // Рядов стало меньше, чем было прокручено.
+        assert_eq!(tab_top(2, 0, 1, 1, None), 0);
+    }
+}

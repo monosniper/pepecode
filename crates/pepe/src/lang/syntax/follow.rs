@@ -4,7 +4,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 pub(crate) use pepe_lib::lang::syntax::follow::{
-    moved, moved_line, shift_colors, shift_contracts, shift_folds,
+    moved, moved_line, shift_colors, shift_contracts, shift_folds, shift_token,
 };
 
 use crate::editor::texts::msg::{Doc, Held, TextsState};

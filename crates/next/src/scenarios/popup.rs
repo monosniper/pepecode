@@ -124,7 +124,7 @@ fn ask_menu(h: &mut Harness, items: Vec<Item>) {
 
 /// Меню действий у текста, открытое клавишей или кнопкой `source`.
 fn acts(h: &mut Harness, acts: &[K], source: Source) {
-    let (act, area) = (Act::TextMenu, text_area(h.path("a.rs")));
+    let (act, area) = (Act::Menu, text_area(h.path("a.rs")));
     h.exec.send(PopupMsg::Menu {
         origin: Origin { act, source },
         at: area,

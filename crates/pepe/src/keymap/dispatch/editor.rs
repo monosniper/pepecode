@@ -10,11 +10,12 @@ use crate::{
     editor::texts::msg::{Exchange, On, ScrollAfter, TextsMsg},
     history::msg::HistoryMsg,
     lang::diag::msg::DiagMsg,
-    lang::hints::msg::{Call, HintsMsg},
+    lang::hints::msg::HintsMsg,
     lang::nav::msg::NavMsg,
     lsp::language_servers::Places,
     vcs::msg::VcsMsg,
 };
+use pepe_lib::lsp::Call;
 
 impl super::EditorRows for Keymap {
     fn editor(&self, press: &Press, layers: Layers, cx: &Cx, fx: &mut Fx<Keymap>) -> bool {

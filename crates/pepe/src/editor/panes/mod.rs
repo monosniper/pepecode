@@ -31,7 +31,8 @@ use crate::editor::texts::msg::TextsMsg;
 use crate::history::msg::HistoryMsg;
 use crate::layout::msg::LayoutMsg;
 use crate::text::{Phrase, Text, t};
-use msg::{Closing, Keys, PanesMsg, PanesResume, PathForm, Pick};
+use msg::{Closing, Keys, PanesMsg, PanesResume, Pick};
+use pepe_lib::editor::tabs::PathForm;
 use pepe_lib::session::places::entry;
 
 /// Вкладки и панели. Порядок, число и показанную меняют только методы владельца.

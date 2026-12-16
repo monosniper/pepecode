@@ -5,6 +5,8 @@ pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
+use lsp_types::{HoverContents, MarkedString};
+use pepe_core::Cursor;
 use pepe_ui::draw::{Display, Face, Look};
 
 use crate::{
@@ -12,16 +14,17 @@ use crate::{
         Action, Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply, Seen,
         Tracked, View, feeds,
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
-        work::{Answer, Slot},
+        work::Slot,
     },
     servers::{
         Servers,
-        msg::{Kind, Question},
+        msg::{Kind, Question, Told},
     },
     texts::{
         msg::TextsEvent,
-        view::{Text, Viewport, beneath},
+        view::{Beneath, Text, Viewport, beneath},
     },
+    world::Found,
 };
 use msg::{HintsMsg, Word};
 use view::{Hover, HoverView};
@@ -68,7 +71,7 @@ impl View<Area> for Tip {
 impl View<Place> for Tip {
     /// Под словом, пока оно видно. Прокрутка подсказку снимает: с текстом она не едет.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let Some((at, _)) = beneath(&self.view.path, self.view.at, seen) else {
+        let Some(Beneath::Seen(at, _)) = beneath(&self.view.path, self.view.at, seen) else {
             return PlaceView::default();
         };
         let look = seen.look();
@@ -76,6 +79,23 @@ impl View<Place> for Tip {
 
         Rect::new(at.x, at.y, width.into(), look.line() as f64).into()
     }
+}
+
+/// Текст подсказки: разметка, строка или строки подряд.
+fn told(found: &Found) -> Option<String> {
+    let part = |marked: &MarkedString| match marked {
+        MarkedString::String(text) => text.clone(),
+        MarkedString::LanguageString(code) => code.value.clone(),
+    };
+    let Found::Info(Some(hover)) = found else {
+        return None;
+    };
+
+    Some(match &hover.contents {
+        HoverContents::Markup(markup) => markup.value.clone(),
+        HoverContents::Scalar(marked) => part(marked),
+        HoverContents::Array(parts) => parts.iter().map(part).collect::<Vec<_>>().join("\n\n"),
+    })
 }
 
 impl Hints {
@@ -103,7 +123,10 @@ impl Hints {
         let question = Question {
             path: word.path.clone(),
             revision: word.revision,
-            kind: Kind::Hover((word.line, word.column)),
+            kind: Kind::Info(Cursor {
+                line: word.line,
+                column: word.column,
+            }),
         };
         cx.ask::<Servers>(question, ASKED, move |answer| {
             HintsMsg::Answered(word.clone(), answer)
@@ -126,13 +149,13 @@ impl Component for Hints {
     /// Ответ - только о слове, которое сейчас под указателем.
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
         let HintsMsg::Answered(word, answer) = msg;
-        let Reply::Answered(Answer::Cached(reply) | Answer::Fresh(reply)) = answer else {
+        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = answer else {
             return;
         };
         if self.word.as_ref() != Some(&word) {
             return;
         }
-        match reply.0 {
+        match told(&said.found) {
             Some(text) => {
                 let (path, at) = (word.path, (word.line, word.column));
                 let view = HoverView { path, at, text };

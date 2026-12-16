@@ -17,7 +17,6 @@ use crate::editor::board::{
     Board,
     msg::{BoardAnswer, BoardMsg},
 };
-use crate::editor::panes::msg::PathForm;
 use crate::editor::scroll::WheelInput;
 use crate::editor::texts::msg::{How, TextsMsg};
 use crate::files::file_ops::{
@@ -30,6 +29,7 @@ use crate::layout::msg::LayoutMsg;
 use crate::paint::{self, HeadSpot, Target, Zone};
 use crate::search::prompt::msg::PromptMsg;
 use crate::text::{Phrase, Text, t};
+use pepe_lib::editor::tabs::PathForm;
 use pepe_lib::files::file_moves::drop_dir;
 use pepe_lib::keymap::Gesture;
 

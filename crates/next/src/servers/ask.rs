@@ -1,0 +1,300 @@
+//! Вопросы серверу языка: параметры по протоколу, о чём ответ и как он читается.
+
+use std::sync::Arc;
+
+use lsp_types::{
+    CompletionContext, CompletionParams, CompletionTriggerKind, DocumentSymbolParams,
+    GotoDefinitionParams, HoverParams, InlayHintParams, PartialResultParams, Position, Range,
+    ReferenceContext, ReferenceParams, SemanticTokensParams, SemanticTokensResult,
+    SignatureHelpParams, TextDocumentIdentifier, TextDocumentPositionParams,
+    TypeHierarchyPrepareParams, TypeHierarchySubtypesParams, TypeHierarchySupertypesParams,
+    WorkDoneProgressParams,
+    request::{
+        CodeActionRequest, CodeActionResolveRequest, Completion, DocumentSymbolRequest,
+        GotoDefinition, GotoImplementation, HoverRequest, InlayHintRequest, References, Request,
+        SemanticTokensFullRequest, SignatureHelpRequest, TypeHierarchyPrepare,
+        TypeHierarchySubtypes, TypeHierarchySupertypes,
+    },
+};
+use pepe_core::{Cursor, Snapshot};
+use pepe_lib::{
+    lang::{semantic_tokens::decode, syntax::Class},
+    lsp::{self, Call, Places, abilities::ServerCapabilities, problems::fixes},
+};
+use serde_json::Value;
+
+use super::msg::{Kind, Step, Why};
+use crate::{
+    exec::{
+        view::Sign,
+        work::{About, Query, Sub},
+    },
+    world::{Found, Inlays, ServerReply},
+};
+
+impl Kind {
+    /// Ответит только сервер, который прочёл проект: полсписка и "ничего нет" хуже отказа.
+    pub(super) fn scans(&self) -> bool {
+        matches!(
+            self,
+            Kind::Places(..) | Kind::Target(_) | Kind::Info(_) | Kind::Types(_)
+        )
+    }
+
+    /// Почему сервер с возможностями `it` на такое не ответит.
+    pub(super) fn refusal(&self, it: &ServerCapabilities) -> Option<Why> {
+        let unable = match self {
+            Kind::Fixes(..) | Kind::Resolve(_) => !it.actions,
+            Kind::Inlays(_) => !it.inlays,
+            Kind::Types(_) => !it.hierarchy,
+            Kind::Signature(call, _) => match (&it.signature, call) {
+                (Some(signs), Call::Typed(sign)) if !signs.contains(sign) => {
+                    return Some(Why::NotTrigger);
+                }
+                (signs, _) => signs.is_none(),
+            },
+            Kind::Places(..) | Kind::Target(_) | Kind::Info(_) | Kind::Complete(_) => false,
+        };
+
+        unable.then_some(Why::Unable)
+    }
+}
+
+/// Вопрос `R` серверу подписки `sub`; `about` - от чего зависит ответ, `None` - он не помнится.
+fn request<R: Request>(
+    sub: &Sub,
+    params: &R::Params,
+    about: Option<About>,
+    read: impl FnOnce(Value) -> Found + Send + 'static,
+) -> Query<ServerReply> {
+    let server = sub.id();
+    let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
+    let question = format!("{} {params}", R::METHOD);
+    let query = Query::to(sub, move |world, answer| {
+        let answer = answer.reading(|said: Result<Value, String>| {
+            ServerReply(said.map(|result| Arc::new(read(result))))
+        });
+        world.ask(server, R::METHOD, params, answer);
+    });
+
+    match about {
+        Some(about) => query.about(about, question),
+        None => query,
+    }
+}
+
+fn document(text: &Snapshot) -> TextDocumentIdentifier {
+    TextDocumentIdentifier::new(lsp::uri(text.path()))
+}
+
+/// Место текста в единицах UTF-16.
+fn place(text: &Snapshot, at: Cursor) -> TextDocumentPositionParams {
+    let line = match at.line < text.line_count() {
+        true => text.line(at.line),
+        false => String::new(),
+    };
+    let units: usize = line.chars().take(at.column).map(char::len_utf16).sum();
+
+    TextDocumentPositionParams::new(document(text), Position::new(at.line as u32, units as u32))
+}
+
+fn work() -> WorkDoneProgressParams {
+    WorkDoneProgressParams::default()
+}
+
+fn partial() -> PartialResultParams {
+    PartialResultParams::default()
+}
+
+/// Строение файла `file`.
+pub(super) fn symbols(sub: &Sub, file: &std::path::Path) -> Query<ServerReply> {
+    let params = DocumentSymbolParams {
+        text_document: TextDocumentIdentifier::new(lsp::uri(file)),
+        work_done_progress_params: work(),
+        partial_result_params: partial(),
+    };
+    let about = Some(About::File(file.to_owned()));
+
+    request::<DocumentSymbolRequest>(sub, &params, about, |result| {
+        let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
+
+        Found::Symbols(symbols.map(Arc::new))
+    })
+}
+
+/// Токены текста `text`; `legend` - цвета их видов.
+pub(super) fn tokens(
+    sub: &Sub,
+    text: &Snapshot,
+    legend: Arc<[Option<Class>]>,
+) -> Query<ServerReply> {
+    let params = SemanticTokensParams {
+        work_done_progress_params: work(),
+        partial_result_params: partial(),
+        text_document: document(text),
+    };
+    let about = Some(About::File(text.path().to_owned()));
+
+    request::<SemanticTokensFullRequest>(sub, &params, about, move |result| {
+        let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
+            Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+            Some(SemanticTokensResult::Partial(part)) => part.data,
+            None => Vec::new(),
+        };
+
+        Found::Tokens(decode(&data, &legend).into())
+    })
+}
+
+fn places(sub: &Sub, (method, at): (Places, TextDocumentPositionParams)) -> Query<ServerReply> {
+    let about = Some(About::Project);
+    let read = move |result| Found::Places(lsp::locations(lsp::places(method, result)));
+    let goto = |at| GotoDefinitionParams {
+        text_document_position_params: at,
+        work_done_progress_params: work(),
+        partial_result_params: partial(),
+    };
+
+    match method {
+        Places::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
+        Places::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
+        Places::References => {
+            let params = ReferenceParams {
+                text_document_position: at,
+                work_done_progress_params: work(),
+                partial_result_params: partial(),
+                // Само определение в использования не входит.
+                context: ReferenceContext {
+                    include_declaration: false,
+                },
+            };
+
+            request::<References>(sub, &params, about, read)
+        }
+    }
+}
+
+fn types(sub: &Sub, step: Step) -> Query<ServerReply> {
+    let about = Some(About::Project);
+    match step {
+        Step::Outline(file) => symbols(sub, &file),
+        Step::Prepare(file, at) => {
+            let params = TypeHierarchyPrepareParams {
+                text_document_position_params: TextDocumentPositionParams::new(
+                    TextDocumentIdentifier::new(lsp::uri(&file)),
+                    Position::new(at.line as u32, at.column as u32),
+                ),
+                work_done_progress_params: work(),
+            };
+
+            request::<TypeHierarchyPrepare>(sub, &params, about, |result| {
+                let items = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
+
+                Found::Types(items.unwrap_or_default())
+            })
+        }
+        Step::Supers(item) => {
+            let params = TypeHierarchySupertypesParams {
+                item: *item,
+                work_done_progress_params: work(),
+                partial_result_params: partial(),
+            };
+
+            request::<TypeHierarchySupertypes>(sub, &params, about, |result| {
+                let items = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
+
+                Found::Types(items.unwrap_or_default())
+            })
+        }
+        Step::Subs(item) => {
+            let params = TypeHierarchySubtypesParams {
+                item: *item,
+                work_done_progress_params: work(),
+                partial_result_params: partial(),
+            };
+
+            request::<TypeHierarchySubtypes>(sub, &params, about, |result| {
+                let items = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
+
+                Found::Types(items.unwrap_or_default())
+            })
+        }
+    }
+}
+
+/// Вопрос `kind` о тексте `text`. Набор и исправления спрашивают при правке текста: их ответы не
+/// помнятся.
+pub(super) fn query(sub: &Sub, text: &Snapshot, kind: Kind) -> Query<ServerReply> {
+    match kind {
+        Kind::Places(method, at) => places(sub, (method, place(text, at))).sign(Sign::Defining),
+        Kind::Target(at) => places(sub, (Places::Definition, place(text, at))),
+        Kind::Info(at) => {
+            let params = HoverParams {
+                text_document_position_params: place(text, at),
+                work_done_progress_params: work(),
+            };
+
+            request::<HoverRequest>(sub, &params, Some(About::Project), |result| {
+                Found::Info(lsp::parse::<HoverRequest>(result).flatten())
+            })
+        }
+        Kind::Complete(at) => {
+            let params = CompletionParams {
+                text_document_position: place(text, at),
+                work_done_progress_params: work(),
+                partial_result_params: partial(),
+                context: Some(CompletionContext {
+                    trigger_kind: CompletionTriggerKind::INVOKED,
+                    trigger_character: None,
+                }),
+            };
+
+            request::<Completion>(sub, &params, None, |result| {
+                Found::Completed(lsp::parse::<Completion>(result).flatten())
+            })
+        }
+        Kind::Signature(call, at) => {
+            let params = SignatureHelpParams {
+                context: Some(call.context()),
+                text_document_position_params: place(text, at),
+                work_done_progress_params: work(),
+            };
+
+            request::<SignatureHelpRequest>(sub, &params, None, |result| {
+                Found::Signature(lsp::parse::<SignatureHelpRequest>(result).flatten())
+            })
+        }
+        Kind::Fixes(problems, at) => {
+            let params = fixes(place(text, at), &problems);
+
+            request::<CodeActionRequest>(sub, &params, None, |result| {
+                let actions = lsp::parse::<CodeActionRequest>(result).flatten();
+
+                Found::Fixes(actions.unwrap_or_default())
+            })
+        }
+        Kind::Resolve(action) => {
+            request::<CodeActionResolveRequest>(sub, &action, None, |result| {
+                let action = lsp::parse::<CodeActionResolveRequest>(result);
+
+                Found::Resolved(action.map(Box::new))
+            })
+        }
+        Kind::Inlays(lines) => {
+            let edge = |line: usize| Position::new(line as u32, 0);
+            let params = InlayHintParams {
+                work_done_progress_params: work(),
+                text_document: document(text),
+                range: Range::new(edge(lines.start), edge(lines.end)),
+            };
+            let about = Some(About::File(text.path().to_owned()));
+
+            request::<InlayHintRequest>(sub, &params, about, |result| {
+                let hints = lsp::parse::<InlayHintRequest>(result).flatten();
+
+                Found::Inlays(Inlays(hints.unwrap_or_default()))
+            })
+        }
+        Kind::Types(step) => types(sub, step),
+    }
+}

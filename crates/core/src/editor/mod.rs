@@ -65,6 +65,8 @@ pub enum Command {
     Retarget(PathBuf),
     /// Текст пишется на диск в другой кодировке: пока она не записана, в файле правки.
     Encode(Encoding),
+    /// То же, но текст остаётся тем же: номер его прежний.
+    Recode(Encoding),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
     /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо. При
@@ -409,10 +411,9 @@ impl Editor {
 
                 return true;
             }
+            Command::Recode(encoding) => return self.recode(encoding),
             Command::Encode(encoding) => {
-                if !self.buffer.supported
-                    || std::mem::replace(&mut self.buffer.encoding, encoding) == encoding
-                {
+                if !self.recode(encoding) {
                     return false;
                 }
                 // Новый номер текста: пустая правка в начале, держатели копий не теряют правок.
@@ -540,6 +541,11 @@ impl Editor {
         changed
     }
 
+    /// Кодировка записи - `encoding`; `false` - она та же или файл не текст.
+    fn recode(&mut self, encoding: Encoding) -> bool {
+        self.buffer.supported && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding
+    }
+
     /// Каждый курсор стремится к своей ячейке в ряду на экране.
     fn refresh_goal_columns(&mut self) {
         self.goal = self.row_column(self.cursor);
@@ -549,25 +555,6 @@ impl Editor {
         for (caret, goal) in self.others.iter_mut().zip(goals) {
             caret.goal = goal;
         }
-    }
-
-    fn scroll(&mut self, lines: f64) -> bool {
-        if !lines.is_finite() {
-            return false;
-        }
-        let last = self.rows() - 1;
-        let top = (self.top + lines).max(0.0).min(last as f64);
-
-        std::mem::replace(&mut self.top, top) != top
-    }
-
-    fn shift(&mut self, columns: f64) -> bool {
-        if !columns.is_finite() || self.wraps.width > 0 {
-            return false;
-        }
-        let left = (self.left + columns).max(0.0);
-
-        std::mem::replace(&mut self.left, left) != left
     }
 
     /// Курсор без выделения на символ с номером `index`.

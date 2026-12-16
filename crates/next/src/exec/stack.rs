@@ -85,7 +85,7 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
         AreaKind::Tip => 5,
         AreaKind::Overlay { .. } if menu => 3,
         AreaKind::Overlay { .. } => 4,
-        AreaKind::Line => 2,
+        AreaKind::Line { .. } => 2,
         AreaKind::Cover => COVER,
         AreaKind::Pane => 0,
     }
@@ -123,7 +123,7 @@ impl StackState {
         let line = |area: &AreaRef| {
             let view = seen.see::<Area>(area);
 
-            view.is_some_and(|view| view.kind == AreaKind::Line)
+            view.is_some_and(|view| matches!(view.kind, AreaKind::Line { .. }))
         };
         let live: Vec<&AreaRef> = seen
             .ids::<Area>()

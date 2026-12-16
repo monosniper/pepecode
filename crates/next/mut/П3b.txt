@@ -114,8 +114,11 @@
 
 # b.21 страница встаёт сразу
 @ texts/mod.rs
--                    Act::PageDown => Follow::Page(page),
-+                    Act::PageDown => Follow::Reveal,
+-K::CaretPageDown => turn(page, false),
++K::CaretPageDown => {
++let motion = Motion::Lines(page as isize);
++Some((Command::Move { motion, select: false }, Follow::Reveal))
++}
 
 # b.22 колесо вбок не листает
 @ texts/open.rs
@@ -150,14 +153,14 @@
 
 # b.28 перенос по новой ширине прыгает к курсору
 @ texts/open.rs
--        if std::mem::take(&mut self.unseen) {
-+        self.unseen = false;
-+        if room.page > 0.0 {
+-if let Some(follow) = self.unseen.take() {
++let follow = self.unseen.take().unwrap_or(Follow::Reveal);
++{
 
 # b.29 курсор текста, открытого без места, не показан
 @ texts/open.rs
--            (Follow::Reveal, None) => self.unseen = true,
-+            (Follow::Reveal, None) => {}
+-(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
++(Follow::Reveal | Follow::Land { .. }, None) => {}
 
 # b.30 полоса не гаснет
 @ widget/scroll.rs
@@ -192,8 +195,8 @@
 
 # b.36 полоса гаснет в руке
 @ widget/scroll.rs
--        bar_alpha(hovered || self.grip.is_some(), idle)
-+        bar_alpha(hovered, idle)
+-self.hovered || self.grip.is_some()
++self.hovered
 
 # b.37 меню у текста не едет вбок
 @ texts/view.rs
