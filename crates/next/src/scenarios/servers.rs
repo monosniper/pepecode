@@ -150,7 +150,9 @@ fn every_refusal_tells_why() {
             Kind::Fixes(Vec::new(), at(0, 0)),
             Kind::Types(Step::Outline(h.path("b.rs"))),
         ] {
+            let before = told(h).len();
             ask(h, "a.rs", kind.clone());
+            assert_eq!(told(h).len(), before + 1, "{kind:?}");
             assert_eq!(refused(h), Some(Why::Unable), "{kind:?}");
         }
         let path = h.path("a.rs");
@@ -429,7 +431,9 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert_eq!(activity(h), Some((Sign::Indexing, Some(10))));
         assert!(!served(h, Language::Rust).unwrap().scanned);
         for kind in [Kind::Info(at(0, 0)), Kind::Target(at(0, 0))] {
+            let before = told(h).len();
             ask(h, "a.rs", kind);
+            assert_eq!(told(h).len(), before + 1);
             assert_eq!(refused(h), Some(Why::NotReady));
         }
         ask(h, "a.rs", Kind::Complete(at(0, 0)));

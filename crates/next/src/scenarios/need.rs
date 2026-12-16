@@ -157,8 +157,12 @@ fn present_program_is_told_at_once_and_the_absent_one_asked_about() {
         );
         assert_eq!(needs(h).len(), 1);
         h.key("Enter");
-        h.settle();
+        let done = h.start();
+        h.finish(done);
         assert_eq!(needs(h), [PRESENT, INSTALLED]);
+        ask(h, programs(&["ffprobe"], Purpose::Video));
+        assert_eq!((needs(h).last(), h.title()), (Some(&PRESENT), None));
+        h.settle();
         // До новой проверки поставленное считается найденным, и она идёт.
         assert_eq!(h.surveys(), 3);
         ask(h, programs(&["ffprobe"], Purpose::Video));
