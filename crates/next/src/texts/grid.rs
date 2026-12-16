@@ -155,6 +155,15 @@ impl<'a> Sheet<'a> {
         (row, x)
     }
 
+    /// Ряд на высоте `down` от верха области; ниже текста рядов нет.
+    pub(super) fn row_under(&self, down: f64) -> Option<Row> {
+        let (first, hidden) = self.origin();
+        let row = first + (down.max(0.0) as usize + hidden) / self.grid.line;
+        let (line, piece) = (row < self.editor.rows()).then(|| self.piece(row))?;
+
+        Some(self.row(line, piece, (first, hidden)))
+    }
+
     /// Подсказка окна `row` под местом `x`: символ, перед которым она стоит.
     fn inlay(&self, row: &Row, x: f32) -> Option<usize> {
         let inlays = within(self.editor, row.line, row.from, row.to);
@@ -189,6 +198,17 @@ impl<'a> Sheet<'a> {
         };
 
         Cursor { line, column }
+    }
+
+    /// Символ под точкой для выбора слова: подсказка в коде и место за концом ряда - как у курсора.
+    pub(super) fn letter(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.under(at, place);
+        let past = row.laid.stops().last().is_none_or(|&end| x >= end);
+
+        match past || self.inlay(&row, x).is_some() {
+            true => self.boundary(at, place),
+            false => self.sign(at, place),
+        }
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.

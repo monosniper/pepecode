@@ -5,11 +5,12 @@ use std::path::PathBuf;
 
 use pepe_core::Snapshot;
 
-pub(crate) use crate::config::view::Style;
+pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
+    config::msg::ConfigMsg,
     exec::{
         Msg, Seen,
-        input::{Act, Source},
+        input::{Act, K, Source},
         view::{AreaRef, Origin, StandingId},
     },
     guard::msg::GuardMsg,
@@ -80,8 +81,13 @@ macro_rules! families {
             Place: place = crate::exec::view::Place;
             Wants: wants = crate::exec::view::Wants;
             Standing: standing = crate::exec::view::Standing;
+            Hot: hot = crate::exec::view::Hot;
+            Tip: tip = crate::exec::view::Tip;
+            Held: held = crate::exec::view::Held;
+            Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            Split: split = crate::layout::view::Split;
             Favicon: favicon = crate::layout::view::Favicon;
             Tools: tools = crate::config::view::Tools;
             Languages: languages = crate::config::view::Languages;
@@ -97,6 +103,7 @@ macro_rules! families {
             Hover: hover = crate::hints::view::Hover;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
+            Listed: listed = crate::popup::view::Listed;
             Working: working = crate::exec::view::Working;
             Activity: activity = crate::exec::view::Activity;
             Quitting: quitting = crate::guard::view::Quitting;
@@ -117,6 +124,8 @@ pub(crate) use families;
 pub enum AreaId {
     Root,
     Frame,
+    /// Края окна, за которые меняют его размер.
+    Rim,
     /// Рама вокруг островов.
     Edges,
     Editor,
@@ -129,6 +138,10 @@ pub enum AreaId {
     /// Окошко стоящего вопроса.
     Standing(StandingId),
     Tip,
+    /// Подсказка места под указателем.
+    Label,
+    /// Файл открывается: клавиши правки ждут.
+    Opening,
     /// Строка статуса.
     Status,
 }
@@ -183,24 +196,123 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
     texts.filter(|text| text.dirty).map(|text| &text.snapshot)
 }
 
-/// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло.
+/// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
+pub(crate) const LATER: &[(u8, &[K])] = &[
+    (
+        8,
+        &[
+            K::PanelFiles,
+            K::TreeNewFile,
+            K::TreeNewFolder,
+            K::TreeRename,
+            K::TreeDelete,
+            K::TreeCollapse,
+            K::TreeExpand,
+            K::ListExtendUp,
+            K::ListExtendDown,
+        ],
+    ),
+    (10, &[K::CompletionInsert]),
+    (11, &[K::EditCopy, K::EditCut, K::EditPaste, K::ViewWrap]),
+    (
+        12,
+        &[
+            K::TabsPrev,
+            K::TabsClosePane,
+            K::TabsCloseOthers,
+            K::TabsCloseRight,
+            K::TabsToLeftPane,
+            K::TabsToRightPane,
+            K::PathCopy,
+            K::PathCopyFromRoot,
+            K::PathCopyName,
+            K::NavBack,
+            K::NavForward,
+        ],
+    ),
+    (
+        14,
+        &[
+            K::FindProject,
+            K::ReplaceProject,
+            K::ReplaceInFile,
+            K::FindCase,
+            K::FindWord,
+            K::FindRegex,
+            K::FindSelectFound,
+        ],
+    ),
+    (
+        16,
+        &[
+            K::CodeSignature,
+            K::SignaturePrev,
+            K::SignatureNext,
+            K::DocsRaw,
+            K::DocsRendered,
+        ],
+    ),
+    (
+        17,
+        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
+    ),
+    (
+        18,
+        &[
+            K::CodeNextChange,
+            K::CodePrevChange,
+            K::GitBranches,
+            K::GitCheckout,
+            K::GitReview,
+            K::GitBlame,
+        ],
+    ),
+    (
+        19,
+        &[
+            K::ViewZoomIn,
+            K::ViewZoomOut,
+            K::ViewZoomToggle,
+            K::ArchiveUnpack,
+        ],
+    ),
+    (20, &[K::ViewPreview]),
+    (21, &[K::SettingsOpen, K::SettingsConnections]),
+    (23, &[K::ProjectOpen]),
+];
+
+/// Места, чьё нажатие ждёт своей задачи: её номер.
+pub(crate) fn later_place(source: Source) -> Option<u8> {
+    match source {
+        Source::Encoding => Some(13),
+        Source::Sign(_) => Some(17),
+        _ => None,
+    }
+}
+
+/// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
+/// действий, которые берут только области, и у ждущих в `LATER`.
 pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
     let origin = Origin { act, source };
     let menu = |origin| PopupMsg::menu(origin, at);
+    let key = match act {
+        Act::Quit => return Some(GuardMsg::Quit.into()),
+        Act::MainMenu | Act::TextMenu => return Some(menu(origin).into()),
+        Act::Key(key) => key,
+    };
 
-    Some(match act {
-        Act::Quit => GuardMsg::Quit.into(),
-        Act::CloseTab => PanesMsg::CloseShown.into(),
-        Act::Cancel => SearchMsg::Cancel.into(),
-        Act::FindNext => SearchMsg::Step { back: false }.into(),
-        Act::FindPrev => SearchMsg::Step { back: true }.into(),
-        Act::Find => SearchMsg::Find(origin).into(),
-        Act::OpenFile => SearchMsg::File(origin).into(),
-        Act::PanelLeft => PanesMsg::Side { right: false }.into(),
-        Act::PanelRight => PanesMsg::Side { right: true }.into(),
-        Act::NextTab => PanesMsg::Next.into(),
-        Act::MainMenu => menu(origin).into(),
-        Act::TextMenu => menu(origin).into(),
+    Some(match key {
+        K::FileSave => PanesMsg::SaveShown.into(),
+        K::TabsClose => PanesMsg::CloseShown.into(),
+        K::CommonCancel => SearchMsg::Cancel.into(),
+        K::FindNext => SearchMsg::Step { back: false }.into(),
+        K::FindPrev => SearchMsg::Step { back: true }.into(),
+        K::FindInFile => SearchMsg::Find(origin).into(),
+        K::FindFile => SearchMsg::File(origin).into(),
+        K::PaneLeft => PanesMsg::Side { right: false }.into(),
+        K::PaneRight => PanesMsg::Side { right: true }.into(),
+        K::TabsNext => PanesMsg::Next.into(),
+        K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         _ => return None,
     })
 }

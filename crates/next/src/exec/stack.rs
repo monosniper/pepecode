@@ -41,10 +41,17 @@ pub(super) fn path(seen: &Seen, area: &AreaRef) -> Vec<AreaRef> {
 }
 
 /// Что рисуется в `now` снизу вверх: каждая видимая область в каждом её месте; место, которое
-/// не поверх, - сразу над давшей его областью.
+/// не поверх, - сразу над давшей его областью. Рамка окна нажимается поверх всего, а рисуется под
+/// строками ввода и окошками: те её накрывают и затемняют.
 pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaRef, Rect)> {
     let mut layers = Vec::new();
-    for area in stack.order.iter().rev() {
+    let drawn = |area: &&AreaRef| match level(seen, area) {
+        FRAME => COVER,
+        level => level,
+    };
+    let mut order: Vec<_> = stack.order.iter().rev().collect();
+    order.sort_by_key(drawn);
+    for area in order {
         let Some((_, place)) = seen.place(area) else {
             continue;
         };
@@ -64,6 +71,9 @@ pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaR
     layers
 }
 
+const COVER: usize = 1;
+const FRAME: usize = 6;
+
 /// Уровень области в порядке поверх.
 fn level(seen: &Seen, area: &AreaRef) -> usize {
     let Some(view) = seen.see::<Area>(area) else {
@@ -71,12 +81,12 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
     };
     let menu = view.keys.is_some_and(|keys| keys.context == Context::Menu);
     match view.kind {
-        AreaKind::Frame => 6,
+        AreaKind::Frame => FRAME,
         AreaKind::Tip => 5,
         AreaKind::Overlay { .. } if menu => 3,
         AreaKind::Overlay { .. } => 4,
         AreaKind::Line => 2,
-        AreaKind::Cover => 1,
+        AreaKind::Cover => COVER,
         AreaKind::Pane => 0,
     }
 }

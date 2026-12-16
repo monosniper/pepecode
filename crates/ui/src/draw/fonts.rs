@@ -36,6 +36,11 @@ impl Line {
         self.laid.width
     }
 
+    /// От верха строки до базовой линии.
+    pub fn baseline(&self) -> f32 {
+        self.laid.baseline
+    }
+
     /// Левый край каждого символа и правый край последнего.
     pub fn stops(&self) -> &[f32] {
         &self.laid.stops
@@ -172,6 +177,29 @@ impl Fonts {
         short(fits)
     }
 
+    /// Строка `text`, укороченная с начала многоточием до ширины `room`: у пути важен конец.
+    pub fn fit_start(&self, face: Face, text: &str, room: f32, scale: Scale) -> Arc<Line> {
+        let whole = self.lay(face, text, scale);
+        if whole.width() <= room {
+            return whole;
+        }
+        let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
+        let short = |from: usize| {
+            let rest = starts.get(from).map_or("", |&at| &text[at..]);
+            self.lay(face, &format!("…{rest}"), scale)
+        };
+        let (mut over, mut fits) = (0, starts.len());
+        while fits - over > 1 {
+            let middle = (fits + over) / 2;
+            match short(middle).width() <= room {
+                true => fits = middle,
+                false => over = middle,
+            }
+        }
+
+        short(fits)
+    }
+
     /// Ширина символа кода.
     pub fn cell(&self, scale: Scale) -> f32 {
         self.width(Face::Code, "0", scale)
@@ -224,5 +252,12 @@ mod tests {
         let short = fit(whole.width() / 2.0);
         assert!(short.text().ends_with('…') && short.width() <= whole.width() / 2.0);
         assert!(short.text().chars().count() > 4);
+        let tail = |room| fonts.fit_start(Face::Body, "src/длинный/путь.rs", room, Scale::USUAL);
+        let whole = tail(1000.0);
+        assert_eq!(whole.text(), "src/длинный/путь.rs");
+        let short = tail(whole.width() / 2.0);
+        assert!(short.text().starts_with('…') && short.text().ends_with("путь.rs"));
+        assert!(short.width() <= whole.width() / 2.0);
+        assert_eq!(tail(0.0).text(), "…");
     }
 }

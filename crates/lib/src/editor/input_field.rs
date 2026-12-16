@@ -5,11 +5,11 @@ use pepe_core::is_word;
 
 use pepe_ui::keys::{Act, Mods};
 
-use pepe_lib::search::fuzzy::byte;
+use crate::search::fuzzy::byte;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum CursorMove {
+pub enum CursorMove {
     Left,
     Right,
     WordLeft,
@@ -20,7 +20,7 @@ pub(crate) enum CursorMove {
 
 /// Что клавиша сделала с полем.
 #[derive(Debug, PartialEq)]
-pub(crate) enum KeyOutcome {
+pub enum KeyOutcome {
     /// Клавиша не поля.
     Passed,
     /// Сдвинулись курсор или выделение.
@@ -35,10 +35,10 @@ pub(crate) enum KeyOutcome {
 
 /// Поле ввода: текст, курсор и другой конец выделения. Позиции - номера символов.
 #[derive(Debug)]
-pub(crate) struct Field {
-    pub(crate) text: String,
-    pub(crate) caret: usize,
-    pub(crate) anchor: Option<usize>,
+pub struct Field {
+    pub text: String,
+    pub caret: usize,
+    pub anchor: Option<usize>,
     undo: Vec<FieldSnapshot>,
     redo: Vec<FieldSnapshot>,
     /// Серия правок, к которой присоединяется следующая такая же: её вид и курсор после неё.
@@ -63,7 +63,7 @@ enum Run {
 
 impl Field {
     /// Поле с текстом `text`; курсор - в конце.
-    pub(crate) fn new(text: String) -> Self {
+    pub fn new(text: String) -> Self {
         let caret = text.chars().count();
 
         Self {
@@ -77,8 +77,8 @@ impl Field {
     }
 
     /// Поле для отрисовки.
-    pub(crate) fn input(&self) -> crate::paint::Input<'_> {
-        crate::paint::Input {
+    pub fn input(&self) -> pepe_ui::paint::Input<'_> {
+        pepe_ui::paint::Input {
             text: &self.text,
             caret: Some(self.caret),
             selection: self.selection(),
@@ -86,7 +86,7 @@ impl Field {
     }
 
     /// Заменяет текст целиком; курсор - в конце.
-    pub(crate) fn set(&mut self, text: String) {
+    pub fn set(&mut self, text: String) {
         self.edit(None, |field| {
             field.caret = text.chars().count();
             (field.text, field.anchor) = (text, None);
@@ -94,31 +94,31 @@ impl Field {
     }
 
     /// Выделение: начало и конец по порядку; `None` - ничего не выделено.
-    pub(crate) fn selection(&self) -> Option<(usize, usize)> {
+    pub fn selection(&self) -> Option<(usize, usize)> {
         let anchor = self.anchor.filter(|&anchor| anchor != self.caret)?;
 
         Some((anchor.min(self.caret), anchor.max(self.caret)))
     }
 
-    pub(crate) fn selected_text(&self) -> Option<String> {
+    pub fn selected_text(&self) -> Option<String> {
         let (from, to) = self.selection()?;
 
         Some(self.text.chars().skip(from).take(to - from).collect())
     }
 
     /// Вставляет текст вместо выделения; курсор - после вставленного.
-    pub(crate) fn insert(&mut self, text: &str) {
+    pub fn insert(&mut self, text: &str) {
         self.edit(None, |field| field.put(text));
     }
 
     /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
-    pub(crate) fn erase(&mut self, back: bool, word: bool) {
+    pub fn erase(&mut self, back: bool, word: bool) {
         self.edit(None, |field| field.delete_chars(back, word));
     }
 
     /// Ctrl+Z (`back`), Ctrl+Shift+Z и Ctrl+Y: текст, курсор и выделение - как до отменённой
     /// правки или после возвращённой. `false` - отменять или возвращать нечего.
-    pub(crate) fn undo_or_redo(&mut self, back: bool) -> bool {
+    pub fn undo_or_redo(&mut self, back: bool) -> bool {
         let Some(shot) = (if back { &mut self.undo } else { &mut self.redo }).pop() else {
             return false;
         };
@@ -180,7 +180,7 @@ impl Field {
 
     /// Двигает курсор; с `select` выделение тянется за ним, без - снимается (а шаг влево или
     /// вправо при выделении встаёт на его край).
-    pub(crate) fn go(&mut self, step: CursorMove, select: bool) {
+    pub fn go(&mut self, step: CursorMove, select: bool) {
         if !select && let Some((from, to)) = self.selection() {
             self.anchor = None;
             match step {
@@ -205,7 +205,7 @@ impl Field {
     }
 
     /// Ставит курсор на символ `at`; с `select` - выделение от прежнего места.
-    pub(crate) fn place(&mut self, at: usize, select: bool) {
+    pub fn place(&mut self, at: usize, select: bool) {
         if select {
             self.anchor.get_or_insert(self.caret);
         } else {
@@ -216,7 +216,7 @@ impl Field {
 
     /// Нажатие мыши на символ `at`, `count`-е подряд: первое ставит курсор (с `extend` -
     /// выделение от прежнего места), второе выделяет слово, третье - всё.
-    pub(crate) fn press(&mut self, at: usize, count: usize, extend: bool) {
+    pub fn press(&mut self, at: usize, count: usize, extend: bool) {
         match count {
             0 | 1 => self.place(at, extend),
             2 => self.select_word(at),
@@ -226,7 +226,7 @@ impl Field {
 
     /// Берёт ли поле действие `act` с набранным `text` при зажатых `mods`: курсор, стирание,
     /// выделить всё, отмена и возврат, буфер обмена, ввод текста без Ctrl, Alt и Super.
-    pub(crate) fn takes(act: Option<Act>, text: Option<&str>, mods: Mods) -> bool {
+    pub fn takes(act: Option<Act>, text: Option<&str>, mods: Mods) -> bool {
         let typed = || {
             let plain = !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
             plain && text.is_some_and(|text| !text.chars().any(char::is_control))
@@ -265,7 +265,7 @@ impl Field {
     /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
     /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
     /// вырезание и вставку решает владелец буфера обмена. Что не берёт `takes` - `Passed`.
-    pub(crate) fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> KeyOutcome {
+    pub fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> KeyOutcome {
         if !Self::takes(act, text, mods) {
             return KeyOutcome::Passed;
         }
@@ -318,12 +318,12 @@ impl Field {
         KeyOutcome::Edited
     }
 
-    pub(crate) fn select_all(&mut self) {
+    pub fn select_all(&mut self) {
         (self.anchor, self.caret) = (Some(0), self.len());
     }
 
     /// Выделяет слово у символа `at`; не у слова - только ставит курсор.
-    pub(crate) fn select_word(&mut self, at: usize) {
+    pub fn select_word(&mut self, at: usize) {
         let at = at.min(self.len());
         let split = byte(&self.text, at);
         let (head, tail) = self.text.split_at(split);
@@ -367,10 +367,9 @@ mod tests {
 
     /// Нажатие `stroke` в поле строки ввода, как его видит раскладка по умолчанию.
     fn key(field: &mut Field, stroke: &str) -> KeyOutcome {
-        let pressed = pepe_lib::keymap::pressed::press::pressed(stroke);
-        let act = (pressed.stroke()).and_then(|stroke| {
-            pepe_lib::keymap::Bindings::default().find(stroke, &[Context::Prompt])
-        });
+        let pressed = crate::keymap::pressed::press::pressed(stroke);
+        let act = (pressed.stroke())
+            .and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &[Context::Prompt]));
         field.key(act, pressed.text.as_deref(), pressed.mods)
     }
 

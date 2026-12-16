@@ -77,7 +77,7 @@ pub use viewers::viewer::{Notice, ViewBar};
 pub struct Rect {
     pub left: f32,
     pub top: i32,
-    pub(crate) width: f32,
+    pub width: f32,
     pub height: usize,
 }
 
@@ -87,7 +87,7 @@ impl Rect {
     }
 
     /// Лежит ли точка внутри: левый и верхний края - внутри, правый и нижний - снаружи.
-    pub(crate) fn contains(&self, (x, y): (f64, f64)) -> bool {
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
         x >= f64::from(self.left)
             && x < f64::from(self.right())
             && y >= f64::from(self.top)
@@ -316,8 +316,8 @@ type LayoutKey = (usize, f32, usize, f32);
 pub(crate) struct LaidOutLines {
     glyphs: Vec<LayoutGlyph>,
     /// Расстояние от верха строки до базовой линии.
-    baseline: f32,
-    pub(crate) width: f32,
+    pub(crate) baseline: f32,
+    pub width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
     pub(crate) stops: Vec<f32>,
     /// Строка, шрифт и высота строки - для списка нарисованного.
@@ -580,7 +580,7 @@ pub(super) mod tests {
     }
 
     /// Область во весь кадр шириной `width`.
-    pub(super) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
+    pub(crate) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
         let height = pixels.len() / width;
         let area = Area {
             left: 0,

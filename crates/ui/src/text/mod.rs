@@ -334,6 +334,7 @@ pub enum Text {
     VideoFrameNotParsed,
     SplitEven,
     ClipboardBusy,
+    NotNow,
     EditInSettings,
     EditInFiles,
     EditWhileOpening,

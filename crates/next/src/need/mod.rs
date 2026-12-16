@@ -26,7 +26,10 @@ use crate::{
         work::{self, Lane, Query, Slot},
     },
     parse::msg::ParseMsg,
-    popup::{Popup, msg::Question as Window},
+    popup::{
+        Popup,
+        msg::{Ask as Dialog, Choice, Picked, Question as Window},
+    },
     status::msg::StatusMsg,
     texts::view::Text,
     world::{Installed, Missing, Requirement},
@@ -137,14 +140,14 @@ fn window(lack: Lack, terminal: Option<&str>) -> Window {
         (None, Missing::Claude) => &[Words::Cancel, Words::OpenLink],
         (None, _) => &[Words::Cancel, Words::Install],
     };
-    let parts = [lack.title(), name, text.to_owned()];
-
     Window {
-        // У упрощённого окошка (П6) места имени и пояснению нет.
-        title: parts.join("\n"),
-        options: options.iter().map(|&it| t(it).to_owned()).collect(),
+        title: lack.title(),
+        name,
+        text: text.into(),
+        options: options.iter().map(|&it| Choice::new(t(it))).collect(),
         primary: options.len() - 1,
-        cancel: BACK,
+        cancel: Some(BACK),
+        ..Window::default()
     }
 }
 
@@ -191,7 +194,8 @@ impl Need {
                         Ask::Terminal(_, command) => Some(command.as_str()),
                         _ => None,
                     };
-                    cx.ask::<Popup>(window(lack, terminal), WINDOW, NeedMsg::Picked);
+                    let window = Dialog::Question(window(lack, terminal));
+                    cx.ask::<Popup>(window, WINDOW, NeedMsg::Picked);
                     self.asking = Some((lack, wait));
                 }
                 Verdict::Wait | Verdict::Lack(_) => self.pending.push_back(wait),
@@ -201,11 +205,11 @@ impl Need {
 
     /// Ответ окошка: отмена и команда для терминала то же до перезапуска не спрашивают. Снятое не
     /// нами окошко встанет со следующим поводом.
-    fn picked(&mut self, said: Reply<usize>, cx: &mut Cx<Self>) {
+    fn picked(&mut self, said: Reply<Picked>, cx: &mut Cx<Self>) {
         let Some((lack, wait)) = self.asking.take() else {
             return;
         };
-        let Reply::Answered(option) = said else {
+        let Reply::Answered(Picked::Option { option, .. }) = said else {
             return self.pending.push_front(wait);
         };
         let terminal = matches!(wait.ask, Ask::Terminal(..));

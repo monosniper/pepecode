@@ -5,16 +5,19 @@
 pub mod code;
 mod display;
 pub mod doc;
+mod float;
 mod fonts;
+pub mod pen;
 mod raster;
 
 pub use display::{Display, Item, Shown, Tint};
+pub use float::{Chip, splitter};
 pub use fonts::{Fonts, Line};
 pub use raster::Raster;
 
 pub use crate::paint::{
-    Area, DocBlock, Elevation, Face, FontBase, Icon, MethodSign, Size, Start, TextDecorations,
-    file_icon,
+    Area, ChipLook, DocBlock, Elevation, Face, FieldSpot, FontBase, Icon, Input, MethodSign, Rect,
+    Size, Start, TextDecorations, file_icon,
 };
 use crate::{keys::Labels, paint::blend, theme::Theme};
 

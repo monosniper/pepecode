@@ -1,10 +1,5 @@
 //! Колесо и тачпад: кому достаётся прокрутка, масштаб кода с Ctrl и щипком.
 
-/// Путь колеса или пальцев в строках на один пункт кегля.
-pub(crate) const ZOOM_LINES: f64 = 3.0;
-/// Доля щипка на один пункт кегля.
-pub(crate) const PINCH_STEP: f64 = 0.08;
-
 /// Кому достаётся колесо.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum WheelTarget {

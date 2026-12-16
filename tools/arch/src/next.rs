@@ -567,6 +567,7 @@ impl Owned {
     fn pattern(&mut self, pat: &Pat) {
         match pat {
             Pat::Path(it) => self.add(&it.path),
+            Pat::TupleStruct(it) => self.add(&it.path),
             Pat::Or(it) => it.cases.iter().for_each(|it| self.pattern(it)),
             _ => {}
         }

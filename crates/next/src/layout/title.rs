@@ -1,10 +1,15 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа.
 
 use pepe_ui::{
-    draw::{Area, Display, Face, Fonts, Icon, Item, Look, Size, code::FILL_HOVER},
+    draw::{
+        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        code::{FILL_ACTIVE, FILL_HOVER},
+    },
     paint::{Button, Heading, Title},
     picture::{Picture, shrink},
 };
+
+use crate::exec::input::Source;
 
 /// Заголовок в области `area`.
 pub(super) struct Head<'a> {
@@ -50,18 +55,24 @@ impl Head<'_> {
         })
     }
 
-    pub(super) fn paint(&self, favicon: Option<&Picture>, out: &mut Display) {
+    /// Весь заголовок; `hot` - что в нём под указателем.
+    pub(super) fn paint(&self, favicon: Option<&Picture>, hot: Option<Source>, out: &mut Display) {
         out.part(self.area, |out| {
             let Area { width, height, .. } = self.area;
             out.fill((0.0, width as f32), 0, height, self.look.theme.chrome);
             let [project, branch] = self.places();
             if project.1 > project.0 {
+                if hot == Some(Source::MenuButton) {
+                    let place = Title::button(height, self.look.scale.ui);
+                    let radius = 6.0 * self.look.scale.ui;
+                    out.round(project, place, radius, self.look.on_frame(FILL_HOVER));
+                }
                 self.project(project.0, favicon, out);
             }
             if branch.1 > branch.0 {
                 self.branch(branch.0, out);
             }
-            self.window(out);
+            self.window(hot, out);
         });
     }
 
@@ -104,7 +115,7 @@ impl Head<'_> {
     }
 
     /// Круглые кнопки окна.
-    fn window(&self, out: &mut Display) {
+    fn window(&self, hot: Option<Source>, out: &mut Display) {
         let (look, Area { width, height, .. }) = (self.look, self.area);
         let (scale, theme) = (look.scale, &look.theme);
         let (top, round) = Title::round(height, scale.ui);
@@ -112,16 +123,20 @@ impl Head<'_> {
             let center = Title::center(index, width, scale.ui);
             let half = round as f32 / 2.0;
             let edges = (center - half, center + half);
-            out.round(edges, (top, round), half, look.on_frame(FILL_HOVER));
-            let sign = match button {
-                Button::Minimize => Icon::WinMin,
-                Button::Maximize if self.maximized => Icon::WinRestore,
-                Button::Maximize => Icon::WinMax,
-                _ => Icon::X,
+            let (source, sign) = match button {
+                Button::Minimize => (Source::Minimize, Icon::WinMin),
+                Button::Maximize if self.maximized => (Source::Maximize, Icon::WinRestore),
+                Button::Maximize => (Source::Maximize, Icon::WinMax),
+                _ => (Source::CloseButton, Icon::X),
             };
+            let (fill, color) = match hot == Some(source) {
+                true => (FILL_ACTIVE, theme.text),
+                false => (FILL_HOVER, theme.muted),
+            };
+            out.round(edges, (top, round), half, look.on_frame(fill));
             let left = center - scale.icon(Size::S16) / 2.0;
             let at = (left, scale.icon_top(Size::S16, top, round));
-            out.icon(sign, Size::S16, at, theme.muted);
+            out.icon(sign, Size::S16, at, color);
         }
     }
 }

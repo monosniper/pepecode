@@ -41,6 +41,8 @@ pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
 pub use launch::Launch;
 pub use said::{Abilities, Found, Inlays, Note, ServerReply, ServerSignal, Start, notice, refusal};
+#[cfg(test)]
+pub(crate) use window::title;
 pub use window::{Late, Then, run};
 
 use crate::exec::work::{Feed, Later, RequestId, SubId};

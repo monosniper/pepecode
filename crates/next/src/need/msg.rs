@@ -3,6 +3,7 @@ pub use pepe_lib::platform::needs::Purpose;
 use crate::{
     config::view::Language,
     exec::{AskId, Asker, Reply, work},
+    popup::msg::Picked,
     world::{Installed, Requirement},
 };
 
@@ -42,7 +43,7 @@ pub enum NeedMsg {
     Copy(usize),
     Surveyed(work::Answer<Vec<Requirement>>),
     /// Нажат вариант окошка.
-    Picked(Reply<usize>),
+    Picked(Reply<Picked>),
     /// Установка с этим номером кончилась.
     Installed(u64, work::Answer<Installed>),
     /// Текст в буфере обмена; что сказать в строке статуса.

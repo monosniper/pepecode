@@ -6,7 +6,7 @@ use super::{Canvas, Icon, Size, Target, hits::Role, labels};
 use crate::paint::{Face, Painter, Rect, size};
 
 /// Курсор поля - брусок шириной 2.
-const CARET: f32 = 2.0;
+pub(crate) const CARET: f32 = 2.0;
 
 /// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
 /// символов.
@@ -19,21 +19,21 @@ pub struct Input<'a> {
 
 /// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем (по нему - кольцо фокуса).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) radius: f32,
-    pub(crate) under: u32,
+pub struct Frame {
+    pub radius: f32,
+    pub under: u32,
 }
 
 /// Место поля на холсте.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FieldSpot {
     /// Где поле принимает указатель; у поля в рамке - сама рамка.
-    pub(crate) rect: Rect,
+    pub rect: Rect,
     /// Левый край и ширина текста; текст стоит посередине `rect` по высоте.
-    pub(crate) text: (f32, f32),
-    pub(crate) face: Face,
+    pub text: (f32, f32),
+    pub face: Face,
     /// `None` - строка набора окошка без своей рамки.
-    pub(crate) frame: Option<Frame>,
+    pub frame: Option<Frame>,
 }
 
 /// Поле в карте кадра (`Target::Field`): на экране настроек - номер его строки, в остальных
@@ -48,7 +48,7 @@ pub(crate) struct FieldState {
 impl Painter {
     /// Строка набора окошка на месте поля `spot`: значок `icon`, поле в фокусе с надписью
     /// `empty` у пустого, волосяная черта под строкой.
-    pub(in crate::paint) fn query_bar(
+    pub(crate) fn query_bar(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -83,7 +83,7 @@ impl Painter {
     /// Рисует поле `input` на месте `spot` и оставляет его в карте кадра: рамку по состоянию
     /// (покой - `control`, под указателем - `dim`, фокус `look` - `accent` с мягким кольцом,
     /// ошибка - `error`), выделение на подложке, курсор - только в фокусе.
-    pub(in crate::paint) fn input_field(
+    pub(crate) fn input_field(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -212,7 +212,7 @@ impl Painter {
 }
 
 /// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
-fn stop(stops: &[f32], index: usize) -> f32 {
+pub(crate) fn stop(stops: &[f32], index: usize) -> f32 {
     stops
         .get(index)
         .or(stops.last())

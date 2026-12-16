@@ -7,7 +7,7 @@ use crate::{
     exec::{
         At, Part,
         input::Button,
-        view::{AreaId, EDITOR},
+        view::{AreaId, EDITOR, Point},
     },
     layout::view::PROMPT,
     search::view::Prompt,
@@ -105,11 +105,11 @@ fn save_question_holds_the_keys_and_the_window_button_still_works() {
     both(TWO, |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.key("y");
         h.key("Ctrl+Z");
-        h.key("Ctrl+O");
+        h.key("Ctrl+Shift+N");
         assert_eq!(h.text("a.rs"), "xa\n");
         assert!(h.see::<Prompt>(&()).is_none(), "Ctrl+O не действует");
         h.click(&h.text_area("a.rs"), 1, 0);
@@ -281,8 +281,8 @@ fn menu_row_does_the_same_as_its_key() {
         h.key("x");
         h.menu_button();
         let menu = crate::exec::view::AreaRef::new(Part::Popup, AreaId::Menu);
-        h.click(&menu, 1, 1);
-        assert_eq!(h.text("a.rs"), "a\n", "Отменить");
+        h.click_label(&menu, "Отменить");
+        assert_eq!(h.text("a.rs"), "a\n");
         h.menu_button();
         h.key("Down");
         h.key("Enter");
@@ -352,7 +352,7 @@ fn esc_under_a_window_leaves_the_search_line() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+F");
-        h.key("Ctrl+Q");
+        h.quit();
         assert!(h.popup(AreaId::Modal));
         h.key("Esc");
         assert!(!h.popup(AreaId::Modal));
@@ -461,5 +461,55 @@ fn file_is_opened_and_closed_by_keys() {
         assert!(h.see::<Prompt>(&()).is_none());
         h.key("Ctrl+W");
         assert_eq!(h.text("a.rs"), "<закрыт>");
+    });
+}
+
+/// Строка поиска - общее поле: ходит, выделяет, стирает, отменяет, слушается указателя.
+#[test]
+fn search_line_is_edited_as_a_field() {
+    both(TWO, |h| {
+        let typed = |h: &Harness| h.see::<Prompt>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.key("Ctrl+F");
+        for sign in "раз два".chars() {
+            h.key(&sign.to_string());
+        }
+        h.key("Ctrl+Backspace");
+        assert_eq!(typed(h).text, "раз ");
+        h.key("Ctrl+Z");
+        assert_eq!(
+            (typed(h).text.as_str(), typed(h).caret),
+            ("раз два", Some(7))
+        );
+        h.key("Home");
+        h.key("Ctrl+Shift+Right");
+        assert_eq!(typed(h).selection, Some((0, 3)));
+        h.key("x");
+        assert_eq!(typed(h).text, "x два");
+        // Нажатие ставит курсор, протяжка и двойное - выделяют.
+        let cell = |h: &Harness, at: f64| {
+            let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
+            let wide = f64::from(h.exec.seen().fonts().cell(pepe_ui::draw::Scale::USUAL));
+
+            Point {
+                x: place.x + at * wide + 1.0,
+                y: place.y + 5.0,
+            }
+        };
+        h.exec.press(cell(h, 1.0), Button::Left);
+        h.exec.pointer(cell(h, 4.0));
+        h.exec.release(cell(h, 4.0), Button::Left);
+        assert_eq!(typed(h).selection, Some((1, 4)));
+        h.pass(std::time::Duration::from_secs(1));
+        // Подряд, но в разных местах - не двойное.
+        h.tap(cell(h, 1.0), Button::Left, 1);
+        h.tap(cell(h, 4.0), Button::Left, 1);
+        assert_eq!((typed(h).caret, typed(h).selection), (Some(4), None));
+        h.pass(std::time::Duration::from_secs(1));
+        h.tap(cell(h, 3.0), Button::Left, 2);
+        assert_eq!(typed(h).selection, Some((2, 5)));
+        h.key("Delete");
+        assert_eq!(typed(h).text, "x ");
+        assert_eq!(h.text("a.rs"), "a\n", "текст цел");
     });
 }

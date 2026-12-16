@@ -4,26 +4,34 @@
 
 use std::{collections::BTreeSet, fs, path::Path, time::Duration};
 
-use pepe_lib::{config::settings, lsp::registry};
+use pepe_lib::{
+    config::settings,
+    keymap::pressed::{Pressed, press},
+    lsp::registry,
+};
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, At, Field, Job, Shot, Step as Till},
+    What::{self, Field, Job, Shot, Step as Till},
 };
-use pepe_ui::paint::{FontBase, drawn};
+use pepe_ui::paint::{FONT_SIZE, FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{Harness, Recorded};
+use super::{
+    harness::{Harness, Recorded, mods},
+    probes::WitnessMsg,
+    windows,
+};
 use crate::{
-    config::msg::ConfigMsg,
+    config::{msg::ConfigMsg, view::Style},
     exec::{
-        Part,
-        input::{Button, Cursor},
+        Part, WindowOp,
+        input::{Button, Mods},
         place_of,
-        view::{AreaId, Point, Rect, Stack, Standing, Window, WindowView, Working},
+        view::{Point, Rect, Window, WindowView, Working},
         work::{Lane, Taken},
     },
     panes::view::{Shown, text_area},
-    popup::view::Dialog,
+    popup::msg::Ask,
     texts::view::{Caret, Text},
 };
 
@@ -35,20 +43,21 @@ const ALL: &str = "*";
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("строка"), "П14", "строка поиска - упрощённая"),
     (ALL, Field("список"), "П14", "найденного списком нет"),
-    (ALL, Field("меню"), "П6", "меню - упрощённое"),
-    (ALL, Field("окошко"), "П6", "окошки - упрощённые"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
     (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
-    (ALL, Field("масштаб"), "П11", "размер кода не меняется"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Field("буфер"), "П11", "буфера обмена нет"),
-    (ALL, Field("окно"), "П23", "заголовка окна нет"),
-    (ALL, At("указатель", "начало"), "П4", "краёв окна нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
+    (
+        ALL,
+        Job("запись настроек"),
+        "П21",
+        "файл настроек не пишется",
+    ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
         "вкладки-две-панели",
@@ -56,20 +65,27 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П12",
         "вкладки не тянутся, панели не делятся",
     ),
-    ("вопрос-о-диске", Shot("*"), "П6", "окошко другого размера"),
     (
-        "вопрос-о-диске",
-        Field("вопрос"),
-        "П6",
-        "имя файла - в заголовке",
+        "текст-правка",
+        Till("клавиша Ctrl+V"),
+        "П11",
+        "буфера обмена нет",
     ),
     (
-        "вопрос-о-диске",
-        Till("указатель 600 240"),
-        "П6",
-        "окошко другого размера",
+        "текст-свёртки",
+        Till("щелчок 860 118"),
+        "П12",
+        "вкладок нет",
+    ),
+    (
+        "текст-широкие-знаки",
+        Till("клавиша Alt+Z"),
+        "П11",
+        "переключателя переноса нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
+    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
+    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
     (
         "меню",
         Till("начало"),
@@ -77,24 +93,53 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "меню проекта, дерева и вкладок нет",
     ),
     (
+        "меню-с-данными",
+        What::Place([340, 476, 440, 500]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "меню-с-данными-x1.5",
+        What::Place([510, 714, 660, 750]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "окошки",
+        What::Place([340, 476, 440, 500]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
+        "окошки-x1.5",
+        What::Place([510, 714, 660, 750]),
+        "П9",
+        "окружение не проверяется",
+    ),
+    (
         "подсказка-сервера",
-        Till("клавиша End"),
-        "П4",
-        "клавиши нет",
+        Till("набрать \".\""),
+        "П10",
+        "списка дополнения нет",
     ),
     ("поиск-файла", Till("начало"), "П14", "поиска файла нет"),
-    ("текст-правка", Till("клавиша End"), "П4", "клавиши нет"),
-    (
-        "текст-прокрутка",
-        Till("клавиша Ctrl+End"),
-        "П4",
-        "клавиши нет",
-    ),
     (
         "текст-прокрутка-с-переносом",
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
+    ),
+    (
+        "указатель-выделение",
+        Till("нажать 450 160 право"),
+        "П11",
+        "состава меню текста нет",
+    ),
+    (
+        "указатель-ползунок",
+        What::Place([210, 476, 310, 500]),
+        "П21",
+        "знака записи настроек нет",
     ),
     (
         "язык-markdown",
@@ -107,24 +152,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         What::Place([577, 74, 900, 576]),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "текст-свёртки",
-        Till("указатель 722 220"),
-        "П4",
-        "знак свёртки не нажимается",
-    ),
-    (
-        "текст-широкие-знаки",
-        Till("клавиша Shift+Right"),
-        "П4",
-        "сочетания нет",
-    ),
-    (
-        "текст-широкие-знаки-x2",
-        Till("клавиша Ctrl+Alt+Down"),
-        "П4",
-        "сочетания нет",
     ),
 ];
 
@@ -174,6 +201,26 @@ fn job(taken: &Taken) -> Option<&'static str> {
     }
 }
 
+fn finger(button: Finger) -> Button {
+    match button {
+        Finger::Left => Button::Left,
+        Finger::Right => Button::Right,
+        Finger::Middle => Button::Middle,
+        Finger::Back => Button::Back,
+        Finger::Forward => Button::Forward,
+    }
+}
+
+/// Просьба к окну словами main.
+fn words(op: WindowOp) -> String {
+    match op {
+        WindowOp::DragResize(side) => format!("протяжка края {side:?}"),
+        WindowOp::DragMove => "перенос окна".into(),
+        WindowOp::Minimize => "свернуть".into(),
+        WindowOp::ToggleMaximize => "развернуть или вернуть".into(),
+    }
+}
+
 /// Часть редактора, которая падает на шаге `упал`.
 fn part(name: &str) -> Part {
     match name {
@@ -214,9 +261,13 @@ struct Player {
     surveyed: bool,
     /// Корень проекта, как он пишется в JSON.
     address: String,
+    /// Модификаторы шага `держать`.
+    held: Mods,
     /// Точка указателя; `None` - в окне его ещё не было.
     at: Option<(f64, f64)>,
     size: (usize, usize),
+    /// Просьбы к окну на последнем шаге.
+    asked: Vec<String>,
 }
 
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
@@ -280,6 +331,7 @@ impl Player {
         let address = serde_json::to_string(&root.display().to_string()).expect("строка");
         let address = address.trim_matches('"').to_owned();
         let placed = |said: &str| said.replace("<проект>", &address);
+        let title = crate::world::title(&root);
         let mut harness = Harness::of(root, window, false);
         let servers = record.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
@@ -309,9 +361,13 @@ impl Player {
             jobs: Vec::new(),
             surveyed: record.programs.is_some(),
             address,
+            held: Mods::NONE,
             at: None,
             size: (record.width as usize, record.height as usize),
+            asked: vec![format!("заголовок {title:?}")],
         };
+        // До первого движения main считает указатель в углу окна.
+        player.harness.exec.pointer(Point::default());
         player.take();
         player.open(&record.session);
         player.work();
@@ -355,6 +411,15 @@ impl Player {
         *self.harness.see::<Window>(&()).expect("окно")
     }
 
+    /// Масштаб интерфейса и размер кода в пунктах; масштаба картинки нет.
+    fn sizes(&self) -> String {
+        let style = self.harness.see::<Style>(&()).expect("вид");
+        let zoom = style.scale.ui / self.window().scale as f32;
+        let code = (style.scale.code * zoom * FONT_SIZE * 10.0).round() / 10.0;
+
+        format!("{:?}", (zoom, code, None::<f32>))
+    }
+
     fn go(&mut self, at: (f64, f64)) -> Point {
         let (x, y) = at;
         if self.at.replace(at) != Some(at) {
@@ -364,49 +429,102 @@ impl Player {
         Point { x, y }
     }
 
-    fn press(&mut self, at: (f64, f64), button: Finger, mods: &str) {
-        assert!(mods.is_empty(), "нажатия с {mods} нет");
-        let at = self.go(at);
-        let button = match button {
-            Finger::Left => Button::Left,
-            Finger::Right => Button::Right,
-            _ => panic!("кнопки {button:?} нет"),
-        };
-        self.harness.exec.press(at, button);
+    /// Событие `work` с зажатыми `names`: до него они нажаты, после - отпущены.
+    fn held(&mut self, names: &str, work: impl FnOnce(&mut Harness)) {
+        let (held, all) = (self.held, self.held.with(mods(names)));
+        if all != held {
+            self.harness.exec.modifiers(all);
+        }
+        work(&mut self.harness);
+        if all != held {
+            self.harness.exec.modifiers(held);
+        }
+    }
+
+    fn key(&mut self, mut press: Pressed) {
+        press.mods = press.mods.with(self.held);
+        self.harness.exec.modifiers(press.mods);
+        self.harness.exec.key(&press);
+        self.harness.exec.modifiers(self.held);
     }
 
     fn roll(&mut self, at: (f64, f64), (delta, phase): (MouseScrollDelta, TouchPhase), mods: &str) {
-        assert!(mods.is_empty(), "колеса с {mods} нет");
         let at = self.go(at);
-        self.harness.exec.wheel(at, delta, phase);
+        self.held(mods, |h| h.exec.wheel(at, delta, phase));
+    }
+
+    /// Время идёт по срокам исполнителя, пока ничего не едет; кадр доезда - один, в конце.
+    fn wait(&mut self, time: Duration) {
+        let h = &mut self.harness;
+        let end = h.exec.now() + time;
+        while let Some(at) = h.exec.sleep_until().filter(|at| *at <= end)
+            && at > h.exec.now()
+        {
+            h.pass(at - h.exec.now());
+        }
+        h.pass(end - h.exec.now());
     }
 
     fn step(&mut self, step: &Step) {
         let h = &mut self.harness;
         match step {
-            Step::Key { stroke, russian } => {
-                assert!(!russian, "русской раскладки нет");
-                h.key(stroke);
-            }
+            Step::Key { stroke, russian } => self.key(match russian {
+                true => press::pressed_ru(stroke),
+                false => press::pressed(stroke),
+            }),
             Step::Type(text) => {
                 for sign in text.chars() {
                     match sign {
-                        '\n' => h.key("Enter"),
-                        '\t' => h.key("Tab"),
-                        sign => h.key(&sign.to_string()),
+                        '\n' => self.key(press::pressed("Enter")),
+                        '\t' => self.key(press::pressed("Tab")),
+                        sign => self.harness.exec.key(&press::text(&sign.to_string())),
                     }
                 }
             }
             Step::Move(at) => _ = self.go(*at),
-            Step::Press { at, button, mods } => self.press(*at, *button, mods),
+            Step::Press { at, button, mods } => {
+                let at = self.go(*at);
+                self.held(mods, |h| h.exec.press(at, finger(*button)));
+            }
+            Step::Release { at, button } => {
+                let at = self.go(*at);
+                self.harness.exec.release(at, finger(*button));
+            }
+            Step::Hold(names) => {
+                self.held = mods(names);
+                self.harness.exec.modifiers(self.held);
+            }
+            Step::Pinch { at, by } => {
+                self.go(*at);
+                let phase = match by {
+                    Some(_) => TouchPhase::Moved,
+                    None => TouchPhase::Ended,
+                };
+                self.harness.exec.pinch(by.unwrap_or_default(), phase);
+            }
+            Step::Leave => {
+                self.at = None;
+                h.exec.pointer_left();
+            }
+            Step::Resize(width, height) => {
+                self.size = (*width as usize, *height as usize);
+                let window = WindowView {
+                    width: (*width).into(),
+                    height: (*height).into(),
+                    ..self.window()
+                };
+                self.harness.exec.window(window);
+            }
             Step::Click {
                 at,
                 button,
                 mods,
                 times,
             } => {
+                let at = self.go(*at);
                 for _ in 0..*times {
-                    self.press(*at, *button, mods);
+                    self.held(mods, |h| h.exec.press(at, finger(*button)));
+                    self.harness.exec.release(at, finger(*button));
                 }
             }
             Step::Wheel {
@@ -426,7 +544,7 @@ impl Player {
                 };
                 self.roll(*at, (delta, phase), mods);
             }
-            Step::Time(millis) => h.pass(Duration::from_millis(*millis)),
+            Step::Time(millis) => self.wait(Duration::from_millis(*millis)),
             Step::Work(None) => self.work(),
             Step::Write { path, text } => {
                 let file = h.path(path);
@@ -453,6 +571,17 @@ impl Player {
                 self.harness.exec.window(WindowView { focused, ..window });
             }
             Step::Close => h.exec.close_requested(),
+            Step::Window(name) => {
+                h.exec.fell(Part::Popup);
+                let question = windows::window(name, &h.path(""));
+                h.exec
+                    .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
+            }
+            Step::Menu(name) => {
+                h.exec.fell(Part::Popup);
+                let listing = windows::listing(name, &h.path(""));
+                h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
+            }
             Step::Fall(name) => h.exec.fell(part(name)),
             Step::Replies => _ = h.release(),
             Step::Said(said) => {
@@ -461,12 +590,14 @@ impl Player {
                 h.said(&said);
                 while h.exec.arrive() {}
             }
-            Step::Hold(_) | Step::Release { .. } | Step::Work(Some(_)) | Step::Lost(_) => {
+            Step::Work(Some(_)) | Step::Lost(_) => {
                 panic!("шаг исполнить нечем: {step:?}")
             }
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take();
+        let asked = self.harness.exec.take_window();
+        self.asked = asked.into_iter().map(words).collect();
     }
 
     /// Слежка за диском сообщила о переменах.
@@ -550,43 +681,23 @@ impl Player {
             let carets = carets.collect::<Vec<_>>().join(" ");
             seen.push((format!("курсоры {name}"), carets));
         }
-        seen.push(("вопрос".into(), self.question()));
+        seen.extend(h.popups().map(|(name, words)| (name.to_owned(), words)));
         let notice = h
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
+        seen.push(("масштаб".into(), self.sizes()));
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));
         seen.push(("выход".into(), h.exec.closed().to_string()));
-        let cursor = match h.exec.cursor() {
-            Cursor::Arrow => "default",
-            Cursor::Text => "text",
-            Cursor::Hand => "pointer",
-        };
-        seen.push(("указатель".into(), cursor.into()));
+        seen.push(("указатель".into(), h.exec.cursor().name().into()));
+        seen.push(("окно".into(), self.asked.join(", ")));
         let jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
 
         seen
-    }
-
-    /// Видимый вопрос о диске и его выбранная кнопка.
-    fn question(&self) -> String {
-        let h = &self.harness;
-        let order = &h.see::<Stack>(&()).expect("области").order;
-        let shown = order.iter().find_map(|area| match &area.area {
-            AreaId::Standing(key) => {
-                h.see::<Standing>(key)?;
-                h.see::<Dialog>(&area.area)
-            }
-            _ => None,
-        });
-
-        shown.map_or(String::new(), |it| {
-            format!("{:?} кнопка {}", it.title, it.chosen)
-        })
     }
 }
 

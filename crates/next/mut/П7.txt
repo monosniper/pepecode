@@ -35,8 +35,8 @@
 
 # 7.08 сообщение переживает действие
 @ status/mod.rs
-                 self.pressed = cx.see::<Notice>(&()).cloned().flatten();
--                self.hush(cx);
+                 if !to_popup(action, &cx.seen()) {
+-                    self.hush(cx);
 
 # 7.09 нажатие по снятому сообщению журнала не открывает
 @ status/mod.rs

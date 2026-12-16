@@ -9,7 +9,7 @@ use super::{
 use crate::paint::{
     Canvas, Rect,
     glyphs::draw_glyphs,
-    kit::{Rasters, Shadows, dark, squiggle},
+    kit::{Rasters, Shadows, dark, scrim, squiggle},
 };
 
 /// Растры глифов и значков, маски теней; всё остальное рисуется заново.
@@ -143,6 +143,27 @@ impl Raster {
                     };
                     let dark = dark(look.theme.background);
                     (self.shadows).draw(canvas, look.scale.ui, (rect, lift), dark);
+                }
+                Item::Scrim {
+                    edges: (left, right),
+                    top,
+                    height,
+                    lift,
+                } => {
+                    let rect = Rect {
+                        left,
+                        top,
+                        width: right - left,
+                        height,
+                    };
+                    let alpha = scrim(look.theme.background);
+                    let hole = (
+                        (left, right),
+                        top,
+                        height,
+                        lift.radius_of(rect, look.scale.ui),
+                    );
+                    canvas.scrim((0, alpha), Some(hole));
                 }
                 Item::Picture {
                     ref pixels,

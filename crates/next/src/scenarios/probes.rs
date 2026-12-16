@@ -3,14 +3,14 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
-use pepe_ui::draw::TextDecorations;
+use pepe_ui::{draw::TextDecorations, text::Text as Label};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
         Tracked, View, feeds,
-        input::{Act, Context, Cursor, Input, Source, Under},
+        input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
         view::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
             PlaceId, PlaceView, Point, Rect, Sign,
@@ -23,7 +23,10 @@ use crate::{
         Parse,
         msg::{FileTint, ParseEvent, Question as TintQuestion},
     },
-    popup::{Popup, msg::Question as PopupQuestion},
+    popup::{
+        Popup,
+        msg::{Ask, Choice, Item, Picked, PopupMsg, Question as PopupQuestion},
+    },
     servers::{
         Servers,
         msg::{Kind, Question, Told},
@@ -103,9 +106,11 @@ pub struct NoteView {
     /// Сколько раз просили записать.
     pub written: usize,
     /// Ответы на окошко по порядку.
-    pub chosen: Vec<Reply<usize>>,
+    pub chosen: Vec<Reply<Picked>>,
     /// Чужие перемены на диске.
     pub changes: usize,
+    /// Отказы по порядку.
+    pub refused: Vec<Label>,
     /// Цвета кусков файла: ответы по порядку.
     pub tints: Vec<Reply<FileTint>>,
     /// Отказы подсветки.
@@ -151,7 +156,11 @@ pub enum WitnessMsg {
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
     Window,
-    Chosen(Reply<usize>),
+    Chosen(Reply<Picked>),
+    /// Окошко или меню пробы; ответы - в `NoteView::chosen`.
+    Pop(Box<Ask>),
+    /// Другие строки её меню.
+    Reload(Vec<Item>),
     /// Открыть второе окошко, не отменяя первого.
     OtherWindow,
     /// Окошко вопроса не нужно.
@@ -203,13 +212,13 @@ pub enum WitnessMsg {
 const ASKED: Slot = Slot::new("проба");
 const WINDOW: Slot = Slot::new("окошко");
 
-fn window(title: &str) -> PopupQuestion {
-    PopupQuestion {
+fn window(title: &str) -> Ask {
+    Ask::Question(PopupQuestion {
         title: title.into(),
-        options: vec!["да".into()],
-        primary: 0,
-        cancel: 0,
-    }
+        options: vec![Choice::new("да")],
+        cancel: Some(0),
+        ..PopupQuestion::default()
+    })
 }
 
 /// Пробный наблюдатель.
@@ -335,6 +344,7 @@ impl View<Area> for Tree {
             keys: Some(Keys {
                 context: Context::Tree,
                 text: false,
+                passing: false,
             }),
             ..AreaView::plain(AreaKind::Pane)
         }
@@ -398,9 +408,10 @@ impl View<Area> for Line {
             keys: Some(Keys {
                 context: Context::Prompt,
                 text: true,
+                passing: false,
             }),
             take: true,
-            acts: &[Act::Cancel],
+            acts: &[K::CommonCancel],
             ..AreaView::plain(AreaKind::Line)
         }
     }
@@ -481,6 +492,11 @@ impl Component for Witness {
                     note.chosen.push(reply);
                 }
             }
+            WitnessMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, WitnessMsg::Chosen),
+            WitnessMsg::Reload(items) => {
+                let owner = Part::Witness;
+                cx.to(PopupMsg::Reload { owner, items });
+            }
             WitnessMsg::CloseWindow => cx.cancel(WINDOW),
             WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
             WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
@@ -554,6 +570,11 @@ impl Component for Witness {
                     note.marks.push(mark);
                 }
             }
+            Event::Exec(ExecEvent::Refused(why)) => {
+                if let Some(note) = self.note(cx) {
+                    note.refused.push(*why);
+                }
+            }
             Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
                 cx.to(WitnessMsg::Now);
             }
@@ -588,19 +609,30 @@ impl Component for Witness {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        if let (AreaId::Prompt, Input::Close | Input::Act(Act::Cancel, _)) = (area, input) {
+        // Область дерева несут.
+        if let (
+            AreaId::Root,
+            Input::Pointer {
+                button: Button::Left,
+                ..
+            },
+        ) = (area, &input)
+        {
+            cx.grab(Grab::Carry);
+        }
+        if let (AreaId::Prompt, Input::Close | Input::Act(K::CommonCancel, _)) = (area, input) {
             self.line.remove(&(), cx);
         }
     }
 
     /// Левая и правая половины области - разные цели.
-    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Under {
-        Under {
-            act: None,
+    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
+        Some(Under {
             menu: Some(Act::TextMenu),
             source: Source::Row(usize::from(at.x >= 750.0)),
-            cursor: Cursor::Hand,
-        }
+            cursor: Cursor::Pointer,
+            ..Under::default()
+        })
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {

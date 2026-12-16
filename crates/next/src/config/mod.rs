@@ -5,39 +5,42 @@ pub mod view;
 
 use std::sync::Arc;
 
-use pepe_lib::config::settings::Settings;
+use pepe_lib::{
+    config::settings::{Settings, code_size},
+    keymap::Bindings,
+};
 
-use crate::exec::{Component, Cx, Family, Part, Reader, Tracked, View, feeds, view::Window};
+use crate::{
+    exec::{Component, Cx, Family, Part, Reader, Tracked, View, feeds, view::Window},
+    status::msg::StatusMsg,
+};
 use msg::ConfigMsg;
 use pepe_ui::{
     draw::{Look, Scale},
     keys::Labels,
-    theme::Theme,
+    paint::FONT_SIZE,
+    text::Phrase,
 };
-use view::{Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps};
+use view::{Keymap, Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps};
 
 struct Modules {
     on: LanguagesView,
 }
 
-/// Вид из настроек; масштаб - без масштаба окна.
+/// Применённые настройки.
 struct Taste {
-    theme: Theme,
-    scale: Scale,
+    settings: Settings,
+    keymap: Arc<Bindings>,
+    /// Подписи сочетаний.
     keys: Labels,
-    wrap: bool,
 }
 
-impl From<&Settings> for Taste {
-    fn from(settings: &Settings) -> Self {
+impl From<Settings> for Taste {
+    fn from(settings: Settings) -> Self {
         Taste {
-            theme: settings.theme,
-            scale: Scale {
-                ui: settings.zoom,
-                code: settings.code_zoom(),
-            },
+            keymap: Arc::new(settings.keymap.clone()),
             keys: settings.keymap.labels(),
-            wrap: settings.wrap,
+            settings,
         }
     }
 }
@@ -53,6 +56,17 @@ impl From<&Settings> for Commands {
     }
 }
 
+impl Taste {
+    /// Размер кода на `step` пунктов другой; без шага - как у интерфейса. `None` - упор в предел.
+    fn code_size(&self, step: Option<i32>) -> Option<f32> {
+        let usual = (self.settings.zoom * FONT_SIZE).round();
+        let now = self.settings.code_size();
+        let size = step.map_or(usual, |step| code_size(now, step));
+
+        (step.is_none() || size != now.round()).then_some(size)
+    }
+}
+
 pub struct Config {
     commands: Tracked<Commands>,
     modules: Tracked<Modules>,
@@ -62,7 +76,7 @@ pub struct Config {
 feeds! { Config {
     commands: Commands[id: ()] => { Tools(id) }
     modules: Modules[id: ()] => { Languages(id) }
-    taste: Taste[id: ()] => { Style(id), Wraps(id) }
+    taste: Taste[id: ()] => { Style(id), Wraps(id), Keymap(id) }
 } }
 
 impl View<Tools> for Commands {
@@ -82,10 +96,10 @@ impl View<Style> for Taste {
         let window = seen.see::<Window>(&()).map_or(1.0, |window| window.scale);
 
         Arc::new(Look {
-            theme: self.theme,
+            theme: self.settings.theme,
             scale: Scale {
-                ui: window as f32 * self.scale.ui,
-                ..self.scale
+                ui: window as f32 * self.settings.zoom,
+                code: self.settings.code_zoom(),
             },
             keys: self.keys.clone(),
         })
@@ -94,7 +108,13 @@ impl View<Style> for Taste {
 
 impl View<Wraps> for Taste {
     fn view(&self, (): &(), _: &mut Reader) -> bool {
-        self.wrap
+        self.settings.wrap
+    }
+}
+
+impl View<Keymap> for Taste {
+    fn view(&self, (): &(), _: &mut Reader) -> Arc<Bindings> {
+        Arc::clone(&self.keymap)
     }
 }
 
@@ -107,7 +127,7 @@ impl Default for Config {
         Config {
             commands: Tracked::starting([((), Commands::from(&settings))]),
             modules: Tracked::starting([((), Modules { on })]),
-            taste: Tracked::starting([((), Taste::from(&settings))]),
+            taste: Tracked::starting([((), Taste::from(settings))]),
         }
     }
 }
@@ -125,6 +145,13 @@ impl Component for Config {
                     modules.on = modules.on.flipped(language);
                 }
             }
+            ConfigMsg::CodeSize { step } => {
+                let size = self.taste.get(&()).and_then(|it| it.code_size(step));
+                if let Some((size, taste)) = size.zip(self.taste.get_mut(&(), cx)) {
+                    taste.settings.code_size = Some(size);
+                    cx.to(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
+                }
+            }
             ConfigMsg::Settings(settings) => {
                 if let Some(commands) = self.commands.get_mut(&(), cx) {
                     *commands = Commands::from(&*settings);
@@ -133,7 +160,7 @@ impl Component for Config {
                     modules.on = LanguagesView::of_settings(&settings.languages);
                 }
                 if let Some(taste) = self.taste.get_mut(&(), cx) {
-                    *taste = Taste::from(&*settings);
+                    *taste = Taste::from(*settings);
                 }
             }
         }

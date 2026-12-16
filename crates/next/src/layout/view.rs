@@ -29,6 +29,32 @@ impl Key for Favicon {
     type Value = FaviconView;
 }
 
+/// Края окна поверх всего.
+pub const RIM: AreaRef = AreaRef {
+    part: Part::Layout,
+    area: AreaId::Rim,
+};
+/// Подсказка места под указателем.
+pub const LABEL: AreaRef = AreaRef {
+    part: Part::Layout,
+    area: AreaId::Label,
+};
+
+/// Как поделено окно.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SplitView {
+    /// Ширина панели файлов до масштабирования.
+    pub panel: f32,
+}
+
+pub struct Split;
+
+impl Key for Split {
+    type Pub = One<super::Layout>;
+    type Id = ();
+    type Value = SplitView;
+}
+
 /// Рама вокруг островов: углы листов поверх текста.
 pub const EDGES: AreaRef = AreaRef {
     part: Part::Layout,

@@ -24,19 +24,19 @@ pub(crate) struct Labels {
 
 impl Labels {
     /// Начался новый кадр.
-    pub(in crate::paint) fn next_frame(&mut self) {
+    pub(crate) fn next_frame(&mut self) {
         self.frame += 1;
     }
 
     /// Забывает подписи начертания `face`: его кегль сменился.
-    pub(in crate::paint) fn forget(&mut self, face: Face) {
+    pub(crate) fn forget(&mut self, face: Face) {
         self.laid[face as usize].clear();
     }
 }
 
 /// Разложенная начертанием `face` подпись `text` из кэша; строка ключа выделяется только при
 /// промахе.
-pub(in crate::paint) fn label<'a>(
+pub(crate) fn label<'a>(
     labels: &'a mut Labels,
     fonts: &mut FontSystem,
     face: Face,
@@ -73,7 +73,7 @@ pub(in crate::paint) fn label<'a>(
 impl Painter {
     /// Подпись `text` начертанием `face`, укороченная с многоточием до ширины `room`; длина
     /// подбирается делением пополам.
-    pub(in crate::paint) fn fit<'a>(
+    pub(crate) fn fit<'a>(
         &mut self,
         face: Face,
         text: &'a str,
@@ -98,7 +98,7 @@ impl Painter {
     }
 
     /// Подпись `text`, укороченная с начала многоточием до ширины `room`: у пути важен конец.
-    pub(in crate::paint) fn fit_start<'a>(
+    pub(crate) fn fit_start<'a>(
         &mut self,
         face: Face,
         text: &'a str,

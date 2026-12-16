@@ -114,6 +114,8 @@ pub struct Scroll {
     moved: Option<Instant>,
     /// Где внутри ползунка его держат.
     grip: Option<f64>,
+    /// Указатель стоит на полосе.
+    hovered: bool,
 }
 
 impl Scroll {
@@ -143,13 +145,8 @@ impl Scroll {
             }
             WheelInput::Drag(path) => {
                 self.impulse = Some((self.impulse(now) + path, now));
-                let to = within(drawn + path, drawn, span.last);
-                self.halt(now);
-                if to != drawn {
-                    self.moved = Some(now);
-                }
 
-                to - span.at
+                self.nudge(path, span, now)
             }
             WheelInput::Release => {
                 let path = self.impulse(now) / VELOCITY_DECAY * INERTIA_DECAY;
@@ -161,6 +158,18 @@ impl Scroll {
                 self.start(drawn, path, INERTIA_DECAY, span, now)
             }
         }
+    }
+
+    /// Сдвиг на `path` сразу: доезд прерван.
+    pub fn nudge(&mut self, path: f64, span: Span, now: Instant) -> f64 {
+        let drawn = self.drawn(span.at, now);
+        let to = within(drawn + path, drawn, span.last);
+        self.halt(now);
+        if to != drawn {
+            self.moved = Some(now);
+        }
+
+        to - span.at
     }
 
     /// Доезд на `lines` строк, после которого строка `row` видна среди `page`.
@@ -239,11 +248,21 @@ impl Scroll {
         self.grip = None;
     }
 
-    /// Видимость полосы от 0 до 255; `hovered` - под указателем.
-    pub fn bar(&self, hovered: bool, now: Instant) -> u32 {
+    /// Указатель встал на полосу или сошёл с неё: гаснет она с этого времени.
+    pub fn hover_bar(&mut self, hovered: bool, now: Instant) {
+        (self.hovered, self.moved) = (hovered, Some(now));
+    }
+
+    /// Видна ли полоса и без прокрутки: под указателем или её держат.
+    fn lit(&self) -> bool {
+        self.hovered || self.grip.is_some()
+    }
+
+    /// Видимость полосы от 0 до 255.
+    pub fn bar(&self, now: Instant) -> u32 {
         let idle = self.moved.map(|at| now.saturating_duration_since(at));
 
-        bar_alpha(hovered || self.grip.is_some(), idle)
+        bar_alpha(self.lit(), idle)
     }
 
     /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
@@ -251,7 +270,7 @@ impl Scroll {
         if let Some(glide) = self.glide.filter(|glide| now < glide.end) {
             return Some((glide.end, true));
         }
-        let fades = self.moved.filter(|_| self.grip.is_none())? + BAR_HOLD;
+        let fades = self.moved.filter(|_| !self.lit())? + BAR_HOLD;
         let gone = fades + BAR_FADE;
 
         match now {
@@ -361,13 +380,18 @@ mod tests {
         at += scroll.drag_bar(1e6, BAR, at, now);
         near(at, 100.0);
         // Держат - видна и кадров не ждёт.
-        assert_eq!(scroll.bar(false, after(now, 5000)), 255);
+        assert_eq!(scroll.bar(after(now, 5000)), 255);
         assert_eq!(scroll.due(now), None);
         scroll.release_bar();
-        assert_eq!(scroll.bar(false, after(now, 1000)), 255);
-        assert_eq!(scroll.bar(false, after(now, 1100)), 127);
-        assert_eq!(scroll.bar(true, after(now, 5000)), 255);
-        assert_eq!(scroll.bar(false, after(now, 1200)), 0);
+        assert_eq!(scroll.bar(after(now, 1000)), 255);
+        assert_eq!(scroll.bar(after(now, 1100)), 127);
+        assert_eq!(scroll.bar(after(now, 1200)), 0);
+        // Под указателем видна, сошёл - гаснет с этого времени.
+        scroll.hover_bar(true, after(now, 4000));
+        assert_eq!(scroll.bar(after(now, 9000)), 255);
+        assert_eq!(scroll.due(after(now, 4000)), None);
+        scroll.hover_bar(false, after(now, 9000));
+        assert_eq!(scroll.bar(after(now, 10_100)), 127);
 
         // Мимо ползунка - берётся серединой; доезд стоит.
         at += scroll.wheel(WheelInput::Push(-30.0), Span { at, last: 100.0 }, now);
@@ -382,6 +406,6 @@ mod tests {
         let bar = Bar { rows: 1, ..BAR };
         assert_eq!(bar.thumb(0.0), None);
         assert_eq!(scroll.drag_bar(50.0, bar, 0.0, now), 0.0);
-        assert_eq!(scroll.bar(false, now), 0);
+        assert_eq!(scroll.bar(now), 0);
     }
 }

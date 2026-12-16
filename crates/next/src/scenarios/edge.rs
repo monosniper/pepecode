@@ -546,7 +546,7 @@ fn pointer_events_reach_the_text() {
     rig.event(WindowEvent::CursorLeft {
         device_id: DeviceId::dummy(),
     });
-    assert_eq!(rig.cycle.rest().cursor, Some(Cursor::Arrow));
+    assert_eq!(rig.cycle.rest().cursor, Some(Cursor::Default));
 }
 
 #[test]

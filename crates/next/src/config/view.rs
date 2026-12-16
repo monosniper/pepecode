@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
-use pepe_lib::lsp::registry::Custom;
+use pepe_lib::{keymap::Bindings, lsp::registry::Custom};
 use pepe_ui::draw::Look;
 
 use crate::exec::{Key, One};
@@ -52,6 +52,15 @@ impl Key for Style {
     type Pub = One<super::Config>;
     type Id = ();
     type Value = Arc<Look>;
+}
+
+/// Раскладка клавиш: умолчания и переопределения пользователя.
+pub struct Keymap;
+
+impl Key for Keymap {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = Arc<Bindings>;
 }
 
 /// Переносятся ли строки текстов по ширине.

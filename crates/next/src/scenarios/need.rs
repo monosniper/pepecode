@@ -16,6 +16,7 @@ use crate::{
         msg::{Answer, NeedMsg, Purpose, Question},
         view::Environment,
     },
+    popup::view::Dialog,
     servers::view::{Served, ServerState},
     world::{Installed, Missing},
 };
@@ -45,7 +46,11 @@ fn needs(h: &Harness) -> Vec<Reply<Answer>> {
 }
 
 fn title(h: &Harness) -> String {
-    h.title().unwrap_or_default()
+    let dialog = h.see::<Dialog>(&AreaId::Modal);
+
+    dialog.map_or(String::new(), |it| {
+        format!("{}\n{}\n{}", it.title, it.name, it.text)
+    })
 }
 
 fn signs(h: &Harness) -> Vec<Sign> {
@@ -326,6 +331,9 @@ fn question_waits_for_the_survey() {
         h.settle();
         assert_eq!(h.surveys(), 1, "итог уже есть");
         h.exec.send(NeedMsg::Recheck);
+        let going = h.start();
+        h.exec.send(NeedMsg::Recheck);
+        h.finish(going);
         h.settle();
         assert_eq!(h.surveys(), 2);
     }

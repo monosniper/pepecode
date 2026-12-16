@@ -12,6 +12,7 @@ pub mod keymap;
 pub mod lang;
 pub mod lsp;
 pub mod platform;
+pub mod popup;
 pub mod search;
 pub mod session;
 pub mod vcs;

@@ -18,11 +18,11 @@ use winit::{
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
-    window::{CursorIcon, Window, WindowId},
+    window::{Window, WindowId},
 };
 
 use super::{Edge, Wake, cycle::Cycle};
-use crate::exec::{Exec, input::Cursor, view::WindowView};
+use crate::exec::{Exec, WindowOp, view::WindowView};
 
 type Failure = Box<dyn Error>;
 
@@ -48,18 +48,28 @@ struct Desk<F> {
 }
 
 /// Заголовок окна проекта `root`.
-fn title(root: &Path) -> String {
+pub(crate) fn title(root: &Path) -> String {
     match root.file_name() {
         Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
         None => "PepeCode".into(),
     }
 }
 
-fn icon(cursor: Cursor) -> CursorIcon {
-    match cursor {
-        Cursor::Arrow => CursorIcon::Default,
-        Cursor::Text => CursorIcon::Text,
-        Cursor::Hand => CursorIcon::Pointer,
+/// Просит окно; композитор, который так не умеет, - строка журнала.
+fn ask(window: &Window, op: WindowOp) {
+    match op {
+        WindowOp::DragMove => {
+            if let Err(error) = window.drag_window() {
+                log!("перенос окна не начался: {error}");
+            }
+        }
+        WindowOp::DragResize(side) => {
+            if let Err(error) = window.drag_resize_window(side) {
+                log!("протяжка края окна не началась: {error}");
+            }
+        }
+        WindowOp::Minimize => window.set_minimized(true),
+        WindowOp::ToggleMaximize => window.set_maximized(!window.is_maximized()),
     }
 }
 
@@ -158,7 +168,10 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
             return event_loop.exit();
         }
         if let Some(cursor) = asks.cursor {
-            surface.window().set_cursor(icon(cursor));
+            surface.window().set_cursor(cursor);
+        }
+        for op in asks.window {
+            ask(surface.window(), op);
         }
         if asks.redraw {
             surface.window().request_redraw();

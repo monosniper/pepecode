@@ -21,17 +21,19 @@ use std::{
 };
 
 pub use ask::{AskId, Asker, Reply, Service};
-pub use component::{Action, Component, Cx, Due, Event, ExecEvent, Frames, Msg, Never, Part};
+pub use component::{
+    Action, Component, Cx, Due, Event, ExecEvent, Frames, Msg, Never, Part, WindowOp,
+};
 pub use key::{Family, Key, KeyRef, Many, One, Permits, Published, Reader, Seen, Stored, Value};
 pub(crate) use tracked::feeds;
 pub use tracked::{Publishes, Tracked, Unit, View};
 
 use crate::world::World;
 use component::{Delivery, Out, Parts, Step, Torn};
-use input::{Cursor, Input, Pointing, Under};
+use input::{Cursor, Input, Mods, Pointing, Under};
 use pepe_ui::draw::{Display, FontBase, Fonts, Raster};
 use stack::StackState;
-use view::{AreaRef, Point, Rect, WindowView};
+use view::{AreaRef, HotView, Point, Rect, WindowView};
 use work::{Arrival, Finished, Taken, WorkOp, Works};
 
 /// Шагов стека за одно событие; больше - круг сообщений.
@@ -84,6 +86,9 @@ pub struct Counts {
     pub inputs: Vec<(AreaRef, Input)>,
 }
 
+/// Владелец области упал, отвечая на вопрос.
+struct Fell;
+
 pub struct Exec {
     world: Arc<dyn World>,
     fonts: Fonts,
@@ -94,6 +99,8 @@ pub struct Exec {
     stack: Vec<Step>,
     stack_state: StackState,
     pointing: Pointing,
+    /// Просьбы к окну с прошлого `take_window`.
+    asked: Vec<WindowOp>,
     works: Works,
     arrivals: mpsc::Receiver<Arrival>,
     now: Instant,
@@ -127,6 +134,9 @@ impl Exec {
         let mut published = Published::new();
         published.put(&KeyRef::Window(()), Some(Value::Window(window)));
         published.put(&KeyRef::Project(()), Some(Value::Project(root)));
+        published.put(&KeyRef::Hot(()), Some(Value::Hot(HotView::default())));
+        published.put(&KeyRef::Tip(()), Some(Value::Tip(None)));
+        published.put(&KeyRef::Held(()), Some(Value::Held(Mods::NONE)));
         published.put(&KeyRef::Working(()), Some(Value::Working(Vec::new())));
 
         Exec {
@@ -139,6 +149,7 @@ impl Exec {
             stack: Vec::new(),
             stack_state: StackState::default(),
             pointing: Pointing::default(),
+            asked: Vec::new(),
             works: Works::new(sender),
             arrivals,
             now,
@@ -230,6 +241,7 @@ impl Exec {
     /// Пробуждение: наступившие сроки, кадр доезда.
     pub fn wake(&mut self) {
         self.begin();
+        self.pull_beyond();
         for part in self.order() {
             if !self.exiting && self.due(part).is_some_and(|due| due.at <= self.now) {
                 self.deliver(part, Delivery::Deadline);
@@ -243,12 +255,14 @@ impl Exec {
     pub fn sleep_until(&mut self) -> Option<Instant> {
         let now = self.now;
         loop {
+            let pointing = self.pointing.due();
             let due = Part::ALL.iter().filter_map(|&part| self.due(part));
             let next = due
                 .map(|due| match due.frames {
                     Frames::Until => now,
                     Frames::Once | Frames::No => due.at,
                 })
+                .chain(pointing)
                 .min();
             if self.stack.is_empty() {
                 return next;
@@ -272,6 +286,11 @@ impl Exec {
         self.begin();
         self.rescue();
         self.give_up();
+    }
+
+    /// Просьбы к окну с прошлого раза.
+    pub fn take_window(&mut self) -> Vec<WindowOp> {
+        std::mem::take(&mut self.asked)
     }
 
     /// Работы, которые полосы готовы отдать.
@@ -411,20 +430,20 @@ impl Exec {
         self.frame = frame;
     }
 
-    /// Что под точкой области; паника - компонент сброшен, ввод отменён.
-    fn under(&mut self, area: &AreaRef, at: Point) -> Option<Under> {
+    /// Что под точкой области, `None` - точка мимо; паника - компонент сброшен, ввод отменён.
+    fn under(&mut self, area: &AreaRef, at: Point) -> Result<Option<Under>, Fell> {
         let under = AssertUnwindSafe(|| {
             fuse::call(area.part, At::Under, || {
                 self.parts.under(area, at, self.now, &self.seen())
             })
         });
         match catch_unwind(under) {
-            Ok(under) => Some(under),
+            Ok(under) => Ok(under),
             Err(_) => {
                 self.fall(area.part, Torn::default());
                 self.run();
 
-                None
+                Err(Fell)
             }
         }
     }
@@ -502,6 +521,9 @@ impl Exec {
                 self.deliver(part, Delivery::Input(&area, Input::Chosen { key, choice }));
             }
             Step::Act(act, source, at) => self.route(act, source, at),
+            Step::Grab(part, grab) => self.grab(part, grab),
+            Step::LetGo(part) => self.pointing.forget(part),
+            Step::Window(op) => self.asked.push(op),
             Step::Ask { id, msg } => {
                 if self.works.asking(id) {
                     self.push(Step::Msg(msg));
@@ -509,6 +531,11 @@ impl Exec {
             }
             Step::Ready { id, msg } => {
                 if self.works.wanted(id) {
+                    self.push(Step::Msg(msg));
+                }
+            }
+            Step::Updated { id, msg } => {
+                if self.works.asking(id) {
                     self.push(Step::Msg(msg));
                 }
             }
@@ -600,6 +627,7 @@ impl Exec {
         if self.exiting {
             return;
         }
+        self.pointing.forget(part);
         let panics = self.panicked();
         let mut out = Out::new(self.number);
         let mut whole = panics <= PANICS && self.call(part, Delivery::Reset, &mut out);
