@@ -21,6 +21,8 @@ use crate::{
         view::{AreaId, AreaRef, EDITOR, Point, ROOT, Rect, Tip, WindowView},
     },
     layout::view::{FRAME, Split},
+    popup::view::Dialog,
+    status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
 
@@ -176,6 +178,16 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
         let before = top(h, "a.txt");
         h.wait(2000);
         assert!(top(h, "a.txt") - before <= 300.0 * 0.05 + 1e-6);
+        // Указатель за краем не стоит на месте - едет так же.
+        let before = top(h, "a.txt");
+        for x in 0..10 {
+            h.exec.pointer(Point {
+                x: below.x + f64::from(x),
+                ..below
+            });
+            h.wait(10);
+        }
+        assert!(top(h, "a.txt") > before);
 
         h.exec.pointer(cell(h, "a.txt", 3, 8));
         let still = top(h, "a.txt");
@@ -762,6 +774,23 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
             h.exec.pinch(0.08, TouchPhase::Moved);
         }
         assert_eq!(size(h), 32.0, "предел");
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.exec.pinch(0.08, TouchPhase::Moved);
+        assert_eq!(h.notice().unwrap().0, "сказано", "менять нечего");
+    });
+}
+
+/// Колесо листает текст под указателем, клавиши остаются в своём.
+#[test]
+fn wheel_over_the_other_side_rolls_it_and_keeps_the_keys() {
+    both(&[("a.txt", &long()), ("b.txt", &long())], |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        let focus = h.focus();
+        assert_eq!(focus, h.text_area("b.txt"));
+        h.wheel(cell(h, "a.txt", 1, 1), 1.0);
+        assert!(top(h, "a.txt") > 0.0);
+        assert_eq!((top(h, "b.txt"), h.focus()), (0.0, focus));
     });
 }
 
@@ -798,6 +827,70 @@ fn button_never_closes_what_another_opened() {
 }
 
 /// Средняя кнопка и кнопки "назад", "вперёд" ничего не выбирают и не закрывают.
+/// Знаки текста без клавиш не подсвечены; нажатие отдаёт ему клавиши и тут же сворачивает.
+#[test]
+fn fold_sign_of_the_other_side_folds_by_the_first_press() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        h.key("Ctrl+1");
+        let path = h.path("a.txt");
+        let decor = TextDecorations {
+            foldable: Arc::new(vec![(0, 1)]),
+            ..TextDecorations::default()
+        };
+        h.exec
+            .send(WitnessMsg::Decor(path.clone(), Box::new(decor)));
+        h.key("Ctrl+2");
+        assert_eq!(h.focus(), h.text_area("b.txt"));
+        let (place, grid) = (place(h, "a.txt"), h.see::<Viewport>(&path).unwrap().grid);
+        let sign = Point {
+            x: place.x + f64::from(grid.gutter) - 14.0,
+            y: place.y + 5.0,
+        };
+        h.exec.pointer(sign);
+        assert_eq!(h.exec.seen().hot(&h.text_area("a.txt")), Some(Source::Text));
+        let rows = h.see::<Viewport>(&path).unwrap().rows.len();
+        h.tap(sign, Button::Left, 1);
+        assert_eq!(h.focus(), h.text_area("a.txt"));
+        assert_eq!(h.see::<Viewport>(&path).unwrap().rows.len(), rows - 1);
+        assert_eq!(selected(h, "a.txt"), None);
+    });
+}
+
+/// Кнопки мыши "назад" и "вперёд" - действия листа фокуса, где бы ни был указатель.
+#[test]
+fn back_and_forward_of_the_mouse_are_acts() {
+    use pepe_ui::keys::Act as K;
+
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.exec.send(WitnessMsg::Tree);
+        h.tap(Point { x: 720.0, y: 350.0 }, Button::Left, 1);
+        let spot = cell(h, "a.txt", 0, 2);
+        for (button, act) in [(Button::Back, K::NavBack), (Button::Forward, K::NavForward)] {
+            let acted = (TREE, Input::Act(act, Source::Nowhere));
+            h.exec.counts.inputs.clear();
+            h.exec.press(spot, button);
+            assert!(h.exec.counts.inputs.contains(&acted), "{act:?}");
+        }
+    });
+}
+
+/// Нажатие в заголовке - мимо меню: оно закрыто, окно переносят.
+#[test]
+fn press_in_the_title_closes_the_menu_and_moves_the_window() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.tap(cell(h, "a.txt", 0, 2), Button::Right, 1);
+        let open = |h: &Harness| h.see::<Dialog>(&AreaId::Menu).is_some();
+        assert!(open(h));
+        h.tap(Point { x: 600.0, y: 15.0 }, Button::Left, 1);
+        assert!(!open(h));
+        assert_eq!(h.exec.take_window(), [WindowOp::DragMove]);
+    });
+}
+
 #[test]
 fn other_buttons_leave_the_text_alone() {
     both(FILES, |h| {
@@ -894,5 +987,31 @@ fn own_strokes_from_the_settings_replace_the_usual() {
         assert_eq!(h.text("b.txt"), "bbb\n");
         h.key("Alt+D");
         assert_eq!(h.text("b.txt"), "bbb\nbbb\n");
+    });
+}
+
+/// Сочетание, которым открывают строку, в ней её закрывает, даже если у поля на нём своё действие.
+#[test]
+fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
+    use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
+
+    both(FILES, |h| {
+        h.configure(|settings| {
+            let keys = [KeyName::Letter(b'F'), KeyName::Backspace];
+            let strokes = keys.map(|key| Stroke::new(Mods::CTRL, key));
+            settings
+                .keymap
+                .set(K::FindInFile, strokes.to_vec())
+                .unwrap();
+        });
+        h.open("a.txt", false);
+        let text = h.focus();
+        for key in ["Ctrl+F", "f", "o"] {
+            h.key(key);
+        }
+        assert_ne!(h.focus(), text);
+        h.key("Ctrl+Backspace");
+        assert_eq!(h.focus(), text);
+        assert_eq!(h.text("a.txt"), FILES[0].1);
     });
 }
