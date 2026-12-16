@@ -104,6 +104,9 @@ type Work<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
 
 type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
 
+/// Ожидание ответа на поданную просьбу.
+type Wait<V> = Box<dyn FnOnce() -> V + Send>;
+type Ahead<V> = Box<dyn FnOnce(&dyn World) -> Wait<V>>;
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
 
 enum Job<V> {
@@ -112,7 +115,7 @@ enum Job<V> {
     /// То же, но работа видит сохранённый ответ.
     Again(Renewal<V>),
     /// Просьба уходит миру, когда работа встаёт в полосу, поток ждёт ответа.
-    Ahead(Box<dyn FnOnce(&dyn World) -> Box<dyn FnOnce() -> V + Send>>),
+    Ahead(Ahead<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
 }

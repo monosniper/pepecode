@@ -191,7 +191,8 @@ fn copied_line_is_selected_and_pasted_above_until_another_copy() {
 
 #[test]
 fn paste_after_the_place_changed_is_dropped() {
-    let leaves: [(&str, fn(&mut Harness)); 4] = [
+    type Leave = (&'static str, fn(&mut Harness));
+    let leaves: [Leave; 4] = [
         ("набрано", |h| h.key("x")),
         ("курсор ушёл", |h| h.key("Right")),
         ("показан другой файл", |h| {
@@ -566,7 +567,8 @@ fn encoding_change_is_not_an_edit() {
         h.settle();
         h.key("x");
         h.settle();
-        (h.notes(), h.parsed());
+        h.notes();
+        h.parsed();
         let path = h.path("a.rs");
         let before = h.see::<Text>(&path).unwrap().clone();
         let encoding = Encoding::named("windows-1251").unwrap();

@@ -1,6 +1,6 @@
 //! Обмен текста с буфером обмена: копия, вырезание, вставка; без выделения - строк курсоров.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
 use pepe_ui::text::{Phrase, Text as Label};
@@ -22,9 +22,9 @@ pub(super) struct Spot {
 }
 
 impl Spot {
-    fn of(path: &PathBuf, editor: &Editor) -> Self {
+    fn of(path: &Path, editor: &Editor) -> Self {
         Spot {
-            path: path.clone(),
+            path: path.to_owned(),
             state: editor.state(),
             caret: editor.cursor(),
             selection: editor.selection(),
