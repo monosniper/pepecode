@@ -72,11 +72,16 @@ impl Clipboard {
         let _ = self.requests.send(Request::Copy(text));
     }
 
-    /// Чтение буфера для фонового потока.
+    /// Чтение буфера для фонового потока: просьба встаёт в очередь сразу, ответа ждёт поток.
     pub fn reader(&self) -> Reader {
         Reader {
             #[cfg(not(feature = "tests"))]
-            requests: self.requests.clone(),
+            pasted: {
+                let (reply, pasted) = mpsc::channel();
+                let _ = self.requests.send(Request::Paste(reply));
+
+                pasted
+            },
             #[cfg(feature = "tests")]
             text: self.text.clone(),
         }
@@ -106,7 +111,7 @@ impl Drop for Clipboard {
 /// Чтение буфера: ответ потока буфера на запрос вставки.
 pub struct Reader {
     #[cfg(not(feature = "tests"))]
-    requests: Sender<Request>,
+    pasted: mpsc::Receiver<PasteResult>,
     #[cfg(feature = "tests")]
     text: Option<String>,
 }
@@ -116,14 +121,7 @@ impl Reader {
         #[cfg(feature = "tests")]
         return Ok(self.text);
         #[cfg(not(feature = "tests"))]
-        {
-            let (reply, pasted) = mpsc::channel();
-            if self.requests.send(Request::Paste(reply)).is_err() {
-                return Err(GONE.into());
-            }
-
-            pasted.recv().unwrap_or_else(|_| Err(GONE.into()))
-        }
+        self.pasted.recv().unwrap_or_else(|_| Err(GONE.into()))
     }
 }
 

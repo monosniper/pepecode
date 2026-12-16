@@ -13,7 +13,7 @@ use super::{
     component::{Step, withdrawn},
 };
 pub use crate::list::Sign;
-use crate::world::{FileColors, ServerReply, World};
+use crate::world::{FileColors, Pasted, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,6 +26,8 @@ pub enum Lane {
     Highlight,
     /// Поиск и установка программ, просьбы системе.
     Tools,
+    /// Чтение буфера обмена: по порядку.
+    Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
 }
@@ -41,7 +43,7 @@ impl Lane {
             Lane::Reads | Lane::Highlight => 4,
             // Установка длится минутами и остальных не держит.
             Lane::Tools => 16,
-            Lane::Writes | Lane::Server(_) => 1,
+            Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
 
@@ -119,6 +121,9 @@ type Work<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
 
 type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
 
+/// Ожидание ответа на поданную просьбу.
+type Wait<V> = Box<dyn FnOnce() -> V + Send>;
+type Ahead<V> = Box<dyn FnOnce(&dyn World) -> Wait<V>>;
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
 
 enum Job<V> {
@@ -126,6 +131,8 @@ enum Job<V> {
     Here(Work<V>),
     /// То же, но работа видит сохранённый ответ.
     Again(Renewal<V>),
+    /// Просьба уходит миру, когда работа встаёт в полосу, поток ждёт ответа.
+    Ahead(Ahead<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
 }
@@ -233,6 +240,13 @@ impl<V> Query<V> {
     }
 }
 
+impl Query<Pasted> {
+    /// Чтение буфера обмена.
+    pub fn paste() -> Self {
+        Self::with(Lane::Clipboard, Job::Ahead(Box::new(|world| world.paste())))
+    }
+}
+
 /// Что уведомление сменило для отвечающего.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Touch {
@@ -335,7 +349,7 @@ impl Caches {
         match lane {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
-            Lane::Reads | Lane::Writes | Lane::Tools => {}
+            Lane::Reads | Lane::Writes | Lane::Tools | Lane::Clipboard => {}
         }
     }
 }
@@ -382,7 +396,8 @@ enum Done {
 
 type Run = Work<Done>;
 /// Сохранённый ответ и работа.
-type Begin = Box<dyn FnOnce(&mut Caches, RequestId, Sender<Arrival>) -> (Option<Msg>, Run)>;
+type Begin =
+    Box<dyn FnOnce(&mut Caches, RequestId, Sender<Arrival>, &dyn World) -> (Option<Msg>, Run)>;
 
 /// Запрос до постановки в полосу.
 pub struct Start {
@@ -406,7 +421,7 @@ impl Start {
             recall,
         } = query;
         let lost = reply.clone();
-        let begin: Begin = Box::new(move |caches, id, sender| {
+        let begin: Begin = Box::new(move |caches, id, sender, world| {
             let ([shown, known], remember) = recall
                 .map(|recall| recall(caches, lane))
                 .map_or(([None, None], None), |(known, remember)| {
@@ -426,6 +441,11 @@ impl Start {
             let run: Run = match job {
                 Job::Here(job) => Box::new(move |world| Done::Answer(finish(job(world)))),
                 Job::Again(job) => Box::new(move |world| Done::Answer(finish(job(world, known)))),
+                Job::Ahead(ask) => {
+                    let wait = ask(world);
+
+                    Box::new(move |_| Done::Answer(finish(wait())))
+                }
                 Job::Sent(send) => Box::new(move |world| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
@@ -778,7 +798,7 @@ impl Works {
         if !self.open(lane) {
             return steps.push(Step::Msg(lost()));
         }
-        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone());
+        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone(), world);
         steps.extend(first.map(|msg| Step::Ready { id, msg }));
         let request = Request {
             owner,

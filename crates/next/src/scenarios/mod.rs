@@ -24,5 +24,6 @@ mod scroll;
 mod servers;
 mod status;
 mod tabs;
+mod texts;
 mod typing;
 mod windows;

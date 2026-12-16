@@ -1478,7 +1478,7 @@ fn chosen_file_opens_with_the_caret_at_its_place() {
     both(FILES, |h| {
         h.open("a.rs", false);
         for name in ["b.rs", "b.rs", "a.rs"] {
-            let (path, at) = (h.path(name), Some((0, 2)));
+            let (path, at) = (h.path(name), Some((0, 2).into()));
             let how = How {
                 show: true,
                 ..How::default()

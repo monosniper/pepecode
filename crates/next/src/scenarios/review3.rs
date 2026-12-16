@@ -297,12 +297,17 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
 fn message_outlives_keys_that_do_not_reach_the_text() {
     both(FILES, |h| {
         h.open("a.txt", false);
+        h.key("Shift+Right");
         h.exec.send(StatusMsg::Show("сказано".into()));
         lone(h);
         h.press(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
         assert!(h.notice().is_some(), "меню открыто, команды тексту нет");
-        h.press(h.at(&h.text_area("a.txt"), 1, 2), Button::Left);
+        h.press(h.at(&h.text_area("a.txt"), 0, 1), Button::Left);
         assert!(h.notice().is_none(), "курсор поставлен");
+        h.exec.send(StatusMsg::Show("сказано".into()));
+        h.press(h.at(&h.text_area("a.txt"), 1, 3), Button::Right);
+        assert!(h.notice().is_none(), "одинокий курсор встал под меню");
+        h.key("Esc");
         h.exec.send(StatusMsg::Show("сказано".into()));
         h.key("Ctrl+S");
         assert!(

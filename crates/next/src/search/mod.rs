@@ -6,7 +6,7 @@ pub mod view;
 use std::{path::PathBuf, time::Instant};
 
 use pepe_core::Snapshot;
-use pepe_ui::text::{Text as Label, t};
+use pepe_ui::text::{Phrase, Text as Label, t};
 
 use pepe_ui::{
     draw::{
@@ -31,15 +31,19 @@ use crate::{
     },
     layout::view::PROMPT,
     panes::view::{Shown, text_area},
+    status::msg::StatusMsg,
     texts::{
-        msg::{Cause, How, TextsMsg},
+        msg::{Aim, Cause, How, TextsMsg},
         view::{Caret, Text},
     },
+    world::Pasted,
 };
 use msg::SearchMsg;
 use view::{Kind, PREVIEW, Prompt, PromptView};
 
 struct Line {
+    /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
+    number: u64,
     kind: Kind,
     field: Field,
     origin: Origin,
@@ -76,6 +80,8 @@ pub struct Search {
     peeked: Tracked<Peeked>,
     /// По найденному уже шагали: уход с места, где начали искать, - в истории.
     stepped: bool,
+    /// Сколько строк открыто за всё время.
+    opened: u64,
 }
 
 feeds! { Search {
@@ -234,7 +240,9 @@ impl Search {
     fn open(&mut self, kind: Kind, origin: Origin, cx: &mut Cx<Self>) {
         if self.line.get(&()).is_none_or(|line| line.kind != kind) {
             let field = Field::new("");
+            self.opened += 1;
             let line = Line {
+                number: self.opened,
                 kind,
                 field,
                 origin,
@@ -260,6 +268,10 @@ impl Search {
             let (path, first) = (path.clone(), !self.stepped);
             self.stepped = true;
             let cause = Cause::Found { first };
+            let at = Aim {
+                center: false,
+                ..at.into()
+            };
             cx.to(TextsMsg::Go { path, at, cause });
         }
     }
@@ -313,6 +325,20 @@ impl Search {
         }
     }
 
+    /// Прочитанное из буфера обмена - строке `number`, если она ещё открыта.
+    fn pasted(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
+        match pasted {
+            Ok(Some(clip)) => {
+                let line = self.line.get_mut(&(), cx);
+                if let Some(line) = line.filter(|line| line.number == number) {
+                    line.field.paste(&clip.text);
+                }
+            }
+            Ok(None) => {}
+            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+        }
+    }
+
     /// Открывает файл проекта, чьё имя набрано в строке.
     fn enter(&mut self, cx: &mut Cx<Self>) {
         let Some(line) = self.line.remove(&(), cx) else {
@@ -338,6 +364,7 @@ impl Component for Search {
             SearchMsg::Step { back } => self.step(back, cx),
             SearchMsg::Peek(path) => self.peek(Some(path), cx),
             SearchMsg::Leave => self.peek(None, cx),
+            SearchMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
         }
     }
 
@@ -362,10 +389,11 @@ impl Component for Search {
             Input::Act(K::CommonCancel | K::FindInFile, _) | Input::Close => {
                 self.line.remove(&(), cx);
             }
-            // Положить в буфер обмена и взять из него - с самим буфером (П11).
             Input::Act(act, _) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.field.act(act);
+                    let line_number = line.number;
+                    let pasted = move |pasted| SearchMsg::Pasted(line_number, pasted);
+                    line.field.serve(act, pasted, cx);
                 }
             }
             Input::Pointer {
@@ -436,6 +464,9 @@ impl Component for Search {
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Search::default();
+        *self = Search {
+            opened: self.opened,
+            ..Search::default()
+        };
     }
 }

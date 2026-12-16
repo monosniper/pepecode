@@ -253,7 +253,7 @@ fn jump_clears_the_message() {
         |h| {
             h.open("a.txt", false);
             show(h, "сказано");
-            let (path, at) = (h.path("a.txt"), (1, 0));
+            let (path, at) = (h.path("a.txt"), (1, 0).into());
             h.exec.send(TextsMsg::Go {
                 path,
                 at,
@@ -268,7 +268,7 @@ fn jump_clears_the_message() {
             let (path, how) = (h.path("a.txt"), How::default());
             h.exec.send(TextsMsg::Open {
                 path,
-                at: Some((1, 0)),
+                at: Some((1, 0).into()),
                 how,
             });
             assert_eq!(h.notice(), None);
@@ -543,7 +543,7 @@ fn line_tells_about_the_shown_text() {
         );
         h.exec.send(TextsMsg::Go {
             path: h.path(name),
-            at: (1, 5),
+            at: (1, 5).into(),
             cause: Cause::Quiet,
         });
         assert_eq!(shown(h)[3..], ["CRLF · 4", "2:8"], "широкий знак - две");

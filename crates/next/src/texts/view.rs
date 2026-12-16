@@ -36,6 +36,8 @@ pub struct TextView {
     /// Прочитан ли файл как текст.
     pub supported: bool,
     pub line_break: &'static str,
+    /// Перенос строк, если его переключали у этого текста; иначе - по настройке.
+    pub wraps: Option<bool>,
 }
 
 impl TextView {
@@ -62,6 +64,7 @@ impl PartialEq for TextView {
                 it.temporary,
                 it.disk,
                 it.language,
+                it.wraps,
             )
         };
 

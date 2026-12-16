@@ -48,7 +48,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("список"), "П14", "найденного списком нет"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
-    (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
@@ -62,24 +61,18 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
-        "текст-правка",
-        Till("клавиша Ctrl+V"),
-        "П11",
-        "буфера обмена нет",
+        "текст-меню",
+        What::Place([412, 109, 530, 168]),
+        "П18",
+        "git нет",
     ),
     (
-        "текст-широкие-знаки",
-        Till("клавиша Alt+Z"),
-        "П11",
-        "переключателя переноса нет",
+        "текст-меню",
+        What::Place([632, 109, 760, 168]),
+        "П18",
+        "git нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
-    (
-        "текст-правка",
-        Field("буфер"),
-        "П11",
-        "текст в буфер не копируется",
-    ),
     (
         "меню",
         Till("начало"),
@@ -98,12 +91,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "указатель-выделение",
-        Till("нажать 450 160 право"),
-        "П11",
-        "состава меню текста нет",
     ),
     (
         "указатель-ползунок",
@@ -154,6 +141,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
+        (Lane::Clipboard, _) => Some("чтение буфера"),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
@@ -279,8 +267,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        let none = !record.git && record.clipboard.is_none();
-        assert!(none, "git и буфера нет");
+        assert!(!record.git, "git нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
@@ -314,6 +301,9 @@ impl Player {
             programs: record.programs.clone().unwrap_or_default(),
             servers: servers.collect(),
         });
+        if let Some(text) = &record.clipboard {
+            harness.foreign(text);
+        }
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
@@ -657,6 +647,7 @@ impl Player {
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
         seen.push(("масштаб".into(), self.sizes()));
+        seen.push(("перенос".into(), h.wrapped().to_string()));
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));

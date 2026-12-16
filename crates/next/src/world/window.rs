@@ -105,7 +105,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
         // останавливается раньше, в `exiting`; не остановился - процесс там же и кончается. При
         // панике то же делает `drop` буфера.
-        unsafe { self.edge.board().attach(display.display.as_ptr()) };
+        unsafe { self.edge.clipboard().attach(display.display.as_ptr()) };
         let (root, wake) = (std::mem::take(&mut self.root), self.wake.clone());
         let mut cycle = Cycle::new(self.edge.clone(), root, view, wake);
         begin(&mut cycle.exec);
@@ -244,7 +244,7 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.cycle.iter_mut().for_each(Cycle::end);
         self.edge.close();
-        if !self.edge.board().stop() {
+        if !self.edge.clipboard().stop() {
             log!("поток буфера обмена не остановился: процесс завершается без него");
             log::flush();
             std::process::exit(self.failed.is_some().into());

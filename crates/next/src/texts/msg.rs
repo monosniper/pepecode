@@ -1,10 +1,37 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Command, Cursor};
+use pepe_core::{Buffer, Command, Cursor, Encoding};
 
-use crate::{exec::work::Answer, world::DiskStamp};
+use crate::{
+    exec::work::Answer,
+    world::{DiskStamp, Pasted},
+};
 
 pub type Loaded = Result<(Buffer, DiskStamp), String>;
+
+/// Место перехода.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aim {
+    pub at: Cursor,
+    /// Выделение от `at` до него, курсор - в нём.
+    pub end: Option<Cursor>,
+    /// Строка - в середину экрана; иначе - только если её не видно с запасом.
+    pub center: bool,
+    /// Колонки - в единицах сервера языка.
+    pub utf16: bool,
+}
+
+impl From<(usize, usize)> for Aim {
+    /// Курсор на (строка, символ), строка - в середину.
+    fn from((line, column): (usize, usize)) -> Self {
+        Aim {
+            at: Cursor { line, column },
+            end: None,
+            center: true,
+            utf16: false,
+        }
+    }
+}
 
 /// Как показать открытый файл.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -34,10 +61,10 @@ pub enum Cause {
 
 #[derive(Debug)]
 pub enum TextsMsg {
-    /// Открыть файл, курсор - на место `at` (строка, символ); читаемому - показать его иначе.
+    /// Открыть файл, курсор - на место `at`; читаемому - показать его иначе.
     Open {
         path: PathBuf,
-        at: Option<(usize, usize)>,
+        at: Option<Aim>,
         how: How,
     },
     Loaded {
@@ -64,10 +91,10 @@ pub enum TextsMsg {
         state: u64,
         stamp: Option<DiskStamp>,
     },
-    /// Курсор - на место (строка, символ).
+    /// Курсор - на место.
     Go {
         path: PathBuf,
-        at: (usize, usize),
+        at: Aim,
         cause: Cause,
     },
     /// Команда чужого владельца тексту `revision`; текст уже другой - ничего. `reveal` - область
@@ -84,6 +111,12 @@ pub enum TextsMsg {
         head: usize,
         last: usize,
     },
+    /// Писать файл в кодировке `encoding`: текст тот же, правка - до записи.
+    Encode { path: PathBuf, encoding: Encoding },
+    /// Перенос строк текста с клавишами - противоположный нынешнему.
+    Wrap,
+    /// Буфер обмена прочитан для первой из ждущих вставок.
+    Pasted(Pasted),
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
@@ -120,7 +153,7 @@ pub enum TextsEvent {
         path: PathBuf,
         from: Option<(PathBuf, Cursor)>,
         /// Место, к которому просили.
-        to: Option<(usize, usize)>,
+        to: Option<Cursor>,
         cause: Cause,
     },
 }

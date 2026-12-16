@@ -40,7 +40,7 @@ use super::probes::WitnessMsg;
 use crate::{
     config::{
         msg::ConfigMsg,
-        view::{Language, Tools},
+        view::{Language, Tools, Wraps},
     },
     disk::view::Writing,
     exec::{
@@ -63,8 +63,8 @@ use crate::{
         view::{Text, Viewport},
     },
     world::{
-        DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Request, Requirement,
-        ServerSignal, Start, Watched, World,
+        Board, Clip, DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
+        Request, Requirement, ServerSignal, Start, Watched, World,
     },
 };
 
@@ -167,8 +167,9 @@ struct State {
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
-    /// Текст в буфере обмена.
-    copied: Option<String>,
+    board: Board,
+    /// Отказ буфера обмена.
+    broken_board: Option<String>,
 }
 
 pub struct Fake {
@@ -275,8 +276,17 @@ impl World for Fake {
         HIGHLIGHTING.parse(request, 0)
     }
 
-    fn copy(&self, text: String) {
-        self.state().copied = Some(text);
+    fn copy(&self, clip: Clip) {
+        self.state().board.copy(clip);
+    }
+
+    fn paste(&self) -> Pasting {
+        let state = self.state();
+        match state.broken_board.clone() {
+            Some(error) if error.is_empty() => Box::new(|| panic!("чтение буфера упало")),
+            Some(error) => Box::new(|| Err(error)),
+            None => state.board.paste(),
+        }
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -682,7 +692,8 @@ impl Harness {
             browsed: Vec::new(),
             recorded: None,
             mark: "",
-            copied: None,
+            board: Board::default(),
+            broken_board: None,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -1176,7 +1187,26 @@ impl Harness {
 
     /// Текст в буфере обмена.
     pub fn copied(&self) -> Option<String> {
-        self.world.state().copied.clone()
+        self.world.state().board.text().map(str::to_owned)
+    }
+
+    /// Переносятся ли строки показанного текста.
+    pub fn wrapped(&self) -> bool {
+        let path = self.see::<Shown>(&()).and_then(|shown| shown.active());
+        let text = path.and_then(|path| self.see::<Text>(path));
+        let usual = self.see::<Wraps>(&()).is_some_and(|wraps| *wraps);
+
+        text.is_some_and(|text| text.wraps.unwrap_or(usual))
+    }
+
+    /// Другая программа положила в буфер обмена `text`.
+    pub fn foreign(&self, text: &str) {
+        self.world.state().board.foreign(text);
+    }
+
+    /// Буфер обмена отказывает словами `error`; пусто - чтение падает.
+    pub fn break_board(&self, error: &str) {
+        self.world.state().broken_board = Some(error.into());
     }
 
     /// Сколько раз прочитаны файлы.

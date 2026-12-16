@@ -14,10 +14,10 @@ use super::{
         Answer, Asked, Lane, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp,
     },
 };
-use crate::world::World;
+use crate::world::{Clip, Pasted, World};
 use pepe_ui::{
     draw::{Display, Fonts, Look},
-    text::Text,
+    text::{Text, t},
 };
 
 /// Срок владельца.
@@ -148,7 +148,7 @@ pub(super) enum Step {
     LetGo(Part),
     Window(WindowOp),
     /// Текст - в буфер обмена.
-    Copy(String),
+    Copy(Clip),
     /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: AskId,
@@ -300,9 +300,19 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Текст - в буфер обмена: его ждать не надо, а прежнее чтение буфера запись не обгонит.
-    pub fn copy(&mut self, text: String) {
+    pub fn copy(&mut self, clip: impl Into<Clip>) {
         fuse::tick();
-        self.out.steps.push(Step::Copy(text));
+        self.out.steps.push(Step::Copy(clip.into()));
+    }
+
+    /// Чтение буфера обмена: несколько идут по порядку просьб, копия за ними их не меняет.
+    pub fn paste(&mut self, reply: impl Fn(Pasted) -> C::Msg + Send + Sync + 'static) {
+        self.query(Query::paste(), move |answer| {
+            reply(match answer {
+                Answer::Fresh(pasted) | Answer::Cached(pasted) => pasted,
+                Answer::Failed => Err(t(Text::ClipboardStopped).into()),
+            })
+        });
     }
 
     /// Действия не сделать: причина - пользователю.

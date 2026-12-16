@@ -212,19 +212,14 @@ impl Component for Status {
     /// Сообщение о внутренней ошибке открывает журнал.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let Input::Pointer {
-            at,
             button: Button::Left,
+            source: Source::Notice,
             ..
         } = input
         else {
             return;
         };
-        let seen = cx.seen();
-        let Some((_, place)) = seen.place(&STATUS) else {
-            return;
-        };
-        let spot = self.bar(place.rect, cx.now, &seen).under(at);
-        if let (Some(Source::Notice), Some(path)) = (spot, self.journal.clone()) {
+        if let Some(path) = self.journal.clone() {
             let how = How {
                 show: true,
                 ..How::default()
