@@ -449,8 +449,8 @@ fn favicon_outlives_the_fall_of_the_layout() {
         h.panic_at(Part::Layout, At::Under, 0);
         h.exec.pointer(Point { x: 300.0, y: 19.0 });
         h.assert_fell();
-        // Сообщение о сбое гаснет с действием.
-        h.key("Esc");
+        // Сообщение о сбое гаснет с командой тексту.
+        h.key("Home");
         assert!(frame(h) == before);
     });
 }
