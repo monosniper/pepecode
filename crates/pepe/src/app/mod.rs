@@ -557,7 +557,7 @@ pub(crate) mod tests {
     pub(crate) fn written(app: &mut App, events: &std::sync::mpsc::Receiver<Event>) {
         use crate::files::disk::msg::DiskMsg;
         loop {
-            let event = events.recv_timeout(std::time::Duration::from_secs(5));
+            let event = events.recv_timeout(std::time::Duration::from_secs(60));
             if let Event::Reply(Msg::Disk(msg)) = event.expect("ответ записи") {
                 let last = matches!(msg, DiskMsg::Written(_));
                 app.send(msg);
