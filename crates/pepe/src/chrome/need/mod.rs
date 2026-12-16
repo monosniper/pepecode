@@ -19,9 +19,10 @@ use crate::app::{Fx, Part};
 use crate::chrome::popup::msg::Question;
 use crate::lang::syntax::Language;
 use crate::paint::Role;
-use crate::platform::environment::{self, Requirement};
+use crate::platform::environment::Requirement;
+use crate::platform::needs::{Installed, Purpose};
 use crate::text::{Text, t};
-use msg::{Installed, NeedAnswer, Purpose};
+use msg::NeedAnswer;
 use pepe_lib::platform::needs::{CLAUDE_SETUP, Lack, Missing, install, lacking, lacking_grammar};
 
 /// Кнопки окошка: отмена и установка (у Claude Code - ссылка).
@@ -195,6 +196,7 @@ mod tests {
     use crate::app::{App, Event, Msg};
     use crate::chrome::busy::msg::BackgroundWork;
     use crate::paint::ModalSpot;
+    use crate::platform::environment;
     use crate::viewers::msg::ViewersMsg;
     use msg::NeedMsg;
     use pepe_lib::lsp::registry;

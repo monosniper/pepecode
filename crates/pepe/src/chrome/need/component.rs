@@ -10,7 +10,7 @@ use std::{
 
 use pepe_ui::keys::Act;
 
-use super::msg::{Installed, NeedAnswer, NeedMsg, Purpose};
+use super::msg::{NeedAnswer, NeedMsg};
 use super::{
     Ask, BACK, CLAUDE_SETUP, GO, Lack, Missing, Need, Verdict, Wait, answer_dropped,
     answer_installed, answer_present, lacking, lacking_grammar, question,
@@ -33,6 +33,7 @@ use crate::keymap::msg::Press;
 use crate::lang::{parse::msg::ParseMsg, syntax::Language};
 use crate::paint::{self, Focus};
 use crate::platform::environment::{self, Requirement};
+use crate::platform::needs::{Installed, Purpose};
 use crate::text::{Phrase, Text, t};
 use pepe_lib::{
     lsp::registry,

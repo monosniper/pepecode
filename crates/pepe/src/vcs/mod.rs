@@ -22,7 +22,7 @@ use crate::{
         busy::msg::{BackgroundWork, BusyMsg},
         need::{
             Need,
-            msg::{NeedAnswer, NeedMsg, Purpose},
+            msg::{NeedAnswer, NeedMsg},
         },
         notice::msg::NoticeMsg,
     },
@@ -39,6 +39,7 @@ use crate::{
     },
 };
 use msg::{VcsEvent, VcsMsg};
+use pepe_lib::platform::needs::Purpose;
 use pepe_lib::vcs::{branch_review::NETWORK, git, status::of_letter};
 
 impl Vcs {

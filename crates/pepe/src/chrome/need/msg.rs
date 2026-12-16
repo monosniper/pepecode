@@ -6,7 +6,7 @@ use crate::editor::scroll::WheelInput;
 use crate::keymap::msg::Press;
 use crate::lang::syntax::Language;
 use crate::platform::environment::Requirement;
-pub(crate) use crate::platform::needs::{Installed, Purpose};
+use crate::platform::needs::{Installed, Purpose};
 
 /// Сообщение нехватке программ.
 #[derive(Debug)]

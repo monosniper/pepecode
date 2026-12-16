@@ -25,12 +25,13 @@ use crate::{
         },
     },
     editor::texts::msg::{Doc, Held},
-    lang::{hints::msg::Call, syntax::Language},
+    lang::syntax::Language,
     lsp::{
         Server,
         msg::{FixesQuery, Kind, PlacesQuery, Question, ServersAnswer, ServersMsg, Why, WordSpan},
     },
 };
+use pepe_lib::lsp::Call;
 pub(crate) use pepe_lib::lsp::Places;
 use pepe_lib::lsp::{
     self,
@@ -435,90 +436,6 @@ impl Servers {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::app::App;
-    use crate::app::harness::{Harness, Order, Scene, fake::Replies};
-    use serde_json::json;
-
-    /// Проект с файлами `files` (путь от корня, текст), первый открыт и показан; подложной
-    /// сервер PHP с возможностями `capabilities` (ответ `initialize`) готов и знает текст, сам
-    /// на вопросы не отвечает - ответы даёт тест (`App::server_replied`); `settings` - файл
-    /// настроек сверх команды сервера. Прогон и команда сервера.
-    pub(crate) fn serving(
-        files: &[(&str, &str)],
-        capabilities: serde_json::Value,
-        settings: &str,
-    ) -> (Harness, lsp::Program) {
-        let replies = Replies::new().on("initialize", json!({"capabilities": capabilities}));
-        let settings = format!("server.php = intelephense --stdio\n{settings}");
-        let scene = (Scene::new().project(files).settings(&settings))
-            .server("php", replies)
-            .open(files[0].0);
-        let h = scene.build(Order::Forward);
-        let command = (h.view::<Servers>().command(Language::Php.module()))
-            .expect("сервер PHP готов")
-            .clone();
-
-        (h, command)
-    }
-
-    /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
-    pub(crate) fn asked(
-        app: &App,
-        command: &lsp::Program,
-        which: impl Fn(&PendingRequest) -> bool,
-    ) -> (u64, Vec<u64>) {
-        let service = servers(app).service(command).unwrap();
-        let ids = (service.asked.iter())
-            .filter(|(_, asked)| which(asked))
-            .map(|(id, _)| *id)
-            .collect();
-
-        (service.server.id, ids)
-    }
-
-    /// Серверы окна для чтения тестом.
-    pub(crate) fn servers(app: &App) -> &Servers {
-        crate::app::component::Has::part(&app.parts)
-    }
-
-    #[test]
-    fn language_row_tells_what_its_server_is_doing() {
-        let php = Language::Php.module();
-        let mut lsp = Servers::default();
-        assert_eq!(lsp.language_state(php, false, true), "выключен");
-        assert_eq!(
-            lsp.language_state(php, true, true),
-            "сервер - с первым файлом"
-        );
-        lsp.providing.insert(php);
-        assert_eq!(lsp.language_state(php, true, true), "готовлю сервер…");
-        lsp.providing.clear();
-        lsp.provided.insert(php, Vec::new());
-        assert_eq!(lsp.language_state(php, true, true), "только подсветка");
-        let markdown = Language::Markdown.module();
-        assert_eq!(lsp.language_state(markdown, true, false), "");
-    }
-
-    #[test]
-    fn edit_reaches_the_server_after_the_typing_pause() {
-        let (mut h, _) = serving(
-            &[("typed.php", "<?php\n")],
-            json!({}),
-            "inlay_hints = off\n",
-        );
-        let due = |h: &Harness| h.view::<Servers>().due.len();
-        h.key("A");
-        assert_eq!(due(&h), 1);
-        h.advance(TYPING / 2);
-        assert_eq!(due(&h), 1, "пауза набора не кончилась");
-        h.advance(TYPING);
-        assert_eq!(due(&h), 0);
-    }
-}
-
 impl Servers {
     /// Сервер модуля `module` готовится или ждёт Ctrl+B: открытие файла его не запускает.
     fn waits(&self, module: usize) -> bool {
@@ -836,4 +753,88 @@ fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
     };
 
     Some(std::mem::discriminant(&kind))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::app::App;
+    use crate::app::harness::{Harness, Order, Scene, fake::Replies};
+    use serde_json::json;
+
+    /// Проект с файлами `files` (путь от корня, текст), первый открыт и показан; подложной
+    /// сервер PHP с возможностями `capabilities` (ответ `initialize`) готов и знает текст, сам
+    /// на вопросы не отвечает - ответы даёт тест (`App::server_replied`); `settings` - файл
+    /// настроек сверх команды сервера. Прогон и команда сервера.
+    pub(crate) fn serving(
+        files: &[(&str, &str)],
+        capabilities: serde_json::Value,
+        settings: &str,
+    ) -> (Harness, lsp::Program) {
+        let replies = Replies::new().on("initialize", json!({"capabilities": capabilities}));
+        let settings = format!("server.php = intelephense --stdio\n{settings}");
+        let scene = (Scene::new().project(files).settings(&settings))
+            .server("php", replies)
+            .open(files[0].0);
+        let h = scene.build(Order::Forward);
+        let command = (h.view::<Servers>().command(Language::Php.module()))
+            .expect("сервер PHP готов")
+            .clone();
+
+        (h, command)
+    }
+
+    /// Номер запуска сервера `command` и номера его запросов, ждущих ответа, о которых `which`.
+    pub(crate) fn asked(
+        app: &App,
+        command: &lsp::Program,
+        which: impl Fn(&PendingRequest) -> bool,
+    ) -> (u64, Vec<u64>) {
+        let service = servers(app).service(command).unwrap();
+        let ids = (service.asked.iter())
+            .filter(|(_, asked)| which(asked))
+            .map(|(id, _)| *id)
+            .collect();
+
+        (service.server.id, ids)
+    }
+
+    /// Серверы окна для чтения тестом.
+    pub(crate) fn servers(app: &App) -> &Servers {
+        crate::app::component::Has::part(&app.parts)
+    }
+
+    #[test]
+    fn language_row_tells_what_its_server_is_doing() {
+        let php = Language::Php.module();
+        let mut lsp = Servers::default();
+        assert_eq!(lsp.language_state(php, false, true), "выключен");
+        assert_eq!(
+            lsp.language_state(php, true, true),
+            "сервер - с первым файлом"
+        );
+        lsp.providing.insert(php);
+        assert_eq!(lsp.language_state(php, true, true), "готовлю сервер…");
+        lsp.providing.clear();
+        lsp.provided.insert(php, Vec::new());
+        assert_eq!(lsp.language_state(php, true, true), "только подсветка");
+        let markdown = Language::Markdown.module();
+        assert_eq!(lsp.language_state(markdown, true, false), "");
+    }
+
+    #[test]
+    fn edit_reaches_the_server_after_the_typing_pause() {
+        let (mut h, _) = serving(
+            &[("typed.php", "<?php\n")],
+            json!({}),
+            "inlay_hints = off\n",
+        );
+        let due = |h: &Harness| h.view::<Servers>().due.len();
+        h.key("A");
+        assert_eq!(due(&h), 1);
+        h.advance(TYPING / 2);
+        assert_eq!(due(&h), 1, "пауза набора не кончилась");
+        h.advance(TYPING);
+        assert_eq!(due(&h), 0);
+    }
 }

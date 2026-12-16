@@ -8,7 +8,7 @@ use pepe_core::Cursor;
 use crate::app::ask::{Message, Ticket};
 use crate::lang::syntax::Span;
 use crate::lsp::msg::WordSpan;
-pub(crate) use pepe_lib::lsp::Call;
+use pepe_lib::lsp::Call;
 
 /// Сообщение подсказкам.
 #[derive(Debug)]

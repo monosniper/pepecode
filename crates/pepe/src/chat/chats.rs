@@ -16,7 +16,7 @@ use crate::chrome::{
     busy::msg::{BackgroundWork, BusyMsg},
     need::{
         Need,
-        msg::{NeedAnswer, NeedMsg, Purpose},
+        msg::{NeedAnswer, NeedMsg},
     },
     notice::msg::NoticeMsg,
 };
@@ -28,6 +28,7 @@ use crate::search::prompt::{
 };
 use crate::text::{Text, t};
 use pepe_lib::chat::{self, Chat, ChatUpdate, Launch};
+use pepe_lib::platform::needs::Purpose;
 
 impl Talk {
     pub(crate) fn new() -> Self {

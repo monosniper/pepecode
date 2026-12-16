@@ -21,7 +21,7 @@ fn signature(app: &mut App, command: &pepe_lib::lsp::Program) {
         select: false,
     };
     app.edit_shown(place, crate::editor::texts::msg::ScrollAfter::Stay);
-    app.send(HintsMsg::Signature(crate::lang::hints::msg::Call::Invoked));
+    app.send(HintsMsg::Signature(pepe_lib::lsp::Call::Invoked));
     let (server, ids) = asked(app, command, |asked| {
         matches!(asked, PendingRequest::Signature(..))
     });
