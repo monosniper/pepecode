@@ -1,5 +1,6 @@
 //! Окошки вопросов и меню: клавиши, указатель, очередь, ответы, рисование.
 
+use pepe_lib::keymap::pressed::press;
 use pepe_ui::{
     keys::Act as K,
     paint::Focus,
@@ -395,7 +396,9 @@ fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
         h.wait(40);
         let way = over.y - h.label(&MENU, "строка 9").y + 4.0 * 24.0;
         assert!(way > 10.0 && way < 6.0 * 24.0 - 10.0, "едет: {way}");
+        assert!(h.exec.moving());
         h.wait(2000);
+        assert!(!h.exec.moving());
         assert_eq!((menu(h).picked, menu(h).top), (15, 7.0));
         h.click_label(&MENU, "строка 8");
         assert_eq!(last(h), chosen(8, false));
@@ -412,6 +415,7 @@ fn any_other_key_closes_the_menu_but_not_a_lone_modifier() {
             assert!(!h.popup(AreaId::Menu), "{key}");
         }
         ask_menu(h, projects());
+        h.exec.key(&press::shift());
         h.hold("Shift");
         assert!(h.popup(AreaId::Menu));
         h.click_label(&MENU, "alpha");
@@ -462,6 +466,9 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         h.key("Esc");
         h.exec.send(WitnessMsg::Reload(projects()));
         assert!(!h.popup(AreaId::Menu));
+        acts(h, &[K::EditUndo], Source::Text);
+        h.exec.send(WitnessMsg::Reload(projects()));
+        assert_eq!(menu(h).texts().len(), 1);
     });
 }
 
@@ -644,5 +651,41 @@ fn question_about_a_file_stands_aside_from_the_queue() {
         h.work();
         assert_eq!(h.on_disk("a.rs"), "xодин\nдва\nтри\n");
         assert!(!h.visible(&area));
+    });
+}
+
+/// Затемнение окошка накрывает и заголовок окна.
+#[test]
+fn window_shades_the_head() {
+    both(ONE, |h| {
+        h.open("a.rs", false);
+        let head = |h: &Harness| h.pixels()[10 * WIDTH as usize + WIDTH as usize / 2];
+        let before = head(h);
+        ask(h, Ask::Question(question()));
+        assert_ne!(head(h), before);
+    });
+}
+
+/// Нажатие в вопросе о файле возвращает выбор основной кнопке: вопрос стоит, пока файл читается, и
+/// Enter не пишет поверх.
+#[test]
+fn press_in_a_question_about_a_file_returns_the_choice() {
+    both(ONE, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "чужое\n");
+        let area = h.question("a.rs");
+        let focus = |h: &Harness| h.see::<Dialog>(&area.area).unwrap().focus;
+        h.key("Right");
+        assert_eq!(focus(h), Focus::Button(0));
+        h.click_label(&area, t(Text::TakeFromDisk));
+        assert!(h.visible(&area), "файл ещё читается");
+        assert_eq!(focus(h), Focus::Button(1));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(
+            (h.on_disk("a.rs"), h.text("a.rs")),
+            ("чужое\n".into(), "чужое\n".into())
+        );
     });
 }

@@ -236,6 +236,17 @@ pub mod press {
 
     use super::{DIGITS, FUNCTIONS, LETTERS, NAMED, PAD, Pressed, SIGNS};
 
+    /// Нажата сама клавиша Shift.
+    pub fn shift() -> Pressed {
+        Pressed {
+            logical: Key::Named(NamedKey::Shift),
+            physical: PhysicalKey::Code(KeyCode::ShiftLeft),
+            text: None,
+            repeat: false,
+            mods: Mods::NONE,
+        }
+    }
+
     /// Клавиши F1-F24 по месту.
     const F_PLACES: [KeyCode; 24] = [
         KeyCode::F1,
