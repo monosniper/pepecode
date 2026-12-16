@@ -198,6 +198,20 @@ pub(crate) fn send(
     id
 }
 
+/// Вид вопроса, ответа на который ждут.
+pub(super) fn asked_kind(asked: &PendingRequest) -> Option<std::mem::Discriminant<Kind>> {
+    let kind = match asked {
+        PendingRequest::Signature(..) => Kind::Signature(pepe_lib::lsp::Call::Moved),
+        PendingRequest::Fixes(..) => Kind::Fixes(Vec::new()),
+        PendingRequest::Info(_, _, word) => Kind::Info(*word),
+        PendingRequest::Complete(..) => Kind::Complete,
+        PendingRequest::Target(_, _, word) => Kind::Target(*word),
+        _ => return None,
+    };
+
+    Some(std::mem::discriminant(&kind))
+}
+
 impl Servers {
     /// Ждущие вопросы о закрытых файлах - отказ `Gone`, о языке без сервера - `NoServer`.
     pub(super) fn unserved(&mut self, fx: &mut Fx<Servers>) {
