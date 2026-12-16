@@ -4,6 +4,7 @@
 mod button;
 mod empty;
 mod field;
+mod files;
 mod key_chip;
 mod list;
 mod modal;
@@ -14,6 +15,10 @@ mod tabs;
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at};
+pub use files::{
+    HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
+    tree_rows,
+};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
 pub use modal::ModalPlace;

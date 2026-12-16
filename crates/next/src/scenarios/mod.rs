@@ -4,6 +4,7 @@ mod acceptance;
 mod colors;
 mod cost;
 mod drawing;
+mod files;
 mod focus;
 pub mod harness;
 mod history;

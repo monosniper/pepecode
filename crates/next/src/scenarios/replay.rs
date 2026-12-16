@@ -26,8 +26,7 @@ use crate::{
     exec::{
         Part, WindowOp,
         input::{Button, Mods},
-        place_of,
-        view::{EDITOR, Point, Rect, Window, WindowView, Working},
+        view::{Point, Window, WindowView, Working},
         work::{Lane, Taken},
     },
     panes::view::Shown,
@@ -47,9 +46,7 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("строка"), "П14", "строка поиска - упрощённая"),
     (ALL, Field("список"), "П14", "найденного списком нет"),
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
-    (ALL, Field("дерево"), "П8", "дерева нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
-    (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
@@ -72,7 +69,12 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П18",
         "git нет",
     ),
-    ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
+    (
+        "язык-markdown",
+        Field("панель"),
+        "П20",
+        "предпросмотра справа нет",
+    ),
     (
         "меню",
         Till("начало"),
@@ -112,21 +114,9 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужое место рядом с редактором: панель файлов.
-fn around(editor: Rect, window: WindowView) -> Wait {
-    let head = 38.0 * window.scale;
-    let below = editor.y + editor.height;
-    let place = [0.0, head, editor.x, below].map(|side| side as usize);
-
-    Wait {
-        what: What::Place(place),
-        task: "П8".into(),
-        reason: "панели файлов нет".into(),
-    }
-}
-
 /// Имена работ: места запросов и то, что пишет main.
-const JOBS: [(&str, &str); 3] = [
+const JOBS: [(&str, &str); 4] = [
+    ("dir", "чтение каталога"),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
     ("take", "перечитать файл"),
@@ -142,6 +132,15 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Clipboard, _) => Some("чтение буфера"),
+        (Lane::Files, name) => Some(match name.expect("у работы с файлами есть место")
+        {
+            "create" => "создание",
+            "places" => "проверка мест",
+            "transfer" => "перенос",
+            "trash" => "корзина",
+            "undo" => "отмена",
+            other => panic!("работы `{other}` нет"),
+        }),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
@@ -190,6 +189,8 @@ fn part(name: &str) -> Part {
         "разбор" => Part::Parse,
         "диск" => Part::Disk,
         "поиск" => Part::Search,
+        "дерево" => Part::Files,
+        "файлы" => Part::FileOps,
         _ => panic!("части `{name}` нет"),
     }
 }
@@ -228,7 +229,7 @@ struct Player {
 /// Исполняет `record` в каталоге `place` до шага, который ждёт; итог - в каталог `out`.
 fn play(name: &str, record: &Record, place: &Path, out: &Path) {
     let mut out = Outcome::new(out).expect("каталог итога");
-    let mut waits = waits(name);
+    let waits = waits(name);
     let stop = waits.iter().find_map(|wait| match &wait.what {
         What::Step(step) => Some(step.clone()),
         _ => None,
@@ -245,7 +246,6 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.push(around(player.editor(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -360,11 +360,6 @@ impl Player {
         let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
 
         self.jobs.extend(taken.filter(|work| !idle(work)));
-    }
-
-    /// Место редактора.
-    fn editor(&self) -> Rect {
-        place_of(&self.harness.exec, &EDITOR).expect("место")
     }
 
     fn window(&self) -> WindowView {
@@ -508,9 +503,10 @@ impl Player {
             Step::Work(None) => self.work(),
             Step::Write { path, text } => {
                 let file = h.path(path);
+                let appeared = !file.exists();
                 fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
                 fs::write(file, text).expect("файл записан");
-                self.changed(&[path]);
+                self.changed(&[(path, appeared)]);
             }
             Step::Remove(path) => {
                 let file = h.path(path);
@@ -519,11 +515,11 @@ impl Player {
                     false => fs::remove_file(file),
                 };
                 removed.expect("удалено");
-                self.changed(&[path]);
+                self.changed(&[(path, true)]);
             }
             Step::Rename(from, to) => {
                 fs::rename(h.path(from), h.path(to)).expect("перенесено");
-                self.changed(&[from, to]);
+                self.changed(&[(from, true), (to, true)]);
             }
             Step::Focus(focused) => {
                 let focused = *focused;
@@ -560,9 +556,9 @@ impl Player {
         self.asked = asked.into_iter().map(words).collect();
     }
 
-    /// Слежка за диском сообщила о переменах.
-    fn changed(&mut self, names: &[&str]) {
-        self.harness.watched(names);
+    /// Слежка за диском сообщила о переменах; с каждой - сменилось ли само имя.
+    fn changed(&mut self, names: &[(&str, bool)]) {
+        self.harness.watched_as(names);
         while self.harness.exec.arrive() {}
     }
 
@@ -648,6 +644,8 @@ impl Player {
         seen.push(("статус".into(), notice));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
+        seen.push(("дерево".into(), h.tree_words()));
+        seen.push(("панель".into(), h.panel_words()));
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));
@@ -656,7 +654,9 @@ impl Player {
         seen.push(("выход".into(), h.exec.closed().to_string()));
         seen.push(("указатель".into(), h.exec.cursor().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));
-        let jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
+        let mut jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
+        // Сколькими потоками читаются каталоги, снаружи не видно.
+        jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
 

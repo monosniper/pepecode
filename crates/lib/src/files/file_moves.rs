@@ -7,7 +7,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::files::file_undo::{Step, mark};
+use crate::files::{
+    Bin,
+    file_undo::{Step, mark},
+};
 use crate::paint::{Target, Zone};
 use crate::text::{Phrase, Text, t};
 
@@ -173,13 +176,18 @@ pub fn transfer_one(
     job: &Job,
     copy: bool,
     undo: &mut Vec<Step>,
+    bin: &dyn Bin,
 ) -> Result<Option<PathBuf>, String> {
     let dir = job.from.is_dir();
+    // Занявшее место держит в себе переносимое: корзина унесла бы и его.
+    if job.take == CollisionPolicy::Replace && job.from.starts_with(&job.to) {
+        return Err(Phrase::Exists(&crate::infra::util::name(&job.to)).to_string());
+    }
     let to = match job.take {
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
         CollisionPolicy::Copy => free_copy(&job.to, dir),
         CollisionPolicy::Replace => {
-            if let Some(id) = crate::platform::trash(&job.to)? {
+            if let Some(id) = bin.put(&job.to)? {
                 undo.push(Step::Restore {
                     path: job.to.clone(),
                     id,
@@ -242,7 +250,7 @@ pub fn droppable(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infra::util::TempDir;
+    use crate::{files::SystemBin, infra::util::TempDir};
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
@@ -313,7 +321,7 @@ mod tests {
         let jobs = check(plan(std::slice::from_ref(&src), &dst, true).unwrap());
         assert_eq!(jobs[0].take, CollisionPolicy::Free);
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new()),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemBin),
             Ok(Some(dst.join("src")))
         );
         assert_eq!(fs::read_to_string(dst.join("src/inner/a.rs")).unwrap(), "a");
@@ -323,7 +331,7 @@ mod tests {
         assert_eq!(jobs[0].take, CollisionPolicy::Taken);
         jobs[0].take = CollisionPolicy::Copy;
         assert_eq!(
-            transfer_one(&jobs[0], false, &mut Vec::new()),
+            transfer_one(&jobs[0], false, &mut Vec::new(), &SystemBin),
             Ok(Some(dst.join("a копия.rs")))
         );
         assert!(!from.exists());
@@ -331,7 +339,7 @@ mod tests {
         // Копия в ту же папку - следующее свободное имя копии.
         let jobs = check(plan(&[dst.join("a.rs")], &dst, true).unwrap());
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new()),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemBin),
             Ok(Some(dst.join("a копия 2.rs")))
         );
         // Пропущенное не трогается.
@@ -341,6 +349,9 @@ mod tests {
             take: CollisionPolicy::Skip,
             ..jobs[0].clone()
         };
-        assert_eq!(transfer_one(&skipped, true, &mut Vec::new()), Ok(None));
+        assert_eq!(
+            transfer_one(&skipped, true, &mut Vec::new(), &SystemBin),
+            Ok(None)
+        );
     }
 }

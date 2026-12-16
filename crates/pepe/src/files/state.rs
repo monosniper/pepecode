@@ -14,11 +14,12 @@ use crate::app::{Cx, Fact, Fx, Keep, Reply, WindowOp};
 use crate::chrome::{busy::msg::BackgroundWork, busy::msg::BusyMsg, notice::msg::NoticeMsg};
 use crate::editor::scroll::Scroller;
 use crate::files::file_moves::TreeDrag;
-use crate::files::files_panel::{SEEK_LEAD, read};
+use crate::files::files_panel::SEEK_LEAD;
 use crate::files::msg::FilesMsg;
 use crate::infra::guard::NOTICE;
 use crate::layout::msg::LayoutMsg;
 use crate::platform::Watcher;
+use pepe_lib::files::file_ops::read;
 
 #[derive(Debug)]
 pub(crate) struct Files {

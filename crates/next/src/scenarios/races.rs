@@ -240,7 +240,7 @@ fn check_overtaken_by_our_own_write_asks_nothing() {
         both(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
-            h.watched(&["a.rs"]);
+            h.watched_as(&[("a.rs", false)]);
             assert!(h.exec.arrive());
             h.key("Ctrl+S");
             let works = h.exec.take_works();

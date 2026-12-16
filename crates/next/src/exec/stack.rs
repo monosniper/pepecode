@@ -177,6 +177,7 @@ impl StackState {
             order: order.into_iter().cloned().collect(),
             top: self.top.clone(),
             focus: self.leaf(seen),
+            beneath: self.back.get(&self.top).cloned(),
         };
 
         (view, former)

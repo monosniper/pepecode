@@ -1,0 +1,258 @@
+# 8.01 прочитанное прежним запросом доходит: у чтения каталога нет места
+@ files/mod.rs
+-let query = query.at(At::of("dir", &dir));
+
+# 8.02 показанный путь гаснет с первым вводом
+@ files/mod.rs
+ fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
+-self.awaited.clear();
++self.awaited.clear();
++if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.found = None; }
+
+# 8.03 показанный путь не гаснет с уходом клавиш
+@ files/mod.rs
+-            if !keys {
+-                shelf.found = None;
+-            }
+
+# 8.04 Esc не прокручивает к выбранной
+@ files/mod.rs
+ K::CommonCancel => {
+ let page = self.page(&cx.seen());
+-                self.show_chosen(page, cx);
+
+# 8.05 в корзину - и файл с правками
+@ file_ops/mod.rs
+ fn ask_trash(&mut self, path: PathBuf, dir: bool, cx: &mut Cx<Self>) {
+-        if edited(&path, cx) {
++        if false {
+
+# 8.06 перенос поверх правленого
+@ file_ops/mod.rs
+-        if let Some(job) = replaced.into_iter().find(|job| edited(&job.to, cx)) {
++        if let Some(job) = replaced.into_iter().find(|_| false) {
+
+# 8.07 нажатие в дереве при открытом меню только закрывает его
+@ exec/input/pointer.rs
+ let passes = self.press_past(&area, button);
++        let passes = passes && area.area != crate::exec::view::AreaId::Tree;
+
+# 8.08 выбор встаёт на копию, которой в дереве ещё нет
+@ files/mod.rs
+-                    self.awaited = chosen;
++                    if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.tree.choose_all(chosen); }
+
+# 8.09 ждущий выбор перебивает выбор пользователя
+@ files/mod.rs
+ fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
+-self.awaited.clear();
+
+# 8.10 раскрытый каталог не слушается
+@ disk/mod.rs
+-let folders = cx.see::<Folders>(&()).into_iter().flatten();
++let folders = cx.see::<Folders>(&()).into_iter().flatten().take(0);
+
+# 8.11 каталог открытого файла не слушается
+@ disk/mod.rs
+-let parents = cx.ids::<Text>().filter_map(|path| path.parent());
++let parents = cx.ids::<Text>().filter_map(|path| path.parent()).take(0);
+
+# 8.12 слежка за закрытым остаётся
+@ disk/mod.rs
+-        self.watch.retain(|dir, _| wanted.contains(&**dir));
+
+# 8.13 каждая смена каталогов заводит все слежки заново
+@ disk/mod.rs
+-        self.watch.retain(|dir, _| wanted.contains(&**dir));
++        self.watch.clear();
+
+# 8.14 правленый текст замещён переехавшим
+@ texts/mod.rs
+-        let moves = moves.filter(|(_, to)| !kept(to));
+
+# 8.15 в корзину закрываются и правленые
+@ file_ops/mod.rs
+-                    open.starts_with(&path) && cx.see::<Text>(open).is_some_and(|it| !it.dirty)
++                    open.starts_with(&path)
+-                    cx.to(TextsMsg::Close { paths });
++                    cx.to(TextsMsg::Drop { paths });
+
+# 8.16 отмена уносит правленую копию
+@ file_ops/mod.rs
+-            Step::Trash { path, .. } if edited(path, cx) => Some(path),
++            Step::Trash { path, .. } if edited(path, cx) && false => Some(path),
+
+# 8.17 запись отмены упавшей работы потеряна
+@ file_ops/mod.rs
+-        self.running = Some(record.clone());
+
+# 8.18 отмена не ждёт прежней
+@ file_ops/mod.rs
+-        self.history.busy = true;
+
+# 8.19 сброс забывает историю
+@ file_ops/mod.rs
+-            history: std::mem::take(&mut self.history),
+
+# 8.20 сброс забывает вырезанное
+@ file_ops/mod.rs
+-            clip: std::mem::take(&mut self.clip),
+
+# 8.21 отказ переноса - не под тем полем
+@ file_ops/mod.rs
+ let same = |name: &Name| Some(name.number) == number;
+-        if !self.name.get(&()).is_some_and(same) {
++        if !self.name.get(&()).is_some_and(|name| same(name) || number.is_some()) {
+
+# 8.22 вырезанное после вставки не забыто
+@ file_ops/mod.rs
+-        if cut {
+-            self.clip.remove(&(), cx);
+-        }
+
+# 8.23 Esc в вопросе о месте - не отмена, а пропуск
+@ file_ops/mod.rs
+-        cancel: Some(TAKEN.len()),
++        cancel: Some(1),
+
+# 8.24 правка не снимает отказ под полем
+@ file_ops/mod.rs
+ && edit(&mut name.field) == Outcome::Edited
+ {
+-            name.error = None;
+
+# 8.25 имя при переименовании выделено целиком
+@ file_ops/name.rs
+-        field.select(0, stem(&name, dir));
++        field.select(0, name.chars().count());
+
+# 8.26 поле имени не едет с деревом
+@ files/shelf.rs
+-                down: self.sight.glide().map(|glide| glide.against(row)),
++                down: None,
+
+# 8.27 поле имени нажимается и за шапкой
+@ file_ops/name.rs
+-        let spot = spot(now, seen).filter(|_| tree.rect.has(at))?;
++        let _ = tree;
++        let spot = spot(now, seen)?;
+
+# 8.28 нажатие мимо поля имени его не закрывает
+@ file_ops/name.rs
+-AreaView::plain(AreaKind::Line { dismiss: true })
++AreaView::plain(AreaKind::Line { dismiss: false })
+
+# 8.29 несомое не раскрывает папку под собой
+@ files/mod.rs
+-        self.unfold_under(cx);
+
+# 8.30 папка раскрывается сразу
+@ files/carry.rs
+-const UNFOLD: Duration = Duration::from_millis(600);
++const UNFOLD: Duration = Duration::from_millis(100);
+
+# 8.31 дерево у края не едет
+@ files/mod.rs
+-                    && carry::speed(at, seen) != 0.0;
++                    && false;
+
+# 8.32 отпущенное мимо панели ложится в корень
+@ files/carry.rs
+-            false => Zone::Pane,
++            false => Zone::Panel,
+
+# 8.33 Ctrl при отпускании не смотрится
+@ files/carry.rs
+-let (paths, copy) = (held.paths, copies(cx));
++let (paths, copy) = (held.paths, false);
+
+# 8.34 нажатая среди выделенных сразу выбирается одна
+@ files/mod.rs
+-        let keep = shelf.tree.is_marked(row) && shelf.tree.marked().len() > 1;
++        let keep = false;
+
+# 8.35 раскрытые каталоги не едут за переименованной папкой
+@ files/mod.rs
+-            .chain(open)
+-            .collect();
++            .collect();
++        let _ = open;
+
+# 8.36 пустое место дерева забирает клавиши
+@ files/mod.rs
+-                    return beyond.then(|| Under {
++                    return Some(Under {
+
+# 8.37 Alt+1 не прячет панель, у которой клавиши
+@ files/mod.rs
+-            (false, true) => cx.to(LayoutMsg::FlipPanel),
++            (false, true) => {}
+
+# 8.38 меню предлагает вставить, когда нечего
+@ files/mod.rs
+-            K::EditPaste => clip,
++            K::EditPaste => true,
+
+# 8.39 появившийся список панель не показывает
+@ files/mod.rs
+-            cx.to(LayoutMsg::ShowPanel);
+-            return cx.focus(area);
++            return cx.focus(area);
+
+# 8.40 список не берёт клавиши
+@ files/mod.rs
+-            return cx.focus(area);
++            return;
+
+# 8.41 закрытый список оставляет клавиши дереву
+@ files/mod.rs
+-        if cx.see::<Stack>(&()).is_some_and(|it| it.top == PANEL) {
+-            cx.focus(EDITOR);
+-        }
+
+# 8.42 переписанный файл перечитывает каталог
+@ disk/mod.rs
+-            let moved = foreign.iter().filter(|it| it.presence);
++            let moved = foreign.iter();
+
+# 8.43 фокус окна дерево не сверяет
+@ files/mod.rs
+-                    self.list_all(cx);
+-                }
+-                self.focused = focused;
++                }
++                self.focused = focused;
+
+# 8.44 о нечитаемом каталоге молчат
+@ files/mod.rs
+-            Err(error) if loud => return cx.to(StatusMsg::Fail(error)),
+
+# 8.45 показанная строка - у края, а не ниже верха
+@ files/mod.rs
+-            shelf.sight.show_below(row, LEAD, rows, cx.now);
++            shelf.sight.show(row, rows, cx.now);
+
+# 8.46 с Shift дерево вырезает файлы
+@ exec/input/keys.rs
+-                let shift = context == Context::Tree && self.held(Mods::SHIFT);
++                let shift = false;
+
+# 8.47 правка над списком найденного молчит
+@ exec/input/keys.rs
+-        let passed = matches!(reading, Reading::Own(act) if context == Context::Tree && edit(act));
++        let passed = false && matches!(reading, Reading::Own(act) if edit(act));
+
+# 8.48 дерево новой папки начинается со старой прокрутки и выбора
+@ files/mod.rs
+-        (self.seek, self.unfold) = (None, HashSet::new());
+
+# 8.49 создание оставляет каталог свёрнутым
+@ files/mod.rs
+-                if !self.shelf.get(&()).is_some_and(open) {
+-                    self.toggle(row, cx);
+-                }
++                let _ = open;
+
+# 8.50 сброс дерева теряет строки
+@ files/mod.rs
+-            shelf: std::mem::take(&mut self.shelf),

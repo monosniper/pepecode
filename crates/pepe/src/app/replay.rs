@@ -550,7 +550,13 @@ mod player {
             let mut seen = self.harness.active(|app| windows(app, &root));
             seen.push(("окно".into(), self.harness.asked().join(", ")));
             let jobs = self.harness.jobs();
-            let names: Vec<&str> = jobs.iter().map(|job| job.name).collect();
+            // Сколькими потоками читаются каталоги, снаружи не видно.
+            let name = |name| match name {
+                "чтение каталогов" => "чтение каталога",
+                name => name,
+            };
+            let mut names: Vec<&str> = jobs.iter().map(|job| name(job.name)).collect();
+            names.dedup_by(|a, b| a == b && *a == "чтение каталога");
             seen.push(("работы".into(), names.join(", ")));
             seen.extend(pepe_replay::files(&root));
             let places = self.harness.places();

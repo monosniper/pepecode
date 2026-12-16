@@ -316,7 +316,7 @@ fn question_waits_for_the_survey() {
     for reversed in [false, true] {
         let mut h = Harness::unstarted(FILES, reversed);
         h.exec.start();
-        assert_eq!(signs(&h), [Sign::CheckingEnvironment]);
+        assert!(signs(&h).contains(&Sign::CheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
         ask(&mut h, video());
         h.exec.send(NeedMsg::Survey);

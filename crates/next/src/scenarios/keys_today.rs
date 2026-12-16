@@ -21,6 +21,7 @@ use crate::{
         view::{Area, EDITOR, Point, Working},
         work::Lane,
     },
+    files::view::TREE,
     guard::msg::GuardMsg,
     list::{LATER, home},
     panes::view::Shown,
@@ -63,6 +64,28 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "строка поиска - упрощённая",
     ),
     ("", &[], "строка", 14, "строка поиска - упрощённая"),
+    ("", &[], "авторы", 18, "git нет"),
+    (
+        "дерево",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "список найденного",
+        &[],
+        "список",
+        14,
+        "список - у пробного владельца",
+    ),
+    (
+        "список найденного",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
     (
         "",
         &[],
@@ -216,7 +239,10 @@ type State = (
 
 const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 
-const STATES: [State; 7] = [
+/// Клавиши у панели файлов.
+const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
+
+const STATES: [State; 9] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -276,6 +302,23 @@ const STATES: [State; 7] = [
             }))));
         },
         &[&[Context::Menu]],
+    ),
+    (
+        "дерево",
+        |h| {
+            editor(h);
+            h.key("Alt+1");
+        },
+        TREE_READS,
+    ),
+    (
+        "список найденного",
+        |h| {
+            editor(h);
+            h.exec
+                .send(WitnessMsg::Hits(vec!["a.txt".into(), "b.txt".into()]));
+        },
+        TREE_READS,
     ),
 ];
 
@@ -355,6 +398,8 @@ fn observed(h: &Harness) -> Fields {
         ),
         ("работа".into(), sign(h)),
         ("перенос".into(), h.wrapped().to_string()),
+        ("дерево".into(), h.tree_words()),
+        ("панель".into(), h.panel_words()),
     ]);
     fields.extend(popups);
 
@@ -417,7 +462,7 @@ fn later(act: K) -> Option<u8> {
 fn check(name: &str) {
     let keys = Bindings::default();
     let (mut differ, mut waited) = (Vec::new(), BTreeMap::<u8, usize>::new());
-    let files = [("a.txt", TEXT)];
+    let files = [("a.txt", TEXT), ("b.txt", ""), ("src/c.txt", "")];
     let state = STATES.iter().find(|(of, ..)| *of == name);
     let (_, build, reads) = state.expect("состояние");
     {
@@ -432,7 +477,11 @@ fn check(name: &str) {
         for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
             let mut h = Harness::new(&files, false);
             build(&mut h);
-            let now = outcome(&mut h, stroke);
+            let mut now = outcome(&mut h, stroke);
+            // У main в прочих состояниях проекта нет, а с ним - и дерева.
+            if *reads != TREE_READS {
+                now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
+            }
             let mut was = today.get(&*stroke.file_name()).cloned().unwrap_or_default();
             let ctrl = stroke.mods.has(Mods::CTRL);
             let read = |chain| {
@@ -504,6 +553,8 @@ states! {
     question_today = "вопрос о файле";
     text_menu_today = "меню текста";
     projects_menu_today = "меню проектов";
+    tree_today = "дерево";
+    listing_today = "список найденного";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
@@ -530,9 +581,10 @@ fn every_act_has_one_owner() {
     let mut h = Harness::new(&[("a.txt", "a")], false);
     h.open("a.txt", false);
     let acts = h.see::<Area>(&h.text_area("a.txt")).expect("область").acts;
+    let tree = h.see::<Area>(&TREE).expect("дерево").acts;
     for &act in K::ALL {
         let home = home(Act::Key(act), Source::Keyboard, EDITOR).is_some();
-        let owned = acts.contains(&act) || POPUP.contains(&act) || home;
+        let owned = [acts, tree, POPUP].iter().any(|of| of.contains(&act)) || home;
         assert!(owned != later(act).is_some(), "{act:?}");
     }
 }

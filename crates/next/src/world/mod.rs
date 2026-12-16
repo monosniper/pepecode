@@ -3,7 +3,6 @@
 mod board;
 mod cycle;
 mod edge;
-mod files;
 mod first;
 mod grammars;
 mod lanes;
@@ -13,6 +12,7 @@ mod said;
 #[path = "../scenarios/edge.rs"]
 mod scenarios;
 mod serve;
+mod store;
 mod watch;
 mod window;
 
@@ -24,13 +24,15 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::lsp::registry::Entry;
+use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+use pepe_lib::lsp::registry::Entry as Served;
 pub use pepe_lib::platform::{
+    Change,
     environment::Requirement,
     needs::{Installed, Missing},
 };
 pub use pepe_lib::{
+    files::Bin,
     files::disk::save::Stamp as DiskStamp,
     lang::syntax::{Language, ParseResult, Request},
 };
@@ -64,13 +66,18 @@ pub struct FileColors {
 /// Что сказала слежка.
 #[derive(Clone, Debug)]
 pub enum Watched {
-    Paths(Vec<PathBuf>),
-    /// Часть событий потеряна: какие пути сменились, не узнать.
+    Paths(Vec<Change>),
+    /// Часть событий потеряна: какие пути сменились, не узнать. Говорится один раз, а не каждой
+    /// слежке: это обо всём.
     Lost,
 }
 
-pub trait World: Send + Sync {
+/// Край; корзина - его же (`Bin`).
+pub trait World: Bin + Send + Sync {
     fn now(&self) -> Instant;
+
+    /// Содержимое каталога.
+    fn list(&self, dir: &Path) -> io::Result<Vec<Entry>>;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
@@ -88,8 +95,8 @@ pub trait World: Send + Sync {
     fn copy(&self, clip: Clip);
     /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
     fn paste(&self) -> Pasting;
-    /// Слежка за каталогом.
-    fn watch(&self, root: PathBuf, feed: Feed<Watched>);
+    /// Слежка за тем, что лежит прямо в каталоге `dir`.
+    fn watch(&self, dir: PathBuf, feed: Feed<Watched>);
 
     /// Процесс сервера языка.
     fn serve(&self, start: Start, feed: Feed<ServerSignal>);
@@ -106,9 +113,9 @@ pub trait World: Send + Sync {
     fn withdraw(&self, server: SubId, request: RequestId);
 
     /// Команда сервера записи `entry`: найденного или поставленного.
-    fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String>;
+    fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String>;
     /// Что из нужного редактору есть на машине; `claude` - команда чата.
-    fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement>;
+    fn survey(&self, claude: &str, servers: &[Served]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.

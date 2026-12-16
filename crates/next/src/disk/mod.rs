@@ -4,7 +4,7 @@ pub mod msg;
 pub mod view;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -22,12 +22,13 @@ use crate::{
         view::{AreaId, Project, Sign, Standing, StandingView, Window},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
+    files::view::Folders,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{DiskStamp, Watched, World},
+    world::{Change, DiskStamp, Watched, World},
 };
 use msg::{Check, DiskEvent, DiskMsg, Written};
 use view::Writing;
@@ -66,7 +67,8 @@ struct Own {
 
 #[derive(Default)]
 pub struct Disk {
-    watch: Option<(PathBuf, Sub)>,
+    /// Слежки по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
+    watch: BTreeMap<PathBuf, Sub>,
     /// Вопросы о переменах, по одному на путь.
     asked: Tracked<Asked>,
     writing_now: Tracked<Pending>,
@@ -141,6 +143,7 @@ impl View<Standing> for Asked {
     }
 }
 
+/// Слежка за каталогом.
 struct Watch(PathBuf);
 
 impl Stream for Watch {
@@ -228,20 +231,42 @@ impl Disk {
     }
 
     /// Пути сменились: о чужих - событие; сверка открытых.
-    fn seen(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
+    fn seen(&mut self, changes: Vec<Change>, cx: &mut Cx<Self>) {
         let now = cx.now;
         let recent = |own: &Own| now - own.at < OWN;
         self.own.retain(|_, own| recent(own) || own.last.is_some());
-        let foreign = |path: &&PathBuf| !self.own.get(*path).is_some_and(recent);
-        let foreign: Vec<PathBuf> = paths.iter().filter(foreign).cloned().collect();
+        let foreign = |it: &&Change| !self.own.get(&it.path).is_some_and(recent);
+        let foreign: Vec<&Change> = changes.iter().filter(foreign).collect();
         if !foreign.is_empty() {
+            let moved = foreign.iter().filter(|it| it.presence);
             cx.emit(DiskEvent::Changed {
-                paths: foreign,
+                paths: foreign.iter().map(|it| it.path.clone()).collect(),
+                moved: moved.map(|it| it.path.clone()).collect(),
                 all: false,
             });
         }
-        for path in &paths {
-            self.check(path, cx);
+        for change in &changes {
+            self.check(&change.path, cx);
+        }
+    }
+
+    /// Слежка - за каждым каталогом, чьё содержимое показано или открыто. Прежние не
+    /// перезапускаются: сказанное ими и ещё не услышанное не теряется.
+    fn listen(&mut self, cx: &mut Cx<Self>) {
+        let root = cx.see::<Project>(&());
+        let folders = cx.see::<Folders>(&()).into_iter().flatten();
+        let parents = cx.ids::<Text>().filter_map(|path| path.parent());
+        let dirs = root.into_iter().chain(folders).map(PathBuf::as_path);
+        let dirs = dirs
+            .chain(parents)
+            .filter(|dir| !dir.as_os_str().is_empty());
+        let wanted: BTreeSet<&Path> = dirs.collect();
+        self.watch.retain(|dir, _| wanted.contains(&**dir));
+        for dir in wanted {
+            if !self.watch.contains_key(dir) {
+                let sub = cx.subscribe(Watch(dir.to_owned()), DiskMsg::Seen);
+                self.watch.insert(dir.to_owned(), sub);
+            }
         }
     }
 
@@ -249,6 +274,7 @@ impl Disk {
     fn sweep(&mut self, cx: &mut Cx<Self>) {
         cx.emit(DiskEvent::Changed {
             paths: Vec::new(),
+            moved: Vec::new(),
             all: true,
         });
         self.check_all(cx);
@@ -497,7 +523,12 @@ impl Disk {
 
 impl Component for Disk {
     const PART: Part = Part::Disk;
-    const WATCHES: &'static [Family] = &[Family::Window, Family::Project, Family::Text];
+    const WATCHES: &'static [Family] = &[
+        Family::Window,
+        Family::Project,
+        Family::Folders,
+        Family::Text,
+    ];
     type Msg = DiskMsg;
     type Event = DiskEvent;
 
@@ -552,18 +583,15 @@ impl Component for Disk {
                     self.check_all(cx);
                 }
             }
-            KeyRef::Project(()) => {
-                let root = cx.see::<Project>(&());
-                if self.watch.as_ref().map(|(root, _)| root) != root {
-                    self.watch = root.map(|root| {
-                        let sub = cx.subscribe(Watch(root.clone()), DiskMsg::Seen);
-
-                        (root.clone(), sub)
-                    });
-                }
-            }
+            KeyRef::Project(()) | KeyRef::Folders(()) => self.listen(cx),
             KeyRef::Text(path) => {
                 let text = cx.see::<Text>(path);
+                let heard = path
+                    .parent()
+                    .is_some_and(|dir| self.watch.contains_key(dir));
+                if text.is_none() || !heard {
+                    self.listen(cx);
+                }
                 let solved = |asked: &Asked| text.is_none_or(|text| text.disk == asked.seen);
                 // Взято не то, что видела сверка: файл сменился, пока его читали.
                 let passed =
@@ -628,7 +656,7 @@ impl Component for Disk {
     /// Слежка, вопросы и свои записи остаются; перемены упавшей пачки потеряны - полная сверка.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
-            watch: self.watch.take(),
+            watch: std::mem::take(&mut self.watch),
             asked: std::mem::take(&mut self.asked),
             own: std::mem::take(&mut self.own),
             sweep: Some(cx.now),

@@ -26,6 +26,8 @@ pub enum Lane {
     Highlight,
     /// Поиск и установка программ, просьбы системе.
     Tools,
+    /// Создание, перенос, корзина: копия большой папки длится минутами и записи не держит.
+    Files,
     /// Чтение буфера обмена: по порядку.
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
@@ -42,7 +44,7 @@ impl Lane {
         match self {
             Lane::Reads | Lane::Highlight => 4,
             // Установка длится минутами и остальных не держит.
-            Lane::Tools => 16,
+            Lane::Tools | Lane::Files => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
@@ -349,7 +351,7 @@ impl Caches {
         match lane {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
-            Lane::Reads | Lane::Writes | Lane::Tools | Lane::Clipboard => {}
+            Lane::Reads | Lane::Writes | Lane::Files | Lane::Tools | Lane::Clipboard => {}
         }
     }
 }

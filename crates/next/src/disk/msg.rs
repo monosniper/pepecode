@@ -73,8 +73,13 @@ pub enum Written {
 
 #[derive(Debug)]
 pub enum DiskEvent {
-    /// Файлы сменились не нами; `all` - какие, неизвестно.
-    Changed { paths: Vec<PathBuf>, all: bool },
+    /// Файлы сменились не нами; `moved` - из них те, что появились, пропали или переименованы;
+    /// `all` - какие, неизвестно.
+    Changed {
+        paths: Vec<PathBuf>,
+        moved: Vec<PathBuf>,
+        all: bool,
+    },
     /// Запись файла кончилась; `failure` - отказ словами.
     Written {
         path: PathBuf,

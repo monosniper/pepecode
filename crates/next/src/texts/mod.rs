@@ -445,10 +445,14 @@ impl Texts {
         }
     }
 
-    /// Файл или папка `old` переехали в `new`.
+    /// Файл или папка `old` переехали в `new`. Текст с правками, который уже открыт под новым
+    /// путём, не замещается: оба остаются, и о перемене на диске каждого спросит `Disk`.
     fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved(path, old, new)?));
-        for (from, to) in self.open.iter().filter_map(moves).collect::<Vec<_>>() {
+        let kept = |to: &PathBuf| self.open.get(to).is_some_and(|it| it.editor().is_dirty());
+        let moves = self.open.iter().filter_map(moves);
+        let moves = moves.filter(|(_, to)| !kept(to));
+        for (from, to) in moves.collect::<Vec<_>>() {
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
             }

@@ -410,6 +410,8 @@ pub struct StackView {
     pub top: AreaRef,
     /// Лист спуска от `top`.
     pub focus: AreaRef,
+    /// Куда клавиши вернутся от `top`, который их взял.
+    pub beneath: Option<AreaRef>,
 }
 
 pub struct Stack;
