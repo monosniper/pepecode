@@ -80,6 +80,8 @@ pub trait World: Send + Sync {
     /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
+    /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
+    fn copy(&self, text: String);
     /// Слежка за каталогом.
     fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 
@@ -105,8 +107,6 @@ pub trait World: Send + Sync {
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.
     fn browse(&self, address: &str) -> Result<(), String>;
-    /// Кладёт текст в буфер обмена.
-    fn copy(&self, text: String) -> Result<(), String>;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

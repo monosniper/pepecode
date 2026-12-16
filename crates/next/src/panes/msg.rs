@@ -1,5 +1,10 @@
 use std::path::PathBuf;
 
+use pepe_core::Cursor;
+use pepe_lib::editor::tabs::{CloseAction, PathForm};
+
+use crate::{exec::Reply, popup::msg::Picked};
+
 #[derive(Debug)]
 pub enum PanesMsg {
     /// Вкладка открытого текста: в панели клавиш или соседней (`aside`); уже стоящая остаётся
@@ -9,12 +14,26 @@ pub enum PanesMsg {
         aside: bool,
         show: bool,
     },
-    /// Закрыть показанную вкладку.
-    CloseShown,
+    /// Закрыть вкладки панели с клавишами: какие - относительно показанной.
+    Close(CloseAction),
     /// Записать показанное в активной панели.
     SaveShown,
     /// Клавиши - левой или правой панели.
     Side { right: bool },
-    /// Следующая вкладка активной панели.
-    Next,
+    /// Вкладка своей панели на столько дальше по кругу.
+    Cycle(isize),
+    /// Показанную вкладку - в левую или правую панель.
+    Carry { right: bool },
+    /// Путь показанной вкладки - в буфер обмена.
+    CopyPath(PathForm),
+    /// Ответ меню вкладки, чей текст открыт под номером `opened`.
+    Picked { opened: u64, answer: Reply<Picked> },
+    /// Показ сменился: ряды полосы прокручиваются к показанной вкладке.
+    Reveal,
+}
+
+#[derive(Debug)]
+pub enum PanesEvent {
+    /// Пользователь ушёл с места другой вкладкой или панелью.
+    Left((PathBuf, Cursor)),
 }

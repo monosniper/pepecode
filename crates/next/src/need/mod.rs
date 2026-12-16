@@ -267,7 +267,7 @@ impl Need {
                 answer(wait, Answer::Dropped, cx);
             }
             Installed::Terminal(command) => {
-                copy(command.clone(), None, cx);
+                cx.copy(command.clone());
                 self.pending.push_front(Wait {
                     ask: Ask::Terminal(lack, command),
                     asker: wait.asker,
@@ -333,12 +333,6 @@ impl Need {
     }
 }
 
-/// Текст - в буфер обмена; скопирован - в строке статуса `done`, отказ - молча.
-fn copy(text: String, done: Option<String>, cx: &mut Cx<Need>) {
-    let copy = Query::new(Lane::Board, move |world| world.copy(text));
-    cx.query(copy, move |copied| NeedMsg::Copied(done.clone(), copied));
-}
-
 impl Component for Need {
     const PART: Part = Part::Need;
     const WATCHES: &'static [Family] = &[Family::Project, Family::Tools, Family::Text];
@@ -365,17 +359,14 @@ impl Component for Need {
                     Some(path) => path.display().to_string(),
                     None => need.install.clone(),
                 };
-                let done = Phrase::CopiedText(&text).to_string();
-                copy(text, Some(done), cx);
+                cx.to(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
+                cx.copy(text);
             }
             NeedMsg::Surveyed(done) => self.surveyed(done, cx),
             NeedMsg::Picked(said) => self.picked(said, cx),
             NeedMsg::Installed(number, done) => self.installed(number, done, cx),
-            NeedMsg::Copied(Some(done), work::Answer::Fresh(Ok(()))) => {
-                cx.to(StatusMsg::Done(done));
-            }
             NeedMsg::Browsed(work::Answer::Fresh(Err(error))) => cx.to(StatusMsg::Fail(error)),
-            NeedMsg::Copied(..) | NeedMsg::Browsed(_) => {}
+            NeedMsg::Browsed(_) => {}
         }
     }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_core::Buffer;
+use pepe_core::{Buffer, Cursor};
 
 use crate::{exec::work::Answer, world::DiskStamp};
 
@@ -15,6 +15,21 @@ pub struct How {
     pub show: bool,
     /// Только ради предпросмотра: закроется вместе с ним.
     pub peek: bool,
+    pub cause: Cause,
+}
+
+/// Чем вызван переход: по причине история решает, писать ли уход с прежнего места.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Cause {
+    /// Пользователь ушёл: файл, место, вкладка.
+    #[default]
+    Jump,
+    /// Шаг по найденному; `first` - первый с тех пор, как искать начали.
+    Found { first: bool },
+    /// Выбрано найденное.
+    Chosen,
+    /// Шаг самой истории, вкладка прошлого сеанса.
+    Quiet,
 }
 
 #[derive(Debug)]
@@ -50,7 +65,11 @@ pub enum TextsMsg {
         stamp: Option<DiskStamp>,
     },
     /// Курсор - на место (строка, символ).
-    Go { path: PathBuf, at: (usize, usize) },
+    Go {
+        path: PathBuf,
+        at: (usize, usize),
+        cause: Cause,
+    },
     /// Свернуть строки после `head` по `last`, свёрнутые - развернуть; текст не едет.
     Fold {
         path: PathBuf,
@@ -63,6 +82,12 @@ pub enum TextsMsg {
 pub enum TextsEvent {
     /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
     Pointed(Option<(PathBuf, (usize, usize))>),
-    /// Переход к месту текста.
-    Jumped { path: PathBuf },
+    /// Переход к файлу или к месту в нём; `from` - показанное до него место.
+    Jumped {
+        path: PathBuf,
+        from: Option<(PathBuf, Cursor)>,
+        /// Место, к которому просили.
+        to: Option<(usize, usize)>,
+        cause: Cause,
+    },
 }

@@ -4,17 +4,20 @@ use std::{
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::Instant,
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
     files::disk::save,
-    infra::process,
+    infra::{
+        clipboard::{Clipboard, Link},
+        process,
+    },
     lsp::registry::{self, Entry},
     platform::{self, environment, needs},
 };
-use pepe_ui::text::{Text, t};
 use serde_json::Value;
 
 use super::{
@@ -29,6 +32,7 @@ pub struct Edge {
     highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
+    clipboard: Mutex<Clipboard>,
 }
 
 impl Edge {
@@ -38,6 +42,7 @@ impl Edge {
             highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
             serving: Serving::new(wake),
+            clipboard: Mutex::default(),
         }
     }
 
@@ -45,6 +50,17 @@ impl Edge {
     #[cfg(test)]
     pub(super) fn overflow(&self) {
         self.watching.overflow();
+    }
+
+    fn clipboard(&self) -> MutexGuard<'_, Clipboard> {
+        self.clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Буфер обмена для окна: дисплей и остановка.
+    pub(super) fn board(&self) -> Link {
+        self.clipboard().link()
     }
 
     /// Окно закрыто: процессы редактора не переживают.
@@ -76,6 +92,10 @@ impl World for Edge {
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
         self.highlighting.parse(request, installed)
+    }
+
+    fn copy(&self, text: String) {
+        self.clipboard().copy(text);
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -122,11 +142,6 @@ impl World for Edge {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         platform::open(OsStr::new(address))
-    }
-
-    /// Буфер обмена окна - П11.
-    fn copy(&self, _: String) -> Result<(), String> {
-        Err(t(Text::Unsupported).into())
     }
 
     fn stop(&self, id: SubId) {

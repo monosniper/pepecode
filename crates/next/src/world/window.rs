@@ -10,7 +10,10 @@ use std::{
     },
 };
 
-use pepe_lib::{infra::guard, keymap::pressed::Pressed};
+use pepe_lib::{
+    infra::{guard, log},
+    keymap::pressed::Pressed,
+};
 use pepe_ui::text::{Text, t};
 use softbuffer::{Context, Surface};
 use winit::{
@@ -18,6 +21,7 @@ use winit::{
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
+    raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
     window::{Window, WindowId},
 };
 
@@ -95,6 +99,13 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         };
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
+        let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
+            return Err(t(Text::WaylandOnly).into());
+        };
+        // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
+        // останавливается раньше, в `exiting`; не остановился - процесс там же и кончается. При
+        // панике то же делает `drop` буфера.
+        unsafe { self.edge.board().attach(display.display.as_ptr()) };
         let (root, wake) = (std::mem::take(&mut self.root), self.wake.clone());
         let mut cycle = Cycle::new(self.edge.clone(), root, view, wake);
         begin(&mut cycle.exec);
@@ -233,6 +244,11 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.cycle.iter_mut().for_each(Cycle::end);
         self.edge.close();
+        if !self.edge.board().stop() {
+            log!("поток буфера обмена не остановился: процесс завершается без него");
+            log::flush();
+            std::process::exit(self.failed.is_some().into());
+        }
     }
 }
 

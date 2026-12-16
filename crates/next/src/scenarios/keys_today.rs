@@ -29,7 +29,7 @@ use crate::{
         view::Listed,
     },
     texts::{
-        msg::TextsMsg,
+        msg::{Cause, TextsMsg},
         view::{Caret, Text},
     },
 };
@@ -311,7 +311,11 @@ fn text_menu(h: &mut Harness) {
 fn editor(h: &mut Harness) {
     h.open("a.txt", false);
     let (path, at) = (h.path("a.txt"), (1, 4));
-    h.exec.send(TextsMsg::Go { path, at });
+    h.exec.send(TextsMsg::Go {
+        path,
+        at,
+        cause: Cause::Quiet,
+    });
 }
 
 /// Показанный знак работы.

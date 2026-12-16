@@ -1,12 +1,18 @@
 //! Холст кадра: область рисования, заливка, скругление, копирование, смешение цветов и волна.
 
 /// Прямоугольник кадра, в пикселях.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
     pub left: usize,
     pub top: usize,
     pub width: usize,
     pub height: usize,
+}
+
+impl Area {
+    pub fn right(&self) -> usize {
+        self.left + self.width
+    }
 }
 
 impl From<Area> for crate::paint::Rect {

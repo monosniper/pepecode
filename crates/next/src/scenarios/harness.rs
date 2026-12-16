@@ -30,7 +30,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{Display, Raster},
-    keys::Mods,
+    keys::{Act, KeyName, Mods, Stroke},
     paint::{Focus, Tone},
 };
 use serde_json::{Value, json};
@@ -54,7 +54,7 @@ use crate::{
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     hints::view::Hover,
-    panes::view::{Shown, text_area},
+    panes::view::{Shown, Tabs, strip, text_area},
     popup::view::{Dialog, Listed},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
@@ -163,10 +163,12 @@ struct State {
     replies: Vec<(String, Result<Value, String>)>,
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
-    clipboard: Vec<String>,
+    browsed: Vec<String>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
+    /// Текст в буфере обмена.
+    copied: Option<String>,
 }
 
 pub struct Fake {
@@ -271,6 +273,10 @@ impl World for Fake {
         drop(state);
 
         HIGHLIGHTING.parse(request, 0)
+    }
+
+    fn copy(&self, text: String) {
+        self.state().copied = Some(text);
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
@@ -412,13 +418,7 @@ impl World for Fake {
     }
 
     fn browse(&self, address: &str) -> Result<(), String> {
-        self.state().clipboard.push(format!("браузер {address}"));
-
-        Ok(())
-    }
-
-    fn copy(&self, text: String) -> Result<(), String> {
-        self.state().clipboard.push(text);
+        self.state().browsed.push(address.to_owned());
 
         Ok(())
     }
@@ -679,9 +679,10 @@ impl Harness {
             abilities: Some(able()),
             replies: Vec::new(),
             heard: Vec::new(),
-            clipboard: Vec::new(),
+            browsed: Vec::new(),
             recorded: None,
             mark: "",
+            copied: None,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -792,9 +793,52 @@ impl Harness {
         self.settle();
     }
 
+    /// Сочетание Ctrl+Alt+K - действию `act`.
+    pub fn bind(&mut self, act: Act) {
+        let stroke = Stroke::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
+        self.configure(|settings| settings.keymap.set(act, vec![stroke]).unwrap());
+    }
+
     /// Размер окна.
     pub fn resize(&mut self, width: f64, height: f64) {
         self.exec.window(window(width, height));
+    }
+
+    /// Точка внутри вкладки файла `name`: на её имени.
+    pub fn tab(&self, name: &str) -> Point {
+        let names = [false, true].map(|right| self.rows(&strip(right)));
+        let found = names.iter().flatten().find(|(_, text)| text == name);
+        let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {names:?}"));
+
+        Point {
+            x: rect.x + 2.0,
+            y: rect.y + 5.0,
+        }
+    }
+
+    /// Вкладки панелей: "a *b|c" - показанные со звёздочкой, активная панель с "!".
+    pub fn tabs(&self) -> String {
+        let (tabs, shown) = self.see::<Tabs>(&()).zip(self.see::<Shown>(&())).unwrap();
+        let row = |side: usize| {
+            let names = tabs.rows[side].iter().map(|path| {
+                let star = if shown.shown[side].as_ref() == Some(path) {
+                    "*"
+                } else {
+                    ""
+                };
+
+                format!("{star}{}", path.file_name().unwrap().to_string_lossy())
+            });
+            let own = if usize::from(shown.right) == side {
+                "!"
+            } else {
+                ""
+            };
+
+            format!("{own}{}", names.collect::<Vec<_>>().join(" "))
+        };
+
+        [row(0), row(1)].join("|")
     }
 
     /// Строки, нарисованные в первом месте области: прямоугольник ряда и текст.
@@ -869,7 +913,7 @@ impl Harness {
         let how = How {
             aside,
             show: true,
-            peek: false,
+            ..How::default()
         };
         self.exec.send(TextsMsg::Open { path, at, how });
     }
@@ -1130,6 +1174,11 @@ impl Harness {
         self.world.state().withdrawn
     }
 
+    /// Текст в буфере обмена.
+    pub fn copied(&self) -> Option<String> {
+        self.world.state().copied.clone()
+    }
+
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
         self.world.state().reads
@@ -1236,9 +1285,9 @@ impl Harness {
         self.world.state().surveys
     }
 
-    /// Положенное в буфер обмена и открытое браузером с прошлого вызова.
-    pub fn clipboard(&self) -> Vec<String> {
-        std::mem::take(&mut self.world.state().clipboard)
+    /// Страницы, открытые браузером с прошлого вызова.
+    pub fn browsed(&self) -> Vec<String> {
+        std::mem::take(&mut self.world.state().browsed)
     }
 
     /// Команда сервера не находится и почему.

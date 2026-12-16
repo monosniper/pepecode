@@ -18,9 +18,9 @@ use crate::{
         At as Call, Part, WindowOp,
         input::{Button, Cursor, Input, ResizeDirection, Source, TipText},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, ROOT, Rect, Tip, WindowView},
+        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tip, WindowView},
     },
-    layout::view::{FRAME, Split},
+    layout::view::{EDGES, FRAME, Split},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -664,7 +664,7 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
         };
         h.exec.pointer(grip);
         assert_eq!(h.exec.cursor(), Cursor::EwResize);
-        assert_eq!(h.exec.seen().hot(&ROOT), Some(Source::Grip));
+        assert_eq!(h.exec.seen().hot(&EDGES), Some(Source::Grip));
         h.exec.press(grip, Button::Left);
         assert_eq!(panel(h), usual, "нажатие не двигает");
         h.exec.pointer(Point { x: 209.0, y: 400.0 });

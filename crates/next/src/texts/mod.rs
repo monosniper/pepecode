@@ -14,7 +14,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Command, Motion};
+use pepe_core::{Command, Cursor, Motion};
 use pepe_lib::{
     editor::{
         blink::{caret, turn},
@@ -49,7 +49,7 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
-use msg::{How, Loaded, TextsEvent, TextsMsg};
+use msg::{Cause, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
@@ -252,11 +252,32 @@ impl Texts {
         }
     }
 
-    fn go(&mut self, path: &PathBuf, (line, column): (usize, usize), cx: &mut Cx<Self>) {
-        let cursor = pepe_core::Cursor { line, column };
-        let select = false;
-        self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
-        cx.emit(TextsEvent::Jumped { path: path.clone() });
+    /// Показанное место: файл с клавишами и курсор в нём.
+    fn here(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
+        let path = cx.see::<Shown>(&())?.active()?;
+
+        Some((path.clone(), self.open.get(path)?.editor().cursor()))
+    }
+
+    /// Переход к файлу `path`, а с `at` - к месту в нём.
+    fn jump(
+        &mut self,
+        path: &PathBuf,
+        at: Option<(usize, usize)>,
+        cause: Cause,
+        cx: &mut Cx<Self>,
+    ) {
+        let from = self.here(cx);
+        if let Some((line, column)) = at {
+            let (cursor, select) = (Cursor { line, column }, false);
+            self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
+        }
+        cx.emit(TextsEvent::Jumped {
+            path: path.clone(),
+            from,
+            to: at,
+            cause,
+        });
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
@@ -349,10 +370,15 @@ impl Texts {
         if let Some(open) = self.open.get_mut(&path, cx) {
             open.temporary &= how.peek;
         }
-        if let Some(at) = at {
-            self.go(&path, at, cx);
-        }
-        let How { aside, show, .. } = how;
+        let How {
+            aside,
+            show,
+            cause,
+            peek,
+        } = how;
+        // Предпросмотр клавиш не уводит.
+        let cause = if peek { Cause::Quiet } else { cause };
+        self.jump(&path, at, cause, cx);
         cx.to(PanesMsg::Put { path, aside, show });
     }
 
@@ -476,7 +502,7 @@ impl Component for Texts {
                     open.synced(Command::Saved(state), stamp, cx.now);
                 }
             }
-            TextsMsg::Go { path, at } => self.go(&path, at, cx),
+            TextsMsg::Go { path, at, cause } => self.jump(&path, Some(at), cause, cx),
             TextsMsg::Fold { path, head, last } => {
                 self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
             }

@@ -26,8 +26,6 @@ pub enum Lane {
     Highlight,
     /// Поиск и установка программ, просьбы системе.
     Tools,
-    /// Буфер обмена: по порядку.
-    Board,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
 }
@@ -43,7 +41,7 @@ impl Lane {
             Lane::Reads | Lane::Highlight => 4,
             // Установка длится минутами и остальных не держит.
             Lane::Tools => 16,
-            Lane::Writes | Lane::Board | Lane::Server(_) => 1,
+            Lane::Writes | Lane::Server(_) => 1,
         }
     }
 

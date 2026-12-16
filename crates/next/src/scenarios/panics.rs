@@ -14,7 +14,7 @@ use crate::{
         input::Button,
         view::{AreaId, Point},
     },
-    layout::view::PROMPT,
+    layout::{msg::LayoutMsg, view::PROMPT},
     need::msg::NeedMsg,
     search::view::Prompt,
     servers::msg::Kind,
@@ -194,6 +194,32 @@ fn other_side(h: &mut Harness) {
     h.click(&h.text_area("a.rs"), 0, 0);
 }
 
+fn hiding(h: &mut Harness) {
+    for msg in [LayoutMsg::FlipPanel, LayoutMsg::ShowPanel] {
+        h.exec.send(msg);
+    }
+}
+
+fn back(h: &mut Harness) {
+    for key in ["Alt+Left", "Alt+Right"] {
+        h.key(key);
+    }
+}
+
+/// Вкладку правой панели несут в левую и отпускают.
+fn dragging(h: &mut Harness) {
+    other_side(h);
+    let (from, to) = (h.tab("b.rs"), h.tab("a.rs"));
+    h.exec.press(from, Button::Left);
+    h.exec.pointer(to);
+    h.exec.release(to, Button::Left);
+}
+
+fn dragged(h: &mut Harness) {
+    two_sides(h);
+    dragging(h);
+}
+
 fn closing(h: &mut Harness) {
     for key in ["Ctrl+W", "Enter"] {
         h.key(key);
@@ -251,7 +277,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (_, At::On) => (edited, saving),
         (_, At::Due) => (text, letter),
 
-        (Part::Layout, At::Handle) => return Err("сообщений нет"),
+        (Part::Layout, At::Handle) => (text, hiding),
+        (Part::History, At::Handle) => (two_sides, back),
         (Part::Config, At::Handle) => (text, language),
         (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
         (Part::Disk, At::Handle) => (edited, saving),
@@ -270,16 +297,20 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             At::Changed,
         ) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
+        (Part::History, At::Changed) => (two_sides, other_project),
         (Part::Hints, At::Changed) => (hinted, letter),
         (Part::Popup, At::Changed) => (edited, foreign),
 
-        (Part::Config | Part::Need | Part::Servers | Part::Guard | Part::Parse, At::Input) => {
+        (
+            Part::Config | Part::Need | Part::Servers | Part::Guard | Part::Parse | Part::History,
+            At::Input,
+        ) => {
             return Err(NO_AREA);
         }
         (Part::Layout, At::Input) => (text, frame),
         (Part::Status, At::Input | At::Under) => (failing, over_status),
         (Part::Status, At::View | At::Paint) => (failing, speaking),
-        (Part::Panes, At::Input) => (two_sides, other_side),
+        (Part::Panes, At::Input) => (two_sides, dragging),
         (Part::Texts, At::Input) => (text, letter),
         (Part::Disk, At::Input) => (held, enter),
         (Part::Hints, At::Input) => (hinted, over_tip),
@@ -288,6 +319,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
         (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
         (Part::Texts, At::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
         }
@@ -296,6 +328,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         }
         (_, At::Deadline) => return Err(NO_DEADLINE),
 
+        (Part::History, At::View) => return Err("видов нет"),
         (Part::Guard, At::View) => (edited, quitting_after_save),
         (Part::Config, At::View) => (text, language),
         (Part::Layout, At::View) => (text, resize),
@@ -307,7 +340,13 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::View) => (edited, quitting),
 
         (
-            Part::Config | Part::Disk | Part::Need | Part::Servers | Part::Guard | Part::Parse,
+            Part::Config
+            | Part::Disk
+            | Part::Need
+            | Part::Servers
+            | Part::Guard
+            | Part::Parse
+            | Part::History,
             At::Under | At::Paint,
         ) => {
             return Err(NO_AREA);

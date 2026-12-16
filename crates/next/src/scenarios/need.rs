@@ -221,7 +221,7 @@ fn command_for_the_terminal_is_copied_and_told() {
         ask(h, video());
         h.key("Enter");
         h.settle();
-        assert_eq!(h.clipboard(), [command]);
+        assert_eq!(h.copied().as_deref(), Some(command));
         assert!(title(h).contains(command));
         assert_eq!((h.notice(), needs(h)), (None, vec![]));
         h.key("Enter");
@@ -270,7 +270,7 @@ fn claude_is_only_a_link() {
         assert!(title(h).contains(CLAUDE_SETUP));
         h.key("Enter");
         h.settle();
-        assert_eq!(h.clipboard(), [format!("браузер {CLAUDE_SETUP}")]);
+        assert_eq!(h.browsed(), [CLAUDE_SETUP]);
         assert_eq!(needs(h), [DROPPED]);
         // Команда чата - из настроек.
         h.configure(|it| it.claude = "другой --ключ".into());
@@ -362,12 +362,16 @@ fn row_of_the_environment_is_copied() {
         for (name, text) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
             h.exec.send(NeedMsg::Copy(row(h, name)));
             h.settle();
-            assert_eq!(h.clipboard(), [text]);
+            assert_eq!(h.copied().as_deref(), Some(text));
             assert_eq!(h.notice().unwrap().0, format!("скопировано: {text}"));
         }
         h.exec.send(NeedMsg::Copy(1000));
         h.settle();
-        assert!(h.clipboard().is_empty());
+        assert_eq!(
+            h.copied().as_deref(),
+            Some("sudo apt install ffmpeg"),
+            "строки с таким номером нет"
+        );
     });
 }
 

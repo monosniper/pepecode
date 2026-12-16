@@ -46,7 +46,5 @@ pub enum NeedMsg {
     Picked(Reply<Picked>),
     /// Установка с этим номером кончилась.
     Installed(u64, work::Answer<Installed>),
-    /// Текст в буфере обмена; что сказать в строке статуса.
-    Copied(Option<String>, work::Answer<Result<(), String>>),
     Browsed(work::Answer<Result<(), String>>),
 }

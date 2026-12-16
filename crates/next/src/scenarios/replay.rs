@@ -11,7 +11,7 @@ use pepe_lib::{
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, Field, Job, Shot, Step as Till},
+    What::{self, Field, Job, Step as Till},
 };
 use pepe_ui::paint::{FONT_SIZE, FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -27,12 +27,15 @@ use crate::{
         Part, WindowOp,
         input::{Button, Mods},
         place_of,
-        view::{Point, Rect, Window, WindowView, Working},
+        view::{EDITOR, Point, Rect, Window, WindowView, Working},
         work::{Lane, Taken},
     },
-    panes::view::{Shown, text_area},
+    panes::view::Shown,
     popup::msg::Ask,
-    texts::view::{Caret, Text},
+    texts::{
+        msg::{Cause, How, TextsMsg},
+        view::{Caret, Text},
+    },
 };
 
 /// Все записи.
@@ -50,7 +53,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
-    (ALL, Field("буфер"), "П11", "буфера обмена нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
     (
         ALL,
@@ -60,22 +62,10 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
-        "вкладки-две-панели",
-        Till("начало"),
-        "П12",
-        "вкладки не тянутся, панели не делятся",
-    ),
-    (
         "текст-правка",
         Till("клавиша Ctrl+V"),
         "П11",
         "буфера обмена нет",
-    ),
-    (
-        "текст-свёртки",
-        Till("щелчок 860 118"),
-        "П12",
-        "вкладок нет",
     ),
     (
         "текст-широкие-знаки",
@@ -84,37 +74,17 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "переключателя переноса нет",
     ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
-    ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
-    ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
+    (
+        "текст-правка",
+        Field("буфер"),
+        "П11",
+        "текст в буфер не копируется",
+    ),
     (
         "меню",
         Till("начало"),
         "П23",
         "меню проекта, дерева и вкладок нет",
-    ),
-    (
-        "меню-с-данными",
-        What::Place([340, 476, 440, 500]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "меню-с-данными-x1.5",
-        What::Place([510, 714, 660, 750]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "окошки",
-        What::Place([340, 476, 440, 500]),
-        "П9",
-        "окружение не проверяется",
-    ),
-    (
-        "окошки-x1.5",
-        What::Place([510, 714, 660, 750]),
-        "П9",
-        "окружение не проверяется",
     ),
     (
         "подсказка-сервера",
@@ -155,20 +125,17 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
 ];
 
-/// Чужие места вокруг текста: панель файлов, вкладки.
-fn around(text: Rect, window: WindowView) -> [Wait; 2] {
+/// Чужое место рядом с редактором: панель файлов.
+fn around(editor: Rect, window: WindowView) -> Wait {
     let head = 38.0 * window.scale;
-    let below = text.y + text.height;
-    let places = [
-        ((0.0, head, text.x, below), "П8", "панели файлов нет"),
-        ((text.x, head, window.width, text.y), "П12", "вкладок нет"),
-    ];
+    let below = editor.y + editor.height;
+    let place = [0.0, head, editor.x, below].map(|side| side as usize);
 
-    places.map(|((left, top, right, bottom), task, reason)| Wait {
-        what: What::Place([left, top, right, bottom].map(|side| side as usize)),
-        task: task.into(),
-        reason: reason.into(),
-    })
+    Wait {
+        what: What::Place(place),
+        task: "П8".into(),
+        reason: "панели файлов нет".into(),
+    }
 }
 
 /// Имена работ: места запросов и то, что пишет main.
@@ -185,7 +152,6 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Tools, Some("server")) => Some("сервер языка"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
-        (Lane::Board, _) => Some("буфер обмена"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Reads, name) => {
@@ -226,6 +192,7 @@ fn part(name: &str) -> Part {
     match name {
         "тексты" => Part::Texts,
         "вкладки" => Part::Panes,
+        "история" => Part::History,
         "закрытие" => Part::Guard,
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
@@ -290,7 +257,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
         );
         pepe_core::local_revisions(1);
         let mut player = Player::new(record, place);
-        waits.extend(around(player.text(), player.window()));
+        waits.push(around(player.editor(), player.window()));
         let mut seen = player.seen();
         seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
         out.step("начало", seen);
@@ -378,13 +345,19 @@ impl Player {
         player
     }
 
-    /// Файлы прошлого сеанса.
+    /// Файлы прошлого сеанса: ухода в истории нет.
     fn open(&mut self, session: &str) {
         for line in session.lines() {
-            match line.split_once(" <проект>/") {
-                Some(("tab" | "shown", name)) => self.harness.ask_open(name, false),
-                _ => panic!("строки сеанса `{line}` исполнить нечем"),
-            }
+            let Some(("tab" | "shown", name)) = line.split_once(" <проект>/") else {
+                panic!("строки сеанса `{line}` исполнить нечем");
+            };
+            let how = How {
+                show: true,
+                cause: Cause::Quiet,
+                ..How::default()
+            };
+            let (path, at) = (self.harness.path(name), None);
+            self.harness.exec.send(TextsMsg::Open { path, at, how });
             self.take();
             self.work();
         }
@@ -399,12 +372,9 @@ impl Player {
         self.jobs.extend(taken.filter(|work| !idle(work)));
     }
 
-    /// Место показанного текста.
-    fn text(&self) -> Rect {
-        let h = &self.harness;
-        let shown = h.see::<Shown>(&()).and_then(|shown| shown.active());
-
-        place_of(&h.exec, &text_area(shown.expect("текст показан").clone())).expect("место")
+    /// Место редактора.
+    fn editor(&self) -> Rect {
+        place_of(&self.harness.exec, &EDITOR).expect("место")
     }
 
     fn window(&self) -> WindowView {
@@ -690,6 +660,8 @@ impl Player {
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));
+        let copied = h.copied().unwrap_or_default();
+        seen.push(("буфер".into(), format!("{copied:?}")));
         seen.push(("выход".into(), h.exec.closed().to_string()));
         seen.push(("указатель".into(), h.exec.cursor().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));

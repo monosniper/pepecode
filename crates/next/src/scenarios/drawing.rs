@@ -28,7 +28,10 @@ use crate::{
     },
     layout::msg::LayoutMsg,
     search::msg::SearchMsg,
-    texts::{msg::TextsMsg, view::Viewport},
+    texts::{
+        msg::{Cause, TextsMsg},
+        view::Viewport,
+    },
 };
 
 const SIZE: (usize, usize) = (900, 600);
@@ -116,6 +119,15 @@ fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32)
         });
     }
     let root = h.path("");
+    painter.names(&root, Default::default(), false);
+    let strips = std::iter::once((&own, editor, true));
+    for (layout, editor, own) in strips.chain(other.iter().map(|other| (other, editors[0], false)))
+    {
+        canvas(layout.tabs, &mut |canvas| {
+            let moved = (&[][..], None);
+            painter.tabs(canvas, scale, &[editor], (0, 0, 0), own, moved, None);
+        });
+    }
     let project = root.file_name().unwrap().to_string_lossy().into_owned();
     let at = editor.cursor();
     let items = ["UTF-8".to_owned(), "LF · 4".to_owned()];
@@ -539,6 +551,7 @@ fn wider_numbers_wrap_the_text_anew() {
         h.exec.send(TextsMsg::Go {
             path: path.clone(),
             at: (998, 0),
+            cause: Cause::Quiet,
         });
         let before = grid(h).gutter;
         h.key("Enter");

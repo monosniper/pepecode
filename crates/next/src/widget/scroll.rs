@@ -35,7 +35,15 @@ pub struct Glide {
 impl Glide {
     /// Остаток пути `path` гаснет за `decay`; место дальше предела на `over`.
     fn new(path: f64, over: f64, decay: f64, start: Instant) -> Option<Glide> {
-        let rest = over.abs().max(REST_END);
+        Self::until(over.abs().max(REST_END), (path, over), decay, start)
+    }
+
+    /// То же без предела: кончается, когда остаток не больше `rest`.
+    pub fn stopping(path: f64, rest: f64, decay: f64, start: Instant) -> Option<Glide> {
+        Self::until(rest, (path, 0.0), decay, start)
+    }
+
+    fn until(rest: f64, (path, over): (f64, f64), decay: f64, start: Instant) -> Option<Glide> {
         if path.abs() <= rest {
             return None;
         }
@@ -78,6 +86,41 @@ impl Glide {
             path: -self.path * unit,
             over: -self.over * unit,
             ..self
+        }
+    }
+}
+
+/// Целые шаги по `unit` в накопленном `path`; остаток остаётся.
+pub(super) fn steps(path: &mut f64, unit: f64) -> isize {
+    let steps = (*path / unit).trunc();
+    *path -= steps * unit;
+
+    steps as isize
+}
+
+/// Прокрутка целыми рядами, без доезда.
+#[derive(Debug, Default)]
+pub struct Whole {
+    /// Путь пальцев, ещё не набравший на ряд.
+    path: f64,
+}
+
+impl Whole {
+    /// На сколько рядов сдвинуть: щелчок - ряд, пальцы копят, оторванные забывают.
+    pub fn wheel(&mut self, wheel: WheelInput) -> isize {
+        match wheel {
+            WheelInput::Push(0.0) => 0,
+            WheelInput::Push(lines) => lines.signum() as isize,
+            WheelInput::Drag(lines) => {
+                self.path += lines;
+
+                steps(&mut self.path, 1.0)
+            }
+            WheelInput::Release => {
+                self.path = 0.0;
+
+                0
+            }
         }
     }
 }
@@ -353,6 +396,18 @@ mod tests {
         // Отрезок длиннее окна виден с начала.
         span.at += scroll.show((5.0, 100.0), 40.0, span.at, later);
         assert_eq!(span.at, 5.0);
+    }
+
+    #[test]
+    fn whole_rows_are_gathered_from_the_fingers() {
+        let mut rows = Whole::default();
+        assert_eq!(rows.wheel(WheelInput::Push(3.0)), 1, "щелчок - ряд");
+        assert_eq!(rows.wheel(WheelInput::Push(-9.0)), -1);
+        assert_eq!(rows.wheel(WheelInput::Push(0.0)), 0, "вбок");
+        assert_eq!(rows.wheel(WheelInput::Drag(0.7)), 0);
+        assert_eq!(rows.wheel(WheelInput::Drag(1.5)), 2, "остаток - в счёт");
+        assert_eq!(rows.wheel(WheelInput::Release), 0);
+        assert_eq!(rows.wheel(WheelInput::Drag(0.9)), 0, "оторванные забыты");
     }
 
     #[test]

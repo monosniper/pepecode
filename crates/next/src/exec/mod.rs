@@ -171,13 +171,19 @@ impl Exec {
     /// Первый такт: начальное состояние опубликовано, наблюдатели видят всё как появление.
     pub fn start(&mut self) {
         self.begin();
+        self.push(Step::Changed(vec![KeyRef::Window(()), KeyRef::Project(())]));
+        self.publish(self.all(), Vec::new());
+        self.finish();
+    }
+
+    /// Экземпляры всех компонентов.
+    fn all(&self) -> Vec<KeyRef> {
         let mut keys = Vec::new();
         for &part in Part::ALL {
             self.parts.keys(part, &mut |key| keys.push(key));
         }
-        self.push(Step::Changed(vec![KeyRef::Window(()), KeyRef::Project(())]));
-        self.publish(keys, Vec::new());
-        self.finish();
+
+        keys
     }
 
     /// Окно другое: размер, масштаб, развёрнутость, фокус.
@@ -187,11 +193,12 @@ impl Exec {
         self.finish();
     }
 
-    /// Пришли шрифты системы.
+    /// Пришли шрифты системы: у знаков, которых в своих нет, другая ширина.
     pub fn system_fonts(&mut self, base: &FontBase) {
         self.begin();
         self.fonts.system(base);
         self.painted = None;
+        self.publish(self.all(), Vec::new());
         self.finish();
     }
 
@@ -524,6 +531,7 @@ impl Exec {
             Step::Grab(part, grab) => self.grab(part, grab),
             Step::LetGo(part) => self.pointing.forget(part),
             Step::Window(op) => self.asked.push(op),
+            Step::Copy(text) => self.world.copy(text),
             Step::Ask { id, msg } => {
                 if self.works.asking(id) {
                     self.push(Step::Msg(msg));
