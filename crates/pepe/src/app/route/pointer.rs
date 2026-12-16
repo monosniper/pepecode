@@ -11,6 +11,7 @@ use crate::{
     chrome::setup::msg::{HeadDrag, SetupMsg},
     editor::panes::msg::{Keys, PanesMsg, Pick},
     editor::pointer::commands::Sizing,
+    editor::pointer::msg::{Button, MouseMsg},
     editor::texts::msg::TextsMsg,
     frame::derive::{self, layout},
     layout::msg::{LayoutMsg, Sizing as Border},
@@ -37,17 +38,19 @@ impl App {
     }
 
     /// Нажатие левой кнопки мимо строк таблицы `Mouse`: срабатывает элемент под указателем по
-    /// карте кадра.
-    pub(crate) fn left_press(&mut self) {
+    /// карте кадра. `false` - нажатие в тексте.
+    fn pressed(&mut self) -> bool {
         // Мимо строки ввода и её списков: что закрыть - решает `Prompt`; нажатие идёт дальше.
         let mouse = &self.parts.mouse;
         if !mouse.hovered_target().of_prompt() && mouse.zone() != Zone::Float {
             self.send(PromptMsg::Outside);
         }
-        if self.overlay_press() || self.target_press() {
-            return;
-        }
-        self.zone_press();
+
+        self.overlay_press() || self.target_press() || self.zone_press()
+    }
+
+    pub(crate) fn left_press(&mut self) {
+        self.pressed();
     }
 
     /// Нажатие на цель вида показанной вкладки; проигрыватель под меню и вопросом о файле не
@@ -187,11 +190,14 @@ impl App {
                 self.parts.mouse.start_sizing(Sizing::Panes);
                 self.redraw();
             }
-            // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней.
+            // Нажатие в другой панели отдаёт ей клавиши и срабатывает уже в ней; в тексте - по
+            // таблице `Mouse`.
             Zone::Other => {
                 self.refocus();
-                if self.parts.mouse.zone() != Zone::Other {
-                    self.left_press();
+                if self.parts.mouse.zone() != Zone::Other && !self.pressed() {
+                    let (at, layers) = (self.parts.mouse.window(), self.layers());
+                    let (button, at) = (Button::Left, (at.x, at.y));
+                    self.send(MouseMsg::Press { button, at, layers });
                 }
             }
             // Подвал панели - экран настроек (C29 шаг 7); остальное в панели - таблица `Mouse`.
