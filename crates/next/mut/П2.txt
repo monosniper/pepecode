@@ -262,42 +262,10 @@
 -let during = cx.seen().version::<Writing>(path);
 +let during: Option<u64> = None;
 
-# 1.47 вопрос о месте не досылает текст
-@ servers/mod.rs
--        match self.told(&path, cx) {
-+        let language = text.and_then(|text| text.language);
-+        match language.and_then(|it| self.services.get(&it)) {
-             Some(service) => cx.relay(asker, service.query(&path, kind), |it| it),
-
-# 1.48 паузы набора нет
-@ servers/mod.rs
--            Some(_) => _ = self.due.insert(path.clone(), cx.now + TYPING),
-+            Some(_) => _ = self.told(path, cx),
-
-# 1.49 вопрос о файле не ждёт паузы
-@ servers/mod.rs
--        if kind == Kind::Outline && self.due.contains_key(&path) {
-+        if kind == Kind::Outline && false {
-
 # 1.50 закрытие внутри паузы не двигает версию
 @ servers/mod.rs
 -        let late = self.due.contains_key(path);
 +        let late = false;
-
-# 1.51 закрытие правленого не двигает версию
-@ servers/mod.rs
--                let touch = match told.same && !late {
-+                let touch = match told.same || !late {
-
-# 1.52 чужая перемена не двигает версию
-@ servers/mod.rs
--                cx.tell(&service.sub, Touch::File(path.clone()), |_| {});
-+                let _ = path;
-
-# 1.53 чужая перемена не помечает текст у сервера
-@ servers/mod.rs
--                told.same &= !all && !paths.contains(path);
-+                let _ = (&told, path);
 
 # 1.54 закрытие неправленого двигает версию
 @ servers/mod.rs
@@ -464,11 +432,6 @@
 -over: over || open.again.is_some_and(|again| again.over),
 +over,
 
-# 2.08 закрытие текста не отказывает ждущим вопросам о файле
-@ servers/mod.rs
--        self.refuse(path, cx);
-         self.problems.remove(path, cx);
-
 # 2.09 запросам в погасшую полосу нет отказа
 @ exec/work.rs
 -            steps.extend(gone.map(|(_, it)| Step::Msg((it.lost)())));
@@ -511,11 +474,6 @@
 -let Some((area, under)) = self.hit(at) else {
 -return;
 -};
-
-# 2.17 выключенный язык сервера не гасит
-@ servers/mod.rs
--                .retain(|language, _| on.is_some_and(|it| it.has(*language)));
-+                .retain(|language, _| on.is_some_and(|it| it.has(*language) || true));
 
 # 2.18 серверу не сказано, что ответ на уходящий вопрос не нужен
 @ exec/work.rs
@@ -849,23 +807,6 @@
 -if self.word.as_ref() != Some(&word) {
 +if false {
 
-# 3.55 замечания умершего сервера висят
-@ servers/mod.rs
- for path in service.docs.keys() {
--self.problems.remove(path, cx);
-+let _ = path;
- }
-
-# 3.56 умерший сервер поднимается всегда
-@ servers/mod.rs
--if cx.now - service.started < SHORT_LIFE {
-+if cx.now - service.started < TYPING {
-
-# 3.57 умерший сервер сам не поднимается
-@ servers/mod.rs
--if cx.now - service.started < SHORT_LIFE {
-+if cx.now - service.started < SHORT_LIFE * 1_000 {
-
 # 3.58 предпросмотр закрыт раньше, чем файл выбран
 @ search/mod.rs
 -open(window.path.clone(), cx);
@@ -932,21 +873,6 @@
 @ exec/stack.rs
 -let newest = lines.pop().filter(|(_, number)| **number > last);
 +let newest = lines.last().copied().filter(|(_, number)| **number > last);
-
-# 3.70 сервер, упавший при запуске, поднимается известием о тексте
-@ servers/mod.rs
--if !self.deferred.contains(&language) {
-+if !self.deferred.contains(&language) || true {
-
-# 3.71 сброс Servers забывает отложенные языки
-@ servers/mod.rs
--deferred: std::mem::take(&mut self.deferred),
-+deferred: BTreeSet::new(),
-
-# 3.72 поднятый сервер знает не все тексты
-@ servers/mod.rs
--if cx.see::<Text>(path).and_then(|text| text.language) == Some(language) {
-+if cx.see::<Text>(path).is_some_and(|text| text.dirty && text.language == Some(language)) {
 
 # 3.73 окошко того же спросившего встаёт в очередь
 @ popup/mod.rs
@@ -1057,11 +983,6 @@
 -let gone = line(&before) || !self.opened.contains_key(&before);
 +let gone = true;
 
-# 4.19 упавший при запуске не отложен
-@ servers/mod.rs
--self.deferred.insert(language);
-+let _ = language;
-
 # 5.01 конец записи не продлевает "своё": медленная запись - чужая перемена
 @ disk/mod.rs
 -own.at = cx.now;
@@ -1087,12 +1008,6 @@
 +for it in self.open.ids() {
 +let Some(open) = self.open.get_mut(&it, cx) else { continue };
  open.again = None;
-
-# 5.05 сервер умер в паузе набора: ждущий вопрос без отказа
-@ servers/mod.rs
--if self.told(&path, cx).is_none() {
-+let _ = self.told(&path, cx);
-+if path.as_os_str().is_empty() {
 
 # 5.06 отказ записи не снимает закрытие окна
 @ guard/mod.rs
@@ -1153,12 +1068,6 @@
 @ panes/mod.rs
 -stale.sort_by_key(|(_, now)| now.is_some());
 +stale.sort_by_key(|(_, now)| now.is_none());
-
-# 5.17 замечания упавшего при запуске сервера висят
-@ servers/mod.rs
- for path in service.docs.keys() {
--self.problems.remove(path, cx);
-+if cx.now - service.started >= SHORT_LIFE { self.problems.remove(path, cx); }
 
 # 5.18 спасение бросает правки, если корень сменился тем же тактом
 @ exec/mod.rs

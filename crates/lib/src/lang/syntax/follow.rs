@@ -1,7 +1,9 @@
 //! Известное о тексте вслед за правками `pepe_core::Change`: строка и место (строка, столбец),
-//! цвета, свёртки, знаки интерфейсов.
+//! цвета, токены сервера, свёртки, знаки интерфейсов.
 
 use std::sync::Arc;
+
+use pepe_ui::semantic::Token;
 
 use super::{Colors, Contracts, Folds, Place};
 
@@ -104,4 +106,29 @@ pub fn shift_colors(colors: &Colors, change: &pepe_core::Change) -> Colors {
     out.extend_from_slice(colors.get(old_end.line + 1..).unwrap_or_default());
 
     out
+}
+
+/// Токен после правки `change`: до её начала - на месте, после её конца - вслед за ним,
+/// задетый правкой - снят.
+pub fn shift_token(token: Token, change: &pepe_core::Change) -> Option<Token> {
+    let pepe_core::Change {
+        start,
+        old_end,
+        new_end,
+        ..
+    } = *change;
+    let end = token.start + token.length;
+    if token.line < start.line || (token.line == start.line && end <= start.utf16) {
+        return Some(token);
+    }
+    if token.line > old_end.line {
+        let line = token.line - old_end.line + new_end.line;
+
+        return Some(Token { line, ..token });
+    }
+    (token.line == old_end.line && token.start >= old_end.utf16).then(|| Token {
+        line: new_end.line,
+        start: token.start - old_end.utf16 + new_end.utf16,
+        ..token
+    })
 }

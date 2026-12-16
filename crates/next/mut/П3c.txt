@@ -171,30 +171,10 @@
 -            self.exec.window(view);
 +            self.view = view;
 
-# 3c.33 место вопроса серверу - в символах
-@ world/serve.rs
--            let units: usize = before.map(char::len_utf16).sum();
-+            let units: usize = before.count();
-
-# 3c.34 замечания к чужой версии текста показаны
-@ world/serve.rs
--        if params.version.is_some_and(|version| version != doc.version) {
-+        if params.version.is_some_and(|version| version < doc.version) {
-
 # 3c.35 сервер переживает редактор
 @ world/serve.rs
 -        processes.for_each(process::end);
 +        processes.for_each(drop);
-
-# 3c.36 конец сервера не сказан
-@ world/serve.rs
--            feed.send(ServerSignal::Lost);
-             wake();
-
-# 3c.37 ответ сервера не будит цикл
-@ world/serve.rs
-                     asked.answer.send(ServerReply(text));
--                    wake();
 
 # 3c.38 замечания не будят цикл
 @ world/serve.rs

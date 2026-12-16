@@ -24,7 +24,6 @@ const PIECES_THREAD: &str = "цвета файлов";
 
 pub(crate) mod facts;
 pub(crate) mod msg;
-pub(crate) mod semantic_tokens;
 pub(crate) mod text_analysis;
 
 #[derive(Debug, Default)]

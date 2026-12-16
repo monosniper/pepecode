@@ -72,18 +72,16 @@ Why = NoServer | NotReady | NotTrigger | NoFixes | Gone
 PlacesQuery = { file: PathBuf, revision: u64, places: Places, at: Cursor }
 FixesQuery = { file: PathBuf, revision: u64, at: Cursor }
 WordSpan = { line: usize, start: usize, end: usize }
-Places = код bebc3d6 lsp/language_servers/mod.rs
 Step = код bebc3d6 lang/code_nav/hierarchy.rs
 Hit = { label: String, aim: RowTarget, letters: Vec<usize> }
 RowTarget = File { path: PathBuf, place: Option<Cursor> } | Branch { name: String, remote: bool } | Title
 Entered = Field | All | Replace
-Непрозрачные = Snapshot (pepe_core), Buffer (pepe_core), Change (pepe_core), Cursor (pepe_core), Encoding (pepe_core), Settings (config/settings.rs), Language (lang/language.rs), Mods (pepe_ui::keys), Act (pepe_ui::keys), Target (pepe_ui::paint), Zone (pepe_ui::paint), Hits (pepe_ui::paint), Rect (pepe_ui::paint), Picture (pepe_ui), MarkdownSpot (pepe_ui::paint), FontBase (fontdb::Database), Hover (lsp_types), CompletionResponse (lsp_types), SignatureHelp (lsp_types), InlayHint (lsp_types), DocumentSymbolResponse (lsp_types), CodeActionOrCommand (lsp_types), CodeAction (lsp_types), Value (serde_json), ResizeDirection (winit), Msg (components!), Job (app/effect.rs), Instant (std), Measure (app/measure.rs)
+Непрозрачные = Snapshot (pepe_core), Buffer (pepe_core), Change (pepe_core), Cursor (pepe_core), Places (pepe_lib::lsp), Encoding (pepe_core), Settings (config/settings.rs), Language (lang/language.rs), Mods (pepe_ui::keys), Act (pepe_ui::keys), Target (pepe_ui::paint), Zone (pepe_ui::paint), Hits (pepe_ui::paint), Rect (pepe_ui::paint), Picture (pepe_ui), MarkdownSpot (pepe_ui::paint), FontBase (fontdb::Database), Hover (lsp_types), CompletionResponse (lsp_types), SignatureHelp (lsp_types), InlayHint (lsp_types), DocumentSymbolResponse (lsp_types), CodeActionOrCommand (lsp_types), CodeAction (lsp_types), Value (serde_json), ResizeDirection (winit), Msg (components!), Job (app/effect.rs), Instant (std), Measure (app/measure.rs)
 "#;
 
 /// Типы `код bebc3d6 <путь>`, перенесённые из кода на `bebc3d6`, вместе с их типами до листьев:
 /// перечисление - варианты через `|`, синоним - его тип.
 const CODE: &[(&str, &str, &str)] = &[
-    ("Places", "lsp/language_servers/mod.rs", "Definition | Implementation | References"),
     (
         "Step",
         "lang/code_nav/hierarchy.rs",
@@ -177,7 +175,6 @@ const PLACES: &[(&str, &str)] = &[
     ("PlacesQuery", "lsp/msg.rs"),
     ("FixesQuery", "lsp/msg.rs"),
     ("WordSpan", "lsp/msg.rs"),
-    ("Places", "lsp/language_servers/mod.rs"),
     ("Step", "lang/nav/code_nav/hierarchy.rs"),
     ("TypeKey", "lang/nav/code_nav/hierarchy.rs"),
 ];
@@ -323,10 +320,10 @@ const COUNTS: &[(&str, usize)] = &[
     ("К18 route", 1165),
     ("К17", 0),
     ("К4 pub", 12),
-    ("К6", 1080),
+    ("К6", 1060),
     ("К7", 29),
     ("К15", 17),
-    ("К12", 42),
+    ("К12", 41),
     ("К16", 4),
     ("К16 keyed", 1),
     ("К10", 29),
@@ -478,7 +475,7 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/lang/hints/inlays.rs", 4),
     ("К6", "crates/pepe/src/lang/hints/known.rs", 11),
     ("К6", "crates/pepe/src/lang/hints/mod.rs", 9),
-    ("К6", "crates/pepe/src/lang/hints/signature.rs", 20),
+    ("К6", "crates/pepe/src/lang/hints/signature.rs", 19),
     ("К6", "crates/pepe/src/lang/nav/code_nav/hierarchy.rs", 19),
     ("К6", "crates/pepe/src/lang/nav/code_nav/marks.rs", 11),
     ("К6", "crates/pepe/src/lang/nav/code_nav/mod.rs", 28),
@@ -486,18 +483,17 @@ const RATCHET: &[(&str, &str, usize)] = &[
     ("К6", "crates/pepe/src/lang/nav/mod.rs", 3),
     ("К6", "crates/pepe/src/lang/nav/places.rs", 4),
     ("К6", "crates/pepe/src/lang/parse/facts.rs", 7),
-    ("К6", "crates/pepe/src/lang/parse/mod.rs", 4),
-    ("К6", "crates/pepe/src/lang/parse/semantic_tokens.rs", 3),
+    ("К6", "crates/pepe/src/lang/parse/mod.rs", 3),
     ("К6", "crates/pepe/src/lang/parse/text_analysis.rs", 15),
     ("К6", "crates/pepe/src/lsp/cached.rs", 8),
-    ("К6", "crates/pepe/src/lsp/language_servers/answers.rs", 3),
     ("К6", "crates/pepe/src/lsp/language_servers/asks.rs", 5),
     ("К6", "crates/pepe/src/lsp/language_servers/lifecycle.rs", 14),
-    ("К6", "crates/pepe/src/lsp/language_servers/mod.rs", 39),
+    ("К6", "crates/pepe/src/lsp/language_servers/mod.rs", 24),
     ("К6", "crates/pepe/src/lsp/language_servers/places.rs", 5),
-    ("К6", "crates/pepe/src/lsp/language_servers/questions.rs", 3),
+    ("К6", "crates/pepe/src/lsp/language_servers/prepare.rs", 4),
+    ("К6", "crates/pepe/src/lsp/language_servers/questions.rs", 4),
     ("К6", "crates/pepe/src/lsp/language_servers/replies.rs", 3),
-    ("К6", "crates/pepe/src/lsp/language_servers/sync.rs", 3),
+    ("К6", "crates/pepe/src/lsp/language_servers/sync.rs", 1),
     ("К6", "crates/pepe/src/lsp/mod.rs", 8),
     ("К6", "crates/pepe/src/search/files.rs", 3),
     ("К6", "crates/pepe/src/search/finder.rs", 4),

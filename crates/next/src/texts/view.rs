@@ -42,6 +42,12 @@ impl TextView {
     pub fn revision(&self) -> u64 {
         self.snapshot.revision()
     }
+
+    /// Язык, которым текст разбирают: язык файла, если текст не больше его порога.
+    pub fn parsed_as(&self) -> Option<Language> {
+        self.language
+            .filter(|language| self.snapshot.len_bytes() <= language.limit())
+    }
 }
 
 /// Содержимое сравнивается по ревизии.

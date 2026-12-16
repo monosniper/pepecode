@@ -1,19 +1,25 @@
 //! Настоящий край: часы, диск, слежка и процессы этой машины.
 
 use std::{
+    ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
     time::Instant,
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::files::disk::save;
+use pepe_lib::{
+    files::disk::save,
+    infra::process,
+    lsp::registry::{self, Entry},
+    platform::{self, environment, needs},
+};
+use pepe_ui::text::{Text, t};
+use serde_json::Value;
 
 use super::{
-    DiskStamp, Highlighting, Language, Note, ParseResult, Request, ServerReply, ServerSignal, Wake,
-    Watched, World, files,
-    serve::{Locate, Serving, locate},
-    watch::Watching,
+    DiskStamp, Highlighting, Installed, Missing, Note, ParseResult, Request, Requirement,
+    ServerSignal, Start, Wake, Watched, World, files, serve::Serving, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -27,16 +33,11 @@ pub struct Edge {
 
 impl Edge {
     pub fn new(state: Option<PathBuf>, wake: Wake) -> Self {
-        Edge::with(state, wake, locate)
-    }
-
-    /// Край, который ищет серверы языка через `locate`.
-    pub(super) fn with(state: Option<PathBuf>, wake: Wake, locate: Locate) -> Self {
         Edge {
             state,
             highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
-            serving: Serving::new(wake, locate),
+            serving: Serving::new(wake),
         }
     }
 
@@ -81,24 +82,51 @@ impl World for Edge {
         self.watching.watch(root, feed);
     }
 
-    fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>) {
-        self.serving.serve(root, language, feed);
+    fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
+        self.serving.serve(start, feed);
     }
 
     fn note(&self, server: SubId, note: Note) {
         self.serving.note(server, note);
     }
 
-    fn hover(&self, server: SubId, path: &Path, at: (usize, usize), answer: Later<ServerReply>) {
-        self.serving.hover(server, path, at, answer);
-    }
-
-    fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
-        self.serving.outline(server, path, answer);
+    fn ask(
+        &self,
+        server: SubId,
+        method: &'static str,
+        params: Value,
+        answer: Later<Result<Value, String>>,
+    ) {
+        self.serving.ask(server, (method, params), answer);
     }
 
     fn withdraw(&self, server: SubId, request: RequestId) {
         self.serving.withdraw(server, request);
+    }
+
+    fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
+        registry::provide(entry)
+    }
+
+    fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
+        let home = platform::home().unwrap_or_default();
+        let data = platform::data().unwrap_or_default();
+        let look = |name: &str| process::tool(name, &home);
+
+        environment::check_environment(claude, servers, look, Path::is_file, &data)
+    }
+
+    fn install(&self, missing: Missing) -> Installed {
+        needs::install(missing)
+    }
+
+    fn browse(&self, address: &str) -> Result<(), String> {
+        platform::open(OsStr::new(address))
+    }
+
+    /// Буфер обмена окна - П11.
+    fn copy(&self, _: String) -> Result<(), String> {
+        Err(t(Text::Unsupported).into())
     }
 
     fn stop(&self, id: SubId) {

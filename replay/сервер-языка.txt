@@ -1,0 +1,32 @@
+# Сервер языка: его токены поверх цветов грамматики едут за правкой и приходят заново после паузы
+# набора; ход его работы и имя в строке статуса.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    import { Shape } from "./shape";
+    const many = Shape.count(1);
+    many.toFixed();
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"textDocumentSync": 2, "semanticTokensProvider": {"legend": {"tokenTypes": ["class", "method"], "tokenModifiers": []}, "full": true}}}
+    textDocument/semanticTokens/full {"data": [0, 9, 5, 0, 0, 1, 13, 5, 0, 0, 0, 6, 5, 1, 0, 1, 5, 7, 1, 0]}
+---
+кадр токены
+клавиша Down
+набрать "a"
+кадр едут-за-правкой
+время 300
+работа
+сервер
+кадр приехали
+сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 1, "value": {"kind": "begin", "title": "чтение", "percentage": 42}}}
+кадр чтение
+сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 1, "value": {"kind": "end"}}}
+сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 2, "value": {"kind": "begin", "title": "индекс", "percentage": 7}}}
+кадр индекс
+сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 2, "value": {"kind": "end"}}}

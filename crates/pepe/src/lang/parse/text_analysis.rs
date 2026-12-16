@@ -4,13 +4,11 @@
 use std::sync::Arc;
 
 use crate::editor::texts::msg::Held;
-use crate::lang::{
-    parse::semantic_tokens::Token,
-    syntax::{
-        self, Colors, Contracts,
-        follow::{shift_colors, shift_contracts, shift_folds},
-    },
+use crate::lang::syntax::{
+    self, Colors, Contracts,
+    follow::{shift_colors, shift_contracts, shift_folds, shift_token},
 };
+use pepe_lib::lang::semantic_tokens::Token;
 
 /// Семантические токены сервера и текст, к которому они относятся: его номер и число строк.
 #[derive(Debug)]
@@ -108,31 +106,6 @@ impl TextFacts {
         self.foldable = Arc::new(shift_folds(&self.foldable, moves));
         self.contracts = Arc::new(shift_contracts(&self.contracts, moves));
     }
-}
-
-/// Токен после правки `change`: до её начала - на месте, после её конца - вслед за ним,
-/// задетый правкой - снят.
-fn shift_token(token: Token, change: &pepe_core::Change) -> Option<Token> {
-    let pepe_core::Change {
-        start,
-        old_end,
-        new_end,
-        ..
-    } = *change;
-    let end = token.start + token.length;
-    if token.line < start.line || (token.line == start.line && end <= start.utf16) {
-        return Some(token);
-    }
-    if token.line > old_end.line {
-        let line = token.line - old_end.line + new_end.line;
-
-        return Some(Token { line, ..token });
-    }
-    (token.line == old_end.line && token.start >= old_end.utf16).then(|| Token {
-        line: new_end.line,
-        start: token.start - old_end.utf16 + new_end.utf16,
-        ..token
-    })
 }
 
 #[cfg(test)]

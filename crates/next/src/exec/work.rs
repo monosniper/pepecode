@@ -24,6 +24,10 @@ pub enum Lane {
     Writes,
     /// Разбор текстов.
     Highlight,
+    /// Поиск и установка программ, просьбы системе.
+    Tools,
+    /// Буфер обмена: по порядку.
+    Board,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
 }
@@ -37,7 +41,9 @@ impl Lane {
     fn limit(self) -> usize {
         match self {
             Lane::Reads | Lane::Highlight => 4,
-            Lane::Writes | Lane::Server(_) => 1,
+            // Установка длится минутами и остальных не держит.
+            Lane::Tools => 16,
+            Lane::Writes | Lane::Board | Lane::Server(_) => 1,
         }
     }
 
@@ -95,6 +101,19 @@ impl<V> Later<V> {
 
     pub fn send(self, value: V) {
         (self.send)(value);
+    }
+
+    /// То же место для ответа, который читает `read`: там, где ответ пришёл.
+    pub fn reading<U>(self, read: impl FnOnce(U) -> V + Send + 'static) -> Later<U>
+    where
+        V: 'static,
+    {
+        let send = self.send;
+
+        Later {
+            id: self.id,
+            send: Box::new(move |value| send(read(value))),
+        }
     }
 }
 
@@ -196,6 +215,9 @@ impl<V> Query<V> {
             let known = memory.cache.get(&key);
             let shown = known.clone();
             let remember = move |caches: &mut Caches, fresh: V| {
+                if !fresh.lasts() {
+                    return shown.is_none().then_some(fresh);
+                }
                 if let Some(memory) = V::memory(caches, lane) {
                     memory.cache.put(key, fresh.clone());
                 }
@@ -322,6 +344,11 @@ impl Caches {
 pub trait Cached: Clone + PartialEq + Send + 'static {
     /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
+
+    /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.
+    fn lasts(&self) -> bool {
+        true
+    }
 }
 
 impl Cached for ServerReply {
@@ -330,6 +357,10 @@ impl Cached for ServerReply {
             Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
             _ => None,
         }
+    }
+
+    fn lasts(&self) -> bool {
+        self.0.is_ok()
     }
 }
 

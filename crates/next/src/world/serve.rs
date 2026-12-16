@@ -2,8 +2,9 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
-    ffi::OsString,
     io::BufReader,
+    iter,
+    ops::ControlFlow,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{
@@ -13,45 +14,32 @@ use std::{
 };
 
 use lsp_types::{
-    CancelParams, Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse,
-    HoverContents, HoverParams, InitializedParams, MarkedString, NumberOrString, Position,
-    PublishDiagnosticsParams, TextDocumentContentChangeEvent, TextDocumentIdentifier,
-    TextDocumentItem, TextDocumentPositionParams, VersionedTextDocumentIdentifier,
-    notification::{
-        Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Initialized,
-        Notification, PublishDiagnostics,
-    },
-    request::{DocumentSymbolRequest, HoverRequest, Initialize, Request},
+    CancelParams, InitializedParams, NumberOrString,
+    notification::{Cancel, Initialized},
+    request::{Initialize, Request},
 };
-use pepe_core::Snapshot;
 use pepe_lib::{
     infra::{guard, process},
-    lsp::{self, initialize, registry},
+    lsp::{self, initialize},
     platform,
 };
-use pepe_ui::text::{Text, t};
+use pepe_ui::text::{Phrase, Text, t};
 use serde_json::{Value, json};
 
-use super::{Language, Note, ServerReply, ServerSignal, Wake};
+use super::{Note, ServerSignal, Start, Wake, notice, refusal};
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
-/// Текст у сервера: номер версии у него и сам текст.
+/// Текст у сервера: номер версии у него и ревизия.
 struct Doc {
     version: i32,
-    text: Snapshot,
+    revision: u64,
 }
 
-/// Вопрос, на который сервер ещё не ответил.
-struct Asked {
-    request: RequestId,
-    answer: Later<ServerReply>,
-    read: fn(Value) -> Option<String>,
-}
+/// Вопрос без ответа: метод и место ответа.
+type Asked = (&'static str, Later<Result<Value, String>>);
 
 /// Разговор с процессом.
 struct Talk {
-    language: Language,
     /// Сообщения серверу: поток ввода пишет их по порядку после приветствия.
     letters: Sender<Value>,
     docs: HashMap<PathBuf, Doc>,
@@ -63,13 +51,9 @@ struct Talk {
 
 type Talks = Arc<Mutex<BTreeMap<SubId, Talk>>>;
 
-/// Ищет команду сервера языка.
-pub(super) type Locate = fn(Language) -> Result<Vec<OsString>, String>;
-
 pub(super) struct Serving {
     talks: Talks,
     wake: Wake,
-    locate: Locate,
 }
 
 fn lock(talks: &Mutex<BTreeMap<SubId, Talk>>) -> MutexGuard<'_, BTreeMap<SubId, Talk>> {
@@ -77,153 +61,59 @@ fn lock(talks: &Mutex<BTreeMap<SubId, Talk>>) -> MutexGuard<'_, BTreeMap<SubId, 
 }
 
 impl Talk {
-    fn notify<N: Notification>(&self, params: &N::Params) {
-        self.send(json!({"jsonrpc": "2.0", "method": N::METHOD, "params": params}));
-    }
-
     fn send(&self, letter: Value) {
         // Процесс кончился: об этом скажет его поток.
         let _ = self.letters.send(letter);
     }
 
-    /// `whole` - весь текст открытого или правленого файла.
-    fn note(&mut self, note: Note, whole: String) {
+    /// Номер, под которым текст уведомления узнает сервер; `None` - он этого файла не держит.
+    fn version(&mut self, note: &Note) -> Option<i32> {
+        let path = note.path();
         match note {
-            Note::Open(text) => {
-                let version = 1;
-                let item = TextDocumentItem::new(
-                    lsp::uri(text.path()),
-                    self.language.id().to_owned(),
-                    version,
-                    whole,
-                );
-                let params = DidOpenTextDocumentParams {
-                    text_document: item,
+            Note::Open { text, .. } => {
+                let doc = Doc {
+                    version: 1,
+                    revision: text.revision(),
                 };
-                self.notify::<DidOpenTextDocument>(&params);
-                let path = text.path().to_owned();
-                self.docs.insert(path, Doc { version, text });
+                self.docs.insert(path.to_owned(), doc);
+
+                Some(1)
             }
-            Note::Change(text) => {
-                let Some(doc) = self.docs.get_mut(text.path()) else {
-                    return;
-                };
+            Note::Change { text, .. } => {
+                let doc = self.docs.get_mut(path)?;
                 doc.version += 1;
-                let uri = lsp::uri(text.path());
-                let change = TextDocumentContentChangeEvent {
-                    range: None,
-                    range_length: None,
-                    text: whole,
-                };
-                doc.text = text;
-                let params = DidChangeTextDocumentParams {
-                    text_document: VersionedTextDocumentIdentifier::new(uri, doc.version),
-                    content_changes: vec![change],
-                };
-                self.notify::<DidChangeTextDocument>(&params);
+                doc.revision = text.revision();
+
+                Some(doc.version)
             }
-            Note::Close(path) => {
-                self.docs.remove(&path);
-                let params = DidCloseTextDocumentParams {
-                    text_document: TextDocumentIdentifier::new(lsp::uri(&path)),
-                };
-                self.notify::<DidCloseTextDocument>(&params);
+            Note::Close(_) => self.docs.remove(path).map(|doc| doc.version),
+        }
+    }
+
+    /// Какой текст сервер держит под этим путём; замечания к другой его версии не нужны.
+    fn known(&self, path: &Path, version: Option<i32>) -> ControlFlow<(), Option<u64>> {
+        match self.docs.get(path) {
+            Some(doc) if version.is_some_and(|version| version != doc.version) => {
+                ControlFlow::Break(())
             }
+            doc => ControlFlow::Continue(doc.map(|doc| doc.revision)),
         }
     }
-
-    fn ask<R: Request>(
-        &mut self,
-        params: &R::Params,
-        answer: Later<ServerReply>,
-        read: fn(Value) -> Option<String>,
-    ) {
-        self.number += 1;
-        let asked = Asked {
-            request: answer.id(),
-            answer,
-            read,
-        };
-        self.asked.insert(self.number, asked);
-        let (id, method) = (self.number, R::METHOD);
-        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
-    }
-
-    /// Замечания сервера; о тексте, который он уже не держит или держит другим, - ничего.
-    fn problems(&self, params: Value) -> Option<ServerSignal> {
-        let params: PublishDiagnosticsParams = serde_json::from_value(params).ok()?;
-        let path = lsp::path(params.uri.as_str())?;
-        let doc = self.docs.get(&path)?;
-        if params.version.is_some_and(|version| version != doc.version) {
-            return None;
-        }
-        let line = |it: Diagnostic| (it.range.start.line as usize, it.message);
-        let (revision, lines) = (doc.text.revision(), params.diagnostics);
-
-        Some(ServerSignal::Problems {
-            path,
-            revision,
-            lines: lines.into_iter().map(line).collect(),
-        })
-    }
-}
-
-/// Текст подсказки: разметка, строка или строки подряд.
-fn hover(result: Value) -> Option<String> {
-    let part = |marked: MarkedString| match marked {
-        MarkedString::String(text) => text,
-        MarkedString::LanguageString(code) => code.value,
-    };
-
-    Some(match lsp::parse::<HoverRequest>(result)??.contents {
-        HoverContents::Markup(markup) => markup.value,
-        HoverContents::Scalar(marked) => part(marked),
-        HoverContents::Array(parts) => parts.into_iter().map(part).collect::<Vec<_>>().join("\n\n"),
-    })
-}
-
-/// Имена частей файла по порядку, по одному в строке.
-fn outline(result: Value) -> Option<String> {
-    fn names(symbols: Vec<DocumentSymbol>, found: &mut Vec<String>) {
-        for symbol in symbols {
-            found.push(symbol.name);
-            names(symbol.children.unwrap_or_default(), found);
-        }
-    }
-    let mut found = Vec::new();
-    match lsp::parse::<DocumentSymbolRequest>(result)?? {
-        DocumentSymbolResponse::Nested(tree) => names(tree, &mut found),
-        DocumentSymbolResponse::Flat(list) => found.extend(list.into_iter().map(|it| it.name)),
-    }
-
-    Some(found.join("\n"))
-}
-
-/// Команда сервера языка, если он стоит: ставит его не край.
-pub(super) fn locate(language: Language) -> Result<Vec<OsString>, String> {
-    let custom = vec![registry::Custom::default(); Language::MODULES.len()];
-    let entry = registry::entry(language.module(), &custom).ok_or(t(Text::EmptyServerCommand))?;
-    let home = platform::home().unwrap_or_default();
-    let servers = platform::data().unwrap_or_default().join("servers");
-    let look = |name: &str| process::tool(name, &home);
-
-    entry.located(&entry.dir(&servers), &home, &look, &|path| path.is_file())
 }
 
 impl Serving {
-    pub(super) fn new(wake: Wake, locate: Locate) -> Self {
+    pub(super) fn new(wake: Wake) -> Self {
         Serving {
             talks: Talks::default(),
             wake,
-            locate,
         }
     }
 
-    /// Поток сервера: запуск, чтение до конца его вывода; как бы он ни кончился - `Lost`.
-    pub(super) fn serve(&self, root: &Path, language: Language, feed: Feed<ServerSignal>) {
+    /// Поток сервера: запуск, чтение до конца его вывода; не запустился - `NotStarted`, кончился -
+    /// `Lost`.
+    pub(super) fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
         let (letters, queue) = mpsc::channel();
         let talk = Talk {
-            language,
             letters,
             docs: HashMap::new(),
             asked: HashMap::new(),
@@ -231,77 +121,55 @@ impl Serving {
             process: None,
         };
         lock(&self.talks).insert(feed.id(), talk);
-        let (talks, wake, root) = (self.talks.clone(), self.wake.clone(), root.to_owned());
-        let locate = self.locate;
+        let (talks, wake) = (self.talks.clone(), self.wake.clone());
         guard::spawn("сервер языка", move || {
-            let listen = || {
-                let command = locate(language)?;
-
-                listen(&command, &root, (&talks, queue), (&feed, &wake))
-            };
-            if let Some(Err(error)) = guard::catch(listen) {
-                log!("сервер языка {}: {error}", language.id());
-            }
-            feed.send(ServerSignal::Lost);
+            let listen = || listen(&start, (&talks, queue), (&feed, &wake));
+            feed.send(match guard::catch(listen) {
+                Some(Err(error)) => ServerSignal::NotStarted(error),
+                Some(Ok(())) | None => ServerSignal::Lost,
+            });
             wake();
         });
     }
 
     /// Дело к серверу `server`; погашенному - ничего.
-    fn with(&self, server: SubId, act: impl FnOnce(&mut Talk)) {
-        lock(&self.talks).get_mut(&server).map(act);
+    fn with<T>(&self, server: SubId, act: impl FnOnce(&mut Talk) -> T) -> Option<T> {
+        lock(&self.talks).get_mut(&server).map(act)
     }
 
     pub(super) fn note(&self, server: SubId, note: Note) {
-        // Большой текст собирается, никого не задерживая.
-        let whole = match &note {
-            Note::Open(text) | Note::Change(text) => text.text(),
-            Note::Close(_) => String::new(),
-        };
-        self.with(server, |talk| talk.note(note, whole));
+        if let Some(Some(version)) = self.with(server, |talk| talk.version(&note)) {
+            // Большой текст собирается, никого не задерживая.
+            let letter = note.letter(version);
+            self.with(server, |talk| talk.send(letter));
+        }
     }
 
-    pub(super) fn hover(
+    pub(super) fn ask(
         &self,
         server: SubId,
-        path: &Path,
-        (line, column): (usize, usize),
-        answer: Later<ServerReply>,
+        (method, params): (&'static str, Value),
+        answer: Later<Result<Value, String>>,
     ) {
         self.with(server, |talk| {
-            let text = talk.docs.get(path).map(|doc| doc.text.line(line));
-            let before = text.iter().flat_map(|text| text.chars().take(column));
-            let units: usize = before.map(char::len_utf16).sum();
-            let params = HoverParams {
-                text_document_position_params: TextDocumentPositionParams {
-                    text_document: TextDocumentIdentifier::new(lsp::uri(path)),
-                    position: Position::new(line as u32, units as u32),
-                },
-                work_done_progress_params: Default::default(),
-            };
-            talk.ask::<HoverRequest>(&params, answer, hover);
-        });
-    }
-
-    pub(super) fn outline(&self, server: SubId, path: &Path, answer: Later<ServerReply>) {
-        let params = DocumentSymbolParams {
-            text_document: TextDocumentIdentifier::new(lsp::uri(path)),
-            work_done_progress_params: Default::default(),
-            partial_result_params: Default::default(),
-        };
-        self.with(server, |talk| {
-            talk.ask::<DocumentSymbolRequest>(&params, answer, outline);
+            talk.number += 1;
+            let id = talk.number;
+            let letter = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            talk.asked.insert(id, (method, answer));
+            talk.send(letter);
         });
     }
 
     pub(super) fn withdraw(&self, server: SubId, request: RequestId) {
         self.with(server, |talk| {
-            let asked = talk.asked.iter().find(|(_, it)| it.request == request);
+            let asked = talk.asked.iter().find(|(_, (_, it))| it.id() == request);
             if let Some(id) = asked.map(|(id, _)| *id) {
                 talk.asked.remove(&id);
-                talk.notify::<Cancel>(&CancelParams {
-                    id: NumberOrString::Number(id as i32),
-                });
+                // Номер вне `i32` протокол назвать не даёт; отмена - лишь просьба.
+                if let Ok(id) = i32::try_from(id) {
+                    let id = NumberOrString::Number(id);
+                    talk.send(notice::<Cancel>(&CancelParams { id }));
+                }
             }
         });
     }
@@ -321,23 +189,31 @@ impl Serving {
     }
 }
 
-/// Запускает `command` в каталоге `root`, здоровается и читает ответы до конца вывода.
+/// Запускает сервер, здоровается и читает сказанное до конца вывода; отказ - не запустился.
 fn listen(
-    command: &[OsString],
-    root: &Path,
+    start: &Start,
     (talks, queue): (&Talks, Receiver<Value>),
     (feed, wake): (&Feed<ServerSignal>, &Wake),
 ) -> Result<(), String> {
+    log!("запуск языкового сервера: {}", lsp::shown(&start.command));
     // Пониженный приоритет: индексация не отнимает процессор у окна.
-    let niced = platform::low_priority(command);
+    let niced = platform::low_priority(&start.command);
     let mut process = Command::new(&niced[0]);
     let process = platform::own_group(&mut process)
         .args(&niced[1..])
-        .current_dir(root)
+        .current_dir(&start.root)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    let mut process = process.spawn().map_err(|error| error.to_string())?;
+    let mut process = process.spawn().map_err(|error| {
+        let program = &lsp::shown(&start.command);
+
+        Phrase::NotStarted {
+            program,
+            error: &error,
+        }
+        .to_string()
+    })?;
     let pipes = process.stdin.take().zip(process.stdout.take());
     let mut left = Some(process);
     if let Some(talk) = lock(talks).get_mut(&feed.id()) {
@@ -350,61 +226,50 @@ fn listen(
     }
     let (mut input, output) = pipes.ok_or(t(Text::ServerNoPipes))?;
     let mut output = BufReader::new(output);
-
-    let params = initialize::params(root, None);
-    let hello = json!({"jsonrpc": "2.0", "id": 0, "method": Initialize::METHOD, "params": params});
-    lsp::write(&mut input, &hello).map_err(|error| error.to_string())?;
-    // До ответа на приветствие сервер может прислать только уведомления.
-    loop {
-        let message = lsp::read(&mut output).ok_or(t(Text::ServerStopped))?;
-        if message.get("id") == Some(&json!(0)) && message.get("method").is_none() {
-            break;
-        }
-    }
-    let params = InitializedParams {};
-    let ready = json!({"jsonrpc": "2.0", "method": Initialized::METHOD, "params": params});
-    lsp::write(&mut input, &ready).map_err(|error| error.to_string())?;
-    if let Some(name) = lsp::server_name(command) {
-        feed.send(ServerSignal::Ready(name));
+    let tell = |signal: ServerSignal| {
+        feed.send(signal);
         wake();
-    }
+    };
+
+    let params = initialize::params(&start.root, start.options.clone());
+    let hello = json!({"jsonrpc": "2.0", "id": 0, "method": Initialize::METHOD, "params": params});
     guard::spawn("ввод сервера", move || {
-        for letter in queue {
+        for letter in iter::once(hello).chain(queue) {
             if lsp::write(&mut input, &letter).is_err() {
                 return;
             }
         }
     });
-
     while let Some(mut message) = lsp::read(&mut output) {
         let mut talks = lock(talks);
         let Some(talk) = talks.get_mut(&feed.id()) else {
             return Ok(());
         };
-        let method = message.get("method").and_then(Value::as_str);
-        match (message.get("id"), method) {
+        match (message.get("id"), message.get("method")) {
             (Some(id), Some(_)) => {
                 let result = lsp::empty_reply(&message);
                 talk.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
             }
+            (Some(id), None) if *id == json!(0) => {
+                talk.send(notice::<Initialized>(&InitializedParams {}));
+                tell(ServerSignal::greeted(&mut message));
+            }
             (Some(id), None) => {
                 let asked = id.as_u64().and_then(|id| talk.asked.remove(&id));
-                let result = message.get_mut("result").map(Value::take);
-                if let Some(asked) = asked {
-                    let read = asked.read;
-                    let text = result.and_then(read);
-                    asked.answer.send(ServerReply(text));
+                if let Some((method, answer)) = asked {
+                    let refusal = refusal(&message);
+                    if let Some(refusal) = &refusal {
+                        log!("{method}: {refusal}");
+                    }
+                    let result = message.get_mut("result").map(Value::take);
+                    answer.send(refusal.map_or(Ok(result.unwrap_or_default()), Err));
                     wake();
                 }
             }
-            (None, Some(PublishDiagnostics::METHOD)) => {
-                let params = message.get_mut("params").map(Value::take);
-                if let Some(signal) = params.and_then(|params| talk.problems(params)) {
-                    feed.send(signal);
-                    wake();
-                }
+            (None, _) => {
+                let signal = ServerSignal::said(&mut message, |path, at| talk.known(path, at));
+                signal.into_iter().for_each(tell);
             }
-            _ => {}
         }
     }
 

@@ -4,35 +4,10 @@
 
 use std::{ops::Range, path::PathBuf};
 
-use lsp_types::{
-    ParameterInformation, ParameterLabel, SignatureHelp, SignatureHelpContext,
-    SignatureHelpTriggerKind, SignatureInformation,
-};
+use lsp_types::{ParameterInformation, ParameterLabel, SignatureHelp, SignatureInformation};
 use pepe_core::Cursor;
 
-use crate::lang::hints::msg::Call;
 use crate::text::Phrase;
-
-impl Call {
-    /// `context` вопроса: как он вызван (вручную, знаком, сдвигом) и видна ли уже подсказка.
-    pub(crate) fn context(&self) -> SignatureHelpContext {
-        let (trigger_kind, trigger_character) = match self {
-            Call::Invoked => (SignatureHelpTriggerKind::INVOKED, None),
-            Call::Typed(char) => (
-                SignatureHelpTriggerKind::TRIGGER_CHARACTER,
-                Some(char.to_string()),
-            ),
-            Call::Moved => (SignatureHelpTriggerKind::CONTENT_CHANGE, None),
-        };
-
-        SignatureHelpContext {
-            trigger_kind,
-            trigger_character,
-            is_retrigger: *self == Call::Moved,
-            active_signature_help: None,
-        }
-    }
-}
 
 /// Подсказка параметров для кадра: подпись, текущий параметр в ней, номер перегрузки и точка
 /// места, о котором ответ.
@@ -190,6 +165,7 @@ mod tests {
     use super::*;
     use crate::app::App;
     use crate::lsp::language_servers::PendingRequest;
+    use pepe_lib::lsp::Call;
     use serde_json::{Value, json};
 
     fn help(answer: Value) -> Option<SignatureHelp> {

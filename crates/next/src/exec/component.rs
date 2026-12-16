@@ -400,7 +400,7 @@ impl<'a, C: Component> Cx<'a, C> {
         &mut self,
         asker: Asker<C>,
         query: Query<V>,
-        reply: fn(Answer<V>) -> C::Reply,
+        reply: impl Fn(Answer<V>) -> C::Reply + Send + Sync + 'static,
     ) where
         C: Service,
     {

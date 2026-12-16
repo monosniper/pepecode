@@ -372,7 +372,7 @@ impl Key for Working {
     type Value = Vec<(Sign, Instant)>;
 }
 
-/// Что делает чужой процесс, за которым следит компонент `Part`.
+/// Что делают чужие процессы, за которыми следит компонент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivityView {
     pub sign: Sign,
@@ -381,12 +381,13 @@ pub struct ActivityView {
     pub percent: Option<u64>,
 }
 
+/// Знак чужих процессов компонента `Part`; `None` - они стоят.
 pub struct Activity;
 
 impl Key for Activity {
     type Pub = Many;
     type Id = Part;
-    type Value = ActivityView;
+    type Value = Option<ActivityView>;
 }
 
 impl Owned for Part {

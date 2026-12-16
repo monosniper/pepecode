@@ -8,6 +8,7 @@ use pepe_core::Cursor;
 use crate::app::ask::{Message, Ticket};
 use crate::lang::syntax::Span;
 use crate::lsp::msg::WordSpan;
+use pepe_lib::lsp::Call;
 
 /// Сообщение подсказкам.
 #[derive(Debug)]
@@ -49,17 +50,6 @@ impl Message for HintsMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(HintsMsg::Answered(ticket, answer))
     }
-}
-
-/// Вид вопроса о параметрах: как он вызван.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Call {
-    /// Вручную: Ctrl+P.
-    Invoked,
-    /// Набран знак вызова сервера.
-    Typed(char),
-    /// Подсказка видна, а курсор или текст сдвинулись.
-    Moved,
 }
 
 /// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.

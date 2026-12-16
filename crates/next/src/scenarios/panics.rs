@@ -1,5 +1,7 @@
 //! Паника в любом месте любого вызова кода компонента.
 
+use pepe_core::Cursor;
+
 use super::{
     harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
@@ -13,6 +15,7 @@ use crate::{
         view::{AreaId, Point},
     },
     layout::view::PROMPT,
+    need::msg::NeedMsg,
     search::view::Prompt,
     servers::msg::Kind,
     status::msg::StatusMsg,
@@ -230,6 +233,13 @@ fn over_status(h: &mut Harness) {
     h.press(at, Button::Left);
 }
 
+/// Окружение проверено снова: нет одной программы.
+fn recheck(h: &mut Harness) {
+    h.absent(&["ffmpeg"]);
+    h.exec.send(NeedMsg::Recheck);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -246,6 +256,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
         (Part::Disk, At::Handle) => (edited, saving),
         (Part::Parse, At::Handle) => (text, letter),
+        (Part::Need, At::Handle) => (nothing, recheck),
         (Part::Servers | Part::Hints, At::Handle) => (edited, pointing),
         (Part::Search, At::Handle) => (text, search),
         (Part::Popup, At::Handle) => (edited, quitting),
@@ -254,14 +265,15 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Config | Part::Layout | Part::Search, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
-        (Part::Panes | Part::Texts | Part::Servers | Part::Parse | Part::Status, At::Changed) => {
-            (nothing, opening)
-        }
+        (
+            Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
+            At::Changed,
+        ) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
         (Part::Hints, At::Changed) => (hinted, letter),
         (Part::Popup, At::Changed) => (edited, foreign),
 
-        (Part::Config | Part::Servers | Part::Guard | Part::Parse, At::Input) => {
+        (Part::Config | Part::Need | Part::Servers | Part::Guard | Part::Parse, At::Input) => {
             return Err(NO_AREA);
         }
         (Part::Layout, At::Input) => (text, frame),
@@ -289,12 +301,13 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Layout, At::View) => (text, resize),
         (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::View) => (nothing, opening),
         (Part::Disk, At::View) => (edited, foreign),
+        (Part::Need, At::View) => (nothing, recheck),
         (Part::Hints, At::View) => (text, pointing),
         (Part::Search, At::View) => (text, search),
         (Part::Popup, At::View) => (edited, quitting),
 
         (
-            Part::Config | Part::Disk | Part::Servers | Part::Guard | Part::Parse,
+            Part::Config | Part::Disk | Part::Need | Part::Servers | Part::Guard | Part::Parse,
             At::Under | At::Paint,
         ) => {
             return Err(NO_AREA);
@@ -729,7 +742,8 @@ fn file_taken_from_disk_is_taken_or_asked_about_again() {
 fn question_to_the_fallen_servers_is_refused_and_the_process_is_one() {
     fn asking(h: &mut Harness) {
         text(h);
-        h.exec.send(WitnessMsg::Ask(Kind::Hover((0, 0))));
+        h.exec
+            .send(WitnessMsg::Ask(Kind::Info(Cursor { line: 0, column: 0 })));
     }
     let fell = sweep(Part::Servers, At::Handle, (asking, letter), |h, name| {
         h.settle();

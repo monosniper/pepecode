@@ -4,13 +4,13 @@
 use std::{
     collections::{HashSet, VecDeque},
     ffi::OsStr,
-    path::{Path, PathBuf},
+    path::Path,
     time::Instant,
 };
 
 use pepe_ui::keys::Act;
 
-use super::msg::{Installed, NeedAnswer, NeedMsg, Purpose};
+use super::msg::{NeedAnswer, NeedMsg};
 use super::{
     Ask, BACK, CLAUDE_SETUP, GO, Lack, Missing, Need, Verdict, Wait, answer_dropped,
     answer_installed, answer_present, lacking, lacking_grammar, question,
@@ -32,9 +32,13 @@ use crate::editor::scroll::WheelInput;
 use crate::keymap::msg::Press;
 use crate::lang::{parse::msg::ParseMsg, syntax::Language};
 use crate::paint::{self, Focus};
-use crate::platform::environment::{self, Kind, Requirement};
+use crate::platform::environment::{self, Requirement};
+use crate::platform::needs::{Installed, Purpose};
 use crate::text::{Phrase, Text, t};
-use pepe_lib::lsp::registry::{self, Install};
+use pepe_lib::{
+    lsp::registry,
+    platform::needs::{found, lacking_server},
+};
 
 impl Need {
     /// Вопрос в очередь; ответ - по очереди.
@@ -71,8 +75,12 @@ impl Need {
             return Verdict::Wait;
         };
         let lack = match ask {
-            Ask::Lacking { programs, purpose } => lacking(needs, programs, *purpose, cx),
-            Ask::Server(language) => self.server(needs, *language, cx),
+            Ask::Lacking { programs, purpose } => {
+                lacking(needs, programs, *purpose, &cx.settings.claude)
+            }
+            Ask::Server(language) => {
+                lacking_server(needs, *language, &cx.settings.servers, &self.allowed)
+            }
             Ask::Grammar(language) => lacking_grammar(needs, *language).map(|name| Lack {
                 missing: Missing::Grammar(name),
                 purpose: Purpose::Highlight(language.title()),
@@ -81,45 +89,6 @@ impl Need {
         };
 
         lack.map_or(Verdict::Present, Verdict::Lack)
-    }
-
-    /// Чего недостаёт языковому серверу языка `language`: системного пакета, разрешения ставить
-    /// или инструментов установки.
-    fn server(&self, needs: &[Requirement], language: Language, cx: &Cx) -> Option<Lack> {
-        let module = language.module();
-        let entry = registry::entry(module, &cx.settings.servers)
-            .filter(|entry| entry.install != Install::Nothing)?;
-        let missing = (needs.iter()).any(|need| {
-            need.kind == Kind::Server
-                && need.found.is_none()
-                && need.name == entry.name
-                && need.modules.contains(&module)
-        });
-        if !missing {
-            return None;
-        }
-        let (name, purpose) = (
-            registry::interned(&entry.name),
-            Purpose::Server(language.title()),
-        );
-        if let Install::Package(package) = &entry.install {
-            let program = entry.command.split_whitespace().next().unwrap_or_default();
-            let missing = Missing::Package {
-                program: registry::interned(program),
-                package: registry::interned(package),
-            };
-            return Some(Lack { missing, purpose });
-        }
-        if !self.allowed.contains(name) {
-            let missing = Missing::Server(name);
-            return Some(Lack { missing, purpose });
-        }
-        let purpose = match entry.install {
-            Install::Download { .. } => Purpose::Download,
-            _ => purpose,
-        };
-
-        lacking(needs, entry.install.tools(), purpose, cx)
     }
 
     /// Установку сервера `name` разрешили раньше (обстановка сценария).
@@ -256,17 +225,7 @@ impl Need {
         let Some(needs) = &mut self.needs else {
             return;
         };
-        for need in needs {
-            let installed = match missing {
-                Missing::Package { package, .. } => need.install == environment::apt(package),
-                Missing::Grammar(_) => need.kind == Kind::Grammar,
-                Missing::Server(name) => need.name == name,
-                Missing::Claude => false,
-            };
-            if installed {
-                need.found.get_or_insert_with(|| PathBuf::from(&need.name));
-            }
-        }
+        found(needs, missing);
     }
 
     /// Проверка окружения своим потоком; уже идёт - ничего.

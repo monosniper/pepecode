@@ -1,12 +1,19 @@
-use std::path::PathBuf;
+use std::{ffi::OsString, ops::Range, path::PathBuf, sync::Arc};
 
-use crate::{
-    config::view::Language,
-    exec::{AskId, Asker, work::Answer},
-    world::{ServerReply, ServerSignal},
+use lsp_types::{CodeAction, TypeHierarchyItem};
+use pepe_core::Cursor;
+use pepe_lib::{
+    lang::diag::Problem,
+    lsp::{Call, Places, Program},
 };
 
-/// Вопрос о тексте файла `revision`.
+use crate::{
+    exec::{AskId, Asker, Reply, work::Answer},
+    need,
+    world::{Found, ServerReply, ServerSignal},
+};
+
+/// Вопрос о тексте `revision` файла `path`; места в нём - в символах.
 #[derive(Clone, Debug)]
 pub struct Question {
     pub path: PathBuf,
@@ -14,23 +21,94 @@ pub struct Question {
     pub kind: Kind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Что спрашивают. Вопрос о месте сначала досылает серверу текст файла.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// Подсказка о месте: текст файла досылается серверу до вопроса.
-    Hover((usize, usize)),
-    /// Строение файла: вопрос ждёт, пока текст уйдёт серверу после паузы набора.
-    Outline,
+    /// Места определения, реализаций или использований. Поднимает сервер, который ждёт просьбы, и
+    /// ждёт, пока сервер ставится, запускается и впервые читает проект.
+    Places(Places, Cursor),
+    /// Места определения слова под указателем: ответ - только от сервера, прочитавшего проект.
+    Target(Cursor),
+    /// Подсказка о слове: так же.
+    Info(Cursor),
+    /// Варианты дополнения.
+    Complete(Cursor),
+    /// Параметры вызова.
+    Signature(Call, Cursor),
+    /// Исправления у места; с замечаниями сервера, которые его накрывают.
+    Fixes(Vec<Problem>, Cursor),
+    /// Правки исправления, которое пришло без них.
+    Resolve(Box<CodeAction>),
+    /// Подсказки в коде строк: вопрос ждёт, пока сервер узнает текст, и задаётся о тексте, который
+    /// он узнал.
+    Inlays(Range<usize>),
+    /// Иерархия типов проекта; сервер языка файла `path`, текст ему не досылается.
+    Types(Step),
+}
+
+/// Шаг иерархии типов.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// Строение любого файла проекта.
+    Outline(PathBuf),
+    /// Тип, чьё имя в этом месте файла; позиция - в единицах UTF-16, как её назвал сервер.
+    Prepare(PathBuf, Cursor),
+    Supers(Box<TypeHierarchyItem>),
+    Subs(Box<TypeHierarchyItem>),
+}
+
+/// Ответ. Снятому вопросу не отвечают, сброс `Servers` - `Reply::Gone`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Told {
+    /// Сохранённый ответ; свежий - следом, если он другой. Отказ следом значит, что свежего не
+    /// будет: показанного он не снимает.
+    Cached(Said),
+    Fresh(Said),
+    Refused(Why),
+}
+
+/// Сказанное сервером о тексте `revision`; позиции в строках - в единицах UTF-16.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Said {
+    pub revision: u64,
+    pub found: Arc<Found>,
+}
+
+/// Почему ответа нет.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Why {
+    /// У языка нет сервера, или у файла нет языка.
+    NoServer,
+    /// Сервер ещё готовится, читает проект или ждёт просьбы поднять его.
+    NotReady,
+    /// Сервер такого не умеет.
+    Unable,
+    /// Набранный знак параметров вызова не спрашивает.
+    NotTrigger,
+    /// Текст уже другой или закрыт: вопрос задают заново.
+    Stale,
+    /// Сервер ответил отказом: его слова для пользователя.
+    Failed(String),
+    /// Сервер остановился, не ответив.
+    Died,
 }
 
 #[derive(Debug)]
 pub enum ServersMsg {
-    Signal(Language, ServerSignal),
-    Outlined {
+    Ask(Question, Asker<super::Servers>),
+    /// Вопрос снят спросившим.
+    Withdrawn(AskId),
+    /// Окно просмотра чужого кода: настройки серверов - для него.
+    Review,
+    /// Можно ли ставить сервер модуля.
+    Allowed(usize, Reply<need::msg::Answer>),
+    /// Команда сервера модуля готова или не нашлась.
+    Provided(usize, Answer<Result<Vec<OsString>, String>>),
+    Signal(Program, ServerSignal),
+    /// Строение или токены текста `revision`.
+    Told {
         path: PathBuf,
         revision: u64,
         answer: Answer<ServerReply>,
     },
-    Ask(Question, Asker<super::Servers>),
-    /// Вопрос снят спросившим.
-    Withdrawn(AskId),
 }

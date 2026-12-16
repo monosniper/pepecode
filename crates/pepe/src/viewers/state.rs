@@ -4,6 +4,7 @@
 //! недостающей программе.
 
 use crate::app::ask::Never;
+use pepe_lib::platform::needs::Purpose;
 use std::{
     collections::HashMap,
     ffi::OsStr,
@@ -16,10 +17,7 @@ use pepe_core::Snapshot;
 use crate::app::ask::{Pending, Ticket};
 use crate::app::{Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::{
-    need::{
-        Need,
-        msg::{NeedMsg, Purpose},
-    },
+    need::{Need, msg::NeedMsg},
     notice::msg::NoticeMsg,
 };
 use crate::editor::board::{

@@ -32,6 +32,7 @@ mod desktop;
 pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
+pub mod needs;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(not(target_os = "linux"))]
