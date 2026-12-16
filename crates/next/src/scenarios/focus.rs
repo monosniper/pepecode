@@ -269,7 +269,7 @@ fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
         h.open("a.rs", false);
         h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert!(h.popup(AreaId::Menu));
-        h.press(h.at(&h.text_area("a.rs"), 8, 30), Button::Right);
+        h.press(h.at(&h.text_area("a.rs"), 1, 5), Button::Right);
         assert!(!h.popup(AreaId::Menu));
     });
 }
@@ -430,13 +430,18 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
 #[test]
 fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
     both(TWO, |h| {
+        let paste = |h: &mut Harness| {
+            h.key("Down");
+            h.key("Enter");
+            h.work();
+        };
         h.open("a.rs", false);
-        h.key("x");
+        h.foreign("P");
         h.key("Ctrl+F");
         h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert_eq!(h.focus(), PROMPT);
-        h.key("Enter");
-        assert_eq!((h.text("a.rs"), h.focus()), ("a\n".into(), PROMPT));
+        paste(h);
+        assert_eq!((h.text("a.rs"), h.focus()), ("a\nP".into(), PROMPT));
         // Из меню у другой панели - её тексту.
         h.open("b.rs", true);
         h.key("Esc");
@@ -444,8 +449,8 @@ fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
         h.key("y");
         h.click(&h.text_area("a.rs"), 0, 0);
         h.press(h.at(&h.text_area("b.rs"), 5, 5), Button::Right);
-        h.key("Enter");
-        assert_eq!(h.text("b.rs"), "b\n");
+        paste(h);
+        assert_eq!(h.text("b.rs"), "yb\nP");
     });
 }
 

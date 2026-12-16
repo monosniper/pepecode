@@ -17,7 +17,7 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 fn go(h: &mut Harness, name: &str, line: usize) {
-    let (path, at, cause) = (h.path(name), (line, 0), Cause::Jump);
+    let (path, at, cause) = (h.path(name), (line, 0).into(), Cause::Jump);
     h.exec.send(TextsMsg::Go { path, at, cause });
 }
 
@@ -164,7 +164,7 @@ fn jumps_while_searching_leave_no_history() {
         }),
         ("место", |h| go(h, "a.txt", 3)),
         ("место в другом файле", |h| {
-            let (path, at) = (h.path("c.txt"), Some((1, 0)));
+            let (path, at) = (h.path("c.txt"), Some((1, 0).into()));
             let how = How {
                 show: true,
                 ..How::default()

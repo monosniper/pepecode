@@ -524,7 +524,7 @@ impl Exec {
             Step::Grab(part, grab) => self.grab(part, grab),
             Step::LetGo(part) => self.pointing.forget(part),
             Step::Window(op) => self.asked.push(op),
-            Step::Copy(text) => self.world.copy(text),
+            Step::Copy(clip) => self.world.copy(clip),
             Step::Ask { id, msg } => {
                 if self.works.asking(id) {
                     self.push(Step::Msg(msg));

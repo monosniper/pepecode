@@ -65,6 +65,8 @@ pub enum Command {
     Retarget(PathBuf),
     /// Текст пишется на диск в другой кодировке: пока она не записана, в файле правки.
     Encode(Encoding),
+    /// То же, но текст остаётся тем же: номер его прежний.
+    Recode(Encoding),
     /// Сдвиг области просмотра в строках, возможно дробный: положительный - вниз.
     Scroll(f64),
     /// Сдвиг области просмотра по горизонтали в ширинах символа: положительный - вправо. При
@@ -409,10 +411,9 @@ impl Editor {
 
                 return true;
             }
+            Command::Recode(encoding) => return self.recode(encoding),
             Command::Encode(encoding) => {
-                if !self.buffer.supported
-                    || std::mem::replace(&mut self.buffer.encoding, encoding) == encoding
-                {
+                if !self.recode(encoding) {
                     return false;
                 }
                 // Новый номер текста: пустая правка в начале, держатели копий не теряют правок.
@@ -538,6 +539,11 @@ impl Editor {
         self.top = self.top.min((self.rows() - 1) as f64);
 
         changed
+    }
+
+    /// Кодировка записи - `encoding`; `false` - она та же или файл не текст.
+    fn recode(&mut self, encoding: Encoding) -> bool {
+        self.buffer.supported && std::mem::replace(&mut self.buffer.encoding, encoding) != encoding
     }
 
     /// Каждый курсор стремится к своей ячейке в ряду на экране.

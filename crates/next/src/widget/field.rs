@@ -1,10 +1,15 @@
-//! Поле ввода: правка, выделение, отмена, место под указателем. Буфер обмена - у владельца:
-//! поле отдаёт, что в него положить, и берёт прочитанное.
+//! Поле ввода: правка, выделение, отмена, буфер обмена, место под указателем. Прочитанное из
+//! буфера приходит владельцу, он отдаёт его полю.
 
 use pepe_lib::editor::input_field::{self, KeyOutcome};
 use pepe_ui::{
     draw::{FieldSpot, Fonts, Input, Scale, pen::field_at},
     keys::{Act, Mods},
+};
+
+use crate::{
+    exec::{Component, Cx},
+    world::Pasted,
 };
 
 /// Действия раскладки, которые берёт поле.
@@ -91,6 +96,32 @@ impl Field {
         let mods = if select { Mods::SHIFT } else { Mods::NONE };
 
         self.key(Some(act), None, mods)
+    }
+
+    /// Действие вместе с буфером обмена; прочитанное из него придёт владельцу сообщением `pasted`.
+    pub fn serve<C: Component>(
+        &mut self,
+        act: Act,
+        pasted: impl Fn(Pasted) -> C::Msg + Send + Sync + 'static,
+        cx: &mut Cx<C>,
+    ) -> Outcome {
+        match self.act(act) {
+            Outcome::Copy { text, cut } => {
+                cx.copy(text);
+                if !cut {
+                    return Outcome::Same;
+                }
+                self.cut_out();
+
+                Outcome::Edited
+            }
+            Outcome::Paste => {
+                cx.paste(pasted);
+
+                Outcome::Same
+            }
+            other => other,
+        }
     }
 
     pub fn typed(&mut self, text: &str) -> Outcome {

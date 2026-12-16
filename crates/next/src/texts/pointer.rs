@@ -5,7 +5,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Command, Cursor};
+use pepe_core::Command;
 use pepe_lib::{editor::commands::drag_speed, keymap::Gesture};
 use pepe_ui::draw::{
     TextDecorations,
@@ -24,10 +24,11 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         Cx, Seen,
-        input::{Act, Cursor as Pointer, Grab, Source, Tip, TipText, Under},
-        view::{Point, Rect},
+        input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
+        view::{Origin, Point, Rect},
     },
     panes::view::text_area,
+    popup::msg::{Anchor, PopupMsg},
     widget::{bar, scroll::Bar},
 };
 
@@ -234,7 +235,7 @@ impl Texts {
         let held = |gesture: Gesture| cx.seen().held(gesture.mods());
         let sheet = open.sheet(place, cx.now, &cx.seen());
         let cursor = sheet.boundary(at, place);
-        let Cursor { line, .. } = cursor;
+        let line = cursor.line;
         match clicks {
             1 => {
                 let (add, jump) = (held(Gesture::AddCaret), held(Gesture::Jump));
@@ -252,14 +253,49 @@ impl Texts {
                 let word = Command::SelectWord(sheet.letter(at, place));
                 self.run(path, word, Follow::Reveal, cx);
             }
-            _ => {
-                let end = open.editor().buffer().line_len(line);
-                for (column, select) in [(0, false), (end, true)] {
-                    let cursor = Cursor { line, column };
-                    self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
-                }
-            }
+            _ => self.select_line(path, line, cx),
         }
+    }
+
+    /// Правая кнопка нажата у точки `at`: одинокий курсор без выделения встаёт под неё, и
+    /// открывается меню действий. Не у текста и под вопросом о диске меню нет.
+    pub(super) fn menu(&mut self, path: &PathBuf, at: Point, source: Source, cx: &mut Cx<Self>) {
+        let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
+            return;
+        };
+        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
+            return;
+        }
+        let selected = open.editor().has_selection();
+        if !selected && !open.many() {
+            let (cursor, select) = (open.locate(at, place, cx.now, &cx.seen()), false);
+            self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+        }
+        let Some(open) = self.open.get(path) else {
+            return;
+        };
+        let acts = [
+            (K::GitBlame, true),
+            (K::EditCut, selected),
+            (K::EditCopy, selected),
+            (K::EditPaste, true),
+            (K::CaretSelectNext, true),
+            (K::CaretSelectEvery, true),
+            (K::CaretSingle, open.many()),
+            (K::ViewWrap, true),
+        ];
+        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
+        let act = Act::TextMenu;
+        cx.to(PopupMsg::Menu {
+            origin: Origin { act, source },
+            at: text_area(path.clone()),
+            anchor: Anchor::Point(at),
+            acts: acts
+                .into_iter()
+                .filter_map(|(act, on)| on.then_some(act))
+                .collect(),
+            on: on.into_iter().collect(),
+        });
     }
 
     /// Свёртка строки `line` сделана или раскрыта.

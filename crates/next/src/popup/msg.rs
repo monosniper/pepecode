@@ -151,7 +151,7 @@ pub enum Picked {
 }
 
 impl PopupMsg {
-    /// Меню у области `at` под заголовком окна: пункты владельца ещё нет (П11, П23).
+    /// Меню у области `at` под заголовком окна: пункты владельца ещё нет (П23).
     pub fn menu(origin: Origin, at: AreaRef) -> Self {
         PopupMsg::Menu {
             origin,

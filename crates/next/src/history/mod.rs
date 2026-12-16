@@ -123,7 +123,7 @@ impl Component for History {
                 cause: Cause::Quiet,
                 ..How::default()
             };
-            let at = Some((cursor.line, cursor.column));
+            let at = Some((cursor.line, cursor.column).into());
             cx.to(TextsMsg::Open { path, at, how });
         }
     }

@@ -14,7 +14,6 @@ use crate::app::{Cx, Fact, Fx, Layer, Layers, Part};
 use crate::chrome::busy::msg::{BackgroundWork, BusyMsg};
 use crate::chrome::notice::msg::NoticeMsg;
 use crate::editor::commands::{follow_cursor, reveal};
-use crate::editor::jump::landing_top;
 use crate::editor::panes::msg::{Keys, PanesMsg, PanesResume};
 use crate::editor::texts::{Opening, Texts, msg};
 use crate::files::disk::msg::DiskMsg;
@@ -22,6 +21,7 @@ use crate::history::msg::HistoryMsg;
 use crate::text::Phrase;
 use crate::viewers::ViewKind;
 use msg::{Aim, CaretCause, How, TextsMsg, TextsResume, TextsState};
+use pepe_lib::editor::jump::landing_top;
 use pepe_lib::files::disk::save::{Stamp, stamp};
 use pepe_lib::session::places::Placement;
 

@@ -1,0 +1,183 @@
+# 11.01 просьба прочитать уходит, когда до неё дошёл поток
+@ exec/work.rs
+-                    let wait = ask(world);
+-
+-                    Box::new(move |_| Done::Answer(finish(wait())))
++                    let _ = world;
++
++                    Box::new(move |world| Done::Answer(finish(ask(world)())))
+
+# 11.02 ошибка буфера заменена "занят"
+@ texts/clip.rs
+-let error = Phrase::Clipboard(&error).to_string();
++let error = pepe_ui::text::t(Label::ClipboardBusy).to_owned() + &error[..0];
+
+# 11.03 метка строк переживает чужую копию
+@ world/board.rs
+-let lines = text.is_some() && text == known;
++let lines = text.is_some() && known.is_some();
+
+# 11.04 метка строк переживает свою копию выделенного
+@ world/board.rs
+-self.lines = lines.then(|| text.clone());
++self.lines = Some(text.clone()).filter(|_| lines || self.lines.is_some());
+
+# 11.05 перенос не идёт за шириной места
+@ texts/open.rs
+-        if self.editor.wrap_width() != room.wrap {
++        if (self.editor.wrap_width() > 0) != (room.wrap > 0) {
+
+# 11.06 смена кодировки - правка текста
+@ texts/mod.rs
+-Command::Recode(encoding)
++Command::Encode(encoding)
+
+# 11.07 копия во время чтения отказывает
+@ texts/clip.rs
+-        let Some(editor) = self.open.get(path).map(|open| open.editor()) else {
++        if !self.pasting.is_empty() {
++            return cx.refuse(Label::ClipboardBusy);
++        }
++        let Some(editor) = self.open.get(path).map(|open| open.editor()) else {
+
+# 11.08 вторая вставка не знает места после первой
+@ texts/clip.rs
+-            same.for_each(|next| *next = after.clone());
++            same.for_each(|_| _ = after.clone());
+
+# 11.09 вставка ложится, куда бы курсор ни ушёл
+@ texts/clip.rs
+-            caret: editor.cursor(),
++            caret: Cursor { line: 0, column: 0 },
+
+# 11.10 вставка ложится в текст под вопросом
+@ texts/clip.rs
+-        if here.as_ref() != Some(&spot) || Self::held(path, cx) {
++        if here.as_ref() != Some(&spot) {
+
+# 11.11 вставка ложится в текст, с которого клавиши ушли
+@ texts/clip.rs
+-        let here = typed(&cx.seen()).filter(|typed| typed.path == path);
++        let here = typed(&cx.seen());
+
+# 11.12 вырезание под вопросом кладёт в буфер
+@ texts/clip.rs
+-        if cut && Self::held(path, cx) {
++        if cut && false && Self::held(path, cx) {
+
+# 11.13 вставка под вопросом отказывает поздно
+@ texts/clip.rs
+-            return cx.refuse(Label::PasteNotEditable);
++            return cx.refuse(Label::PasteDropped);
+
+# 11.14 скопированная строка не выделяется
+@ texts/clip.rs
+-(false, true) if lone => self.select_line(path, line, cx),
++(false, true) if lone && line == usize::MAX => self.select_line(path, line, cx),
+
+# 11.15 строки нескольких курсоров после копии сводятся к одному
+@ texts/clip.rs
+-(false, true) if lone =>
++(false, true) if lone || line > 0 =>
+
+# 11.16 строка вставляется поверх выделенного целиком
+@ texts/clip.rs
+-match spot.selection.is_none() && lines {
++match lines {
+
+# 11.17 перенос переключается у всех
+@ texts/mod.rs
+-open.wraps = Some(!open.wrapped(&cx.seen()));
++open.wraps = Some(true);
+
+# 11.18 перенос закрытого забыт
+@ texts/mod.rs
+-                self.wraps.insert(path.clone(), wraps);
++                let _ = wraps;
+
+# 11.19 сброс забывает перенос закрытых
+@ texts/mod.rs
+-            wraps: std::mem::take(&mut self.wraps),
+
+# 11.20 настройка важнее своего переключения
+@ texts/open.rs
+-self.wraps.unwrap_or_else(usual)
++self.wraps.unwrap_or_default() || usual()
+
+# 11.21 смена переноса не публикуется
+@ texts/view.rs
+-                it.wraps,
+
+# 11.22 меню уводит курсор и при выделенном
+@ texts/pointer.rs
+-        if !selected && !open.many() {
++        if !open.many() {
+
+# 11.23 меню сводит курсоры
+@ texts/pointer.rs
+-        if !selected && !open.many() {
++        if !selected {
+
+# 11.24 меню под вопросом о диске
+@ texts/pointer.rs
+-        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
++        if !open.editor().buffer().is_supported() {
+
+# 11.25 меню у нетекста
+@ texts/pointer.rs
+-        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
++        if Self::held(path, cx) {
+
+# 11.26 меню не знает о включённом переносе
+@ texts/pointer.rs
+-then_some(K::ViewWrap);
++then_some(K::ViewWrap).filter(|_| false);
+
+# 11.27 переход к видимой строке стоит на месте
+@ texts/mod.rs
+-Follow::Land { center: aim.center }
++Follow::Land { center: false }
+
+# 11.28 шаг поиска всегда ставит строку в середину
+@ texts/mod.rs
+-Follow::Land { center: aim.center }
++Follow::Land { center: true }
+
+# 11.29 место скрытого текста забыто
+@ texts/open.rs
+-(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(follow),
++(Follow::Reveal | Follow::Land { .. }, None) => self.unseen = Some(Follow::Reveal),
+
+# 11.30 колонки сервера приняты за символы
+@ texts/mod.rs
+-            true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
++            true => Cursor { line: at.line.min(buffer.line_count()), ..at },
+
+# 11.31 прочитанное встаёт в другую строку ввода
+@ search/mod.rs
+-line.filter(|line| line.number == number)
++line.filter(|line| line.number >= number)
+
+# 11.32 вырезанное из поля остаётся
+@ widget/field.rs
+-                self.cut_out();
++                let _ = cut;
+
+# 11.33 упавшее чтение молчит
+@ exec/component.rs
+-Answer::Failed => Err(t(Text::ClipboardStopped).into()),
++Answer::Failed => Ok(None),
+
+# 11.34 ждущие вставки переживают сброс
+@ texts/mod.rs
+-            wraps: std::mem::take(&mut self.wraps),
++            wraps: std::mem::take(&mut self.wraps),
++            pasting: std::mem::take(&mut self.pasting),
+
+# 11.35 правая кнопка над знаком меню не открывает
+@ texts/pointer.rs
+-        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
++        if source != Source::Text {
++            return;
++        }
++        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);

@@ -433,6 +433,7 @@ done
         Text::VideoFrameNotParsed => "кадр видео не разобран",
         Text::SplitEven => "· двойной щелчок - поровну",
         Text::NotNow => "это действие сейчас недоступно",
+        Text::ClipboardStopped => "чтение прервано",
         Text::ClipboardBusy => "буфер обмена ждёт ответа на прошлую вставку",
         Text::EditInSettings => "правка не сделана: открыты настройки, Esc - вернуться к тексту",
         Text::EditInFiles => "правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту",

@@ -1,5 +1,6 @@
 //! Край: часы, файлы и слежка, процессы серверов языка.
 
+mod board;
 mod cycle;
 mod edge;
 mod files;
@@ -28,6 +29,9 @@ pub use pepe_lib::{
 };
 use pepe_ui::syntax::Colors;
 
+#[cfg(test)]
+pub(crate) use board::Board;
+pub use board::{Clip, Pasted, Pasting};
 pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
@@ -99,7 +103,9 @@ pub trait World: Send + Sync {
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
     /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
-    fn copy(&self, text: String);
+    fn copy(&self, clip: Clip);
+    /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
+    fn paste(&self) -> Pasting;
     /// Слежка за каталогом.
     fn watch(&self, root: PathBuf, feed: Feed<Watched>);
 

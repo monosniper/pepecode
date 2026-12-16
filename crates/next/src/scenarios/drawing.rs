@@ -550,7 +550,7 @@ fn wider_numbers_wrap_the_text_anew() {
         let grid = |h: &Harness| h.see::<Viewport>(&path).unwrap().grid;
         h.exec.send(TextsMsg::Go {
             path: path.clone(),
-            at: (998, 0),
+            at: (998, 0).into(),
             cause: Cause::Quiet,
         });
         let before = grid(h).gutter;

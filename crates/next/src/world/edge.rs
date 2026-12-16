@@ -8,14 +8,13 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Snapshot};
-use pepe_lib::{
-    files::disk::save,
-    infra::clipboard::{Clipboard, Link},
-};
+use pepe_lib::{files::disk::save, infra::clipboard::Link};
 
 use super::{
-    DiskStamp, Highlighting, Language, Note, ParseResult, Request, ServerReply, ServerSignal, Wake,
-    Watched, World, files,
+    Clip, DiskStamp, Highlighting, Language, Note, ParseResult, Pasting, Request, ServerReply,
+    ServerSignal, Wake, Watched, World,
+    board::Board,
+    files,
     serve::{Locate, Serving, locate},
     watch::Watching,
 };
@@ -27,7 +26,7 @@ pub struct Edge {
     highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
-    clipboard: Mutex<Clipboard>,
+    board: Mutex<Board>,
 }
 
 impl Edge {
@@ -42,7 +41,7 @@ impl Edge {
             highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
             serving: Serving::new(wake, locate),
-            clipboard: Mutex::default(),
+            board: Mutex::default(),
         }
     }
 
@@ -52,15 +51,13 @@ impl Edge {
         self.watching.overflow();
     }
 
-    fn clipboard(&self) -> MutexGuard<'_, Clipboard> {
-        self.clipboard
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+    fn board(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Буфер обмена для окна: дисплей и остановка.
-    pub(super) fn board(&self) -> Link {
-        self.clipboard().link()
+    pub(super) fn clipboard(&self) -> Link {
+        self.board().link()
     }
 
     /// Окно закрыто: процессы редактора не переживают.
@@ -94,8 +91,12 @@ impl World for Edge {
         self.highlighting.parse(request, installed)
     }
 
-    fn copy(&self, text: String) {
-        self.clipboard().copy(text);
+    fn copy(&self, clip: Clip) {
+        self.board().copy(clip);
+    }
+
+    fn paste(&self) -> Pasting {
+        self.board().paste()
     }
 
     fn watch(&self, root: PathBuf, feed: Feed<Watched>) {

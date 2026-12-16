@@ -19,7 +19,7 @@ use crate::{
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
-    texts::view::Text,
+    texts::{msg::TextsMsg, view::Text},
 };
 
 /// Компоненты: имя, поле исполнителя, тип.
@@ -232,7 +232,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         ],
     ),
     (10, &[K::CompletionInsert]),
-    (11, &[K::EditCopy, K::EditCut, K::EditPaste, K::ViewWrap]),
     (
         14,
         &[
@@ -300,8 +299,8 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
     let menu = |origin| PopupMsg::menu(origin, at);
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu | Act::TextMenu => return Some(menu(origin).into()),
-        Act::TabMenu => return None,
+        Act::MainMenu => return Some(menu(origin).into()),
+        Act::TabMenu | Act::TextMenu => return None,
         Act::Key(key) => key,
     };
     let close = |action| PanesMsg::Close(action).into();
@@ -329,6 +328,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::PaneRight => PanesMsg::Side { right: true }.into(),
         K::TabsNext => PanesMsg::Cycle(1).into(),
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
+        K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         _ => return None,
     })

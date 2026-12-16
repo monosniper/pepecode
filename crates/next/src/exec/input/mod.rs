@@ -132,7 +132,7 @@ impl Default for Under {
 impl Act {
     /// Меню встаёт под точкой нажатия: открывает его владелец области, ему и доставка.
     fn pointed(self) -> bool {
-        self == Act::TabMenu
+        matches!(self, Act::TabMenu | Act::TextMenu)
     }
 }
 

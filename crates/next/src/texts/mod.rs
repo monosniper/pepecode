@@ -1,5 +1,6 @@
 //! Открытые тексты: правки, курсор, перенос, прокрутка.
 
+mod clip;
 mod grid;
 mod journal;
 pub mod msg;
@@ -9,7 +10,7 @@ mod pointer;
 pub mod view;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -49,7 +50,8 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
-use msg::{Cause, How, Loaded, TextsEvent, TextsMsg};
+use clip::Spot;
+use msg::{Aim, Cause, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor};
@@ -72,6 +74,10 @@ pub struct Texts {
     /// Есть, пока читается хоть один.
     waits: Tracked<Waits>,
     zoom: Zoom,
+    /// Перенос закрытых файлов, у которых его переключали.
+    wraps: HashMap<PathBuf, bool>,
+    /// Вставки, которые ждут чтения буфера обмена, по порядку просьб.
+    pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
 }
@@ -81,7 +87,7 @@ struct Waits;
 
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
-    at: Option<(usize, usize)>,
+    at: Option<Aim>,
     how: How,
 }
 
@@ -214,10 +220,14 @@ impl Texts {
         }
     }
 
+    /// Под вопросом о диске ли текст: он не правится.
+    fn held(path: &Path, cx: &Cx<Self>) -> bool {
+        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+    }
+
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
     fn run(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
-        let held = |cx: &Cx<Self>| cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
-        if command.changes_text() && held(cx) {
+        if command.changes_text() && Self::held(path, cx) {
             return cx.refuse(Label::EditNotEditable);
         }
         let place = Self::place(path, cx);
@@ -243,6 +253,29 @@ impl Texts {
         self.run(path, command, follow, cx);
     }
 
+    /// Строка `line` выделена целиком, область стоит.
+    fn select_line(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+        let Some(open) = self.open.get(path) else {
+            return;
+        };
+        let end = open.editor().buffer().line_len(line);
+        for (column, select) in [(0, false), (end, true)] {
+            let cursor = Cursor { line, column };
+            self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+        }
+    }
+
+    /// Перенос строк текста с клавишами - противоположный нынешнему.
+    fn wrap(&mut self, cx: &mut Cx<Self>) {
+        let Some(path) = typed(&cx.seen()).map(|typed| typed.path.clone()) else {
+            return;
+        };
+        if let Some(open) = self.open.get_mut(&path, cx) {
+            open.wraps = Some(!open.wrapped(&cx.seen()));
+            self.lay(&path, cx);
+        }
+    }
+
     /// Слой открытия стоит, пока что-то читается.
     fn wait(&mut self, cx: &mut Cx<Self>) {
         match (self.opening.is_empty(), self.waits.get(&()).is_some()) {
@@ -260,24 +293,36 @@ impl Texts {
     }
 
     /// Переход к файлу `path`, а с `at` - к месту в нём.
-    fn jump(
-        &mut self,
-        path: &PathBuf,
-        at: Option<(usize, usize)>,
-        cause: Cause,
-        cx: &mut Cx<Self>,
-    ) {
+    fn jump(&mut self, path: &PathBuf, aim: Option<Aim>, cause: Cause, cx: &mut Cx<Self>) {
         let from = self.here(cx);
-        if let Some((line, column)) = at {
-            let (cursor, select) = (Cursor { line, column }, false);
-            self.run(path, Command::Place { cursor, select }, Follow::Reveal, cx);
-        }
+        let to = aim.and_then(|aim| self.aim(path, aim, cx));
         cx.emit(TextsEvent::Jumped {
             path: path.clone(),
             from,
-            to: at,
+            to,
             cause,
         });
+    }
+
+    /// Курсор - на место `aim`; место в самом тексте - итогом.
+    fn aim(&mut self, path: &PathBuf, aim: Aim, cx: &mut Cx<Self>) -> Option<Cursor> {
+        let buffer = self.open.get(path)?.editor().buffer();
+        let within = |at: Cursor| match aim.utf16 {
+            true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
+            false => at,
+        };
+        let (cursor, end) = (within(aim.at), aim.end.map(within));
+        let place = |cursor, select| Command::Place { cursor, select };
+        let land = Follow::Land { center: aim.center };
+        match end {
+            Some(end) => {
+                self.run(path, place(cursor, false), Follow::Stay, cx);
+                self.run(path, place(end, true), land, cx);
+            }
+            None => self.run(path, place(cursor, false), land, cx),
+        }
+
+        Some(cursor)
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
@@ -314,7 +359,7 @@ impl Texts {
     }
 
     /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ничего не меняет.
-    fn read(&mut self, path: PathBuf, at: Option<(usize, usize)>, how: How, cx: &mut Cx<Self>) {
+    fn read(&mut self, path: PathBuf, at: Option<Aim>, how: How, cx: &mut Cx<Self>) {
         let known = self.open.get(&path).is_some() || self.opening.contains_key(&path);
         if known && how.peek {
             return;
@@ -359,7 +404,8 @@ impl Texts {
                 return cx.to(StatusMsg::Fail(failed));
             }
         };
-        let open = Open::new(buffer, Some(stamp), opening.how.peek);
+        let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
+        open.wraps = self.wraps.remove(&path);
         self.open.insert(path.clone(), open, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
@@ -424,7 +470,9 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
-            self.open.remove(path, cx);
+            if let Some(wraps) = self.open.remove(path, cx).and_then(|open| open.wraps) {
+                self.wraps.insert(path.clone(), wraps);
+            }
         }
         self.wait(cx);
     }
@@ -506,6 +554,11 @@ impl Component for Texts {
             TextsMsg::Fold { path, head, last } => {
                 self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
             }
+            TextsMsg::Encode { path, encoding } => {
+                self.run(&path, Command::Recode(encoding), Follow::Stay, cx);
+            }
+            TextsMsg::Wrap => self.wrap(cx),
+            TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
         }
     }
 
@@ -588,6 +641,10 @@ impl Component for Texts {
                     on: Vec::new(),
                 });
             }
+            Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
+                self.copy(path, act == K::EditCut, cx);
+            }
+            Input::Act(K::EditPaste, _) => self.paste(path, cx),
             Input::Act(act, _) => {
                 let page = self.room(path, cx).map_or(1.0, |room| room.page);
                 if let Some((command, follow)) = command(act, page) {
@@ -600,6 +657,12 @@ impl Component for Texts {
                 source,
                 clicks,
             } => self.press(path, at, (source, clicks), cx),
+            Input::Pointer {
+                at,
+                button: Button::Right,
+                source,
+                ..
+            } => self.menu(path, at, source, cx),
             Input::Drag { at, source, pull } => self.drag(path, at, (source, pull), cx),
             Input::Drop {
                 source: Source::Scrollbar,
@@ -691,10 +754,11 @@ impl Component for Texts {
         Some(Due { at, frames, why })
     }
 
-    /// Тексты остаются, доезды прерваны.
+    /// Тексты и их перенос остаются, доезды прерваны.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open: std::mem::take(&mut self.open),
+            wraps: std::mem::take(&mut self.wraps),
             ..Texts::default()
         };
         self.stop(None, cx);

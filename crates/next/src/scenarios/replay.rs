@@ -49,7 +49,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("дерево"), "П8", "дерева нет"),
     (ALL, Field("работа"), "П9", "окружение не проверяется"),
-    (ALL, Field("перенос"), "П11", "переключателя переноса нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
     (ALL, Field("панель"), "П8", "панели файлов нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
@@ -62,18 +61,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "файл настроек не пишется",
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
-    (
-        "текст-правка",
-        Till("клавиша Ctrl+V"),
-        "П11",
-        "буфера обмена нет",
-    ),
-    (
-        "текст-широкие-знаки",
-        Till("клавиша Alt+Z"),
-        "П11",
-        "переключателя переноса нет",
-    ),
     ("дерево-протяжка", Till("начало"), "П8", "дерева нет"),
     ("окошко", Shot("записано"), "П23", "пустого экрана нет"),
     ("окошко-x2", Shot("закрыто"), "П23", "пустого экрана нет"),
@@ -119,12 +106,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "указатель-выделение",
-        Till("нажать 450 160 право"),
-        "П11",
-        "состава меню текста нет",
     ),
     (
         "указатель-ползунок",
@@ -180,6 +161,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Server(_), _) => None,
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
+        (Lane::Clipboard, _) => Some("чтение буфера"),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
@@ -338,11 +320,8 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        let none = !record.git
-            && record.programs.is_none()
-            && record.clipboard.is_none()
-            && record.servers.is_empty();
-        assert!(none, "git, программ, буфера и ответов серверов нет");
+        let none = !record.git && record.programs.is_none() && record.servers.is_empty();
+        assert!(none, "git, программ и ответов серверов нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
@@ -359,6 +338,9 @@ impl Player {
         };
         let title = crate::world::title(&root);
         let mut harness = Harness::of(root, window, false);
+        if let Some(text) = &record.clipboard {
+            harness.foreign(text);
+        }
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
@@ -670,6 +652,7 @@ impl Player {
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
         seen.push(("масштаб".into(), self.sizes()));
+        seen.push(("перенос".into(), h.wrapped().to_string()));
         let sign = h.see::<Working>(&()).and_then(|signs| signs.first());
         let sign = sign.map_or(String::new(), |(sign, _)| format!("{sign:?}"));
         seen.push(("работа".into(), sign));

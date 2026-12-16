@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use pepe_lib::editor::{
     commands::{follow_cursor, reveal},
+    jump::landing_top,
     scroll::{
         BAR_FADE, BAR_HOLD, INERTIA_DECAY, PUSH_DECAY, REST_END, VELOCITY_DECAY, WheelInput,
         bar_alpha, fade,
@@ -233,6 +234,25 @@ impl Scroll {
         }
 
         stopped + shift
+    }
+
+    /// Переход к ряду `row` в окне из `page` рядов: ряд виден, с `center` - в середине; доезд
+    /// прерван.
+    pub fn land(
+        &mut self,
+        (row, center): (usize, bool),
+        page: f64,
+        Span { at, last }: Span,
+        now: Instant,
+    ) -> f64 {
+        let stopped = at + self.stop(at, now);
+        let seen = stopped + follow_cursor(row as f64, stopped, last, page, 0.0);
+        let top = landing_top(row, last as usize + 1, page as usize, seen, center).unwrap_or(seen);
+        if top != stopped {
+            self.moved = Some(now);
+        }
+
+        top - at
     }
 
     /// Доезд прерван на нарисованном, скорость пальцев забыта.

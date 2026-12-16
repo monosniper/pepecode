@@ -17,15 +17,15 @@ use super::{
 use crate::{
     exec::{
         Reply,
-        input::{Act, Source},
-        view::{Area, EDITOR, Origin, Point, Working},
+        input::{Act, Button, Source},
+        view::{Area, EDITOR, Point, Working},
         work::Lane,
     },
     guard::msg::GuardMsg,
     list::{LATER, home},
     panes::view::Shown,
     popup::{
-        msg::{Anchor, Ask, Item, Listing, Picked, PopupMsg},
+        msg::{Anchor, Ask, Item, Listing, Picked},
         view::Listed,
     },
     texts::{
@@ -287,30 +287,16 @@ fn project(name: &str) -> Item {
     }
 }
 
-/// Меню правой кнопки у одного курсора без выделения: состав - дело `Texts` (П11).
+/// Меню правой кнопки у одного курсора без выделения.
 fn text_menu(h: &mut Harness) {
     editor(h);
-    h.exec.send(PopupMsg::Menu {
-        origin: Origin {
-            act: Act::TextMenu,
-            source: Source::Text,
-        },
-        at: h.text_area("a.txt"),
-        anchor: Anchor::Point(Point::default()),
-        acts: vec![
-            K::GitBlame,
-            K::EditPaste,
-            K::CaretSelectNext,
-            K::CaretSelectEvery,
-            K::ViewWrap,
-        ],
-        on: Vec::new(),
-    });
+    let at = h.at(&h.text_area("a.txt"), 1, 4);
+    h.press(at, Button::Right);
 }
 
 fn editor(h: &mut Harness) {
     h.open("a.txt", false);
-    let (path, at) = (h.path("a.txt"), (1, 4));
+    let (path, at) = (h.path("a.txt"), (1, 4).into());
     h.exec.send(TextsMsg::Go {
         path,
         at,
@@ -368,6 +354,7 @@ fn observed(h: &Harness) -> Fields {
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
         ("работа".into(), sign(h)),
+        ("перенос".into(), h.wrapped().to_string()),
     ]);
     fields.extend(popups);
 
@@ -390,6 +377,7 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     for work in h.exec.take_works() {
         let name = match work.lane() {
             Lane::Writes => "запись файлов",
+            Lane::Clipboard => "чтение буфера",
             Lane::Server(_) => continue,
             lane => panic!("{lane:?}: работы нет в эталоне"),
         };
