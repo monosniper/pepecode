@@ -705,6 +705,26 @@ mod tests {
         assert!(painter.hits().find(Target::Row(0)).is_none());
     }
 
+    /// Другая панель - одно место; над её текстом указатель текстовый, над не текстом - обычный.
+    #[test]
+    fn text_of_the_other_pane_has_the_text_pointer() {
+        let mut pixels = vec![0; 200 * 100];
+        let mut canvas = crate::paint::tests::whole(&mut pixels, 200);
+        let mut painter = Painter::new();
+        let decor = crate::paint::TextDecorations::default();
+        let text = crate::paint::tests::editor("pepe-other-pane.txt", "текст");
+        let picture = pepe_core::Buffer::opaque(std::path::Path::new("a.png"));
+        let picture = pepe_core::Editor::new(picture);
+        for (shown, icon) in [(&picture, None), (&text, Some(CursorIcon::Text))] {
+            painter.begin();
+            painter.other_pane(&mut canvas, 1.0, (Some(shown), &decor, None, None));
+            let hits = painter.hits();
+            assert_eq!(hits.at((20.0, 10.0)).map(|hit| hit.icon()), icon);
+            assert_eq!(hits.zone((20.0, 10.0)), icon.map(|_| Zone::Other));
+            assert_eq!(hits.pointer_hit((20.0, 10.0)).hot, Target::Nothing);
+        }
+    }
+
     #[test]
     fn regions_cover_the_window_and_edges_lie_on_top_of_everything() {
         let (width, height) = (1000, 562);

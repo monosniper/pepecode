@@ -427,6 +427,10 @@ impl Painter {
         self.mute = true;
         self.pane(canvas, scale, parts, false);
         self.mute = false;
+        // Над текстом указатель текстовый, как в панели с клавишами.
+        if parts.0.is_some_and(|editor| editor.buffer().is_supported()) {
+            self.zone(canvas, Zone::Other, kit::Role::Text);
+        }
         self.grid.drawing(sheet);
         self.swap_other();
         self.hover = hover;
