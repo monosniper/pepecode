@@ -11,7 +11,7 @@ use crate::{
         component::{Action, Part, Step},
         key::{KeyRef, Seen, Value},
         stack,
-        view::{Area, AreaKind, AreaRef, AreaView, Hot, HotView, Point, Stack, TipView},
+        view::{Area, AreaKind, AreaRef, Hot, HotView, Point, Stack, TipView},
     },
     list::later_place,
 };
@@ -151,10 +151,7 @@ impl Exec {
             return;
         }
         self.begin();
-        match self.pointing.carries() {
-            true => self.cancel_grab(),
-            false => self.lost(),
-        }
+        self.lose_grab();
         self.run();
         self.pointing.at = None;
         self.finish();
@@ -168,7 +165,7 @@ impl Exec {
         self.pointing.at = Some(at);
         self.acted(Action::Wheel);
         if let Some((area, _)) = self.hit(at) {
-            self.push(Step::Input(area, Input::Wheel { delta, phase }));
+            self.push(Step::Input(area, Input::Wheel { at, delta, phase }));
         }
         self.finish();
     }
@@ -179,8 +176,10 @@ impl Exec {
             return;
         }
         self.begin();
-        if let Some((area, _)) = self.pointing.at.and_then(|at| self.hit(at)) {
-            self.push(Step::Input(area, Input::Pinch { delta, phase }));
+        if let Some(at) = self.pointing.at
+            && let Some((area, _)) = self.hit(at)
+        {
+            self.push(Step::Input(area, Input::Pinch { at, delta, phase }));
         }
         self.finish();
     }
@@ -279,7 +278,7 @@ impl Exec {
             ..
         } = held;
         self.push(Step::Input(area.clone(), Input::Drop { at, source, moved }));
-        if beyond.is_some() {
+        if beyond.is_some() && self.shows(&area) {
             let pull = None;
             self.push(Step::Input(area, Input::Drag { at, source, pull }));
         }
@@ -289,6 +288,14 @@ impl Exec {
     fn lost(&mut self) {
         if let Some(at) = self.pointing.at {
             self.let_go(at);
+        }
+    }
+
+    /// Указатель отняли: несомое возвращается, прочее кончено там, где указатель был.
+    fn lose_grab(&mut self) {
+        match self.pointing.carries() {
+            true => self.cancel_grab(),
+            false => self.lost(),
         }
     }
 
@@ -340,10 +347,8 @@ impl Exec {
         {
             return self.push(Step::Input(open, Input::Close));
         }
-        let frame = |view: &AreaView| view.kind == AreaKind::Frame;
-        let framed = self.seen().see::<Area>(&area).is_some_and(frame);
-        let passes = self.press_past(&area);
-        if framed {
+        let passes = self.press_past(&area, button);
+        if self.framed(&area) {
             return match act {
                 Some(act) => self.push_home(act, under.source, self.leaf()),
                 None => self.deliver_press((area, under), at, button),
@@ -402,33 +407,62 @@ impl Exec {
         open.find(same).cloned()
     }
 
-    /// Нажатие в `area` мимо оверлеев над ней: кто закрывается нажатием мимо, закрыт; `false` -
-    /// нажатие дальше не идёт.
-    fn press_past(&mut self, area: &AreaRef) -> bool {
+    fn framed(&self, area: &AreaRef) -> bool {
+        let view = self.see::<Area>(area);
+
+        view.is_some_and(|view| view.kind == AreaKind::Frame)
+    }
+
+    /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
+    /// Рамка выше оверлеев, но она мимо них.
+    fn missed(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
+        let (seen, framed) = (self.seen(), self.framed(area));
+        let order = seen.see::<Stack>(&()).into_iter();
+        let above = order
+            .flat_map(|stack| &stack.order)
+            .take_while(|it| framed || *it != area);
+        let overlay = |it: &AreaRef| match seen.see::<Area>(it)?.kind {
+            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes))),
+            _ => None,
+        };
+
+        above.filter_map(overlay).collect()
+    }
+
+    /// Закрыта ли область `area` от указателя оверлеем, который его не пропускает.
+    fn barred(&self, area: &AreaRef) -> bool {
+        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
+    }
+
+    /// Строки ввода, мимо которых нажали в `area`. Нажатие в оверлей - не мимо: он открыт над ними.
+    fn lines_past(&self, area: &AreaRef) -> Vec<AreaRef> {
         let seen = self.seen();
-        let Some(stack) = seen.see::<Stack>(&()) else {
-            return false;
+        let path = stack::path(&seen, area);
+        let kind = |area: &AreaRef| seen.see::<Area>(area).map(|view| view.kind);
+        if matches!(path.last().and_then(kind), Some(AreaKind::Overlay { .. })) {
+            return Vec::new();
+        }
+        let closes = |it: &&AreaRef| {
+            kind(it) == Some(AreaKind::Line { dismiss: true }) && !path.contains(it)
         };
-        let above = stack.order.iter().take_while(|it| *it != area);
-        let framed = seen
-            .see::<Area>(area)
-            .is_some_and(|view| view.kind == AreaKind::Frame);
-        // Рамка выше оверлеев, но нажатие в ней - мимо них.
-        let missed: Vec<&AreaRef> = if framed {
-            stack.order.iter().collect()
-        } else {
-            above.collect()
-        };
-        let (mut passes, mut closing) = (true, Vec::new());
-        for it in missed {
-            if let Some(AreaKind::Overlay {
-                dismiss,
-                passes: lets,
-            }) = seen.see::<Area>(it).map(|view| view.kind)
-            {
-                passes &= lets;
-                closing.extend(dismiss.then(|| it.clone()));
-            }
+        let order = seen.see::<Stack>(&()).into_iter();
+
+        order
+            .flat_map(|stack| &stack.order)
+            .filter(closes)
+            .cloned()
+            .collect()
+    }
+
+    /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
+    /// закрыт, строки ввода - только левой кнопкой; `false` - нажатие дальше не идёт.
+    fn press_past(&mut self, area: &AreaRef, button: Button) -> bool {
+        let missed = self.missed(area);
+        let passes = missed.iter().all(|(_, (_, passes))| *passes);
+        let dismissed = missed.into_iter().filter(|(_, (dismiss, _))| *dismiss);
+        let mut closing: Vec<_> = dismissed.map(|(area, _)| area).collect();
+        if passes && button == Button::Left {
+            closing.extend(self.lines_past(area));
         }
         for area in closing {
             self.push(Step::Input(area, Input::Close));
@@ -486,7 +520,8 @@ impl Exec {
     pub(in crate::exec) fn hover(&mut self) {
         let gone = |it: &Grabbed| !self.shows(&it.area);
         if self.pointing.grabbed.as_ref().is_some_and(gone) {
-            self.pointing.grabbed = None;
+            self.lose_grab();
+            self.run();
         }
         let held = self.pointing.grabbed.as_ref();
         let held = held.map(|it| (it.area.clone(), it.source));
@@ -500,6 +535,7 @@ impl Exec {
             self.publish([], vec![(KeyRef::Hot(()), Value::Hot(hot))]);
         }
         let hit = self.pointing.at.and_then(|at| self.hit(at));
+        let hit = hit.filter(|(area, _)| !self.barred(area));
         let (over, under) = match hit {
             Some((area, under)) => (Some((area, under.source)), under),
             None => (None, Under::default()),

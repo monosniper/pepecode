@@ -620,11 +620,11 @@ impl Component for Texts {
                 }
                 cx.emit(TextsEvent::Pointed(None));
             }
-            Input::Wheel { delta, phase } if cx.seen().held(Gesture::CodeSize.mods()) => {
+            Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
                 let line = cx.look().line() as f64;
                 Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
             }
-            Input::Wheel { delta, phase } => {
+            Input::Wheel { delta, phase, .. } => {
                 let place = Self::place(path, cx);
                 let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
                     return;
@@ -632,7 +632,7 @@ impl Component for Texts {
                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
                 self.stop(Some(path), cx);
             }
-            Input::Pinch { delta, phase } => Self::zoom(self.zoom.pinch(delta, phase), cx),
+            Input::Pinch { delta, phase, .. } => Self::zoom(self.zoom.pinch(delta, phase), cx),
             _ => {}
         }
     }

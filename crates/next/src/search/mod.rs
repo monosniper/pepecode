@@ -122,7 +122,9 @@ impl View<Area> for Line {
                 Kind::Find => FIND_ACTS,
                 Kind::File => FILE_ACTS,
             },
-            ..AreaView::plain(AreaKind::Line)
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: self.kind == Kind::File,
+            })
         }
     }
 }
@@ -154,7 +156,7 @@ impl View<Area> for Peek {
             take: true,
             active: self.inside.then(|| text_area(self.path.clone())),
             acts: &[K::CommonCancel, K::ListAccept],
-            ..AreaView::plain(AreaKind::Line)
+            ..AreaView::plain(AreaKind::Line { dismiss: true })
         }
     }
 }

@@ -471,9 +471,9 @@ impl Popup {
         let step = match input {
             Input::Act(act, _) => menu.act(act, shift, now),
             Input::Text(text) => menu.typed(&text),
-            Input::Passed => menu.passed(),
+            Input::Passed { .. } => menu.passed(),
             Input::Close => menu::Step::Close,
-            Input::Wheel { delta, phase } => {
+            Input::Wheel { delta, phase, .. } => {
                 menu.wheel((delta, phase), line, now);
 
                 menu::Step::Stay

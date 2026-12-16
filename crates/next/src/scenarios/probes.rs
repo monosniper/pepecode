@@ -146,6 +146,12 @@ pub enum WitnessMsg {
     Has(PathBuf),
     /// Показать область дерева.
     Tree,
+    /// Список дополнения; `strokes` - вместо него запись сочетаний.
+    List {
+        strokes: bool,
+    },
+    /// Работа, которую отменить нельзя.
+    Keep,
     /// Вопрос о файле не нужен.
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
@@ -221,6 +227,7 @@ pub struct Witness {
     note: Tracked<NoteView>,
     has: Tracked<Watched>,
     tree: Tracked<Tree>,
+    list: Tracked<Listing>,
     line: Tracked<Line>,
     drawer: Tracked<Drawer>,
     screen: Tracked<Screen>,
@@ -247,6 +254,14 @@ const RECALL: Slot = Slot::new("помнит");
 
 struct Watched;
 struct Tree;
+struct Listing {
+    strokes: bool,
+}
+
+pub const LIST: AreaRef = AreaRef {
+    part: Part::Witness,
+    area: AreaId::Menu,
+};
 struct Line;
 struct Drawer;
 struct Screen;
@@ -284,6 +299,10 @@ feeds! { Witness {
         Area(TREE),
         Place(PlaceId { area: TREE, by: TREE }),
     }
+    list: Listing[id: ()] => {
+        Area(LIST),
+        Place(PlaceId { area: LIST, by: LIST }),
+    }
     line: Line[id: ()] => {
         Area(LINE_AREA),
         Place(PlaceId { area: LINE_AREA, by: LINE_AREA }),
@@ -309,6 +328,29 @@ impl View<Note> for NoteView {
 impl View<Has> for Watched {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> bool {
         seen.see::<Text>(path).is_some()
+    }
+}
+
+impl View<Area> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        let (dismiss, passes) = (true, true);
+
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Completion,
+                text: false,
+                passing: true,
+            }),
+            acts: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
+            strokes: self.strokes,
+            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+        }
+    }
+}
+
+impl View<Place> for Listing {
+    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+        Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
 }
 
@@ -386,7 +428,7 @@ impl View<Area> for Line {
             }),
             take: true,
             acts: &[K::CommonCancel],
-            ..AreaView::plain(AreaKind::Line)
+            ..AreaView::plain(AreaKind::Line { dismiss: false })
         }
     }
 }
@@ -441,6 +483,11 @@ impl Component for Witness {
             }
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            WitnessMsg::List { strokes } => _ = self.list.insert((), Listing { strokes }, cx),
+            WitnessMsg::Keep => {
+                let work = Query::new(Lane::Reads, |_| ()).keep();
+                cx.query(work.at(Slot::new("хранит")), |_| WitnessMsg::Nothing);
+            }
             WitnessMsg::Cancel => cx.cancel(ASKED),
             WitnessMsg::Window => {
                 self.note(cx);
