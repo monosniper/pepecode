@@ -432,29 +432,26 @@ fn menu_area() -> crate::exec::view::AreaRef {
 
 #[test]
 fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
-    both(
-        &[("a.txt", "раз\n"), ("b.bin", "")],
-        |h| {
-            std::fs::write(h.path("b.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
-            h.open("b.bin", false);
-            assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().supported);
-            let at = h.at(&h.text_area("b.bin"), 0, 1);
-            h.press(at, Button::Right);
-            assert!(!h.popup(AreaId::Menu));
-            // Нетекст не правится, чем бы ни правили.
-            h.foreign("P");
-            h.key("x");
-            h.key("Ctrl+V");
-            h.work();
-            assert!(!h.dirty("b.bin"));
+    both(&[("a.txt", "раз\n"), ("b.bin", "")], |h| {
+        std::fs::write(h.path("b.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
+        h.open("b.bin", false);
+        assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().supported);
+        let at = h.at(&h.text_area("b.bin"), 0, 1);
+        h.press(at, Button::Right);
+        assert!(!h.popup(AreaId::Menu));
+        // Нетекст не правится, чем бы ни правили.
+        h.foreign("P");
+        h.key("x");
+        h.key("Ctrl+V");
+        h.work();
+        assert!(!h.dirty("b.bin"));
 
-            h.open("a.txt", false);
-            h.key("x");
-            question(h, "a.txt");
-            h.press(at, Button::Right);
-            assert!(!h.popup(AreaId::Menu));
-        },
-    );
+        h.open("a.txt", false);
+        h.key("x");
+        question(h, "a.txt");
+        h.press(at, Button::Right);
+        assert!(!h.popup(AreaId::Menu));
+    });
 }
 
 #[test]
