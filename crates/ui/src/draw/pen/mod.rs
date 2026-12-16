@@ -4,6 +4,7 @@
 mod button;
 mod empty;
 mod field;
+mod files;
 mod find;
 mod finder;
 mod key_chip;
@@ -16,6 +17,10 @@ mod tabs;
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at};
+pub use files::{
+    HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
+    tree_rows,
+};
 pub use find::{FindPlace, FindSpot};
 pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
 pub use key_chip::{KEY_CHIP, KeyChip};

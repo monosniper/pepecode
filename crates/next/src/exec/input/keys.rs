@@ -174,9 +174,12 @@ impl Table<'_> {
                 let strokes = |act: &K| self.bindings.strokes(*act);
                 let chord = |act: &K| strokes(act).iter().any(|it| it.mods.has(Mods::CTRL));
                 let window = |act: &K| ctrl && chord(act) || *act == K::PanelFiles;
+                // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
+                let shift = context == Context::Tree && self.held(Mods::SHIFT);
+                let text = |act: &K| shift && matches!(act, K::EditCopy | K::EditCut);
                 match global.filter(window) {
                     Some(act) => Reading::Window(act),
-                    None => reading(own()),
+                    None => reading(own().filter(|act| !text(act))),
                 }
             }
             Context::Question if ctrl => Reading::Past,
@@ -207,7 +210,10 @@ impl Table<'_> {
     /// Нажатие над текстом под экраном, который держит клавиши.
     fn under(&self, context: Context, reading: &Reading, (text, silent): (Text, &[K])) -> Next {
         let opening = context == Context::Opening;
-        if *reading != Reading::Nothing && !opening {
+        // Правка, которой список на месте дерева не берёт, - о тексте под ним.
+        let edit = |act: &K| EDITS.contains(act) || *act == K::EditCopy;
+        let passed = matches!(reading, Reading::Own(act) if context == Context::Tree && edit(act));
+        if *reading != Reading::Nothing && !opening && !passed {
             return Next::Stop;
         }
         let (ctrl, shift) = (self.held(Mods::CTRL), self.held(Mods::SHIFT));

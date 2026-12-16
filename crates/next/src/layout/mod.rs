@@ -22,6 +22,7 @@ use crate::exec::{
     },
 };
 use crate::{
+    files::view::{PANEL, RAIL},
     panes::view::{Islands, Landing, Shown},
     status::view::STATUS,
 };
@@ -31,7 +32,7 @@ use view::{EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Rooms, RoomsView, Spl
 
 /// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
 /// наименьшая.
-const PANEL: f32 = 272.0;
+const WIDTH: f32 = 272.0;
 const PANEL_MIN: f32 = 120.0;
 
 /// Доля левой панели редактора после двойного щелчка по границе и ближайшая к краю.
@@ -63,7 +64,7 @@ struct Sizes {
 impl Default for Sizes {
     fn default() -> Self {
         Sizes {
-            panel: PANEL,
+            panel: WIDTH,
             hidden: false,
             share: SHARE,
         }
@@ -160,15 +161,16 @@ impl View<Place> for Slot {
         let scale = seen.look().scale;
         let (width, height) = (window.width, window.height);
         let head = paint::title_height(scale.ui) as f64;
-        let [own, other] = seen
-            .see::<Rooms>(&())
-            .map_or_else(Default::default, |rooms| rooms.columns);
+        let rooms = seen.see::<Rooms>(&()).copied().unwrap_or_default();
+        let [own, other] = rooms.columns;
         let right = if other.width > 0 { other } else { own };
         let (left, room) = (own.left as f64, (right.right() - own.left) as f64);
         let status = (scale.size(paint::STATUS) as f64).min((height - head).max(0.0));
         // Между заголовком и строкой статуса.
         let middle = (height - head - status).max(0.0);
         let rect = match area {
+            area if *area == PANEL => rooms.panel.into(),
+            area if *area == RAIL => rooms.rail.into(),
             // Подсказка стоит где угодно в окне.
             area if *area == LABEL && seen.see::<Tip>(&()).is_none_or(Option::is_none) => {
                 Rect::default()
@@ -207,7 +209,8 @@ impl Default for Layout {
             sizes: Tracked::starting([((), Sizes::default())]),
             favicon: Tracked::default(),
             slots: Tracked::starting(
-                [ROOT, FRAME, RIM, EDITOR, EDGES, LABEL, STATUS].map(|area| (area, Slot)),
+                [ROOT, FRAME, RIM, PANEL, RAIL, EDITOR, EDGES, LABEL, STATUS]
+                    .map(|area| (area, Slot)),
             ),
         }
     }
@@ -383,7 +386,7 @@ impl Layout {
                 0 => WindowOp::ToggleMaximize,
                 _ => WindowOp::DragMove,
             }),
-            (_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = PANEL),
+            (_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = WIDTH),
             (_, Source::PaneGrip) if clicks > 1 => self.resize(cx, |sizes| sizes.share = SHARE),
             (_, Source::Grip | Source::PaneGrip) => cx.grab(Grab::Hold),
             _ => {}
@@ -460,7 +463,7 @@ fn borders(look: &Look, seen: &Seen, out: &mut Display) {
     for (gap, grip) in gaps.filter(lit) {
         let left = rooms.columns[0].width as f32 / look.scale.ui;
         let (width, hint) = match grip {
-            Source::Grip => (split.panel, Phrase::SplitTo(PANEL).to_string()),
+            Source::Grip => (split.panel, Phrase::SplitTo(WIDTH).to_string()),
             _ => (left, t(Text::SplitEven).to_owned()),
         };
         let width = format!("{} px", width.round());

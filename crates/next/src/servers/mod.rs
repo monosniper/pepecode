@@ -554,7 +554,7 @@ impl Component for Servers {
 
     /// Чужая перемена на диске: серверам ничего не уходит, их ответы о ней устарели.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Disk(DiskEvent::Changed { paths, all }) = event else {
+        let Event::Disk(DiskEvent::Changed { paths, all, .. }) = event else {
             return;
         };
         for command in self.processes.ids() {

@@ -9,9 +9,9 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 /// Поле сегмента переключателя шапки.
-const SEGMENT_PAD: f32 = 8.0;
+pub(crate) const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
-const SETTINGS: &str = t(Text::Settings);
+pub(crate) const SETTINGS: &str = t(Text::Settings);
 
 /// Высота подвала панели (`size-head`).
 pub fn footer_height(scale: f32) -> usize {
@@ -28,7 +28,7 @@ pub struct Head<'a> {
 }
 
 /// Нажимаемое место шапки панели.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HeadSpot {
     Segment(usize),
     Add,

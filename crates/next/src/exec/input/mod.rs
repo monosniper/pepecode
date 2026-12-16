@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use pepe_ui::draw::pen::FinderSpot;
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
+use pepe_ui::paint::HeadSpot;
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
@@ -73,7 +74,7 @@ pub enum Source {
     Choice(usize),
     /// Строка окошка с флажком.
     Check(usize),
-    /// Строка меню.
+    /// Строка меню, дерева, списка.
     Row(usize),
     /// Крестик строки меню.
     Forget(usize),
@@ -83,6 +84,12 @@ pub enum Source {
     Name,
     /// Часть строки или окошка поиска.
     Finder(FinderSpot),
+    /// Кнопка шапки панели файлов.
+    Head(HeadSpot),
+    /// Кнопка настроек под панелью файлов.
+    Footer,
+    /// Кнопка полоски спрятанной панели файлов.
+    Rail,
 }
 
 /// Подсказка места под указателем.

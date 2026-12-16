@@ -1,29 +1,7 @@
-//! Создание и переименование полем имени в строке дерева: проверка имени, ошибка под полем.
-
-use std::{io, path::Path};
+//! Создание и переименование полем имени в строке дерева: поле и ошибка под ним.
 
 use crate::files::file_ops::view::TreeView;
 use crate::search::prompt::{Line, msg::PromptKind};
-use crate::text::{Phrase, Text, t};
-
-/// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
-/// допустима, только если `nested`. `None` - имя не годится.
-pub(crate) fn name(typed: &str, nested: bool) -> Option<&str> {
-    let name = typed.strip_suffix('/').filter(|_| nested).unwrap_or(typed);
-    let parts = || name.split('/');
-    let plain = parts().all(|part| !part.is_empty() && part != "." && part != "..");
-
-    (plain && (nested || parts().count() == 1)).then_some(name)
-}
-
-/// Конец имени без расширения (номер символа); у папки и имени без точки - конец имени.
-pub(crate) fn stem(name: &str, dir: bool) -> usize {
-    let count = name.chars().count();
-    match name.rfind('.').filter(|&dot| dot > 0 && !dir) {
-        Some(dot) => name[..dot].chars().count(),
-        None => count,
-    }
-}
 
 /// Поле имени для отрисовки в дереве: открыто ли оно, в какой строке и с какой ошибкой.
 pub(crate) fn tree_edit<'a>(
@@ -51,18 +29,6 @@ pub(crate) fn tree_edit<'a>(
     })
 }
 
-/// Отказ создать или переименовать в `path` для строки под полем имени.
-pub(crate) fn refusal(path: &Path, error: &io::Error) -> String {
-    let name = path
-        .file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into());
-    match error.kind() {
-        io::ErrorKind::AlreadyExists => Phrase::Exists(&name).to_string(),
-        io::ErrorKind::PermissionDenied => t(Text::NoWriteRights).into(),
-        _ => error.to_string(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,24 +40,10 @@ mod tests {
     use crate::files::file_ops::msg::FileOpsMsg;
     use crate::files::msg::FilesMsg;
     use crate::infra::util::TempDir;
+    use pepe_lib::files::file_ops::stem;
     use pepe_ui::keys::Act;
     use std::fs;
     use std::sync::mpsc::Receiver;
-
-    #[test]
-    fn typed_name_stays_inside_its_directory() {
-        assert_eq!(name("a.rs", false), Some("a.rs"));
-        assert_eq!(name("dir/a.rs", true), Some("dir/a.rs"));
-        assert_eq!(name("dir/", true), Some("dir"));
-        assert_eq!(name("dir/a.rs", false), None);
-        assert_eq!(name("dir/", false), None);
-        assert_eq!(name("", true), None);
-        assert_eq!(name("/", true), None);
-        assert_eq!(name("../a", true), None);
-        assert_eq!(name("a//b", true), None);
-        assert_eq!(name("/etc/passwd", true), None);
-        assert_eq!(name(".", false), None);
-    }
 
     /// Проект во временной папке: каталог `src/` и файл `a.rs`, корень прочитан в дерево.
     fn project() -> (TempDir, App, Receiver<Event>) {

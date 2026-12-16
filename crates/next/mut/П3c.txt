@@ -84,18 +84,18 @@
 +    if told && false {
 
 # 3c.17 файла нет и не узнать - одно
-@ world/files.rs
+@ world/store.rs
 -        Err(error) if absent(&error) => Ok(None),
 -        Err(error) => Err(error),
 +        Err(_) => Ok(None),
 
 # 3c.18 файл на месте каталога - не узнать
-@ world/files.rs
+@ world/store.rs
 -    matches!(error.kind(), NotFound | NotADirectory)
 +    matches!(error.kind(), NotFound) && !matches!(error.kind(), NotADirectory)
 
 # 3c.19 читается и не обычный файл
-@ world/files.rs
+@ world/store.rs
 -    regular(path, WHOLE)?;
 +    let _ = regular(path, WHOLE);
 

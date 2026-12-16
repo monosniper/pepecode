@@ -530,16 +530,11 @@ impl Panes {
     }
 }
 
-/// Клавиши - у редактора или у строки ввода над ним, а не у панели рядом.
+/// Клавиши - у редактора или у строки ввода, взявшей их у него, а не у панели рядом.
 fn focused(seen: &Seen) -> bool {
-    let top = seen.see::<Stack>(&()).map(|stack| &stack.top);
-    let line = |area: &AreaRef| {
-        let view = seen.see::<Area>(area);
+    let stack = seen.see::<Stack>(&());
 
-        view.is_some_and(|view| matches!(view.kind, AreaKind::Line { .. }))
-    };
-
-    top.is_none_or(|top| *top == EDITOR || line(top))
+    stack.is_none_or(|stack| *stack.ground() == EDITOR)
 }
 
 impl Component for Panes {

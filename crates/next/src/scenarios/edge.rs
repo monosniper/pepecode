@@ -324,7 +324,8 @@ fn neighbours_of_the_project_wake_nobody() {
     assert_eq!(rig.turns(Duration::from_millis(300)), (1, false));
 }
 
-/// Край и цикл с файлом `sub/a.txt`: о переменах в подкаталоге ядро не говорит.
+/// Край и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
+/// каталоге, за которым не следят.
 fn deaf(name: &str) -> (Rig, Arc<Edge>) {
     let mut kept = None;
     let rig = opened(
@@ -338,7 +339,10 @@ fn deaf(name: &str) -> (Rig, Arc<Edge>) {
             edge
         },
     );
-    fs::write(rig.path("sub/a.txt"), "чужое, подлиннее").unwrap();
+    let other = rig.path("другой");
+    fs::create_dir(&other).unwrap();
+    fs::hard_link(rig.path("sub/a.txt"), other.join("a")).unwrap();
+    fs::write(other.join("a"), "чужое, подлиннее").unwrap();
 
     (rig, kept.unwrap())
 }

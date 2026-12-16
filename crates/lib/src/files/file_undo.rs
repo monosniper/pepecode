@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::files::file_moves::Transfer;
+use crate::files::{Bin, file_moves::Transfer};
 use crate::infra::util::name;
 use crate::text::{Phrase, Text};
 
@@ -66,14 +66,34 @@ pub struct UndoOutcome {
 }
 
 /// Одно действие: как оно называется и шаги его отмены по порядку.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Record {
     pub what: String,
     pub steps: Vec<Step>,
 }
 
+/// История действий с файлами.
+#[derive(Debug, Default)]
+pub struct History {
+    pub undo: Vec<Record>,
+    pub redo: Vec<Record>,
+    /// Отмена или повтор идут на диске.
+    pub busy: bool,
+}
+
+impl History {
+    /// Сделано новое действие `what` с шагами отмены `steps`: повторять больше нечего.
+    pub fn record(&mut self, what: String, steps: Vec<Step>) {
+        if steps.is_empty() {
+            return;
+        }
+        self.undo.push(Record { what, steps });
+        self.redo.clear();
+    }
+}
+
 /// Делает шаги записи по порядку до первого отказа.
-pub fn run(record: Record, back: bool) -> UndoOutcome {
+pub fn run(record: Record, back: bool, bin: &dyn Bin) -> UndoOutcome {
     let mut ran = UndoOutcome {
         what: record.what,
         back,
@@ -84,7 +104,7 @@ pub fn run(record: Record, back: bool) -> UndoOutcome {
     };
     let mut steps = record.steps.into_iter();
     for step in steps.by_ref() {
-        match take(&step) {
+        match take(&step, bin) {
             Ok((effect, inverse)) => {
                 ran.effects.push(effect);
                 ran.inverse.splice(0..0, inverse);
@@ -103,7 +123,7 @@ pub fn run(record: Record, back: bool) -> UndoOutcome {
 
 /// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
 /// с тех пор, не трогается.
-fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
+fn take(step: &Step, bin: &dyn Bin) -> Result<(FileOpResult, Option<Step>), String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
         Step::Move { from, to } => {
@@ -135,7 +155,7 @@ fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
             if mark(path) != *was {
                 return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
-            let id = crate::platform::trash(path)?;
+            let id = bin.put(path)?;
             let inverse = id.map(|id| Step::Restore {
                 path: path.clone(),
                 id,
@@ -147,7 +167,7 @@ fn take(step: &Step) -> Result<(FileOpResult, Option<Step>), String> {
             if exists(path) {
                 return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
-            crate::platform::restore(id)
+            bin.back(id)
                 .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
             let inverse = Step::Trash {
                 path: path.clone(),
@@ -195,7 +215,7 @@ pub fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infra::util::TempDir;
+    use crate::{files::SystemBin, infra::util::TempDir};
 
     #[test]
     fn run_keeps_the_steps_after_a_refusal() {
@@ -209,7 +229,7 @@ mod tests {
             what: "перенос".into(),
             steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
         };
-        let ran = run(record, true);
+        let ran = run(record, true, &SystemBin);
         assert!(dir.join("b").exists());
         assert_eq!(ran.inverse, vec![step("b", "a")]);
         assert_eq!(ran.left, vec![step("x", "y"), step("b", "c")]);

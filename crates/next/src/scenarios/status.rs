@@ -110,7 +110,7 @@ fn sign_of_the_former_project_goes_out() {
         let root = h.path("другой");
         fs::create_dir_all(&root).unwrap();
         h.exec.project(root);
-        assert_eq!(signs(h), []);
+        assert_eq!(signs(h), [Sign::Listing], "каталог нового");
         h.settle();
         assert_eq!(h.text("a.txt"), "<закрыт>");
     });
@@ -681,6 +681,9 @@ fn line_is_drawn_as_before() {
 fn every_sign_is_lit_or_awaited() {
     let lit = [
         Sign::Opening,
+        Sign::Listing,
+        Sign::Moving,
+        Sign::Copying,
         Sign::Saving,
         Sign::Searching,
         Sign::Replacing,

@@ -28,6 +28,8 @@ pub enum Lane {
     Tools,
     /// Обход файлов проекта и поиск в них и в тексте.
     Search,
+    /// Создание, перенос, корзина: копия большой папки длится минутами и записи не держит.
+    Files,
     /// Чтение буфера обмена: по порядку.
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
@@ -43,8 +45,8 @@ impl Lane {
     fn limit(self) -> usize {
         match self {
             Lane::Reads | Lane::Highlight => 4,
-            // Установка длится минутами и остальных не держит, снятые поиски бросаются сами.
-            Lane::Tools | Lane::Search => 16,
+            // Установка длится минутами и остальных не держит, снятые поиски бросаются с полпути.
+            Lane::Tools | Lane::Files | Lane::Search => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
@@ -380,7 +382,7 @@ impl Caches {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
             Lane::Search => self.found.touch(touch),
-            Lane::Reads | Lane::Writes | Lane::Tools | Lane::Clipboard => {}
+            Lane::Reads | Lane::Writes | Lane::Files | Lane::Tools | Lane::Clipboard => {}
         }
     }
 }

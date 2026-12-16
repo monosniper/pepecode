@@ -406,6 +406,15 @@ pub struct StackView {
     pub top: AreaRef,
     /// Лист спуска от `top`.
     pub focus: AreaRef,
+    /// Куда клавиши вернутся от `top`, который их взял.
+    pub beneath: Option<AreaRef>,
+}
+
+impl StackView {
+    /// У кого клавиши, если не считать строки ввода, которая их взяла.
+    pub fn ground(&self) -> &AreaRef {
+        self.beneath.as_ref().unwrap_or(&self.top)
+    }
 }
 
 pub struct Stack;

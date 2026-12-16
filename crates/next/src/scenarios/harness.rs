@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     fs, io,
     ops::ControlFlow,
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ use lsp_types::{
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
+    files::{Bin, file_ops},
     keymap::pressed::{Pressed, press},
     lang::diag::Problem,
     lsp::{
@@ -32,7 +33,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{Display, Raster},
     keys::{Act, KeyName, Mods, Stroke},
-    paint::{Focus, Tone},
+    paint::{Focus, Tone, row_height},
     text::{Text as Label, t},
 };
 use serde_json::{Value, json};
@@ -49,14 +50,17 @@ use crate::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
         input::Button,
+        place_of,
         view::{
-            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
+            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing, Window,
             WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
+    file_ops::view::Naming,
+    files::view::{Folders, LineView, TREE, Tree},
     hints::view::Hover,
-    layout::view::PROMPT,
+    layout::view::{PROMPT, Split},
     panes::view::{Shown, Tabs, strip, text_area},
     popup::view::{Dialog, Listed},
     search::view::{Kind, Prompt, PromptView},
@@ -67,8 +71,9 @@ use crate::{
         view::{Text, Viewport, peeked},
     },
     world::{
-        self, Board, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note,
-        ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched, World,
+        self, Board, Change, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing,
+        Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched,
+        World,
     },
 };
 
@@ -183,6 +188,12 @@ struct State {
     dropped: usize,
     /// Обход говорит, что его обрезали.
     cut: bool,
+    /// Прочитанные каталоги по порядку.
+    listed: Vec<PathBuf>,
+    /// Сколько убрано в корзину; `no_bin` - она отказывает.
+    binned: usize,
+    no_bin: bool,
+    bin_falls: bool,
 }
 
 pub struct Fake {
@@ -225,9 +236,51 @@ fn stamp(file: &fs::Metadata) -> DiskStamp {
     (file.modified().ok(), file.len())
 }
 
+impl Fake {
+    /// Каталог корзины: в нём по каталогу на метку.
+    fn bin(&self) -> PathBuf {
+        self.saved.join("корзина")
+    }
+}
+
+/// Корзина рядом с проектом: в каталоге метки лежат прежний путь и само убранное.
+impl Bin for Fake {
+    fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
+        let mut state = self.state();
+        if state.no_bin {
+            return Err("корзина отказала".into());
+        }
+        state.binned += 1;
+        let id = state.binned.to_string();
+        let place = self.bin().join(&id);
+        fs::create_dir_all(&place).unwrap();
+        fs::write(place.join("откуда"), path.to_str().unwrap()).unwrap();
+        fs::rename(path, place.join("что")).map_err(|error| error.to_string())?;
+
+        Ok(Some(id.into()))
+    }
+
+    fn back(&self, id: &OsStr) -> Result<(), String> {
+        let falls = self.state().bin_falls;
+        assert!(!falls, "корзина упала");
+        let place = self.bin().join(id);
+        let from = fs::read_to_string(place.join("откуда")).map_err(|it| it.to_string())?;
+        fs::rename(place.join("что"), from).map_err(|it| it.to_string())?;
+
+        fs::remove_dir_all(place).map_err(|it| it.to_string())
+    }
+}
+
 impl World for Fake {
     fn now(&self) -> Instant {
         self.state().now
+    }
+
+    fn list(&self, dir: &Path) -> io::Result<Vec<pepe_core::Entry>> {
+        assert!(!dir.ends_with("упадёт"), "чтение каталога упало");
+        self.state().listed.push(dir.to_owned());
+
+        file_ops::read(dir)
     }
 
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
@@ -679,7 +732,7 @@ pub fn mods(names: &str) -> Mods {
 
 /// Точка области: ряд и ячейка.
 pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
-    let place = crate::exec::place_of(exec, area).unwrap();
+    let place = place_of(exec, area).unwrap();
     assert!(!place.is_empty(), "область {area:?} скрыта");
 
     let seen = exec.seen();
@@ -699,7 +752,15 @@ pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
 
 impl Harness {
     pub fn new(files: &[(&str, &str)], reversed: bool) -> Self {
+        Harness::with_dirs(files, &[], reversed)
+    }
+
+    /// В проекте ещё пустые каталоги `dirs`.
+    pub fn with_dirs(files: &[(&str, &str)], dirs: &[&str], reversed: bool) -> Self {
         let mut h = Harness::unstarted(files, reversed);
+        for dir in dirs {
+            fs::create_dir(h.path(dir)).unwrap();
+        }
         h.exec.start();
         h.exec.send(ConfigMsg::Settings(scene("pylsp")));
         h.settle();
@@ -764,6 +825,10 @@ impl Harness {
             greps: 0,
             dropped: 0,
             cut: false,
+            listed: Vec::new(),
+            binned: 0,
+            no_bin: false,
+            bin_falls: false,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -838,8 +903,18 @@ impl Harness {
             .copied()
             .collect();
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
-        let roots: Vec<&PathBuf> = state.watches.values().map(|(root, _)| root).collect();
-        assert_eq!(roots, [seen.see::<Project>(&()).unwrap()], "слежка");
+        let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
+        heard.sort();
+        let root = seen.see::<Project>(&()).into_iter();
+        let shown = root.chain(seen.see::<Folders>(&()).unwrap());
+        let shown = shown.map(PathBuf::as_path);
+        let shown: BTreeSet<&Path> = shown
+            .chain(texts.iter().filter_map(|it| it.parent()))
+            .collect();
+        assert!(
+            heard.iter().eq(shown.iter()),
+            "слежка {heard:?}, показано {shown:?}"
+        );
         let mut languages: Vec<Language> = state.services.values().map(Server::language).collect();
         languages.sort();
         let count = languages.len();
@@ -1064,7 +1139,17 @@ impl Harness {
     /// списка: main помнит его и после закрытия строки.
     pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
         let Some(line) = self.prompt() else {
-            return [("строка", String::new()), ("список", was.into())];
+            // Поле имени в дереве у main - такая же строка.
+            let naming = self.see::<Naming>(&()).map(|naming| {
+                let (label, text) = (t(Label::Name), &naming.text);
+
+                format!("{label} {text:?} [false, false, false] замена в фокусе false")
+            });
+
+            return [
+                ("строка", naming.unwrap_or_default()),
+                ("список", was.into()),
+            ];
         };
         let label = t(match line.kind {
             Kind::Find => Label::AskFind,
@@ -1126,6 +1211,75 @@ impl Harness {
     pub fn dirty(&self, name: &str) -> bool {
         self.see::<Text>(&self.path(name))
             .is_some_and(|text| text.dirty)
+    }
+
+    /// Видимые строки дерева: "src>" - свёрнут, "src<" - раскрыт, "*" - выделена; отступ - уровень.
+    pub fn tree(&self) -> Vec<String> {
+        let lines = self.see::<Tree>(&()).expect("дерево").lines.iter();
+        let line = |line: &LineView| {
+            let name = line.path.file_name().unwrap().to_string_lossy();
+            let sign = match (line.dir, line.open) {
+                (false, _) => "",
+                (true, false) => ">",
+                (true, true) => "<",
+            };
+            let mark = if line.marked { "*" } else { "" };
+
+            format!("{}{name}{sign}{mark}", " ".repeat(line.depth))
+        };
+
+        lines.map(line).collect()
+    }
+
+    /// Дерево и панель файлов словами main.
+    pub fn tree_words(&self) -> String {
+        let tree = self.see::<Tree>(&()).expect("дерево");
+
+        format!(
+            "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
+            tree.keys, tree.count, tree.selected, tree.marked
+        )
+    }
+
+    /// Предпросмотра справа ещё нет (П20).
+    pub fn panel_words(&self) -> String {
+        format!("{} false", self.see::<Split>(&()).expect("раскладка").panel)
+    }
+
+    /// Точка строки дерева с путём `name` от корня.
+    pub fn row(&self, name: &str) -> Point {
+        let (tree, path) = (self.see::<Tree>(&()).expect("дерево"), self.path(name));
+        let place = place_of(&self.exec, &TREE).expect("место дерева");
+        let line = tree.lines.iter().position(|line| line.path == path);
+        let line = line.unwrap_or_else(|| panic!("{name}: {:?}", self.tree()));
+        let row = row_height(self.exec.seen().look().scale.ui) as f64;
+
+        Point {
+            x: place.x + 100.0,
+            y: place.y + (line as f64 - tree.top.fract() + 0.5) * row,
+        }
+    }
+
+    /// Щелчок по строке дерева; начатое им кончено.
+    pub fn click_row(&mut self, name: &str) {
+        self.press(self.row(name), Button::Left);
+        self.settle();
+    }
+
+    /// Строка дерева выбрана одна, клавиши - дереву; каталог не раскрывается, файл не открывается.
+    pub fn choose(&mut self, name: &str) {
+        let at = self.row(name);
+        self.exec.press(at, Button::Right);
+        self.exec.release(at, Button::Right);
+        self.key("Esc");
+        assert_eq!(self.focus(), TREE);
+    }
+
+    /// Строку `from` несут к `to` и отпускают.
+    pub fn carry(&mut self, from: &str, to: Point) {
+        self.exec.press(self.row(from), Button::Left);
+        self.exec.pointer(to);
+        self.exec.release(to, Button::Left);
     }
 
     /// Нажатие: "Ctrl+Z", "Alt+Enter", "F3", "x". Начатая им работа ждёт `work`.
@@ -1288,24 +1442,36 @@ impl Harness {
 
     /// Слежка сказала о переменах.
     pub fn watched(&mut self, names: &[&str]) {
-        let paths = names.iter().map(|name| self.path(name)).collect();
-        self.watch_says(Watched::Paths(paths));
+        let names: Vec<(&str, bool)> = names.iter().map(|name| (*name, true)).collect();
+        self.watched_as(&names);
+    }
+
+    /// То же; с каждым - появился ли он, пропал или только переписан. Слышат о пути только те, кто
+    /// следит за его каталогом.
+    pub fn watched_as(&mut self, names: &[(&str, bool)]) {
+        for (dir, feed) in self.feeds() {
+            let changes = names.iter().map(|&(name, presence)| Change {
+                path: self.path(name),
+                presence,
+            });
+            let inside: Vec<Change> = changes
+                .filter(|change| change.path.parent() == Some(&dir))
+                .collect();
+            if !inside.is_empty() {
+                feed.send(Watched::Paths(inside));
+            }
+        }
     }
 
     /// Слежка потеряла часть событий.
     pub fn watch_lost(&mut self) {
-        self.watch_says(Watched::Lost);
+        let feeds = self.feeds();
+        feeds[0].1.send(Watched::Lost);
     }
 
-    fn watch_says(&mut self, what: Watched) {
-        let watches = self
-            .world
-            .state()
-            .watches
-            .values()
-            .map(|(_, feed)| feed.clone())
-            .collect::<Vec<_>>();
-        watches.iter().for_each(|feed| feed.send(what.clone()));
+    /// Слежки по каталогам.
+    fn feeds(&self) -> Vec<(PathBuf, Feed<Watched>)> {
+        self.world.state().watches.values().cloned().collect()
     }
 
     /// Следующее чтение файла не застанет: он исчез после взятия отметки.
@@ -1316,6 +1482,32 @@ impl Harness {
     /// Запись файлов отказывает (`off`) или удаётся.
     pub fn no_writes(&self, off: bool) {
         self.world.state().no_writes = off;
+    }
+
+    /// За сколькими каталогами следят сейчас.
+    pub fn heard_dirs(&self) -> usize {
+        self.world.state().watches.len()
+    }
+
+    /// Корзина отказывает (`off`) или берёт.
+    pub fn no_bin(&self, off: bool) {
+        self.world.state().no_bin = off;
+    }
+
+    /// Возврат из корзины роняет поток (`falls`) или удаётся.
+    pub fn bin_falls(&self, falls: bool) {
+        self.world.state().bin_falls = falls;
+    }
+
+    /// Каталоги, прочитанные с прошлого вопроса.
+    pub fn listed(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().listed)
+    }
+
+    /// Окно получило клавиши или потеряло их.
+    pub fn focus_window(&mut self, focused: bool) {
+        let window = *self.see::<Window>(&()).expect("окно");
+        self.exec.window(WindowView { focused, ..window });
     }
 
     /// Чтение файлов отказывает (`off`) или удаётся; отметки видны.
