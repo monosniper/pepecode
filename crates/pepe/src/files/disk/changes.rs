@@ -131,7 +131,7 @@ pub(crate) fn sort_out(changes: Vec<Change>, own: impl Fn(&Path) -> bool) -> Dis
             save::is_temporary(name)
                 || name
                     .as_encoded_bytes()
-                    .starts_with(pepe_lib::lang::diag::COPY.as_bytes())
+                    .starts_with(pepe_lib::diag::COPY.as_bytes())
         });
         if transient {
             continue;

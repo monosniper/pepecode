@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_lib::lang::diag::Problem;
+use pepe_lib::diag::Problem;
 
 use crate::exec::{Key, One, view::Point};
 

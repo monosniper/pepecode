@@ -26,7 +26,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
-pub use pepe_lib::lang::diag::{
+pub use pepe_lib::diag::{
     CheckResults,
     checks::{Job, Target as CheckTarget},
 };

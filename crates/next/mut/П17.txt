@@ -1,0 +1,148 @@
+# 17.01 цвета мест не приходят после показа
+@ nav/places.rs
+                 code.spans = spans.into();
+             }
+         }
+         let items = list.items.clone();
+-        cx.to(PopupMsg::Reload {
+-            owner: crate::exec::Part::Nav,
+-            items,
+-        });
++        let _ = items;
+     }
+
+# 17.02 ссылка под неподвижным указателем не гаснет с Ctrl
+@ nav/mod.rs
+-            KeyRef::Held(()) => self.point(cx),
++            KeyRef::Held(()) if cx.seen().held(Gesture::Jump.mods()) => self.point(cx),
+
+# 17.03 переход по месту в правленом файле без сдвига
+@ nav/places.rs
+-        let moves = known.and_then(|revision| cx.see::<Journal>(&path)?.since(revision));
++        let moves = known.and(None::<Vec<pepe_core::Change>>).filter(|_| cx.see::<Journal>(&path).is_some());
+
+# 17.04 строки кода мест не встают в список
+@ nav/places.rs
+-            item.text = line.text;
++            let _ = &line.text;
+
+# 17.05 скрытые виды использований забываются
+@ nav/places.rs
+-            Reply::Answered(Picked::Filter(bit)) => self.hidden ^= 1 << bit,
++            Reply::Answered(Picked::Filter(_)) => {}
+
+# 17.06 ссылка без Ctrl
+@ nav/mod.rs
+-        let held = free && cx.seen().held(Gesture::Jump.mods());
++        let held = free;
+
+# 17.07 имя после new ведёт к списку
+@ nav/places.rs
+-            places.truncate(1);
++            places.truncate(places.len());
+
+# 17.08 реализации в библиотеках не отсеяны
+@ nav/places.rs
+-            Places::Implementation => own_places(places, &asked.path, &root),
++            Places::Implementation => (places, 0),
+
+# 17.09 свежий ответ открывает новый список
+@ nav/places.rs
+-        if fresh {
++        if fresh && false {
+
+# 17.10 определение само себя не ведёт к использованиям
+@ nav/places.rs
+-        if is_own_definition(&own, (&asked.path, asked.from.line), asked.method) {
++        if is_own_definition(&own, (&asked.path, asked.from.line), asked.method) && false {
+
+# 17.11 правка, пока сервер готовился, вопроса заново не задаёт
+@ nav/places.rs
+-            Why::Stale if Self::shown(cx).is_some_and(|path| path == asked.path) => {
++            Why::Stale if false => {
+
+# 17.12 ответ о скрытом тексте ведёт туда
+@ nav/places.rs
+-        if !(shown && same) {
++        if !same {
+
+# 17.13 подсказка не гаснет от указателя
+@ nav/mod.rs
+-            Some(true) => _ = self.tip.remove(&(), cx),
++            Some(true) => {}
+
+# 17.14 подсказка не гаснет от клавиши
+@ nav/mod.rs
+-            Event::Exec(ExecEvent::Acted(_)) => _ = self.tip.remove(&(), cx),
++            Event::Exec(ExecEvent::Acted(_)) => {}
+
+# 17.15 подсказка не гаснет сроком
+@ nav/mod.rs
+-        if self.tip.get(&()).is_some_and(|told| told.until <= cx.now) {
++        if self.tip.get(&()).is_some_and(|told| told.until < cx.now - TOLD) {
+
+# 17.16 содержимое уехало из-под указателя, ссылка осталась
+@ nav/mod.rs
+-                    && Self::scroll(path, cx) != self.scrolled
++                    && Self::scroll(path, cx) != self.scrolled && false
+
+# 17.17 правка под Ctrl не спрашивает слово заново
+@ nav/mod.rs
+                 if self.pointed.as_ref().is_some_and(|(at, _)| at == path) {
+-                    self.point(cx);
++                    let _ = &self.hovering;
+                 }
+
+# 17.18 знаки не едут за правкой
+@ nav/marks.rs
+-            Some(moves) => shift(&mut signs.marks, &mut signs.decor.method_signs, &moves),
++            Some(_) => {}
+
+# 17.19 строение прежнего текста ставит знаки
+= знаки строения о прежней ревизии сдвигаются по журналу до нынешней (`resolve`), пока журнал её помнит
+@ nav/marks.rs
+-        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision;
++        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision + 1;
+
+# 17.27 знаки из прежнего строения не едут за правками после него
+@ nav/marks.rs
+-        if let Some(moves) = moves {
++        if let Some(moves) = moves.filter(|_| false) {
+
+# 17.20 сервер без иерархии спрашивается снова
+= отказ `Unable` дают у самих `Servers`, до сервера вопрос не доходит; видно только число вопросов
+@ nav/marks.rs
+-            Reply::Answered(Told::Refused(Why::Unable)) => return,
++            Reply::Answered(Told::Refused(Why::Unable)) => return self.hierarchy.unask(&step),
+
+# 17.21 ответ о слове после ухода указателя
+= ушедший указатель снимает вопрос (место `TARGET`): ответа на него не приходит
+@ nav/mod.rs
+-        let link = (found && same && pointed).then_some(Link {
++        let link = (found && same && (pointed || true)).then_some(Link {
+
+# 17.22 знак интерфейса молчит
+@ nav/marks.rs
+-            self.define(Places::Implementation, Some(from), cx);
++            let _ = from;
+
+# 17.23 цель знака - список вместо перехода
+@ nav/marks.rs
+-            if places.len() == 1 {
++            if places.len() == 0 {
+
+# 17.24 место ответа о ссылке без ревизии
+= правка снимает вопрос о слове и задаёт новый (место `TARGET`): ответ о прежней ревизии не приходит
+@ nav/mod.rs
+-        let same = cx.see::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
++        let same = cx.see::<Text>(&word.path).is_some();
+
+# 17.25 Ctrl+B в PHP не ищет пространство имён
+@ nav/mod.rs
+-        let php = Language::of(&path) == Some(Language::Php);
++        let php = false;
+
+# 17.26 адрес в тексте не открывается
+@ nav/mod.rs
+-            return cx.query(browse, NavMsg::Browsed);
++            return drop(browse);

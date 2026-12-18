@@ -92,10 +92,11 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         area,
     ];
     // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
-    // файлу с замечаниями, а не по открытому тексту).
+    // файлу с замечаниями, а не по открытому тексту); знаки переходов этого текста.
     let marks = [
         KeyRef::Decor((Part::Diag, path.clone())),
         KeyRef::NamePaint(Part::Diag),
+        KeyRef::Decor((Part::Nav, path.clone())),
     ];
     let recomputed: BTreeSet<&KeyRef> = counts
         .views

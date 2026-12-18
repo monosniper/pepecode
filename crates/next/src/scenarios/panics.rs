@@ -179,6 +179,18 @@ fn pointing(h: &mut Harness) {
     h.settle();
 }
 
+/// Ctrl+B: определения нет - подсказка у курсора.
+fn told(h: &mut Harness) {
+    h.key("Ctrl+B");
+    h.settle();
+}
+
+/// Подсказка о переходе погасла сроком.
+fn told_out(h: &mut Harness) {
+    told(h);
+    h.wait(2000);
+}
+
 fn hinted(h: &mut Harness) {
     text(h);
     pointing(h);
@@ -446,6 +458,13 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         }),
         (Part::Vcs, At::Input | At::Under) => return Err("колонка авторов ввода не берёт"),
         (Part::Diag, At::Handle) => (text, fixing),
+        (Part::Nav, At::Handle) => (text, told),
+        (Part::Nav, At::Changed) => (nothing, opening),
+        (Part::Nav, At::Input | At::Under) => {
+            return Err("подсказка о переходе указателя не берёт");
+        }
+        (Part::Nav, At::Deadline) => (text, told_out),
+        (Part::Nav, At::View | At::Paint) => (text, told),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),

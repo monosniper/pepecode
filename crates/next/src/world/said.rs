@@ -19,7 +19,8 @@ use lsp_types::{
 };
 use pepe_core::Snapshot;
 use pepe_lib::{
-    lang::{diag::Problem, semantic_tokens::Token, syntax::Class},
+    diag::Problem,
+    lang::{semantic_tokens::Token, syntax::Class},
     lsp::{
         self, Progress,
         abilities::{ServerCapabilities, legend, offers_hierarchy},

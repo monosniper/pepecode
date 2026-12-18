@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
-use pepe_lib::lang::diag::fixes::{Fix, fixes, text_edits};
+use pepe_lib::diag::fixes::{Fix, fixes, text_edits};
 
 use crate::app::{Fx, ask::Ticket};
 use crate::chrome::popup::msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign};
@@ -196,7 +196,7 @@ mod tests {
     use crate::lang::diag::msg::DiagMsg;
     use crate::lsp::language_servers::PendingRequest;
     use crate::lsp::language_servers::tests;
-    use pepe_lib::lang::diag::Problem;
+    use pepe_lib::diag::Problem;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {
@@ -222,7 +222,7 @@ mod tests {
             end: at(87),
             error: false,
             message: "m".into(),
-            code: Some(pepe_lib::lang::diag::Code::Text("c".into())),
+            code: Some(pepe_lib::diag::Code::Text("c".into())),
         };
         let other = Problem {
             start: at(30),

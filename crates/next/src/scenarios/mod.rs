@@ -15,6 +15,7 @@ pub mod harness;
 mod history;
 mod hover;
 mod keys_today;
+mod nav;
 mod need;
 mod panics;
 mod places;

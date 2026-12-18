@@ -2,7 +2,7 @@
 //! подсказка замечания под указателем, отметки у полосы, очередь проверок, Alt+Enter.
 
 use pepe_core::Cursor;
-use pepe_lib::{config::settings::Check, lang::diag::Problem, lsp};
+use pepe_lib::{config::settings::Check, diag::Problem, lsp};
 use pepe_ui::draw::{Item, TextDecorations};
 use serde_json::{Value, json};
 

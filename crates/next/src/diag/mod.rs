@@ -13,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::lang::diag::{Problem, fixes::Fix};
+use pepe_lib::diag::{Problem, fixes::Fix};
 use pepe_ui::draw::TextDecorations;
 
 use crate::{

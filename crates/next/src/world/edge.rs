@@ -12,9 +12,9 @@ use std::{
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
 use pepe_lib::{
+    diag::checks,
     files::{Bin, SystemBin, disk::save, file_ops},
     infra::{clipboard::Link, process},
-    lang::diag::checks,
     lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
     search::files::listed,

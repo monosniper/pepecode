@@ -1,0 +1,494 @@
+//! Переходы: определение, реализации, использования со списком мест; ссылка под указателем с
+//! Ctrl; пространство имён PHP в дереве; иерархия типов и знаки у методов; подсказка о переходе.
+
+mod marks;
+pub mod msg;
+mod places;
+
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::Cursor;
+use pepe_lib::{
+    keymap::Gesture,
+    lang::syntax::Language,
+    lsp::Places,
+    nav::{NOTHING, TOLD, hierarchy::Hierarchy, links::link_at, namespace_at, namespace_dir},
+};
+use pepe_ui::{
+    draw::{Chip, Display, Face, Look},
+    text::Phrase,
+};
+
+use crate::{
+    disk::msg::DiskEvent,
+    exec::{
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
+        Tracked, View, feeds,
+        input::Under,
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Hot, Place, PlaceId, PlaceView, Point,
+            Project, Rect, Window,
+        },
+        work::{Answer, Lane, Query, Slot},
+    },
+    files::msg::FilesMsg,
+    panes::view::Shown,
+    servers::{
+        Servers,
+        msg::{Kind, Question, Told},
+    },
+    status::msg::StatusMsg,
+    texts::{
+        msg::TextsEvent,
+        view::{Beneath, Caret, Decor, Text, Viewport, beneath},
+    },
+    world::Found,
+};
+use marks::Signs;
+use msg::{NavMsg, Word};
+use places::List;
+
+/// Место вопроса о слове под указателем с Ctrl.
+const TARGET: Slot = Slot::new("ctrl word");
+
+const TIP: AreaRef = AreaRef {
+    part: Part::Nav,
+    area: AreaId::Tip,
+};
+
+const TIP_DEADLINE: &str = "подсказка о переходе";
+
+/// Подсказка о переходе у курсора: текст, место, срок и первое место указателя после появления.
+struct Hint {
+    text: String,
+    path: PathBuf,
+    at: (usize, usize),
+    until: Instant,
+    from: Option<(PathBuf, (usize, usize))>,
+}
+
+/// Ссылка под указателем с Ctrl: текст, слово и адрес, если это ссылка в тексте.
+#[derive(Clone, Debug, PartialEq)]
+struct Link {
+    path: PathBuf,
+    word: (usize, usize, usize),
+    url: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Nav {
+    decor: Tracked<Signs>,
+    tip: Tracked<Hint>,
+    hierarchy: Hierarchy,
+    /// Корень проекта, к которому относится иерархия.
+    root: Option<PathBuf>,
+    /// Место текста под указателем.
+    pointed: Option<(PathBuf, (usize, usize))>,
+    /// Верх и сдвиг вбок текста под указателем, когда он встал на это место.
+    scrolled: (f64, f64),
+    /// Слово под указателем с Ctrl, о котором спросили: текст, ревизия, строка и начало.
+    hovering: Option<(PathBuf, u64, usize, usize)>,
+    link: Option<Link>,
+    /// Номер последнего вопроса о местах и пришёл ли на него ответ.
+    placing: Option<(u64, bool)>,
+    serial: u64,
+    list: Option<List>,
+    list_id: u64,
+    /// Файлы, о цветах которых спросили для списка.
+    tints: Vec<PathBuf>,
+    /// Скрытые виды мест использования битами: помнятся до закрытия редактора.
+    hidden: u8,
+    /// Ревизия строения открытого текста, из которого взяты его типы.
+    outlined: std::collections::BTreeMap<PathBuf, u64>,
+    /// Номер вопроса о шаге иерархии: его место.
+    typing: u64,
+}
+
+feeds! { Nav {
+    decor: Signs[path: PathBuf] => { Decor((Part::Nav, path)) }
+    tip: Hint[id: ()] => {
+        Area(TIP),
+        Place(PlaceId { area: TIP, by: TIP }),
+    }
+} }
+
+impl View<Area> for Hint {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView::plain(AreaKind::Tip)
+    }
+}
+
+impl View<Place> for Hint {
+    /// Под курсором, пока он виден: место нижнего края его строки.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let Some(Beneath::Seen(at, _)) = beneath(&self.path, self.at, seen) else {
+            return PlaceView::default();
+        };
+        let line = seen.look().line() as f64;
+
+        Rect::new(at.x, at.y - line, 1.0, line).into()
+    }
+}
+
+impl Nav {
+    /// Текст активной панели.
+    fn shown(cx: &Cx<Self>) -> Option<PathBuf> {
+        cx.see::<Shown>(&())?.active().cloned()
+    }
+
+    fn cursor(path: &PathBuf, cx: &Cx<Self>) -> Option<Cursor> {
+        Some(cx.see::<Caret>(path)?.cursor)
+    }
+
+    /// Подсказка о переходе `text` у курсора показанного текста.
+    fn tip(&mut self, text: String, cx: &mut Cx<Self>) {
+        let Some(path) = Self::shown(cx) else {
+            return;
+        };
+        let Some(at) = Self::cursor(&path, cx) else {
+            return;
+        };
+        let told = Hint {
+            text,
+            path,
+            at: (at.line, at.column),
+            until: cx.now + TOLD,
+            from: None,
+        };
+        self.tip.insert((), told, cx);
+    }
+
+    /// Ctrl+B (C10 шаг 1): ссылка под курсором - браузеру, часть пространства имён PHP - каталогом
+    /// в дереве, иначе - переход к определению.
+    fn follow_link(&mut self, cx: &mut Cx<Self>) {
+        let Some(path) = Self::shown(cx) else {
+            return;
+        };
+        let (Some(text), Some(cursor)) = (cx.see::<Text>(&path), Self::cursor(&path, cx)) else {
+            return;
+        };
+        if let Some((_, address)) = link_at(&text.snapshot, cursor) {
+            cx.to(StatusMsg::Show(Phrase::Opening(&address).to_string()));
+            let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
+            return cx.query(browse, NavMsg::Browsed);
+        }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "пространство имён PHP - по имени файла и при выключенном языке, как main"
+        )]
+        let php = Language::of(&path) == Some(Language::Php);
+        let line = text.snapshot.line(cursor.line);
+        let Some(namespace) = php.then(|| namespace_at(&line, cursor.column)).flatten() else {
+            return self.define(Places::Definition, None, cx);
+        };
+        let root = places::root(cx);
+        let find = Query::new(Lane::Reads, move |world| {
+            let read = |file: &Path| {
+                let (buffer, _) = world.read(file, None).ok()?;
+                let text = buffer.snapshot();
+                let lines: Vec<String> = (0..text.line_count()).map(|at| text.line(at)).collect();
+
+                Some(lines.join("\n"))
+            };
+            let is_dir = |dir: &Path| world.list(dir).is_ok();
+
+            namespace_dir((&root, &path, &namespace), read, is_dir)
+        });
+        cx.query(find.at(Slot::new("namespace")), NavMsg::Namespace);
+    }
+
+    /// Указатель над текстом или Ctrl сменился (C11 шаги 6, 10): ссылка в тексте под указателем
+    /// с Ctrl подчёркивается, иначе о слове спрашивается сервер - есть определение, слово станет
+    /// ссылкой; без Ctrl ссылки нет.
+    fn point(&mut self, cx: &mut Cx<Self>) {
+        let free = cx.see::<Hot>(&()).is_none_or(|hot| hot.held.is_none());
+        let held = free && cx.seen().held(Gesture::Jump.mods());
+        let shown = Self::shown(cx);
+        let pointed =
+            (self.pointed.clone()).filter(|(path, _)| held && Some(path) == shown.as_ref());
+        let text = pointed.as_ref().and_then(|(path, _)| cx.see::<Text>(path));
+        let url = pointed
+            .as_ref()
+            .zip(text)
+            .and_then(|((path, (line, column)), text)| {
+                let cursor = Cursor {
+                    line: *line,
+                    column: *column,
+                };
+                let ((start, end), address) = link_at(&text.snapshot, cursor)?;
+
+                Some(Link {
+                    path: path.clone(),
+                    word: (*line, start, end),
+                    url: Some(address),
+                })
+            });
+        if url.is_some() {
+            self.hovering = None;
+            return self.light(url, cx);
+        }
+        if self.link.as_ref().is_some_and(|link| link.url.is_some()) {
+            self.light(None, cx);
+        }
+        let word = pointed
+            .zip(text)
+            .and_then(|((path, (line, column)), text)| {
+                let (start, end) = text.snapshot.word_at(line, column)?;
+                let revision = text.revision();
+                let asks = text.supported && text.parsed_as().is_some();
+
+                Some((
+                    Word {
+                        path,
+                        revision,
+                        line,
+                        start,
+                        end,
+                    },
+                    asks,
+                ))
+            });
+        let key = (word.as_ref()).map(|(it, _)| (it.path.clone(), it.revision, it.line, it.start));
+        if key == self.hovering {
+            return;
+        }
+        self.hovering = key;
+        self.light(None, cx);
+        cx.cancel(TARGET);
+        let Some((word, true)) = word else {
+            return;
+        };
+        let question = Question {
+            path: word.path.clone(),
+            revision: word.revision,
+            kind: Kind::Target(Cursor {
+                line: word.line,
+                column: word.start,
+            }),
+        };
+        cx.ask::<Servers>(question, TARGET, move |reply| {
+            NavMsg::Target(word.clone(), reply)
+        });
+    }
+
+    /// Ответ о слове под указателем с Ctrl (C11 шаг 7): слово - ссылка, если определение есть,
+    /// текст тот же и указатель с него не ушёл.
+    fn target(&mut self, word: Word, reply: Reply<Told>, cx: &mut Cx<Self>) {
+        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
+            return;
+        };
+        let found = matches!(&*said.found, Found::Places(places) if !places.is_empty());
+        let same = cx.see::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
+        let asked = (word.path.clone(), word.revision, word.line, word.start);
+        let pointed = self.hovering == Some(asked);
+        let link = (found && same && pointed).then_some(Link {
+            word: (word.line, word.start, word.end),
+            path: word.path,
+            url: None,
+        });
+        self.light(link, cx);
+    }
+
+    /// Ссылка под указателем - `link`.
+    fn light(&mut self, link: Option<Link>, cx: &mut Cx<Self>) {
+        if self.link == link {
+            return;
+        }
+        if let Some(old) = self.link.take()
+            && let Some(signs) = self.decor.get_mut(&old.path, cx)
+        {
+            signs.decor.link = None;
+        }
+        if let Some(new) = &link {
+            match self.decor.get_mut(&new.path, cx) {
+                Some(signs) => signs.decor.link = Some(new.word),
+                None => {
+                    let mut signs = Signs::default();
+                    signs.decor.link = Some(new.word);
+                    self.decor.insert(new.path.clone(), signs, cx);
+                }
+            }
+        }
+        self.link = link;
+    }
+
+    /// Указатель сдвинулся над текстом: ссылка заново, подсказка о переходе гаснет, если он ушёл
+    /// с первого своего места после её появления.
+    fn pointed(&mut self, at: Option<&(PathBuf, (usize, usize))>, cx: &mut Cx<Self>) {
+        self.pointed = at.cloned();
+        if let Some((path, _)) = at {
+            self.scrolled = Self::scroll(path, cx);
+        }
+        let moved = self.tip.get(&()).map(|told| match &told.from {
+            None => false,
+            Some(from) => Some(from) != at,
+        });
+        match moved {
+            Some(true) => _ = self.tip.remove(&(), cx),
+            Some(false) => {
+                if let Some(told) = self.tip.get_mut(&(), cx) {
+                    told.from = at.cloned();
+                }
+            }
+            None => {}
+        }
+        self.point(cx);
+    }
+
+    /// Верх и сдвиг вбок текста `path`.
+    fn scroll(path: &PathBuf, cx: &Cx<Self>) -> (f64, f64) {
+        cx.see::<Viewport>(path)
+            .map_or((0.0, 0.0), |it| (it.top, it.left))
+    }
+
+    /// Проект сменился: иерархия прежнего забыта.
+    fn rooted(&mut self, cx: &mut Cx<Self>) {
+        let root = cx.see::<Project>(&()).cloned();
+        if self.root != root {
+            self.hierarchy = Hierarchy::default();
+            self.root = root;
+        }
+    }
+}
+
+impl Component for Nav {
+    const PART: Part = Part::Nav;
+    const WATCHES: &'static [Family] = &[
+        Family::Text,
+        Family::Viewport,
+        Family::Outline,
+        Family::Served,
+        Family::Held,
+        Family::Project,
+    ];
+    type Msg = NavMsg;
+    type Event = crate::exec::Never;
+
+    fn handle(&mut self, msg: NavMsg, cx: &mut Cx<Self>) {
+        match msg {
+            NavMsg::Follow => self.follow_link(cx),
+            NavMsg::Define(method) => self.define(method, None, cx),
+            NavMsg::Sign { path, line } => self.sign(&path, line, cx),
+            NavMsg::Placed(asked, reply) => self.placed(asked, reply, cx),
+            NavMsg::Target(word, reply) => self.target(word, reply, cx),
+            NavMsg::Typed(step, reply) => self.typed(step, reply, cx),
+            NavMsg::Picked(id, reply) => self.picked(id, reply, cx),
+            NavMsg::Lines(id, answer) => self.lines(id, answer, cx),
+            NavMsg::Tinted { id, path, reply } => self.tinted((id, path), reply, cx),
+            NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.to(FilesMsg::Show(dir)),
+            NavMsg::Namespace(Answer::Fresh(None)) => self.tip(NOTHING.into(), cx),
+            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.to(StatusMsg::Fail(error)),
+            NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
+        }
+    }
+
+    /// Клавиша, кнопка и колесо гасят подсказку о переходе.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Texts(TextsEvent::Pointed(at)) => self.pointed(at.as_ref(), cx),
+            Event::Exec(ExecEvent::Acted(_)) => _ = self.tip.remove(&(), cx),
+            Event::Disk(DiskEvent::Changed { paths, all, .. }) => {
+                self.disk_changed(paths, *all, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// Правка двигает знаки и гасит ссылку; содержимое, уехавшее под указателем, гасит ссылку;
+    /// новое строение - знаки заново; сервер прочёл проект - иерархия спрашивается.
+    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        self.rooted(cx);
+        match key {
+            KeyRef::Text(path) => {
+                self.follow(path, cx);
+                // Слово под указателем могло смениться.
+                if self.pointed.as_ref().is_some_and(|(at, _)| at == path) {
+                    self.point(cx);
+                }
+            }
+            KeyRef::Viewport(path) => {
+                if self.pointed.as_ref().is_some_and(|(at, _)| at == path)
+                    && Self::scroll(path, cx) != self.scrolled
+                {
+                    self.pointed = None;
+                    self.point(cx);
+                }
+            }
+            KeyRef::Outline(path) => self.outlined(path, cx),
+            KeyRef::Served(_) => self.resolve_all(cx),
+            KeyRef::Held(()) => self.point(cx),
+            _ => {}
+        }
+    }
+
+    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Option<Under> {
+        None
+    }
+
+    fn paint(
+        &self,
+        _: &AreaId,
+        rect: Rect,
+        _: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
+        let (Some(told), Some(window)) = (self.tip.get(&()), seen.see::<Window>(&())) else {
+            return;
+        };
+        let chip = Chip {
+            face: Face::Caption,
+            text: &told.text,
+            hint: "",
+        };
+        let window = Rect::new(0.0, 0.0, window.width, window.height);
+        chip.below(out, look, seen.fonts(), rect.area(), window.area());
+    }
+
+    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
+        let told = self.tip.get(&())?;
+
+        Some(Due {
+            at: told.until,
+            frames: Frames::No,
+            why: TIP_DEADLINE,
+        })
+    }
+
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        if self.tip.get(&()).is_some_and(|told| told.until <= cx.now) {
+            self.tip.remove(&(), cx);
+        }
+    }
+
+    /// Подсказка, ссылка, вопросы и список забыты (шаги иерархии без ответа спросят снова);
+    /// иерархия и знаки остаются.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        *self = Nav {
+            decor: std::mem::take(&mut self.decor),
+            hierarchy: std::mem::take(&mut self.hierarchy),
+            outlined: std::mem::take(&mut self.outlined),
+            root: self.root.take(),
+            serial: self.serial,
+            list_id: self.list_id,
+            hidden: self.hidden,
+            typing: self.typing,
+            ..Nav::default()
+        };
+        self.hierarchy.forget_unanswered();
+        for path in self.decor.ids() {
+            if self
+                .decor
+                .get(&path)
+                .is_some_and(|signs| signs.decor.link.is_some())
+                && let Some(signs) = self.decor.get_mut(&path, cx)
+            {
+                signs.decor.link = None;
+            }
+        }
+    }
+}

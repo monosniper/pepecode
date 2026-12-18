@@ -7,7 +7,7 @@ use lsp_types::{
 };
 use pepe_core::Cursor;
 
-use crate::lang::diag::{Code, PROBLEMS, Problem};
+use crate::diag::{Code, PROBLEMS, Problem};
 
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".
 const FAR: usize = 1 << 24;

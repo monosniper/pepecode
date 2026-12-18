@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::DocumentSymbolResponse;
 use pepe_core::Cursor;
-use pepe_lib::{lang::diag::Problem, lsp::Program};
+use pepe_lib::{diag::Problem, lsp::Program};
 
 use crate::exec::{Key, One};
 

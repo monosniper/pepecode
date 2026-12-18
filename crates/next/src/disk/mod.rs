@@ -13,7 +13,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_lib::{files::disk::save::is_temporary, infra::guard::NOTICE, lang::diag::COPY};
+use pepe_lib::{diag::COPY, files::disk::save::is_temporary, infra::guard::NOTICE};
 use pepe_ui::text::{Phrase, Text as Label, t};
 
 use crate::{

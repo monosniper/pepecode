@@ -3,101 +3,36 @@
 //! `typeHierarchy/supertypes`, `typeHierarchy/subtypes`). Сервер без `typeHierarchyProvider`
 //! не спрашивается: знаков нет.
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
-use lsp_types::{
-    SymbolKind, TypeHierarchyItem,
-    request::{
-        DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
-    },
+use lsp_types::request::{
+    DocumentSymbolRequest, TypeHierarchyPrepare, TypeHierarchySubtypes, TypeHierarchySupertypes,
 };
 use pepe_core::Cursor;
 use serde_json::Value;
 
 use crate::app::Fx;
-use crate::lang::nav::msg::Type;
 use crate::lsp::{
     language_servers::Servers,
     msg::{Kind, Question, ServersMsg},
 };
 use pepe_lib::lsp;
-
-/// Глубже стольких звеньев иерархия не проходится: защита от петли.
-pub(crate) const DEPTH: usize = 32;
-
-/// Тип в ответе сервера: файл и место имени (строка и позиция в единицах UTF-16).
-pub(crate) type TypeKey = (PathBuf, Cursor);
-
-/// Вопрос серверу об иерархии типов.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Step {
-    /// Типы файла с методами.
-    Outline(PathBuf),
-    /// Элемент иерархии класса вкладки по месту его имени.
-    Prepare(PathBuf, Cursor),
-    /// Родители типа.
-    Supers(TypeKey),
-    /// Прямые наследники типа.
-    Subs(TypeKey),
-}
-
-/// Добавляет вопрос `step` в `steps`, если его там нет.
-pub(crate) fn want(steps: &mut Vec<Step>, step: Step) {
-    if !steps.contains(&step) {
-        steps.push(step);
-    }
-}
-
-/// Что известно об иерархии типов; `None` - вопрос задан, ответа ещё нет.
-#[derive(Debug, Default)]
-pub(crate) struct Hierarchy {
-    /// Типы файлов: у вкладок - из ответа о структуре для хлебных крошек, у остальных - свой
-    /// вопрос.
-    pub(crate) files: HashMap<PathBuf, Option<Vec<Type>>>,
-    /// Элементы сервера: классов вкладок - по месту имени из структуры, родителей и
-    /// наследников - из ответов о них.
-    pub(crate) items: BTreeMap<TypeKey, Option<TypeHierarchyItem>>,
-    pub(crate) supers: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
-    pub(crate) subs: BTreeMap<TypeKey, Option<Vec<TypeKey>>>,
-}
+pub(crate) use pepe_lib::nav::hierarchy::{Hierarchy, Step};
+use pepe_lib::nav::hierarchy::{Said, Type};
 
 impl crate::lang::nav::Nav {
     /// Ответ `result` сервера на вопрос `step` об иерархии (C14 шаг 5); ошибка - пустой ответ.
     pub(in crate::lang::nav) fn hierarchy_answered(&mut self, step: Step, result: Value) {
-        let known = &mut self.defs.hierarchy;
-        match step {
-            Step::Outline(file) => {
+        let said = match &step {
+            Step::Outline(_) => {
                 let answer = lsp::parse::<DocumentSymbolRequest>(result).flatten();
-                known.files.insert(file, Some(Type::all(answer.as_ref())));
+                Said::Outline(Type::all(answer.as_ref()))
             }
-            Step::Prepare(file, at) => {
-                let answer = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
-                let key = (file, at);
-                match answer.and_then(|items| items.into_iter().next()) {
-                    Some(item) => {
-                        known.items.insert(key, Some(item));
-                    }
-                    // Для сервера здесь не тип: ни родителей, ни наследников.
-                    None => {
-                        known.supers.insert(key.clone(), Some(Vec::new()));
-                        known.subs.insert(key, Some(Vec::new()));
-                    }
-                }
-            }
-            Step::Supers(key) => {
-                let answer = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
-                let linked = known.remember(answer);
-                known.supers.insert(key, Some(linked));
-            }
-            Step::Subs(key) => {
-                let answer = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
-                let linked = known.remember(answer);
-                known.subs.insert(key, Some(linked));
-            }
-        }
+            Step::Prepare(..) => Said::Items(lsp::parse::<TypeHierarchyPrepare>(result).flatten()),
+            Step::Supers(_) => Said::Items(lsp::parse::<TypeHierarchySupertypes>(result).flatten()),
+            Step::Subs(_) => Said::Items(lsp::parse::<TypeHierarchySubtypes>(result).flatten()),
+        };
+        self.defs.hierarchy.answered(step, said);
     }
 
     /// Структура текста `revision` файла `file` от сервера (C14 шаг 1): копии нет или она
@@ -163,133 +98,6 @@ impl crate::lang::nav::Nav {
     }
 }
 
-impl Hierarchy {
-    /// Наследники (`down`) или родители типа `key`; не известны - в `steps` встаёт вопрос.
-    pub(super) fn linked(&self, key: &TypeKey, down: bool, steps: &mut Vec<Step>) -> &[TypeKey] {
-        let links = match down {
-            true => &self.subs,
-            false => &self.supers,
-        };
-        if let Some(known) = links.get(key) {
-            return known.as_deref().unwrap_or_default();
-        }
-        match self.items.get(key) {
-            None => want(steps, Step::Prepare(key.0.clone(), key.1)),
-            Some(None) => {}
-            Some(Some(_)) if down => want(steps, Step::Subs(key.clone())),
-            Some(Some(_)) => want(steps, Step::Supers(key.clone())),
-        }
-
-        &[]
-    }
-
-    /// Тип `key` в структуре его файла: самый внутренний тип, в котором лежит место имени.
-    /// Структура не известна - в `steps` встаёт вопрос.
-    pub(super) fn type_of(&self, key: &TypeKey, steps: &mut Vec<Step>) -> Option<&Type> {
-        let Some(types) = self.files.get(&key.0) else {
-            want(steps, Step::Outline(key.0.clone()));
-            return None;
-        };
-
-        (types.as_ref()?.iter().rev())
-            .find(|known| known.range.0 <= key.1 && key.1 <= known.range.1)
-    }
-
-    /// Тип `key` - интерфейс.
-    pub(super) fn interface(&self, key: &TypeKey) -> bool {
-        matches!(self.items.get(key), Some(Some(item)) if item.kind == SymbolKind::INTERFACE)
-    }
-
-    /// Запоминает элементы `items` из ответа сервера и возвращает их ключи.
-    fn remember(&mut self, items: Option<Vec<TypeHierarchyItem>>) -> Vec<TypeKey> {
-        let keys = items.into_iter().flatten().filter_map(|item| {
-            let key = (
-                lsp::path(item.uri.as_str())?,
-                lsp::point(item.selection_range.start),
-            );
-            self.items.insert(key.clone(), Some(item));
-
-            Some(key)
-        });
-
-        keys.collect()
-    }
-
-    /// Вопросы `steps` отмечены заданными; у вопросов о родителях и наследниках - элемент
-    /// иерархии типа, без известного элемента вопрос пропускается.
-    pub(super) fn asked(&mut self, steps: Vec<Step>) -> Vec<(Step, Option<TypeHierarchyItem>)> {
-        let mut asks = Vec::new();
-        for step in steps {
-            let item = match &step {
-                Step::Outline(file) => {
-                    self.files.insert(file.clone(), None);
-                    None
-                }
-                Step::Prepare(file, at) => {
-                    self.items.insert((file.clone(), *at), None);
-                    None
-                }
-                Step::Supers(key) | Step::Subs(key) => {
-                    let Some(Some(item)) = self.items.get(key).cloned() else {
-                        continue;
-                    };
-                    match step {
-                        Step::Supers(_) => self.supers.insert(key.clone(), None),
-                        _ => self.subs.insert(key.clone(), None),
-                    };
-                    Some(item)
-                }
-            };
-            asks.push((step, item));
-        }
-
-        asks
-    }
-
-    /// Вопрос `step` без ответа забыт: его зададут снова.
-    pub(in crate::lang::nav) fn unask(&mut self, step: &Step) {
-        match step {
-            Step::Outline(file) => {
-                if matches!(self.files.get(file), Some(None)) {
-                    self.files.remove(file);
-                }
-            }
-            Step::Prepare(file, at) => {
-                let key = (file.clone(), *at);
-                if matches!(self.items.get(&key), Some(None)) {
-                    self.items.remove(&key);
-                }
-            }
-            Step::Supers(key) => {
-                if matches!(self.supers.get(key), Some(None)) {
-                    self.supers.remove(key);
-                }
-            }
-            Step::Subs(key) => {
-                if matches!(self.subs.get(key), Some(None)) {
-                    self.subs.remove(key);
-                }
-            }
-        }
-    }
-
-    /// Вопросы без ответа забываются: их зададут снова.
-    pub(crate) fn forget_unanswered(&mut self) {
-        self.files.retain(|_, known| known.is_some());
-        self.items.retain(|_, known| known.is_some());
-        self.supers.retain(|_, known| known.is_some());
-        self.subs.retain(|_, known| known.is_some());
-    }
-
-    /// Всё известное о типах файла `file` забывается.
-    pub(crate) fn forget_file(&mut self, file: &Path) {
-        self.files.remove(file);
-        self.items.retain(|(known, _), _| known != file);
-        self.supers.retain(|(known, _), _| known != file);
-        self.subs.retain(|(known, _), _| known != file);
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -298,6 +106,7 @@ pub(crate) mod tests {
     use crate::lang::nav::msg::NavMsg;
     use crate::lsp::language_servers::PendingRequest;
     use crate::lsp::language_servers::tests::{servers, serving};
+    use pepe_lib::nav::hierarchy::TypeKey;
     use serde_json::json;
 
     fn nav(app: &App) -> &crate::lang::nav::Nav {

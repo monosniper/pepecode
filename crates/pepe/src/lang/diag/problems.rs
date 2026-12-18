@@ -10,10 +10,10 @@ use std::{
 use pepe_core::Cursor;
 
 use crate::lang::syntax::follow::moved;
-use pepe_lib::lang::diag::Problem;
-pub(super) use pepe_lib::lang::diag::marks::chars;
-pub(crate) use pepe_lib::lang::diag::marks::{ProblemLines, Underlines};
-use pepe_lib::lang::diag::marks::{covers, flagged, has_error, starts, underlines};
+use pepe_lib::diag::Problem;
+pub(super) use pepe_lib::diag::marks::chars;
+pub(crate) use pepe_lib::diag::marks::{ProblemLines, Underlines};
+use pepe_lib::diag::marks::{covers, flagged, has_error, starts, underlines};
 
 impl crate::lang::diag::Diag {
     /// Сводит замечания файлов `files` по копиям текстов; список файлов с замечаниями

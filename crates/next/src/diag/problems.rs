@@ -3,7 +3,7 @@
 use std::{collections::HashMap, path::PathBuf};
 
 use pepe_core::{Cursor, Snapshot};
-use pepe_lib::lang::diag::{
+use pepe_lib::diag::{
     Problem,
     marks::{ProblemLines, Underlines, chars, covers, starts, underlines},
 };

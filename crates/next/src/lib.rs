@@ -16,6 +16,7 @@ pub mod hints;
 pub mod history;
 pub mod layout;
 mod list;
+pub mod nav;
 pub mod need;
 pub mod panes;
 pub mod parse;

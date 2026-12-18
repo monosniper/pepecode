@@ -3,7 +3,7 @@ use std::{ffi::OsString, ops::Range, path::PathBuf, sync::Arc};
 use lsp_types::{CodeAction, TypeHierarchyItem};
 use pepe_core::Cursor;
 use pepe_lib::{
-    lang::diag::Problem,
+    diag::Problem,
     lsp::{Call, Places, Program},
 };
 

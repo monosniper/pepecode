@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use pepe_core::Cursor;
-use pepe_lib::lang::diag::{CheckResults, Problem};
+use pepe_lib::diag::{CheckResults, Problem};
 
 use crate::app::ask::{Message, Ticket};
 

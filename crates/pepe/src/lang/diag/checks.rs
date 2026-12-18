@@ -1,4 +1,4 @@
-//! Свои проверки кода из настроек (`pepe_lib::lang::diag::checks`). Показанный файл проверяется по ходу набора (копия несохранённого
+//! Свои проверки кода из настроек (`pepe_lib::diag::checks`). Показанный файл проверяется по ходу набора (копия несохранённого
 //! текста), остальные - изменённые в git или весь проект - в фоне: очередь заданий, одно
 //! задание за раз; накопившиеся за прогон прошлого сливаются.
 
@@ -11,7 +11,7 @@ use std::{
 use crate::app::{Cx, Fx};
 use crate::lang::diag::{Diag, msg::DiagMsg};
 use pepe_lib::config::settings::Check;
-use pepe_lib::lang::diag::{
+use pepe_lib::diag::{
     CheckResults, Problem,
     checks::{EDIT_PAUSE, Job, Target, coalesce, fits, inspect_job},
 };

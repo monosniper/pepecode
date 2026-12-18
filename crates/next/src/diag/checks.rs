@@ -8,7 +8,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::lang::diag::{
+use pepe_lib::diag::{
     CheckResults, Problem,
     checks::{EDIT_PAUSE, coalesce, fits},
 };

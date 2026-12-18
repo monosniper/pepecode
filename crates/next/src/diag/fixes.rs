@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
 use pepe_lib::{
-    lang::diag::{
+    diag::{
         fixes::{Fix, fixes, text_edits},
         marks::chars,
     },

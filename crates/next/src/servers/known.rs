@@ -3,10 +3,12 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::Change;
-use pepe_lib::lang::{
+use pepe_lib::{
     diag::Problem,
-    semantic_tokens::Token,
-    syntax::follow::{moved_span, shift_token},
+    lang::{
+        semantic_tokens::Token,
+        syntax::follow::{moved_span, shift_token},
+    },
 };
 use pepe_ui::draw::TextDecorations;
 
