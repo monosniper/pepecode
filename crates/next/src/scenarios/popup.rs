@@ -732,6 +732,10 @@ fn press_past_a_question_does_not_reach_the_text() {
         assert!(h.visible(&area));
         let tab = h.tab("b.rs");
         h.press(tab, Button::Left);
-        assert!(h.visible(&area), "вкладка под вопросом не нажимается: {}", h.tabs());
+        assert!(
+            h.visible(&area),
+            "вкладка под вопросом не нажимается: {}",
+            h.tabs()
+        );
     });
 }

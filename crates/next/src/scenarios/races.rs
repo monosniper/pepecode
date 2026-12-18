@@ -319,12 +319,13 @@ fn question_asked_by_the_change_is_answered_about_the_changed_text() {
 }
 
 #[test]
-fn three_letters_go_to_the_server_at_once_after_the_pause() {
+fn three_signs_go_to_the_server_at_once_after_the_pause() {
     both(FILES, |h| {
         h.open("a.rs", false);
         h.notes();
-        for letter in ["x", "y", "z"] {
-            h.key(letter);
+        // Пробелы: дополнение не спрашивает сервер и не досылает правку.
+        for sign in [" ", " ", " "] {
+            h.key(sign);
             h.wait(100);
             h.work();
         }
@@ -364,7 +365,7 @@ fn question_about_the_file_waits_for_the_pause() {
         h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
         let former = h.outline("a.rs");
         h.notes();
-        h.key("x");
+        h.key(" ");
         h.settle();
         assert!(h.notes().is_empty());
         assert_eq!(answers(h), []);
