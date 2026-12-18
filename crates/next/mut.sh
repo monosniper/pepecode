@@ -17,6 +17,8 @@
 # MUT_DIR - копия (её target остаётся между прогонами), MUT_CARGO - чем звать cargo,
 # MUT_TESTS - фильтры тестов через пробел (незамеченные ими - прогнать всеми),
 # MUT_TIMEOUT - предел одного прогона тестов в секундах.
+# Сборка и тесты каждой поломки берут место cage.sh по отдельности: долгий список не держит место.
+# Сам mut.sh звать без cage.sh.
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
 import os, re, subprocess, sys
 
@@ -35,6 +37,7 @@ copy = os.environ.get('MUT_DIR', home + '/pepe-wt/.mut')
 cargo = os.environ.get('MUT_CARGO', 'cargo')
 filters = os.environ.get('MUT_TESTS', '').split()
 limit = int(os.environ.get('MUT_TIMEOUT', '180'))
+cage = [os.path.expanduser('~/claude-work/pepe-polish/cage.sh')]
 env = dict(os.environ, PEPE_DIR=copy, RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
 src = os.path.join(crate if check else os.path.join(copy, os.path.relpath(crate, root)), 'src')
 
@@ -84,15 +87,15 @@ def write(texts):
 
 def tests():
     """('ok' | 'red' | 'build', подробности)."""
-    build = subprocess.run([cargo, 'test', '-p', 'pepe-next', '--lib', '--no-run'], cwd=copy,
+    build = subprocess.run(cage + [cargo, 'test', '-p', 'pepe-next', '--lib', '--no-run'], cwd=copy,
                            env=env, capture_output=True, text=True)
     binary = re.search(r'Executable .*\((.*)\)', build.stderr)
     if build.returncode or not binary:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
-    try:
-        run = subprocess.run(['nice', '-n', '19', os.path.join(copy, binary[1]), *filters], cwd=copy,
-                             env=env, capture_output=True, text=True, timeout=limit)
-    except subprocess.TimeoutExpired:
+    run = subprocess.run(cage + ['timeout', '-k', '10', str(limit), 'nice', '-n', '19',
+                                 os.path.join(copy, binary[1]), *filters], cwd=copy,
+                         env=env, capture_output=True, text=True)
+    if run.returncode in (124, 137):
         return 'red', 'зависание'
     red = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
     if run.returncode == 0:
