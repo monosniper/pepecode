@@ -10,8 +10,8 @@ use pepe_ui::text::{Text as Label, t};
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
-        Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply, Tracked, View, feeds,
-        work::Slot,
+        AskId, Asker, Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply,
+        Service, Tracked, View, feeds, work::Slot,
     },
     popup::{
         Popup,
@@ -19,7 +19,7 @@ use crate::{
     },
     texts::{msg::TextsMsg, view::Text},
 };
-use msg::GuardMsg;
+use msg::{GuardMsg, Leave};
 use view::Quitting;
 
 /// Чего ждёт закрытие окна.
@@ -39,6 +39,16 @@ pub struct Guard {
     /// Вкладки, которые закроются после записи.
     closing: Waiting,
     asked: Option<Asked>,
+    /// Смена проекта ждёт ответа.
+    leaving: Option<Leaving>,
+    /// Вопрос о правках при смене проекта.
+    leave_asked: Option<Asked>,
+}
+
+/// Кто спросил о смене проекта и записи каких файлов она ждёт после "Сохранить".
+struct Leaving {
+    asker: Asker<Guard>,
+    waiting: Option<Waiting>,
 }
 
 feeds! { Guard {
@@ -51,6 +61,8 @@ impl View<Quitting> for Quit {
 
 /// Место вопроса о правках.
 const ASKED: Slot = Slot::new("unsaved");
+/// Место вопроса о правках при смене проекта.
+const LEAVE: Slot = Slot::new("leave");
 
 /// Варианты вопроса; надпись "Сохранить" - по отмеченным строкам.
 const DROP: usize = 0;
@@ -176,6 +188,42 @@ impl Guard {
         paths.into_iter().filter_map(known).collect()
     }
 
+    /// Сменить проект: правок нет - сразу, есть - с вопросом; прежний спросивший получает отказ.
+    fn leave(&mut self, asker: Asker<Guard>, cx: &mut Cx<Self>) {
+        self.left(false, cx);
+        let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
+        let dirty: Vec<PathBuf> = dirty.cloned().collect();
+        if dirty.is_empty() {
+            return cx.answer(asker, Reply::Answered(true));
+        }
+        let waiting = Self::waiting(dirty, cx);
+        let question = question(false, &waiting);
+        let rows = waiting.values().copied().collect();
+        self.leave_asked = Some(Asked { waiting, rows });
+        self.leaving = Some(Leaving {
+            asker,
+            waiting: None,
+        });
+        cx.ask::<Popup>(question, LEAVE, GuardMsg::LeaveAnswered);
+    }
+
+    /// Ответ о смене проекта; открытый вопрос о ней снят.
+    fn left(&mut self, go: bool, cx: &mut Cx<Self>) {
+        if self.leave_asked.take().is_some() {
+            cx.cancel(LEAVE);
+        }
+        if let Some(Leaving { asker, .. }) = self.leaving.take() {
+            cx.answer(asker, Reply::Answered(go));
+        }
+    }
+
+    /// Смена проекта ждала записи - отказ.
+    fn leave_failed(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving.as_ref().is_some_and(|it| it.waiting.is_some()) {
+            self.left(false, cx);
+        }
+    }
+
     /// Вкладки закроются, когда нынешнее в них записано.
     fn close_written(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
         self.closing.extend(Self::waiting(paths, cx));
@@ -192,6 +240,22 @@ impl Guard {
             if waiting.keys().all(|path| is_written(path, cx)) {
                 self.quitting.remove(&(), cx);
                 cx.exit();
+            }
+        }
+        if let Some(Leaving {
+            waiting: Some(waiting),
+            ..
+        }) = &mut self.leaving
+        {
+            *waiting = follow(std::mem::take(waiting), cx);
+            if waiting.keys().all(|path| is_written(path, cx)) {
+                self.left(true, cx);
+            }
+        }
+        if let Some(Asked { waiting: asked, .. }) = &mut self.leave_asked {
+            *asked = follow(std::mem::take(asked), cx);
+            if asked.keys().all(|path| !is_dirty(path, cx)) {
+                self.left(true, cx);
             }
         }
         self.closing = follow(std::mem::take(&mut self.closing), cx);
@@ -248,6 +312,33 @@ impl Component for Guard {
                     _ => {}
                 }
             }
+            GuardMsg::Leave(asker) => self.leave(asker, cx),
+            GuardMsg::LeaveAnswered(answer) => {
+                let Some(asked) = self.leave_asked.take() else {
+                    return;
+                };
+                match answer {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
+                        let (paths, _) = asked.split(&checks);
+                        if let Some(leaving) = &mut self.leaving {
+                            leaving.waiting = Some(Self::waiting(paths.clone(), cx));
+                        }
+                        cx.to(TextsMsg::Save { paths, over: false });
+                        self.settle(cx);
+                    }
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
+                    _ => self.left(false, cx),
+                }
+            }
+            GuardMsg::Withdrawn(id) => {
+                if self.leaving.as_ref().is_some_and(|it| it.asker.id() == id) {
+                    self.leaving = None;
+                    self.left(false, cx);
+                }
+            }
             GuardMsg::CloseAnswered(answer) => {
                 let Some(asked) = self.asked.take() else {
                     return;
@@ -278,13 +369,17 @@ impl Component for Guard {
     /// пишет, - и вкладок.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
+            Event::Exec(ExecEvent::Acted(_)) => {
+                self.quitting.remove(&(), cx);
+                self.leave_failed(cx);
+            }
             Event::Exec(ExecEvent::Failed(Part::Disk | Part::Texts))
             | Event::Disk(DiskEvent::Written {
                 failure: Some(_), ..
             }) => {
                 self.quitting.remove(&(), cx);
                 self.closing.clear();
+                self.leave_failed(cx);
             }
             Event::Disk(DiskEvent::Written { failure: None, .. }) => {
                 if let Some(Quit::Check) = self.quitting.get(&())
@@ -304,5 +399,19 @@ impl Component for Guard {
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Guard::default();
+    }
+}
+
+/// Смена проекта спрашивает `Guard`: несохранённое не теряется молча.
+impl Service for Guard {
+    type Question = Leave;
+    type Reply = bool;
+
+    fn asked(_: Leave, asker: Asker<Guard>) -> GuardMsg {
+        GuardMsg::Leave(asker)
+    }
+
+    fn withdrawn(id: AskId) -> GuardMsg {
+        GuardMsg::Withdrawn(id)
     }
 }

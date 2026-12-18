@@ -273,8 +273,9 @@
 
 # 1.57 действие не отменяет отложенное закрытие окна
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+Event::Exec(ExecEvent::Acted(_)) => {}
+ Event::Exec(ExecEvent::Acted(_)) => {
+-self.quitting.remove(&(), cx);
+ self.leave_failed(cx);
 
 # 1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
@@ -746,11 +747,10 @@
 
 # 3.46 действие снимает и закрытие вкладок
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+Event::Exec(ExecEvent::Acted(_)) => {
-+self.quitting.remove(&(), cx);
+ Event::Exec(ExecEvent::Acted(_)) => {
+ self.quitting.remove(&(), cx);
 +self.closing.clear();
-+}
+ self.leave_failed(cx);
 
 # 3.47 вопрос без правок стоит
 @ guard/mod.rs
@@ -868,6 +868,7 @@
 @ guard/mod.rs
 -*asked = follow(std::mem::take(asked), cx);
 +asked.retain(|path, _| revision(path, cx).is_some());
+ let same = |path, known: &u64| revision(path, cx) == Some(*known);
 
 # 4.03 чистый текст пишется
 @ texts/mod.rs
@@ -1092,7 +1093,7 @@
 # 6.05 запись не глядя, когда не узнать, что на диске
 = где не взять отметку, там не создать и файла: отказ тот же
 @ disk/mod.rs
--Some((_, Err(error))) => Err(error),
+-Some((_, Err(error))) => return Written::Failed(error.to_string()),
  Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
 
 # 6.06 потерянные события слежки забыты

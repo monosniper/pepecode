@@ -6,7 +6,10 @@ use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
 use pepe_ui::{draw::TextDecorations, text::Text as Label};
 
 use crate::{
-    disk::msg::DiskEvent,
+    disk::{
+        Disk,
+        msg::{DiskEvent, Settings},
+    },
     exec::{
         Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
         Tracked, View, feeds,
@@ -19,6 +22,7 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     files::view::{Listing, ListingView},
+    guard::{Guard, msg::Leave},
     need::{Need, msg as need},
     parse::{
         Parse,
@@ -119,6 +123,10 @@ pub struct NoteView {
     pub failures: Vec<String>,
     /// Команды текстам по порядку.
     pub did: Vec<Did>,
+    /// Ответы о записи настроек по порядку.
+    pub stored: Vec<Reply<Result<String, String>>>,
+    /// Ответы о смене проекта по порядку.
+    pub left: Vec<Reply<bool>>,
 }
 
 pub struct Note;
@@ -145,6 +153,12 @@ pub enum WitnessMsg {
     /// Спросить сервер сейчас.
     AskNow(Question),
     Answered(Reply<Told>),
+    /// Записать настройки.
+    Store(Settings),
+    Stored(Reply<Result<String, String>>),
+    /// Спросить о смене проекта.
+    Leave,
+    Left(Reply<bool>),
     /// Спросить о программах; место вопроса - имя.
     Need(&'static str, need::Question),
     Needed(Reply<need::Answer>),
@@ -564,6 +578,20 @@ impl Component for Witness {
             }
             WitnessMsg::Need(name, question) => {
                 cx.ask::<Need>(question, Slot::new(name), WitnessMsg::Needed);
+            }
+            WitnessMsg::Store(settings) => {
+                cx.ask::<Disk>(settings, Slot::new("settings"), WitnessMsg::Stored);
+            }
+            WitnessMsg::Stored(said) => {
+                if let Some(note) = self.note(cx) {
+                    note.stored.push(said);
+                }
+            }
+            WitnessMsg::Leave => cx.ask::<Guard>(Leave, Slot::new("leave"), WitnessMsg::Left),
+            WitnessMsg::Left(said) => {
+                if let Some(note) = self.note(cx) {
+                    note.left.push(said);
+                }
             }
             WitnessMsg::Needed(said) => {
                 if let Some(note) = self.note(cx) {

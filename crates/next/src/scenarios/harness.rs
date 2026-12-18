@@ -318,6 +318,15 @@ impl World for Fake {
         Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
+    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+        assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
+        if self.state().no_writes {
+            return Err("нет прав".into());
+        }
+
+        pepe_lib::files::disk::save::write_settings(file, values)
+    }
+
     fn rescue(&self, root: &Path, text: &Snapshot) {
         let dir = self.saved.join(root.file_name().unwrap());
         fs::create_dir_all(&dir).unwrap();

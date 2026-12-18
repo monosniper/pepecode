@@ -17,7 +17,10 @@ use pepe_ui::{
 };
 
 use crate::{
-    disk::{msg::DiskEvent, view::Writing},
+    disk::{
+        msg::{DiskEvent, DiskMsg},
+        view::Writing,
+    },
     exec::{
         Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
         View, feeds,
@@ -195,16 +198,28 @@ impl Component for Status {
         }
     }
 
-    /// Сообщение о внутренней ошибке открывает журнал.
+    /// Сообщение о внутренней ошибке открывает журнал, кодировка - своё меню под собой.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let Input::Pointer {
             button: Button::Left,
-            source: Source::Notice,
+            source,
             ..
         } = input
         else {
             return;
         };
+        if source == Source::Encoding {
+            let place = cx.seen().place(&STATUS).map(|(_, place)| place.rect);
+            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.seen()).corner(source));
+            if let Some(mut at) = corner {
+                at.y += cx.look().line() as f64;
+                cx.to(DiskMsg::Encoding { at });
+            }
+            return;
+        }
+        if source != Source::Notice {
+            return;
+        }
         if let Some(path) = self.journal.clone() {
             let how = How {
                 show: true,

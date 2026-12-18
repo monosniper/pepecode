@@ -200,8 +200,8 @@
 
 # r.9 нажатие отложенного закрытия окна не отменяет
 @ guard/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => _ = self.quitting.remove(&(), cx),
+-            Event::Exec(ExecEvent::Acted(_)) => {
++            Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => {
 
 # r.10 зажатые модификаторы от окна до исполнителя не доходят
 @ world/cycle.rs
