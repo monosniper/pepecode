@@ -12,6 +12,31 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("ro/b.rs", "beta\n")];
 
+/// То же без прав доступа: отказ записи подложного мира, он и под root.
+#[test]
+fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
+    both(&[("a.rs", "alpha\n"), ("нельзя.rs", "beta\n")], |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.open("нельзя.rs", false);
+        h.key("y");
+        h.quit();
+        h.key("Enter");
+        h.settle();
+        assert!(
+            !h.exec.closed(),
+            "окно закрыто с незаписанным: {:?}",
+            h.notice()
+        );
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.on_disk("нельзя.rs"), "beta\n");
+        assert_eq!(
+            (h.text("нельзя.rs"), h.dirty("нельзя.rs")),
+            ("ybeta\n".into(), true)
+        );
+    });
+}
+
 /// Окно закрывается с записью двух файлов, один не пишется: окно на месте, записанный на
 /// диске, незаписанный правлен.
 #[test]

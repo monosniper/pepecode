@@ -352,7 +352,9 @@ impl World for Fake {
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
-        if self.state().no_writes {
+        // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
+        let barred = snapshot.path().to_string_lossy().contains("нельзя");
+        if self.state().no_writes || barred {
             return Err(io::Error::other("нет прав"));
         }
         let file = fs::File::create(snapshot.path())?;
