@@ -8,7 +8,8 @@ use crate::{
         blend,
         lang::{
             doc::{
-                BOX_ARC, BlockLayout, GUIDE, GUIDE_SHARE, HEAD, INSET, LEFT, MARGIN, RENDERED, span,
+                ARC, BOX_ARC, BlockLayout, GUIDE, GUIDE_SHARE, HEAD, INSET, LEFT, MARGIN, RENDERED,
+                RIGHT, span,
             },
             info::{InfoColors, InfoStyle, Look as PieceLook, Piece, Setter},
         },
@@ -52,6 +53,7 @@ pub fn paint(
     (editor, block): (&Editor, &DocBlock),
     (area, top): (Area, i32),
     (gutter, shift): (f32, f32),
+    lit: bool,
 ) {
     let (theme, ui, line) = (&look.theme, look.scale.ui, look.line());
     let comment = theme.syntax[Class::Comment.index()];
@@ -74,6 +76,12 @@ pub fn paint(
         let left = indent - shift;
         let margin = look.scale.size(MARGIN);
         let (filled, tall) = (top + margin as i32, height.saturating_sub(2 * margin));
+        // Блок под указателем - на подложке, как у `Painter`.
+        if lit {
+            let (arc, right) = (ARC * ui, left + room + (LEFT + RIGHT) * ui);
+            out.fill((left, right - arc), filled, tall, theme.hover);
+            out.round((right - 2.0 * arc, right), (filled, tall), arc, theme.hover);
+        }
         let guide = blend(theme.background, comment, GUIDE_SHARE);
         out.fill((left, left + GUIDE * ui), filled, tall, guide);
         let spare = (height as f32 - laid.height(ui)).max(0.0) / 2.0;

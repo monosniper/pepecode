@@ -71,6 +71,12 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
+        "подсказка-у-слова",
+        Job("подсказка"),
+        "П16",
+        "навсегда: строки подсказки раскладываются в ответе - ответ из памяти виден сразу, у main это поток",
+    ),
+    (
         "текст-меню",
         What::Place([412, 109, 530, 168]),
         "П18",
@@ -84,7 +90,7 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     ),
     (
         "замечания",
-        What::Place([360, 114, 668, 179]),
+        What::Place([360, 105, 668, 179]),
         "П15",
         "окошко замечания то же, но у main на 3 точки левее и 6 ниже: точка якоря main не разобрана",
     ),
@@ -392,10 +398,23 @@ impl Player {
     /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается, как у
     /// main.
     fn take(&mut self) {
-        let taken = self.harness.exec.take_works().into_iter();
-        let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
-
-        self.jobs.extend(taken.filter(|work| !idle(work)));
+        loop {
+            let taken = self.harness.exec.take_works();
+            let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
+            // Уведомления и вопросы серверу языка у main уходят сразу, а не потоком.
+            let (sent, jobs): (Vec<Taken>, Vec<Taken>) = (taken.into_iter())
+                .filter(|work| !idle(work))
+                .partition(|work| matches!(work.lane(), Lane::Server(_)));
+            self.jobs.extend(jobs);
+            if sent.is_empty() {
+                return;
+            }
+            for work in sent {
+                let done = work.run(&*self.harness.world);
+                self.harness.exec.done(done);
+            }
+            while self.harness.exec.arrive() {}
+        }
     }
 
     fn window(&self) -> WindowView {
