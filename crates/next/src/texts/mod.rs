@@ -749,9 +749,10 @@ impl Component for Texts {
                     mark,
                 })));
             }
-            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+            // Отметка у полосы - часть полосы.
+            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
             Input::Leave(source) => {
-                if source == Source::Scrollbar {
+                if matches!(source, Source::Scrollbar | Source::Mark(_)) {
                     self.hover_bar(path, false, cx);
                 }
                 cx.emit(TextsEvent::Pointed(None));

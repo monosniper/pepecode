@@ -21,6 +21,7 @@ const FILES: &[(&str, &str)] = &[
     ("a.rs", "fn a() {\n    b();\n}\n"),
     ("b.rs", "TODO b\n"),
     ("a.txt", "слово\n"),
+    ("упадёт.rs", "TODO c\n"),
 ];
 
 const ACTION: &str = "textDocument/codeAction";
@@ -182,20 +183,22 @@ fn checks_of_former_settings_are_dropped() {
         checking(h, false);
         h.open("a.rs", false);
         h.key("Ctrl+Home");
-        h.type_in("// TODO\n");
+        h.type_in("// TODO");
         h.wait(1000);
         let done = h.start();
+        // Новые проверки файлов `.rs` не берут.
         h.configure(|settings| {
             settings.checks.push(Check {
-                name: "fixme".into(),
-                command: "grep -Hn FIXME".into(),
-                extensions: vec!["rs".into()],
+                name: "todo".into(),
+                command: "grep -Hn TODO".into(),
+                extensions: vec!["py".into()],
                 enabled: true,
             });
         });
         h.finish(done);
         h.settle();
         assert!(underlined(h, "a.rs").is_empty());
+        assert!(flagged(h).is_empty());
     });
 }
 
@@ -204,12 +207,20 @@ fn own_problems_of_a_closed_file_stay_in_the_tree_and_the_server_ones_go() {
     both(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
-        h.key("End");
         h.type_in(" ");
+        h.key("Ctrl+S");
         quiet(h);
         assert_eq!(flagged(h), [("b.rs".into(), false)]);
+        h.key("Ctrl+W");
+        h.settle();
+        assert_eq!(
+            flagged(h),
+            [("b.rs".into(), false)],
+            "замечания о файле на диске"
+        );
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
+        assert_eq!(flagged(h), [("a.rs".into(), true), ("b.rs".into(), false)]);
         h.key("Ctrl+W");
         h.settle();
         assert_eq!(flagged(h), [("b.rs".into(), false)]);
@@ -235,13 +246,16 @@ fn lost_check_frees_the_queue() {
     both(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
-        h.type_in("x");
-        h.checks_fall(true);
-        h.wait(1000);
-        h.settle();
-        h.checks_fall(false);
-        h.type_in("y");
+        h.open("упадёт.rs", false);
         quiet(h);
+        h.type_in("x");
+        h.wait(100);
+        h.open("b.rs", false);
+        h.type_in("y");
+        // Прогон `упадёт.rs` начат, `b.rs` ждёт его.
+        h.wait(750);
+        h.wait(100);
+        h.settle();
         assert_eq!(flagged(h), [("b.rs".into(), false)]);
     });
 }
@@ -526,5 +540,44 @@ fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
         h.point("b.rs", 0, 7);
         h.settle();
         assert_eq!(fault(h), None, "за концом строки");
+    });
+}
+
+#[test]
+fn edits_of_one_place_go_in_the_order_of_the_server() {
+    both(FILES, |h| {
+        fixable(h);
+        let uri = lsp::uri(&h.path("a.rs"));
+        let at = json!({"line": 0, "character": 0});
+        let insert = |text: &str| json!({"range": {"start": at, "end": at}, "newText": text});
+        let changes = json!({"changes": {uri.as_str(): [insert("A\n"), insert("B\n")]}});
+        let fix = json!({"title": "Две строки", "kind": "quickfix", "edit": changes});
+        h.answers(ACTION, Ok(json!([fix])));
+        h.key("Alt+Enter");
+        h.settle();
+        h.key("Enter");
+        assert_eq!(h.text("a.rs"), "A\nB\nfn a() {\n    b();\n}\n");
+    });
+}
+
+#[test]
+fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
+    let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
+    both(&[("a.rs", &long)], |h| {
+        h.open("a.rs", false);
+        say(h, "a.rs", &[problem(60, (1, 2), "ошибка")]);
+        h.wait(3000);
+        let bar = |h: &Harness| {
+            let pill = |item: &Item| matches!(item, Item::Pill { .. });
+            let area = h.text_area("a.rs");
+            let mut lists = h.exec.drawn(&area);
+
+            lists.any(|list| list.items().iter().any(pill))
+        };
+        assert!(!bar(h), "полоса спрятана");
+        h.exec.pointer(h.problem_mark("a.rs", 60));
+        h.settle();
+        h.wait(300);
+        assert!(bar(h));
     });
 }

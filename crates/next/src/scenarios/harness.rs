@@ -176,10 +176,8 @@ struct State {
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
-    /// Сколько заданий своих проверок прогнано.
+    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` падает.
     inspected: usize,
-    /// Прогон своих проверок падает.
-    checks_fall: bool,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -558,10 +556,17 @@ impl World for Fake {
         Ok(())
     }
 
-    fn inspect(&self, job: Job) -> CheckResults {
+    fn inspect(&self, mut job: Job) -> CheckResults {
+        let fall = |target: &world::Target| target.path.ends_with("упадёт.rs");
+        assert!(!job.targets.iter().any(fall), "проверка упала");
         let mut state = self.state();
-        assert!(!state.checks_fall, "проверка упала");
         state.inspected += 1;
+        // Обвязка main в записях процессов не запускает: проверки молчат.
+        if state.recorded.is_some() {
+            job.checks
+                .iter_mut()
+                .for_each(|check| check.command = "true".into());
+        }
         drop(state);
 
         pepe_lib::lang::diag::checks::inspect_job(job)
@@ -833,7 +838,6 @@ impl Harness {
             heard: Vec::new(),
             browsed: Vec::new(),
             inspected: 0,
-            checks_fall: false,
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1432,11 +1436,6 @@ impl Harness {
             },
             Button::Left,
         );
-    }
-
-    /// Прогоны своих проверок падают (`falls`) или идут.
-    pub fn checks_fall(&self, falls: bool) {
-        self.world.state().checks_fall = falls;
     }
 
     /// Сколько заданий своих проверок прогнано.

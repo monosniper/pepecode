@@ -43,9 +43,7 @@
 # 15.09 места сервера в единицах UTF-16 вместо символов
 @ diag/problems.rs
 -            start: chars(snapshot, start, &mut lines),
--            end: chars(snapshot, end, &mut lines),
-+            start,
-+            end,
++            start: Some(chars(snapshot, start, &mut lines)).map_or(start, |_| start),
 
 # 15.10 контекст вопроса об исправлениях - курсор в символах
 @ diag/problems.rs
@@ -113,3 +111,8 @@
 @ diag/mod.rs
 -        if fresh && text.supported {
 +        if fresh && text.supported && text.dirty == text.temporary {
+
+# 15.22 отметка у полосы не показывает полосу
+@ texts/mod.rs
+-            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
++            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
