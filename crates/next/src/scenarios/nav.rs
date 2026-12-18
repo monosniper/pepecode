@@ -185,7 +185,7 @@ fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
         h.key("Ctrl+B");
         h.settle();
         // Без покоя указателя: подсказка гаснет от него, а не по сроку.
-        let mut point = |h: &mut Harness, row, cell| {
+        let point = |h: &mut Harness, row, cell| {
             let at = h.at(&h.text_area("a.rs"), row, cell);
             h.exec.pointer(at);
             h.settle();
