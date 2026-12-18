@@ -41,7 +41,7 @@ use crate::{
     world::Clip,
 };
 use msg::PreviewMsg;
-use view::{ACTS, Aside, AsideView, preview_area};
+use view::{ACTS, Aside, AsideView, Chosen, Previewed, PreviewedView, preview_area};
 
 /// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
 /// ближайшие к краям.
@@ -51,7 +51,7 @@ const SHARE_MAX: f32 = 0.85;
 
 /// Выделение в предпросмотре.
 #[derive(Debug)]
-struct Chosen {
+struct Selection {
     path: PathBuf,
     from: MarkdownSpot,
     to: MarkdownSpot,
@@ -66,7 +66,7 @@ struct Board {
     share: f32,
     parsing: bool,
     images: Images,
-    chosen: Option<Chosen>,
+    chosen: Option<Selection>,
 }
 
 impl Default for Board {
@@ -81,10 +81,12 @@ impl Default for Board {
     }
 }
 
-/// Предпросмотр открытого текста: готовое, спрошенная ревизия, масштаб SVG, протяжка SVG.
+/// Предпросмотр открытого текста: готовое и его ревизия, спрошенная ревизия, масштаб SVG,
+/// протяжка SVG.
 #[derive(Debug, Default)]
 struct Shot {
     ready: Option<Ready>,
+    revision: Option<u64>,
     asked: Option<u64>,
     zoom: Option<Zoom>,
     pan: Option<Point>,
@@ -105,8 +107,9 @@ impl Default for Preview {
 }
 
 feeds! { Preview {
-    board: Board[id: ()] => { Aside(id) }
+    board: Board[id: ()] => { Aside(id), Chosen(id) }
     shots: Shot[path: PathBuf] => {
+        Previewed(path),
         Area(AreaRef { part: Part::Preview, area: AreaId::Preview(path) }),
         Place(PlaceId { area: AreaRef { part: Part::Preview, area: AreaId::Preview(path) }, .. })
             = PlaceId::own(preview_area(path)),
@@ -145,6 +148,23 @@ impl View<Aside> for Board {
             share: self.share,
             apart,
         })
+    }
+}
+
+impl View<Chosen> for Board {
+    fn view(&self, (): &(), _: &mut Reader) -> Option<(PathBuf, MarkdownSpot, MarkdownSpot)> {
+        let chosen = self.chosen.as_ref()?;
+
+        Some((chosen.path.clone(), chosen.from, chosen.to))
+    }
+}
+
+impl View<Previewed> for Shot {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> PreviewedView {
+        PreviewedView {
+            revision: self.revision,
+            zoom: self.zoom,
+        }
     }
 }
 
@@ -218,7 +238,7 @@ impl Preview {
         let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
         shot.asked = Some(revision);
         if snapshot.len_bytes() > LIMIT {
-            shot.ready = Some(too_large());
+            (shot.ready, shot.revision) = (Some(too_large()), Some(revision));
             return;
         }
         self.board.get_mut(&(), cx).expect("одна доска").parsing = true;
@@ -255,6 +275,7 @@ impl Preview {
         if let (true, Some(ready)) = (asked, ready) {
             let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
             shot.ready = Some(keep_last(shot.ready.as_ref(), ready));
+            shot.revision = Some(revision);
         }
         self.ask(cx);
     }
@@ -299,7 +320,7 @@ impl Preview {
             board.chosen = None;
             return cx.focus(EDITOR);
         };
-        board.chosen = Some(Chosen {
+        board.chosen = Some(Selection {
             path: path.clone(),
             from,
             to,

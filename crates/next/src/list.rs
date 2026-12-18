@@ -134,6 +134,8 @@ macro_rules! families {
             Notice: notice = crate::status::view::Notice;
             Viewed: viewed = crate::viewers::view::Viewed;
             Aside: aside = crate::preview::view::Aside;
+            Previewed: previewed = crate::preview::view::Previewed;
+            Chosen: chosen = crate::preview::view::Chosen;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;

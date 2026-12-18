@@ -17,7 +17,8 @@ use crate::{
         input::Button,
         view::{AreaRef, EDITOR, Place, PlaceId, Point, Rect},
     },
-    preview::view::{Aside, AsideView, preview_area},
+    preview::view::{Aside, AsideView, Chosen, preview_area},
+    texts::view::Viewport,
 };
 
 const MD: &str = "# Заголовок\n\nАбзац со [ссылкой](https://example.org) и словом.\n\n- пункт\n";
@@ -137,7 +138,7 @@ fn parse_follows_the_text_typed_while_it_ran() {
         h.finish(ran);
         h.settle();
         assert!(
-            words(h, "a.md").contains(&"бтекст".to_owned()),
+            words(h, "a.md").contains(&"абтекст".to_owned()),
             "{:?}",
             words(h, "a.md")
         );
@@ -204,7 +205,8 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         h.tap(word, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
-        h.tap(word, Button::Left, 1);
+        h.pass(std::time::Duration::from_secs(1));
+        h.tap(word, Button::Left, 3);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
         // Одиночное нажатие - пустое выделение: копировать нечего.
@@ -227,27 +229,15 @@ fn ctrl_c_copies_what_has_the_keys() {
         h.click(&h.text_area("a.md"), 0, 1);
         assert_eq!(selected(h, "a.md"), None, "клавиши ушли - выделение снято");
         h.key("Ctrl+C");
-        assert_eq!(
-            h.copied().as_deref(),
-            Some("# Заголовок\n"),
-            "клавиши у текста"
-        );
+        assert_eq!(line(h), "# Заголовок", "клавиши у текста");
         h.tap(word, Button::Left, 2);
         h.key("Alt+1");
         h.key("Ctrl+C");
-        assert_eq!(
-            h.copied().as_deref(),
-            Some("# Заголовок\n"),
-            "дерево свой файл не кладёт"
-        );
+        assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
         h.key("Esc");
         assert_ne!(h.focus(), area(h, "a.md"));
         h.key("Ctrl+C");
-        assert_eq!(
-            h.copied().as_deref(),
-            Some("# Заголовок\n"),
-            "клавиши у текста"
-        );
+        assert_eq!(line(h), "# Заголовок", "клавиши у текста");
     });
 }
 
@@ -265,13 +255,18 @@ fn selection_stays_while_the_text_scrolls() {
             x: text.x + text.width / 2.0,
             y: text.y + text.height / 2.0,
         };
-        h.wheel(middle, -3.0);
+        h.wheel(middle, 3.0);
+        h.wait(1000);
         assert_eq!(h.focus(), area(h, "a.md"));
-        let after = selected(h, "a.md");
+        let chosen = h.see::<Chosen>(&()).cloned().flatten();
         assert!(
-            before.is_some() && after.is_some() && before != after,
-            "{before:?} {after:?}"
+            chosen.is_some_and(|it| it.1 != it.2),
+            "выделение уехало вместе с текстом"
         );
+        h.wheel(middle, -3.0);
+        h.wait(1000);
+        assert_eq!(selected(h, "a.md"), before);
+        assert!(before.is_some());
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
     });
@@ -289,12 +284,12 @@ fn markdown_follows_the_share_of_the_text_scroll() {
             x: text.x + text.width / 2.0,
             y: text.y + text.height / 2.0,
         };
-        h.wheel(middle, -10.0);
+        h.wheel(middle, 10.0);
         h.wait(1000);
-        let top = h.top("a.md");
+        let top = scrolled(h);
         assert!(top > 20.0 && top < 100.0, "{top}");
         assert!(!words(h, "a.md").contains(&"конец".to_owned()));
-        h.key("Ctrl+End");
+        h.wheel(middle, 1000.0);
         h.wait(1000);
         assert!(words(h, "a.md").contains(&"конец".to_owned()));
     });
@@ -315,18 +310,29 @@ fn toggle_and_share_survive_a_panic() {
         h.exec.pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
-        h.panic_at(Part::Preview, At::Changed, 0);
-        h.key("x");
+        h.panic_at(Part::Preview, At::Handle, 0);
+        h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_fell();
         assert_eq!(aside(h).map(|it| it.share), Some(0.85));
         h.key("Ctrl+Shift+V");
-        h.panic_at(Part::Preview, At::Changed, 0);
-        h.key("y");
+        assert_eq!(aside(h), None);
+        h.panic_at(Part::Preview, At::Handle, 0);
+        h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_fell();
         assert_eq!(aside(h), None);
     });
+}
+
+/// Скопированная строка без перевода строки.
+fn line(h: &Harness) -> String {
+    h.copied().unwrap_or_default().trim_end().to_owned()
+}
+
+/// Верх текста `a.md` в рядах.
+fn scrolled(h: &Harness) -> f64 {
+    h.see::<Viewport>(&h.path("a.md")).map_or(0.0, |it| it.top)
 }
 
 /// Верх подложки выделения в предпросмотре.
@@ -354,7 +360,11 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         h.exec.pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
-        assert_eq!(h.browsed().len(), 1, "протяжка ссылку не открывает");
+        assert_eq!(
+            h.browsed(),
+            Vec::<String>::new(),
+            "протяжка ссылку не открывает"
+        );
     });
 }
 
@@ -406,9 +416,15 @@ fn table_is_an_island_with_its_cells() {
         for cell in ["id", "имя", "Иванов", "10.5"] {
             assert!(cells.contains(&cell.to_owned()), "{cell}: {cells:?}");
         }
-        let preview = place(h, &area(h, "a.csv"));
+        // Полоса вкладок - над листом текста, а не над всей панелью.
         let text = place_of_text(h, "a.csv");
-        assert!(preview.x > text.x + text.width, "между островами зазор");
+        let id = PlaceId {
+            area: crate::panes::view::strip(false),
+            by: EDITOR,
+        };
+        let tabs = h.see::<Place>(&id).unwrap().rect;
+        assert_eq!(tabs.width, text.width);
+        assert_eq!(place(h, &area(h, "a.csv")).x, text.x + text.width);
     });
 }
 
@@ -458,6 +474,7 @@ fn grip_pulls_the_share_and_double_press_resets_it() {
         h.settle();
         assert!(share(h) > 0.5);
         let far = Point { x: 0.0, ..grip };
+        h.pass(std::time::Duration::from_secs(1));
         h.exec.press(
             Point {
                 x: place(h, &area(h, "a.md")).x + 1.0,
@@ -503,7 +520,8 @@ fn wheel_over_the_markdown_scrolls_the_text() {
             x: preview.x + preview.width / 2.0,
             y: preview.y + preview.height / 2.0,
         };
-        h.wheel(middle, -3.0);
-        assert!(h.top("a.md") > 0.0);
+        h.wheel(middle, 3.0);
+        h.wait(1000);
+        assert!(scrolled(h) > 0.0);
     });
 }

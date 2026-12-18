@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use pepe_ui::paint::{MarkdownSpot, Zoom};
+
 use crate::exec::{
     Key, One, Part,
     input::K,
@@ -32,4 +34,28 @@ impl Key for Aside {
     type Pub = One<super::Preview>;
     type Id = ();
     type Value = Option<AsideView>;
+}
+
+/// Готовое в предпросмотре текста: ревизия разобранного и масштаб SVG (`None` - вписана).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PreviewedView {
+    pub revision: Option<u64>,
+    pub zoom: Option<Zoom>,
+}
+
+pub struct Previewed;
+
+impl Key for Previewed {
+    type Pub = One<super::Preview>;
+    type Id = PathBuf;
+    type Value = PreviewedView;
+}
+
+/// Выделенное в предпросмотре: файл, начало и конец.
+pub struct Chosen;
+
+impl Key for Chosen {
+    type Pub = One<super::Preview>;
+    type Id = ();
+    type Value = Option<(PathBuf, MarkdownSpot, MarkdownSpot)>;
 }
