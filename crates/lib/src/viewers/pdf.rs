@@ -1,11 +1,13 @@
 //! PDF: разбор документа и отрисовка его страниц hayro.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use hayro::{
     PixmapSettings, RenderCache, RenderSettings, hayro_syntax::Pdf,
     vello_cpu::color::palette::css::WHITE,
 };
+
+use pepe_ui::paint::{self, Area};
 
 use crate::text::{Phrase, Text, t};
 use crate::viewers::picture::Picture;
@@ -72,6 +74,30 @@ pub fn draw<'a>(
     })
 }
 
+/// Разобранный документ: копия - та же память; страницы рисует `page`.
+#[derive(Clone)]
+pub struct Document(Arc<Pdf>);
+
+impl std::fmt::Debug for Document {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_struct("Document").finish_non_exhaustive()
+    }
+}
+
+impl Document {
+    /// Документ файла `path` и размеры его страниц в пунктах; кривой файл - текст ошибки.
+    pub fn open(path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        let (pdf, pages) = parse(path)?;
+
+        Ok((Document(Arc::new(pdf)), pages))
+    }
+
+    /// Страница `page` шириной `width` пикселей; `None` - страницы нет или hayro на ней упал.
+    pub fn page(&self, page: usize, width: usize) -> Option<Picture> {
+        draw(&self.0, &RenderCache::new(), page, width)
+    }
+}
+
 /// Расположение страниц шириной `width` пикселей с промежутком `gap`: верх и высота каждой.
 pub fn layout(pages: &[(f32, f32)], width: usize, gap: usize) -> Vec<(usize, usize)> {
     let mut top = gap;
@@ -83,6 +109,99 @@ pub fn layout(pages: &[(f32, f32)], width: usize, gap: usize) -> Vec<(usize, usi
             placed
         })
         .collect()
+}
+
+/// Наибольшая ширина страницы на экране, в пикселях.
+pub const WIDEST: f32 = 1400.0;
+/// Сколько страниц вокруг видимых остаются нарисованными.
+pub const AROUND: usize = 2;
+/// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
+pub const THUMB: f32 = 92.0;
+pub const STRIP: f32 = 172.0;
+/// Промежуток между страницами (`space-4`) и под номером миниатюры (`space-3`).
+pub const PAGE_GAP: f32 = 16.0;
+pub const THUMB_GAP: f32 = 16.0;
+/// Сколько миниатюр вокруг видимых в полосе остаются нарисованными.
+pub const THUMBS_AROUND: usize = 10;
+/// Строк прокрутки на нажатие стрелки.
+pub const ARROW: f64 = 3.0;
+
+/// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
+pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> Frame {
+    let line = paint::line_height(scale);
+    let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
+    let pad = column.saturating_sub(thumb) / 2;
+    let strip = area.width.saturating_sub(column);
+    let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
+
+    Frame {
+        left: strip.saturating_sub(width) / 2,
+        width,
+        gap: (PAGE_GAP * scale) as usize,
+        thumb_gap: (THUMB_GAP * scale) as usize,
+        view: area.height,
+        line,
+        strip,
+        thumb,
+        pad,
+    }
+}
+
+/// Листаемая часть вкладки PDF.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum PdfPart {
+    Pages,
+    /// Полоса миниатюр справа.
+    Strip,
+}
+
+/// Часть PDF в точке окна с левым краем `x`.
+pub fn part_at(x: f64, frame: Frame) -> PdfPart {
+    match x >= frame.strip as f64 {
+        true => PdfPart::Strip,
+        false => PdfPart::Pages,
+    }
+}
+
+/// Где стоят страницы: левый край и ширина страниц, промежуток, высота видимой части и
+/// строки; полоса миниатюр справа - её левый край, ширина миниатюр и отступ. В пикселях.
+#[derive(Clone, Copy)]
+pub struct Frame {
+    pub left: usize,
+    pub width: usize,
+    pub gap: usize,
+    pub view: usize,
+    pub line: usize,
+    pub strip: usize,
+    pub thumb: usize,
+    /// Отступ миниатюр от левого края полосы: они стоят посередине.
+    pub pad: usize,
+    /// Промежуток под номером миниатюры.
+    pub thumb_gap: usize,
+}
+
+impl Frame {
+    /// Промежуток между миниатюрами: под каждой - номер страницы.
+    pub fn thumb_gap(&self) -> usize {
+        self.line + self.thumb_gap
+    }
+}
+
+/// Страницы, которые видны в окне высотой `height` при прокрутке на `top` пикселей.
+pub fn visible(placed: &[(usize, usize)], top: f64, height: usize) -> std::ops::Range<usize> {
+    let bottom = top + height as f64;
+    let first = placed
+        .iter()
+        .position(|&(at, tall)| (at + tall) as f64 > top);
+    let Some(first) = first else {
+        return 0..0;
+    };
+    let last = placed[first..]
+        .iter()
+        .position(|&(at, _)| at as f64 >= bottom)
+        .map_or(placed.len(), |shift| first + shift);
+
+    first..last
 }
 
 #[cfg(test)]
@@ -131,5 +250,31 @@ mod tests {
     fn pages_stack_with_gaps_at_the_given_width() {
         let pages = [(100.0, 200.0), (200.0, 100.0)];
         assert_eq!(layout(&pages, 50, 10), [(10, 100), (120, 25)]);
+    }
+
+    #[test]
+    fn wheel_scrolls_the_part_under_pointer() {
+        let frame = Frame {
+            left: 0,
+            width: 500,
+            gap: 8,
+            view: 600,
+            line: 20,
+            strip: 700,
+            thumb: 100,
+            pad: 10,
+            thumb_gap: 4,
+        };
+        assert_eq!(part_at(699.0, frame), PdfPart::Pages);
+        assert_eq!(part_at(700.0, frame), PdfPart::Strip);
+    }
+
+    #[test]
+    fn only_pages_in_the_window_are_visible() {
+        let placed = [(10, 100), (120, 100), (230, 100)];
+        assert_eq!(visible(&placed, 0.0, 50), 0..1);
+        assert_eq!(visible(&placed, 115.0, 50), 1..2);
+        assert_eq!(visible(&placed, 100.0, 200), 0..3);
+        assert_eq!(visible(&placed, 400.0, 50), 0..0);
     }
 }
