@@ -97,6 +97,13 @@ pub enum Item {
         width: usize,
         at: (usize, usize),
     },
+    /// Первые `rows` строк картинки как есть, без прозрачности, левым верхним углом в `at`:
+    /// нарисованная страница PDF.
+    Page {
+        picture: Arc<Picture>,
+        rows: usize,
+        at: (usize, i64),
+    },
     /// Кадр `frame` картинки в масштабе `zoom` на всё место `room` от угла области: ближайшим
     /// пикселем на подложке `inset` темы.
     Zoomed {

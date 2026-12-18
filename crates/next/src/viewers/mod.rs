@@ -616,6 +616,7 @@ impl Viewers {
                 }
             }
             ViewSpot::Unpack => self.unpack(path, cx),
+            ViewSpot::Thumb(_) => {}
         }
     }
 

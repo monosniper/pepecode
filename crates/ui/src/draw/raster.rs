@@ -174,6 +174,11 @@ impl Raster {
                     width,
                     at,
                 } => canvas.stamp((pixels, width), at),
+                Item::Page {
+                    ref picture,
+                    rows,
+                    at: (left, top),
+                } => canvas.blit((&picture.pixels, picture.width), rows, left, top),
                 Item::Zoomed {
                     ref picture,
                     zoom,

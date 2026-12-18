@@ -7,7 +7,7 @@ use super::{Fill, Ghost, Pen, Solid, visible_rows};
 use crate::{
     draw::{Area, Chip, Elevation, Face, Icon, Item, Size},
     paint::{
-        ArchiveSheet, ImageView, Notice, Rect, ViewBar, Zoom, ZoomButton,
+        ArchiveSheet, ImageView, Notice, PdfPages, PdfStrip, Rect, ViewBar, Zoom, ZoomButton,
         kit::BADGE,
         row_height,
         viewers::{
@@ -21,7 +21,7 @@ use crate::{
             },
         },
     },
-    text::{Text, t},
+    text::{Phrase, Text, t},
 };
 
 /// Место вида под нажатием.
@@ -36,6 +36,8 @@ pub enum ViewSpot {
     Picture,
     /// Кнопка распаковки архива.
     Unpack,
+    /// Миниатюра страницы PDF.
+    Thumb(usize),
 }
 
 impl Pen<'_> {
@@ -474,6 +476,141 @@ impl Pen<'_> {
     }
 }
 
+/// PDF.
+impl Pen<'_> {
+    /// Страницы `pages` во всё место `(width, height)` на `inset` с чертой вокруг каждой.
+    /// Страница без картинки нужной ширины - белый лист с номером, пока она рисуется.
+    pub fn pdf(&mut self, (width, height): (usize, usize), pages: PdfPages) {
+        let PdfPages {
+            placed,
+            drawn,
+            left,
+            width: wide,
+            top,
+        } = pages;
+        let (scale, theme) = (self.look.scale, &self.look.theme);
+        let (inset, hair_color) = (theme.inset, theme.hair);
+        self.out.fill((0.0, width as f32), 0, height, inset);
+        let top = top.round() as i64;
+        let hair = scale.size(1.0);
+        for (page, &(at, tall)) in placed.iter().enumerate() {
+            let y = at as i64 - top;
+            if y + tall as i64 <= 0 || y >= height as i64 {
+                continue;
+            }
+            self.out.push(Item::Shadow {
+                edges: (left as f32, (left + wide) as f32),
+                top: y as i32,
+                height: tall,
+                lift: Elevation::Sheet,
+            });
+            let ring = (left - hair) as f32;
+            let outer = (ring, (left + wide + hair) as f32);
+            self.out
+                .fill(outer, y as i32 - hair as i32, tall + 2 * hair, hair_color);
+            let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == wide);
+            let Some((_, picture)) = picture else {
+                let sheet = (left as f32, (left + wide) as f32);
+                self.out.fill(sheet, y as i32, tall, 0xffffff);
+                let label = Phrase::Page(page + 1).to_string();
+                let x = left as f32 + (wide as f32 - self.width(Face::Small, &label)) / 2.0;
+                let middle = scale.centered(Face::Small, y as i32, tall);
+                self.write(Face::Small, &label, (x, middle), 0x808080);
+                continue;
+            };
+            self.out.push(Item::Page {
+                picture: Arc::clone(picture),
+                rows: picture.height.min(tall),
+                at: (left, y),
+            });
+        }
+    }
+
+    /// Места миниатюр полосы `strip`, которые видны в месте высотой `height` шириной `width`:
+    /// страница и место с номером под ней.
+    pub fn thumb_places(
+        &self,
+        (width, height): (usize, usize),
+        strip: &PdfStrip,
+    ) -> Vec<(usize, Rect)> {
+        let scale = self.look.scale;
+        let label = scale.line(Face::Small);
+        let gap = scale.size(4.0);
+        let top = strip.top.round() as i64;
+        let left = strip.left as f32;
+        (strip.placed.iter().enumerate())
+            .filter_map(|(page, &(at, tall))| {
+                let y = at as i64 - top;
+                let hidden = y + (tall + gap + label) as i64 <= 0 || y >= height as i64;
+                let place = Rect {
+                    left,
+                    top: y as i32,
+                    width: width as f32 - left,
+                    height: tall + gap + label,
+                };
+                (!hidden).then_some((page, place))
+            })
+            .collect()
+    }
+
+    /// Полоса миниатюр `strip` до правого края места `(width, height)` на фоне острова с чертой
+    /// слева: у каждой миниатюры черта, у текущей страницы - кольцо 2 `accent`, под указателем
+    /// (`lit`) - черта ярче; номер под миниатюрой.
+    pub fn pdf_strip(
+        &mut self,
+        (width, height): (usize, usize),
+        strip: PdfStrip,
+        lit: Option<usize>,
+    ) {
+        let (scale, theme) = (self.look.scale, &self.look.theme);
+        let (background, hair_color) = (theme.background, theme.hair);
+        let (accent, dim, text) = (theme.accent, theme.dim, theme.text);
+        let gap = scale.size(4.0);
+        let places = self.thumb_places((width, height), &strip);
+        let PdfStrip {
+            placed,
+            thumbs,
+            left,
+            width: wide,
+            pad,
+            current,
+            ..
+        } = strip;
+        self.out
+            .fill((left as f32, width as f32), 0, height, background);
+        let hair = scale.size(1.0);
+        self.out
+            .fill((left as f32, (left + hair) as f32), 0, height, hair_color);
+        let x = left + pad;
+        for (page, place) in places {
+            let (y, tall) = (i64::from(place.top), placed[page].1);
+            let (ring, color) = match (page == current, lit == Some(page)) {
+                (true, _) => (scale.size(2.0), accent),
+                (false, true) => (hair, dim),
+                _ => (hair, hair_color),
+            };
+            let edges = ((x - ring) as f32, (x + wide + ring) as f32);
+            self.out
+                .fill(edges, y as i32 - ring as i32, tall + 2 * ring, color);
+            match thumbs.get(&page) {
+                Some(picture) => self.out.push(Item::Page {
+                    picture: Arc::clone(picture),
+                    rows: picture.height.min(tall),
+                    at: (x, y),
+                }),
+                None => self
+                    .out
+                    .fill((x as f32, (x + wide) as f32), y as i32, tall, 0xffffff),
+            }
+            let number = (page + 1).to_string();
+            let middle = x as f32 + (wide as f32 - self.width(Face::Small, &number)) / 2.0;
+            let color = if page == current { text } else { dim };
+            let at = (middle, (y + (tall + gap) as i64) as i32);
+            self.write(Face::Small, &number, at, color);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -624,6 +761,113 @@ mod tests {
                 },
                 |pen| pen.archive(SIZE, sheet(), lit),
             );
+        }
+    }
+
+    /// Страница 0xRRGGBB без прозрачности: полосы разного цвета.
+    fn sheet(width: usize, height: usize) -> Arc<Picture> {
+        let pixels = (0..width * height)
+            .map(|at| [0x00ff_0000, 0x0000_ff00, 0x0000_00ff][at / width % 3])
+            .collect();
+        Arc::new(Picture {
+            width,
+            height,
+            pixels,
+            frames: Vec::new(),
+        })
+    }
+
+    #[test]
+    fn pdf_pages_and_strip_are_drawn_as_by_the_painter() {
+        use std::collections::HashMap;
+        let placed = [(16, 150), (182, 150), (348, 90)];
+        let drawn: HashMap<_, _> = [(0, (200, sheet(200, 150))), (1, (120, sheet(120, 90)))].into();
+        let thumbs_placed = [(30, 60), (130, 60), (230, 40)];
+        let thumbs: HashMap<_, _> = [(1, sheet(40, 60))].into();
+        for top in [0.0, 40.4, 300.0] {
+            let pages = || PdfPages {
+                placed: &placed,
+                drawn: &drawn,
+                left: 120,
+                width: 200,
+                top,
+            };
+            for (lit, hover) in [
+                (None, Target::Nothing),
+                (Some(0), Target::Thumb(0)),
+                (Some(1), Target::Thumb(1)),
+            ] {
+                let strip = || PdfStrip {
+                    placed: &thumbs_placed,
+                    thumbs: &thumbs,
+                    left: 440,
+                    width: 40,
+                    pad: 60,
+                    top: top / 4.0,
+                    current: 1,
+                };
+                same_in(
+                    SIZE,
+                    |painter, canvas, ui| {
+                        painter.hover(hover);
+                        painter.pdf(canvas, ui, pages());
+                        painter.pdf_strip(canvas, ui, strip());
+                    },
+                    |pen| {
+                        pen.pdf(SIZE, pages());
+                        pen.pdf_strip(SIZE, strip(), lit);
+                    },
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn thumbs_are_where_the_painter_hits() {
+        use std::collections::HashMap;
+        let thumbs_placed = [(30, 60), (130, 60), (230, 40), (500, 40)];
+        let thumbs = HashMap::new();
+        let strip = || PdfStrip {
+            placed: &thumbs_placed,
+            thumbs: &thumbs,
+            left: 440,
+            width: 40,
+            pad: 60,
+            top: 20.0,
+            current: 0,
+        };
+        for ui in [1.0, 1.5, 2.0] {
+            let mut painter = Painter::new();
+            let (mut out, fonts) = (crate::draw::Display::default(), crate::draw::Fonts::new());
+            let look = crate::draw::Look {
+                scale: crate::draw::Scale { ui, code: 1.0 },
+                ..crate::draw::USUAL.clone()
+            };
+            let pen = Pen {
+                out: &mut out,
+                look: &look,
+                fonts: &fonts,
+            };
+            let places = pen.thumb_places(SIZE, &strip());
+            assert_eq!(places.iter().map(|it| it.0).collect::<Vec<_>>(), [0, 1, 2]);
+            let mut pixels = vec![0; SIZE.0 * SIZE.1];
+            let mut canvas = crate::paint::tests::whole(&mut pixels, SIZE.0);
+            painter.pdf_strip(&mut canvas, ui, strip());
+            for (page, place) in places {
+                for (x, y) in [
+                    (place.left + 1.0, place.top + 1),
+                    (
+                        place.left + place.width - 1.0,
+                        place.top + place.height as i32 - 1,
+                    ),
+                ] {
+                    let hit = painter
+                        .hits()
+                        .at((f64::from(x), f64::from(y)))
+                        .map(|hit| hit.target);
+                    assert_eq!(hit, Some(Target::Thumb(page)), "масштаб {ui}");
+                }
+            }
         }
     }
 
