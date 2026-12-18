@@ -890,6 +890,11 @@ fn no_hover_below_the_window() {
         h.work();
         h.exec.pointer(low);
         assert_eq!(h.exec.cursor(), Pointer::Default);
+        let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        assert!(
+            over.is_none_or(|(area, _)| area.part != Part::Texts),
+            "{over:?}"
+        );
     });
 }
 
