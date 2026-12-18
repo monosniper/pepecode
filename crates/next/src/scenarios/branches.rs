@@ -164,6 +164,8 @@ fn branches_of_origin_come_from_the_server() {
         assert!(made.status.success());
         git(h, &["remote", "add", "origin", &remote]);
         git(h, &["push", "-q", "origin", "trunk:far"]);
+        // Локально ветку `far` не знают: она есть только на сервере.
+        git(h, &["update-ref", "-d", "refs/remotes/origin/far"]);
         h.key("Ctrl+Shift+G");
         // В обратном прогоне ветки с сервера приходят раньше известных локально.
         let read = h.start();
