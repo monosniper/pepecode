@@ -109,6 +109,20 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "неправленый текст не пишется",
     ),
     (
+        "картинка",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "архив",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
         "выбор файла",
         &[K::FileSave],
         "запись файлов",
@@ -335,8 +349,8 @@ const STATES: [State; 13] = [
     ("архив", |h| viewing(h, "arc.zip", ZIP), VIEWER_READS),
 ];
 
-/// Клавиши у вида вкладки не текста: под ним - текст.
-const VIEWER_READS: &[&[Context]] = &[&[Context::Viewer], &[Context::Editor, Context::Global]];
+/// Клавиши у вида вкладки не текста: PARTS и LATER - по контексту текста под ним.
+const VIEWER_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 
 /// Картинка 1 на 1 и архив из 40 файлов `fN.txt`, как у эталона.
 const PNG: &[u8] = &[

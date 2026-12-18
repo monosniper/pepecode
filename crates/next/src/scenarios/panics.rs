@@ -369,7 +369,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
         (Part::Viewers, At::Handle | At::Changed | At::View) => (nothing, video),
-        (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("=")),
+        (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("Equal")),
         (Part::Viewers, At::Under) => (picture, |h| {
             h.exec.pointer(Point { x: 300.0, y: 200.0 });
             h.settle();

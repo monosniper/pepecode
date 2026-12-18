@@ -1,6 +1,7 @@
 //! Просмотрщики: картинка, анимация, кадр видео подложным ffmpeg, архив, отказы, перечитывание,
 //! переименование и закрытие вкладки.
 
+use pepe_lib::keymap::pressed::press;
 use pepe_ui::{
     paint::{Tone, Zoom},
     text::{Text as Label, t},
@@ -276,12 +277,12 @@ fn keys_zoom_the_picture_and_unpack_the_archive() {
     both(FILES, |h| {
         binary(h);
         h.open("a.png", false);
-        h.key("=");
+        h.key("Equal");
         assert!(
             zoom(h, "a.png").is_some_and(|zoom| zoom.scale > 1.0),
             "крупнее"
         );
-        h.key("0");
+        h.exec.key(&press::pressed("0"));
         assert_eq!(zoom(h, "a.png"), None, "вписана");
         h.key("A");
         assert_eq!(
@@ -303,7 +304,7 @@ fn rename_keeps_the_zoom() {
     both(FILES, |h| {
         binary(h);
         h.open("a.png", false);
-        h.key("=");
+        h.key("Equal");
         let zoomed = zoom(h, "a.png");
         assert!(zoomed.is_some());
         h.rename("a.png", "b.png");

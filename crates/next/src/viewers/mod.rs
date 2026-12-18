@@ -502,7 +502,8 @@ impl Viewers {
         };
         packed.unpacking = true;
         let (owned, format) = (path.clone(), packed.format);
-        let query = Query::new(Lane::Files, move |world| world.unpack(&owned, format)).keep();
+        let query = Query::new(Lane::Files, move |world| world.unpack(&owned, format));
+        let query = query.at(Slot::of("unpack", path)).keep();
         let path = path.clone();
         cx.query(query, move |answer| ViewersMsg::Unpacked {
             path: path.clone(),
