@@ -234,8 +234,12 @@ impl Book {
         }
     }
 
-    /// Нарисованная страница пришла; миниатюра прежней ширины не нужна.
-    pub(super) fn paged(&mut self, job: Job, picture: Picture) {
+    /// Нарисованная страница документа `document` пришла; страница перечитанного документа и
+    /// миниатюра прежней ширины не нужны.
+    pub(super) fn paged(&mut self, document: &Document, job: Job, picture: Picture) {
+        if *document != self.document {
+            return;
+        }
         let picture = Arc::new(picture);
         match job.thumb {
             true if job.width == self.thumb_width => _ = self.thumbs.insert(job.page, picture),
@@ -270,13 +274,14 @@ impl Book {
             if self.ready(job) || !self.asked.insert(job) {
                 continue;
             }
-            let document = self.document.clone();
+            let (document, asked) = (self.document.clone(), self.document.clone());
             let draw =
                 move |world: &dyn crate::world::World| world.page(&document, job.page, job.width);
             let query = Query::new(Lane::Pages, draw).at(job.slot(path));
             let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::Paged {
                 path: path.clone(),
+                document: asked.clone(),
                 job,
                 answer,
             });

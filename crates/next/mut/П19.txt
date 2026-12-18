@@ -190,3 +190,8 @@
 @ viewers/pdf.rs
 -        self.drawn.retain(|page, _| keep.contains(page));
 +        self.drawn.retain(|page, _| keep.contains(page) || page < &usize::MAX);
+
+# 19.36 страница перечитанного документа встаёт в новый
+@ viewers/pdf.rs
+-        if *document != self.document {
++        if *document != self.document && false {

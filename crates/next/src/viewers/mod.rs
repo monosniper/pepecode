@@ -458,7 +458,7 @@ impl Viewers {
     fn paged(
         &mut self,
         path: &PathBuf,
-        job: msg::Job,
+        (document, job): (&pepe_lib::viewers::pdf::Document, msg::Job),
         answer: Answer<Option<Picture>>,
         cx: &mut Cx<Self>,
     ) {
@@ -467,7 +467,7 @@ impl Viewers {
             Answer::Failed => None,
         };
         if let Some((book, picture)) = self.book_mut(path, cx).zip(picture) {
-            book.paged(job, picture);
+            book.paged(document, job, picture);
         }
     }
 
@@ -813,7 +813,12 @@ impl Component for Viewers {
             ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
             ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
             ViewersMsg::Opened { path, answer } => self.opened(&path, answer, cx),
-            ViewersMsg::Paged { path, job, answer } => self.paged(&path, job, answer, cx),
+            ViewersMsg::Paged {
+                path,
+                document,
+                job,
+                answer,
+            } => self.paged(&path, (&document, job), answer, cx),
             ViewersMsg::Played { path, answer } => {
                 if let Err(error) = picked(&path, answer) {
                     cx.to(StatusMsg::Fail(error));

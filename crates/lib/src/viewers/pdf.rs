@@ -84,6 +84,13 @@ impl std::fmt::Debug for Document {
     }
 }
 
+/// Тот же документ - та же память, а не то же содержимое.
+impl PartialEq for Document {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 impl Document {
     /// Документ файла `path` и размеры его страниц в пунктах; кривой файл - текст ошибки.
     pub fn open(path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {

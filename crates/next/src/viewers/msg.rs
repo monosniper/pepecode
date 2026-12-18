@@ -45,9 +45,10 @@ pub enum ViewersMsg {
         path: PathBuf,
         answer: Answer<Opened>,
     },
-    /// Страница или миниатюра PDF нарисована; `None` - не нарисовать.
+    /// Страница или миниатюра PDF `document` нарисована; `None` - не нарисовать.
     Paged {
         path: PathBuf,
+        document: Document,
         job: Job,
         answer: Answer<Option<Picture>>,
     },

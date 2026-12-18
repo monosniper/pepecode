@@ -875,6 +875,27 @@ fn changed_pdf_is_read_again() {
     });
 }
 
+/// Страницы прежнего документа, нарисованные после перечитывания, в новый не встают.
+#[test]
+fn pages_of_the_previous_document_are_dropped() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.key("End");
+        h.wait(30);
+        let started = h.start();
+        std::fs::write(h.path("a.pdf"), pdf(3)).unwrap();
+        h.watched(&["a.pdf"]);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(3));
+        h.finish(started);
+        h.settle();
+        let (drawn, thumbs) = sheets(h, "a.pdf");
+        assert!(drawn.iter().all(|(page, _)| *page < 3), "{drawn:?}");
+        assert!(thumbs.iter().all(|page| *page < 3), "{thumbs:?}");
+    });
+}
+
 /// Переименованный PDF стоит на той же странице, страницы просятся под новым именем.
 #[test]
 fn rename_keeps_the_page() {
