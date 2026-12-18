@@ -19,7 +19,7 @@ mod tabs;
 pub use branches::{BranchesPlace, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
-pub use field::{FieldLook, field_at};
+pub use field::{FieldLook, field_at, status_field};
 pub use files::{
     HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
     tree_rows,

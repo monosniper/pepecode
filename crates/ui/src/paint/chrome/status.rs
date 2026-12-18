@@ -268,6 +268,39 @@ mod tests {
     const WIDTH: usize = 400;
 
     #[test]
+    fn status_field_of_the_pen_stands_where_the_painter_puts_it() {
+        let mut painter = Painter::new();
+        let fonts = crate::draw::Fonts::new();
+        for ui in [1.0, 1.25, 1.5, 2.0] {
+            for (label, width) in [
+                ("Имя: ", WIDTH),
+                ("Ссылка на запрос (Ctrl+V): ", 900),
+                ("", 30),
+            ] {
+                let status = Status {
+                    path: "",
+                    problems: (0, 0),
+                    text: label,
+                    notice: None,
+                    notice_link: false,
+                    job: None,
+                    input: None,
+                    items: &[],
+                    encoding: None,
+                    served: false,
+                    position: "",
+                };
+                let look = crate::draw::Look {
+                    scale: crate::draw::Scale { ui, code: 1.0 },
+                    ..crate::draw::USUAL.clone()
+                };
+                let own = crate::draw::pen::status_field((&look, &fonts), width, label);
+                assert_eq!(own, painter.status_spot(width, ui, &status), "{label} {ui}");
+            }
+        }
+    }
+
+    #[test]
     fn status_line_field_shows_the_selection_and_follows_the_caret() {
         let mut painter = Painter::new();
         let text = "a".repeat(200);
