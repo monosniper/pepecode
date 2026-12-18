@@ -685,6 +685,7 @@ fn every_sign_is_lit_or_awaited() {
         Sign::Moving,
         Sign::Copying,
         Sign::Saving,
+        Sign::SavingSettings,
         Sign::Searching,
         Sign::Replacing,
         Sign::Defining,
