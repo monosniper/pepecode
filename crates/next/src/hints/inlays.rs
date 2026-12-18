@@ -212,7 +212,7 @@ impl Hints {
             cx.see::<Tools>(&()).cloned(),
             cx.see::<Languages>(&()).cloned(),
         );
-        if std::mem::replace(&mut self.served, Some(served)).as_ref() != self.served.as_ref() {
+        if self.served.replace(served).as_ref() != self.served.as_ref() {
             self.unserved = BTreeSet::new();
             self.ask_inlays(cx);
         }

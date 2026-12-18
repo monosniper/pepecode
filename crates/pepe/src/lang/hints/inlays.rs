@@ -19,7 +19,6 @@ pub(crate) struct Inlays {
 mod tests {
     use pepe_core::{Command, Cursor, Motion};
 
-    use super::*;
     use crate::app::App;
     use crate::editor::texts::msg::ScrollAfter;
     use crate::lsp::language_servers::PendingRequest;

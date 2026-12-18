@@ -12,7 +12,6 @@ use crate::{
         pdf_viewer::PdfView,
     },
 };
-pub(crate) use pepe_lib::viewers::pdf::pdf_frame;
 use pepe_lib::viewers::preview::Preview;
 
 /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла - его

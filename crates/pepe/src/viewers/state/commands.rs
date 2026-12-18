@@ -25,12 +25,12 @@ use crate::{
         pdf,
         pdf_viewer::{ARROW, Frame, PdfPart, part_at, pdf_size, strip_size},
         picture_viewer::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
-        view::pdf_frame,
     },
 };
 use pepe_lib::platform::needs::Purpose;
 use pepe_lib::viewers::{
     archive::{self, Format, Listing},
+    pdf::pdf_frame,
     picture::{self, Picture},
     video,
 };
