@@ -223,8 +223,8 @@
 
 # 18.40 сегмента "Изменения" без списка нет
 @ files/panel.rs
--    seen.ids::<Segment>().find_map(|part| seen.see::<Segment>(part))
-+    seen.ids::<Segment>().find_map(|_| None)
+-        .find_map(|part| seen.see::<Segment>(part))
++        .find_map(|_| None)
 
 # 18.41 нажатие сегмента без списка ничего не делает
 @ files/mod.rs

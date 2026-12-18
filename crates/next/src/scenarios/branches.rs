@@ -20,6 +20,7 @@ use crate::{
     layout::view::FRAME,
     status::view::{Asking, STATUS},
     texts::view::Decor,
+    vcs::view::Preparing,
 };
 
 use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
@@ -331,6 +332,7 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         h.finish(done);
         h.work();
         assert!(steps(h).is_empty(), "просмотр готов - окошка нет");
+        assert!(h.see::<Preparing>(&()).is_none(), "шага нет");
     });
 }
 
