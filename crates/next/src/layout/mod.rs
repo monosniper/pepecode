@@ -15,7 +15,9 @@ use pepe_ui::{
 
 use crate::exec::{
     Component, Cx, Family, Part, Reader, Seen, Tracked, View, WindowOp, feeds,
-    input::{Act, Button as Finger, Cursor, Grab, Input, ResizeDirection, Source, TipText, Under},
+    input::{
+        Act, Button as Finger, Cursor, Grab, Input, K, ResizeDirection, Source, TipText, Under,
+    },
     view::{
         Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
         Project, ROOT, Rect, Tip, Window,
@@ -278,10 +280,14 @@ impl Component for Layout {
             }
             AreaId::Frame => {
                 let name = project(seen);
-                let button = head(&name, seen)?.under((at.x as f32, at.y as f32));
+                let head = head(&name, seen)?;
+                let button = head.under((at.x as f32, at.y as f32));
 
                 Some(match button {
                     Some(Button::Project) => hand(Some(Act::MainMenu), Source::MenuButton),
+                    Some(Button::Branch) if head.heading.checkout => {
+                        hand(Some(Act::Key(K::GitCheckout)), Source::Branch)
+                    }
                     Some(Button::Close) => hand(Some(Act::Quit), Source::CloseButton),
                     Some(Button::Minimize) => hand(None, Source::Minimize),
                     Some(Button::Maximize) => hand(None, Source::Maximize),

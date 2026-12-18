@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use crate::{
-    exec::{Reply, work::Answer},
+    exec::{Reply, view::Origin, work::Answer},
     need::msg::Answer as Needed,
-    world::{GitSaid, Watched},
+    world::{GitSaid, Pasted, Prepared, Watched},
 };
 
 #[derive(Debug)]
@@ -12,6 +12,8 @@ pub enum VcsMsg {
     Review { base: String, label: Option<String> },
     /// Колонка авторов строк.
     Blame,
+    /// Ссылка на изменения; в окне просмотра - список изменённых файлов в панели.
+    Changes,
     /// Файлы, изменённые от ревизии просмотра: `git diff --name-status`.
     Reviewed(Answer<GitSaid>),
     /// Текущая ветка, локальные ветки, есть ли каталог `.git`.
@@ -36,6 +38,23 @@ pub enum VcsMsg {
     Seen(Watched),
     /// Ответ `Need` о программе git.
     Needed(Reply<Needed>),
+    /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
+    Ask { origin: Origin, checkout: bool },
+    /// Ветки origin, известные локально.
+    Known(Answer<GitSaid>),
+    /// Ветки origin с сервера.
+    Served(Answer<GitSaid>),
+    /// Проект переключён на ветку `name` либо причина отказа.
+    Switched {
+        name: String,
+        answer: Answer<Result<(), String>>,
+    },
+    /// Рабочий каталог просмотра готов.
+    Prepared(Answer<Prepared>),
+    /// Окно просмотра закрылось; отказ - словами.
+    Launched(Answer<Result<(), String>>),
+    /// Прочитанное из буфера обмена - окошку с этим номером.
+    Pasted(u64, Pasted),
 }
 
 /// Текущая ветка проекта (пустая - её нет), его локальные ветки по свежести и есть ли `.git`.

@@ -14,8 +14,10 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        Part, place_of,
-        view::{AreaId, AreaRef},
+        Part,
+        input::Button,
+        place_of,
+        view::{AreaId, AreaRef, Point},
     },
     files::view::TREE,
     layout::view::FRAME,
@@ -106,7 +108,7 @@ pub fn repo(files: &[(&str, &str)], reversed: bool) -> Harness {
 }
 
 /// Сценарий на репозитории в двух порядках.
-fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let mut h = repo(files, reversed);
@@ -124,7 +126,7 @@ fn color(h: &Harness, area: &AreaRef, text: &str) -> Option<u32> {
 }
 
 /// Надписи области.
-fn words(h: &Harness, area: &AreaRef) -> Vec<String> {
+pub(super) fn words(h: &Harness, area: &AreaRef) -> Vec<String> {
     h.rows(area).into_iter().map(|(_, text)| text).collect()
 }
 
@@ -271,6 +273,18 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
         let theme = &USUAL.theme;
         assert_eq!(color(h, &TREE, "src"), Some(theme.modified));
         assert_eq!(color(h, &TREE, "a.txt"), Some(theme.text));
+        let settings = pepe_lib::config::settings::Settings {
+            changed_folders: false,
+            ..Default::default()
+        };
+        h.exec
+            .send(crate::config::msg::ConfigMsg::Settings(Box::new(settings)));
+        h.settle();
+        assert_eq!(
+            color(h, &TREE, "src"),
+            Some(theme.text),
+            "настройка выключена"
+        );
     });
 }
 
@@ -289,7 +303,7 @@ fn reviewing(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -
     for (name, text) in changed {
         std::fs::write(h.path(name), text).unwrap();
     }
-    git(&h, &["commit", "-q", "-am", "ветка"]);
+    git(&h, &["commit", "-q", "--allow-empty", "-am", "ветка"]);
     h.begin();
     let label = Some("ветка".into());
     h.exec.send(VcsMsg::Review { base, label });
@@ -327,6 +341,16 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
         let tabs = strip(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
         assert_ne!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
+        h.click_label(&FRAME, "ветка");
+        h.work();
+        let line = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Prompt,
+        };
+        assert!(
+            words(h, &line).is_empty(),
+            "ветку окна просмотра не сменить"
+        );
     });
 }
 
@@ -399,8 +423,88 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             area: AreaId::Blame(h.path("a.txt")),
         };
         assert_eq!(words(h, &column).len(), 4, "автор и дата у каждой строки");
+        let edge = place_of(&h.exec, &column).unwrap();
+        let grip = Point {
+            x: edge.x + edge.width - 1.0,
+            y: edge.y + 10.0,
+        };
+        h.exec.press(grip, Button::Left);
+        let to = Point {
+            x: grip.x + 50.0,
+            ..grip
+        };
+        h.exec.pointer(to);
+        h.exec.release(to, Button::Left);
+        assert_eq!(left(h).unwrap() - before, 209.0, "колонку дотянули");
+        let edge = place_of(&h.exec, &column).unwrap();
+        let grip = Point {
+            x: edge.x + edge.width - 1.0,
+            ..grip
+        };
+        h.exec.press(grip, Button::Left);
+        let to = Point { x: edge.x, ..grip };
+        h.exec.pointer(to);
+        h.exec.release(to, Button::Left);
+        assert_eq!(left(h).unwrap() - before, 80.0, "не уже предела");
         h.key("Ctrl+Alt+A");
         assert_eq!(left(h).unwrap(), before, "колонки нет");
         assert!(words(h, &column).is_empty());
+    });
+}
+
+#[test]
+fn the_review_window_lists_its_changed_files_in_the_panel() {
+    both_reviewing(&[("b.txt", "в\n")], |h| {
+        h.key("Ctrl+Shift+M");
+        h.work();
+        let listed = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Listing,
+        };
+        assert_eq!(words(h, &listed), ["M  b.txt"]);
+        assert!(words(h, &crate::files::view::PANEL).contains(&t(Words::Changes).to_owned()));
+        h.key("Esc");
+        assert!(words(h, &listed).is_empty(), "Esc убирает список");
+        let shown = |h: &Harness| {
+            let shown = h.see::<crate::panes::view::Shown>(&());
+
+            shown.and_then(|it| it.active().cloned())
+        };
+        h.key("Ctrl+Shift+M");
+        h.work();
+        h.key("Enter");
+        h.work();
+        assert_eq!(shown(h), Some(h.path("b.txt")));
+        h.close("b.txt");
+        h.click_label(&listed, "M  b.txt");
+        h.work();
+        assert_eq!(shown(h), Some(h.path("b.txt")), "нажатие открывает");
+    });
+}
+
+#[test]
+fn a_review_without_changes_says_so() {
+    both_reviewing(&[], |h| {
+        h.key("Ctrl+Shift+M");
+        h.work();
+        assert_eq!(h.notice().map(|it| it.0), Some(t(Words::NoChangesFromBase)));
+    });
+}
+
+#[test]
+fn the_list_of_changes_goes_with_its_project() {
+    both_reviewing(&[("b.txt", "в\n")], |h| {
+        h.key("Ctrl+Shift+M");
+        h.work();
+        let listed = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Listing,
+        };
+        assert!(!words(h, &listed).is_empty());
+        std::fs::create_dir(h.path("другой")).unwrap();
+        h.exec.project(h.path("другой"));
+        h.settle();
+        assert!(words(h, &listed).is_empty());
+        assert!(h.see::<crate::files::view::Listing>(&Part::Vcs).is_none());
     });
 }

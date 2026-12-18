@@ -58,6 +58,13 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ),
     ("", &[], "авторы", 18, "git нет"),
     (
+        "",
+        &[K::GitReview],
+        "строка",
+        18,
+        "В-p18-2: строки ввода в строке статуса нет",
+    ),
+    (
         "дерево",
         &[K::FileSave],
         "запись файлов",
@@ -211,7 +218,14 @@ const PAGES: &[K] = &[
 ];
 
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
-const PROJECT: &[K] = &[K::FindProject, K::ReplaceProject, K::FindFile];
+const PROJECT: &[K] = &[
+    K::FindProject,
+    K::ReplaceProject,
+    K::FindFile,
+    K::GitBranches,
+    K::GitCheckout,
+    K::GitReview,
+];
 
 /// Переключатели строки поиска: с Ctrl нажатие не о них.
 const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
@@ -423,19 +437,22 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
-        let name = match work.lane() {
-            Lane::Writes => "запись файлов",
-            Lane::Clipboard => "чтение буфера",
-            Lane::Server(_) => continue,
-            Lane::Search => match work.name() {
-                Some("find") => "поиск в файле",
-                Some("walk") => "индекс файлов",
-                Some("rank") => "ранжирование",
-                name => panic!("{name:?}: работы нет в эталоне"),
-            },
-            lane => panic!("{lane:?}: работы нет в эталоне"),
+        let name = match (work.lane(), work.name()) {
+            (Lane::Server(_), _) => continue,
+            (Lane::Writes, _) => Some("запись файлов"),
+            (Lane::Clipboard, _) => Some("чтение буфера"),
+            (Lane::Search, Some("find")) => Some("поиск в файле"),
+            (Lane::Search, Some("walk")) => Some("индекс файлов"),
+            (Lane::Search, Some("rank")) => Some("ранжирование"),
+            (Lane::Git, Some("known")) => Some("ветки"),
+            (Lane::Git, Some("heads")) => Some("текущая ветка"),
+            // Ветки с сервера у main - та же работа, что известные локально.
+            (Lane::Git, Some("served")) => None,
+            (lane, name) => panic!("{lane:?} {name:?}: работы нет в эталоне"),
         };
-        changed.insert(name.into(), String::new());
+        if let Some(name) = name {
+            changed.insert(name.into(), String::new());
+        }
         h.exec.done(work.run(&*h.world));
     }
 

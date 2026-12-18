@@ -95,6 +95,7 @@ macro_rules! families {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
@@ -216,7 +217,6 @@ pub enum Sign {
 #[cfg(test)]
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (13, &[Sign::SavingSettings]),
-    (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
     (22, &[Sign::Chatting]),
@@ -250,7 +250,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         17,
         &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
     ),
-    (18, &[K::GitBranches, K::GitCheckout, K::GitReview]),
     (
         19,
         &[
@@ -323,6 +322,12 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         K::GitBlame => VcsMsg::Blame.into(),
+        K::GitReview => VcsMsg::Changes.into(),
+        K::GitBranches | K::GitCheckout => {
+            let checkout = key == K::GitCheckout;
+
+            VcsMsg::Ask { origin, checkout }.into()
+        }
         K::CodeNextChange => VcsMsg::Jump(1).into(),
         K::CodePrevChange => VcsMsg::Jump(-1).into(),
         _ => return None,

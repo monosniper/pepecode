@@ -2,6 +2,7 @@
 //! поле ввода. Состояние - под указателем ли, выбрано ли - говорит владелец области.
 
 mod blame;
+mod branches;
 mod button;
 mod empty;
 mod field;
@@ -15,6 +16,7 @@ mod popup;
 mod surface;
 mod tabs;
 
+pub use branches::{BranchesPlace, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at};

@@ -1,6 +1,7 @@
 //! Сценарии: сырой ввод, чтение только опубликованного.
 
 mod acceptance;
+mod branches;
 mod colors;
 mod cost;
 mod drawing;

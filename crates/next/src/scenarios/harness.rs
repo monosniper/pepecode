@@ -49,11 +49,11 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::Button,
+        input::{Act as Action, Button},
         place_of,
         view::{
-            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing, Window,
-            WindowView,
+            Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
+            Window, WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
@@ -1175,6 +1175,9 @@ impl Harness {
     /// Слова строки ввода и её списка, какими их пишет `App::observed`; `was` - прежние слова
     /// списка: main помнит его и после закрытия строки.
     pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
+        if let Some(words) = self.branches() {
+            return [("строка", words), ("список", String::new())];
+        }
         let Some(line) = self.prompt() else {
             // Поле имени в дереве у main - такая же строка.
             let naming = self.see::<Naming>(&()).map(|naming| {
@@ -1204,6 +1207,29 @@ impl Harness {
         });
 
         [("строка", words), ("список", listed.unwrap_or(was.into()))]
+    }
+
+    /// Окошко веток словами строки ввода main: вид и набранное; без git веток в нём нет.
+    fn branches(&self) -> Option<String> {
+        let line = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Prompt,
+        };
+        let origin = self.see::<Area>(&line)?.origin.as_ref()?;
+        let label = match origin.act {
+            Action::Key(Act::GitBranches) => Label::AskBranch,
+            _ => Label::AskCheckout,
+        };
+        // Поле - первая надпись окошка; пустое показывает подсказку.
+        let typed = self.rows(&line).into_iter().next().map(|(_, text)| text);
+        let typed = typed
+            .filter(|it| it != t(Label::Branch))
+            .unwrap_or_default();
+
+        Some(format!(
+            "{} {typed:?} [false, false, false] замена в фокусе false",
+            t(label)
+        ))
     }
 
     /// Обходов проекта и поисков по нему с прошлого вызова.
@@ -1810,6 +1836,11 @@ impl Harness {
     }
 
     /// Сообщение строки статуса.
+    /// Подложной git: команды по порядку и запущенные окна.
+    pub fn git<R>(&self, read: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
+        read(&mut self.world.state().git)
+    }
+
     pub fn notice(&self) -> Option<(&str, Tone)> {
         let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
 

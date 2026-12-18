@@ -84,6 +84,25 @@ pub fn fonts() -> String {
     named.join(", ")
 }
 
+/// `git init` и коммит всех файлов каталога.
+pub fn init_git(dir: &Path) {
+    let git = |args: &[&str]| {
+        // Один и тот же коммит в обоих проходах: время правки строк - в сводке `Vcs`.
+        let done = std::process::Command::new("git")
+            .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
+            .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
+            .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .expect("git");
+        assert!(done.status.success(), "git {args:?}: {done:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "обстановка"]);
+}
+
 /// Файлы каталога `dir` с текстом, по порядку имён; внутренности git - мимо.
 pub fn files(dir: &Path) -> Vec<(String, String)> {
     let mut seen = Vec::new();

@@ -21,7 +21,9 @@ use pepe_ui::{
     paint::FONT_SIZE,
     text::Phrase,
 };
-use view::{Keymap, Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps};
+use view::{
+    ChangedFolders, Keymap, Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps,
+};
 
 struct Modules {
     on: LanguagesView,
@@ -76,7 +78,7 @@ pub struct Config {
 feeds! { Config {
     commands: Commands[id: ()] => { Tools(id) }
     modules: Modules[id: ()] => { Languages(id) }
-    taste: Taste[id: ()] => { Style(id), Wraps(id), Keymap(id) }
+    taste: Taste[id: ()] => { Style(id), Wraps(id), Keymap(id), ChangedFolders(id) }
 } }
 
 impl View<Tools> for Commands {
@@ -109,6 +111,12 @@ impl View<Style> for Taste {
 impl View<Wraps> for Taste {
     fn view(&self, (): &(), _: &mut Reader) -> bool {
         self.settings.wrap
+    }
+}
+
+impl View<ChangedFolders> for Taste {
+    fn view(&self, (): &(), _: &mut Reader) -> bool {
+        self.settings.changed_folders
     }
 }
 

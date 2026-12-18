@@ -133,6 +133,8 @@ fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
+        // Окно просмотра в main - не работа, а просьба окну.
+        (Lane::Tools, Some("launch")) => None,
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
@@ -159,6 +161,11 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "heads" => "текущая ветка",
             "reviewed" => "файлы просмотра",
             "diff" => "изменённые строки",
+            "known" => "ветки",
+            // Ветки с сервера в main - та же работа, что известные локально.
+            "served" => return None,
+            "switch" => "переход на ветку",
+            "view" => "просмотр ветки",
             other => panic!("работы git `{other}` нет"),
         }),
         (Lane::Reads, name) => {
@@ -289,13 +296,15 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        assert!(!record.git, "git нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
             let file = root.join(name);
             fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
             fs::write(file, text).expect("файл проекта");
+        }
+        if record.git {
+            pepe_replay::init_git(&root);
         }
         let window = WindowView {
             width: record.width.into(),

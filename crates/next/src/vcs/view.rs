@@ -2,7 +2,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_ui::{draw::Names, git_status::GitStatuses};
 
-use crate::exec::{Key, Many, One, Part, Seen};
+use crate::{
+    config::view::ChangedFolders,
+    exec::{Key, Many, One, Part, Seen},
+};
 
 /// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -25,8 +28,6 @@ impl Key for Heading {
 pub struct NamePaintView {
     pub root: PathBuf,
     pub statuses: Arc<GitStatuses>,
-    /// Папки с изменениями внутри - цветом изменённого.
-    pub folders: bool,
 }
 
 /// Цвет имён файлов от знающего: id - кто.
@@ -44,7 +45,9 @@ pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
         .ids::<NamePaint>()
         .find_map(|id| seen.see::<NamePaint>(id))?;
 
-    Some((paint.root.as_path(), &*paint.statuses, paint.folders))
+    let folders = seen.see::<ChangedFolders>(&()).copied().unwrap_or(true);
+
+    Some((paint.root.as_path(), &*paint.statuses, folders))
 }
 
 /// Колонка авторов строк у показанного текста: её ширина при масштабе 1.

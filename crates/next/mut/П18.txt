@@ -105,3 +105,66 @@
 @ vcs/mod.rs
 -            self.blaming && blame.is_some_and(|it| !it.is_empty())
 +            blame.is_some_and(|it| !it.is_empty())
+
+# 18.20 после перехода на ветку ответы git не устарели: состояние и авторы - из кэша
+@ vcs/mod.rs
+-        self.outdate(&[], true, cx);
+-        cx.to(DiskMsg::Sweep);
++        cx.to(DiskMsg::Sweep);
+-                self.outdate(paths, *all || !moved.is_empty(), cx);
++                self.outdate(paths, !moved.is_empty(), cx);
+
+# 18.21 список просмотра остаётся после закрытия проекта
+@ vcs/mod.rs
+-        self.changes.remove(&(), cx);
+
+# 18.22 переход на ветку с правками в открытых текстах
+@ vcs/branches.rs
+-        if crate::list::edited(&cx.seen()).next().is_some() {
++        if crate::list::edited(&cx.seen()).next().is_some() && false {
+
+# 18.23 переход на ветку не сверяет открытые тексты с диском
+@ vcs/mod.rs
+-        self.outdate(&[], true, cx);
+-        cx.to(DiskMsg::Sweep);
++        self.outdate(&[], true, cx);
+
+# 18.24 ветки с сервера заменяются известными локально, пришедшими позже
+@ vcs/branches.rs
+-        let Some(known) = said(answer).filter(|_| !self.served) else {
++        let Some(known) = said(answer) else {
+
+# 18.25 Enter в окошке перехода без выбранной ветки переходит на набранное
+@ vcs/branches.rs
+-            (true, None) => {}
++            (true, None) => self.checkout(open.field.text().to_owned(), false, cx),
+
+# 18.26 текущая ветка не отмечена в окошке перехода
+@ vcs/branches.rs
+-            open.checkout && !remote && name == self.heads.head
++            open.checkout && !remote && name == "нет"
+
+# 18.27 кнопка ветки работает в окне просмотра
+@ layout/mod.rs
+-                    Some(Button::Branch) if head.heading.checkout => {
++                    Some(Button::Branch) => {
+
+# 18.28 колонку авторов тянут без пределов
+@ vcs/mod.rs
+-        let width = width.clamp(AUTHORS_MIN, AUTHORS_MAX);
++        let width = width.max(1.0);
+
+# 18.29 подсветка папок не слушает настройку
+@ vcs/view.rs
+-    let folders = seen.see::<ChangedFolders>(&()).copied().unwrap_or(true);
++    let folders = true;
+
+# 18.30 Esc не убирает список изменений
+@ vcs/changes.rs
+-            K::CommonCancel => _ = self.changes.remove(&(), cx),
++            K::CommonCancel => {}
+
+# 18.31 выбор стоит не на ветке, а на шапке группы
+@ vcs/branches.rs
+-        let picked = at.or(first).unwrap_or(0);
++        let picked = at.unwrap_or(0);

@@ -579,14 +579,14 @@ fn grey_row_does_nothing_but_says_why() {
     both(ONE, |h| {
         h.open("a.rs", false);
         h.key("x");
-        // Просмотр запроса на слияние - задача П18: хозяина у действия нет.
-        acts(h, &[K::EditUndo, K::GitReview], Source::Text);
+        // Предпросмотр справа - задача П20: хозяина у действия нет.
+        acts(h, &[K::EditUndo, K::ViewPreview], Source::Text);
         assert_eq!(menu(h).off, [false, true]);
         h.key("Down");
         h.key("Enter");
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(h.see::<Note>(&()).unwrap().refused, [Text::NotNow]);
-        acts(h, &[K::EditUndo, K::GitReview], Source::Text);
+        acts(h, &[K::EditUndo, K::ViewPreview], Source::Text);
         h.key("Enter");
         assert_eq!(h.text("a.rs"), ONE[0].1, "живая - делает");
     });

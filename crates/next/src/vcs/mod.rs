@@ -1,6 +1,8 @@
 //! Git: ветка проекта в заголовке, состояния файлов для цвета имён, авторы строк и подпись
 //! строки курсора. Команды git - полоса `Lane::Git`, её память старит только `Vcs`.
 
+mod branches;
+mod changes;
 pub mod msg;
 pub mod view;
 
@@ -30,14 +32,16 @@ use pepe_ui::{
 use crate::{
     disk::msg::{DiskEvent, DiskMsg},
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Tracked, View,
-        feeds,
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen, Tracked,
+        View, feeds,
+        input::{Button, Cursor as Pointer, Grab, Input, Source, Under},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Project, Rect,
-            Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point, Project,
+            Rect, Window,
         },
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
+    files::view::Listing,
     layout::view::Rooms,
     need::{
         Need,
@@ -51,12 +55,15 @@ use crate::{
     },
     world::{GitSaid, Watched, World},
 };
+use branches::{Branches, LINE};
+use changes::Changes;
 use msg::{Heads, VcsMsg};
 use view::{Authors, AuthorsView, Heading, HeadingView, NamePaint, NamePaintView, authors_width};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
+const GLIDE_DEADLINE: &str = "доезд списка";
 
 const STATUSES: Slot = Slot::new("status");
 const HEADS: Slot = Slot::new("heads");
@@ -104,6 +111,20 @@ pub struct Vcs {
     /// Тексты, о чьих изменённых строках git спрошен.
     diffed: BTreeSet<PathBuf>,
     columns: Tracked<Column>,
+    branches: Tracked<Branches>,
+    /// Ветки origin для окошка веток.
+    origins: Vec<String>,
+    /// Ветки с сервера пришли этому окошку: известные локально их не заменяют.
+    served: bool,
+    /// Идёт чтение веток с сервера.
+    branching: bool,
+    /// Сколько окошек веток открыто за всё время.
+    opened: u64,
+    changes: Tracked<Changes>,
+    /// Файлы просмотра просили показать списком.
+    listing: bool,
+    /// Ширина колонки авторов, которую дотянули; `None` - обычная.
+    authors: Option<f32>,
 }
 
 feeds! { Vcs {
@@ -112,6 +133,14 @@ feeds! { Vcs {
         Area(AreaRef { part: Part::Vcs, area: AreaId::Blame(path) }),
         Place(PlaceId { area: AreaRef { part: Part::Vcs, area: AreaId::Blame(path) }, .. })
             = column_place(path),
+    }
+    branches: Branches[id: ()] => {
+        Area(LINE),
+        Place(PlaceId { area: LINE, by: LINE }),
+    }
+    changes: Changes[id: ()] => {
+        Listing(Part::Vcs),
+        Area(AreaRef { part: Part::Vcs, area: AreaId::Listing }),
     }
     heading: HeadingView[id: ()] => { Heading(id) }
     names: NamePaintView[id: Part] => { NamePaint(id) }
@@ -157,11 +186,15 @@ impl View<Decor> for Lines {
     }
 }
 
-/// Ширина колонки авторов при масштабе 1.
+/// Ширина колонки авторов при масштабе 1 и пределы, в которых её тянут.
 const AUTHORS: f32 = 160.0;
+const AUTHORS_MIN: f32 = 80.0;
+const AUTHORS_MAX: f32 = 600.0;
+/// Ширина места протяжки у правого края колонки при масштабе 1: половина зазора между листами.
+const GRIP: f32 = 3.0;
 
-/// Колонка авторов строк показанного текста.
-struct Column;
+/// Колонка авторов строк показанного текста: её ширина при масштабе 1.
+struct Column(f32);
 
 fn column_area(path: PathBuf) -> AreaRef {
     AreaRef {
@@ -182,7 +215,7 @@ fn column_place(path: PathBuf) -> PlaceId {
 
 impl View<Authors> for Column {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> AuthorsView {
-        AuthorsView { width: AUTHORS }
+        AuthorsView { width: self.0 }
     }
 }
 
@@ -205,7 +238,7 @@ impl View<Place> for Column {
         let (Some(room), Some(text)) = (room, text) else {
             return PlaceView::default();
         };
-        let authors = AuthorsView { width: AUTHORS };
+        let authors = AuthorsView { width: self.0 };
         let width = authors_width(authors, seen.look().scale.ui, room) as f64;
 
         Rect::new(text.x - width, text.y, width, text.height).into()
@@ -251,6 +284,9 @@ impl Vcs {
         }
         self.root = root;
         self.need_asked = false;
+        self.branches.remove(&(), cx);
+        self.changes.remove(&(), cx);
+        self.origins.clear();
         self.repo(false, cx);
         self.watch = None;
         self.heads(cx);
@@ -285,12 +321,17 @@ impl Vcs {
     fn reviewed(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
         let listed = heard(answer);
         let listed = git::statuses(&listed);
+        if std::mem::take(&mut self.listing) {
+            let rows = (listed.iter())
+                .map(|(status, file)| (format!("{status}  {file}"), self.root.join(file)));
+            let rows = rows.collect();
+            self.list_changes(rows, cx);
+        }
         let statuses =
             (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
         let paint = NamePaintView {
             root: self.root.clone(),
             statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
-            folders: true,
         };
         if self.names.get(&Part::Vcs) != Some(&paint) {
             self.names.insert(Part::Vcs, paint, cx);
@@ -370,6 +411,7 @@ impl Vcs {
             });
         }
         self.publish_heading(cx);
+        self.offer(true, cx);
         if self.heads.repo {
             self.need_git(cx);
         }
@@ -414,7 +456,6 @@ impl Vcs {
         let paint = NamePaintView {
             root: self.root.clone(),
             statuses,
-            folders: true,
         };
         if self.names.get(&Part::Vcs) != Some(&paint) {
             self.names.insert(Part::Vcs, paint, cx);
@@ -711,7 +752,39 @@ impl Vcs {
         if let Some(path) = shown
             && self.columns.get(&path).is_none()
         {
-            self.columns.insert(path, Column, cx);
+            self.columns.insert(path, Column(self.width()), cx);
+        }
+    }
+
+    /// Ширина колонки авторов при масштабе 1.
+    fn width(&self) -> f32 {
+        self.authors.unwrap_or(AUTHORS)
+    }
+
+    /// Граница колонки авторов `path` - к точке окна `x`, в своих пределах.
+    fn pull_column(&mut self, path: &PathBuf, x: f64, cx: &mut Cx<Self>) {
+        let Some((_, place)) = cx.seen().place(&column_area(path.clone())) else {
+            return;
+        };
+        let width = ((x - place.rect.x) / f64::from(cx.look().scale.ui)) as f32;
+        let width = width.clamp(AUTHORS_MIN, AUTHORS_MAX);
+        self.authors = Some(width);
+        if let Some(column) = self.columns.get_mut(path, cx) {
+            column.0 = width;
+        }
+    }
+
+    /// Место протяжки у правого края колонки.
+    fn column_under(path: &Path, at: Point, seen: &Seen) -> Under {
+        let place = seen.place(&column_area(path.to_owned()));
+        let grip = f64::from(GRIP * seen.look().scale.ui);
+        match place {
+            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => Under {
+                source: Source::Grip,
+                cursor: Pointer::EwResize,
+                ..Under::default()
+            },
+            _ => Under::default(),
         }
     }
 
@@ -757,6 +830,17 @@ impl Component for Vcs {
             } => self.diffed(path, revision, answer, cx),
             VcsMsg::Jump(step) => self.jump(step, cx),
             VcsMsg::Needed(reply) => self.needed(reply, cx),
+            VcsMsg::Changes => {
+                self.listing = self.review.is_some();
+                self.review_files(cx);
+            }
+            VcsMsg::Ask { origin, checkout } => self.ask_branch(origin, checkout, cx),
+            VcsMsg::Known(answer) => self.known(answer, cx),
+            VcsMsg::Served(answer) => self.served(answer, cx),
+            VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
+            VcsMsg::Prepared(answer) => self.prepared(answer, cx),
+            VcsMsg::Launched(answer) => self.launched(answer, cx),
+            VcsMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
         }
         self.columns(cx);
     }
@@ -779,17 +863,55 @@ impl Component for Vcs {
         self.columns(cx);
     }
 
-    /// Колонка авторов: по ряду видимого текста.
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match (area, input) {
+            (AreaId::Prompt, input) => self.branch_input(input, cx),
+            (AreaId::Listing, input) => self.change_input(input, cx),
+            (
+                AreaId::Blame(_),
+                Input::Pointer {
+                    button: Button::Left,
+                    source: Source::Grip,
+                    ..
+                },
+            ) => cx.grab(Grab::Hold),
+            (
+                AreaId::Blame(path),
+                Input::Drag {
+                    at,
+                    source: Source::Grip,
+                    ..
+                },
+            ) => self.pull_column(path, at.x, cx),
+            _ => {}
+        }
+    }
+
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        match area {
+            AreaId::Prompt => self.branch_under(at, now, seen),
+            AreaId::Listing => Some(self.change_under(at, now, seen)),
+            AreaId::Blame(path) => Some(Self::column_under(path, at, seen)),
+            _ => None,
+        }
+    }
+
+    /// Окошко веток; колонка авторов - по ряду видимого текста.
     fn paint(
         &self,
         area: &AreaId,
         rect: Rect,
-        _: Instant,
+        now: Instant,
         look: &Look,
-        seen: &crate::exec::Seen,
+        seen: &Seen,
         out: &mut Display,
     ) {
         let AreaId::Blame(path) = area else {
+            match area {
+                AreaId::Prompt => self.branch_paint(now, (look, seen), out),
+                AreaId::Listing => self.change_paint(now, (look, seen), out),
+                _ => {}
+            }
             return;
         };
         let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
@@ -835,17 +957,25 @@ impl Component for Vcs {
         }
     }
 
-    fn next_deadline(&self, _: Instant, _: &crate::exec::Seen) -> Option<Due> {
-        let at = self.status_due?;
-
-        Some(Due {
+    /// Вопрос о состояниях файлов; список окошка веток едет - кадры.
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+        let glide = self.branch_due(now).or(self.change_due(now));
+        let glide = glide.map(|at| Due {
+            at,
+            frames: Frames::Until,
+            why: GLIDE_DEADLINE,
+        });
+        let status = self.status_due.map(|at| Due {
             at,
             frames: Frames::No,
             why: STATUS_DEADLINE,
-        })
+        });
+
+        glide.or(status)
     }
 
-    /// Ветки, корень, сведения о строках, состояния и слежка остаются; отложенный вопрос - нет.
+    /// Ветки, корень, сведения о строках, состояния и слежка остаются; отложенный вопрос и окошко
+    /// веток - нет.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Vcs {
             root: std::mem::take(&mut self.root),
@@ -860,6 +990,9 @@ impl Component for Vcs {
             need_asked: self.need_asked,
             focused: self.focused,
             watch: self.watch.take(),
+            origins: std::mem::take(&mut self.origins),
+            opened: self.opened,
+            authors: self.authors,
             ..Vcs::default()
         };
         self.status_soon(cx);
