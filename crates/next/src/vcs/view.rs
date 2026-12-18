@@ -46,3 +46,22 @@ pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
 
     Some((paint.root.as_path(), &*paint.statuses, paint.folders))
 }
+
+/// Колонка авторов строк у показанного текста: её ширина при масштабе 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuthorsView {
+    pub width: f32,
+}
+
+pub struct Authors;
+
+impl Key for Authors {
+    type Pub = One<super::Vcs>;
+    type Id = PathBuf;
+    type Value = AuthorsView;
+}
+
+/// Ширина колонки в пикселях в панели шириной `room`: не больше её половины.
+pub fn authors_width(authors: AuthorsView, ui: f32, room: usize) -> usize {
+    ((authors.width * ui) as usize).min(room / 2)
+}

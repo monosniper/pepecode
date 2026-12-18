@@ -6,13 +6,23 @@ use std::{
     time::Duration,
 };
 
-use pepe_ui::draw::USUAL;
+use pepe_ui::{
+    draw::USUAL,
+    text::{Text as Words, t},
+};
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::view::AreaRef,
+    exec::{
+        Part,
+        view::{AreaId, AreaRef},
+    },
+    files::view::TREE,
     layout::view::FRAME,
     panes::view::strip,
+    status::view::Notice,
+    texts::view::{Caret, Decor},
+    vcs::msg::VcsMsg,
     world::{Prepared, Target},
 };
 
@@ -167,5 +177,233 @@ fn the_cursor_line_is_signed_with_its_author() {
         let words = words(h, &area);
         let note = words.iter().find(|it| it.starts_with("Мария Котова, "));
         assert!(note.is_some_and(|it| it.ends_with("· начало")), "{words:?}");
+    });
+}
+
+/// Подпись строки курсора текста `name`: строка и слова.
+fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
+    let decor = h.see::<Decor>(&(Part::Vcs, h.path(name)))?;
+
+    decor.note.clone()
+}
+
+#[test]
+fn missing_git_is_asked_about_once_per_project() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(FILES, reversed);
+        git(&h, &["init", "-q", "-b", "trunk"]);
+        h.absent(&["git"]);
+        h.begin();
+        assert!(
+            h.title().is_some_and(|it| it.contains("git")),
+            "{:?}",
+            h.title()
+        );
+        h.key("Esc");
+        h.focus_window(true);
+        h.settle();
+        assert_eq!(h.title(), None, "второй раз не спрашивают");
+        h.check();
+    }
+}
+
+#[test]
+fn authors_follow_the_lines_of_an_edited_text() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.work();
+        assert!(note(h, "a.txt").is_some_and(|(line, _)| line == 0));
+        h.key("Enter");
+        h.work();
+        assert_eq!(
+            note(h, "a.txt").map(|(line, _)| line),
+            Some(1),
+            "строка уехала"
+        );
+        h.key("Up");
+        assert_eq!(note(h, "a.txt"), None, "у новой строки автора нет");
+    });
+}
+
+#[test]
+fn a_saved_text_asks_git_again() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.work();
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        h.wait(400);
+        h.settle();
+        assert_eq!(note(h, "a.txt"), None, "строка не записана в git");
+        let tabs = strip(false);
+        assert_eq!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
+    });
+}
+
+#[test]
+fn a_change_inside_git_asks_the_states_again() {
+    both_repo(FILES, |h| {
+        std::fs::write(h.path("b.txt"), "правлен\n").unwrap();
+        h.open("b.txt", false);
+        h.focus_window(true);
+        h.wait(400);
+        h.settle();
+        let tabs = strip(false);
+        assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        git(h, &["commit", "-q", "-am", "второй"]);
+        h.watched(&[".git/index"]);
+        h.settle();
+        h.wait(400);
+        h.settle();
+        assert_ne!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+    });
+}
+
+#[test]
+fn folders_with_changes_inside_are_painted_in_the_tree() {
+    let files = &[("src/x.txt", "x\n"), ("a.txt", "a\n")];
+    both_repo(files, |h| {
+        std::fs::write(h.path("src/x.txt"), "y\n").unwrap();
+        h.focus_window(true);
+        h.wait(400);
+        h.settle();
+        let theme = &USUAL.theme;
+        assert_eq!(color(h, &TREE, "src"), Some(theme.modified));
+        assert_eq!(color(h, &TREE, "a.txt"), Some(theme.text));
+    });
+}
+
+/// Окно просмотра: проект `files` с коммитом `changed` поверх первого, изменения - от первого.
+fn reviewing(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
+    let mut h = Harness::unstarted(files, reversed);
+    git(&h, &["init", "-q", "-b", "trunk"]);
+    git(&h, &["add", "-A"]);
+    git(&h, &["commit", "-q", "-m", "начало"]);
+    let base = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(h.path(""))
+        .output()
+        .expect("git");
+    let base = String::from_utf8_lossy(&base.stdout).trim().to_owned();
+    for (name, text) in changed {
+        std::fs::write(h.path(name), text).unwrap();
+    }
+    git(&h, &["commit", "-q", "-am", "ветка"]);
+    h.begin();
+    let label = Some("ветка".into());
+    h.exec.send(VcsMsg::Review { base, label });
+    h.settle();
+
+    h
+}
+
+fn both_reviewing(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
+    let files = &[("a.txt", "1\n2\n3\n4\n5\n6\n"), ("b.txt", "б\n")];
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let mut h = reviewing(files, changed, reversed);
+        scenario(&mut h);
+        h.check();
+    }
+}
+
+fn line(h: &Harness, name: &str) -> usize {
+    h.see::<Caret>(&h.path(name))
+        .map_or(0, |caret| caret.cursor.line)
+}
+
+#[test]
+fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
+    both_reviewing(&[("b.txt", "в\n")], |h| {
+        assert!(
+            words(h, &FRAME).contains(&"ветка".into()),
+            "{:?}",
+            words(h, &FRAME)
+        );
+        h.open("a.txt", false);
+        h.open("b.txt", false);
+        h.work();
+        let tabs = strip(false);
+        assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        assert_ne!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
+    });
+}
+
+#[test]
+fn a_reviewed_text_opens_on_its_first_change_and_f7_walks_the_changes() {
+    both_reviewing(&[("a.txt", "1\nдва\n3\n4\nпять\n6\n")], |h| {
+        h.open("a.txt", false);
+        h.work();
+        assert_eq!(line(h, "a.txt"), 1, "первое изменённое место");
+        h.key("F7");
+        assert_eq!(line(h, "a.txt"), 4);
+        h.key("F7");
+        assert_eq!(line(h, "a.txt"), 1, "по кругу");
+        h.key("Shift+F7");
+        assert_eq!(line(h, "a.txt"), 4);
+    });
+}
+
+#[test]
+fn f7_without_changes_says_so() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.work();
+        h.key("F7");
+        assert_eq!(line(h, "a.txt"), 0);
+        let said = h.see::<Notice>(&()).cloned().flatten().map(|it| it.text);
+        assert_eq!(said.as_deref(), Some(t(Words::NoChangedLines)));
+    });
+}
+
+#[test]
+fn authors_of_an_earlier_revision_are_moved_to_the_text() {
+    both_repo(FILES, |h| {
+        h.ask_open("a.txt", false);
+        // Прочитан и показан, вопрос об авторах ещё стоит.
+        let read = h.start();
+        h.finish(read);
+        h.key("Enter");
+        h.work();
+        assert_eq!(note(h, "a.txt").map(|(line, _)| line), Some(1));
+    });
+}
+
+#[test]
+fn only_the_shown_text_of_the_active_pane_is_signed() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        h.work();
+        assert_eq!(note(h, "a.txt"), None);
+        assert!(note(h, "b.txt").is_some());
+    });
+}
+
+#[test]
+fn the_authors_column_moves_the_text_and_signs_committed_lines() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.work();
+        let text = h.text_area("a.txt");
+        let left = |h: &Harness| {
+            h.rows(&text)
+                .iter()
+                .find(|(_, it)| it == "один")
+                .map(|(at, _)| at.x)
+        };
+        let before = left(h).unwrap();
+        h.key("Ctrl+Alt+A");
+        h.work();
+        assert_eq!(left(h).unwrap() - before, 160.0, "текст подвинут колонкой");
+        let column = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Blame(h.path("a.txt")),
+        };
+        assert_eq!(words(h, &column).len(), 4, "автор и дата у каждой строки");
+        h.key("Ctrl+Alt+A");
+        assert_eq!(left(h).unwrap(), before, "колонки нет");
+        assert!(words(h, &column).is_empty());
     });
 }

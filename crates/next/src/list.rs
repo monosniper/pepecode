@@ -131,6 +131,7 @@ macro_rules! families {
             Notice: notice = crate::status::view::Notice;
             Heading: heading = crate::vcs::view::Heading;
             NamePaint: name_paint = crate::vcs::view::NamePaint;
+            Authors: authors = crate::vcs::view::Authors;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -180,6 +181,8 @@ pub enum AreaId {
     Rail,
     /// Поле имени в строке дерева.
     Name,
+    /// Колонка авторов строк слева от текста.
+    Blame(PathBuf),
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -247,16 +250,7 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         17,
         &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
     ),
-    (
-        18,
-        &[
-            K::CodeNextChange,
-            K::CodePrevChange,
-            K::GitBranches,
-            K::GitCheckout,
-            K::GitReview,
-        ],
-    ),
+    (18, &[K::GitBranches, K::GitCheckout, K::GitReview]),
     (
         19,
         &[
@@ -329,6 +323,8 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         K::GitBlame => VcsMsg::Blame.into(),
+        K::CodeNextChange => VcsMsg::Jump(1).into(),
+        K::CodePrevChange => VcsMsg::Jump(-1).into(),
         _ => return None,
     })
 }

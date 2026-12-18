@@ -53,7 +53,7 @@ use crate::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
-    vcs::view::names,
+    vcs::view::{Authors, authors_width, names},
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
@@ -158,8 +158,18 @@ impl View<Islands> for Sides {
                 ..editor
             };
             let rows = page(&self.rows[side], column.width, look, fonts);
+            let mut island = Island::new(area, look.scale.ui, rows);
+            // Колонка авторов строк показанного - слева от текста.
+            let authors = self.shown[side]
+                .as_ref()
+                .and_then(|it| seen.see::<Authors>(it));
+            if let Some(authors) = authors {
+                let width = authors_width(*authors, look.scale.ui, column.width);
+                island.text.left += width;
+                island.text.width -= width;
+            }
 
-            (side == 0 || column.width > 0).then(|| Island::new(area, look.scale.ui, rows))
+            (side == 0 || column.width > 0).then_some(island)
         };
 
         IslandsView([0, 1].map(island))

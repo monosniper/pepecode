@@ -10,10 +10,10 @@ use crate::paint::{
 };
 
 /// Отступы подписей от краёв колонки и между автором и датой.
-const PAD: f32 = 6.0;
+pub(crate) const PAD: f32 = 6.0;
 
 /// Время самой старой и самой новой правки среди записанных строк файла.
-fn span(blames: &Blames) -> (u64, u64) {
+pub(crate) fn span(blames: &Blames) -> (u64, u64) {
     let times = blames.iter().flatten().map(|written| written.time);
 
     times.fold((u64::MAX, 0), |(old, new), time| {

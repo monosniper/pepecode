@@ -1,0 +1,105 @@
+# 18.01 авторы прежней ревизии: ответ о тексте до правок не сдвинут
+@ vcs/mod.rs
+-        git::shift(&mut kept, &mut lines.blame, &moves, count);
++        let _ = (&mut kept, &moves, count);
+
+# 18.02 авторы не едут за правками текста
+@ vcs/mod.rs
+-            Some(moves) => git::shift(&mut lines.changes, &mut lines.blame, &moves, count),
++            Some(_) => {}
+
+# 18.03 подпись строки - у любого текста, а не у показанного активной панели
+@ vcs/mod.rs
+-        if shown != Some(path) {
++        if shown.is_none() {
+
+# 18.04 вопрос о git - на каждую весть о ветках
+@ vcs/mod.rs
+-        if std::mem::replace(&mut self.need_asked, true) {
++        if false {
+
+# 18.05 фокус окна не спрашивает состояния
+@ vcs/mod.rs
+-                    self.status_soon(cx);
+-                }
+-                self.focused = focused;
++                }
++                self.focused = focused;
+
+# 18.06 записанный текст: ответы git о нём не устарели, состояния не спрошены
+@ vcs/mod.rs
+-        self.outdate(std::slice::from_ref(path), false, cx);
+-        self.ask_blame(path, cx);
++        self.ask_blame(path, cx);
+
+# 18.07 каталог .git не слушается
+@ vcs/mod.rs
+-                cx.subscribe(GitWatch(git), VcsMsg::Seen)
++                cx.subscribe(GitWatch(git.join("нет")), VcsMsg::Seen)
+
+# 18.08 перемена в .git не старит ответы и не спрашивает состояния
+@ vcs/mod.rs
+-    fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
+-        self.outdate(&[], true, cx);
++    fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
+
+# 18.09 окно просмотра подписывает ветку, а не просматриваемое
+@ vcs/mod.rs
+-            Some(Review {
+-                label: Some(label), ..
+-            }) => HeadingView {
++            Some(Review {
++                label: Some(label), ..
++            }) if false => HeadingView {
+
+# 18.10 F7 идёт назад
+@ list.rs
+-        K::CodeNextChange => VcsMsg::Jump(1).into(),
++        K::CodeNextChange => VcsMsg::Jump(-1).into(),
+
+# 18.11 курсор встаёт на первое изменённое место и не у только что открытого
+@ vcs/mod.rs
+-        let first = changes.first().copied().filter(|_| fresh);
++        let first = changes.first().copied().filter(|_| fresh || true);
+
+# 18.12 F7 без изменённых мест молчит
+@ vcs/mod.rs
+-            None => cx.to(StatusMsg::Show(t(Words::NoChangedLines).into())),
++            None => {}
+
+# 18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
+@ vcs/mod.rs
+-        let statuses = (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
++        let statuses = (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
+
+# 18.14 цвет имени во вкладке не по состоянию git
+@ panes/mod.rs
+-            tint: names(seen).map(|names| (path, names)),
++            tint: None,
+
+# 18.15 цвет имени в дереве не по состоянию git
+@ files/mod.rs
+-                    pen.tree(area, (&shelf.tree, top, names), edit, marks, lit)
++                    pen.tree(area, (&shelf.tree, top, None), edit, marks, lit)
+
+# 18.16 заголовок без ветки
+@ layout/mod.rs
+-            branch: branch.map_or("", |it| it.branch.as_str()),
++            branch: "",
+
+# 18.17 найденный репозиторий не спрашивает состояний сразу
+@ vcs/mod.rs
+-        if found {
+-            self.ask_statuses(cx);
++        if found {
+
+# 18.18 колонка авторов текста не двигает
+@ panes/mod.rs
+-                island.text.left += width;
+-                island.text.width -= width;
++                let _ = width;
+
+# 18.19 колонка остаётся после выключения
+@ vcs/mod.rs
+-            self.blaming && blame.is_some_and(|it| !it.is_empty())
++            blame.is_some_and(|it| !it.is_empty())

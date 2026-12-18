@@ -157,6 +157,8 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "blame" => "авторы строк",
             "status" => "состояния файлов",
             "heads" => "текущая ветка",
+            "reviewed" => "файлы просмотра",
+            "diff" => "изменённые строки",
             other => panic!("работы git `{other}` нет"),
         }),
         (Lane::Reads, name) => {

@@ -22,7 +22,7 @@ pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
 pub(crate) mod search;
-mod vcs;
+pub(crate) mod vcs;
 mod viewers;
 
 pub use chrome::form::{
