@@ -40,6 +40,7 @@
          self.open.remove(&(), cx);
 
 # 10.10 свёрнутый пустой список снимает и вопрос
+= в `typed` за `offer` идёт `cx.ask` в то же место ASKED, а `WorkOp::Ask` освобождает место так же, как `Cancel` (exec/work.rs `vacate`); в `answered` вопрос уже отвечен: у дополнения нет `about`, сохранённого ответа и второго `Fresh` не бывает, отказ (`refuse`) - единственный ответ
 @ completion/mod.rs
          if items.is_empty() {
 -            self.open.remove(&(), cx);

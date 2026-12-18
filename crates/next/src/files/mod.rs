@@ -754,6 +754,7 @@ impl Files {
             self.list(root, true, cx);
         }
         self.shelf.insert((), shelf, cx);
+        self.follow_keys(cx);
     }
 
     /// Путь `old` переехал в `new`: раскрытые каталоги и ждущее - за ним.
