@@ -16,6 +16,7 @@ use pepe_lib::{
     platform::{self, environment, needs},
     search::files::listed,
 };
+use pepe_ui::text::Phrase;
 use serde_json::Value;
 
 use super::{
@@ -136,6 +137,17 @@ impl World for Edge {
 
     fn choose_folder(&self) -> Option<PathBuf> {
         platform::choose_folder()
+    }
+
+    fn launch(&self, root: &Path) -> Result<(), String> {
+        // Команда - из запуска этого окна: путь к своему файлу пропадает после пересборки.
+        let command = std::env::args_os().next().unwrap_or_default();
+        let run = std::process::Command::new(command).arg(root).spawn();
+        match run.and_then(|mut window| window.wait()) {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
+            Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),
+        }
     }
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {

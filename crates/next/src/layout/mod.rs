@@ -526,6 +526,19 @@ fn project(seen: &Seen) -> String {
     name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
+/// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
+fn under_project(seen: &Seen) -> Option<Point> {
+    let name = project(seen);
+    let head = head(&name, seen)?;
+    let [(left, _), _] = head.places_of();
+    let (_, place) = seen.place(&FRAME)?;
+
+    Some(Point {
+        x: place.rect.x + f64::from(left),
+        y: place.rect.y + place.rect.height,
+    })
+}
+
 /// Заголовок с именем проекта `project`; окна нет - нет и его.
 fn head<'a>(project: &'a str, seen: &Seen<'a>) -> Option<Head<'a>> {
     let (_, place) = seen.place(&FRAME)?;

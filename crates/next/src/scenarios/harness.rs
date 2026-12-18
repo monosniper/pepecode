@@ -198,6 +198,8 @@ struct State {
     read: Vec<PathBuf>,
     /// Каталог, который выберут в окошке системы.
     chosen: Option<PathBuf>,
+    /// Открытые вторые окна: их проекты.
+    launched: Vec<PathBuf>,
     /// Чтение и запись каталога состояния падают.
     recall_falls: bool,
     keep_falls: bool,
@@ -356,6 +358,12 @@ impl World for Fake {
 
     fn choose_folder(&self) -> Option<PathBuf> {
         self.state().chosen.clone()
+    }
+
+    fn launch(&self, root: &Path) -> Result<(), String> {
+        self.state().launched.push(root.to_owned());
+
+        Ok(())
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
@@ -820,6 +828,11 @@ impl Harness {
 
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
+        Harness::of(Harness::folder(files), window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Свой каталог сценария с файлами `files`; каталог состояния - рядом, `.state`.
+    pub fn folder(files: &[(&str, &str)]) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
@@ -831,11 +844,16 @@ impl Harness {
             fs::write(path, text).unwrap();
         }
 
-        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+        dir
     }
 
     /// Окно `window` проекта `dir`, ещё не открытое.
     pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        Harness::rooted(dir.clone(), dir, window, reversed)
+    }
+
+    /// Окно `window` с корнем проекта `root`, каталог сценария - `dir`.
+    pub fn rooted(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         fuse::arm(None);
         let state = State {
             now: Instant::now(),
@@ -881,6 +899,7 @@ impl Harness {
             bin_falls: false,
             read: Vec::new(),
             chosen: None,
+            launched: Vec::new(),
             recall_falls: false,
             keep_falls: false,
         };
@@ -889,7 +908,7 @@ impl Harness {
             saved: dir.with_extension("state"),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, window, reversed);
+        let exec = Exec::new(world.clone(), root, window, reversed);
 
         Harness {
             exec,
@@ -959,7 +978,9 @@ impl Harness {
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         heard.sort();
+        // Без проекта слушать нечего.
         let root = seen.see::<Project>(&()).into_iter();
+        let root = root.filter(|root| !root.as_os_str().is_empty());
         let shown = root.chain(seen.see::<Folders>(&()).unwrap());
         let shown = shown.map(PathBuf::as_path);
         let shown: BTreeSet<&Path> = shown
@@ -1590,6 +1611,16 @@ impl Harness {
     /// Файл каталога состояния, путь от него.
     pub fn state_file(&self, name: &str) -> PathBuf {
         self.world.saved.join(name)
+    }
+
+    /// Каталог, который выберут в окошке системы.
+    pub fn choose_folder(&self, chosen: Option<PathBuf>) {
+        self.world.state().chosen = chosen;
+    }
+
+    /// Проекты открытых вторых окон с прошлого вызова.
+    pub fn launched(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().launched)
     }
 
     /// Чтение (`recall`) или запись каталога состояния падают.

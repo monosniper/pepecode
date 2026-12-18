@@ -503,3 +503,204 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         assert_eq!((caret.line, caret.column), (1, 0));
     });
 }
+
+/// Окно без проекта с недавними `p2`, исчезнувшим и `p1`.
+fn welcomed(reversed: bool) -> Harness {
+    let files = [("p1/a.rs", "alpha\n"), ("p2/b.rs", "beta\n")];
+    let dir = Harness::folder(&files);
+    let listed = ["p2", "нет", "p1"].map(|name| format!("{}\n", dir.join(name).display()));
+    let state = dir.with_extension("state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(state.join("recent"), listed.concat()).unwrap();
+    let window = super::harness::window(super::harness::WIDTH, 700.0);
+    let mut h = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
+    h.begin();
+
+    h
+}
+
+fn recent(h: &Harness) -> (Vec<String>, usize) {
+    let view = h.see::<crate::session::view::Recent>(&()).unwrap();
+    let names = view
+        .recent
+        .iter()
+        .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned());
+
+    (names.collect(), view.picked)
+}
+
+const WELCOME: crate::exec::view::AreaRef = crate::session::view::WELCOME;
+
+#[test]
+fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
+    for reversed in [false, true] {
+        let h = welcomed(reversed);
+        assert!(h.visible(&WELCOME));
+        assert_eq!(h.focus(), WELCOME);
+        assert_eq!(recent(&h), (vec!["p2".into(), "p1".into()], 0));
+        assert!(h.rows(&WELCOME).iter().any(|(_, text)| text == "p2"));
+    }
+}
+
+#[test]
+fn welcome_keys_pick_open_and_forget() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        for key in ["Down", "Down", "Down"] {
+            h.key(key);
+        }
+        assert_eq!(recent(&h).1, 2, "упирается в последнюю");
+        h.key("Up");
+        h.key("Delete");
+        h.settle();
+        assert_eq!(recent(&h), (vec!["p1".into()], 1));
+        let listed = parse(state(&h, "recent").unwrap().as_bytes());
+        assert_eq!(listed, [h.path("нет"), h.path("p1")]);
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
+        assert!(!h.visible(&WELCOME));
+        let listed = parse(state(&h, "recent").unwrap().as_bytes());
+        assert_eq!(listed[0], h.path("p1"));
+    }
+}
+
+#[test]
+fn held_delete_forgets_one_project() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        h.key("Down");
+        h.key("Delete");
+        h.repeat("Delete");
+        h.settle();
+        assert_eq!(recent(&h).0, ["p1"]);
+    }
+}
+
+#[test]
+fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        let p1 = h.label(&WELCOME, "p1");
+        h.press(p1, crate::exec::input::Button::Right);
+        h.settle();
+        assert_eq!(recent(&h).1, 2, "правая кнопка выбирает строку");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(recent(&h).0, ["p2"], "пункт меню убирает проект");
+        let p2 = h.label(&WELCOME, "p2");
+        h.press(p2, crate::exec::input::Button::Left);
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
+    }
+}
+
+#[test]
+fn chosen_folder_opens_here_without_a_project_and_in_a_new_window_with_one() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        h.choose_folder(Some(h.path("p2")));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
+        assert!(h.launched().is_empty());
+        h.choose_folder(Some(h.path("p1")));
+        h.key("Ctrl+O");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
+        assert_eq!(h.launched(), [h.path("p1")]);
+        h.choose_folder(None);
+        h.key("Ctrl+O");
+        h.settle();
+        assert!(h.launched().is_empty(), "передумал - ничего");
+    }
+}
+
+#[test]
+fn second_folder_choice_waits_for_the_first() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        h.key("Ctrl+O");
+        let signs = |h: &Harness| {
+            let working = h.see::<crate::exec::view::Working>(&()).unwrap();
+            let choosing = working
+                .iter()
+                .filter(|(sign, _)| *sign == crate::list::Sign::Choosing);
+
+            choosing.count()
+        };
+        assert_eq!(signs(&h), 1);
+        h.key("Ctrl+O");
+        let works = h.start();
+        assert_eq!(works.len(), 1, "второго окошка нет");
+        h.finish(works);
+        h.settle();
+        assert_eq!(signs(&h), 0);
+    }
+}
+
+#[test]
+fn project_menu_opens_a_recent_project_and_forgets_one() {
+    for reversed in [false, true] {
+        let mut h = welcomed(reversed);
+        h.choose_folder(Some(h.path("p1")));
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p1")));
+        h.menu_button();
+        h.settle();
+        let items = |h: &Harness| {
+            let menu = h.see::<crate::popup::view::Listed>(&()).unwrap();
+
+            menu.items
+                .iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(items(&h).first().map(String::as_str), Some("p2"));
+        assert_eq!(items(&h).len(), 2);
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
+        h.menu_button();
+        h.settle();
+        assert_eq!(items(&h).first().map(String::as_str), Some("p1"));
+        h.key("Delete");
+        h.settle();
+        assert_eq!(items(&h).len(), 1, "меню - с новыми строками");
+        assert_eq!(recent(&h).0, ["p2"]);
+        h.key("Esc");
+        h.menu_button();
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.launched(), [h.path("p1")], "открыть папку - в новом окне");
+    }
+}
+
+#[test]
+fn welcome_survives_its_panics() {
+    use crate::exec::At;
+    for at in [At::Input, At::Under, At::Paint, At::View] {
+        for reversed in [false, true] {
+            let mut h = welcomed(reversed);
+            h.key("Down");
+            h.panic_at(Part::Session, at, 0);
+            let p1 = h.label(&WELCOME, "p1");
+            h.exec.pointer(p1);
+            h.key("Down");
+            h.settle();
+            h.assert_fell();
+            h.check();
+            assert!(h.visible(&WELCOME), "{at:?}");
+            assert_eq!(recent(&h).0, ["p2", "p1"], "{at:?}");
+            h.key("Down");
+            h.key("Enter");
+            h.settle();
+            assert!(
+                h.see::<Project>(&())
+                    .is_some_and(|root| !root.as_os_str().is_empty())
+            );
+        }
+    }
+}

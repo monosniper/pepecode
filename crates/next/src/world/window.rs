@@ -27,7 +27,10 @@ use winit::{
 };
 
 use super::{Edge, Wake, cycle::Cycle, store::Kept};
-use crate::exec::{Exec, WindowOp, view::WindowView};
+use crate::exec::{
+    Exec, WindowOp,
+    view::{Project, WindowView},
+};
 
 type Failure = Box<dyn Error>;
 
@@ -50,6 +53,8 @@ struct Desk<F> {
     late: Vec<Late>,
     collected: (Sender<Then>, Receiver<Then>),
     failed: Option<Failure>,
+    /// Проект, имя которого в заголовке окна.
+    titled: Option<PathBuf>,
 }
 
 /// Заголовок окна проекта `root`.
@@ -187,6 +192,12 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         if asks.exit {
             return event_loop.exit();
         }
+        // Заголовок - за корнем проекта; спросить его у окна нельзя: Wayland не отвечает.
+        let root = cycle.exec.see::<Project>(&()).cloned().unwrap_or_default();
+        if self.titled.as_ref() != Some(&root) {
+            surface.window().set_title(&title(&root));
+            self.titled = Some(root);
+        }
         if let Some(cursor) = asks.cursor {
             surface.window().set_cursor(cursor);
         }
@@ -285,6 +296,7 @@ pub fn run(
         late,
         collected: mpsc::channel(),
         failed: None,
+        titled: None,
     };
     let ran = event_loop.run_app(&mut desk);
     if let Some(error) = desk.failed {

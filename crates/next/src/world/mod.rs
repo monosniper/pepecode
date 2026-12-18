@@ -110,6 +110,8 @@ pub trait World: Bin + Send + Sync {
     fn home(&self) -> Option<PathBuf>;
     /// Каталог, выбранный пользователем в окошке системы; передумал - `None`.
     fn choose_folder(&self) -> Option<PathBuf>;
+    /// Ещё одно окно редактора с проектом `root`; ждёт его конца, отказ - словами.
+    fn launch(&self, root: &Path) -> Result<(), String>;
     /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;

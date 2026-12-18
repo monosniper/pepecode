@@ -18,18 +18,18 @@ use crate::text::{Phrase, Text, t};
 /// Размеры доски при масштабе 1: колонка 680 с полями 24, отступ сверху 48, знак 88, кнопка
 /// 32 через 116 от верха, заголовок списка через 184, строки 52 через 218 (поиска проекта
 /// нет), поле снизу 24.
-const COLUMN: f32 = 680.0;
-const SIDE: f32 = 24.0;
-const TOP: f32 = 48.0;
-const LOGO: f32 = 88.0;
-const BUTTON_TOP: f32 = 116.0;
-const BUTTON: f32 = 32.0;
-const HEADING_TOP: f32 = 184.0;
-const ROWS_TOP: f32 = 218.0;
-const ROW: f32 = 52.0;
-const BOTTOM: f32 = 24.0;
-const OPEN: &str = t(Text::OpenFolder);
-const OPEN_KEY: Act = Act::ProjectOpen;
+pub(crate) const COLUMN: f32 = 680.0;
+pub(crate) const SIDE: f32 = 24.0;
+pub(crate) const TOP: f32 = 48.0;
+pub(crate) const LOGO: f32 = 88.0;
+pub(crate) const BUTTON_TOP: f32 = 116.0;
+pub(crate) const BUTTON: f32 = 32.0;
+pub(crate) const HEADING_TOP: f32 = 184.0;
+pub(crate) const ROWS_TOP: f32 = 218.0;
+pub(crate) const ROW: f32 = 52.0;
+pub(crate) const BOTTOM: f32 = 24.0;
+pub(crate) const OPEN: &str = t(Text::OpenFolder);
+pub(crate) const OPEN_KEY: Act = Act::ProjectOpen;
 /// Подсказка крестика недавнего проекта.
 pub(in crate::paint) const FORGET_TIP: Tip = Tip::Button {
     name: t(Text::ForgetRecent),
@@ -50,7 +50,7 @@ pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, Act); 2] = [
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.
-fn origin(width: usize, scale: f32) -> (f32, f32) {
+pub(crate) fn origin(width: usize, scale: f32) -> (f32, f32) {
     let column = (COLUMN * scale).min(width as f32);
 
     ((width as f32 - column) / 2.0 + SIDE * scale, TOP * scale)

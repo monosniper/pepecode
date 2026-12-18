@@ -18,8 +18,8 @@ use crate::{
     guard::msg::GuardMsg,
     history::msg::HistoryMsg,
     panes::msg::PanesMsg,
-    popup::msg::PopupMsg,
     search::msg::SearchMsg,
+    session::msg::SessionMsg,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -111,6 +111,7 @@ macro_rules! families {
             Journal: journal = crate::texts::view::Journal;
             Kept: kept = crate::texts::view::Kept;
             Closed: closed = crate::session::view::Closed;
+            Recent: recent = crate::session::view::Recent;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
@@ -181,6 +182,8 @@ pub enum AreaId {
     Rail,
     /// Поле имени в строке дерева.
     Name,
+    /// Стартовый экран.
+    Welcome,
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -217,7 +220,6 @@ pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
     (22, &[Sign::Chatting]),
-    (23, &[Sign::Choosing]),
 ];
 
 /// Тексты с несохранёнными правками.
@@ -269,7 +271,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     ),
     (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
-    (23, &[K::ProjectOpen]),
 ];
 
 /// Места, чьё нажатие ждёт своей задачи: её номер.
@@ -282,12 +283,11 @@ pub(crate) fn later_place(source: Source) -> Option<u8> {
 
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области, и у ждущих в `LATER`.
-pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
+pub(crate) fn home(act: Act, source: Source, _at: AreaRef) -> Option<Msg> {
     let origin = Origin { act, source };
-    let menu = |origin| PopupMsg::menu(origin, at);
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu => return Some(menu(origin).into()),
+        Act::MainMenu => return Some(SessionMsg::Menu(origin).into()),
         Act::Menu => return None,
         Act::Key(key) => key,
     };
@@ -296,6 +296,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
 
     Some(match key {
         K::FileSave => PanesMsg::SaveShown.into(),
+        K::ProjectOpen => SessionMsg::Choose.into(),
         K::TabsClose => close(CloseAction::This),
         K::TabsCloseOthers => close(CloseAction::Others),
         K::TabsCloseRight => close(CloseAction::Right),

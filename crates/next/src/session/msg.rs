@@ -4,7 +4,7 @@ use pepe_core::Encoding;
 use pepe_lib::session::places::Placement;
 
 use crate::{
-    exec::{Reply, work::Answer},
+    exec::{Reply, view::Origin, work::Answer},
     popup::msg::Picked,
     world::RescuedFile,
 };
@@ -33,6 +33,18 @@ pub enum SessionMsg {
     Restore(Reply<Picked>),
     /// Работа каталога состояния кончилась.
     Kept,
+    /// Выбрать папку в окошке системы.
+    Choose,
+    /// Ответ окошка выбора папки.
+    Chosen(Answer<Option<PathBuf>>),
+    /// Второе окно кончилось.
+    Launched(Answer<Result<(), String>>),
+    /// Меню проекта: недавние проекты и выбор папки.
+    Menu(Origin),
+    /// Ответ меню проекта.
+    Projects(Reply<Picked>),
+    /// Ответ меню недавнего проекта `root` стартового экрана.
+    Recalled { root: PathBuf, reply: Reply<Picked> },
 }
 
 /// Прочитанный сеанс проекта.

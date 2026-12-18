@@ -12,32 +12,50 @@ use std::{
 
 use pepe_core::Encoding;
 use pepe_lib::{
+    editor::list::pick,
     infra::{dirs::shorten_home, util::moved},
     platform::os_str,
     session::{
         places::{Placement, encodings, entry, place_entry, places, wraps},
-        projects::{parse, promote, session_name},
+        projects::{parse, promote, session_name, without},
     },
 };
-use pepe_ui::text::{Phrase, Text as Label, t};
+use pepe_ui::{
+    draw::{
+        Display, Look,
+        pen::{Pen, WelcomePlace, WelcomeSpot},
+    },
+    paint::POPUP_ROWS,
+    text::{Phrase, Text as Label, t},
+};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
         Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
         Tracked, View, feeds,
-        view::{Project, Window, WindowView},
+        input::{Act, Button, Context, Cursor, Input, K, Source, Tip, TipText, Under},
+        view::{
+            Area, AreaId, AreaKind, AreaView, Keys, Origin, Place, PlaceId, PlaceView, Point,
+            Project, Rect, Sign, Window, WindowView, Working,
+        },
         work::{Answer, Lane, Query, Slot},
     },
     file_ops::msg::FileOpsEvent,
     files::{msg::FilesMsg, view::Folders},
     guard::{Guard, msg::Leave},
-    layout::{msg::LayoutMsg, view::Split},
-    panes::view::{Shown, Tabs},
+    layout::{
+        msg::LayoutMsg,
+        view::{Favicon, Split, under_project},
+    },
+    panes::view::{Islands, Shown, Tabs, pane},
     popup::{
         Popup,
-        msg::{Ask, Choice, Picked, Question, Size},
+        msg::{
+            Anchor, Ask, Choice, Item, Listing, Picked, PopupMsg, Question, Sign as RowSign, Size,
+        },
     },
+    status::msg::StatusMsg,
     texts::{
         self,
         msg::{TextsEvent, TextsMsg},
@@ -46,7 +64,7 @@ use crate::{
     world::{RescuedFile, store::WINDOW},
 };
 use msg::{Resume, SessionMsg};
-use view::Closed;
+use view::{Closed, Recent, RecentView, WELCOME};
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
@@ -54,7 +72,18 @@ const KEEP: Duration = Duration::from_secs(2);
 const PLACES: usize = 500;
 
 const LEAVE: Slot = Slot::new("смена проекта");
-const RESCUE: Slot = Slot::new("спасённое");
+/// Места работ - имена потоков main.
+const CHOOSE: Slot = Slot::new("фоновая работа");
+const READ: Slot = Slot::new("чтение сеанса");
+const RECENT_LIST: Slot = Slot::new("список недавних");
+const RECENT_KEPT: Slot = Slot::new("недавние проекты");
+const KEPT: Slot = Slot::new("запись сеанса");
+const FORGET: Slot = Slot::new("восстановление");
+const LAUNCH: Slot = Slot::new("второе окно");
+const ASKED: Slot = Slot::new("вопрос о спасённом");
+const PROJECTS: Slot = Slot::new("меню проекта");
+const RECALLED: Slot = Slot::new("меню недавнего");
+const RESCUE: Slot = Slot::new("поиск спасённого");
 const KEEP_DEADLINE: &str = "запись сеанса";
 
 /// Кнопки окошка о спасённом.
@@ -64,7 +93,6 @@ const RESTORE: usize = 1;
 /// Файл списка недавних в каталоге состояния.
 const RECENT: &str = "recent";
 
-#[derive(Default)]
 pub struct Session {
     /// Проект, о котором сеанс: его места и его файл сеанса; `None` - корня ещё не видели.
     root: Option<PathBuf>,
@@ -78,8 +106,12 @@ pub struct Session {
     touched: bool,
     /// Окно, каким его видели в прошлый раз.
     window: Option<WindowView>,
-    /// Недавние проекты: каталог и его подпись.
-    recent: Vec<(PathBuf, String)>,
+    /// Недавние проекты и выбранная строка стартового экрана.
+    start: Tracked<Start>,
+    /// Стартовый экран открыт.
+    welcome: Tracked<Welcome>,
+    /// Пути недавних по порядку строк открытого меню проекта.
+    menu: Option<Vec<PathBuf>>,
     /// Места закрытых файлов проекта.
     places: Tracked<Spot>,
     /// Счёт мест: давнее - меньше.
@@ -88,15 +120,98 @@ pub struct Session {
     found: Vec<RescuedFile>,
 }
 
+/// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
+#[derive(Default)]
+struct Start {
+    recent: Vec<(PathBuf, String)>,
+    picked: usize,
+}
+
+/// Стартовый экран.
+struct Welcome;
+
 /// Место закрытого файла и когда его запомнили.
 struct Spot {
     placement: Placement,
     age: u64,
 }
 
+impl Default for Session {
+    fn default() -> Self {
+        Session {
+            root: None,
+            read: false,
+            written: Vec::new(),
+            checked_at: None,
+            touched: false,
+            window: None,
+            start: Tracked::starting([((), Start::default())]),
+            welcome: Tracked::default(),
+            menu: None,
+            places: Tracked::default(),
+            aged: 0,
+            found: Vec::new(),
+        }
+    }
+}
+
 feeds! { Session {
     places: Spot[path: PathBuf] => { Closed(path) }
+    start: Start[id: ()] => { Recent(id) }
+    welcome: Welcome[id: ()] => {
+        Area(WELCOME),
+        Place(PlaceId { area: WELCOME, by: WELCOME }),
+    }
 } }
+
+impl View<Recent> for Start {
+    fn view(&self, (): &(), _: &mut Reader) -> RecentView {
+        RecentView {
+            recent: self.recent.clone(),
+            picked: self.picked,
+        }
+    }
+}
+
+/// Действия стартового экрана.
+const WELCOME_ACTS: &[K] = &[
+    K::ListUp,
+    K::ListDown,
+    K::ListPageUp,
+    K::ListPageDown,
+    K::ListFirst,
+    K::ListLast,
+    K::ListAccept,
+    K::RecentForget,
+    K::CommonCancel,
+];
+
+impl View<Area> for Welcome {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Welcome,
+                text: false,
+                passing: false,
+            }),
+            take: true,
+            acts: WELCOME_ACTS,
+            // Удержание Delete не убирает проект за проектом.
+            once: &[K::RecentForget],
+            ..AreaView::plain(AreaKind::Pane)
+        }
+    }
+}
+
+impl View<Place> for Welcome {
+    /// На месте текста активной панели.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        seen.see::<Islands>(&());
+        seen.see::<Shown>(&());
+
+        Rect::from(pane(&seen.seen())).into()
+    }
+}
 
 impl View<Closed> for Spot {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> Placement {
@@ -230,7 +345,7 @@ impl Session {
         if files != self.written {
             self.written.clone_from(&files);
             let job = move |world: &dyn crate::world::World| world.keep(&files);
-            cx.query(Query::new(Lane::Writes, job), |_| SessionMsg::Kept);
+            cx.query(Query::new(Lane::Writes, job).at(KEPT), |_| SessionMsg::Kept);
         }
         match after {
             After::Later => {}
@@ -250,8 +365,10 @@ impl Session {
         (self.read, self.found) = (false, Vec::new());
         self.forget_places(cx);
         cx.cancel(RESCUE);
+        cx.cancel(ASKED);
         if first {
-            cx.query(Query::new(Lane::Tools, recent), SessionMsg::Recent);
+            let listed = Query::new(Lane::Tools, recent).at(RECENT_LIST);
+            cx.query(listed, SessionMsg::Recent);
         }
         if root.as_os_str().is_empty() {
             return;
@@ -267,13 +384,16 @@ impl Session {
             let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
             world.keep(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
         };
-        cx.query(Query::new(Lane::Writes, promoted), |_| SessionMsg::Kept);
+        cx.query(Query::new(Lane::Writes, promoted).at(RECENT_KEPT), |_| {
+            SessionMsg::Kept
+        });
         let file = (session_file(&root), root.clone());
         let read = Query::new(Lane::Tools, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
 
             Box::new(resume(&text, world))
-        });
+        })
+        .at(READ);
         cx.query(read, move |answer| SessionMsg::Read {
             root: root.clone(),
             answer,
@@ -395,7 +515,7 @@ impl Session {
             ..Question::default()
         };
         self.found = found;
-        cx.ask::<Popup>(Ask::Question(question), RESCUE, SessionMsg::Restore);
+        cx.ask::<Popup>(Ask::Question(question), ASKED, SessionMsg::Restore);
     }
 
     /// Ответ о спасённом: восстановить - текст каждому файлу, отбросить - забыть всё спасённое.
@@ -423,7 +543,9 @@ impl Session {
         let job = move |world: &dyn crate::world::World| {
             world.forget_rescued(&root, paths.as_deref());
         };
-        cx.query(Query::new(Lane::Writes, job), |_| SessionMsg::Kept);
+        cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
+            SessionMsg::Kept
+        });
     }
 }
 
@@ -458,6 +580,241 @@ fn resume(text: &[u8], world: &dyn crate::world::World) -> Resume {
     }
 }
 
+impl Session {
+    /// Открыть проект `root` в этом окне: о правках прежнего спросит `Guard`.
+    fn open(&mut self, root: PathBuf, cx: &mut Cx<Self>) {
+        cx.ask::<Guard>(Leave, LEAVE, move |reply| SessionMsg::Left {
+            root: root.clone(),
+            reply,
+        });
+    }
+
+    /// Окошко выбора папки; одно уже открыто - второго нет.
+    fn choose(&mut self, cx: &mut Cx<Self>) {
+        let working = cx.see::<Working>(&()).into_iter().flatten();
+        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) {
+            return;
+        }
+        let chosen = Query::new(Lane::Tools, |world| world.choose_folder());
+        cx.query(chosen.at(CHOOSE).sign(Sign::Choosing), SessionMsg::Chosen);
+    }
+
+    fn recent(&self) -> &[(PathBuf, String)] {
+        self.start.get(&()).map_or(&[], |start| &start.recent)
+    }
+
+    fn picked(&self) -> usize {
+        self.start.get(&()).map_or(0, |start| start.picked)
+    }
+
+    /// Стартовый экран есть, пока нет ни проекта, ни открытых файлов.
+    fn welcome(&mut self, cx: &mut Cx<Self>) {
+        let wanted = self.project().is_none() && cx.ids::<Text>().next().is_none();
+        match (wanted, self.welcome.get(&()).is_some()) {
+            (true, false) => _ = self.welcome.insert((), Welcome, cx),
+            (false, true) => _ = self.welcome.remove(&(), cx),
+            _ => {}
+        }
+    }
+
+    /// Строки меню проекта: недавние, кроме открытого, и выбор папки; пути по порядку строк.
+    fn rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
+        let root = self.project();
+        let recent = self.recent().iter().filter(|(path, _)| Some(path) != root);
+        let (mut rows, roots): (Vec<_>, Vec<_>) = (recent.take(POPUP_ROWS))
+            .map(|(path, label)| {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+                let item = Item {
+                    text: name.unwrap_or_else(|| label.clone()),
+                    sub: label.clone(),
+                    sign: Some(RowSign::Folder),
+                    forget: true,
+                    ..Item::default()
+                };
+
+                (item, path.clone())
+            })
+            .unzip();
+        rows.push(Item {
+            text: t(Label::OpenFolderDots).into(),
+            sub: t(Label::InNewWindow).into(),
+            key: Some(K::ProjectOpen),
+            sign: Some(RowSign::FolderOpen),
+            ..Item::default()
+        });
+
+        (rows, roots)
+    }
+
+    /// Меню проекта под кнопкой проекта: недавние открываются в этом окне, выбранная папка - в
+    /// новом.
+    fn project_menu(&mut self, origin: Origin, cx: &mut Cx<Self>) {
+        let (items, roots) = self.rows();
+        let anchor = Anchor::Point(under_project(&cx.seen()).unwrap_or_default());
+        let listing = Listing {
+            origin: Some(origin),
+            anchor,
+            items,
+            tall: true,
+            places: None,
+        };
+        self.menu = Some(roots);
+        cx.ask::<Popup>(Ask::Menu(listing), PROJECTS, SessionMsg::Projects);
+    }
+
+    /// Ответ меню проекта: проект открывается, выбор папки, проект убирается из недавних.
+    fn projects(&mut self, reply: Reply<Picked>, cx: &mut Cx<Self>) {
+        match reply {
+            Reply::Answered(Picked::Item { item, .. }) => {
+                let roots = self.menu.take().unwrap_or_default();
+                match roots.get(item) {
+                    Some(root) => self.open(root.clone(), cx),
+                    None => self.choose(cx),
+                }
+            }
+            Reply::Answered(Picked::Forget(item)) => {
+                let root = self
+                    .menu
+                    .as_ref()
+                    .and_then(|roots| roots.get(item))
+                    .cloned();
+                if let Some(root) = root {
+                    self.forget(&root, cx);
+                }
+            }
+            Reply::Answered(Picked::Filter(_)) => {}
+            _ => self.menu = None,
+        }
+    }
+
+    /// Убирает проект `root` из недавних: открытый не убирается, папка не трогается, файл
+    /// списка пишется сразу. Выбор стартового экрана и меню проекта - на соседней строке.
+    fn forget(&mut self, root: &Path, cx: &mut Cx<Self>) {
+        if self.project().is_some_and(|open| open == root) {
+            return;
+        }
+        let Some(index) = self.recent().iter().position(|(path, _)| path == root) else {
+            return;
+        };
+        if let Some(start) = self.start.get_mut(&(), cx) {
+            start.recent.remove(index);
+            // Строка 0 - "Открыть папку", проекты - с первой.
+            if start.picked > index + 1 {
+                start.picked -= 1;
+            }
+            start.picked = start.picked.min(start.recent.len());
+        }
+        if self.menu.is_some() {
+            let (items, roots) = self.rows();
+            self.menu = Some(roots);
+            cx.to(PopupMsg::Reload {
+                owner: Part::Session,
+                items,
+            });
+        }
+        let root = root.to_owned();
+        let forgotten = move |world: &dyn crate::world::World| {
+            let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
+            world.keep(&[(PathBuf::from(RECENT), without(&root, &listed))]);
+        };
+        cx.query(Query::new(Lane::Writes, forgotten).at(RECENT_KEPT), |_| {
+            SessionMsg::Kept
+        });
+    }
+
+    /// Сколько недавних видно на стартовом экране.
+    fn fit(&self, cx: &Cx<Self>) -> usize {
+        let Some((_, place)) = cx.seen().place(&WELCOME) else {
+            return 0;
+        };
+        let mut out = Display::default();
+        let pen = Pen {
+            out: &mut out,
+            look: cx.look(),
+            fonts: cx.fonts(),
+        };
+
+        WelcomePlace::new(&pen, place.rect.area(), self.recent().len()).fit()
+    }
+
+    /// Клавиша стартового экрана: стрелки двигают выбор по видимым строкам, Enter открывает
+    /// выбранное, Delete убирает выбранный проект из недавних.
+    fn welcome_key(&mut self, act: K, cx: &mut Cx<Self>) {
+        let last = self.recent().len().min(self.fit(cx));
+        let picked = self.picked().min(last);
+        let shape = (last + 1, last + 1);
+        if let Some(picked) = pick(Some(act), picked, shape, true, |_| false) {
+            if let Some(start) = self.start.get_mut(&(), cx) {
+                start.picked = picked;
+            }
+            return;
+        }
+        match act {
+            K::ListAccept => self.accept(picked, cx),
+            K::RecentForget => {
+                let root = picked.checked_sub(1).and_then(|at| self.recent().get(at));
+                if let Some((root, _)) = root.cloned() {
+                    self.forget(&root, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Строка `picked` стартового экрана: первая - выбор папки, остальные - недавние проекты.
+    fn accept(&mut self, picked: usize, cx: &mut Cx<Self>) {
+        if let Some(start) = self.start.get_mut(&(), cx) {
+            start.picked = picked;
+        }
+        match picked.checked_sub(1).and_then(|at| self.recent().get(at)) {
+            Some((root, _)) => self.open(root.clone(), cx),
+            None => self.choose(cx),
+        }
+    }
+
+    /// Правая кнопка на недавнем проекте `index` стартового экрана: строка выбрана, меню - у
+    /// точки `at`.
+    fn recall_menu(&mut self, index: usize, at: Point, cx: &mut Cx<Self>) {
+        let Some((root, _)) = self.recent().get(index).cloned() else {
+            return;
+        };
+        if let Some(start) = self.start.get_mut(&(), cx) {
+            start.picked = index + 1;
+        }
+        let listing = Listing {
+            origin: Some(Origin {
+                act: Act::Menu,
+                source: Source::Row(index),
+            }),
+            anchor: Anchor::Point(at),
+            items: vec![Item {
+                text: t(Label::ForgetRecent).into(),
+                key: Some(K::RecentForget),
+                ..Item::default()
+            }],
+            tall: false,
+            places: None,
+        };
+        cx.ask::<Popup>(Ask::Menu(listing), RECALLED, move |reply| {
+            let root = root.clone();
+
+            SessionMsg::Recalled { root, reply }
+        });
+    }
+
+    /// Что стартового экрана под источником указателя.
+    fn spot(source: Option<Source>) -> Option<WelcomeSpot> {
+        match source? {
+            Source::Empty(K::ProjectOpen) => Some(WelcomeSpot::Open),
+            Source::Row(index) => Some(WelcomeSpot::Recent(index)),
+            Source::Forget(index) => Some(WelcomeSpot::Forget(index)),
+            _ => None,
+        }
+    }
+}
+
 /// Недавние проекты, которые есть на диске, с подписью от домашнего каталога.
 fn recent(world: &dyn crate::world::World) -> Vec<(PathBuf, String)> {
     let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
@@ -475,19 +832,14 @@ fn recent(world: &dyn crate::world::World) -> Vec<(PathBuf, String)> {
 
 impl Component for Session {
     const PART: Part = Part::Session;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Window];
+    const WATCHES: &'static [Family] = &[Family::Project, Family::Window, Family::Text];
     type Msg = SessionMsg;
     type Event = crate::exec::Never;
 
     fn handle(&mut self, msg: SessionMsg, cx: &mut Cx<Self>) {
         match msg {
             SessionMsg::Exit => self.keep(After::Exit, cx),
-            SessionMsg::Open(root) => {
-                cx.ask::<Guard>(Leave, LEAVE, move |reply| SessionMsg::Left {
-                    root: root.clone(),
-                    reply,
-                });
-            }
+            SessionMsg::Open(root) => self.open(root, cx),
             SessionMsg::Left { root, reply } => {
                 // Неответ - не согласие: проект не меняется.
                 if let Reply::Answered(true) = reply {
@@ -496,10 +848,42 @@ impl Component for Session {
             }
             SessionMsg::Read { root, answer } => self.read(root, answer, cx),
             SessionMsg::Recent(answer) => {
-                if let Answer::Fresh(recent) | Answer::Cached(recent) = answer {
-                    self.recent = recent;
+                if let Answer::Fresh(recent) | Answer::Cached(recent) = answer
+                    && let Some(start) = self.start.get_mut(&(), cx)
+                {
+                    start.recent = recent;
                 }
             }
+            SessionMsg::Choose => self.choose(cx),
+            SessionMsg::Chosen(answer) => {
+                let (Answer::Fresh(Some(root)) | Answer::Cached(Some(root))) = answer else {
+                    return;
+                };
+                match self.project() {
+                    // В открытом проекте папка открывается в новом окне.
+                    Some(_) => {
+                        let launch = Query::new(Lane::Tools, move |world| world.launch(&root));
+                        cx.query(launch.at(LAUNCH), SessionMsg::Launched);
+                    }
+                    None => self.open(root, cx),
+                }
+            }
+            SessionMsg::Launched(answer) => {
+                if let Answer::Fresh(Err(error)) = answer {
+                    cx.to(StatusMsg::Fail(error));
+                }
+            }
+            SessionMsg::Menu(origin) => self.project_menu(origin, cx),
+            SessionMsg::Projects(reply) => self.projects(reply, cx),
+            SessionMsg::Recalled { root, reply } => match reply {
+                Reply::Answered(Picked::Item { .. }) => self.forget(&root, cx),
+                // Меню недавнего - о нём одном: убранный проект его закрывает.
+                Reply::Answered(Picked::Forget(_)) => {
+                    self.forget(&root, cx);
+                    cx.cancel(RECALLED);
+                }
+                _ => {}
+            },
             SessionMsg::Rescued { root, answer } => self.found(root, answer, cx),
             SessionMsg::Restore(reply) => self.restore(reply, cx),
             SessionMsg::Kept => {}
@@ -544,7 +928,11 @@ impl Component for Session {
     /// Проект другой - его сеанс; окно другого размера - запись по сроку.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Project(()) => self.opened(cx),
+            KeyRef::Project(()) => {
+                self.opened(cx);
+                self.welcome(cx);
+            }
+            KeyRef::Text(_) => self.welcome(cx),
             KeyRef::Window(()) => {
                 let window = cx.see::<Window>(&()).copied();
                 let size = |window: &WindowView| (window.width, window.height, window.maximized);
@@ -559,6 +947,83 @@ impl Component for Session {
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         self.keep(After::Later, cx);
+    }
+
+    /// Стартовый экран: клавиши, нажатие строки, крестик, правая кнопка.
+    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match input {
+            Input::Act(K::ListAccept, Source::Row(index)) => self.accept(index + 1, cx),
+            Input::Act(K::RecentForget, Source::Forget(index)) => {
+                if let Some((root, _)) = self.recent().get(index).cloned() {
+                    self.forget(&root, cx);
+                }
+            }
+            Input::Act(act, _) => self.welcome_key(act, cx),
+            Input::Pointer {
+                at,
+                button: Button::Right,
+                source: Source::Row(index),
+                ..
+            } => self.recall_menu(index, at, cx),
+            _ => {}
+        }
+    }
+
+    fn under(&self, _: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+        let (_, place) = seen.place(&WELCOME)?;
+        let rect = place.rect;
+        let mut out = Display::default();
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let pen = Pen {
+            out: &mut out,
+            look,
+            fonts,
+        };
+        let welcome = WelcomePlace::new(&pen, rect.area(), self.recent().len());
+        let hand = |act: K, source| Under {
+            act: Some(Act::Key(act)),
+            source,
+            cursor: Cursor::Pointer,
+            ..Under::default()
+        };
+
+        Some(match welcome.under(&pen, (at.x - rect.x, at.y - rect.y)) {
+            Some(WelcomeSpot::Open) => hand(K::ProjectOpen, Source::Empty(K::ProjectOpen)),
+            Some(WelcomeSpot::Recent(index)) => Under {
+                menu: Some(Act::Menu),
+                ..hand(K::ListAccept, Source::Row(index))
+            },
+            Some(WelcomeSpot::Forget(index)) => Under {
+                tip: Some(Tip {
+                    text: TipText::Button {
+                        name: t(Label::ForgetRecent),
+                        act: Some(K::RecentForget),
+                    },
+                    spot: rect,
+                }),
+                ..hand(K::RecentForget, Source::Forget(index))
+            },
+            None => Under::default(),
+        })
+    }
+
+    fn paint(
+        &self,
+        _: &AreaId,
+        rect: Rect,
+        _: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
+        let fonts = seen.fonts();
+        let pen = &mut Pen { out, look, fonts };
+        let area = rect.area();
+        let welcome = WelcomePlace::new(pen, area, self.recent().len());
+        let hot = Self::spot(seen.hot(&WELCOME));
+        let logo = seen.see::<Favicon>(&()).map(|icon| &*icon.0);
+        let recent = (self.recent(), self.picked());
+        pen.part(area, |pen| welcome.paint(pen, recent, hot, logo));
     }
 
     fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
@@ -578,7 +1043,8 @@ impl Component for Session {
             checked_at: self.checked_at,
             touched: self.touched,
             window: self.window,
-            recent: std::mem::take(&mut self.recent),
+            start: std::mem::take(&mut self.start),
+            welcome: std::mem::take(&mut self.welcome),
             places: std::mem::take(&mut self.places),
             aged: self.aged,
             ..Session::default()
