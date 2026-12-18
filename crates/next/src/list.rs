@@ -36,6 +36,7 @@ macro_rules! components {
             Disk: disk = crate::disk::Disk;
             Files: files = crate::files::Files;
             FileOps: file_ops = crate::file_ops::FileOps;
+            Preview: preview = crate::preview::Preview;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
             Need: need = crate::need::Need;
@@ -46,7 +47,6 @@ macro_rules! components {
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
-            Preview: preview = crate::preview::Preview;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }

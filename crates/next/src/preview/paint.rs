@@ -1,6 +1,9 @@
 //! Место, раскладка и рисование предпросмотра; что под точкой.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use pepe_lib::viewers::{preview::Preview as Ready, zoom::zoom_in};
 use pepe_ui::{
@@ -44,14 +47,15 @@ pub(super) fn span(path: &Path, seen: &Seen) -> Option<(f64, f64)> {
     Some((text.x, rect.x + rect.width))
 }
 
-/// Доля прокрутки текста `path`: верх к последнему ряду.
-fn share(path: &PathBuf, seen: &Seen) -> f32 {
+/// Доля прокрутки текста `path` в `now`: нарисованный верх (с доездом) к последнему ряду.
+fn share(path: &PathBuf, seen: &Seen, now: Instant) -> f32 {
     let Some(view) = seen.see::<Viewport>(path) else {
         return 0.0;
     };
     let rows = (view.total.saturating_sub(1)).max(1) as f32;
+    let top = view.top + view.glide.map_or(0.0, |glide| glide.left(now));
 
-    (view.top as f32 / rows).clamp(0.0, 1.0)
+    (top as f32 / rows).clamp(0.0, 1.0)
 }
 
 /// Markdown, разложенный по месту предпросмотра.
@@ -62,7 +66,7 @@ pub(super) struct Laid {
 }
 
 /// Раскладка Markdown текста `path` по его месту; не Markdown или нет места - `None`.
-pub(super) fn laid(path: &PathBuf, shot: &Shot, seen: &Seen) -> Option<Laid> {
+pub(super) fn laid(path: &PathBuf, shot: &Shot, (seen, now): (&Seen, Instant)) -> Option<Laid> {
     let Some(Ready::Markdown(blocks)) = &shot.ready else {
         return None;
     };
@@ -71,7 +75,7 @@ pub(super) fn laid(path: &PathBuf, shot: &Shot, seen: &Seen) -> Option<Laid> {
     let document = measured(seen.look(), seen.fonts(), |pen| {
         pen.markdown_layout(blocks, area.width)
     });
-    let shift = document.shift(area.height, share(path, seen));
+    let shift = document.shift(area.height, share(path, seen, now));
 
     Some(Laid {
         document,
@@ -113,7 +117,12 @@ impl Laid {
 
 /// Что под точкой `at` предпросмотра `path`: граница, ссылка, текст, кнопки масштаба и картинка
 /// SVG. Колесо над Markdown и таблицей идёт мимо.
-pub(super) fn under(path: &PathBuf, shot: &Shot, at: Point, seen: &Seen) -> Under {
+pub(super) fn under(
+    path: &PathBuf,
+    shot: &Shot,
+    (at, now): (Point, Instant),
+    seen: &Seen,
+) -> Under {
     let Some((rect, gap)) = place(path, seen) else {
         return Under::default();
     };
@@ -137,7 +146,7 @@ pub(super) fn under(path: &PathBuf, shot: &Shot, at: Point, seen: &Seen) -> Unde
     }
     match &shot.ready {
         Some(Ready::Markdown(_)) => {
-            let Some(laid) = laid(path, shot, seen) else {
+            let Some(laid) = laid(path, shot, (seen, now)) else {
                 return Under::default();
             };
             let spot = laid
@@ -180,7 +189,7 @@ pub(super) fn under(path: &PathBuf, shot: &Shot, at: Point, seen: &Seen) -> Unde
 pub(super) fn paint(
     path: &PathBuf,
     (shot, chosen): (&Shot, Option<(MarkdownSpot, MarkdownSpot)>),
-    rect: Rect,
+    (rect, now): (Rect, Instant),
     (look, seen): (&Look, &Seen),
     out: &mut Display,
 ) {
@@ -236,7 +245,7 @@ pub(super) fn paint(
             pen.part(area, |pen| pen.svg(room, (shot_view, error), lit));
         }
         ready => {
-            let laid = laid(path, shot, seen);
+            let laid = laid(path, shot, (seen, now));
             let empty;
             let (document, shift) = match &laid {
                 Some(laid) if matches!(ready, Some(Ready::Markdown(_))) => {

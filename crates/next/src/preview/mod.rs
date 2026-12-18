@@ -303,7 +303,7 @@ impl Preview {
         let laid = self
             .shots
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, &seen));
+            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
         let picked = laid.and_then(|laid| {
             let spot = laid.spot(at, &seen)?;
             let (from, to) = match clicks {
@@ -338,7 +338,7 @@ impl Preview {
         let laid = self
             .shots
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, &seen));
+            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
         let Some(spot) = laid.and_then(|laid| laid.spot(at, &seen)) else {
             return;
         };
@@ -386,7 +386,7 @@ impl Preview {
         let laid = self
             .shots
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, &seen));
+            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
         let text = chosen
             .zip(laid)
             .map(|(chosen, laid)| laid.document.text(chosen.from, chosen.to));
@@ -561,20 +561,20 @@ impl Component for Preview {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
         let AreaId::Preview(path) = area else {
             return None;
         };
         let shot = self.shots.get(path)?;
 
-        Some(paint::under(path, shot, at, seen))
+        Some(paint::under(path, shot, (at, now), seen))
     }
 
     fn paint(
         &self,
         area: &AreaId,
         rect: Rect,
-        _: Instant,
+        now: Instant,
         look: &Look,
         seen: &Seen,
         out: &mut Display,
@@ -588,7 +588,7 @@ impl Component for Preview {
         let chosen = (board.chosen.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
-        paint::paint(path, (shot, chosen), rect, (look, seen), out);
+        paint::paint(path, (shot, chosen), (rect, now), (look, seen), out);
     }
 
     /// Разбор, протяжки и выделение забыты, готовое и масштаб остались: разбор показанного -
