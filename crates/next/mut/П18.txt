@@ -111,6 +111,7 @@
 -        self.outdate(&[], true, cx);
 -        cx.to(DiskMsg::Sweep);
 +        cx.to(DiskMsg::Sweep);
+@ vcs/mod.rs
 -                self.outdate(paths, *all || !moved.is_empty(), cx);
 +                self.outdate(paths, !moved.is_empty(), cx);
 
@@ -141,8 +142,8 @@
 
 # 18.26 текущая ветка не отмечена в окошке перехода
 @ vcs/branches.rs
--            open.checkout && !remote && name == self.heads.head
-+            open.checkout && !remote && name == "нет"
+-            |name: &str, remote: bool| open.checkout && !remote && name == self.heads.head;
++            |name: &str, remote: bool| open.checkout && !remote && name == "нет";
 
 # 18.27 кнопка ветки работает в окне просмотра
 @ layout/mod.rs

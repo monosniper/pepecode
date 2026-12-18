@@ -17,6 +17,7 @@ use crate::{
         view::{AreaId, AreaRef},
     },
     layout::view::FRAME,
+    texts::view::Decor,
 };
 
 const LINE: AreaRef = AreaRef {
@@ -87,9 +88,24 @@ fn open_texts_follow_the_switched_branch() {
         git(h, &["commit", "-q", "-am", "два"]);
         git(h, &["checkout", "-q", "trunk"]);
         h.open("a.txt", false);
+        h.work();
         h.key("Ctrl+Shift+G");
         h.work();
         h.click_label(&LINE, "dev");
+        while h.text("a.txt") != "два\n" {
+            let done = h.start();
+            if done.is_empty() {
+                break;
+            }
+            h.finish(done);
+        }
+        let note = h.see::<Decor>(&(Part::Vcs, h.path("a.txt")));
+        let note = note.and_then(|it| it.note.clone());
+        assert!(
+            note.as_ref()
+                .is_none_or(|(_, it)| !it.ends_with("· начало")),
+            "авторы прежней ветки из памяти: {note:?}"
+        );
         h.work();
         h.settle();
         assert_eq!(h.text("a.txt"), "два\n");
@@ -149,6 +165,9 @@ fn branches_of_origin_come_from_the_server() {
         git(h, &["remote", "add", "origin", &remote]);
         git(h, &["push", "-q", "origin", "trunk:far"]);
         h.key("Ctrl+Shift+G");
+        // В обратном прогоне ветки с сервера приходят раньше известных локально.
+        let read = h.start();
+        h.finish(read);
         h.work();
         let shown = words(h, &LINE);
         assert!(shown.contains(&"origin · 1".into()), "{shown:?}");

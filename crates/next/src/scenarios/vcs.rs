@@ -356,17 +356,22 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
 
 #[test]
 fn a_reviewed_text_opens_on_its_first_change_and_f7_walks_the_changes() {
-    both_reviewing(&[("a.txt", "1\nдва\n3\n4\nпять\n6\n")], |h| {
-        h.open("a.txt", false);
-        h.work();
-        assert_eq!(line(h, "a.txt"), 1, "первое изменённое место");
-        h.key("F7");
-        assert_eq!(line(h, "a.txt"), 4);
-        h.key("F7");
-        assert_eq!(line(h, "a.txt"), 1, "по кругу");
-        h.key("Shift+F7");
-        assert_eq!(line(h, "a.txt"), 4);
-    });
+    both_reviewing(
+        &[("a.txt", "1\nдва\n3\nчетыре\n5\nшесть\n")],
+        |h| {
+            h.open("a.txt", false);
+            h.work();
+            assert_eq!(line(h, "a.txt"), 1, "первое изменённое место");
+            h.key("F7");
+            assert_eq!(line(h, "a.txt"), 3);
+            h.key("F7");
+            assert_eq!(line(h, "a.txt"), 5);
+            h.key("F7");
+            assert_eq!(line(h, "a.txt"), 1, "по кругу");
+            h.key("Shift+F7");
+            assert_eq!(line(h, "a.txt"), 5);
+        },
+    );
 }
 
 #[test]
@@ -507,4 +512,35 @@ fn the_list_of_changes_goes_with_its_project() {
         assert!(words(h, &listed).is_empty());
         assert!(h.see::<crate::files::view::Listing>(&Part::Vcs).is_none());
     });
+}
+
+#[test]
+fn a_moved_cursor_stays_when_the_changes_come() {
+    both_reviewing(&[("a.txt", "1\nдва\n3\n4\n5\n6\n")], |h| {
+        h.ask_open("a.txt", false);
+        let read = h.start();
+        h.finish(read);
+        h.key("Down");
+        h.key("Down");
+        h.work();
+        assert_eq!(line(h, "a.txt"), 2, "курсор уже двигали");
+    });
+}
+
+#[test]
+fn a_found_repository_paints_states_at_once() {
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let mut h = Harness::unstarted(FILES, reversed);
+        git(&h, &["init", "-q", "-b", "trunk"]);
+        git(&h, &["add", "-A"]);
+        git(&h, &["commit", "-q", "-m", "начало"]);
+        std::fs::write(h.path("b.txt"), "правлен\n").unwrap();
+        h.begin();
+        h.open("b.txt", false);
+        h.work();
+        let tabs = strip(false);
+        assert_eq!(color(&h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        h.check();
+    }
 }
