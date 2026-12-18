@@ -1,10 +1,10 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use pepe_core::Node;
 use pepe_ui::text::Text;
 
 use crate::exec::{
-    Key, Many, One, Part,
+    Key, Many, One, Part, Seen,
     view::{AreaId, AreaRef, PlaceView},
 };
 
@@ -113,4 +113,34 @@ impl Key for NamePlace {
     type Pub = One<super::Files>;
     type Id = ();
     type Value = Option<PlaceView>;
+}
+
+/// Как красить имена файлов во вкладках, дереве и списках: что знает о файлах публикующий.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NamePaintView {
+    /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: волна под именем.
+    Problems(Arc<[(PathBuf, bool)]>),
+}
+
+/// Цвет имён файлов от знающего: id - кто.
+pub struct NamePaint;
+
+impl Key for NamePaint {
+    type Pub = Many;
+    type Id = Part;
+    type Value = NamePaintView;
+}
+
+/// Файлы с замечаниями по порядку путей: волна под именем.
+pub fn flagged<'a>(seen: &Seen<'a>) -> &'a [(PathBuf, bool)] {
+    let mut painted = seen
+        .ids::<NamePaint>()
+        .filter_map(|id| seen.see::<NamePaint>(id));
+    let problems = painted.next().map(|paint| {
+        let NamePaintView::Problems(list) = paint;
+
+        &**list
+    });
+
+    problems.unwrap_or(&[])
 }

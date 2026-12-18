@@ -21,7 +21,9 @@ use pepe_ui::{
     paint::FONT_SIZE,
     text::Phrase,
 };
-use view::{Keymap, Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps};
+use view::{
+    Checks, ChecksView, Keymap, Language, Languages, LanguagesView, Style, Tools, ToolsView, Wraps,
+};
 
 struct Modules {
     on: LanguagesView,
@@ -56,6 +58,18 @@ impl From<&Settings> for Commands {
     }
 }
 
+/// Свои проверки кода.
+struct Checking(ChecksView);
+
+impl From<&Settings> for Checking {
+    fn from(settings: &Settings) -> Self {
+        Checking(ChecksView {
+            list: settings.checks.to_vec().into(),
+            whole: settings.whole_project,
+        })
+    }
+}
+
 impl Taste {
     /// Размер кода на `step` пунктов другой; без шага - как у интерфейса. `None` - упор в предел.
     fn code_size(&self, step: Option<i32>) -> Option<f32> {
@@ -69,18 +83,26 @@ impl Taste {
 
 pub struct Config {
     commands: Tracked<Commands>,
+    checking: Tracked<Checking>,
     modules: Tracked<Modules>,
     taste: Tracked<Taste>,
 }
 
 feeds! { Config {
     commands: Commands[id: ()] => { Tools(id) }
+    checking: Checking[id: ()] => { Checks(id) }
     modules: Modules[id: ()] => { Languages(id) }
     taste: Taste[id: ()] => { Style(id), Wraps(id), Keymap(id) }
 } }
 
 impl View<Tools> for Commands {
     fn view(&self, (): &(), _: &mut Reader) -> ToolsView {
+        self.0.clone()
+    }
+}
+
+impl View<Checks> for Checking {
+    fn view(&self, (): &(), _: &mut Reader) -> ChecksView {
         self.0.clone()
     }
 }
@@ -126,6 +148,7 @@ impl Default for Config {
 
         Config {
             commands: Tracked::starting([((), Commands::from(&settings))]),
+            checking: Tracked::starting([((), Checking::from(&settings))]),
             modules: Tracked::starting([((), Modules { on })]),
             taste: Tracked::starting([((), Taste::from(settings))]),
         }
@@ -156,6 +179,9 @@ impl Component for Config {
                 if let Some(commands) = self.commands.get_mut(&(), cx) {
                     *commands = Commands::from(&*settings);
                 }
+                if let Some(checking) = self.checking.get_mut(&(), cx) {
+                    *checking = Checking::from(&*settings);
+                }
                 if let Some(modules) = self.modules.get_mut(&(), cx) {
                     modules.on = LanguagesView::of_settings(&settings.languages);
                 }
@@ -170,6 +196,7 @@ impl Component for Config {
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Config {
             commands: std::mem::take(&mut self.commands),
+            checking: std::mem::take(&mut self.checking),
             modules: std::mem::take(&mut self.modules),
             taste: std::mem::take(&mut self.taste),
         };

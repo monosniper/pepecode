@@ -5,7 +5,7 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use crate::app::{Cx, Fx};
@@ -13,49 +13,11 @@ use crate::lang::diag::{Diag, msg::DiagMsg};
 use pepe_lib::config::settings::Check;
 use pepe_lib::lang::diag::{
     CheckResults, Problem,
-    checks::{Job, Target, fits, inspect_job},
+    checks::{EDIT_PAUSE, Job, Target, coalesce, fits, inspect_job},
 };
 
-/// Пауза после правки, после которой показанный файл проверяется.
-const EDIT_PAUSE: Duration = Duration::from_millis(800);
 /// Поток проверок в трассе.
 const CHECKS_THREAD: &str = "проверки";
-
-/// Сливает задания по порядку прихода, отдельно проверки области и проверки файлов: цели
-/// объединяются по пути (текст - из свежего задания), прочее берётся из последнего задания.
-/// Итог - проверка области и проверка файлов.
-fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
-    let (mut scope, mut files): (Option<Job>, Option<Job>) = (None, None);
-    for job in jobs {
-        let slot = if job.whole { &mut scope } else { &mut files };
-        let Some(known) = slot.take() else {
-            *slot = Some(job);
-            continue;
-        };
-        let mut merged: HashMap<PathBuf, Target> = (known.targets.into_iter())
-            .map(|target| (target.path.clone(), target))
-            .collect();
-        let Job {
-            root,
-            checks,
-            targets,
-            whole,
-            lines_only,
-            generation,
-        } = job;
-        merged.extend((targets.into_iter()).map(|target| (target.path.clone(), target)));
-        *slot = Some(Job {
-            root,
-            checks,
-            targets: merged.into_values().collect(),
-            whole,
-            lines_only,
-            generation,
-        });
-    }
-
-    (scope, files)
-}
 
 /// Свои проверки: очередь, итоги по файлам и сроки проверки правленых файлов.
 #[derive(Debug, Default)]
@@ -306,49 +268,5 @@ mod tests {
         assert_eq!(next, Some(start + EDIT_PAUSE + EDIT_PAUSE / 2));
         let (ripe, next) = checks.take_due(start + EDIT_PAUSE * 2);
         assert_eq!((ripe.len(), next), (1, None));
-    }
-
-    #[test]
-    fn queued_jobs_merge_by_kind_and_path() {
-        let job = |whole, generation, paths: &[&str]| Job {
-            root: PathBuf::from("/p"),
-            checks: Vec::new(),
-            targets: (paths.iter())
-                .map(|path| Target {
-                    path: PathBuf::from(path),
-                    text: None,
-                })
-                .collect(),
-            whole,
-            lines_only: false,
-            generation,
-        };
-        let jobs = [
-            job(false, 1, &["/p/a", "/p/b"]),
-            job(true, 2, &["/p/a"]),
-            job(false, 3, &["/p/b", "/p/c"]),
-            job(true, 4, &["/p/c"]),
-        ];
-        let (scope, files) = coalesce(jobs.into_iter());
-        let (scope, files) = (scope.unwrap(), files.unwrap());
-        let paths = |job: &Job| {
-            let mut paths: Vec<_> = job
-                .targets
-                .iter()
-                .map(|target| target.path.clone())
-                .collect();
-            paths.sort();
-            paths
-        };
-        assert_eq!((scope.generation, files.generation), (4, 3));
-        assert_eq!(
-            paths(&scope),
-            [PathBuf::from("/p/a"), PathBuf::from("/p/c")]
-        );
-        assert_eq!(paths(&files).len(), 3);
-        assert_eq!(
-            coalesce(std::iter::empty()).0.map(|job| job.generation),
-            None
-        );
     }
 }

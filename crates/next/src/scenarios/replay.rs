@@ -133,6 +133,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
+        (Lane::Tools, Some("checks")) => Some("проверки"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
@@ -196,6 +197,7 @@ fn part(name: &str) -> Part {
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
         "серверы" => Part::Servers,
+        "проверки" => Part::Diag,
         "настройки" => Part::Config,
         "меню" => Part::Popup,
         "разбор" => Part::Parse,

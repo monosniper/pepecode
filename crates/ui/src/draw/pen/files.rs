@@ -1,6 +1,6 @@
 //! Панель файлов: шапка, подвал, полоска спрятанной панели, дерево с полем имени, список.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Tree, is_outside_project};
 
@@ -14,6 +14,7 @@ use crate::{
             BUTTON, GAP, HAIR, ICON, NAME_RIGHT, RowContent,
             head::{SEGMENT_PAD, SETTINGS},
         },
+        flag_of,
         kit::Frame,
         row_height,
     },
@@ -316,11 +317,12 @@ impl Pen<'_> {
         }
     }
 
-    /// Дерево в `area` с места `top` в строках; поле имени `edit` стоит в своей строке.
+    /// Дерево в `area` с места `top` в строках; поле имени `edit` стоит в своей строке; имена
+    /// файлов с замечаниями `flagged` (по порядку путей) и папок над ними подчёркнуты волной.
     pub fn tree(
         &mut self,
         area: Area,
-        (tree, top): (&Tree, f64),
+        (tree, top, flagged): (&Tree, f64, &[(PathBuf, bool)]),
         edit: Option<TreeEdit>,
         marks: TreeMarks,
         lit: Option<TreeLit>,
@@ -406,7 +408,7 @@ impl Pen<'_> {
                 self.tree_field((width, depth, top), edit, lit);
                 continue;
             }
-            // Цвета git - с П18, волна замечаний - с П15.
+            // Цвета git - с П18.
             let color = match () {
                 _ if marks.cut.iter().any(|path| node.path.starts_with(path)) => theme.dim,
                 _ if is_outside_project(&node.path, tree.root()) => {
@@ -418,6 +420,10 @@ impl Pen<'_> {
             let name = self.fonts.fit(Face::Body, &name, end - text_left, scale);
             let y = scale.centered(Face::Body, top, row_height);
             self.out.text(&name, (text_left, y), color);
+            if let Some(error) = flag_of(flagged, &node.path, node.dir) {
+                let bottom = y + scale.line(Face::Body) as i32;
+                self.wave((text_left, text_left + name.width()), bottom, error);
+            }
         }
     }
 
@@ -514,7 +520,7 @@ mod tests {
                 painter.hover(hover);
                 painter.tree(canvas, ui, (&tree, edit), marks);
             },
-            |pen| pen.tree(area(), (&tree, tree.top()), edit, marks, lit),
+            |pen| pen.tree(area(), (&tree, tree.top(), &[]), edit, marks, lit),
         );
     }
 

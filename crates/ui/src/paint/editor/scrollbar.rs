@@ -10,7 +10,7 @@ const THUMB_WIDTH: f32 = 6.0;
 pub const MARK_THICK: f32 = 2.0;
 pub const PROBLEM_MARK: f32 = 4.0;
 /// Сколько пикселей над и под отметкой замечания ещё ловят указатель, при масштабе 1.
-const MARK_REACH: f32 = 2.0;
+pub const MARK_REACH: f32 = 2.0;
 pub const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;

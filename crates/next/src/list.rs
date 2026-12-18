@@ -37,6 +37,7 @@ macro_rules! components {
             FileOps: file_ops = crate::file_ops::FileOps;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
+            Diag: diag = crate::diag::Diag;
             Need: need = crate::need::Need;
             Hints: hints = crate::hints::Hints;
             Search: search = crate::search::Search;
@@ -97,6 +98,7 @@ macro_rules! families {
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
             Tools: tools = crate::config::view::Tools;
+            Checks: checks = crate::config::view::Checks;
             Languages: languages = crate::config::view::Languages;
             Shown: shown = crate::panes::view::Shown;
             Tabs: tabs = crate::panes::view::Tabs;
@@ -110,10 +112,13 @@ macro_rules! families {
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
+            Checked: checked = crate::diag::view::Checked;
+            Fault: fault = crate::diag::view::Fault;
             Listing: listing = crate::files::view::Listing;
             Folders: folders = crate::files::view::Folders;
             Tree: tree = crate::files::view::Tree;
             NamePlace: name_place = crate::files::view::NamePlace;
+            NamePaint: name_paint = crate::files::view::NamePaint;
             Naming: naming = crate::file_ops::view::Naming;
             Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;

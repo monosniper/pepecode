@@ -924,7 +924,13 @@ impl Component for Files {
                 };
                 let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn(now));
                 pen.part(area, |pen| {
-                    pen.tree(area, (&shelf.tree, top), edit, marks, lit)
+                    pen.tree(
+                        area,
+                        (&shelf.tree, top, view::flagged(seen)),
+                        edit,
+                        marks,
+                        lit,
+                    )
                 });
             }
             _ => {}

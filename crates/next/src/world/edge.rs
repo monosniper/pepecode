@@ -12,6 +12,7 @@ use pepe_core::{Buffer, Encoding, Entry, Snapshot};
 use pepe_lib::{
     files::{Bin, SystemBin, disk::save, file_ops},
     infra::{clipboard::Link, process},
+    lang::diag::checks,
     lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
     search::files::listed,
@@ -19,9 +20,9 @@ use pepe_lib::{
 use serde_json::Value;
 
 use super::{
-    Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
-    Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World, board::Board, project,
-    serve::Serving, store, watch::Watching,
+    CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Job, Missing, Note,
+    ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World,
+    board::Board, project, serve::Serving, store, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -173,6 +174,10 @@ impl World for Edge {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         platform::open(OsStr::new(address))
+    }
+
+    fn inspect(&self, job: Job) -> CheckResults {
+        checks::inspect_job(job)
     }
 
     fn stop(&self, id: SubId) {

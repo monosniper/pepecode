@@ -46,6 +46,8 @@ pub enum Source {
     Plate(usize),
     /// Знак реализаций у строки.
     Sign(usize),
+    /// Отметка замечаний строки у полосы прокрутки.
+    Mark(usize),
     MenuButton,
     CloseButton,
     Minimize,

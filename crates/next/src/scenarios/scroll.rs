@@ -314,7 +314,7 @@ fn menu_at_the_text_rides_sideways() {
         for _ in 0..20 {
             h.key("Right");
         }
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         let menu = crate::exec::view::AreaRef::new(
             crate::exec::Part::Popup,
             crate::exec::view::AreaId::Menu,
@@ -342,7 +342,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
         for _ in 0..40 {
             h.key("Right");
         }
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         let menu = crate::exec::view::AreaRef::new(
             crate::exec::Part::Popup,
             crate::exec::view::AreaId::Menu,

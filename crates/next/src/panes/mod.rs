@@ -27,7 +27,7 @@ use pepe_ui::{
         self, Display, Look,
         pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
     },
-    paint::Island,
+    paint::{Island, flag_of},
     text::Phrase,
 };
 
@@ -42,6 +42,7 @@ use crate::{
         },
         work::Slot,
     },
+    files::view::flagged,
     layout::view::{Favicon, Rooms},
     popup::{
         Popup,
@@ -513,6 +514,7 @@ impl Panes {
             rect,
             dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
+            flagged: flag_of(flagged(seen), path, false),
             shown: false,
             lit: false,
             closing: false,

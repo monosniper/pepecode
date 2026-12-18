@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
-use pepe_lib::{keymap::Bindings, lsp::registry::Custom};
+use pepe_lib::{config::settings::Check, keymap::Bindings, lsp::registry::Custom};
 use pepe_ui::draw::Look;
 
 use crate::exec::{Key, One};
@@ -95,4 +95,20 @@ impl Key for Languages {
     type Pub = One<super::Config>;
     type Id = ();
     type Value = LanguagesView;
+}
+
+/// Свои проверки кода из настроек и их область.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChecksView {
+    pub list: Arc<[Check]>,
+    /// Проверяется весь проект, а не только изменённые файлы.
+    pub whole: bool,
+}
+
+pub struct Checks;
+
+impl Key for Checks {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = ChecksView;
 }

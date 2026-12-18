@@ -1,6 +1,7 @@
 //! Паника в любом месте любого вызова кода компонента.
 
 use pepe_core::Cursor;
+use pepe_lib::config::settings::Check;
 
 use super::{
     harness::{CLOSE, Harness, both, owners},
@@ -61,6 +62,30 @@ fn edited(h: &mut Harness) {
 
 fn letter(h: &mut Harness) {
     h.key("x");
+    h.settle();
+}
+
+/// Своя проверка файлов `.rs`, показан `a.rs`.
+fn checking(h: &mut Harness) {
+    h.configure(|settings| {
+        settings.checks.push(Check {
+            name: "lint".into(),
+            command: "true".into(),
+            extensions: vec!["rs".into()],
+            enabled: true,
+        });
+    });
+    text(h);
+}
+
+/// Набор затих.
+fn quiet(h: &mut Harness) {
+    letter(h);
+    h.wait(1000);
+}
+
+fn fixing(h: &mut Harness) {
+    h.key("Alt+Enter");
     h.settle();
 }
 
@@ -354,12 +379,19 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
+        (Part::Diag, At::Handle) => (text, fixing),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
         (Part::Search, At::Changed) => (text, search),
         (
-            Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
+            Part::Panes
+            | Part::Texts
+            | Part::Need
+            | Part::Servers
+            | Part::Parse
+            | Part::Status
+            | Part::Diag,
             At::Changed,
         ) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
@@ -368,7 +400,13 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Changed) => (edited, foreign),
 
         (
-            Part::Config | Part::Need | Part::Servers | Part::Guard | Part::Parse | Part::History,
+            Part::Config
+            | Part::Need
+            | Part::Servers
+            | Part::Guard
+            | Part::Parse
+            | Part::History
+            | Part::Diag,
             At::Input,
         ) => {
             return Err(NO_AREA);
@@ -385,6 +423,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
         (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Diag, At::Deadline) => (checking, quiet),
         (Part::Search, At::Deadline) => (text, grep),
         (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
         (Part::Texts, At::Deadline) => {
@@ -399,7 +438,9 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::View) => (edited, quitting_after_save),
         (Part::Config, At::View) => (text, language),
         (Part::Layout, At::View) => (text, resize),
-        (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::View) => (nothing, opening),
+        (Part::Panes | Part::Texts | Part::Servers | Part::Parse | Part::Diag, At::View) => {
+            (nothing, opening)
+        }
         (Part::Disk, At::View) => (edited, foreign),
         (Part::Need, At::View) => (nothing, recheck),
         (Part::Hints, At::View) => (text, pointing),
@@ -413,7 +454,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             | Part::Servers
             | Part::Guard
             | Part::Parse
-            | Part::History,
+            | Part::History
+            | Part::Diag,
             At::Under | At::Paint,
         ) => {
             return Err(NO_AREA);

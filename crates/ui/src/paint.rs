@@ -45,8 +45,8 @@ pub use editor::layout::{
 };
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{
-    CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at, thumb_columns,
-    thumb_path, thumb_scroll,
+    CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at,
+    thumb_columns, thumb_path, thumb_scroll,
 };
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, Sheet, cursor_column};
@@ -478,16 +478,7 @@ impl Painter {
     /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни
     /// предупреждения - жёлтый; у каталога (`dir`) - по файлам внутри. Без замечаний - `None`.
     fn squiggle_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
-        // Пути по порядку: файлы каталога идут подряд сразу за ним.
-        let first = self
-            .flagged
-            .partition_point(|(file, _)| file.as_path() < path);
-        let inside = self.flagged[first..]
-            .iter()
-            .take_while(|(file, _)| file == path || dir && file.starts_with(path));
-        let error = inside.fold(None, |worst: Option<bool>, &(_, error)| {
-            Some(worst.unwrap_or(false) || error)
-        })?;
+        let error = flag_of(&self.flagged, path, dir)?;
 
         Some(if error {
             self.theme.error
@@ -564,6 +555,24 @@ pub fn page(height: usize, scale: f32) -> usize {
 /// Высота строки кода.
 pub fn line_height(scale: f32) -> usize {
     Face::Code.line(scale)
+}
+
+/// Худшее замечание под именем `path` среди файлов с замечаниями `flagged` (по порядку путей):
+/// `true` - ошибка, `false` - одни предупреждения; у каталога (`dir`) - по файлам внутри.
+pub fn flag_of(
+    flagged: &[(std::path::PathBuf, bool)],
+    path: &std::path::Path,
+    dir: bool,
+) -> Option<bool> {
+    // Пути по порядку: файлы каталога идут подряд сразу за ним.
+    let first = flagged.partition_point(|(file, _)| file.as_path() < path);
+    let inside = flagged[first..]
+        .iter()
+        .take_while(|(file, _)| file == path || dir && file.starts_with(path));
+
+    inside.fold(None, |worst: Option<bool>, &(_, error)| {
+        Some(worst.unwrap_or(false) || error)
+    })
 }
 
 #[cfg(test)]

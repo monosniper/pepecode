@@ -419,6 +419,11 @@ impl Open {
         self.sheet(place, now, seen).sign(at, place)
     }
 
+    /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
+    pub(super) fn letter(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+        self.sheet(place, now, seen).letter(at, place)
+    }
+
     /// Сколько текста видно в области `place`.
     pub(super) fn room(&self, place: Rect, seen: &Seen) -> Room {
         let corner = (self.editor.left(), self.editor.top());

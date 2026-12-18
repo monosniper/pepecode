@@ -21,6 +21,9 @@ use crate::{
 /// Срок одной команды проверки.
 const LIMIT: Duration = Duration::from_secs(120);
 
+/// Пауза после правки, после которой правленый файл проверяется.
+pub const EDIT_PAUSE: Duration = Duration::from_millis(800);
+
 /// Сколько файлов уходит одной команде проверки.
 const BATCH: usize = 100;
 
@@ -69,6 +72,42 @@ pub fn inspect_job(job: Job) -> CheckResults {
         whole,
         generation,
     }
+}
+
+/// Сливает задания по порядку прихода, отдельно проверки области и проверки файлов: цели
+/// объединяются по пути (текст - из свежего задания), прочее берётся из последнего задания.
+/// Итог - проверка области и проверка файлов.
+pub fn coalesce(jobs: impl Iterator<Item = Job>) -> (Option<Job>, Option<Job>) {
+    let (mut scope, mut files): (Option<Job>, Option<Job>) = (None, None);
+    for job in jobs {
+        let slot = if job.whole { &mut scope } else { &mut files };
+        let Some(known) = slot.take() else {
+            *slot = Some(job);
+            continue;
+        };
+        let mut merged: HashMap<PathBuf, Target> = (known.targets.into_iter())
+            .map(|target| (target.path.clone(), target))
+            .collect();
+        let Job {
+            root,
+            checks,
+            targets,
+            whole,
+            lines_only,
+            generation,
+        } = job;
+        merged.extend((targets.into_iter()).map(|target| (target.path.clone(), target)));
+        *slot = Some(Job {
+            root,
+            checks,
+            targets: merged.into_values().collect(),
+            whole,
+            lines_only,
+            generation,
+        });
+    }
+
+    (scope, files)
 }
 
 /// Подходит ли файл `path` проверке `check`: она включена, а расширение - из её списка.
@@ -289,6 +328,50 @@ fn parse(root: &Path, line: &str) -> Option<(PathBuf, usize, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_jobs_merge_by_kind_and_path() {
+        let job = |whole, generation, paths: &[&str]| Job {
+            root: PathBuf::from("/p"),
+            checks: Vec::new(),
+            targets: (paths.iter())
+                .map(|path| Target {
+                    path: PathBuf::from(path),
+                    text: None,
+                })
+                .collect(),
+            whole,
+            lines_only: false,
+            generation,
+        };
+        let jobs = [
+            job(false, 1, &["/p/a", "/p/b"]),
+            job(true, 2, &["/p/a"]),
+            job(false, 3, &["/p/b", "/p/c"]),
+            job(true, 4, &["/p/c"]),
+        ];
+        let (scope, files) = coalesce(jobs.into_iter());
+        let (scope, files) = (scope.unwrap(), files.unwrap());
+        let paths = |job: &Job| {
+            let mut paths: Vec<_> = job
+                .targets
+                .iter()
+                .map(|target| target.path.clone())
+                .collect();
+            paths.sort();
+            paths
+        };
+        assert_eq!((scope.generation, files.generation), (4, 3));
+        assert_eq!(
+            paths(&scope),
+            [PathBuf::from("/p/a"), PathBuf::from("/p/c")]
+        );
+        assert_eq!(paths(&files).len(), 3);
+        assert_eq!(
+            coalesce(std::iter::empty()).0.map(|job| job.generation),
+            None
+        );
+    }
 
     #[test]
     fn ignored_file_has_no_changed_lines_and_new_file_is_whole() {

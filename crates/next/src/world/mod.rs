@@ -26,6 +26,10 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+pub use pepe_lib::lang::diag::{
+    CheckResults,
+    checks::{Job, Target},
+};
 use pepe_lib::lsp::registry::Entry as Served;
 pub use pepe_lib::platform::{
     Change,
@@ -132,6 +136,8 @@ pub trait World: Bin + Send + Sync {
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.
     fn browse(&self, address: &str) -> Result<(), String>;
+    /// Прогоняет свои проверки кода задания: команды из настроек по его файлам.
+    fn inspect(&self, job: Job) -> CheckResults;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

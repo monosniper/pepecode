@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_core::{Buffer, Command, Cursor, Encoding};
 
 use crate::{
-    exec::work::Answer,
+    exec::{view::Point, work::Answer},
     world::{DiskStamp, Pasted},
 };
 
@@ -140,6 +140,18 @@ impl From<&Command> for Did {
     }
 }
 
+/// Указатель над текстом.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Over {
+    pub path: PathBuf,
+    /// Точка окна.
+    pub at: Point,
+    /// Символ под ней в свободной зоне текста; за концом ряда - граница, как у курсора.
+    pub spot: Option<Cursor>,
+    /// Строка отметки замечаний у полосы под ней.
+    pub mark: Option<usize>,
+}
+
 #[derive(Debug)]
 pub enum TextsEvent {
     /// Команда тексту исполнена; отказанная - нет.
@@ -148,6 +160,8 @@ pub enum TextsEvent {
     Saving,
     /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
     Pointed(Option<(PathBuf, (usize, usize))>),
+    /// Указатель сдвинулся над текстом; `None` - ушёл с него.
+    Over(Option<Over>),
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.
     Jumped {
         path: PathBuf,
