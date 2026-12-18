@@ -195,6 +195,29 @@ fn other_project(h: &mut Harness) {
     h.exec.project(root);
 }
 
+/// Проект стал репозиторием, редактор ещё не знает.
+fn unborn(h: &mut Harness) {
+    text(h);
+    for arguments in [
+        &["init", "-q", "-b", "trunk"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "н"],
+    ] {
+        super::vcs::git(h, arguments);
+    }
+}
+
+/// Окно получило фокус: git проекта найден.
+fn found(h: &mut Harness) {
+    h.focus_window(true);
+    h.settle();
+}
+
+fn repo(h: &mut Harness) {
+    unborn(h);
+    found(h);
+}
+
 fn two_sides(h: &mut Harness) {
     h.open("a.rs", false);
     h.open("b.rs", true);
@@ -384,6 +407,19 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Viewers, At::Deadline) => {
             return Err("срок кадра и доезда - только кадры, доставки у него нет");
         }
+        (Part::Vcs, At::Handle | At::View | At::Subscribed) => (unborn, found),
+        (Part::Vcs, At::Changed) => (nothing, opening),
+        (Part::Vcs, At::Deadline) => (repo, |h| {
+            h.focus_window(false);
+            h.focus_window(true);
+            h.wait(400);
+        }),
+        (Part::Vcs, At::Paint) => (repo, |h| {
+            h.open("a.rs", false);
+            h.key("Ctrl+Alt+A");
+            h.settle();
+        }),
+        (Part::Vcs, At::Input | At::Under) => return Err("колонка авторов ввода не берёт"),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),

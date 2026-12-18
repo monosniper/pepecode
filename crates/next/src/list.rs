@@ -21,6 +21,7 @@ use crate::{
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
     texts::{msg::TextsMsg, view::Text},
+    vcs::msg::VcsMsg,
 };
 
 /// Компоненты: имя, поле исполнителя, тип.
@@ -45,6 +46,7 @@ macro_rules! components {
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
+            Vcs: vcs = crate::vcs::Vcs;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -97,6 +99,7 @@ macro_rules! families {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
@@ -115,6 +118,7 @@ macro_rules! families {
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
             Listing: listing = crate::files::view::Listing;
+            Segment: segment = crate::files::view::Segment;
             Folders: folders = crate::files::view::Folders;
             Tree: tree = crate::files::view::Tree;
             NamePlace: name_place = crate::files::view::NamePlace;
@@ -133,6 +137,11 @@ macro_rules! families {
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
             Viewed: viewed = crate::viewers::view::Viewed;
+            Asking: asking = crate::status::view::Asking;
+            Heading: heading = crate::vcs::view::Heading;
+            NamePaint: name_paint = crate::vcs::view::NamePaint;
+            Authors: authors = crate::vcs::view::Authors;
+            Preparing: preparing = crate::vcs::view::Preparing;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -186,6 +195,8 @@ pub enum AreaId {
     Name,
     /// Вид вкладки не текста.
     View(PathBuf),
+    /// Колонка авторов строк слева от текста.
+    Blame(PathBuf),
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -218,7 +229,6 @@ pub enum Sign {
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
-    (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (21, &[Sign::Connecting]),
     (22, &[Sign::Chatting]),
     (23, &[Sign::Choosing]),
@@ -249,17 +259,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     (
         17,
         &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
-    ),
-    (
-        18,
-        &[
-            K::CodeNextChange,
-            K::CodePrevChange,
-            K::GitBranches,
-            K::GitCheckout,
-            K::GitReview,
-            K::GitBlame,
-        ],
     ),
     (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
@@ -322,6 +321,15 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
+        K::GitBlame => VcsMsg::Blame.into(),
+        K::GitReview => VcsMsg::Changes.into(),
+        K::GitBranches | K::GitCheckout => {
+            let checkout = key == K::GitCheckout;
+
+            VcsMsg::Ask { origin, checkout }.into()
+        }
+        K::CodeNextChange => VcsMsg::Jump(1).into(),
+        K::CodePrevChange => VcsMsg::Jump(-1).into(),
         _ => return None,
     })
 }

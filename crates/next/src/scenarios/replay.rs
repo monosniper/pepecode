@@ -45,9 +45,25 @@ const ALL: &str = "*";
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
-    (ALL, Field("авторы"), "П18", "git нет"),
+    (
+        ALL,
+        Field("авторы"),
+        "П18",
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
+    ),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
-    (ALL, Job("состояния файлов"), "П18", "git нет"),
+    (
+        ALL,
+        Job("состояния файлов"),
+        "П18",
+        "навсегда: main спрашивает git о состояниях и у каталога без репозитория, next - только у репозитория (decisions.md, p18)",
+    ),
+    (
+        "git-ветки",
+        Field("список"),
+        "П18",
+        "навсегда: строки окошка веток - внутри `Vcs`, не публикуются; сверяются точками кадров, они совпали во всех кадрах записи",
+    ),
     (
         ALL,
         Job("запись настроек"),
@@ -128,6 +144,8 @@ fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
+        // Окно просмотра в main - не работа, а просьба окну.
+        (Lane::Tools, Some("launch")) => None,
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
@@ -147,6 +165,19 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "trash" => "корзина",
             "undo" => "отмена",
             other => panic!("работы `{other}` нет"),
+        }),
+        (Lane::Git, name) => Some(match name.expect("у git есть место") {
+            "blame" => "авторы строк",
+            "status" => "состояния файлов",
+            "heads" => "текущая ветка",
+            "reviewed" => "файлы просмотра",
+            "diff" => "изменённые строки",
+            "known" => "ветки",
+            // Ветки с сервера в main - та же работа, что известные локально.
+            "served" => return None,
+            "switch" => "переход на ветку",
+            "view" => "просмотр ветки",
+            other => panic!("работы git `{other}` нет"),
         }),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
@@ -276,13 +307,15 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        assert!(!record.git, "git нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
             let file = root.join(name);
             fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
             fs::write(file, text).expect("файл проекта");
+        }
+        if record.git {
+            pepe_replay::init_git(&root);
         }
         let window = WindowView {
             width: record.width.into(),

@@ -615,7 +615,7 @@ impl Component for Disk {
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
             DiskMsg::Seen(Watched::Paths(paths)) => self.seen(paths, cx),
-            DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
+            DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
             DiskMsg::Checked {
                 path,
                 revision,

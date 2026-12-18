@@ -72,6 +72,15 @@ impl Key for Wraps {
     type Value = bool;
 }
 
+/// Папки с изменениями внутри - цветом изменённого.
+pub struct ChangedFolders;
+
+impl Key for ChangedFolders {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = bool;
+}
+
 /// Команды программ из настроек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolsView {

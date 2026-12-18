@@ -47,6 +47,8 @@ pub enum Source {
     /// Знак реализаций у строки.
     Sign(usize),
     MenuButton,
+    /// Кнопка ветки в заголовке.
+    Branch,
     CloseButton,
     Minimize,
     Maximize,

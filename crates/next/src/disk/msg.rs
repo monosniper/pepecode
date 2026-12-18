@@ -14,6 +14,8 @@ use crate::{
 pub enum DiskMsg {
     /// От слежки.
     Seen(Watched),
+    /// Сменилось что угодно (ветка, поставлен git): событие обо всём и сверка открытых.
+    Sweep,
     /// Итог сверки текста `revision`.
     Checked {
         path: PathBuf,

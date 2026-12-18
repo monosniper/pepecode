@@ -10,7 +10,7 @@ use pepe_ui::{
     text::{Text, t},
 };
 
-use super::view::{Listing, PANEL, RAIL, TREE, listing};
+use super::view::{Listing, PANEL, RAIL, Segment, SegmentView, TREE, listing};
 use crate::exec::{
     Part, Reader, Seen, View,
     input::{Act, Cursor, Source, Tip, TipText, Under},
@@ -63,10 +63,22 @@ impl View<Place> for Slot {
     }
 }
 
-/// Сегменты шапки: дерево и показанный список.
+/// Сегмент владельца без списка; при показанном списке его нет.
+pub(super) fn segment<'a>(lists: &[Part], seen: &Seen<'a>) -> Option<&'a SegmentView> {
+    if !lists.is_empty() {
+        return None;
+    }
+
+    seen.ids::<Segment>()
+        .find_map(|part| seen.see::<Segment>(part))
+}
+
+/// Сегменты шапки: дерево и показанный список или сегмент без списка.
 fn segments(lists: &[Part], seen: &Seen) -> Vec<(String, Option<usize>)> {
     let list = lists.last().and_then(|part| seen.see::<Listing>(part));
-    let list = list.map(|it| (t(it.label).to_owned(), Some(it.count)));
+    let list = list.map(|it| (it.label, it.count));
+    let list = list.or_else(|| segment(lists, seen).map(|it| (it.label, it.count)));
+    let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
 
     [(t(Text::Files).to_owned(), None)]
         .into_iter()
@@ -81,7 +93,7 @@ impl Panel {
 
         work(&Head {
             segments: &segments,
-            on: segments.len() - 1,
+            on: usize::from(!self.lists.is_empty()),
             add: segments.len() == 1,
         })
     }

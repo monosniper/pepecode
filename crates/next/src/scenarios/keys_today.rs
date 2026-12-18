@@ -58,7 +58,13 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[], "авторы", 18, "git нет"),
+    (
+        "",
+        &[],
+        "авторы",
+        18,
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
+    ),
     (
         "дерево",
         &[K::FileSave],
@@ -150,7 +156,7 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         &[K::ListAccept, K::ListOpenAside],
         "авторы",
         18,
-        "git нет",
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
     ),
     (
         "меню текста",
@@ -234,7 +240,14 @@ const PAGES: &[K] = &[
 ];
 
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
-const PROJECT: &[K] = &[K::FindProject, K::ReplaceProject, K::FindFile];
+const PROJECT: &[K] = &[
+    K::FindProject,
+    K::ReplaceProject,
+    K::FindFile,
+    K::GitBranches,
+    K::GitCheckout,
+    K::GitReview,
+];
 
 /// Переключатели строки поиска: с Ctrl нажатие не о них.
 const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
@@ -507,21 +520,24 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
-        let name = match work.lane() {
-            Lane::Writes => "запись файлов",
-            Lane::Clipboard => "чтение буфера",
-            Lane::Files if work.name() == Some("unpack") => "распаковка",
+        let name = match (work.lane(), work.name()) {
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
-            Lane::Server(_) | Lane::Highlight => continue,
-            Lane::Search => match work.name() {
-                Some("find") => "поиск в файле",
-                Some("walk") => "индекс файлов",
-                Some("rank") => "ранжирование",
-                name => panic!("{name:?}: работы нет в эталоне"),
-            },
-            lane => panic!("{lane:?}: работы нет в эталоне"),
+            (Lane::Server(_) | Lane::Highlight, _) => continue,
+            (Lane::Writes, _) => Some("запись файлов"),
+            (Lane::Clipboard, _) => Some("чтение буфера"),
+            (Lane::Files, Some("unpack")) => Some("распаковка"),
+            (Lane::Search, Some("find")) => Some("поиск в файле"),
+            (Lane::Search, Some("walk")) => Some("индекс файлов"),
+            (Lane::Search, Some("rank")) => Some("ранжирование"),
+            (Lane::Git, Some("known")) => Some("ветки"),
+            (Lane::Git, Some("heads")) => Some("текущая ветка"),
+            // Ветки с сервера у main - та же работа, что известные локально.
+            (Lane::Git, Some("served")) => None,
+            (lane, name) => panic!("{lane:?} {name:?}: работы нет в эталоне"),
         };
-        changed.insert(name.into(), String::new());
+        if let Some(name) = name {
+            changed.insert(name.into(), String::new());
+        }
         h.exec.done(work.run(&*h.world));
     }
 

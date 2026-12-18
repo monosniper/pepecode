@@ -49,6 +49,7 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
+    vcs::view::names,
     widget::list::step,
 };
 use carry::{Carried, Held};
@@ -557,7 +558,13 @@ impl Files {
             }
             HeadSpot::Hide => cx.to(LayoutMsg::FlipPanel),
             HeadSpot::Segment(0) => self.close_list(cx),
-            HeadSpot::Segment(_) => {}
+            HeadSpot::Segment(_) => {
+                let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+                let act = panel::segment(lists, &cx.seen()).map(|it| it.act);
+                if let Some(act) = act {
+                    cx.act(Act::Key(act), Source::Head(spot), PANEL);
+                }
+            }
         }
     }
 
@@ -923,8 +930,9 @@ impl Component for Files {
                     _ => None,
                 };
                 let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn(now));
+                let names = names(seen);
                 pen.part(area, |pen| {
-                    pen.tree(area, (&shelf.tree, top), edit, marks, lit)
+                    pen.tree(area, (&shelf.tree, top, names), edit, marks, lit)
                 });
             }
             _ => {}

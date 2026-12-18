@@ -53,6 +53,7 @@ use crate::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
+    vcs::view::{Authors, authors_width, names},
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
@@ -157,8 +158,18 @@ impl View<Islands> for Sides {
                 ..editor
             };
             let rows = page(&self.rows[side], column.width, look, fonts);
+            let mut island = Island::new(area, look.scale.ui, rows);
+            // Колонка авторов строк показанного - слева от текста.
+            let authors = self.shown[side]
+                .as_ref()
+                .and_then(|it| seen.see::<Authors>(it));
+            if let Some(authors) = authors {
+                let width = authors_width(*authors, look.scale.ui, column.width);
+                island.text.left += width;
+                island.text.width -= width;
+            }
 
-            (side == 0 || column.width > 0).then(|| Island::new(area, look.scale.ui, rows))
+            (side == 0 || column.width > 0).then_some(island)
         };
 
         IslandsView([0, 1].map(island))
@@ -505,7 +516,12 @@ impl Panes {
     }
 
     /// Вкладка `path` для рисования на месте `rect`.
-    fn drawn<'a>(path: &Path, name: &'a str, rect: pepe_ui::paint::Rect, seen: &Seen) -> Drawn<'a> {
+    fn drawn<'a>(
+        path: &'a Path,
+        name: &'a str,
+        rect: pepe_ui::paint::Rect,
+        seen: &Seen<'a>,
+    ) -> Drawn<'a> {
         let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
 
         Drawn {
@@ -513,6 +529,7 @@ impl Panes {
             rect,
             dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
+            tint: names(seen).map(|names| (path, names)),
             shown: false,
             lit: false,
             closing: false,

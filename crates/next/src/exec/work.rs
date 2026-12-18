@@ -13,7 +13,7 @@ use super::{
     component::{Step, withdrawn},
 };
 pub use crate::list::Sign;
-use crate::world::{FileColors, Grepped, Pasted, ServerReply, World};
+use crate::world::{FileColors, GitSaid, Grepped, Pasted, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +34,8 @@ pub enum Lane {
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
+    /// Команды git проекта.
+    Git,
 }
 
 /// Процесс полосы; строит только `Sub`.
@@ -46,7 +48,8 @@ impl Lane {
         match self {
             Lane::Reads | Lane::Highlight => 4,
             // Установка длится минутами и остальных не держит, снятые поиски бросаются с полпути.
-            Lane::Tools | Lane::Files | Lane::Search => 16,
+            // Ветки с сервера читаются минутами и авторов строк не держат.
+            Lane::Tools | Lane::Files | Lane::Search | Lane::Git => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
@@ -129,6 +132,7 @@ type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
 type Wait<V> = Box<dyn FnOnce() -> V + Send>;
 type Ahead<V> = Box<dyn FnOnce(&dyn World) -> Wait<V>>;
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
+type Stepping<V> = Box<dyn FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send>;
 
 enum Job<V> {
     /// Ответ - итог работы.
@@ -139,6 +143,8 @@ enum Job<V> {
     Ahead(Ahead<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
+    /// Ответ - итог работы, номера шагов по ходу приходят хозяину раньше него.
+    Stepped(Stepping<V>),
 }
 
 /// Сохранённый ответ - спросившему и работе - и запоминание свежего.
@@ -184,6 +190,15 @@ impl<V> Query<V> {
             alive,
             ..Self::with(lane, job)
         }
+    }
+
+    /// Работа с ходом: номер каждого начатого шага она отдаёт в `step`, номера приходят хозяину
+    /// сообщениями до ответа (`Cx::query_stepped`); у снятой работы - не приходят.
+    pub fn stepped(
+        lane: Lane,
+        run: impl FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send + 'static,
+    ) -> Self {
+        Self::with(lane, Job::Stepped(Box::new(run)))
     }
 
     /// Вопрос процессу подписки `sub`.
@@ -374,6 +389,7 @@ pub struct Caches {
     server: BTreeMap<SubId, Memory<ServerReply>>,
     colors: Memory<FileColors>,
     found: Memory<Grepped>,
+    git: Memory<GitSaid>,
 }
 
 impl Caches {
@@ -382,6 +398,7 @@ impl Caches {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
             Lane::Search => self.found.touch(touch),
+            Lane::Git => self.git.touch(touch),
             Lane::Reads | Lane::Writes | Lane::Files | Lane::Tools | Lane::Clipboard => {}
         }
     }
@@ -428,7 +445,19 @@ impl Cached for Grepped {
     }
 }
 
+impl Cached for GitSaid {
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
+        (lane == Lane::Git).then_some(&mut caches.git)
+    }
+
+    fn lasts(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
 type ReplyTo<V> = Arc<dyn Fn(Answer<V>) -> Msg + Send + Sync>;
+/// Шаг работы с ходом - сообщение хозяину.
+pub(super) type StepTo = Arc<dyn Fn(usize) -> Msg + Send + Sync>;
 /// Итог работы на потоке исполнителя: сообщение хозяину.
 type Finish = Box<dyn FnOnce(&mut Caches) -> Option<Msg> + Send>;
 
@@ -457,6 +486,15 @@ pub struct Start {
 
 impl Start {
     pub(super) fn new<V: Send + 'static>(query: Query<V>, reply: ReplyTo<V>) -> Self {
+        Self::stepped(query, None, reply)
+    }
+
+    /// Запрос, шаги которого приходят хозяину сообщениями `step`.
+    pub(super) fn stepped<V: Send + 'static>(
+        query: Query<V>,
+        step: Option<StepTo>,
+        reply: ReplyTo<V>,
+    ) -> Self {
         let Query {
             lane,
             alive,
@@ -492,6 +530,16 @@ impl Start {
 
                     Box::new(move |_| Done::Answer(finish(wait())))
                 }
+                Job::Stepped(job) => Box::new(move |world| {
+                    let step = |number| {
+                        if let Some(step) = &step {
+                            // Исполнителя нет: слушать некому.
+                            let _ = sender.send(Arrival::Step(id, step(number)));
+                        }
+                    };
+
+                    Done::Answer(finish(job(world, &step)))
+                }),
                 Job::Sent(send) => Box::new(move |world| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
@@ -565,6 +613,8 @@ pub(super) enum Arrival {
     Item(SubId, Msg),
     /// Ответ на отправленный вопрос.
     Reply(RequestId, Finish),
+    /// Шаг работы с ходом: сообщение хозяину, пока работа не снята и не кончена.
+    Step(RequestId, Msg),
 }
 
 /// Подписка: живёт, пока живо значение.
@@ -1031,6 +1081,7 @@ impl Works {
     pub(super) fn arrived(&mut self, arrival: Arrival) -> Option<Msg> {
         match arrival {
             Arrival::Item(id, msg) => self.subs.contains_key(&id).then_some(msg),
+            Arrival::Step(id, msg) => self.table.contains_key(&id).then_some(msg),
             Arrival::Reply(id, finish) => {
                 self.table.remove(&id)?;
 

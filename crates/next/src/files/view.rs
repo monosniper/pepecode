@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, path::PathBuf};
 
 use pepe_core::Node;
-use pepe_ui::text::Text;
+use pepe_ui::{keys::Act, text::Text};
 
 use crate::exec::{
     Key, Many, One, Part,
@@ -47,6 +47,24 @@ impl Key for Listing {
     type Pub = Many;
     type Id = Part;
     type Value = ListingView;
+}
+
+/// Сегмент шапки владельца `Part` без списка на месте дерева: нажатие - действие `act`, оно
+/// открывает список. Пока какой-нибудь список показан, сегментов нет.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentView {
+    pub label: Text,
+    /// Сколько строк будет в списке.
+    pub count: usize,
+    pub act: Act,
+}
+
+pub struct Segment;
+
+impl Key for Segment {
+    type Pub = Many;
+    type Id = Part;
+    type Value = SegmentView;
 }
 
 /// Раскрытые в дереве каталоги.

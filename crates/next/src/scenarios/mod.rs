@@ -1,6 +1,7 @@
 //! Сценарии: сырой ввод, чтение только опубликованного.
 
 mod acceptance;
+mod branches;
 mod colors;
 mod completion;
 mod cost;
@@ -31,5 +32,6 @@ mod status;
 mod tabs;
 mod texts;
 mod typing;
+mod vcs;
 mod viewers;
 mod windows;

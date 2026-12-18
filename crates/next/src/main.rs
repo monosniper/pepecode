@@ -19,6 +19,7 @@ use pepe_next::{
     servers::msg::ServersMsg,
     status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
+    vcs::msg::VcsMsg,
     world::{self, Late, Launch, Then},
 };
 
@@ -71,8 +72,10 @@ fn main() -> ExitCode {
         if let Some(problem) = problems.into_iter().next() {
             exec.send(StatusMsg::Show(problem));
         }
-        if launch.base.is_some() {
+        if let Some(base) = launch.base {
             exec.send(ServersMsg::Review);
+            let label = launch.label;
+            exec.send(VcsMsg::Review { base, label });
         }
         if let Some(path) = journal {
             exec.send(StatusMsg::Journal(path));

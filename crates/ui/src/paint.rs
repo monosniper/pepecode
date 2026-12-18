@@ -22,7 +22,7 @@ pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
 pub(crate) mod search;
-mod vcs;
+pub(crate) mod vcs;
 pub(crate) mod viewers;
 
 pub use chrome::form::{
@@ -64,6 +64,7 @@ pub use lang::info::{InfoRow, Link};
 pub use search::findbar::FindView;
 pub use search::finder::{FileRow, FilesView, GrepRow, GrepView, files_rows, grep_rows};
 pub use vcs::branches::{BranchLine, BranchesView, branches_rows};
+pub use vcs::names::{Names, name_color};
 pub use viewers::archive::{ArchiveSheet, archive_rows};
 pub use viewers::image::{ImageView, Zoom, fit_zoom};
 pub use viewers::markdown::MarkdownSpot;

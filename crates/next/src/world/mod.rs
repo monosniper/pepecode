@@ -22,7 +22,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
@@ -32,6 +32,7 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     needs::{Installed, Missing},
 };
+pub use pepe_lib::vcs::branch_review::Target;
 use pepe_lib::viewers::archive::{Format, Listing};
 pub use pepe_lib::{
     files::Bin,
@@ -57,6 +58,13 @@ pub(crate) use window::title;
 pub use window::{Late, Then, run};
 
 use crate::exec::work::{Feed, Later, RequestId, SubId};
+
+/// Вывод команды git; `None` - отказ, он не помнится.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GitSaid(pub Option<String>);
+
+/// Подготовленный просмотр: рабочий каталог, ревизия сравнения и подпись, или отказ словами.
+pub type Prepared = Result<(PathBuf, Option<String>, String), String>;
 
 /// Будит цикл окна; зовётся с любого потока после того, как ему есть что забрать.
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -147,6 +155,18 @@ pub trait World: Bin + Send + Sync {
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
     fn play(&self, path: &Path) -> Result<(), String>;
+    /// Служебная команда git в каталоге `dir` без хуков репозитория, со сроком `limit`: вывод
+    /// или отказ словами.
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
+    /// Проект `root` - на ветку `name`; ветка origin (`remote`) сначала забирается и заводится
+    /// локально. Хуки репозитория работают, как в терминале.
+    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
+    /// Рабочий каталог просмотра `target` для проекта `root`: путь, ревизия сравнения, подпись;
+    /// `step` - номер начатого шага.
+    fn prepare(&self, root: Option<&Path>, target: &Target, step: &dyn Fn(usize)) -> Prepared;
+    /// Ещё одно окно редактора с проектом `root`, просмотр от `base` с подписью `label`; ждёт
+    /// его конца, итог - отказ словами.
+    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String>;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

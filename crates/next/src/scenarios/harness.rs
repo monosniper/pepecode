@@ -56,11 +56,11 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::Button,
+        input::{Act as Action, Button},
         place_of,
         view::{
-            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing, Window,
-            WindowView,
+            Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
+            Window, WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
@@ -205,6 +205,7 @@ struct State {
     binned: usize,
     no_bin: bool,
     bin_falls: bool,
+    git: super::vcs::Git,
 }
 
 pub struct Fake {
@@ -629,6 +630,33 @@ impl World for Fake {
         Ok(())
     }
 
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+        let state = &mut self.state();
+        let absent = state.absent.iter().any(|name| name == "git");
+
+        state.git.run(absent, dir, arguments, limit)
+    }
+
+    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
+        self.state().git.checkout(root, name, remote)
+    }
+
+    fn prepare(
+        &self,
+        _: Option<&Path>,
+        target: &crate::world::Target,
+        step: &dyn Fn(usize),
+    ) -> crate::world::Prepared {
+        let prepared = self.state().git.prepare(target);
+        step(1);
+
+        prepared
+    }
+
+    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+        self.state().git.launch(root, base, label)
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -839,11 +867,16 @@ impl Harness {
         for dir in dirs {
             fs::create_dir(h.path(dir)).unwrap();
         }
-        h.exec.start();
-        h.exec.send(ConfigMsg::Settings(scene("pylsp")));
-        h.settle();
+        h.begin();
 
         h
+    }
+
+    /// Окно открыто, настройки пришли.
+    pub fn begin(&mut self) {
+        self.exec.start();
+        self.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        self.settle();
     }
 
     /// Окно ещё не открыто.
@@ -908,6 +941,7 @@ impl Harness {
             binned: 0,
             no_bin: false,
             bin_falls: false,
+            git: super::vcs::Git::default(),
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -982,7 +1016,10 @@ impl Harness {
             .copied()
             .collect();
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
+        let git = seen.see::<Project>(&()).map(|root| root.join(".git"));
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
+        heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
         let root = seen.see::<Project>(&()).into_iter();
         let shown = root.chain(seen.see::<Folders>(&()).unwrap());
@@ -1226,6 +1263,15 @@ impl Harness {
     /// Слова строки ввода и её списка, какими их пишет `App::observed`; `was` - прежние слова
     /// списка: main помнит его и после закрытия строки.
     pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
+        if let Some(words) = self.branches() {
+            return [("строка", words), ("список", String::new())];
+        }
+        if let Some(asking) = crate::status::view::asking(&self.exec.seen()) {
+            let (label, text) = (&asking.label, &asking.text);
+            let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
+
+            return [("строка", words), ("список", was.into())];
+        }
         let Some(line) = self.prompt() else {
             // Поле имени в дереве у main - такая же строка.
             let naming = self.see::<Naming>(&()).map(|naming| {
@@ -1255,6 +1301,29 @@ impl Harness {
         });
 
         [("строка", words), ("список", listed.unwrap_or(was.into()))]
+    }
+
+    /// Окошко веток словами строки ввода main: вид и набранное; без git веток в нём нет.
+    fn branches(&self) -> Option<String> {
+        let line = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Prompt,
+        };
+        let origin = self.see::<Area>(&line)?.origin.as_ref()?;
+        let label = match origin.act {
+            Action::Key(Act::GitBranches) => Label::AskBranch,
+            _ => Label::AskCheckout,
+        };
+        // Поле - первая надпись окошка; пустое показывает подсказку.
+        let typed = self.rows(&line).into_iter().next().map(|(_, text)| text);
+        let typed = typed
+            .filter(|it| it != t(Label::Branch))
+            .unwrap_or_default();
+
+        Some(format!(
+            "{} {typed:?} [false, false, false] замена в фокусе false",
+            t(label)
+        ))
     }
 
     /// Обходов проекта и поисков по нему с прошлого вызова.
@@ -1866,6 +1935,11 @@ impl Harness {
     }
 
     /// Сообщение строки статуса.
+    /// Подложной git: команды по порядку и запущенные окна.
+    pub fn git<R>(&self, read: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
+        read(&mut self.world.state().git)
+    }
+
     pub fn notice(&self) -> Option<(&str, Tone)> {
         let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
 

@@ -46,7 +46,7 @@ pub struct Strip {
 
 impl Strip {
     /// Строка списка из `count` с верхом `top` под высотой `y`.
-    fn under(&self, y: f64, top: f64, count: usize) -> Option<usize> {
+    pub(super) fn under(&self, y: f64, top: f64, count: usize) -> Option<usize> {
         let y = y - f64::from(self.top);
         let mut rows = visible_rows(top, self.row, self.height, count);
         let hit = |at: i32| (f64::from(at)..f64::from(at) + self.row as f64).contains(&y);
@@ -56,7 +56,7 @@ impl Strip {
     }
 
     /// Строки рисуются внутри полосы во всю ширину области `wide`.
-    fn part(&self, pen: &mut Pen, wide: usize, draw: impl FnOnce(&mut Pen)) {
+    pub(super) fn part(&self, pen: &mut Pen, wide: usize, draw: impl FnOnce(&mut Pen)) {
         let area = Area {
             left: 0,
             top: self.top.max(0) as usize,

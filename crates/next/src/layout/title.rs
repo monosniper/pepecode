@@ -70,6 +70,11 @@ impl Head<'_> {
                 self.project(project.0, favicon, out);
             }
             if branch.1 > branch.0 {
+                if hot == Some(Source::Branch) {
+                    let place = Title::button(height, self.look.scale.ui);
+                    let radius = 6.0 * self.look.scale.ui;
+                    out.round(branch, place, radius, self.look.on_frame(FILL_HOVER));
+                }
                 self.branch(branch.0, out);
             }
             self.window(hot, out);
