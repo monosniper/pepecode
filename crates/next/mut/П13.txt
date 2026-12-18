@@ -182,3 +182,47 @@
 @ disk/mod.rs
 -        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
 +        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return Check::Gone,
+
+# 13.r13 сброс Texts не сверяет тексты с диском
+@ disk/mod.rs
+-        self.sweep = Some(cx.now);
+-        self.forget_taking(cx);
++        self.forget_taking(cx);
+
+# 13.r14 итог записи: событие раньше конца записи и у удавшейся
+@ disk/mod.rs
+-            cx.to(ended);
+-            cx.emit(DiskEvent::Written { path, failure });
++            cx.emit(DiskEvent::Written { path, failure });
++            cx.to(ended);
+
+# 13.r15 каталоги открытых текстов не слышны
+@ disk/mod.rs
+-            .chain(parents)
++            .chain(parents.filter(|_| false))
+
+# 13.r16 фокус окна не сверяет
+@ disk/mod.rs
+-                if focused && !was {
++                if focused && !was && false {
+
+# 13.r17 в файле больше не текст - текст заменён
+@ disk/mod.rs
+-            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
++            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
+
+# 13.r18 не узнать отметку перед записью - пишется
+@ disk/mod.rs
+-                Some((_, Err(error))) => return Written::Failed(error.to_string()),
++                Some((_, Err(error))) => drop(error),
+
+# 13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
+@ guard/mod.rs
+-        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
++        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx) && false;
+
+# 13.r20 вопрос о выходе не снимается, когда всё записано
+@ guard/mod.rs
+-            self.asked = None;
+-            cx.cancel(ASKED);
++

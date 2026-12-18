@@ -126,3 +126,31 @@ fn panic_of_the_disk_during_the_write_then_close() {
         });
     }
 }
+
+/// Ctrl+W, "Сохранить", во время записи набрано ещё: вкладка остаётся с набранным; Ctrl+Q,
+/// "Сохранить", набрано во время записи: окно остаётся.
+#[test]
+fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
+    for quit in [false, true] {
+        both(FILES, |h| {
+            h.open("a.rs", false);
+            h.key("x");
+            match quit {
+                true => h.quit(),
+                false => h.key("Ctrl+W"),
+            }
+            h.settle();
+            h.key("Enter");
+            let first = h.start();
+            h.key("y");
+            h.finish(first);
+            h.settle();
+            assert!(!h.exec.closed());
+            assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+            assert_eq!(
+                (h.text("a.rs"), h.dirty("a.rs")),
+                ("xyalpha\n".into(), true)
+            );
+        });
+    }
+}
