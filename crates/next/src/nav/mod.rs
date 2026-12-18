@@ -371,6 +371,7 @@ impl Component for Nav {
     fn handle(&mut self, msg: NavMsg, cx: &mut Cx<Self>) {
         match msg {
             NavMsg::Follow => self.follow_link(cx),
+            NavMsg::Tip(text) => self.tip(text, cx),
             NavMsg::Define(method) => self.define(method, None, cx),
             NavMsg::Sign { path, line } => self.sign(&path, line, cx),
             NavMsg::Placed(asked, reply) => self.placed(asked, reply, cx),

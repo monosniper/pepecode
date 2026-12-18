@@ -12,10 +12,12 @@ use pepe_lib::{
     },
     lsp,
 };
+use pepe_ui::text::{Text as Label, t};
 
 use super::{Diag, msg::Asked, msg::DiagMsg, problems::served_at};
 use crate::{
     exec::{Cx, Reply, work::Slot},
+    nav::msg::NavMsg,
     panes::view::Shown,
     popup::{
         Popup,
@@ -50,7 +52,7 @@ impl Diag {
             return;
         }
         if text.parsed_as().is_none() {
-            return Self::nothing();
+            return Self::nothing(cx);
         }
         let at = caret.cursor;
         let asked = Asked {
@@ -108,7 +110,7 @@ impl Diag {
         }
         let list = fixes(actions);
         if list.is_empty() {
-            return Self::nothing();
+            return Self::nothing(cx);
         }
         let items = (list.iter())
             .map(|fix| Item {
@@ -196,6 +198,8 @@ impl Diag {
         });
     }
 
-    /// Исправлять нечего: подсказка у курсора - у переходов (В-p15-1).
-    fn nothing() {}
+    /// Исправлять нечего: подсказка у курсора - у переходов.
+    fn nothing(cx: &mut Cx<Self>) {
+        cx.to(NavMsg::Tip(t(Label::NothingToFix).into()));
+    }
 }

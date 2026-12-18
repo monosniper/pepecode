@@ -3,14 +3,20 @@
 
 use pepe_core::Cursor;
 use pepe_lib::{config::settings::Check, diag::Problem, lsp};
-use pepe_ui::draw::{Item, TextDecorations};
+use pepe_ui::{
+    draw::{Item, TextDecorations},
+    text::{Text as Label, t},
+};
 use serde_json::{Value, json};
 
-use super::harness::{Harness, able, both};
+use super::harness::{self, Harness, able, both};
 use crate::{
     config::msg::ConfigMsg,
     diag::view::Fault,
-    exec::{Part, view::AreaId},
+    exec::{
+        Part,
+        view::{AreaId, AreaRef},
+    },
     files::view::{NamePaint, NamePaintView, TREE},
     panes::view::strip,
     texts::view::{Caret, Decor, Text},
@@ -410,14 +416,35 @@ fn alt_enter_without_a_language_asks_nobody() {
     });
 }
 
+/// Подсказка переходов у курсора: её строки.
+fn told_at_the_caret(h: &Harness) -> Vec<String> {
+    let tip = AreaRef {
+        part: Part::Nav,
+        area: AreaId::Tip,
+    };
+    let drawn = h.exec.drawn(&tip).flat_map(harness::lines);
+
+    drawn.map(|(_, text)| text).collect()
+}
+
+/// Исправлять нечего - подсказка у курсора, как у main: у текста без языка и у пустого ответа
+/// сервера; клавиша её гасит.
 #[test]
-#[ignore = "В-p15-1"]
 fn nothing_to_fix_is_told_at_the_caret() {
     both(FILES, |h| {
+        let nothing = vec![t(Label::NothingToFix).to_owned()];
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();
-        panic!("подсказки у курсора нет");
+        assert_eq!(told_at_the_caret(h), nothing);
+        h.key("Right");
+        h.settle();
+        assert!(told_at_the_caret(h).is_empty(), "клавиша гасит");
+        fixable(h);
+        h.answers(ACTION, Ok(json!([])));
+        h.key("Alt+Enter");
+        h.settle();
+        assert_eq!(told_at_the_caret(h), nothing);
     });
 }
 

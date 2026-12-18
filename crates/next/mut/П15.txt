@@ -116,3 +116,13 @@
 @ texts/mod.rs
 -            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
 +            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+
+# 15.23 исправлять нечего - молча
+@ diag/fixes.rs
+-        cx.to(NavMsg::Tip(t(Label::NothingToFix).into()));
++        let _ = (cx, NavMsg::Follow, t(Label::NothingToFix));
+
+# 15.24 подсказка от другого владельца не показана
+@ nav/mod.rs
+-            NavMsg::Tip(text) => self.tip(text, cx),
++            NavMsg::Tip(_) => {}
